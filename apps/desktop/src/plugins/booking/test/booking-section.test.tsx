@@ -49,6 +49,19 @@ describe('Room booking settings', () => {
     expect(await screen.findByRole('button', { name: 'Send login link' })).toBeTruthy()
   })
 
+  it('says when the sign-in cannot be read, and reads it again on Retry', async () => {
+    verbs['booking.status']!.mockRejectedValueOnce(new Error('no such method: booking.status'))
+    verbs['booking.status']!.mockResolvedValue(IN)
+    render(<BookingSection remote="o/r" />)
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'no such method: booking.status',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('ada@syv.ai')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('offers the Google address and signs in through Gmail', async () => {
     verbs['booking.status']!.mockResolvedValue(OUT)
     verbs['booking.login']!.mockResolvedValue({ ...IN, sent: true, message: null })

@@ -69,6 +69,16 @@ describe('the login email', () => {
     ).toBeNull()
   })
 
+  it('stops when the login is over', async () => {
+    const search = vi.fn(async () => [])
+    const mail: MailLookup = { search, messages: async () => [] }
+    let over = false
+    const sleep = async () => void (over = true)
+    const opts = { timeoutMs: 10_000, intervalMs: 1_000, sleep, stop: () => over }
+    expect(await waitForLoginSecret(mail, HOST, Date.now(), opts)).toBeNull()
+    expect(search).toHaveBeenCalledTimes(1)
+  })
+
   it('lets a Gmail failure through, so the caller can ask for the link instead', async () => {
     const mail: MailLookup = {
       search: async () => Promise.reject(new Error('no Google account')),

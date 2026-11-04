@@ -148,6 +148,36 @@ describe('booking sign-in', () => {
     expect(store.held?.refreshToken).toBe('r2')
   })
 
+  it('keeps a sign-in that lands while a refused refresh is cleaned up', async () => {
+    let refuse: () => void = () => {}
+    let asked: () => void = () => {}
+    const refreshAsked = new Promise<void>((r) => (asked = r))
+    const refresh = () =>
+      new Promise<AuthTokens>((_, reject) => {
+        refuse = () => reject(new BookingApiError('rejected', 'Invalid Refresh Token'))
+        asked()
+      })
+    const store = memoryStore(tokens({ expiresAt: 0 }))
+    const fresh = tokens({ accessToken: 'fresh', refreshToken: 'r9', expiresAt: 999_999 })
+    const auth = createBookingAuth({
+      api: fakeApi({ refresh, followLoginLink: async () => ({ tokens: fresh }) }),
+      store,
+      now: () => 1,
+    })
+    const inFlight = auth.accessToken()
+    await refreshAsked
+    // The store answers the refresh's second look before the new sign-in is written.
+    const read = store.read
+    store.read = async () => {
+      const held = await read()
+      await auth.finish('https://booking.example.test/callback#access_token=x')
+      return held
+    }
+    refuse()
+    await expect(inFlight).rejects.toMatchObject({ kind: 'auth' })
+    expect(store.held?.accessToken).toBe('fresh')
+  })
+
   it('reads a refused refresh as a sign-in to make again', async () => {
     const store = memoryStore(tokens({ expiresAt: 0 }))
     const auth = createBookingAuth({

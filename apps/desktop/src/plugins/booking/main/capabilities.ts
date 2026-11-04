@@ -125,14 +125,30 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
         const watch = !('noWait' in params)
         const sent = await site(() => deps.auth.start(email))
         if (!watch) return { ...(await status()), sent: true, message: PASTE }
+        // Still this login's email: a pasted link, a newer login or a sign-out
+        // ends it, and then there is nothing left to watch for.
+        const ours = () => deps.auth.pending()?.sentAt === sent.sentAt
         let secret
         try {
-          secret = await waitForLoginSecret(deps.mailFor(ctx.remote), host, sent.sentAt, wait)
-        } catch {
+          secret = await waitForLoginSecret(deps.mailFor(ctx.remote), host, sent.sentAt, {
+            ...wait,
+            stop: () => !ours(),
+          })
+        } catch (err) {
           return {
             ...(await status()),
             sent: true,
-            message: `Gmail is not connected here. ${PASTE}`,
+            message: `Gmail could not be read here (${err instanceof Error ? err.message : String(err)}). ${PASTE}`,
+          }
+        }
+        if (!ours()) {
+          const settled = await status()
+          return {
+            ...settled,
+            sent: true,
+            message: settled.signedIn
+              ? null
+              : 'This login was cancelled or replaced by a newer one.',
           }
         }
         if (secret === null) {
@@ -286,8 +302,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
           )
           if (clash !== undefined) {
             throw new CapabilityError(
-              'BAD_REQUEST',
+              'CONFLICT',
               `${room.name} is busy from ${clock(clash.start)} to ${clock(clash.end)}`,
+              TAKEN,
             )
           }
           await deps.api.createBooking(
@@ -320,6 +337,11 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
 export type BookingCapabilities = ReturnType<typeof bookingCapabilities>
 
 const PASTE = 'Paste the link from the email with booking.finish (holi booking finish <link>).'
+/** The next step for the agent when the sign-in is gone. */
+const SIGN_IN_AGAIN =
+  "sign in again: run `holi booking login <the person's email>`, or ask the person to sign in under Room booking in Holi's settings"
+/** The next step for the agent when the slot is taken. */
+const TAKEN = 'read `holi booking availability <day>` again and pick a free room or time'
 
 /**
  * A room by id, mailbox, name or number. Names compare without spaces,
@@ -354,9 +376,13 @@ async function site<T>(work: () => Promise<T>): Promise<T> {
   } catch (err) {
     if (err instanceof CapabilityError) throw err
     if (!(err instanceof BookingApiError)) throw err
-    if (err.kind === 'auth') throw new CapabilityError('UNAUTHORIZED', err.message)
+    if (err.kind === 'auth') throw new CapabilityError('UNAUTHORIZED', err.message, SIGN_IN_AGAIN)
     if (err.kind === 'conflict') {
-      throw new CapabilityError('BAD_REQUEST', `that room is already booked then (${err.message})`)
+      throw new CapabilityError(
+        'CONFLICT',
+        `that room is already booked then (${err.message})`,
+        TAKEN,
+      )
     }
     if (err.kind === 'rejected') throw new CapabilityError('BAD_REQUEST', err.message)
     throw new CapabilityError(err.status === 429 ? 'RATE_LIMITED' : 'UNAVAILABLE', err.message)

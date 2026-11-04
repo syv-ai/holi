@@ -3,7 +3,7 @@ import {
   createCapabilityRegistry,
   type CapabilityContext,
 } from '../../../main/capabilities/registry'
-import type { BookingApi } from '../main/api'
+import { BookingApiError, type BookingApi } from '../main/api'
 import type { BookingAuth } from '../main/auth'
 import { BOOKING_NAMESPACES, bookingCapabilities, resolveRoom } from '../main/capabilities'
 import type { MailLookup } from '../main/login-mail'
@@ -36,7 +36,12 @@ const SESSION = {
 }
 
 function setup(
-  opts: { schedules?: Record<string, SiteSlot[]>; mail?: MailLookup; signedIn?: boolean } = {},
+  opts: {
+    schedules?: Record<string, SiteSlot[]>
+    mail?: MailLookup
+    signedIn?: boolean
+    polls?: number
+  } = {},
 ) {
   const createBooking = vi.fn<BookingApi['createBooking']>(async () => {})
   const schedule = vi.fn<BookingApi['schedule']>(async (_s, roomId) => ({
@@ -46,12 +51,14 @@ function setup(
   const api = { rooms: async () => ROOMS, schedule, createBooking } as unknown as BookingApi
   const finish = vi.fn(async (_input: string) => ({ email: 'me@example.test' }))
   let signedIn = opts.signedIn ?? true
+  let pending: { email: string; sentAt: number } | null = null
   const auth: BookingAuth = {
     current: async () => (signedIn ? { email: 'me@example.test', userId: 'user-1' } : null),
-    pending: () => null,
-    start: async (email) => ({ email, sentAt: NOW }),
+    pending: () => pending,
+    start: async (email) => (pending = { email, sentAt: NOW }),
     finish: async (input) => {
       signedIn = true
+      pending = null
       return finish(input)
     },
     accessToken: async () => ({ token: 't', userId: 'user-1', email: 'me@example.test' }),
@@ -66,12 +73,12 @@ function setup(
       api,
       auth,
       mailFor: () => opts.mail ?? { search: async () => [], messages: async () => [] },
-      loginWait: { timeoutMs: 0, intervalMs: 1, sleep: async () => {} },
+      loginWait: { timeoutMs: (opts.polls ?? 1) - 1, intervalMs: 1, sleep: async () => {} },
       now: () => NOW,
     }),
   )
   const run = (name: string, params: unknown) => registry.run(name, 'cli', ctx, params)
-  return { registry, run, createBooking, schedule, finish }
+  return { registry, run, createBooking, schedule, finish, auth }
 }
 
 describe('booking capabilities', () => {
@@ -120,7 +127,7 @@ describe('booking capabilities', () => {
     expect(result.text).toBe('booked Garage2, 11:00–12:00 on 2026-11-05: Client call')
   })
 
-  it('refuses a slot the schedule shows taken, by anyone', async () => {
+  it('refuses a slot the schedule shows taken, by anyone, as a conflict', async () => {
     const { run, createBooking } = setup({ schedules: { 'room-2': [busy('11:30')] } })
     await expect(
       run('booking.book', {
@@ -129,8 +136,21 @@ describe('booking capabilities', () => {
         end: '2026-11-05T11:00:00Z',
         title: 'x',
       }),
-    ).rejects.toThrow('Garage2 is busy from 11:30 to 12:00')
+    ).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'Garage2 is busy from 11:30 to 12:00',
+      next: expect.stringContaining('holi booking availability'),
+    })
     expect(createBooking).not.toHaveBeenCalled()
+  })
+
+  it('tells the agent how to sign in again when the sign-in is gone', async () => {
+    const { run, auth } = setup()
+    auth.session = async () => Promise.reject(new BookingApiError('auth', 'not signed in'))
+    await expect(run('booking.availability', {})).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      next: expect.stringContaining('holi booking login'),
+    })
   })
 
   it('books within one of the site’s days', async () => {
@@ -176,7 +196,23 @@ describe('booking capabilities', () => {
     const result = await run('booking.login', { email: 'me@example.test' })
     expect(finish).not.toHaveBeenCalled()
     expect(result.value).toMatchObject({ signedIn: false, sent: true })
-    expect((result.value as { message: string }).message).toMatch(/Gmail is not connected/)
+    expect((result.value as { message: string }).message).toMatch(
+      /Gmail could not be read here \(no such method: google.search\)/,
+    )
+  })
+
+  it('stops watching Gmail once the sign-in finished another way', async () => {
+    const search = vi.fn(async () => [])
+    const mail: MailLookup = { search, messages: async () => [] }
+    const { registry, auth } = setup({ mail, signedIn: false, polls: 10 })
+    // The person pastes the link while the first poll is out.
+    search.mockImplementationOnce(async () => {
+      await auth.finish('https://booking.example.test/callback?code=c')
+      return []
+    })
+    const result = await registry.run('booking.login', 'cli', ctx, { email: 'me@example.test' })
+    expect(result.value).toMatchObject({ signedIn: true, message: null })
+    expect(search).toHaveBeenCalledTimes(1)
   })
 
   it('refuses an address that is not one', async () => {

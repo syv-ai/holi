@@ -85,8 +85,9 @@ export function createBookingAuth(deps: {
         // the file just before another refresh rewrote it) is the answer.
         const latest = await deps.store.read()
         if (latest !== null && latest.refreshToken !== held.refreshToken) return latest
-        // Otherwise the site refused it: the session is dead.
-        await deps.store.clear()
+        // Otherwise the site refused it: the session is dead, unless a
+        // sign-in or sign-out landed meanwhile and the file is that one's.
+        if (started === generation) await deps.store.clear()
         throw new BookingApiError('auth', `the booking sign-in has ended (${err.message})`)
       } finally {
         refreshing = null

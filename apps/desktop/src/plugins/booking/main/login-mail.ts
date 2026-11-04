@@ -73,20 +73,27 @@ export async function findLoginSecret(
 }
 
 /**
- * Poll for the login email until it arrives or `timeoutMs` runs out. Null on
- * a timeout; a Google failure (no account, plugin off) is thrown, so the
- * caller can say "paste the link instead".
+ * Poll for the login email until it arrives, `timeoutMs` runs out or `stop`
+ * says the login is over. Null on a timeout or a stop; a Google failure (no
+ * account, plugin off) is thrown, so the caller can say "paste the link
+ * instead".
  */
 export async function waitForLoginSecret(
   mail: MailLookup,
   host: string,
   since: number,
-  opts: { timeoutMs: number; intervalMs: number; sleep?: (ms: number) => Promise<void> },
+  opts: {
+    timeoutMs: number
+    intervalMs: number
+    sleep?: (ms: number) => Promise<void>
+    stop?: () => boolean
+  },
 ): Promise<LoginSecret | null> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const polls = Math.max(1, Math.floor(opts.timeoutMs / opts.intervalMs) + 1)
   for (let i = 0; i < polls; i++) {
     if (i > 0) await sleep(opts.intervalMs)
+    if (opts.stop?.() === true) return null
     const found = await findLoginSecret(mail, host, since)
     if (found !== null) return found
   }

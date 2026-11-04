@@ -31,8 +31,10 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   two minutes, through Google's own `google.search` and `google.thread` at the UI door
   (`ctx.call`), so the booking plugin never imports Google's. It takes only a link to the site's
   `/auth/v1/verify` or `/callback`, only from mail newer than the request. Without Google (no
-  account, or the plugin off) or when the mail is slow, it answers `signedIn: false` with the
-  email sent, and `booking.finish` takes the link the person pastes.
+  account, or the plugin off, or Gmail refusing) or when the mail is slow, it answers
+  `signedIn: false` with the email sent and why, and `booking.finish` takes the link the person
+  pastes. It stops watching once its login is over another way: a pasted link, a newer login or a
+  sign-out.
 - **The session is per machine**, in `userData/booking-session.enc`, encrypted with
   `safeStorage`; never in a vault. Access tokens refresh a minute before they expire, single-flight
   because refresh tokens rotate. A refused refresh signs out, unless the file already holds a newer
@@ -50,8 +52,9 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   number (`"Garage 2"`, `2`); `book` takes ISO instants with an offset, never a bare local time,
   since main's zone is not the person's.
 - **`book`** refuses past times, more than 12 hours, a span over two of the site's days and a slot
-  the schedule shows busy, then posts the booking in the site's local time. The site keeps the
-  last word.
+  the schedule shows busy (`CONFLICT`, as is the site refusing an overlap), then posts the booking
+  in the site's local time. The site keeps the last word. A lost sign-in is `UNAUTHORIZED`, whose
+  next step tells the agent to run `holi booking login`.
 - **The app** is `Booking.local.app`, seeded once and kept on this machine. It places rooms by the
   number in their mailbox: the three meeting rooms on top, the two small MuteBoxes and the MuteBox
   Meet below, sized by how many fit; a room the site adds later lands under "Other rooms". Each

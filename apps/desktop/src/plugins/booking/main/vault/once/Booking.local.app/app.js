@@ -26,7 +26,9 @@ const ZONES = [
 ]
 const LENGTHS = [30, 60, 90, 120]
 // The site's bookable day, 08:00 to 18:00: the timeline's span and the
-// start times offered.
+// start times offered. Days and times here are on this machine's clock,
+// which is the office's (Copenhagen and Oslo keep the same time) for anyone
+// in it; main checks the site's own day before it books.
 const DAY_START = 8
 const DAY_END = 18
 
@@ -239,7 +241,7 @@ function roomState(room) {
 }
 
 function timeline(room) {
-  const bar = document.createElement('div')
+  const bar = document.createElement('span')
   bar.className = 'timeline'
   const from = at(state.day, DAY_START * 60).getTime()
   const span = (DAY_END - DAY_START) * 3600_000
@@ -263,7 +265,7 @@ function timeline(room) {
   if (place(mark, start.getTime(), end.getTime())) bar.append(mark)
 
   // Every other hour under the bar, so a block reads as a time of day.
-  const hours = document.createElement('div')
+  const hours = document.createElement('span')
   hours.className = 'hours'
   hours.setAttribute('aria-hidden', 'true')
   for (let h = DAY_START; h <= DAY_END; h += 2) {
@@ -271,7 +273,7 @@ function timeline(room) {
     label.textContent = pad(h)
     hours.append(label)
   }
-  const wrap = document.createElement('div')
+  const wrap = document.createElement('span')
   wrap.className = 'day-bar'
   wrap.append(bar, hours)
   return wrap
@@ -282,20 +284,23 @@ function roomTile(room) {
   const st = roomState(room)
   const tile = document.createElement('button')
   tile.className = `room ${st.cls}${place.small ? ' small' : ''}`
+  tile.dataset.room = room.id
   tile.setAttribute('aria-pressed', String(state.selected === room.id))
   tile.onclick = () => select(room.id)
 
-  const head = document.createElement('div')
+  // Spans only: a button holds phrasing content. The tile is a flex column,
+  // so each part still lays out as a block.
+  const head = document.createElement('span')
   head.className = 'head'
-  const name = document.createElement('div')
+  const name = document.createElement('span')
   name.className = 'name'
   name.textContent = shortName(room)
-  const kind = document.createElement('div')
+  const kind = document.createElement('span')
   kind.className = 'kind'
   kind.textContent = place.kind + (room.capacity ? ` · ${room.capacity} people` : '')
   head.append(name, kind)
 
-  const foot = document.createElement('div')
+  const foot = document.createElement('span')
   const text = document.createElement('span')
   text.className = 'state'
   text.textContent = st.text
@@ -307,6 +312,8 @@ function roomTile(room) {
 
 function render() {
   const plan = $('plan')
+  // The tiles are drawn anew; a keyboard user keeps their place on the plan.
+  const focused = plan.contains(document.activeElement) ? document.activeElement.dataset.room : null
   plan.replaceChildren()
   for (const zone of ZONES) {
     const rooms = state.rooms.filter((r) => placeOf(r).zone === zone.id)
@@ -318,6 +325,10 @@ function render() {
     grid.className = `zone ${zone.id}`
     grid.append(...rooms.map(roomTile))
     plan.append(label, grid)
+  }
+  if (focused) {
+    const tile = [...plan.querySelectorAll('.room')].find((t) => t.dataset.room === focused)
+    if (tile) tile.focus()
   }
   renderSheet()
 }
@@ -382,6 +393,8 @@ async function book() {
       description: $('description').value.trim() || undefined,
     })
   } catch (e) {
+    // Most likely taken meanwhile: show the plan as it is now, then why.
+    await refresh()
     fail(e)
     return
   } finally {

@@ -51,14 +51,21 @@ export function BookingSection({ remote }: { remote: string }): React.JSX.Elemen
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [email, setEmail] = useState('')
   const [link, setLink] = useState('')
+  /** Why main's answer could not be read, until a Retry reads it. */
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
       setStatus(await booking.status(remote))
     } catch (err) {
-      setPhase({ kind: 'idle', error: message(err) })
+      setLoadError(message(err))
     }
   }, [remote])
+
+  const retry = () => {
+    setLoadError(null)
+    void refresh()
+  }
 
   useEffect(() => {
     void refresh()
@@ -115,7 +122,7 @@ export function BookingSection({ remote }: { remote: string }): React.JSX.Elemen
   const site = status?.site ?? 'the booking site'
   const signedIn = status?.signedIn === true
   const sending = phase.kind === 'sending'
-  const error = (phase.kind === 'idle' || phase.kind === 'paste') && phase.error
+  const error = loadError ?? ((phase.kind === 'idle' || phase.kind === 'paste') && phase.error)
 
   return (
     <Frame>
@@ -129,7 +136,11 @@ export function BookingSection({ remote }: { remote: string }): React.JSX.Elemen
               <ItemTitle>Room booking</ItemTitle>
               <ItemDescription className="break-words">
                 {status === undefined ? (
-                  'Checking…'
+                  loadError === null ? (
+                    'Checking…'
+                  ) : (
+                    'Could not read this machine’s sign-in.'
+                  )
                 ) : signedIn ? (
                   <>
                     Signed in to {site} as <span className="text-foreground">{status.email}</span>
@@ -150,6 +161,13 @@ export function BookingSection({ remote }: { remote: string }): React.JSX.Elemen
               <ItemActions>
                 <Button variant="outline" size="sm" onClick={() => void signOut()}>
                   Sign out
+                </Button>
+              </ItemActions>
+            )}
+            {status === undefined && loadError !== null && (
+              <ItemActions>
+                <Button variant="outline" size="sm" onClick={retry}>
+                  Retry
                 </Button>
               </ItemActions>
             )}
