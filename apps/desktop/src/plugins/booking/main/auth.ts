@@ -35,11 +35,9 @@ export interface BookingAuth {
   start(email: string): Promise<PendingLogin>
   /** Finish with what the email carried: its link, or a one-time code. */
   finish(input: string): Promise<{ email: string }>
-  /** A current access token, refreshed when it is about to expire. Throws
+  /** The current session, refreshed when its access token is about to
+   *  expire: what the site's own routes read, from a cookie. Throws
    *  `BookingApiError('auth')` when nobody is signed in. */
-  accessToken(): Promise<{ token: string; userId: string; email: string }>
-  /** The whole current session, refreshed as `accessToken` is: what the
-   *  site's own routes read, from a cookie. */
   session(): Promise<AuthTokens>
   signOut(): Promise<void>
 }
@@ -137,11 +135,6 @@ export function createBookingAuth(deps: {
     },
 
     session: () => fresh(),
-
-    async accessToken() {
-      const t = await fresh()
-      return { token: t.accessToken, userId: t.userId, email: t.email }
-    },
 
     async signOut() {
       pending = null

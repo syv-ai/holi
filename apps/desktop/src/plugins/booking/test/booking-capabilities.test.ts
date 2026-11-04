@@ -62,7 +62,6 @@ function setup(
       pending = null
       return done
     },
-    accessToken: async () => ({ token: 't', userId: 'user-1', email: 'me@example.test' }),
     session: async () => SESSION,
     signOut: async () => {},
   }

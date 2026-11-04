@@ -91,13 +91,13 @@ describe('booking sign-in', () => {
     const refresh = vi.fn(async () => tokens({ accessToken: 'new', expiresAt: 999_999 }))
     const store = memoryStore(tokens({ expiresAt: 200_000 }))
     const auth = createBookingAuth({ api: fakeApi({ refresh }), store, now: () => t })
-    expect((await auth.accessToken()).token).toBe('access')
+    expect((await auth.session()).accessToken).toBe('access')
     expect(refresh).not.toHaveBeenCalled()
     // A minute from expiry, less a second.
     t = 200_000 - 59_000
-    const [a, b] = await Promise.all([auth.accessToken(), auth.accessToken()])
-    expect(a.token).toBe('new')
-    expect(b.token).toBe('new')
+    const [a, b] = await Promise.all([auth.session(), auth.session()])
+    expect(a.accessToken).toBe('new')
+    expect(b.accessToken).toBe('new')
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
@@ -108,7 +108,7 @@ describe('booking sign-in', () => {
       store,
       now: () => 1,
     })
-    await expect(offline.accessToken()).rejects.toThrow('down')
+    await expect(offline.session()).rejects.toThrow('down')
     expect(store.held).not.toBeNull()
 
     const refused = createBookingAuth({
@@ -116,9 +116,9 @@ describe('booking sign-in', () => {
       store,
       now: () => 1,
     })
-    await expect(refused.accessToken()).rejects.toThrow('revoked')
+    await expect(refused.session()).rejects.toThrow('revoked')
     expect(store.held).toBeNull()
-    await expect(refused.accessToken()).rejects.toMatchObject({ kind: 'auth' })
+    await expect(refused.session()).rejects.toMatchObject({ kind: 'auth' })
   })
 
   it('does not bring a session back that was signed out while it refreshed', async () => {
@@ -126,7 +126,7 @@ describe('booking sign-in', () => {
     const refresh = () => new Promise<AuthTokens>((r) => (answer = r))
     const store = memoryStore(tokens({ expiresAt: 0 }))
     const auth = createBookingAuth({ api: fakeApi({ refresh }), store, now: () => 1 })
-    const inFlight = auth.accessToken()
+    const inFlight = auth.session()
     await auth.signOut()
     answer(tokens({ accessToken: 'new', expiresAt: 999_999 }))
     await expect(inFlight).rejects.toMatchObject({ kind: 'auth' })
@@ -146,7 +146,7 @@ describe('booking sign-in', () => {
       store,
       now: () => 1,
     })
-    expect((await auth.accessToken()).token).toBe('rotated')
+    expect((await auth.session()).accessToken).toBe('rotated')
     expect(store.held?.refreshToken).toBe('r2')
   })
 
@@ -171,7 +171,7 @@ describe('booking sign-in', () => {
       now: () => 1,
     })
     await auth.start('me@example.test')
-    const inFlight = auth.accessToken()
+    const inFlight = auth.session()
     await refreshAsked
     // The store answers the refresh's second look before the new sign-in is written.
     const read = store.read
@@ -195,7 +195,7 @@ describe('booking sign-in', () => {
       store,
       now: () => 1,
     })
-    await expect(auth.accessToken()).rejects.toMatchObject({ kind: 'auth' })
+    await expect(auth.session()).rejects.toMatchObject({ kind: 'auth' })
     expect(store.held).toBeNull()
   })
 
