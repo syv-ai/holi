@@ -113,11 +113,16 @@ export function busyIntervals(
       bookingId: id,
       title: booking?.title ?? null,
       organizer,
-      mine:
-        booking !== null &&
-        (booking.user_id === me.userId ||
-          (organizer ?? '').toLowerCase() === me.email.toLowerCase()),
+      mine: booking !== null && isMine(booking, me),
     })
   }
   return out
+}
+
+/** A booking is the signed-in person's by their user id or their address; an
+ *  unknown id or address on either side matches nothing. */
+function isMine(booking: SiteSlotBooking, me: { userId: string; email: string }): boolean {
+  if (me.userId !== '' && booking.user_id === me.userId) return true
+  const organizer = booking.organizer_email ?? ''
+  return organizer !== '' && organizer.toLowerCase() === me.email.toLowerCase()
 }

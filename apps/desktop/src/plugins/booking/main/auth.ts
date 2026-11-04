@@ -52,6 +52,9 @@ export function createBookingAuth(deps: {
   const now = deps.now ?? Date.now
   let pending: (PendingLogin & { verifier: string }) | null = null
   let refreshing: Promise<AuthTokens> | null = null
+  /** Bumped by every sign-in and sign-out, so a refresh that was in flight
+   *  across one does not write the session it replaced back over it. */
+  let generation = 0
 
   const live = (): (PendingLogin & { verifier: string }) | null =>
     pending !== null && now() - pending.sentAt < PENDING_MS ? pending : null
@@ -63,16 +66,28 @@ export function createBookingAuth(deps: {
   }
 
   async function fresh(): Promise<AuthTokens> {
+    // Taken before the read: a sign-out may land while the file is read.
+    const started = generation
     const held = await deps.store.read()
     if (held === null) throw new BookingApiError('auth', 'not signed in to the booking site')
     if (held.expiresAt - now() > REFRESH_EARLY_MS) return held
     refreshing ??= (async () => {
       try {
-        return await save(await deps.api.refresh(held.refreshToken), held.email)
+        const renewed = await deps.api.refresh(held.refreshToken)
+        if (started !== generation) {
+          throw new BookingApiError('auth', 'the booking sign-in changed while it was renewed')
+        }
+        return await save(renewed, held.email)
       } catch (err) {
-        // A refused refresh is a dead session. A network failure is not.
-        if (err instanceof BookingApiError && err.kind !== 'network') await deps.store.clear()
-        throw err
+        // A network failure leaves the session as it is.
+        if (!(err instanceof BookingApiError) || err.kind === 'network') throw err
+        // A session that moved on meanwhile (a sign-in, or a caller that read
+        // the file just before another refresh rewrote it) is the answer.
+        const latest = await deps.store.read()
+        if (latest !== null && latest.refreshToken !== held.refreshToken) return latest
+        // Otherwise the site refused it: the session is dead.
+        await deps.store.clear()
+        throw new BookingApiError('auth', `the booking sign-in has ended (${err.message})`)
       } finally {
         refreshing = null
       }
@@ -116,6 +131,7 @@ export function createBookingAuth(deps: {
           tokens = await deps.api.exchangeCode(landed.code, p.verifier)
         }
       }
+      generation++
       const kept = await save(tokens, p?.email ?? '')
       pending = null
       return { email: kept.email }
@@ -130,6 +146,7 @@ export function createBookingAuth(deps: {
 
     async signOut() {
       pending = null
+      generation++
       const held = await deps.store.read()
       await deps.store.clear()
       if (held !== null) await deps.api.signOut(held.accessToken).catch(() => {})

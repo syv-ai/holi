@@ -88,37 +88,39 @@ const ROOM_COLUMNS = 'id,display_name,email_address,capacity,amenities,image_url
 export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): BookingApi {
   const host = new URL(site.base).host
 
-  async function request(
-    path: string,
-    init: { method?: string; body?: unknown; token?: string; headers?: Record<string, string> },
-  ): Promise<Response> {
-    let res: Response
+  /** `fetch`, never following a redirect, with a site that does not answer
+   *  as a network failure. */
+  async function send(url: string, init: RequestInit): Promise<Response> {
     try {
-      res = await fetchImpl(`${site.base}${path}`, {
-        method: init.method ?? 'GET',
-        headers: {
-          apikey: site.anonKey,
-          Authorization: `Bearer ${init.token ?? site.anonKey}`,
-          ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-          ...init.headers,
-        },
-        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-        redirect: 'manual',
-      })
+      return await fetchImpl(url, { ...init, redirect: 'manual' })
     } catch (err) {
       throw new BookingApiError(
         'network',
         `the booking site did not answer: ${(err as Error).message}`,
       )
     }
+  }
+
+  async function request(
+    path: string,
+    init: { method?: string; body?: unknown; token?: string; headers?: Record<string, string> },
+  ): Promise<Response> {
+    const res = await send(`${site.base}${path}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        apikey: site.anonKey,
+        Authorization: `Bearer ${init.token ?? site.anonKey}`,
+        ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...init.headers,
+      },
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    })
     if (res.ok) return res
     throw await failure(res)
   }
 
   async function json(path: string, init: Parameters<typeof request>[1]): Promise<unknown> {
-    const res = await request(path, init)
-    const text = await res.text()
-    return text === '' ? null : (JSON.parse(text) as unknown)
+    return readJson(await request(path, init))
   }
 
   async function tokens(path: string, body: unknown): Promise<AuthTokens> {
@@ -131,30 +133,20 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
    * site's middleware sending a signed-out caller to its login page.
    */
   async function siteJson(path: string, session: AuthTokens, body?: unknown): Promise<unknown> {
-    let res: Response
-    try {
-      res = await fetchImpl(`${site.base}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          Accept: 'application/json',
-          Cookie: sessionCookie(session, host),
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        redirect: 'manual',
-      })
-    } catch (err) {
-      throw new BookingApiError(
-        'network',
-        `the booking site did not answer: ${(err as Error).message}`,
-      )
-    }
+    const res = await send(`${site.base}${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        Accept: 'application/json',
+        Cookie: sessionCookie(session, host),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
     if (res.status >= 300 && res.status < 400) {
       throw new BookingApiError('auth', 'the booking site asked to sign in again', res.status)
     }
     if (!res.ok) throw await failure(res)
-    const text = await res.text()
-    return text === '' ? null : (JSON.parse(text) as unknown)
+    return readJson(res)
   }
 
   return {
@@ -178,18 +170,7 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
       // A link that already landed on the callback carries its code.
       const direct = fromCallback(url.toString())
       if (direct !== null) return direct
-      let res: Response
-      try {
-        res = await fetchImpl(url.toString(), {
-          headers: { apikey: site.anonKey },
-          redirect: 'manual',
-        })
-      } catch (err) {
-        throw new BookingApiError(
-          'network',
-          `the booking site did not answer: ${(err as Error).message}`,
-        )
-      }
+      const res = await send(url.toString(), { headers: { apikey: site.anonKey } })
       const location = res.headers.get('location')
       if (res.status < 300 || res.status >= 400 || location === null) {
         throw new BookingApiError(
@@ -325,6 +306,18 @@ function jwtClaims(token: string): Record<string, unknown> {
     return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>
   } catch {
     return {}
+  }
+}
+
+/** A body as JSON, null when empty. A page that is not JSON (an error page
+ *  in front of the site, say) is the site not answering as it should. */
+async function readJson(res: Response): Promise<unknown> {
+  const text = await res.text()
+  if (text === '') return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new BookingApiError('network', 'the booking site did not answer with data', res.status)
   }
 }
 

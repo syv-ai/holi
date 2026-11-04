@@ -87,7 +87,8 @@ export function BookingSection({ remote }: { remote: string }): React.JSX.Elemen
   }
 
   const finish = async () => {
-    if (link.trim() === '') return
+    // Enter in the field while a link is being used would spend it twice.
+    if (link.trim() === '' || phase.kind === 'finishing') return
     setPhase({ kind: 'finishing' })
     try {
       setStatus(await booking.finish(remote, { link: link.trim() }))
@@ -199,6 +200,7 @@ export function BookingSection({ remote }: { remote: string }): React.JSX.Elemen
                         aria-label="Login link"
                         placeholder="Paste the link from the email"
                         value={link}
+                        disabled={phase.kind === 'finishing'}
                         onChange={(event) => setLink(event.target.value)}
                         onKeyDown={onEnter(() => void finish())}
                       />

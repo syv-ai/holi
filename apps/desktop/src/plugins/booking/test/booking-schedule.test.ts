@@ -83,4 +83,16 @@ describe('busy times', () => {
       ['b', true],
     ])
   })
+
+  it('calls nothing yours when it does not know who you are', () => {
+    const slots: SiteSlot[] = [
+      {
+        start: '2026-11-05T09:00:00',
+        end: '2026-11-05T09:30:00',
+        status: 'busy',
+        booking: { id: 'outlook', organizer_email: null, user_id: null },
+      },
+    ]
+    expect(busyIntervals(slots, OSLO, { userId: '', email: '' })[0]!.mine).toBe(false)
+  })
 })

@@ -165,6 +165,13 @@ describe('booking site client', () => {
     ).rejects.toMatchObject({ kind: 'auth' })
   })
 
+  it('reads a page that is not JSON as the site not answering, not a crash', async () => {
+    const f = fakeFetch(() => new Response('<html>Bad gateway</html>', { status: 200 }))
+    await expect(
+      createBookingApi(SITE, f.fetch).schedule(SESSION, 'r1', '2026-11-05'),
+    ).rejects.toMatchObject({ kind: 'network' })
+  })
+
   it('passes on why the site refused a booking', async () => {
     const f = fakeFetch(() => json({ error: 'Room is not available' }, 409))
     await expect(

@@ -34,7 +34,8 @@ const state = {
   signedIn: false,
   email: null,
   rooms: [],
-  bookings: [], // the chosen day's
+  bookings: [], // the day in bookingsDay
+  bookingsDay: null,
   day: today(),
   start: nextHalfHour(),
   minutes: 60,
@@ -102,40 +103,47 @@ async function loadRooms() {
   state.rooms = await holi.booking.rooms()
 }
 
-async function loadBookings() {
-  if (!state.signedIn) {
-    state.bookings = []
-    return
-  }
+/** The site's own schedule for `day`: every company's bookings and the
+ *  rooms' Outlook events, not only the ones this account may list. */
+async function fetchBookings(day) {
+  if (!state.signedIn) return []
+  const answer = await holi.booking.availability(day)
+  return answer.rooms.flatMap((room) =>
+    room.busy.map((b) => ({
+      roomId: room.id,
+      start: b.start,
+      end: b.end,
+      title: b.title || 'Busy',
+      mine: b.mine,
+      organizer: b.organizer,
+    })),
+  )
+}
+
+// Each look is numbered, so a slow answer for a day already left behind
+// never paints over a newer one.
+let looks = 0
+
+/** Look again: the sign-in (it may have changed in Holi's settings), the
+ *  rooms if they have not loaded yet, and the chosen day's bookings. */
+async function refresh() {
+  const look = ++looks
+  const day = state.day
   try {
-    // The site's own schedule: every company's bookings and the rooms' Outlook
-    // events, not only the ones this account may list.
-    const day = await holi.booking.availability(state.day)
-    state.bookings = day.rooms.flatMap((room) =>
-      room.busy.map((b) => ({
-        roomId: room.id,
-        start: b.start,
-        end: b.end,
-        title: b.title || 'Busy',
-        mine: b.mine,
-        organizer: b.organizer,
-      })),
-    )
+    await loadStatus()
+    if (state.rooms.length === 0) await loadRooms()
+    const bookings = await fetchBookings(day)
+    if (look !== looks) return
+    state.bookings = bookings
+    state.bookingsDay = day
+    say('')
   } catch (e) {
+    if (look !== looks) return
     // A dead session: show the sign-in again rather than a broken plan.
-    if (/sign|auth|session/i.test(String(e.message))) {
+    if (e && e.code === 'UNAUTHORIZED') {
       state.signedIn = false
       renderAccount()
     }
-    throw e
-  }
-}
-
-async function refresh() {
-  try {
-    await loadBookings()
-    say('')
-  } catch (e) {
     fail(e)
   }
   render()
@@ -156,7 +164,6 @@ function renderAccount() {
   out.onclick = async () => {
     try {
       await holi.booking.logout()
-      await loadStatus()
       await refresh()
     } catch (e) {
       fail(e)
@@ -166,6 +173,8 @@ function renderAccount() {
 }
 
 async function sendLink() {
+  // Enter in the field reaches here while a login is already being watched.
+  if ($('sendLink').disabled) return
   const email = $('email').value.trim()
   if (!email) return $('email').focus()
   $('sendLink').disabled = true
@@ -176,7 +185,6 @@ async function sendLink() {
     if (r.signedIn) {
       $('signinStatus').textContent = ''
       $('pasteRow').hidden = true
-      await loadStatus()
       await refresh()
     } else {
       $('signinStatus').textContent = r.message || 'Check your email for the login link.'
@@ -191,6 +199,7 @@ async function sendLink() {
 }
 
 async function useLink() {
+  if ($('useLink').disabled) return
   const link = $('link').value.trim()
   if (!link) return $('link').focus()
   $('useLink').disabled = true
@@ -199,7 +208,6 @@ async function useLink() {
     $('link').value = ''
     $('pasteRow').hidden = true
     $('signinStatus').textContent = ''
-    await loadStatus()
     await refresh()
   } catch (e) {
     $('signinStatus').textContent = String(e.message || e)
@@ -222,6 +230,7 @@ function placeOf(room) {
 
 function roomState(room) {
   if (!state.signedIn) return { cls: 'unknown', text: 'Sign in to see bookings' }
+  if (state.bookingsDay !== state.day) return { cls: 'unknown', text: 'Loading…' }
   const { start, end } = slot()
   const clash = state.bookings.find((b) => b.roomId === room.id && overlaps(b, start, end))
   if (!clash) return { cls: 'free', text: 'Free' }
@@ -242,7 +251,8 @@ function timeline(room) {
     el.style.width = `${(right - left) * 100}%`
     return true
   }
-  for (const b of state.bookings.filter((x) => x.roomId === room.id)) {
+  const shown = state.bookingsDay === state.day ? state.bookings : []
+  for (const b of shown.filter((x) => x.roomId === room.id)) {
     const seg = document.createElement('span')
     seg.className = b.mine ? 'taken mine' : 'taken'
     if (place(seg, Date.parse(b.start), Date.parse(b.end))) bar.append(seg)
@@ -331,8 +341,8 @@ function renderSheet() {
 
   const list = $('sheetDay')
   list.replaceChildren()
+  if (!state.signedIn || state.bookingsDay !== state.day) return
   const day = state.bookings.filter((b) => b.roomId === room.id)
-  if (!state.signedIn) return
   if (day.length === 0) {
     const li = document.createElement('li')
     li.className = 'muted'
@@ -354,6 +364,8 @@ function renderSheet() {
 }
 
 async function book() {
+  // Enter in the title reaches here while a booking is on its way.
+  if ($('book').disabled) return
   const room = state.rooms.find((r) => r.id === state.selected)
   const title = $('title').value.trim()
   if (!room) return
@@ -369,16 +381,17 @@ async function book() {
       title,
       description: $('description').value.trim() || undefined,
     })
-    $('title').value = ''
-    $('description').value = ''
-    await loadBookings()
-    render()
-    say(`Booked ${shortName(room)}, ${hm(start)}–${hm(end)}.`)
   } catch (e) {
     fail(e)
+    return
   } finally {
     $('book').disabled = false
   }
+  $('title').value = ''
+  $('description').value = ''
+  // Booked, whatever the next look says: it is the line left showing.
+  await refresh()
+  say(`Booked ${shortName(room)}, ${hm(start)}–${hm(end)}.`)
 }
 
 // ── controls ────────────────────────────────────────────────────────────────
@@ -445,13 +458,8 @@ function buildControls() {
 // ── start ───────────────────────────────────────────────────────────────────
 async function main() {
   buildControls()
-  try {
-    const saved = await prefs.get('main').catch(() => null)
-    if (saved && saved.email) $('email').value = saved.email
-    await Promise.all([loadStatus(), loadRooms()])
-  } catch (e) {
-    fail(e)
-  }
+  const saved = await prefs.get('main').catch(() => null)
+  if (saved && saved.email) $('email').value = saved.email
   await refresh()
   // Others book too: look again every minute, and whenever Holi comes back.
   setInterval(refresh, 60_000)

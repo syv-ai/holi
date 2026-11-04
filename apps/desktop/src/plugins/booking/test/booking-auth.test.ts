@@ -119,6 +119,49 @@ describe('booking sign-in', () => {
     await expect(refused.accessToken()).rejects.toMatchObject({ kind: 'auth' })
   })
 
+  it('does not bring a session back that was signed out while it refreshed', async () => {
+    let answer: (t: AuthTokens) => void = () => {}
+    const refresh = () => new Promise<AuthTokens>((r) => (answer = r))
+    const store = memoryStore(tokens({ expiresAt: 0 }))
+    const auth = createBookingAuth({ api: fakeApi({ refresh }), store, now: () => 1 })
+    const inFlight = auth.accessToken()
+    await auth.signOut()
+    answer(tokens({ accessToken: 'new', expiresAt: 999_999 }))
+    await expect(inFlight).rejects.toMatchObject({ kind: 'auth' })
+    expect(store.held).toBeNull()
+  })
+
+  it('takes a session another refresh rotated in, rather than signing out', async () => {
+    const store = memoryStore(tokens({ expiresAt: 0 }))
+    const auth = createBookingAuth({
+      api: fakeApi({
+        // The token was spent by a refresh that wrote the file meanwhile.
+        refresh: async () => {
+          store.held = tokens({ accessToken: 'rotated', refreshToken: 'r2', expiresAt: 999_999 })
+          throw new BookingApiError('rejected', 'Invalid Refresh Token: Already Used')
+        },
+      }),
+      store,
+      now: () => 1,
+    })
+    expect((await auth.accessToken()).token).toBe('rotated')
+    expect(store.held?.refreshToken).toBe('r2')
+  })
+
+  it('reads a refused refresh as a sign-in to make again', async () => {
+    const store = memoryStore(tokens({ expiresAt: 0 }))
+    const auth = createBookingAuth({
+      api: fakeApi({
+        refresh: async () =>
+          Promise.reject(new BookingApiError('rejected', 'Invalid Refresh Token')),
+      }),
+      store,
+      now: () => 1,
+    })
+    await expect(auth.accessToken()).rejects.toMatchObject({ kind: 'auth' })
+    expect(store.held).toBeNull()
+  })
+
   it('forgets the session on sign-out even when the site does not answer', async () => {
     const store = memoryStore(tokens())
     const auth = createBookingAuth({

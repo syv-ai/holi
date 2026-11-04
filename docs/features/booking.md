@@ -35,7 +35,9 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   email sent, and `booking.finish` takes the link the person pastes.
 - **The session is per machine**, in `userData/booking-session.enc`, encrypted with
   `safeStorage`; never in a vault. Access tokens refresh a minute before they expire, single-flight
-  because refresh tokens rotate. A refused refresh signs out; a network failure does not.
+  because refresh tokens rotate. A refused refresh signs out, unless the file already holds a newer
+  session; a network failure does not; a refresh that lands after a sign-out or a new sign-in writes
+  nothing.
 - **Settings shows the sign-in.** The plugin's Room booking section of the settings tab says who
   this machine is signed in as, signs out, and signs in through the same `booking.login`, with the
   connected Google address offered as the email (read through a typed slice of `google.status`)
@@ -53,8 +55,8 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
 - **The app** is `Booking.local.app`, seeded once and kept on this machine. It places rooms by the
   number in their mailbox: the three meeting rooms on top, the two small MuteBoxes and the MuteBox
   Meet below, sized by how many fit; a room the site adds later lands under "Other rooms". Each
-  room shows its day as a bar with the chosen slot marked. It looks again every minute and when
-  Holi comes back to the front.
+  room shows its day as a bar with the chosen slot marked. It looks again, sign-in included, every
+  minute and when Holi comes back to the front.
 - **The agent** gets the shipped `room-booking` skill, and an `ask` rule on
   `holi booking book` merged into `.claude/settings.json`, so a booking never happens unseen.
 
