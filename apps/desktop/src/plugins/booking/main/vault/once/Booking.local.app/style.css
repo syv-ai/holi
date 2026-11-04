@@ -175,30 +175,10 @@ button:disabled {
   align-items: center;
   gap: 0.25rem;
 }
-/* A segmented control: Holi's tabs, a muted track with the choice raised. */
-.chips {
+.times {
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--muted);
-  border-radius: var(--radius);
-}
-.chips button {
-  min-height: calc(var(--control-h) - 4px);
-  padding: 0 0.625rem;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted-foreground);
-}
-.chips button:hover {
-  background: transparent;
-  color: var(--foreground);
-}
-.chips button[aria-checked='true'] {
-  background: var(--background);
-  color: var(--foreground);
-  border-color: var(--border);
-  box-shadow: 0 1px 2px color-mix(in srgb, black 8%, transparent);
+  align-items: center;
+  gap: 0.375rem;
 }
 .account {
   display: flex;
@@ -344,15 +324,12 @@ button:disabled {
   background: var(--tone);
 }
 
-/* The day: one block per half hour. */
+/* The day: one block per half hour, soft, with the chosen slot's blocks at
+   full strength and a bar under them. */
 .day-bar {
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
-}
-.timeline {
-  position: relative;
-  display: block;
+  gap: 0.25rem;
 }
 .cells {
   display: grid;
@@ -372,35 +349,37 @@ button:disabled {
   border-radius: 3px 5px 5px 3px;
 }
 .cell.open {
-  background: color-mix(in srgb, var(--free) 38%, var(--card));
+  background: color-mix(in srgb, var(--free) 22%, var(--card));
 }
 .cell.taken {
-  background: color-mix(in srgb, var(--taken) 72%, var(--card));
+  background: color-mix(in srgb, var(--taken) 32%, var(--card));
 }
 .cell.yours {
-  background: color-mix(in srgb, var(--yours) 70%, var(--card));
+  background: color-mix(in srgb, var(--yours) 40%, var(--card));
 }
 .cell.past {
-  opacity: 0.5;
+  opacity: 0.45;
 }
-/* The chosen slot, outlined over the blocks it covers. */
-.timeline .slot {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  border: 2px solid var(--foreground);
-  border-radius: 6px;
-  pointer-events: none;
+.cell.chosen.open {
+  background: color-mix(in srgb, var(--free) 70%, var(--card));
 }
-.timeline .now {
+.cell.chosen.taken {
+  background: color-mix(in srgb, var(--taken) 80%, var(--card));
+}
+.cell.chosen.yours {
+  background: var(--yours);
+}
+.track {
+  position: relative;
+  display: block;
+  height: 3px;
+}
+.track .slot {
   position: absolute;
-  top: -5px;
-  bottom: -5px;
-  width: 2px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--foreground);
-  pointer-events: none;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--tone);
 }
 .hours {
   position: relative;

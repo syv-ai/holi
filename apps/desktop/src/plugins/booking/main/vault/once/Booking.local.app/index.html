@@ -12,8 +12,11 @@
           <input id="day" type="date" aria-label="Day" />
           <button id="nextDay" class="icon" aria-label="Next day">›</button>
         </div>
-        <select id="start" aria-label="Start time"></select>
-        <div class="chips" id="lengths" role="radiogroup" aria-label="Length"></div>
+        <div class="times">
+          <select id="start" aria-label="Start time"></select>
+          <span class="muted" aria-hidden="true">–</span>
+          <select id="end" aria-label="End time"></select>
+        </div>
       </div>
       <div class="account" id="account"></div>
     </header>

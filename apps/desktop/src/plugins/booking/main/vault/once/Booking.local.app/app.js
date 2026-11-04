@@ -24,7 +24,6 @@ const ZONES = [
   { id: 'booths', label: 'MuteBoxes' },
   { id: 'other', label: 'Other rooms' },
 ]
-const LENGTHS = [30, 60, 90, 120]
 // The site's bookable day, 08:00 to 18:00: the timeline's span and the
 // start times offered. Days and times here are on this machine's clock,
 // which is the office's (Copenhagen and Oslo keep the same time) for anyone
@@ -39,8 +38,8 @@ const state = {
   bookings: [], // the day in bookingsDay
   bookingsDay: null,
   day: today(),
-  start: nextHalfHour(),
-  minutes: 60,
+  start: nextHalfHour(), // minutes after midnight, in quarter hours
+  minutes: 60, // the length: an hour unless the person picks another end
   selected: null, // a room id
 }
 
@@ -104,7 +103,7 @@ function followToday() {
     state.day = now
     state.start = nextHalfHour()
     $('day').value = now
-    $('start').value = String(state.start)
+    syncTimes()
   }
   seenToday = now
 }
@@ -283,7 +282,8 @@ function freeFrom(roomId, clash) {
 
 // The room's day as half-hour blocks, the site's own slots: green when free,
 // red when taken, the link colour when it is yours, faded once it has
-// passed. The chosen slot is outlined over them, and today has a line at now.
+// passed. The blocks the chosen slot covers stand out at full strength, with
+// a bar under them in the room's state colour.
 const HALF_HOUR = 30 * 60_000
 
 function timeline(room) {
@@ -295,32 +295,26 @@ function timeline(room) {
   const mine = shown.filter((b) => b.roomId === room.id)
   const known = state.signedIn && state.bookingsDay === state.day
 
-  const bar = document.createElement('span')
-  bar.className = 'timeline'
+  const { start, end } = slot()
   const cells = document.createElement('span')
   cells.className = 'cells'
   for (let t = from; t < to; t += HALF_HOUR) {
     const cell = document.createElement('span')
     const taken = mine.find((b) => overlaps(b, new Date(t), new Date(t + HALF_HOUR)))
     const kind = !known ? 'unknown' : taken ? (taken.mine ? 'yours' : 'taken') : 'open'
-    cell.className = `cell ${kind}${t + HALF_HOUR <= now ? ' past' : ''}`
+    const chosen = t < end.getTime() && t + HALF_HOUR > start.getTime()
+    cell.className = `cell ${kind}${chosen ? ' chosen' : t + HALF_HOUR <= now ? ' past' : ''}`
     cells.append(cell)
   }
-  bar.append(cells)
 
-  const { start, end } = slot()
+  const track = document.createElement('span')
+  track.className = 'track'
   if (end.getTime() > from && start.getTime() < to) {
     const mark = document.createElement('span')
     mark.className = 'slot'
     mark.style.left = pct(start.getTime())
     mark.style.right = `calc(100% - ${pct(end.getTime())})`
-    bar.append(mark)
-  }
-  if (now > from && now < to) {
-    const line = document.createElement('span')
-    line.className = 'now'
-    line.style.left = pct(now)
-    bar.append(line)
+    track.append(mark)
   }
 
   // Every other hour under the bar, each under its own boundary.
@@ -337,7 +331,7 @@ function timeline(room) {
   }
   const wrap = document.createElement('span')
   wrap.className = 'day-bar'
-  wrap.append(bar, hours)
+  wrap.append(cells, track, hours)
   return wrap
 }
 
@@ -471,38 +465,50 @@ async function book() {
 }
 
 // ── controls ────────────────────────────────────────────────────────────────
+function clock(m) {
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`
+}
+function length(m) {
+  const h = Math.floor(m / 60)
+  if (h === 0) return `${m} min`
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`
+}
+
+/** The end list runs from a quarter hour after the start to the end of the
+ *  day, each with its length; picking one sets the length. */
+function syncTimes() {
+  state.minutes = Math.min(state.minutes, DAY_END * 60 - state.start)
+  $('start').value = String(state.start)
+  const endSel = $('end')
+  endSel.replaceChildren()
+  for (let m = state.start + 15; m <= DAY_END * 60; m += 15) {
+    const o = document.createElement('option')
+    o.value = String(m)
+    o.textContent = `${clock(m)}  (${length(m - state.start)})`
+    endSel.append(o)
+  }
+  endSel.value = String(state.start + state.minutes)
+}
+
 function buildControls() {
   const startSel = $('start')
   for (let m = DAY_START * 60; m < DAY_END * 60; m += 15) {
     const o = document.createElement('option')
     o.value = String(m)
-    o.textContent = `${pad(Math.floor(m / 60))}:${pad(m % 60)}`
+    o.textContent = clock(m)
     startSel.append(o)
   }
-  startSel.value = String(state.start)
+  // A new start keeps the length, cut short at the end of the day.
   startSel.onchange = () => {
     state.start = Number(startSel.value)
+    syncTimes()
     render()
   }
-
-  const chips = $('lengths')
-  const paint = () => {
-    for (const b of chips.children)
-      b.setAttribute('aria-checked', String(Number(b.dataset.m) === state.minutes))
+  $('end').onchange = () => {
+    state.minutes = Number($('end').value) - state.start
+    render()
   }
-  for (const m of LENGTHS) {
-    const b = document.createElement('button')
-    b.setAttribute('role', 'radio')
-    b.dataset.m = String(m)
-    b.textContent = m < 60 ? `${m} min` : `${m / 60} h`.replace('.5 h', '½ h')
-    b.onclick = () => {
-      state.minutes = m
-      paint()
-      render()
-    }
-    chips.append(b)
-  }
-  paint()
+  syncTimes()
 
   const dayInput = $('day')
   dayInput.value = state.day

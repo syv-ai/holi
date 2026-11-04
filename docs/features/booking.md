@@ -60,9 +60,11 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   number in their mailbox: the three meeting rooms on top, the two small MuteBoxes and the MuteBox
   Meet below, sized by how many fit; a room the site adds later lands under "Other rooms". Each
   room shows its day, 08 to 18, as the site's half-hour blocks (free, taken, yours, faded once
-  past) with the chosen slot outlined and a line at now, and says how long it stays free or when
-  it is next free. It looks again, sign-in included, every minute and when Holi comes back to the front; a
-  plan left open on today moves to the new day at midnight.
+  past), with the blocks the chosen slot covers at full strength and a bar under its exact span,
+  and says how long it stays free or when it is next free. A slot is a start and an end, each in
+  quarter hours; a new start keeps the length, an hour by default. It looks again, sign-in
+  included, every minute and when Holi comes back to the front; a plan left open on today moves
+  to the new day at midnight.
 - **The agent** gets the shipped `room-booking` skill, and an `ask` rule on
   `holi booking book` merged into `.claude/settings.json`, so a booking never happens unseen.
 
