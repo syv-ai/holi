@@ -187,6 +187,17 @@ describe('booking site client', () => {
     ).rejects.toMatchObject({ kind: 'network' })
   })
 
+  it('takes any 2xx as the booking made, whatever its body', async () => {
+    const f = fakeFetch(() => new Response('<html>Created</html>', { status: 201 }))
+    await expect(
+      createBookingApi(SITE, f.fetch).createBooking(
+        SESSION,
+        { roomId: 'r1', title: 'x', start: new Date(), end: new Date() },
+        'Europe/Oslo',
+      ),
+    ).resolves.toBeUndefined()
+  })
+
   it('passes on why the site refused a booking', async () => {
     const f = fakeFetch(() => json({ error: 'Room is not available' }, 409))
     await expect(

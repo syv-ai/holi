@@ -134,7 +134,7 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
    * cookie the site's pages carry, as those pages send it. A redirect is the
    * site's middleware sending a signed-out caller to its login page.
    */
-  async function siteJson(path: string, session: AuthTokens, body?: unknown): Promise<unknown> {
+  async function siteRequest(path: string, session: AuthTokens, body?: unknown): Promise<Response> {
     const res = await send(`${site.base}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
@@ -148,7 +148,7 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
       throw new BookingApiError('auth', 'the booking site asked to sign in again', res.status)
     }
     if (!res.ok) throw await failure(res)
-    return readJson(res)
+    return res
   }
 
   return {
@@ -214,9 +214,11 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
     },
 
     async schedule(session, roomId, day) {
-      const body = (await siteJson(
-        `/api/rooms/${encodeURIComponent(roomId)}/schedule?date=${encodeURIComponent(day)}`,
-        session,
+      const body = (await readJson(
+        await siteRequest(
+          `/api/rooms/${encodeURIComponent(roomId)}/schedule?date=${encodeURIComponent(day)}`,
+          session,
+        ),
       )) as { timezone?: unknown; time_slots?: unknown } | null
       return {
         timezone: typeof body?.timezone === 'string' ? body.timezone : site.timeZone,
@@ -225,7 +227,9 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
     },
 
     async createBooking(session, b, timeZone) {
-      await siteJson('/api/bookings', session, {
+      // Any 2xx is the booking made; its body is not read, so an answer that
+      // is not JSON never reports a booking that was made as a failure.
+      await siteRequest('/api/bookings', session, {
         room_id: b.roomId,
         title: b.title,
         description: b.description ?? null,
