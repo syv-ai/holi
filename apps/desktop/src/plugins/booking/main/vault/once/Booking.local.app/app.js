@@ -1,0 +1,434 @@
+// Booking: the Garage rooms as a plan, free or busy for the slot you pick,
+// and a booking in two clicks. Everything goes through holi.booking, which
+// holds the sign-in in Holi (never in this app) and talks to the site.
+const $ = (id) => document.getElementById(id)
+const prefs = holi.store('prefs')
+
+// Where each room sits, by the number in its mailbox (Garage4@…): the three
+// meeting rooms on top, the two small MuteBoxes and the MuteBox Meet below.
+// A room the site adds later lands under "Other rooms".
+const LAYOUT = {
+  1: { zone: 'large', kind: 'Meeting room' },
+  2: { zone: 'large', kind: 'Meeting room' },
+  3: { zone: 'large', kind: 'Meeting room' },
+  4: { zone: 'booths', kind: 'MuteBox', small: true },
+  5: { zone: 'booths', kind: 'MuteBox', small: true },
+  6: { zone: 'booths', kind: 'MuteBox Meet' },
+}
+const ZONES = [
+  { id: 'large', label: 'Meeting rooms' },
+  { id: 'booths', label: 'MuteBoxes' },
+  { id: 'other', label: 'Other rooms' },
+]
+const LENGTHS = [30, 60, 90, 120]
+const DAY_START = 7 // the timeline's first hour
+const DAY_END = 20 // and its last
+
+const state = {
+  signedIn: false,
+  email: null,
+  rooms: [],
+  bookings: [], // the chosen day's
+  day: today(),
+  start: nextHalfHour(),
+  minutes: 60,
+  selected: null, // a room id
+}
+
+// ── time ────────────────────────────────────────────────────────────────────
+function today() {
+  const d = new Date()
+  return ymd(d)
+}
+function ymd(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+function pad(n) {
+  return String(n).padStart(2, '0')
+}
+function nextHalfHour() {
+  const d = new Date()
+  const m = d.getHours() * 60 + d.getMinutes()
+  const next = Math.ceil((m + 1) / 30) * 30
+  return Math.min(Math.max(next, DAY_START * 60), (DAY_END - 1) * 60)
+}
+/** A local day plus minutes after midnight, as a Date. */
+function at(day, minutes) {
+  const [y, mo, d] = day.split('-').map(Number)
+  return new Date(y, mo - 1, d, Math.floor(minutes / 60), minutes % 60)
+}
+function hm(date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+function slot() {
+  const start = at(state.day, state.start)
+  return { start, end: new Date(start.getTime() + state.minutes * 60_000) }
+}
+function overlaps(b, from, to) {
+  return new Date(b.start) < to && new Date(b.end) > from
+}
+function prettyDay(day) {
+  return at(day, 0).toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+}
+
+// ── status line ─────────────────────────────────────────────────────────────
+function say(text) {
+  $('status').textContent = text || ''
+}
+function fail(e) {
+  say(String(e && e.message ? e.message : e))
+  holi.log(String(e && e.stack ? e.stack : e))
+}
+
+// ── loading ─────────────────────────────────────────────────────────────────
+async function loadStatus() {
+  const s = await holi.booking.status()
+  state.signedIn = s.signedIn
+  state.email = s.email
+  renderAccount()
+}
+
+async function loadRooms() {
+  state.rooms = await holi.booking.rooms()
+}
+
+async function loadBookings() {
+  if (!state.signedIn) {
+    state.bookings = []
+    return
+  }
+  const from = at(state.day, 0)
+  const to = new Date(from.getTime() + 24 * 3600_000)
+  try {
+    state.bookings = await holi.booking.bookings({ from: from.toISOString(), to: to.toISOString() })
+  } catch (e) {
+    // A dead session: show the sign-in again rather than a broken plan.
+    if (/sign|auth|session/i.test(String(e.message))) {
+      state.signedIn = false
+      renderAccount()
+    }
+    throw e
+  }
+}
+
+async function refresh() {
+  try {
+    await loadBookings()
+    say('')
+  } catch (e) {
+    fail(e)
+  }
+  render()
+}
+
+// ── account ─────────────────────────────────────────────────────────────────
+function renderAccount() {
+  const el = $('account')
+  el.replaceChildren()
+  $('signin').hidden = state.signedIn
+  if (!state.signedIn) return
+  const who = document.createElement('span')
+  who.className = 'muted'
+  who.textContent = state.email || 'Signed in'
+  const out = document.createElement('button')
+  out.className = 'link'
+  out.textContent = 'Sign out'
+  out.onclick = async () => {
+    try {
+      await holi.booking.logout()
+      await loadStatus()
+      await refresh()
+    } catch (e) {
+      fail(e)
+    }
+  }
+  el.append(who, out)
+}
+
+async function sendLink() {
+  const email = $('email').value.trim()
+  if (!email) return $('email').focus()
+  $('sendLink').disabled = true
+  $('signinStatus').textContent = 'Sending the login email, then watching Gmail for it…'
+  try {
+    await prefs.put('main', { email })
+    const r = await holi.booking.login(email)
+    if (r.signedIn) {
+      $('signinStatus').textContent = ''
+      $('pasteRow').hidden = true
+      await loadStatus()
+      await refresh()
+    } else {
+      $('signinStatus').textContent = r.message || 'Check your email for the login link.'
+      $('pasteRow').hidden = false
+      $('link').focus()
+    }
+  } catch (e) {
+    $('signinStatus').textContent = String(e.message || e)
+  } finally {
+    $('sendLink').disabled = false
+  }
+}
+
+async function useLink() {
+  const link = $('link').value.trim()
+  if (!link) return $('link').focus()
+  $('useLink').disabled = true
+  try {
+    await holi.booking.finish(link)
+    $('link').value = ''
+    $('pasteRow').hidden = true
+    $('signinStatus').textContent = ''
+    await loadStatus()
+    await refresh()
+  } catch (e) {
+    $('signinStatus').textContent = String(e.message || e)
+  } finally {
+    $('useLink').disabled = false
+  }
+}
+
+// ── the plan ────────────────────────────────────────────────────────────────
+/** "Garage 4 – (MuteBox)" and "Garage1" both read as "Garage 4", "Garage 1":
+ *  the kind is shown on its own line. */
+function shortName(room) {
+  return room.name.replace(/\s*[–-]?\s*\(.*\)\s*$/, '').replace(/^garage\s*(\d+)/i, 'Garage $1')
+}
+
+function placeOf(room) {
+  const m = /garage\s*(\d+)/i.exec(room.email) || /(\d+)/.exec(room.name)
+  return (m && LAYOUT[Number(m[1])]) || { zone: 'other', kind: 'Room' }
+}
+
+function roomState(room) {
+  if (!state.signedIn) return { cls: 'unknown', text: 'Sign in to see bookings' }
+  const { start, end } = slot()
+  const clash = state.bookings.find((b) => b.roomId === room.id && overlaps(b, start, end))
+  if (!clash) return { cls: 'free', text: 'Free' }
+  if (clash.mine) return { cls: 'mine', text: `Yours: ${clash.title}` }
+  return { cls: 'busy', text: `Busy until ${hm(new Date(clash.end))}` }
+}
+
+function timeline(room) {
+  const bar = document.createElement('div')
+  bar.className = 'timeline'
+  const from = at(state.day, DAY_START * 60).getTime()
+  const span = (DAY_END - DAY_START) * 3600_000
+  const place = (el, s, e) => {
+    const left = Math.max(0, (s - from) / span)
+    const right = Math.min(1, (e - from) / span)
+    if (right <= left) return false
+    el.style.left = `${left * 100}%`
+    el.style.width = `${(right - left) * 100}%`
+    return true
+  }
+  for (const b of state.bookings.filter((x) => x.roomId === room.id)) {
+    const seg = document.createElement('span')
+    seg.className = b.mine ? 'taken mine' : 'taken'
+    if (place(seg, Date.parse(b.start), Date.parse(b.end))) bar.append(seg)
+  }
+  const { start, end } = slot()
+  const mark = document.createElement('span')
+  mark.className = 'slot'
+  if (place(mark, start.getTime(), end.getTime())) bar.append(mark)
+  return bar
+}
+
+function roomTile(room) {
+  const place = placeOf(room)
+  const st = roomState(room)
+  const tile = document.createElement('button')
+  tile.className = `room ${st.cls}${place.small ? ' small' : ''}`
+  tile.setAttribute('aria-pressed', String(state.selected === room.id))
+  tile.onclick = () => select(room.id)
+
+  const head = document.createElement('div')
+  const name = document.createElement('div')
+  name.className = 'name'
+  name.textContent = shortName(room)
+  const kind = document.createElement('div')
+  kind.className = 'kind'
+  kind.textContent = place.kind + (room.capacity ? ` · ${room.capacity} people` : '')
+  head.append(name, kind)
+
+  const foot = document.createElement('div')
+  const text = document.createElement('span')
+  text.className = 'state'
+  text.textContent = st.text
+  foot.append(text)
+
+  tile.append(head, timeline(room), foot)
+  return tile
+}
+
+function render() {
+  const plan = $('plan')
+  plan.replaceChildren()
+  for (const zone of ZONES) {
+    const rooms = state.rooms.filter((r) => placeOf(r).zone === zone.id)
+    if (rooms.length === 0) continue
+    const label = document.createElement('h2')
+    label.className = 'zone-label'
+    label.textContent = zone.label
+    const grid = document.createElement('div')
+    grid.className = `zone ${zone.id}`
+    grid.append(...rooms.map(roomTile))
+    plan.append(label, grid)
+  }
+  renderSheet()
+}
+
+// ── the booking sheet ───────────────────────────────────────────────────────
+function select(id) {
+  state.selected = state.selected === id ? null : id
+  render()
+  if (state.selected && !$('sheetBook').hidden) $('title').focus()
+}
+
+function renderSheet() {
+  const room = state.rooms.find((r) => r.id === state.selected)
+  $('sheet').hidden = !room
+  if (!room) return
+  const { start, end } = slot()
+  const st = roomState(room)
+  $('sheetRoom').textContent = shortName(room)
+  $('sheetWhen').textContent = ` · ${prettyDay(state.day)}, ${hm(start)}–${hm(end)}`
+  $('sheetBook').hidden = st.cls !== 'free'
+
+  const list = $('sheetDay')
+  list.replaceChildren()
+  const day = state.bookings.filter((b) => b.roomId === room.id)
+  if (!state.signedIn) return
+  if (day.length === 0) {
+    const li = document.createElement('li')
+    li.className = 'muted'
+    li.textContent = 'Nothing booked this day.'
+    list.append(li)
+  }
+  for (const b of day) {
+    const li = document.createElement('li')
+    if (b.mine) li.className = 'mine'
+    const t = document.createElement('span')
+    t.className = 'time'
+    t.textContent = `${hm(new Date(b.start))}–${hm(new Date(b.end))}`
+    const w = document.createElement('span')
+    w.className = 'what'
+    w.textContent = b.title + (b.mine ? ' (yours)' : b.organizer ? ` · ${b.organizer}` : '')
+    li.append(t, w)
+    list.append(li)
+  }
+}
+
+async function book() {
+  const room = state.rooms.find((r) => r.id === state.selected)
+  const title = $('title').value.trim()
+  if (!room) return
+  if (!title) return $('title').focus()
+  const { start, end } = slot()
+  $('book').disabled = true
+  say(`Booking ${shortName(room)}…`)
+  try {
+    await holi.booking.book({
+      room: room.id,
+      start: start.toISOString(),
+      end: end.toISOString(),
+      title,
+      description: $('description').value.trim() || undefined,
+    })
+    $('title').value = ''
+    $('description').value = ''
+    await loadBookings()
+    render()
+    say(`Booked ${shortName(room)}, ${hm(start)}–${hm(end)}.`)
+  } catch (e) {
+    fail(e)
+  } finally {
+    $('book').disabled = false
+  }
+}
+
+// ── controls ────────────────────────────────────────────────────────────────
+function buildControls() {
+  const startSel = $('start')
+  for (let m = DAY_START * 60; m < DAY_END * 60; m += 15) {
+    const o = document.createElement('option')
+    o.value = String(m)
+    o.textContent = `${pad(Math.floor(m / 60))}:${pad(m % 60)}`
+    startSel.append(o)
+  }
+  startSel.value = String(state.start)
+  startSel.onchange = () => {
+    state.start = Number(startSel.value)
+    render()
+  }
+
+  const chips = $('lengths')
+  const paint = () => {
+    for (const b of chips.children)
+      b.setAttribute('aria-checked', String(Number(b.dataset.m) === state.minutes))
+  }
+  for (const m of LENGTHS) {
+    const b = document.createElement('button')
+    b.setAttribute('role', 'radio')
+    b.dataset.m = String(m)
+    b.textContent = m < 60 ? `${m} min` : `${m / 60} h`.replace('.5 h', '½ h')
+    b.onclick = () => {
+      state.minutes = m
+      paint()
+      render()
+    }
+    chips.append(b)
+  }
+  paint()
+
+  const dayInput = $('day')
+  dayInput.value = state.day
+  const setDay = (day) => {
+    state.day = day
+    dayInput.value = day
+    refresh()
+  }
+  dayInput.onchange = () => dayInput.value && setDay(dayInput.value)
+  const shift = (n) => {
+    const d = at(state.day, 0)
+    d.setDate(d.getDate() + n)
+    setDay(ymd(d))
+  }
+  $('prevDay').onclick = () => shift(-1)
+  $('nextDay').onclick = () => shift(1)
+
+  // No <form>: an app's frame may not submit one, so Enter is handled here.
+  const onEnter = (el, fn) => el.addEventListener('keydown', (e) => e.key === 'Enter' && fn())
+  $('sendLink').onclick = sendLink
+  onEnter($('email'), sendLink)
+  $('useLink').onclick = useLink
+  onEnter($('link'), useLink)
+  $('book').onclick = book
+  onEnter($('title'), book)
+  $('closeSheet').onclick = () => select(state.selected)
+}
+
+// ── start ───────────────────────────────────────────────────────────────────
+async function main() {
+  buildControls()
+  try {
+    const saved = await prefs.get('main').catch(() => null)
+    if (saved && saved.email) $('email').value = saved.email
+    await Promise.all([loadStatus(), loadRooms()])
+  } catch (e) {
+    fail(e)
+  }
+  await refresh()
+  // Others book too: look again every minute, and whenever Holi comes back.
+  setInterval(refresh, 60_000)
+  document.addEventListener(
+    'visibilitychange',
+    () => document.visibilityState === 'visible' && refresh(),
+  )
+}
+
+main()

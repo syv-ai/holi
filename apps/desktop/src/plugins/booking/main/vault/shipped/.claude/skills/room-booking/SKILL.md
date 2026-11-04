@@ -1,0 +1,43 @@
+---
+name: room-booking
+description: See and book the office meeting rooms (Garage 1–3, the MuteBoxes and the MuteBox Meet) at booking.birdsatfive.dk. Use whenever the user asks for a room, whether a room is free, or what is booked.
+---
+
+# Room booking
+
+Holi is signed in to the office's booking site on the user's behalf. One
+command, `holi booking`, reads and books the rooms. Everything prints text;
+add `--json` for JSON.
+
+```sh
+holi booking status                      # signed in? as whom
+holi booking rooms                       # name, mailbox, id
+holi booking bookings                    # today's bookings, every room
+holi booking bookings <from> <to>        # a window, ISO instants
+holi booking book <room> <start> <end> "<title>" ["<description>"]
+```
+
+- `<room>` is a name (`"Garage 2"`), a number (`2`), a mailbox or an id.
+- Times are ISO instants **with an offset**: `2026-11-05T10:00:00+01:00`.
+  Work out the user's offset from `date +%z`; never send a bare local time.
+- Check `holi booking bookings` for the window before you book, and say what
+  you are about to book. `book` refuses a slot it can see is taken.
+- Holi asks the user before every `book`. That prompt is expected.
+
+## The rooms
+
+| Room                    | What it is                         |
+| ----------------------- | ---------------------------------- |
+| Garage 1, 2, 3          | Large meeting rooms                |
+| Garage 4, 5 (MuteBox)   | Small one-person booths, for calls |
+| Garage 6 (MuteBox Meet) | A larger booth for a small meeting |
+
+## Signing in
+
+If a command says the user is not signed in, run
+`holi booking login <their email>`. It emails a login link and, when Google
+is connected, picks it up from Gmail by itself (it can take a minute). If it
+answers that the email has not arrived, ask the user to paste the link from
+the email, then run `holi booking finish "<link>"`.
+
+The user can also book visually: `holi apps open Booking.local.app`.

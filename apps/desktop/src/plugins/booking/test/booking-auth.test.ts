@@ -1,0 +1,132 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
+import { BookingApiError, type AuthTokens, type BookingApi } from '../main/api'
+import { createBookingAuth } from '../main/auth'
+import type { SessionStore } from '../main/session-store'
+
+const tokens = (over: Partial<AuthTokens> = {}): AuthTokens => ({
+  accessToken: 'access',
+  refreshToken: 'refresh',
+  expiresAt: 10_000_000,
+  userId: 'user-1',
+  email: 'me@example.test',
+  ...over,
+})
+
+function memoryStore(
+  initial: AuthTokens | null = null,
+): SessionStore & { held: AuthTokens | null } {
+  const s = {
+    held: initial,
+    read: async () => s.held,
+    write: async (t: AuthTokens) => void (s.held = t),
+    clear: async () => void (s.held = null),
+  }
+  return s
+}
+
+function fakeApi(over: Partial<BookingApi> = {}): BookingApi {
+  const no = () => Promise.reject(new Error('not called'))
+  return {
+    sendLoginEmail: vi.fn(async () => {}),
+    followLoginLink: no,
+    exchangeCode: no,
+    verifyCode: no,
+    refresh: no,
+    signOut: async () => {},
+    rooms: no,
+    bookings: no,
+    createBooking: no,
+    ...over,
+  }
+}
+
+describe('booking sign-in', () => {
+  it('sends a challenge only the verifier it kept can answer', async () => {
+    let challenge = ''
+    let verifier = ''
+    const api = fakeApi({
+      sendLoginEmail: async (_email, c) => void (challenge = c),
+      followLoginLink: async () => ({ code: 'abc' }),
+      exchangeCode: async (_code, v) => {
+        verifier = v
+        return tokens()
+      },
+    })
+    const store = memoryStore()
+    const auth = createBookingAuth({ api, store, now: () => 1000 })
+    await auth.start('me@example.test')
+    expect(auth.pending()).toEqual({ email: 'me@example.test', sentAt: 1000 })
+    await auth.finish('https://booking.example.test/auth/v1/verify?token=x')
+    expect(createHash('sha256').update(verifier).digest('base64url')).toBe(challenge)
+    expect(store.held).toMatchObject({ accessToken: 'access' })
+    expect(auth.pending()).toBeNull()
+  })
+
+  it('refuses a link to a login it did not start', async () => {
+    const auth = createBookingAuth({
+      api: fakeApi({ followLoginLink: async () => ({ code: 'abc' }) }),
+      store: memoryStore(),
+    })
+    await expect(auth.finish('https://booking.example.test/callback?code=abc')).rejects.toThrow(
+      /did not start/,
+    )
+  })
+
+  it('finishes with a typed code for the pending email', async () => {
+    const verifyCode = vi.fn(async () => tokens({ email: '' }))
+    const store = memoryStore()
+    const auth = createBookingAuth({ api: fakeApi({ verifyCode }), store })
+    await auth.start('me@example.test')
+    await auth.finish(' 123456 ')
+    expect(verifyCode).toHaveBeenCalledWith('me@example.test', '123456')
+    // The site's answer had no email; the one we asked with fills it in.
+    expect(store.held?.email).toBe('me@example.test')
+  })
+
+  it('refreshes a token about to expire, once for racing callers', async () => {
+    let t = 0
+    const refresh = vi.fn(async () => tokens({ accessToken: 'new', expiresAt: 999_999 }))
+    const store = memoryStore(tokens({ expiresAt: 200_000 }))
+    const auth = createBookingAuth({ api: fakeApi({ refresh }), store, now: () => t })
+    expect((await auth.accessToken()).token).toBe('access')
+    expect(refresh).not.toHaveBeenCalled()
+    // A minute from expiry, less a second.
+    t = 200_000 - 59_000
+    const [a, b] = await Promise.all([auth.accessToken(), auth.accessToken()])
+    expect(a.token).toBe('new')
+    expect(b.token).toBe('new')
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('signs out on a refused refresh, and stays signed in through a network failure', async () => {
+    const store = memoryStore(tokens({ expiresAt: 0 }))
+    const offline = createBookingAuth({
+      api: fakeApi({ refresh: async () => Promise.reject(new BookingApiError('network', 'down')) }),
+      store,
+      now: () => 1,
+    })
+    await expect(offline.accessToken()).rejects.toThrow('down')
+    expect(store.held).not.toBeNull()
+
+    const refused = createBookingAuth({
+      api: fakeApi({ refresh: async () => Promise.reject(new BookingApiError('auth', 'revoked')) }),
+      store,
+      now: () => 1,
+    })
+    await expect(refused.accessToken()).rejects.toThrow('revoked')
+    expect(store.held).toBeNull()
+    await expect(refused.accessToken()).rejects.toMatchObject({ kind: 'auth' })
+  })
+
+  it('forgets the session on sign-out even when the site does not answer', async () => {
+    const store = memoryStore(tokens())
+    const auth = createBookingAuth({
+      api: fakeApi({ signOut: async () => Promise.reject(new Error('offline')) }),
+      store,
+    })
+    await auth.signOut()
+    expect(store.held).toBeNull()
+    expect(await auth.current()).toBeNull()
+  })
+})
