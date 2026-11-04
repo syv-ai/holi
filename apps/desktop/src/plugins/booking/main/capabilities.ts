@@ -408,16 +408,10 @@ async function site<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function instant(p: Record<string, unknown>, key: string): Date {
-  const d = optionalInstant(p, key)
-  if (d === undefined) throw new CapabilityError('BAD_REQUEST', `\`${key}\` is required`)
-  return d
-}
-
-function optionalInstant(p: Record<string, unknown>, key: string): Date | undefined {
-  const raw = optionalStringParam(p, key)
-  if (raw === undefined) return undefined
+  const raw = optionalStringParam(p, key)?.trim()
+  if (raw === undefined) throw new CapabilityError('BAD_REQUEST', `\`${key}\` is required`)
   // An instant names its offset; a bare local time would mean main's zone.
-  if (!/(Z|[+-]\d\d:?\d\d)$/i.test(raw.trim())) {
+  if (!/(Z|[+-]\d\d:?\d\d)$/i.test(raw)) {
     throw new CapabilityError(
       'BAD_REQUEST',
       `\`${key}\` must be an ISO instant with an offset, like 2026-11-05T10:00:00+01:00`,

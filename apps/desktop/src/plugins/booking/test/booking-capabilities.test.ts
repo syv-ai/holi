@@ -116,7 +116,8 @@ describe('booking capabilities', () => {
     const { run, createBooking } = setup({ schedules: { 'room-1': [busy('11:00')] } })
     const result = await run('booking.book', {
       room: 'garage 2',
-      start: '2026-11-05T10:00:00Z',
+      // A pasted argument may carry spaces around it.
+      start: ' 2026-11-05T10:00:00Z ',
       end: '2026-11-05T11:00:00+00:00',
       title: '  Client call ',
     })

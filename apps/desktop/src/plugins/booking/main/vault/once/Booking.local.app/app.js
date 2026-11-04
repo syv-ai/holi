@@ -93,6 +93,22 @@ function fail(e) {
   holi.log(String(e && e.stack ? e.stack : e))
 }
 
+// The day this app last took for today. A plan left open on today moves to
+// the new day at midnight, with the next start time, rather than offering
+// slots that have passed.
+let seenToday = state.day
+function followToday() {
+  const now = today()
+  if (now === seenToday) return
+  if (state.day === seenToday) {
+    state.day = now
+    state.start = nextHalfHour()
+    $('day').value = now
+    $('start').value = String(state.start)
+  }
+  seenToday = now
+}
+
 // ── loading ─────────────────────────────────────────────────────────────────
 async function loadStatus() {
   const s = await holi.booking.status()
@@ -129,6 +145,7 @@ let looks = 0
 /** Look again: the sign-in (it may have changed in Holi's settings), the
  *  rooms if they have not loaded yet, and the chosen day's bookings. */
 async function refresh() {
+  followToday()
   const look = ++looks
   const day = state.day
   try {
@@ -244,7 +261,18 @@ function roomState(room) {
   const clash = state.bookings.find((b) => b.roomId === room.id && overlaps(b, start, end))
   if (!clash) return { cls: 'free', text: 'Free' }
   if (clash.mine) return { cls: 'mine', text: `Yours: ${clash.title}` }
-  return { cls: 'busy', text: `Busy until ${hm(new Date(clash.end))}` }
+  return { cls: 'busy', text: `Busy until ${hm(new Date(freeFrom(room.id, clash)))}` }
+}
+
+/** When the room is next free after `clash`: bookings back to back, or
+ *  overlapping, are one stretch. A room's bookings come in time order. */
+function freeFrom(roomId, clash) {
+  let until = Date.parse(clash.end)
+  for (const b of state.bookings) {
+    if (b.roomId !== roomId || Date.parse(b.start) > until) continue
+    until = Math.max(until, Date.parse(b.end))
+  }
+  return until
 }
 
 function timeline(room) {

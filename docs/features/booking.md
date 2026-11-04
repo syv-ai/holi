@@ -59,8 +59,9 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
 - **The app** is `Booking.local.app`, seeded once and kept on this machine. It places rooms by the
   number in their mailbox: the three meeting rooms on top, the two small MuteBoxes and the MuteBox
   Meet below, sized by how many fit; a room the site adds later lands under "Other rooms". Each
-  room shows its day as a bar with the chosen slot marked. It looks again, sign-in included, every
-  minute and when Holi comes back to the front.
+  room shows its day as a bar with the chosen slot marked, and a busy room says when it is next
+  free. It looks again, sign-in included, every minute and when Holi comes back to the front; a
+  plan left open on today moves to the new day at midnight.
 - **The agent** gets the shipped `room-booking` skill, and an `ask` rule on
   `holi booking book` merged into `.claude/settings.json`, so a booking never happens unseen.
 
