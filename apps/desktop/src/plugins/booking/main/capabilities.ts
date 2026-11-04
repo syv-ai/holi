@@ -26,7 +26,7 @@ import {
 } from '../../../main/plugin-api'
 import { BookingApiError, type BookingApi, type Room } from './api'
 import type { BookingAuth } from './auth'
-import { waitForLoginSecret, type MailLookup } from './login-mail'
+import { secretText, waitForLoginSecret, type MailLookup } from './login-mail'
 import { busyIntervals, localDay, toLocal, type BusyInterval } from './schedule'
 import type { BookingSite } from './site'
 
@@ -128,38 +128,56 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
         // Still this login's email: a pasted link, a newer login or a sign-out
         // ends it, and then there is nothing left to watch for.
         const ours = () => deps.auth.pending()?.sentAt === sent.sentAt
-        let secret
-        try {
-          secret = await waitForLoginSecret(deps.mailFor(ctx.remote), host, sent.sentAt, {
-            ...wait,
-            stop: () => !ours(),
+        // Links the site refused: an older login's email can land within the
+        // clock slack, and this login's own is still on its way.
+        const refused = new Set<string>()
+        for (;;) {
+          let secret
+          try {
+            secret = await waitForLoginSecret(deps.mailFor(ctx.remote), host, sent.sentAt, {
+              ...wait,
+              stop: () => !ours(),
+              skip: refused,
+            })
+          } catch (err) {
+            return {
+              ...(await status()),
+              sent: true,
+              message: `Gmail could not be read here (${err instanceof Error ? err.message : String(err)}). ${PASTE}`,
+            }
+          }
+          if (!ours()) {
+            const settled = await status()
+            return {
+              ...settled,
+              sent: true,
+              message: settled.signedIn
+                ? null
+                : 'This login was cancelled or replaced by a newer one.',
+            }
+          }
+          if (secret === null) {
+            return {
+              ...(await status()),
+              sent: true,
+              message: `The email has not arrived yet. ${PASTE}`,
+            }
+          }
+          const text = secretText(secret)
+          const took = await site(async () => {
+            try {
+              await deps.auth.finish(text)
+              return true
+            } catch (err) {
+              const stale =
+                err instanceof BookingApiError && (err.kind === 'auth' || err.kind === 'rejected')
+              if (stale) return false
+              throw err
+            }
           })
-        } catch (err) {
-          return {
-            ...(await status()),
-            sent: true,
-            message: `Gmail could not be read here (${err instanceof Error ? err.message : String(err)}). ${PASTE}`,
-          }
+          if (took) return { ...(await status()), sent: true, message: null }
+          refused.add(text)
         }
-        if (!ours()) {
-          const settled = await status()
-          return {
-            ...settled,
-            sent: true,
-            message: settled.signedIn
-              ? null
-              : 'This login was cancelled or replaced by a newer one.',
-          }
-        }
-        if (secret === null) {
-          return {
-            ...(await status()),
-            sent: true,
-            message: `The email has not arrived yet. ${PASTE}`,
-          }
-        }
-        await site(() => deps.auth.finish('link' in secret ? secret.link : secret.code))
-        return { ...(await status()), sent: true, message: null }
       },
     }),
 

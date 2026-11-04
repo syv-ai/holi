@@ -18,7 +18,9 @@ holi booking book <room> <start> <end> "<title>" ["<description>"]
 
 - `<room>` is a name (`"Garage 2"`), a number (`2`), a mailbox or an id.
 - `book` takes ISO instants **with an offset**: `2026-11-05T10:00:00+01:00`.
-  Work out the user's offset from `date +%z`; never send a bare local time.
+  Use the offset in force on the booking's day, not today's: `date +%z` is
+  today's, and Copenhagen is `+01:00` in winter but `+02:00` from the last
+  Sunday of March to the last Sunday of October. Never send a bare local time.
 - `availability` prints times on the office's clock (Copenhagen/Oslo time),
   and shows every booking, other companies' and Outlook's included.
 - Check `holi booking availability <day>` before you book, and say what you

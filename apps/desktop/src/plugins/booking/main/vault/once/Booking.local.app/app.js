@@ -152,10 +152,17 @@ async function refresh() {
 }
 
 // ── account ─────────────────────────────────────────────────────────────────
+// Who the corner shows. It is drawn again only when that changes, so the look
+// every minute never takes the focus off Sign out.
+let shownAccount
+
 function renderAccount() {
+  $('signin').hidden = state.signedIn
+  const account = state.signedIn ? state.email || '' : null
+  if (account === shownAccount) return
+  shownAccount = account
   const el = $('account')
   el.replaceChildren()
-  $('signin').hidden = state.signedIn
   if (!state.signedIn) return
   const who = document.createElement('span')
   who.className = 'muted'

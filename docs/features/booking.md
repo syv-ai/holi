@@ -33,11 +33,12 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   `/auth/v1/verify` or `/callback`, only from mail newer than the request. Without Google (no
   account, or the plugin off, or Gmail refusing) or when the mail is slow, it answers
   `signedIn: false` with the email sent and why, and `booking.finish` takes the link the person
-  pastes. It stops watching once its login is over another way: a pasted link, a newer login or a
-  sign-out.
+  pastes. A link the site refuses (an older login's email, landing within the minute of clock slack)
+  is passed over and the watch goes on. It stops watching once its login is over another way: a
+  pasted link, a newer login or a sign-out.
 - **The session is per machine**, in `userData/booking-session.enc`, encrypted with
-  `safeStorage`; never in a vault. Access tokens refresh a minute before they expire, single-flight
-  because refresh tokens rotate. A refused refresh signs out, unless the file already holds a newer
+  `safeStorage`; never in a vault. Writes and clears of the file land one at a time, in order. Access
+  tokens refresh a minute before they expire, single-flight because refresh tokens rotate. A refused refresh signs out, unless the file already holds a newer
   session; a network failure does not; a refresh that lands after a sign-out or a new sign-in writes
   nothing.
 - **Settings shows the sign-in.** The plugin's Room booking section of the settings tab says who

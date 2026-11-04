@@ -87,7 +87,9 @@ export function fromLocal(local: string, timeZone: string): Date {
 
 /**
  * The busy slots, folded into intervals: consecutive busy slots that share a
- * booking (or share having none) are one interval.
+ * booking are one interval. Slots with no booking id (an Outlook event, say)
+ * are one interval while their title and organizer stay the same, so two
+ * events back to back stay two.
  */
 export function busyIntervals(
   slots: readonly SiteSlot[],
@@ -99,19 +101,25 @@ export function busyIntervals(
     if (slot.status === 'free') continue
     const booking = slot.booking ?? null
     const id = booking?.id ?? null
+    const title = booking?.title ?? null
+    const organizer = booking?.organizer_email ?? null
     const start = fromLocal(slot.start, timeZone).toISOString()
     const end = fromLocal(slot.end, timeZone).toISOString()
     const last = out.at(-1)
-    if (last !== undefined && last.end === start && last.bookingId === id) {
+    const same =
+      last !== undefined &&
+      last.end === start &&
+      last.bookingId === id &&
+      (id !== null || (last.title === title && last.organizer === organizer))
+    if (same) {
       last.end = end
       continue
     }
-    const organizer = booking?.organizer_email ?? null
     out.push({
       start,
       end,
       bookingId: id,
-      title: booking?.title ?? null,
+      title,
       organizer,
       mine: booking !== null && isMine(booking, me),
     })

@@ -50,11 +50,17 @@ export function extractLoginSecret(
   return code === null ? null : { code: code[1]! }
 }
 
-/** The newest login secret that arrived since `since`, or null. */
+/** The link or code itself, which is how a secret already tried is known. */
+export const secretText = (secret: LoginSecret): string =>
+  'link' in secret ? secret.link : secret.code
+
+/** The newest login secret that arrived since `since` and is not in `skip`,
+ *  or null. */
 export async function findLoginSecret(
   mail: MailLookup,
   host: string,
   since: number,
+  skip: ReadonlySet<string> = new Set(),
 ): Promise<LoginSecret | null> {
   const after = since - CLOCK_SLACK_MS
   const threads = (await mail.search(loginQuery(host)))
@@ -66,7 +72,7 @@ export async function findLoginSecret(
       .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
     for (const message of messages) {
       const secret = extractLoginSecret(message, host)
-      if (secret !== null) return secret
+      if (secret !== null && !skip.has(secretText(secret))) return secret
     }
   }
   return null
@@ -74,9 +80,10 @@ export async function findLoginSecret(
 
 /**
  * Poll for the login email until it arrives, `timeoutMs` runs out or `stop`
- * says the login is over. Null on a timeout or a stop; a Google failure (no
- * account, plugin off) is thrown, so the caller can say "paste the link
- * instead".
+ * says the login is over. `skip` holds secrets already tried, such as an
+ * older login's link that arrived within the clock slack. Null on a timeout
+ * or a stop; a Google failure (no account, plugin off) is thrown, so the
+ * caller can say "paste the link instead".
  */
 export async function waitForLoginSecret(
   mail: MailLookup,
@@ -87,6 +94,7 @@ export async function waitForLoginSecret(
     intervalMs: number
     sleep?: (ms: number) => Promise<void>
     stop?: () => boolean
+    skip?: ReadonlySet<string>
   },
 ): Promise<LoginSecret | null> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
@@ -94,7 +102,7 @@ export async function waitForLoginSecret(
   for (let i = 0; i < polls; i++) {
     if (i > 0) await sleep(opts.intervalMs)
     if (opts.stop?.() === true) return null
-    const found = await findLoginSecret(mail, host, since)
+    const found = await findLoginSecret(mail, host, since, opts.skip)
     if (found !== null) return found
   }
   return null

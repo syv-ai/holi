@@ -9,6 +9,10 @@
  *     throws rather than falling back.
  *   - **A file it cannot read is a sign-out, not a crash.** Signing in again
  *     is a recovery a person can perform.
+ *
+ * Writes and clears run one at a time, in the order they were asked for: a
+ * refresh's write that is still landing when the person signs out is cleared
+ * after it lands, never left behind, and two writes never share the temp file.
  */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -30,6 +34,13 @@ export interface SessionStore {
 const VERSION = 1
 
 export function createSessionStore(file: string, storage: SafeStorageLike): SessionStore {
+  let last: Promise<unknown> = Promise.resolve()
+  const inTurn = <T>(change: () => Promise<T>): Promise<T> => {
+    const next = last.then(change, change)
+    last = next.catch(() => undefined)
+    return next
+  }
+
   return {
     async read() {
       const text = await readFile(file, 'utf8').catch(() => null)
@@ -46,21 +57,23 @@ export function createSessionStore(file: string, storage: SafeStorageLike): Sess
       }
     },
 
-    async write(tokens) {
-      if (!storage.isEncryptionAvailable()) {
-        throw new Error(
-          'the OS keychain is unavailable, so Holi will not keep the booking sign-in on disk',
-        )
-      }
-      const data = storage.encryptString(JSON.stringify(tokens)).toString('base64')
-      await mkdir(dirname(file), { recursive: true })
-      const tmp = `${file}.tmp`
-      await writeFile(tmp, JSON.stringify({ v: VERSION, data }), { mode: 0o600 })
-      await rename(tmp, file)
+    write(tokens) {
+      return inTurn(async () => {
+        if (!storage.isEncryptionAvailable()) {
+          throw new Error(
+            'the OS keychain is unavailable, so Holi will not keep the booking sign-in on disk',
+          )
+        }
+        const data = storage.encryptString(JSON.stringify(tokens)).toString('base64')
+        await mkdir(dirname(file), { recursive: true })
+        const tmp = `${file}.tmp`
+        await writeFile(tmp, JSON.stringify({ v: VERSION, data }), { mode: 0o600 })
+        await rename(tmp, file)
+      })
     },
 
-    async clear() {
-      await rm(file, { force: true })
+    clear() {
+      return inTurn(() => rm(file, { force: true }))
     },
   }
 }

@@ -57,9 +57,10 @@ function setup(
     pending: () => pending,
     start: async (email) => (pending = { email, sentAt: NOW }),
     finish: async (input) => {
+      const done = await finish(input)
       signedIn = true
       pending = null
-      return finish(input)
+      return done
     },
     accessToken: async () => ({ token: 't', userId: 'user-1', email: 'me@example.test' }),
     session: async () => SESSION,
@@ -185,6 +186,29 @@ describe('booking capabilities', () => {
     const result = await run('booking.login', { email: 'me@example.test' })
     expect(finish).toHaveBeenCalledWith(link)
     expect(result.value).toMatchObject({ signedIn: true, email: 'me@example.test', message: null })
+  })
+
+  it('passes over an older login’s link and signs in with this one’s', async () => {
+    const at = new Date(NOW).toISOString()
+    const older = `${SITE.base}/auth/v1/verify?token=pkce_old`
+    const newer = `${SITE.base}/auth/v1/verify?token=pkce_new`
+    let polls = 0
+    const mail: MailLookup = {
+      search: async () => [{ id: 't', date: at }],
+      // This login's email arrives on the third look; the older one is there from the start.
+      messages: async () => [
+        { date: at, body: older, html: null },
+        ...(++polls >= 3 ? [{ date: at, body: newer, html: null }] : []),
+      ],
+    }
+    const { run, finish } = setup({ mail, signedIn: false, polls: 5 })
+    finish.mockImplementation(async (input) => {
+      if (input === older) throw new BookingApiError('auth', 'Email link is invalid or has expired')
+      return { email: 'me@example.test' }
+    })
+    const result = await run('booking.login', { email: 'me@example.test' })
+    expect(finish.mock.calls.map(([input]) => input)).toEqual([older, newer])
+    expect(result.value).toMatchObject({ signedIn: true, message: null })
   })
 
   it('asks for the pasted link when Gmail cannot be read', async () => {

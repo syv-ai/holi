@@ -84,6 +84,24 @@ describe('busy times', () => {
     ])
   })
 
+  it('keeps two events with no booking id apart, and one event whole', () => {
+    const event = (start: string, end: string, title: string): SiteSlot => ({
+      start: `2026-11-05T${start}:00`,
+      end: `2026-11-05T${end}:00`,
+      status: 'busy',
+      booking: { title },
+    })
+    const slots = [
+      event('09:00', '09:30', 'Board'),
+      event('09:30', '10:00', 'Board'),
+      event('10:00', '10:30', 'Lunch talk'),
+    ]
+    expect(busyIntervals(slots, OSLO, ME).map((b) => [b.title, b.end])).toEqual([
+      ['Board', '2026-11-05T09:00:00.000Z'],
+      ['Lunch talk', '2026-11-05T09:30:00.000Z'],
+    ])
+  })
+
   it('calls nothing yours when it does not know who you are', () => {
     const slots: SiteSlot[] = [
       {

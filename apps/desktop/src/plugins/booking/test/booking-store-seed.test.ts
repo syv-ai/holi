@@ -46,6 +46,17 @@ describe('the booking session file', () => {
     await expect(readFile(file)).rejects.toThrow()
   })
 
+  it('lands writes and a clear in the order they were asked for', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'holi-booking-'))
+    const store = createSessionStore(join(dir, 'booking-session.enc'), reversing())
+    // Two writes at once (a refresh and a sign-in) both land, the later last.
+    await Promise.all([store.write(tokens), store.write({ ...tokens, accessToken: 'newer' })])
+    expect((await store.read())?.accessToken).toBe('newer')
+    // A sign-out asked for while a refresh is still writing is not undone by it.
+    await Promise.all([store.write(tokens), store.clear()])
+    expect(await store.read()).toBeNull()
+  })
+
   it('reads a file it cannot make sense of as signed out', async () => {
     dir = await mkdtemp(join(tmpdir(), 'holi-booking-'))
     const file = join(dir, 'booking-session.enc')
