@@ -72,7 +72,8 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   the flag and no approval ([vault apps](vault-apps.md)); a shared app that asks is approved by
   each person.
 - Mail is untrusted input: only an `https:` link to the site's own host is ever followed, and only
-  one hop.
+  one hop. Only a PKCE code is taken from it, never tokens a link carries, so no link can sign the
+  person in as whoever made it.
 - Never store the session in a vault or an app's records.
 
 ## Rejected

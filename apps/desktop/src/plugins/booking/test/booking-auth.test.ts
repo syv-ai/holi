@@ -63,14 +63,16 @@ describe('booking sign-in', () => {
     expect(auth.pending()).toBeNull()
   })
 
-  it('refuses a link to a login it did not start', async () => {
+  it('refuses a link to a login it did not start, without spending it', async () => {
+    const followLoginLink = vi.fn(async () => ({ code: 'abc' }))
     const auth = createBookingAuth({
-      api: fakeApi({ followLoginLink: async () => ({ code: 'abc' }) }),
+      api: fakeApi({ followLoginLink }),
       store: memoryStore(),
     })
     await expect(auth.finish('https://booking.example.test/callback?code=abc')).rejects.toThrow(
       /did not start/,
     )
+    expect(followLoginLink).not.toHaveBeenCalled()
   })
 
   it('finishes with a typed code for the pending email', async () => {
@@ -160,17 +162,22 @@ describe('booking sign-in', () => {
     const store = memoryStore(tokens({ expiresAt: 0 }))
     const fresh = tokens({ accessToken: 'fresh', refreshToken: 'r9', expiresAt: 999_999 })
     const auth = createBookingAuth({
-      api: fakeApi({ refresh, followLoginLink: async () => ({ tokens: fresh }) }),
+      api: fakeApi({
+        refresh,
+        followLoginLink: async () => ({ code: 'abc' }),
+        exchangeCode: async () => fresh,
+      }),
       store,
       now: () => 1,
     })
+    await auth.start('me@example.test')
     const inFlight = auth.accessToken()
     await refreshAsked
     // The store answers the refresh's second look before the new sign-in is written.
     const read = store.read
     store.read = async () => {
       const held = await read()
-      await auth.finish('https://booking.example.test/callback#access_token=x')
+      await auth.finish('https://booking.example.test/callback?code=abc')
       return held
     }
     refuse()

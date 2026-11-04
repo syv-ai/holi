@@ -91,6 +91,21 @@ describe('booking site client', () => {
     ).rejects.toThrow(/must point at/)
   })
 
+  it('takes no tokens from a link, only a code its verifier answers', async () => {
+    const tokens = 'access_token=theirs&refresh_token=theirs'
+    const f = fakeFetch(
+      () =>
+        new Response(null, { status: 303, headers: { location: `${SITE.callback}#${tokens}` } }),
+    )
+    const api = createBookingApi(SITE, f.fetch)
+    await expect(api.followLoginLink(`${SITE.base}/auth/v1/verify?token=t`)).rejects.toThrow(
+      /did not sign in/,
+    )
+    await expect(
+      api.followLoginLink(`${SITE.base}/auth/v1/verify?token=t#${tokens}`),
+    ).rejects.toThrow(/did not sign in/)
+  })
+
   it('says why a used link failed', async () => {
     const f = fakeFetch(
       () =>

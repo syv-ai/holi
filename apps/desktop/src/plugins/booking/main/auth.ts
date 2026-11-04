@@ -123,14 +123,12 @@ export function createBookingAuth(deps: {
         if (p === null) throw new BookingApiError('auth', 'send a login email first')
         tokens = await deps.api.verifyCode(p.email, text)
       } else {
-        const landed = await deps.api.followLoginLink(text)
-        if ('tokens' in landed) tokens = landed.tokens
-        else {
-          if (p === null) {
-            throw new BookingApiError('auth', 'that link belongs to a login Holi did not start')
-          }
-          tokens = await deps.api.exchangeCode(landed.code, p.verifier)
+        // Asked before the link is followed, which spends it.
+        if (p === null) {
+          throw new BookingApiError('auth', 'that link belongs to a login Holi did not start')
         }
+        const { code } = await deps.api.followLoginLink(text)
+        tokens = await deps.api.exchangeCode(code, p.verifier)
       }
       generation++
       const kept = await save(tokens, p?.email ?? '')

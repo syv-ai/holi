@@ -1,7 +1,8 @@
 /**
  * The booking site's HTTP surface, and nothing else: Supabase's auth endpoints
- * (`/auth/v1`) and the data API (`/rest/v1`, PostgREST). No state, no
- * storage, no Electron; `fetch` is injected so the tests never reach the site.
+ * (`/auth/v1`), the data API (`/rest/v1`, PostgREST) and the site's own
+ * schedule and booking routes (`/api/...`). No state, no storage, no
+ * Electron; `fetch` is injected so the tests never reach the site.
  *
  * Every failure is a `BookingApiError` with a kind the capabilities map to a
  * refusal: `auth` is a sign-in to make again, `conflict` a slot someone else
@@ -67,8 +68,10 @@ export interface BookingApi {
    *  holder of the matching verifier (Holi) can turn it into a session. */
   sendLoginEmail(email: string, codeChallenge: string): Promise<void>
   /** Follow the emailed link to the auth server, without following it on to
-   *  the site, and return what the site's callback would have received. */
-  followLoginLink(link: string): Promise<{ code: string } | { tokens: AuthTokens }>
+   *  the site, and return the PKCE code the site's callback would have
+   *  received. Only a code is taken: tokens in a link would sign in without
+   *  the verifier, as whoever made the link. */
+  followLoginLink(link: string): Promise<{ code: string }>
   exchangeCode(code: string, verifier: string): Promise<AuthTokens>
   /** A typed one-time code from the email, for a template that sends one. */
   verifyCode(email: string, code: string): Promise<AuthTokens>
@@ -103,7 +106,7 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
 
   async function request(
     path: string,
-    init: { method?: string; body?: unknown; token?: string; headers?: Record<string, string> },
+    init: { method?: string; body?: unknown; token?: string },
   ): Promise<Response> {
     const res = await send(`${site.base}${path}`, {
       method: init.method ?? 'GET',
@@ -111,7 +114,6 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
         apikey: site.anonKey,
         Authorization: `Bearer ${init.token ?? site.anonKey}`,
         ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...init.headers,
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     })
@@ -180,7 +182,8 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
       }
       const landed = fromCallback(new URL(location, site.base).toString())
       if (landed === null) {
-        // GoTrue sends an expired or used link to the callback with an error.
+        // No code: GoTrue sends an expired or used link to the callback with an
+        // error, and a link from a login without PKCE carries tokens instead.
         const reason = new URL(location, site.base)
         const why =
           reason.searchParams.get('error_description') ??
@@ -250,26 +253,10 @@ function loginUrl(link: string, host: string): URL {
   return url
 }
 
-/** What the site's callback would have read: a PKCE `code`, or, for an
- *  implicit-flow link, the tokens in the fragment. Null when it carries neither. */
-function fromCallback(location: string): { code: string } | { tokens: AuthTokens } | null {
-  const url = new URL(location)
-  const code = url.searchParams.get('code')
-  if (code !== null && code !== '') return { code }
-  const hash = new URLSearchParams(url.hash.slice(1))
-  const access = hash.get('access_token')
-  const refresh = hash.get('refresh_token')
-  if (access === null || refresh === null) return null
-  const claims = jwtClaims(access)
-  return {
-    tokens: {
-      accessToken: access,
-      refreshToken: refresh,
-      expiresAt: Number(hash.get('expires_at') ?? claims.exp ?? 0) * 1000,
-      userId: String(claims.sub ?? ''),
-      email: String(claims.email ?? ''),
-    },
-  }
+/** The PKCE `code` the site's callback would have read, or null. */
+function fromCallback(location: string): { code: string } | null {
+  const code = new URL(location).searchParams.get('code')
+  return code !== null && code !== '' ? { code } : null
 }
 
 /** The longest a cookie value gets before the site's client splits it. */
@@ -298,15 +285,6 @@ export function sessionCookie(t: AuthTokens, host: string): string {
     parts.push(`${name}.${i}=${value.slice(i * COOKIE_CHUNK, (i + 1) * COOKIE_CHUNK)}`)
   }
   return parts.join('; ')
-}
-
-function jwtClaims(token: string): Record<string, unknown> {
-  try {
-    const payload = token.split('.')[1] ?? ''
-    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>
-  } catch {
-    return {}
-  }
 }
 
 /** A body as JSON, null when empty. A page that is not JSON (an error page
