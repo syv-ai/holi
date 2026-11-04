@@ -20,7 +20,7 @@ const REFRESH_EARLY_MS = 60_000
 /** A pending login link is good for as long as the site's (an hour by default). */
 const PENDING_MS = 60 * 60_000
 
-export interface PendingLogin {
+interface PendingLogin {
   email: string
   /** Epoch ms the email was asked for: only mail after it can carry the link. */
   sentAt: number
@@ -38,6 +38,9 @@ export interface BookingAuth {
   /** A current access token, refreshed when it is about to expire. Throws
    *  `BookingApiError('auth')` when nobody is signed in. */
   accessToken(): Promise<{ token: string; userId: string; email: string }>
+  /** The whole current session, refreshed as `accessToken` is: what the
+   *  site's own routes read, from a cookie. */
+  session(): Promise<AuthTokens>
   signOut(): Promise<void>
 }
 
@@ -117,6 +120,8 @@ export function createBookingAuth(deps: {
       pending = null
       return { email: kept.email }
     },
+
+    session: () => fresh(),
 
     async accessToken() {
       const t = await fresh()

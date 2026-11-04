@@ -8,6 +8,7 @@
  * holds, `rejected` a request the site refused, `network` the site not
  * answering.
  */
+import { toLocal, type SiteSlot } from './schedule'
 import type { BookingSite } from './site'
 
 export type BookingErrorKind = 'auth' | 'conflict' | 'rejected' | 'network'
@@ -44,31 +45,19 @@ export interface Room {
   imageUrl: string | null
 }
 
-export interface Booking {
-  id: string
-  roomId: string
-  title: string
-  description: string | null
-  /** ISO instants, as the site stores them. */
-  start: string
-  end: string
-  status: string
-  organizer: string | null
-  userId: string | null
+/** One room's day, as the site's own booking page reads it. */
+interface RoomSchedule {
+  /** The site's timezone, which its wall-clock times are in. */
+  timezone: string
+  slots: SiteSlot[]
 }
 
-export interface NewBooking {
+interface NewBooking {
   roomId: string
   title: string
   description?: string
   start: Date
   end: Date
-}
-
-/** Who is booking: the signed-in person, from their session. */
-export interface Booker {
-  userId: string
-  email: string
 }
 
 type Fetch = typeof fetch
@@ -86,13 +75,15 @@ export interface BookingApi {
   refresh(refreshToken: string): Promise<AuthTokens>
   signOut(accessToken: string): Promise<void>
   rooms(): Promise<Room[]>
-  bookings(accessToken: string, window: { from: Date; to: Date }): Promise<Booking[]>
-  createBooking(accessToken: string, booker: Booker, booking: NewBooking): Promise<Booking>
+  /** One room's day (`YYYY-MM-DD`, the site's local day), every company's
+   *  bookings and the room's Outlook events folded into busy slots. */
+  schedule(session: AuthTokens, roomId: string, day: string): Promise<RoomSchedule>
+  /** Book through the site's own route, which also puts the booking in the
+   *  room's Outlook calendar. Times go on the site's wall clock in `timeZone`. */
+  createBooking(session: AuthTokens, booking: NewBooking, timeZone: string): Promise<void>
 }
 
 const ROOM_COLUMNS = 'id,display_name,email_address,capacity,amenities,image_url'
-const BOOKING_COLUMNS =
-  'id,room_id,title,description,start_time,end_time,status,organizer_email,user_id'
 
 export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): BookingApi {
   const host = new URL(site.base).host
@@ -132,6 +123,38 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
 
   async function tokens(path: string, body: unknown): Promise<AuthTokens> {
     return readTokens(await json(path, { method: 'POST', body }))
+  }
+
+  /**
+   * One of the site's own routes (`/api/...`), which read the session from the
+   * cookie the site's pages carry, as those pages send it. A redirect is the
+   * site's middleware sending a signed-out caller to its login page.
+   */
+  async function siteJson(path: string, session: AuthTokens, body?: unknown): Promise<unknown> {
+    let res: Response
+    try {
+      res = await fetchImpl(`${site.base}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          Accept: 'application/json',
+          Cookie: sessionCookie(session, host),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: 'manual',
+      })
+    } catch (err) {
+      throw new BookingApiError(
+        'network',
+        `the booking site did not answer: ${(err as Error).message}`,
+      )
+    }
+    if (res.status >= 300 && res.status < 400) {
+      throw new BookingApiError('auth', 'the booking site asked to sign in again', res.status)
+    }
+    if (!res.ok) throw await failure(res)
+    const text = await res.text()
+    return text === '' ? null : (JSON.parse(text) as unknown)
   }
 
   return {
@@ -206,36 +229,25 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
       return asArray(rows).map(readRoom)
     },
 
-    async bookings(accessToken, { from, to }) {
-      const q = new URLSearchParams({
-        select: BOOKING_COLUMNS,
-        start_time: `lt.${to.toISOString()}`,
-        end_time: `gt.${from.toISOString()}`,
-        status: 'neq.cancelled',
-        order: 'start_time',
-      })
-      return asArray(await json(`/rest/v1/bookings?${q}`, { token: accessToken })).map(readBooking)
+    async schedule(session, roomId, day) {
+      const body = (await siteJson(
+        `/api/rooms/${encodeURIComponent(roomId)}/schedule?date=${encodeURIComponent(day)}`,
+        session,
+      )) as { timezone?: unknown; time_slots?: unknown } | null
+      return {
+        timezone: typeof body?.timezone === 'string' ? body.timezone : site.timeZone,
+        slots: Array.isArray(body?.time_slots) ? (body.time_slots as SiteSlot[]) : [],
+      }
     },
 
-    async createBooking(accessToken, booker, b) {
-      const rows = await json('/rest/v1/bookings', {
-        method: 'POST',
-        token: accessToken,
-        headers: { Prefer: 'return=representation' },
-        body: {
-          room_id: b.roomId,
-          title: b.title,
-          description: b.description ?? null,
-          start_time: b.start.toISOString(),
-          end_time: b.end.toISOString(),
-          user_id: booker.userId,
-          organizer_email: booker.email,
-        },
+    async createBooking(session, b, timeZone) {
+      await siteJson('/api/bookings', session, {
+        room_id: b.roomId,
+        title: b.title,
+        description: b.description ?? null,
+        start_time: toLocal(b.start, timeZone),
+        end_time: toLocal(b.end, timeZone),
       })
-      const [row] = asArray(rows)
-      if (row === undefined)
-        throw new BookingApiError('rejected', 'the site did not return the booking')
-      return readBooking(row)
     },
   }
 }
@@ -277,6 +289,34 @@ function fromCallback(location: string): { code: string } | { tokens: AuthTokens
       email: String(claims.email ?? ''),
     },
   }
+}
+
+/** The longest a cookie value gets before the site's client splits it. */
+const COOKIE_CHUNK = 3180
+
+/**
+ * The session as the site's pages carry it: Supabase's SSR cookie,
+ * `sb-<first label of the host>-auth-token`, holding `base64-` and the session
+ * JSON, split into `.0`, `.1`… when long. The site's routes read nothing else.
+ * Holi refreshes a token before it expires, so the site never needs to.
+ */
+export function sessionCookie(t: AuthTokens, host: string): string {
+  const name = `sb-${host.split('.')[0]}-auth-token`
+  const session = {
+    access_token: t.accessToken,
+    token_type: 'bearer',
+    expires_in: Math.max(0, Math.round((t.expiresAt - Date.now()) / 1000)),
+    expires_at: Math.floor(t.expiresAt / 1000),
+    refresh_token: t.refreshToken,
+    user: { id: t.userId, email: t.email, aud: 'authenticated', role: 'authenticated' },
+  }
+  const value = `base64-${Buffer.from(JSON.stringify(session)).toString('base64url')}`
+  if (value.length <= COOKIE_CHUNK) return `${name}=${value}`
+  const parts: string[] = []
+  for (let i = 0; i * COOKIE_CHUNK < value.length; i++) {
+    parts.push(`${name}.${i}=${value.slice(i * COOKIE_CHUNK, (i + 1) * COOKIE_CHUNK)}`)
+  }
+  return parts.join('; ')
 }
 
 function jwtClaims(token: string): Record<string, unknown> {
@@ -323,20 +363,6 @@ function readRoom(row: Record<string, unknown>): Room {
       ? row.amenities.filter((a) => typeof a === 'string')
       : [],
     imageUrl: strOrNull(row.image_url),
-  }
-}
-
-function readBooking(row: Record<string, unknown>): Booking {
-  return {
-    id: str(row.id),
-    roomId: str(row.room_id),
-    title: str(row.title),
-    description: strOrNull(row.description),
-    start: str(row.start_time),
-    end: str(row.end_time),
-    status: str(row.status),
-    organizer: strOrNull(row.organizer_email),
-    userId: strOrNull(row.user_id),
   }
 }
 

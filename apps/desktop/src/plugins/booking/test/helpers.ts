@@ -6,6 +6,7 @@ export const SITE: BookingSite = {
   base: 'https://booking.example.test',
   anonKey: 'anon-key',
   callback: 'https://booking.example.test/callback',
+  timeZone: 'Europe/Oslo',
 }
 
 export interface Seen {

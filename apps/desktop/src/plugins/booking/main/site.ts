@@ -15,6 +15,9 @@ export interface BookingSite {
   /** Where the emailed login link lands. The site allows this redirect; it is
    *  what its own login page asks for, so the link has the same shape. */
   callback: string
+  /** The wall clock the site's schedule and bookings are in, until a
+   *  schedule says otherwise. */
+  timeZone: string
 }
 
 const BASE = 'https://booking.birdsatfive.dk'
@@ -24,4 +27,5 @@ export const BIRDS_AT_FIVE: BookingSite = {
   anonKey:
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzkzMTI1MjY0LCJleHAiOjIxMDg0ODUyNjR9.MrYSz4pyuWCxp2p9tIYmtsdSzPa8BpfibZxuuK9YUCs',
   callback: `${BASE}/callback`,
+  timeZone: 'Europe/Oslo',
 }

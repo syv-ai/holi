@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BookingApiError, createBookingApi } from '../main/api'
+import { BookingApiError, createBookingApi, sessionCookie, type AuthTokens } from '../main/api'
 import { fakeFetch, json, SITE } from './helpers'
 
 const session = {
@@ -8,6 +8,40 @@ const session = {
   expires_in: 3600,
   user: { id: 'user-1', email: 'me@example.test' },
 }
+
+const SESSION: AuthTokens = {
+  accessToken: 'access',
+  refreshToken: 'refresh',
+  expiresAt: Date.parse('2030-01-01T00:00:00Z'),
+  userId: 'user-1',
+  email: 'me@example.test',
+}
+
+describe('the session cookie', () => {
+  it('is the site client’s own: its name, `base64-` and the session JSON', () => {
+    const cookie = sessionCookie(SESSION, 'booking.example.test')
+    const [name, value] = cookie.split('=') as [string, string]
+    expect(name).toBe('sb-booking-auth-token')
+    expect(value.startsWith('base64-')).toBe(true)
+    const session = JSON.parse(Buffer.from(value.slice(7), 'base64url').toString('utf8'))
+    expect(session).toMatchObject({
+      access_token: 'access',
+      refresh_token: 'refresh',
+      expires_at: Date.parse('2030-01-01T00:00:00Z') / 1000,
+      user: { id: 'user-1', email: 'me@example.test' },
+    })
+  })
+
+  it('splits a long session into numbered cookies, as the site’s client does', () => {
+    const cookie = sessionCookie({ ...SESSION, accessToken: 'a'.repeat(5000) }, 'booking.x.test')
+    const parts = cookie.split('; ').map((p) => p.split('=')[0])
+    expect(parts).toEqual([
+      'sb-booking-auth-token.0',
+      'sb-booking-auth-token.1',
+      'sb-booking-auth-token.2',
+    ])
+  })
+})
 
 describe('booking site client', () => {
   it('asks for a PKCE login email that lands on the callback, and never signs anyone up', async () => {
@@ -84,70 +118,62 @@ describe('booking site client', () => {
     })
   })
 
-  it('reads bookings overlapping a window, with the session as the bearer', async () => {
+  it('reads a room’s schedule from the site’s own route, signed in by its cookie', async () => {
     const f = fakeFetch(() =>
-      json([
-        {
-          id: 'b1',
-          room_id: 'r1',
-          title: 'Standup',
-          description: null,
-          start_time: '2026-11-05T09:00:00+00:00',
-          end_time: '2026-11-05T09:30:00+00:00',
-          status: 'confirmed',
-          organizer_email: 'me@example.test',
-          user_id: 'user-1',
-        },
-      ]),
+      json({
+        timezone: 'Europe/Oslo',
+        time_slots: [{ start: '2026-11-05T09:00:00', end: '2026-11-05T09:30:00', status: 'busy' }],
+      }),
     )
-    const list = await createBookingApi(SITE, f.fetch).bookings('access', {
-      from: new Date('2026-11-05T00:00:00Z'),
-      to: new Date('2026-11-06T00:00:00Z'),
+    const day = await createBookingApi(SITE, f.fetch).schedule(SESSION, 'room 1', '2026-11-05')
+    expect(f.seen[0]!.url).toBe(`${SITE.base}/api/rooms/room%201/schedule?date=2026-11-05`)
+    expect(f.seen[0]!.headers.Cookie).toBe(sessionCookie(SESSION, 'booking.example.test'))
+    expect(day).toEqual({
+      timezone: 'Europe/Oslo',
+      slots: [{ start: '2026-11-05T09:00:00', end: '2026-11-05T09:30:00', status: 'busy' }],
     })
-    const url = new URL(f.seen[0]!.url)
-    expect(url.pathname).toBe('/rest/v1/bookings')
-    expect(url.searchParams.get('start_time')).toBe('lt.2026-11-06T00:00:00.000Z')
-    expect(url.searchParams.get('end_time')).toBe('gt.2026-11-05T00:00:00.000Z')
-    expect(url.searchParams.get('status')).toBe('neq.cancelled')
-    expect(f.seen[0]!.headers.Authorization).toBe('Bearer access')
-    expect(list[0]).toMatchObject({ id: 'b1', roomId: 'r1', title: 'Standup', userId: 'user-1' })
   })
 
-  it('creates a booking in the booker’s name', async () => {
-    const f = fakeFetch((req) =>
-      json(
-        [
-          {
-            ...(req.body as object),
-            id: 'b2',
-            status: 'confirmed',
-          },
-        ],
-        201,
-      ),
-    )
-    const made = await createBookingApi(SITE, f.fetch).createBooking(
-      'access',
-      { userId: 'user-1', email: 'me@example.test' },
+  it('books through the site’s route, in the site’s wall-clock time', async () => {
+    const f = fakeFetch(() => json({ ok: true }, 201))
+    await createBookingApi(SITE, f.fetch).createBooking(
+      SESSION,
       {
         roomId: 'r1',
         title: 'Client call',
-        start: new Date('2026-11-05T10:00:00Z'),
-        end: new Date('2026-11-05T11:00:00Z'),
+        start: new Date('2026-11-05T09:00:00Z'),
+        end: new Date('2026-11-05T10:00:00Z'),
       },
+      'Europe/Oslo',
     )
+    expect(f.seen[0]!.url).toBe(`${SITE.base}/api/bookings`)
     expect(f.seen[0]!.method).toBe('POST')
-    expect(f.seen[0]!.headers.Prefer).toBe('return=representation')
+    // 09:00 UTC is 10:00 in Oslo in November.
     expect(f.seen[0]!.body).toEqual({
       room_id: 'r1',
       title: 'Client call',
       description: null,
-      start_time: '2026-11-05T10:00:00.000Z',
-      end_time: '2026-11-05T11:00:00.000Z',
-      user_id: 'user-1',
-      organizer_email: 'me@example.test',
+      start_time: '2026-11-05T10:00:00',
+      end_time: '2026-11-05T11:00:00',
     })
-    expect(made).toMatchObject({ id: 'b2', roomId: 'r1', status: 'confirmed' })
+  })
+
+  it('reads the site sending a caller to its login page as a sign-in to make again', async () => {
+    const f = fakeFetch(() => new Response(null, { status: 307, headers: { location: '/login' } }))
+    await expect(
+      createBookingApi(SITE, f.fetch).schedule(SESSION, 'r1', '2026-11-05'),
+    ).rejects.toMatchObject({ kind: 'auth' })
+  })
+
+  it('passes on why the site refused a booking', async () => {
+    const f = fakeFetch(() => json({ error: 'Room is not available' }, 409))
+    await expect(
+      createBookingApi(SITE, f.fetch).createBooking(
+        SESSION,
+        { roomId: 'r1', title: 'x', start: new Date(), end: new Date() },
+        'Europe/Oslo',
+      ),
+    ).rejects.toMatchObject({ kind: 'conflict', message: 'Room is not available' })
   })
 
   it('names an overlapping booking a conflict, and an expired session an auth failure', async () => {

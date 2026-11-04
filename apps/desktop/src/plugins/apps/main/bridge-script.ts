@@ -149,7 +149,7 @@ export const BRIDGE_JS = `(() => {
       finish: (link) => call('booking.finish', { link }),
       logout: () => call('booking.logout'),
       rooms: () => call('booking.rooms'),
-      bookings: (range) => call('booking.bookings', range || {}),
+      availability: (day) => call('booking.availability', day ? { day } : {}),
       book: (booking) => call('booking.book', booking),
     },
     on,

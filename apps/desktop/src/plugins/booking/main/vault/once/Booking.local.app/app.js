@@ -101,10 +101,20 @@ async function loadBookings() {
     state.bookings = []
     return
   }
-  const from = at(state.day, 0)
-  const to = new Date(from.getTime() + 24 * 3600_000)
   try {
-    state.bookings = await holi.booking.bookings({ from: from.toISOString(), to: to.toISOString() })
+    // The site's own schedule: every company's bookings and the rooms' Outlook
+    // events, not only the ones this account may list.
+    const day = await holi.booking.availability(state.day)
+    state.bookings = day.rooms.flatMap((room) =>
+      room.busy.map((b) => ({
+        roomId: room.id,
+        start: b.start,
+        end: b.end,
+        title: b.title || 'Busy',
+        mine: b.mine,
+        organizer: b.organizer,
+      })),
+    )
   } catch (e) {
     // A dead session: show the sign-in again rather than a broken plan.
     if (/sign|auth|session/i.test(String(e.message))) {

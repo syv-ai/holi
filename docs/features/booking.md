@@ -7,10 +7,20 @@ the agent books with `holi booking`. It is a plugin, off by default, because it 
 ## How it works
 
 - **The site is a Next.js app on a self-hosted Supabase**, whose auth (`/auth/v1`) and data API
-  (`/rest/v1`, PostgREST) share its origin. Holi talks to those two directly with the site's
-  public `anon` key, which the site's own login page ships to every browser; the database's
-  row-level security decides what a signed-in person may do. Rooms are readable signed out;
-  bookings need a session.
+  (`/rest/v1`, PostgREST) share its origin. Holi signs in through `/auth/v1` and lists rooms
+  through `/rest/v1`, with the site's public `anon` key, which its login page ships to every
+  browser. The data API's row-level security shows a person only their own company's bookings,
+  so the schedule and booking go through the site's own routes instead.
+- **Schedules and bookings use the site's own routes**, the ones its pages call:
+  `GET /api/rooms/{id}/schedule?date=` answers a day of half-hour slots, free or busy, for every
+  company and the room's Outlook calendar; `POST /api/bookings` creates a booking and, on the
+  server, its event in the room's Microsoft calendar. Those routes read the Supabase SSR session
+  cookie (`sb-booking-auth-token`, `base64-` and the session JSON, split into numbered chunks above
+  3180 characters), so Holi sends its session as that cookie; a redirect means signed out.
+- **The site speaks its own wall clock.** Slots and bookings are local times with no offset in
+  the site's zone (`Europe/Oslo`, the same clock as Copenhagen). `main/schedule.ts` converts both
+  ways through `Intl`, which knows daylight saving, and folds a run of busy slots that share a
+  booking into one interval.
 - **Sign-in is the site's emailed login link, asked for by Holi with PKCE.** `booking.login`
   sends `/auth/v1/otp` a challenge whose verifier stays in main's memory, with `create_user:
 false` (Holi never signs anyone up), and the callback the site's own page uses. The link the
@@ -32,12 +42,14 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   and a field for the pasted link when Gmail does not deliver it. It only shows main's answer;
   it never sees a token.
 - **One set of capabilities, three doors** (`booking.*`, [architecture](../architecture.md)):
-  `status`, `login`, `finish`, `logout`, `rooms`, `bookings` (a window, today by default) and
-  `book`. The agent reaches them as `holi booking <verb>`, the app as `holi.booking.*`. A room is
-  named by id, mailbox, name or number (`"Garage 2"`, `2`); times are ISO instants with an
-  offset, never a bare local time, since main's zone is not the person's.
-- **`book`** refuses a slot a booking it can see already overlaps, then inserts the booking with
-  the person's `user_id` and email as organizer. The site keeps the last word.
+  `status`, `login`, `finish`, `logout`, `rooms`, `availability` (every room's busy times on
+  one of the site's days, today by default) and `book`. The agent reaches them as
+  `holi booking <verb>`, the app as `holi.booking.*`. A room is named by id, mailbox, name or
+  number (`"Garage 2"`, `2`); `book` takes ISO instants with an offset, never a bare local time,
+  since main's zone is not the person's.
+- **`book`** refuses past times, more than 12 hours, a span over two of the site's days and a slot
+  the schedule shows busy, then posts the booking in the site's local time. The site keeps the
+  last word.
 - **The app** is `Booking.local.app`, seeded once and kept on this machine. It places rooms by the
   number in their mailbox: the three meeting rooms on top, the two small MuteBoxes and the MuteBox
   Meet below, sized by how many fit; a room the site adds later lands under "Other rooms". Each
@@ -60,21 +72,22 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
 ## Rejected
 
 - An MCP server: a lifecycle and handshake to deliver JSON a command already returns.
-- Driving the site's web pages: its server actions change with every deploy; its API does not.
+- Driving the site's web pages: its server actions change with every deploy; its routes do not.
+- Inserting bookings through the data API: the row would skip the site's server step that puts
+  it in the room's Outlook calendar, and the data API shows only one's own company's bookings.
 - Signing in with Microsoft: the site offers it, but it needs a browser session Holi cannot hold
   for the agent, and the person's Google mail is already here.
 
 ## Not verified
 
-- **How the site's own page creates a booking.** Bookings carry a `graph_event_id`, so the site
-  mirrors them into the rooms' Microsoft calendars. Whether a row inserted through the data API
-  reaches those calendars the same way (a database trigger) or only the site's own server route
-  does is not known yet; `createBooking` in `main/api.ts` is the one place to change.
+- **A booking made from Holi.** Sign-in, rooms and schedules are checked against the live site;
+  `POST /api/bookings` is the request the site's own page sends, but none has been sent from Holi
+  yet. The answer's body is not read: success is any 2xx.
 
 ## Code
 
 - `apps/desktop/src/plugins/booking/`: `info.ts`; `main/` with `site.ts` (the origin and public
-  key), `api.ts` (the HTTP client, no state), `auth.ts` (PKCE login, refresh), `session-store.ts`,
+  key), `api.ts` (the HTTP client, no state), `schedule.ts` (the site's clock and slots), `auth.ts` (PKCE login, refresh), `session-store.ts`,
   `login-mail.ts` (finding the link in Gmail), `capabilities.ts`, `electron.ts` (the keychain,
   loaded at activation) and `seed.ts` with `vault/once/Booking.local.app/` and
   `vault/shipped/.claude/skills/room-booking/`; `renderer/booking-section.tsx`, the settings

@@ -3,48 +3,47 @@ import {
   createCapabilityRegistry,
   type CapabilityContext,
 } from '../../../main/capabilities/registry'
-import type { Booking, BookingApi } from '../main/api'
+import type { BookingApi } from '../main/api'
 import type { BookingAuth } from '../main/auth'
 import { BOOKING_NAMESPACES, bookingCapabilities, resolveRoom } from '../main/capabilities'
 import type { MailLookup } from '../main/login-mail'
+import type { SiteSlot } from '../main/schedule'
 import { ROOMS, SITE } from './helpers'
 
 const NOW = Date.parse('2026-11-05T08:00:00Z')
 const ctx = { remote: 'o/r', root: '/v', bundle: null } as unknown as CapabilityContext
 const appCtx = { ...ctx, bundle: 'Booking.local.app' } as CapabilityContext
 
-function booking(over: Partial<Booking>): Booking {
+/** A busy half hour on the site's clock (Oslo). */
+const busy = (start: string, booking?: SiteSlot['booking']): SiteSlot => {
+  const [h, m] = start.split(':').map(Number) as [number, number]
+  const end = h * 60 + m + 30
+  const hm = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`
   return {
-    id: 'b',
-    roomId: 'room-2',
-    title: 'Taken',
-    description: null,
-    start: '2026-11-05T10:00:00Z',
-    end: '2026-11-05T11:00:00Z',
-    status: 'confirmed',
-    organizer: 'someone@example.test',
-    userId: 'user-2',
-    ...over,
+    start: `2026-11-05T${start}:00`,
+    end: `2026-11-05T${hm}:00`,
+    status: 'busy',
+    ...(booking === undefined ? {} : { booking }),
   }
 }
 
-function setup(opts: { bookings?: Booking[]; mail?: MailLookup; signedIn?: boolean } = {}) {
-  const createBooking = vi.fn<BookingApi['createBooking']>(async (_t, booker, b) =>
-    booking({
-      id: 'new',
-      roomId: b.roomId,
-      title: b.title,
-      start: b.start.toISOString(),
-      end: b.end.toISOString(),
-      userId: booker.userId,
-      organizer: booker.email,
-    }),
-  )
-  const api = {
-    rooms: async () => ROOMS,
-    bookings: async () => opts.bookings ?? [],
-    createBooking,
-  } as unknown as BookingApi
+const SESSION = {
+  accessToken: 't',
+  refreshToken: 'r',
+  expiresAt: NOW + 3_600_000,
+  userId: 'user-1',
+  email: 'me@example.test',
+}
+
+function setup(
+  opts: { schedules?: Record<string, SiteSlot[]>; mail?: MailLookup; signedIn?: boolean } = {},
+) {
+  const createBooking = vi.fn<BookingApi['createBooking']>(async () => {})
+  const schedule = vi.fn<BookingApi['schedule']>(async (_s, roomId) => ({
+    timezone: 'Europe/Oslo',
+    slots: opts.schedules?.[roomId] ?? [],
+  }))
+  const api = { rooms: async () => ROOMS, schedule, createBooking } as unknown as BookingApi
   const finish = vi.fn(async (_input: string) => ({ email: 'me@example.test' }))
   let signedIn = opts.signedIn ?? true
   const auth: BookingAuth = {
@@ -56,6 +55,7 @@ function setup(opts: { bookings?: Booking[]; mail?: MailLookup; signedIn?: boole
       return finish(input)
     },
     accessToken: async () => ({ token: 't', userId: 'user-1', email: 'me@example.test' }),
+    session: async () => SESSION,
     signOut: async () => {},
   }
   const registry = createCapabilityRegistry()
@@ -71,7 +71,7 @@ function setup(opts: { bookings?: Booking[]; mail?: MailLookup; signedIn?: boole
     }),
   )
   const run = (name: string, params: unknown) => registry.run(name, 'cli', ctx, params)
-  return { registry, run, createBooking, finish }
+  return { registry, run, createBooking, schedule, finish }
 }
 
 describe('booking capabilities', () => {
@@ -83,8 +83,29 @@ describe('booking capabilities', () => {
     expect(admit).toHaveBeenCalledWith(appCtx, 'booking')
   })
 
-  it('books a free slot in the caller’s name and labels it theirs', async () => {
-    const { run, createBooking } = setup({ bookings: [booking({ roomId: 'room-1' })] })
+  it('reads every room’s busy times from the site’s schedule', async () => {
+    const { run } = setup({
+      schedules: {
+        'room-1': [busy('09:00'), busy('09:30')],
+        'room-3': [busy('10:00', { id: 'b1', title: 'Standup', user_id: 'user-1' })],
+      },
+    })
+    const result = await run('booking.availability', { day: '2026-11-05' })
+    expect(result.text).toBe(
+      [
+        '2026-11-05',
+        'Garage1\tbusy 09:00–10:00',
+        'Garage2\tfree all day',
+        'Garage3\tbusy 10:00–10:30 (yours)',
+        'Garage 4 – (MuteBox)\tfree all day',
+        'Garage 5 (MuteBox)\tfree all day',
+        'Garage 6 – (MuteBox Meet)\tfree all day',
+      ].join('\n'),
+    )
+  })
+
+  it('books a free slot through the site, on the site’s clock', async () => {
+    const { run, createBooking } = setup({ schedules: { 'room-1': [busy('11:00')] } })
     const result = await run('booking.book', {
       room: 'garage 2',
       start: '2026-11-05T10:00:00Z',
@@ -92,27 +113,36 @@ describe('booking capabilities', () => {
       title: '  Client call ',
     })
     expect(createBooking).toHaveBeenCalledWith(
-      't',
-      { userId: 'user-1', email: 'me@example.test' },
+      SESSION,
       expect.objectContaining({ roomId: 'room-2', title: 'Client call' }),
+      'Europe/Oslo',
     )
-    expect(result.value).toMatchObject({ roomName: 'Garage2', mine: true })
-    expect(result.text).toBe(
-      'booked Garage2, 2026-11-05T10:00:00.000Z – 2026-11-05T11:00:00.000Z: Client call',
-    )
+    expect(result.text).toBe('booked Garage2, 11:00–12:00 on 2026-11-05: Client call')
   })
 
-  it('refuses a slot it can see is taken', async () => {
-    const { run, createBooking } = setup({ bookings: [booking({})] })
+  it('refuses a slot the schedule shows taken, by anyone', async () => {
+    const { run, createBooking } = setup({ schedules: { 'room-2': [busy('11:30')] } })
     await expect(
       run('booking.book', {
         room: '2',
-        start: '2026-11-05T10:30:00Z',
-        end: '2026-11-05T11:30:00Z',
+        start: '2026-11-05T10:00:00Z',
+        end: '2026-11-05T11:00:00Z',
         title: 'x',
       }),
-    ).rejects.toThrow(/Garage2 is already booked/)
+    ).rejects.toThrow('Garage2 is busy from 11:30 to 12:00')
     expect(createBooking).not.toHaveBeenCalled()
+  })
+
+  it('books within one of the site’s days', async () => {
+    const { run } = setup()
+    await expect(
+      run('booking.book', {
+        room: '1',
+        start: '2026-11-05T22:00:00Z',
+        end: '2026-11-05T23:30:00Z',
+        title: 'x',
+      }),
+    ).rejects.toThrow(/same day/)
   })
 
   it('wants instants with an offset, in order, in the future', async () => {

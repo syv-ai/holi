@@ -35,7 +35,7 @@ function fakeApi(over: Partial<BookingApi> = {}): BookingApi {
     refresh: no,
     signOut: async () => {},
     rooms: no,
-    bookings: no,
+    schedule: no,
     createBooking: no,
     ...over,
   }

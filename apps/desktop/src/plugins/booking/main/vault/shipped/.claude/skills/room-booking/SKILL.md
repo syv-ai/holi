@@ -12,16 +12,18 @@ add `--json` for JSON.
 ```sh
 holi booking status                      # signed in? as whom
 holi booking rooms                       # name, mailbox, id
-holi booking bookings                    # today's bookings, every room
-holi booking bookings <from> <to>        # a window, ISO instants
+holi booking availability [YYYY-MM-DD]   # every room's busy times that day (today)
 holi booking book <room> <start> <end> "<title>" ["<description>"]
 ```
 
 - `<room>` is a name (`"Garage 2"`), a number (`2`), a mailbox or an id.
-- Times are ISO instants **with an offset**: `2026-11-05T10:00:00+01:00`.
+- `book` takes ISO instants **with an offset**: `2026-11-05T10:00:00+01:00`.
   Work out the user's offset from `date +%z`; never send a bare local time.
-- Check `holi booking bookings` for the window before you book, and say what
-  you are about to book. `book` refuses a slot it can see is taken.
+- `availability` prints times on the office's clock (Copenhagen/Oslo time),
+  and shows every booking, other companies' and Outlook's included.
+- Check `holi booking availability <day>` before you book, and say what you
+  are about to book. `book` refuses a slot the schedule shows taken, and a
+  booking must start and end on the same day.
 - Holi asks the user before every `book`. That prompt is expected.
 
 ## The rooms

@@ -24,9 +24,10 @@ import {
   stringParam,
   type CapabilityTable,
 } from '../../../main/plugin-api'
-import { BookingApiError, type Booking, type BookingApi, type Room } from './api'
+import { BookingApiError, type BookingApi, type Room } from './api'
 import type { BookingAuth } from './auth'
 import { waitForLoginSecret, type MailLookup } from './login-mail'
+import { busyIntervals, localDay, toLocal, type BusyInterval } from './schedule'
 import type { BookingSite } from './site'
 
 export const BOOKING_NAMESPACES = ['booking'] as const
@@ -35,9 +36,6 @@ export const BOOKING_NAMESPACES = ['booking'] as const
 const GRANT = 'booking'
 /** The longest one booking may run. */
 const MAX_BOOKING_MS = 12 * 60 * 60_000
-/** The widest window `bookings` reads at once. */
-const MAX_WINDOW_MS = 31 * 24 * 60 * 60_000
-const DAY_MS = 24 * 60 * 60_000
 /** A booking may start this far in the past: "now" typed a minute ago. */
 const PAST_SLACK_MS = 15 * 60_000
 
@@ -52,10 +50,21 @@ export interface BookingCapabilityDeps {
   now?: () => number
 }
 
-/** A booking, with its room's name and whether it is the caller's. */
-export interface BookingView extends Booking {
+/** One room's day: when it is taken, by anyone. */
+export interface RoomDay {
+  id: string
+  name: string
+  email: string
+  busy: BusyInterval[]
+}
+
+/** What `book` made. */
+export interface MadeBooking {
+  roomId: string
   roomName: string
-  mine: boolean
+  start: string
+  end: string
+  title: string
 }
 
 export function bookingCapabilities(deps: BookingCapabilityDeps) {
@@ -74,18 +83,11 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
     }
   }
 
-  async function view(): Promise<{ token: string; userId: string; email: string; rooms: Room[] }> {
-    const [session, rooms] = await Promise.all([deps.auth.accessToken(), deps.api.rooms()])
-    return { ...session, rooms }
-  }
+  /** The session and the rooms, which every read below needs. */
+  const signedIn = () => Promise.all([deps.auth.session(), deps.api.rooms()])
 
-  const label =
-    (rooms: Room[], userId: string, email: string) =>
-    (b: Booking): BookingView => ({
-      ...b,
-      roomName: rooms.find((r) => r.id === b.roomId)?.name ?? b.roomId,
-      mine: b.userId === userId || (b.organizer ?? '').toLowerCase() === email.toLowerCase(),
-    })
+  /** HH:MM on the site's clock, for the CLI's text. */
+  const clock = (iso: string) => toLocal(new Date(iso), deps.site.timeZone).slice(11, 16)
 
   return {
     'booking.status': cap({
@@ -178,42 +180,61 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
       text: (rooms: Room[]) => rooms.map((r) => `${r.name}\t${r.email}\t${r.id}`).join('\n'),
     }),
 
-    /** Every booking overlapping a window (today, by default). */
-    'booking.bookings': cap({
+    /**
+     * Every room's busy times on one of the site's days (today by default), as
+     * the site's own booking page reads them: every company's bookings and the
+     * rooms' Outlook events, not only those the caller may list.
+     */
+    'booking.availability': cap({
       doors: ['ui', 'cli', 'app'],
       appGrant: GRANT,
-      cli: { args: ['from?', 'to?'], summary: 'bookings between two ISO instants (today)' },
+      cli: { args: ['day?'], summary: "every room's busy times on a day, YYYY-MM-DD (today)" },
       params: (raw) => {
-        const p = paramsObject(raw)
-        const from = optionalInstant(p, 'from') ?? startOfDay(now())
-        const to = optionalInstant(p, 'to') ?? new Date(from.getTime() + DAY_MS)
-        if (to <= from) throw new CapabilityError('BAD_REQUEST', '`to` must be after `from`')
-        if (to.getTime() - from.getTime() > MAX_WINDOW_MS) {
-          throw new CapabilityError('BAD_REQUEST', 'ask for at most 31 days at once')
+        const day = optionalStringParam(paramsObject(raw), 'day')
+        if (day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+          throw new CapabilityError('BAD_REQUEST', '`day` is a date, like 2026-11-05')
         }
-        return { from, to }
+        return day === undefined ? {} : { day }
       },
-      run: async (_ctx, window) =>
+      run: async (_ctx, p: { day?: string }) =>
         site(async () => {
-          const v = await view()
-          const list = await deps.api.bookings(v.token, window)
-          return list.map(label(v.rooms, v.userId, v.email))
+          const [session, rooms] = await signedIn()
+          const day = p.day ?? localDay(new Date(now()), deps.site.timeZone)
+          const me = { userId: session.userId, email: session.email }
+          const days = await Promise.all(rooms.map((r) => deps.api.schedule(session, r.id, day)))
+          return {
+            day,
+            timezone: days[0]?.timezone ?? deps.site.timeZone,
+            rooms: rooms.map((r, i): RoomDay => ({
+              id: r.id,
+              name: r.name,
+              email: r.email,
+              busy: busyIntervals(days[i]!.slots, days[i]!.timezone, me),
+            })),
+          }
         }),
-      text: (list: BookingView[]) =>
-        list.length === 0
-          ? 'no bookings'
-          : list
-              .map(
-                (b) =>
-                  `${b.start} – ${b.end}\t${b.roomName}\t${b.title}${b.mine ? '\t(yours)' : ''}`,
-              )
-              .join('\n'),
+      text: (a: { day: string; rooms: RoomDay[] }) =>
+        [
+          a.day,
+          ...a.rooms.map(
+            (r) =>
+              `${r.name}\t${
+                r.busy.length === 0
+                  ? 'free all day'
+                  : 'busy ' +
+                    r.busy
+                      .map((b) => `${clock(b.start)}–${clock(b.end)}${b.mine ? ' (yours)' : ''}`)
+                      .join(', ')
+              }`,
+          ),
+        ].join('\n'),
     }),
 
     /**
      * Book a room. `room` is its id, its mailbox, its name ("Garage 2") or its
-     * number ("2"). Refused when a booking Holi can see already overlaps it;
-     * the site has the last word.
+     * number ("2"). Refused when the room's schedule shows it taken; then
+     * made through the site's own route, as its booking page does, so the
+     * booking reaches the room's Outlook calendar. The site has the last word.
      */
     'booking.book': cap({
       doors: ['ui', 'cli', 'app'],
@@ -251,21 +272,26 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
         if (b.start.getTime() < now() - PAST_SLACK_MS) {
           throw new CapabilityError('BAD_REQUEST', 'that time has passed')
         }
-        return site(async () => {
-          const v = await view()
-          const room = resolveRoom(v.rooms, b.room)
-          const clash = (await deps.api.bookings(v.token, { from: b.start, to: b.end })).find(
-            (x) => x.roomId === room.id,
+        return site(async (): Promise<MadeBooking> => {
+          const [session, rooms] = await signedIn()
+          const room = resolveRoom(rooms, b.room)
+          const day = localDay(b.start, deps.site.timeZone)
+          if (localDay(new Date(b.end.getTime() - 1), deps.site.timeZone) !== day) {
+            throw new CapabilityError('BAD_REQUEST', 'a booking starts and ends on the same day')
+          }
+          const schedule = await deps.api.schedule(session, room.id, day)
+          const me = { userId: session.userId, email: session.email }
+          const clash = busyIntervals(schedule.slots, schedule.timezone, me).find(
+            (x) => Date.parse(x.start) < b.end.getTime() && Date.parse(x.end) > b.start.getTime(),
           )
           if (clash !== undefined) {
             throw new CapabilityError(
               'BAD_REQUEST',
-              `${room.name} is already booked from ${clash.start} to ${clash.end}`,
+              `${room.name} is busy from ${clock(clash.start)} to ${clock(clash.end)}`,
             )
           }
-          const made = await deps.api.createBooking(
-            v.token,
-            { userId: v.userId, email: v.email },
+          await deps.api.createBooking(
+            session,
             {
               roomId: room.id,
               title: b.title,
@@ -273,11 +299,19 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
               start: b.start,
               end: b.end,
             },
+            schedule.timezone,
           )
-          return label(v.rooms, v.userId, v.email)(made)
+          return {
+            roomId: room.id,
+            roomName: room.name,
+            start: b.start.toISOString(),
+            end: b.end.toISOString(),
+            title: b.title,
+          }
         })
       },
-      text: (b: BookingView) => `booked ${b.roomName}, ${b.start} – ${b.end}: ${b.title}`,
+      text: (b: MadeBooking) =>
+        `booked ${b.roomName}, ${clock(b.start)}–${clock(b.end)} on ${localDay(new Date(b.start), deps.site.timeZone)}: ${b.title}`,
     }),
   } satisfies CapabilityTable
 }
@@ -348,11 +382,5 @@ function optionalInstant(p: Record<string, unknown>, key: string): Date | undefi
   const d = new Date(raw)
   if (Number.isNaN(d.getTime()))
     throw new CapabilityError('BAD_REQUEST', `\`${key}\` is not a date`)
-  return d
-}
-
-function startOfDay(ms: number): Date {
-  const d = new Date(ms)
-  d.setHours(0, 0, 0, 0)
   return d
 }

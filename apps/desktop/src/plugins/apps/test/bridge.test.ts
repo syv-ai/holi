@@ -29,7 +29,7 @@ describe('APP_METHODS', () => {
       'booking.finish',
       'booking.logout',
       'booking.rooms',
-      'booking.bookings',
+      'booking.availability',
       'booking.book',
       'tasks.complete',
       'env.get',

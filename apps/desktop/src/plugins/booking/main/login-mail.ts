@@ -24,7 +24,7 @@ const CLOCK_SLACK_MS = 60_000
 /** Threads read per poll. A login email is the newest mail with the site in it. */
 const THREADS_PER_POLL = 5
 
-export function loginQuery(host: string): string {
+function loginQuery(host: string): string {
   return `newer_than:1d "${host}"`
 }
 
