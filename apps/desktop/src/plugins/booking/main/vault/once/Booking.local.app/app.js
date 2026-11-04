@@ -259,7 +259,13 @@ function roomState(room) {
   if (state.bookingsDay !== state.day) return { cls: 'unknown', text: 'Loading…' }
   const { start, end } = slot()
   const clash = state.bookings.find((b) => b.roomId === room.id && overlaps(b, start, end))
-  if (!clash) return { cls: 'free', text: 'Free' }
+  if (!clash) {
+    const next = state.bookings.find((b) => b.roomId === room.id && Date.parse(b.start) >= end)
+    const closes = at(state.day, DAY_END * 60)
+    return next && Date.parse(next.start) < closes.getTime()
+      ? { cls: 'free', text: `Free until ${hm(new Date(next.start))}` }
+      : { cls: 'free', text: 'Free rest of day' }
+  }
   if (clash.mine) return { cls: 'mine', text: `Yours: ${clash.title}` }
   return { cls: 'busy', text: `Busy until ${hm(new Date(freeFrom(room.id, clash)))}` }
 }
@@ -275,37 +281,58 @@ function freeFrom(roomId, clash) {
   return until
 }
 
+// The room's day as half-hour blocks, the site's own slots: green when free,
+// red when taken, the link colour when it is yours, faded once it has
+// passed. The chosen slot is outlined over them, and today has a line at now.
+const HALF_HOUR = 30 * 60_000
+
 function timeline(room) {
+  const from = at(state.day, DAY_START * 60).getTime()
+  const to = at(state.day, DAY_END * 60).getTime()
+  const pct = (t) => `${(Math.min(Math.max(t, from), to) - from) / (to - from) * 100}%`
+  const now = Date.now()
+  const shown = state.bookingsDay === state.day ? state.bookings : []
+  const mine = shown.filter((b) => b.roomId === room.id)
+  const known = state.signedIn && state.bookingsDay === state.day
+
   const bar = document.createElement('span')
   bar.className = 'timeline'
-  const from = at(state.day, DAY_START * 60).getTime()
-  const span = (DAY_END - DAY_START) * 3600_000
-  const place = (el, s, e) => {
-    const left = Math.max(0, (s - from) / span)
-    const right = Math.min(1, (e - from) / span)
-    if (right <= left) return false
-    el.style.left = `${left * 100}%`
-    el.style.width = `${(right - left) * 100}%`
-    return true
+  const cells = document.createElement('span')
+  cells.className = 'cells'
+  for (let t = from; t < to; t += HALF_HOUR) {
+    const cell = document.createElement('span')
+    const taken = mine.find((b) => overlaps(b, new Date(t), new Date(t + HALF_HOUR)))
+    const kind = !known ? 'unknown' : taken ? (taken.mine ? 'yours' : 'taken') : 'open'
+    cell.className = `cell ${kind}${t + HALF_HOUR <= now ? ' past' : ''}`
+    cells.append(cell)
   }
-  const shown = state.bookingsDay === state.day ? state.bookings : []
-  for (const b of shown.filter((x) => x.roomId === room.id)) {
-    const seg = document.createElement('span')
-    seg.className = b.mine ? 'taken mine' : 'taken'
-    if (place(seg, Date.parse(b.start), Date.parse(b.end))) bar.append(seg)
-  }
-  const { start, end } = slot()
-  const mark = document.createElement('span')
-  mark.className = 'slot'
-  if (place(mark, start.getTime(), end.getTime())) bar.append(mark)
+  bar.append(cells)
 
-  // Every other hour under the bar, so a block reads as a time of day.
+  const { start, end } = slot()
+  if (end.getTime() > from && start.getTime() < to) {
+    const mark = document.createElement('span')
+    mark.className = 'slot'
+    mark.style.left = pct(start.getTime())
+    mark.style.right = `calc(100% - ${pct(end.getTime())})`
+    bar.append(mark)
+  }
+  if (now > from && now < to) {
+    const line = document.createElement('span')
+    line.className = 'now'
+    line.style.left = pct(now)
+    bar.append(line)
+  }
+
+  // Every other hour under the bar, each under its own boundary.
   const hours = document.createElement('span')
   hours.className = 'hours'
   hours.setAttribute('aria-hidden', 'true')
   for (let h = DAY_START; h <= DAY_END; h += 2) {
     const label = document.createElement('span')
     label.textContent = pad(h)
+    label.style.left = pct(at(state.day, h * 60).getTime())
+    if (h === DAY_START) label.className = 'first'
+    else if (h + 2 > DAY_END) label.className = 'last'
     hours.append(label)
   }
   const wrap = document.createElement('span')
@@ -335,13 +362,14 @@ function roomTile(room) {
   kind.textContent = place.kind + (room.capacity ? ` · ${room.capacity} people` : '')
   head.append(name, kind)
 
-  const foot = document.createElement('span')
   const text = document.createElement('span')
   text.className = 'state'
   text.textContent = st.text
-  foot.append(text)
+  const top = document.createElement('span')
+  top.className = 'top'
+  top.append(head, text)
 
-  tile.append(head, timeline(room), foot)
+  tile.append(top, timeline(room))
   return tile
 }
 
