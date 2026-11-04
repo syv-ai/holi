@@ -2,6 +2,10 @@
 // and a booking in two clicks. Everything goes through holi.booking, which
 // holds the sign-in in Holi (never in this app) and talks to the site.
 const $ = (id) => document.getElementById(id)
+// Holi says its mode in the page's address; native controls (the date
+// picker, the time list) follow it rather than the system's.
+document.documentElement.style.colorScheme =
+  new URLSearchParams(location.search).get('mode') === 'dark' ? 'dark' : 'light'
 const prefs = holi.store('prefs')
 
 // Where each room sits, by the number in its mailbox (Garage4@…): the three
@@ -21,8 +25,10 @@ const ZONES = [
   { id: 'other', label: 'Other rooms' },
 ]
 const LENGTHS = [30, 60, 90, 120]
-const DAY_START = 7 // the timeline's first hour
-const DAY_END = 20 // and its last
+// The site's bookable day, 08:00 to 18:00: the timeline's span and the
+// start times offered.
+const DAY_START = 8
+const DAY_END = 18
 
 const state = {
   signedIn: false,
@@ -245,7 +251,20 @@ function timeline(room) {
   const mark = document.createElement('span')
   mark.className = 'slot'
   if (place(mark, start.getTime(), end.getTime())) bar.append(mark)
-  return bar
+
+  // Every other hour under the bar, so a block reads as a time of day.
+  const hours = document.createElement('div')
+  hours.className = 'hours'
+  hours.setAttribute('aria-hidden', 'true')
+  for (let h = DAY_START; h <= DAY_END; h += 2) {
+    const label = document.createElement('span')
+    label.textContent = pad(h)
+    hours.append(label)
+  }
+  const wrap = document.createElement('div')
+  wrap.className = 'day-bar'
+  wrap.append(bar, hours)
+  return wrap
 }
 
 function roomTile(room) {
@@ -257,6 +276,7 @@ function roomTile(room) {
   tile.onclick = () => select(room.id)
 
   const head = document.createElement('div')
+  head.className = 'head'
   const name = document.createElement('div')
   name.className = 'name'
   name.textContent = shortName(room)
