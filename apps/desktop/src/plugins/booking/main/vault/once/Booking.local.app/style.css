@@ -95,15 +95,11 @@ span {
 
 /* ── controls, drawn like Holi's own ─────────────────────────────────────── */
 button,
-input,
-select,
-textarea {
+input {
   font: inherit;
   color: inherit;
 }
-input,
-select,
-textarea {
+input {
   min-height: var(--control-h);
   background: var(--card);
   border: 1px solid var(--input);
@@ -111,8 +107,7 @@ textarea {
   padding: 0 0.625rem;
   min-width: 0;
 }
-input::placeholder,
-textarea::placeholder {
+input::placeholder {
   color: var(--muted-foreground);
 }
 button {

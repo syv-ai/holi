@@ -80,7 +80,7 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
 
 - At the app door every `booking.*` entry needs the `booking` affordance
   (`dangerously-allow: [booking]`), approved as mail and calendar are: the session is one
-  person's, and `book` acts in their name. The seeded `Booking.local.app` is personal, so it needs
+  person's, and `book` and `cancel` act in their name. The seeded `Booking.local.app` is personal, so it needs
   the flag and no approval ([vault apps](vault-apps.md)); a shared app that asks is approved by
   each person.
 - Mail is untrusted input: only an `https:` link to the site's own host is ever followed, and only
@@ -99,9 +99,10 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
 
 ## Not verified
 
-- **A booking made from Holi.** Sign-in, rooms and schedules are checked against the live site;
-  `POST /api/bookings` is the request the site's own page sends, but none has been sent from Holi
-  yet. The answer's body is not read: success is any 2xx.
+- **The answers to a booking and a cancel.** Both have been made from Holi against the live site,
+  through the requests its own pages send (`POST /api/bookings`, `DELETE /api/bookings/{id}`).
+  Neither answer's body is read: success is any 2xx, so a site that answered 2xx without acting
+  would go unnoticed until the next look at the schedule.
 
 ## Code
 

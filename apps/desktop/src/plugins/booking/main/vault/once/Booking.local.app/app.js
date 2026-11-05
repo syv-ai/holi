@@ -2,8 +2,8 @@
 // and a booking in two clicks. Everything goes through holi.booking, which
 // holds the sign-in in Holi (never in this app) and talks to the site.
 const $ = (id) => document.getElementById(id)
-// Holi says its mode in the page's address; native controls (the date
-// picker, the time list) follow it rather than the system's.
+// Holi says its mode in the page's address; the native date picker follows
+// it rather than the system's.
 const MODE = new URLSearchParams(location.search).get('mode') === 'dark' ? 'dark' : 'light'
 document.documentElement.style.colorScheme = MODE
 document.documentElement.dataset.mode = MODE
@@ -16,8 +16,8 @@ const LAYOUT = {
   1: { zone: 'large', kind: 'Meeting room' },
   2: { zone: 'large', kind: 'Meeting room' },
   3: { zone: 'large', kind: 'Meeting room' },
-  4: { zone: 'booths', kind: 'MuteBox', small: true },
-  5: { zone: 'booths', kind: 'MuteBox', small: true },
+  4: { zone: 'booths', kind: 'MuteBox' },
+  5: { zone: 'booths', kind: 'MuteBox' },
   6: { zone: 'booths', kind: 'MuteBox Meet' },
 }
 const ZONES = [
@@ -40,9 +40,11 @@ const state = {
   bookingsDay: null,
   day: today(),
   start: nextHalfHour(), // minutes after midnight, in quarter hours
-  minutes: 60, // the length: an hour unless the person picks another end
+  length: 60, // the length the person chose: an hour unless they pick another end
+  minutes: 60, // that length, cut short where the day ends first
   selected: null, // a room id
   confirming: null, // the id of a booking whose Cancel was pressed once
+  cancelling: null, // the id of the booking being cancelled
 }
 
 // ── time ────────────────────────────────────────────────────────────────────
@@ -295,7 +297,7 @@ function timeline(room) {
   const pct = (t) => `${(Math.min(Math.max(t, from), to) - from) / (to - from) * 100}%`
   const now = Date.now()
   const shown = state.bookingsDay === state.day ? state.bookings : []
-  const mine = shown.filter((b) => b.roomId === room.id)
+  const roomBookings = shown.filter((b) => b.roomId === room.id)
   const known = state.signedIn && state.bookingsDay === state.day
 
   const { start, end } = slot()
@@ -303,7 +305,7 @@ function timeline(room) {
   cells.className = 'cells'
   for (let t = from; t < to; t += HALF_HOUR) {
     const cell = document.createElement('span')
-    const taken = mine.find((b) => overlaps(b, new Date(t), new Date(t + HALF_HOUR)))
+    const taken = roomBookings.find((b) => overlaps(b, new Date(t), new Date(t + HALF_HOUR)))
     const kind = !known ? 'unknown' : taken ? (taken.mine ? 'yours' : 'taken') : 'open'
     const chosen = t < end.getTime() && t + HALF_HOUR > start.getTime()
     cell.className = `cell ${kind}${chosen ? ' chosen' : t + HALF_HOUR <= now ? ' past' : ''}`
@@ -342,7 +344,7 @@ function roomTile(room) {
   const place = placeOf(room)
   const st = roomState(room)
   const tile = document.createElement('button')
-  tile.className = `room ${st.cls}${place.small ? ' small' : ''}`
+  tile.className = `room ${st.cls}`
   tile.dataset.room = room.id
   tile.setAttribute('aria-pressed', String(state.selected === room.id))
   tile.onclick = () => select(room.id)
@@ -397,10 +399,18 @@ function render() {
 function select(id) {
   state.selected = state.selected === id ? null : id
   state.confirming = null
+  selectedAt = Date.now()
   render()
   if (state.selected && !$('book').hidden) $('book').focus()
 }
 
+// A held or doubled press reaches past the button it began on: Enter held on
+// a room repeats onto Book room, which select() just focused, and the second
+// click of a double-click on Cancel lands on "Yes, cancel" where it appeared.
+// A press that soon after the one before is not a decision.
+const SETTLE_MS = 600
+let selectedAt = 0
+let askedAt = 0
 function renderSheet() {
   const room = state.rooms.find((r) => r.id === state.selected)
   $('sheet').hidden = !room
@@ -412,6 +422,10 @@ function renderSheet() {
   $('book').hidden = st.cls !== 'free'
 
   const list = $('sheetDay')
+  // The list is drawn anew; a keyboard user keeps their place on its buttons.
+  const focused = list.contains(document.activeElement)
+    ? document.activeElement.dataset.booking
+    : null
   list.replaceChildren()
   if (!state.signedIn || state.bookingsDay !== state.day) return
   const day = state.bookings.filter((b) => b.roomId === room.id)
@@ -434,54 +448,70 @@ function renderSheet() {
     if (b.mine && b.id) li.append(cancelButton(b, room))
     list.append(li)
   }
+  if (focused) list.querySelector(`[data-booking="${CSS.escape(focused)}"]`)?.focus()
 }
 
 /** Cancel asks once more before it acts: the first press turns the button
  *  into "Yes, cancel", and only that one cancels. */
 function cancelButton(b, room) {
+  const when = `${hm(new Date(b.start))}–${hm(new Date(b.end))}`
   const asking = state.confirming === b.id
+  const going = state.cancelling === b.id
   const button = document.createElement('button')
-  button.className = asking ? 'danger compact' : 'ghost compact'
-  button.textContent = asking ? 'Yes, cancel' : 'Cancel'
+  button.className = asking || going ? 'danger compact' : 'ghost compact'
+  button.textContent = going ? 'Cancelling…' : asking ? 'Yes, cancel' : 'Cancel'
+  // One cancel at a time: every button waits while one is on its way.
+  button.disabled = state.cancelling !== null
   button.dataset.booking = b.id
-  button.setAttribute(
-    'aria-label',
-    asking
-      ? `Confirm cancelling ${hm(new Date(b.start))}–${hm(new Date(b.end))}`
-      : `Cancel ${hm(new Date(b.start))}–${hm(new Date(b.end))}`,
-  )
-  button.onclick = () => (asking ? cancel(b, room) : askToCancel(b.id))
+  // The name starts with the words on the button, so voice control finds it.
+  button.setAttribute('aria-label', `${button.textContent} ${when}`)
+  button.onclick = () => {
+    if (!asking) return askToCancel(b.id)
+    if (Date.now() - askedAt < SETTLE_MS) return
+    cancel(b, room, when)
+  }
   return button
 }
 
 function askToCancel(id) {
   state.confirming = id
+  askedAt = Date.now()
   renderSheet()
   $('sheetDay').querySelector(`[data-booking="${CSS.escape(id)}"]`)?.focus()
 }
 
-let cancelling = false
-async function cancel(b, room) {
-  if (cancelling) return
-  cancelling = true
+async function cancel(b, room, when) {
+  if (state.cancelling !== null) return
+  // The button says so, and stays shut, until the plan has looked again: a
+  // second press meanwhile would ask the site to cancel it twice.
+  state.cancelling = b.id
   state.confirming = null
-  const when = `${hm(new Date(b.start))}–${hm(new Date(b.end))}`
+  renderSheet()
   say(`Cancelling ${shortName(room)}, ${when}…`)
+  let failed = null
   try {
     await holi.booking.cancel(b.id)
   } catch (e) {
-    await refresh()
-    fail(e)
-    return
-  } finally {
-    cancelling = false
+    failed = e
   }
-  await refresh()
+  try {
+    await refresh()
+  } finally {
+    state.cancelling = null
+    renderSheet()
+  }
+  // A disabled button lost the focus: give it back to the row's button when
+  // the booking is still there, else to the sheet.
+  if (!$('sheet').hidden) {
+    const row = $('sheetDay').querySelector(`[data-booking="${CSS.escape(b.id)}"]`)
+    ;(row ?? $('closeSheet')).focus()
+  }
+  if (failed) return fail(failed)
   say(`Cancelled ${shortName(room)}, ${when}.`)
 }
 
 async function book() {
-  if ($('book').disabled) return
+  if ($('book').disabled || Date.now() - selectedAt < SETTLE_MS) return
   const room = state.rooms.find((r) => r.id === state.selected)
   if (!room) return
   const { start, end } = slot()
@@ -532,16 +562,17 @@ function timeOf(which) {
   return which === 'start' ? state.start : state.start + state.minutes
 }
 function setTime(which, m) {
-  // A new start keeps the length, cut short at the end of the day.
+  // A new start keeps the chosen length, cut short at the end of the day
+  // without forgetting it; only a new end changes it.
   if (which === 'start') state.start = m
-  else state.minutes = m - state.start
+  else state.length = m - state.start
   syncTimes()
   render()
 }
 
 /** The two buttons and the length beside them, from the state. */
 function syncTimes() {
-  state.minutes = Math.min(state.minutes, DAY_END * 60 - state.start)
+  state.minutes = Math.min(state.length, DAY_END * 60 - state.start)
   $('start').querySelector('.value').textContent = clock(state.start)
   $('end').querySelector('.value').textContent = clock(state.start + state.minutes)
   $('duration').textContent = length(state.minutes)
@@ -665,6 +696,7 @@ function buildControls() {
   dayInput.value = state.day
   const setDay = (day) => {
     state.day = day
+    state.confirming = null
     dayInput.value = day
     refresh()
   }

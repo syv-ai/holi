@@ -83,10 +83,12 @@ describe('Room booking seed', () => {
 
   it('declares the booking affordance with a reason, so each person approves it', () => {
     const manifest = bookingSeed.once['Booking.local.app/app.yaml'] as string
-    expect(manifest).toMatch(/^dangerously-allow:\n {2}booking: .*book rooms in your name/m)
+    expect(manifest).toMatch(
+      /^dangerously-allow:\n {2}booking: .*cancel your bookings in your name/m,
+    )
   })
 
-  it('asks before the agent books', () => {
+  it('asks before the agent books or cancels', () => {
     expect(bookingSeed.fragments?.['.claude/settings.json']).toEqual([
       { permissions: { ask: ['Bash(holi booking book:*)', 'Bash(holi booking cancel:*)'] } },
     ])

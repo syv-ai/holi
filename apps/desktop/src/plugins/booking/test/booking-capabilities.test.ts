@@ -90,10 +90,29 @@ function setup(
 describe('booking capabilities', () => {
   it('opens every entry to the app door only behind the booking grant', async () => {
     const { registry } = setup()
-    await expect(registry.run('booking.rooms', 'app', appCtx, {})).rejects.toThrow('no such method')
-    const admit = vi.fn(async () => {})
-    await registry.run('booking.rooms', 'app', appCtx, {}, admit)
-    expect(admit).toHaveBeenCalledWith(appCtx, 'booking')
+    const names = Object.keys(
+      bookingCapabilities({ site: SITE } as Parameters<typeof bookingCapabilities>[0]),
+    )
+    expect(names).toContain('booking.cancel')
+    // Params each entry accepts, so the door is what refuses.
+    const params: Record<string, unknown> = {
+      'booking.login': { email: 'me@example.test' },
+      'booking.finish': { link: `${SITE.base}/auth/v1/verify?token=t` },
+      'booking.book': {
+        room: '1',
+        start: '2026-11-05T12:00:00Z',
+        end: '2026-11-05T13:00:00Z',
+        title: 'x',
+      },
+      'booking.cancel': { booking: 'b1' },
+    }
+    for (const name of names) {
+      const p = params[name] ?? {}
+      await expect(registry.run(name, 'app', appCtx, p), name).rejects.toThrow('no such method')
+      const admit = vi.fn(async () => {})
+      await registry.run(name, 'app', appCtx, p, admit).catch(() => {})
+      expect(admit, name).toHaveBeenCalledWith(appCtx, 'booking')
+    }
   })
 
   it('reads every room’s busy times from the site’s schedule', async () => {
