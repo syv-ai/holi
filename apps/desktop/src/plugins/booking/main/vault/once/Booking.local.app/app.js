@@ -394,7 +394,7 @@ function render() {
 function select(id) {
   state.selected = state.selected === id ? null : id
   render()
-  if (state.selected && !$('sheetBook').hidden) $('title').focus()
+  if (state.selected && !$('book').hidden) $('book').focus()
 }
 
 function renderSheet() {
@@ -405,7 +405,7 @@ function renderSheet() {
   const st = roomState(room)
   $('sheetRoom').textContent = shortName(room)
   $('sheetWhen').textContent = ` · ${prettyDay(state.day)}, ${hm(start)}–${hm(end)}`
-  $('sheetBook').hidden = st.cls !== 'free'
+  $('book').hidden = st.cls !== 'free'
 
   const list = $('sheetDay')
   list.replaceChildren()
@@ -432,12 +432,9 @@ function renderSheet() {
 }
 
 async function book() {
-  // Enter in the title reaches here while a booking is on its way.
   if ($('book').disabled) return
   const room = state.rooms.find((r) => r.id === state.selected)
-  const title = $('title').value.trim()
   if (!room) return
-  if (!title) return $('title').focus()
   const { start, end } = slot()
   $('book').disabled = true
   say(`Booking ${shortName(room)}…`)
@@ -446,8 +443,8 @@ async function book() {
       room: room.id,
       start: start.toISOString(),
       end: end.toISOString(),
-      title,
-      description: $('description').value.trim() || undefined,
+      // The site wants a title; the room and the time say the rest.
+      title: 'Meeting',
     })
   } catch (e) {
     // Most likely taken meanwhile: show the plan as it is now, then why.
@@ -457,8 +454,6 @@ async function book() {
   } finally {
     $('book').disabled = false
   }
-  $('title').value = ''
-  $('description').value = ''
   // Booked, whatever the next look says: it is the line left showing.
   await refresh()
   say(`Booked ${shortName(room)}, ${hm(start)}–${hm(end)}.`)
@@ -533,7 +528,6 @@ function buildControls() {
   $('useLink').onclick = useLink
   onEnter($('link'), useLink)
   $('book').onclick = book
-  onEnter($('title'), book)
   $('closeSheet').onclick = () => select(state.selected)
 }
 

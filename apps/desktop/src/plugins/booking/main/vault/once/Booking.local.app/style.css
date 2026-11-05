@@ -53,9 +53,6 @@ body {
   justify-content: space-between;
   flex-wrap: nowrap;
 }
-.row.end {
-  justify-content: flex-end;
-}
 .card {
   background: var(--card);
   color: var(--card-foreground);
@@ -151,9 +148,6 @@ button:disabled {
 #link {
   flex: 1;
   min-width: min(14rem, 100%);
-}
-#title {
-  width: 100%;
 }
 
 /* ── the bar: day, time and length on the left, the account on the right ── */
@@ -403,17 +397,12 @@ button:disabled {
 }
 
 /* ── the sheet ────────────────────────────────────────────────────────── */
-.sheet .row.between > div {
+.sheet .row.between > div:first-child {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem;
   min-width: 0;
-}
-.sheet #sheetBook {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
 }
 .day {
   list-style: none;
