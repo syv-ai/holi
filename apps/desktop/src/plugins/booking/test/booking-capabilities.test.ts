@@ -188,7 +188,7 @@ describe('booking capabilities', () => {
     const { run, cancelBooking } = setup()
     await expect(run('booking.cancel', { booking: '../rooms' })).rejects.toThrow(/booking id/)
     expect(cancelBooking).not.toHaveBeenCalled()
-    cancelBooking.mockRejectedValueOnce(new BookingApiError('rejected', 'Not your booking', 403))
+    cancelBooking.mockRejectedValueOnce(new BookingApiError('rejected', 'Not your booking'))
     await expect(run('booking.cancel', { booking: 'b2' })).rejects.toMatchObject({
       code: 'BAD_REQUEST',
       message: 'Not your booking',
@@ -260,7 +260,7 @@ describe('booking capabilities', () => {
     const { run, finish } = setup({ mail, signedIn: false })
     const result = await run('booking.login', { email: 'me@example.test' })
     expect(finish).not.toHaveBeenCalled()
-    expect(result.value).toMatchObject({ signedIn: false, sent: true })
+    expect(result.value).toMatchObject({ signedIn: false })
     expect((result.value as { message: string }).message).toMatch(
       /Gmail could not be read here \(no such method: google.search\)/,
     )

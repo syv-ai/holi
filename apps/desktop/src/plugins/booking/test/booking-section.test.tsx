@@ -64,7 +64,7 @@ describe('Room booking settings', () => {
 
   it('offers the Google address and signs in through Gmail', async () => {
     verbs['booking.status']!.mockResolvedValue(OUT)
-    verbs['booking.login']!.mockResolvedValue({ ...IN, sent: true, message: null })
+    verbs['booking.login']!.mockResolvedValue({ ...IN, message: null })
     render(<BookingSection remote="o/r" />)
     const email = await screen.findByLabelText('Email')
     await waitFor(() => expect((email as HTMLInputElement).value).toBe('ada@syv.ai'))
@@ -78,7 +78,6 @@ describe('Room booking settings', () => {
     verbs['google.status']!.mockRejectedValue(new Error('no such method: google.status'))
     verbs['booking.login']!.mockResolvedValue({
       ...OUT,
-      sent: true,
       message: 'Gmail is not connected here. Paste the link.',
     })
     verbs['booking.finish']!.mockResolvedValue(IN)

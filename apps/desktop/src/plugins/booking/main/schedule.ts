@@ -5,9 +5,11 @@
  * slots for one local day (`2026-11-04T09:00:00`, no offset) in the site's
  * timezone (`Europe/Oslo`), each `free` or `busy`, and a booking is sent the
  * same way. Holi's callers speak in instants, so this converts both ways
- * through `Intl`, which knows the zone's daylight saving, and folds a run of
- * busy slots into one busy interval.
+ * through `@date-fns/tz`, which knows the zone's daylight saving, and folds
+ * a run of busy slots into one busy interval.
  */
+import { TZDate } from '@date-fns/tz'
+import { format } from 'date-fns'
 
 /** A slot as the site sends it. */
 export interface SiteSlot {
@@ -37,35 +39,11 @@ export interface BusyInterval {
   mine: boolean
 }
 
-function wallClock(ms: number, timeZone: string): Record<string, number> {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(ms))
-  const out: Record<string, number> = {}
-  for (const p of parts) if (p.type !== 'literal') out[p.type] = Number(p.value)
-  return out
-}
-
-/** How far `timeZone` is ahead of UTC at the instant `ms`, in ms. */
-function offsetAt(ms: number, timeZone: string): number {
-  const w = wallClock(ms, timeZone)
-  const asUtc = Date.UTC(w.year!, w.month! - 1, w.day!, w.hour!, w.minute!, w.second!)
-  return asUtc - Math.floor(ms / 1000) * 1000
-}
-
-const pad = (n: number) => String(n).padStart(2, '0')
+const LOCAL = "yyyy-MM-dd'T'HH:mm:ss"
 
 /** `instant` on the site's wall clock: `2026-11-04T09:00:00`. */
 export function toLocal(instant: Date, timeZone: string): string {
-  const w = wallClock(instant.getTime(), timeZone)
-  return `${w.year}-${pad(w.month!)}-${pad(w.day!)}T${pad(w.hour!)}:${pad(w.minute!)}:${pad(w.second!)}`
+  return format(new TZDate(instant, timeZone), LOCAL)
 }
 
 /** The site's local day `instant` falls on: `2026-11-04`. */
@@ -78,11 +56,7 @@ export function fromLocal(local: string, timeZone: string): Date {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(local)
   if (m === null) throw new Error(`not a local time: ${local}`)
   const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0))
-  const guess = Date.UTC(y!, mo! - 1, d!, h!, mi!, s!)
-  // The offset at the guess, then again at the answer, which differs only
-  // across a daylight-saving change.
-  const first = guess - offsetAt(guess, timeZone)
-  return new Date(guess - offsetAt(first, timeZone))
+  return new Date(new TZDate(y!, mo! - 1, d!, h!, mi!, s!, timeZone).getTime())
 }
 
 /**

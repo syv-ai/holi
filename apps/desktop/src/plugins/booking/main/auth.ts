@@ -77,8 +77,9 @@ export function createBookingAuth(deps: {
         }
         return await save(renewed, held.email)
       } catch (err) {
-        // A network failure leaves the session as it is.
-        if (!(err instanceof BookingApiError) || err.kind === 'network') throw err
+        // A site not answering, or asking to wait, leaves the session as it is.
+        if (!(err instanceof BookingApiError)) throw err
+        if (err.kind === 'network' || err.kind === 'rate-limited') throw err
         // A session that moved on meanwhile (a sign-in, or a caller that read
         // the file just before another refresh rewrote it) is the answer.
         const latest = await deps.store.read()

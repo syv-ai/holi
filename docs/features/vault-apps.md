@@ -113,10 +113,11 @@ the note as it was, in a session the person can watch and add to ([editor](edito
   `docs.list` lists only the notes), `vault.recents`, `docs.search` (names, then
   bodies), `vault.settings`, `vault.members`, `vault.history`, `sync.status`, `agent.sessions`, and, opted into,
   `google.agenda` and `google.search` (`holi.google.agenda({ from, to })`,
-  `holi.google.search(query)`, a page: `{ threads, nextPageToken }`), and the room booking calls
-  (`holi.booking.*`, [booking](booking.md)). Writes: its own records
+  `holi.google.search(query)`, a page: `{ threads, nextPageToken }`). Writes: its own records
   (`holi.store(collection)`), and the vault's shared notes and tasks, each as Holi's own views
-  write them (see Writing the vault). `<holi-note path>` is a custom element the shim defines: the
+  write them (see Writing the vault). Opted into, the room booking calls (`holi.booking.*`,
+  [booking](booking.md)) both read the rooms' bookings and act as the person on the booking site:
+  they sign in and out, book rooms and cancel bookings in their name. `<holi-note path>` is a custom element the shim defines: the
   note rendered, themed and live. The theme is ambient CSS variables, not a call.
 - **Writing the vault.** An app changes shared content directly, with no approval step: trust
   is vault membership, as for an edit by hand, and the change syncs like one. Each write is

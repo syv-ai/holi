@@ -23,7 +23,7 @@ import {
   stringParam,
   type CapabilityTable,
 } from '../../../main/plugin-api'
-import { BookingApiError, type BookingApi, type Room } from './api'
+import { BookingApiError, type BookingApi, type BookingErrorKind, type Room } from './api'
 import type { BookingAuth } from './auth'
 import { secretText, waitForLoginSecret, type MailLookup } from './login-mail'
 import { busyIntervals, localDay, toLocal, type BusyInterval } from './schedule'
@@ -69,7 +69,7 @@ export interface MadeBooking {
 export function bookingCapabilities(deps: BookingCapabilityDeps) {
   const now = deps.now ?? Date.now
   const host = new URL(deps.site.base).host
-  const wait = deps.loginWait ?? { timeoutMs: 120_000, intervalMs: 4_000 }
+  const wait = deps.loginWait ?? { timeoutMs: 90_000, intervalMs: 4_000 }
 
   const status = async () => {
     const who = await deps.auth.current()
@@ -93,7 +93,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
 
     /**
      * Ask the site for a login email, then watch Gmail for it and finish the
-     * sign-in. Long-lived (up to two minutes). When Gmail cannot be read, or
+     * sign-in. Long-lived, but at most 90 seconds all told, refused links
+     * included, so the agent's command (cut off at two minutes) still hears
+     * the answer. When Gmail cannot be read, or
      * the mail is slow, it answers `signedIn: false` with the email sent, and
      * `booking.finish` takes the link the person pastes.
      */
@@ -111,6 +113,10 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
       },
       run: async (ctx, { email }) => {
         const sent = await site(() => deps.auth.start(email))
+        // Every answer is the sign-in as it now stands, and what to do next.
+        const answer = async (message: string | null) => ({ ...(await status()), message })
+        // One deadline for the whole watch: a refused link does not restart it.
+        const deadline = now() + wait.timeoutMs
         // Still this login's email: a pasted link, a newer login or a sign-out
         // ends it, and then there is nothing left to watch for.
         const ours = () => deps.auth.pending()?.sentAt === sent.sentAt
@@ -122,33 +128,20 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
           try {
             secret = await waitForLoginSecret(deps.mailFor(ctx.remote), host, sent.sentAt, {
               ...wait,
+              timeoutMs: Math.max(0, deadline - now()),
               stop: () => !ours(),
               skip: refused,
             })
           } catch (err) {
-            return {
-              ...(await status()),
-              sent: true,
-              message: `Gmail could not be read here (${err instanceof Error ? err.message : String(err)}). ${PASTE}`,
-            }
+            const why = err instanceof Error ? err.message : String(err)
+            return answer(`Gmail could not be read here (${why}). ${PASTE}`)
           }
           if (!ours()) {
-            const settled = await status()
-            return {
-              ...settled,
-              sent: true,
-              message: settled.signedIn
-                ? null
-                : 'This login was cancelled or replaced by a newer one.',
-            }
+            const settled = await answer(null)
+            if (settled.signedIn) return settled
+            return { ...settled, message: 'This login was cancelled or replaced by a newer one.' }
           }
-          if (secret === null) {
-            return {
-              ...(await status()),
-              sent: true,
-              message: `The email has not arrived yet. ${PASTE}`,
-            }
-          }
+          if (secret === null) return answer(`The email has not arrived yet. ${PASTE}`)
           const text = secretText(secret)
           const took = await site(async () => {
             try {
@@ -161,7 +154,7 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
               throw err
             }
           })
-          if (took) return { ...(await status()), sent: true, message: null }
+          if (took) return answer(null)
           refused.add(text)
         }
       },
@@ -403,18 +396,18 @@ async function site<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
   } catch (err) {
-    if (err instanceof CapabilityError) throw err
     if (!(err instanceof BookingApiError)) throw err
-    if (err.kind === 'auth') throw new CapabilityError('UNAUTHORIZED', err.message, SIGN_IN_AGAIN)
-    if (err.kind === 'conflict') {
-      throw new CapabilityError(
-        'CONFLICT',
-        `that room is already booked then (${err.message})`,
-        TAKEN,
-      )
+    const codes: Record<BookingErrorKind, CapabilityError['code']> = {
+      auth: 'UNAUTHORIZED',
+      conflict: 'CONFLICT',
+      rejected: 'BAD_REQUEST',
+      'rate-limited': 'RATE_LIMITED',
+      network: 'UNAVAILABLE',
     }
-    if (err.kind === 'rejected') throw new CapabilityError('BAD_REQUEST', err.message)
-    throw new CapabilityError(err.status === 429 ? 'RATE_LIMITED' : 'UNAVAILABLE', err.message)
+    const message =
+      err.kind === 'conflict' ? `that room is already booked then (${err.message})` : err.message
+    const next = err.kind === 'auth' ? SIGN_IN_AGAIN : err.kind === 'conflict' ? TAKEN : undefined
+    throw new CapabilityError(codes[err.kind], message, next)
   }
 }
 

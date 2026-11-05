@@ -12,13 +12,12 @@
 import { toLocal, type SiteSlot } from './schedule'
 import type { BookingSite } from './site'
 
-export type BookingErrorKind = 'auth' | 'conflict' | 'rejected' | 'network'
+export type BookingErrorKind = 'auth' | 'conflict' | 'rejected' | 'rate-limited' | 'network'
 
 export class BookingApiError extends Error {
   constructor(
     readonly kind: BookingErrorKind,
     message: string,
-    readonly status?: number,
   ) {
     super(message)
     this.name = 'BookingApiError'
@@ -145,7 +144,7 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     if (res.status >= 300 && res.status < 400) {
-      throw new BookingApiError('auth', 'the booking site asked to sign in again', res.status)
+      throw new BookingApiError('auth', 'the booking site asked to sign in again')
     }
     if (!res.ok) throw await failure(res)
     return res
@@ -210,7 +209,11 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
         `/rest/v1/rooms?select=${ROOM_COLUMNS}&is_active=eq.true&order=display_name`,
         {},
       )
-      return asArray(rows).map(readRoom)
+      // An answer that is not a list is the site failing, not a site with no
+      // rooms: read as one, `book` would say the room does not exist.
+      if (!Array.isArray(rows))
+        throw new BookingApiError('network', 'the booking site sent no rooms')
+      return (rows as Record<string, unknown>[]).map(readRoom)
     },
 
     async schedule(session, roomId, day) {
@@ -312,7 +315,7 @@ async function readJson(res: Response): Promise<unknown> {
   try {
     return JSON.parse(text) as unknown
   } catch {
-    throw new BookingApiError('network', 'the booking site did not answer with data', res.status)
+    throw new BookingApiError('network', 'the booking site did not answer with data')
   }
 }
 
@@ -321,15 +324,11 @@ async function failure(res: Response): Promise<BookingApiError> {
   const message = String(
     body?.msg ?? body?.message ?? body?.error_description ?? body?.error ?? `HTTP ${res.status}`,
   )
-  if (res.status === 409) return new BookingApiError('conflict', message, res.status)
-  if (res.status === 401) return new BookingApiError('auth', message, res.status)
+  if (res.status === 409) return new BookingApiError('conflict', message)
+  if (res.status === 401) return new BookingApiError('auth', message)
   if (res.status === 429)
-    return new BookingApiError('network', 'the booking site asks to wait a moment', 429)
-  return new BookingApiError(res.status >= 500 ? 'network' : 'rejected', message, res.status)
-}
-
-function asArray(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value) ? (value as Record<string, unknown>[]) : []
+    return new BookingApiError('rate-limited', 'the booking site asks to wait a moment')
+  return new BookingApiError(res.status >= 500 ? 'network' : 'rejected', message)
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')

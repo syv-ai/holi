@@ -28,8 +28,9 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   in. Holi follows it one hop (to the `?code=` the callback would get) and exchanges the code for
   a session. A template that sends a one-time code instead works too (`/auth/v1/verify`).
 - **Gmail delivers the link when Google is connected.** `booking.login` watches Gmail for up to
-  two minutes, through Google's own `google.search` and `google.thread` at the UI door
-  (`ctx.call`), so the booking plugin never imports Google's. It takes only a link to the site's
+  90 seconds all told (inside the two minutes the agent's command gets), through Google's own
+  `google.search` and `google.thread` at the UI door (`ctx.call`), so the booking plugin never
+  imports Google's. It takes only a link to the site's
   `/auth/v1/verify` or `/callback`, only from mail newer than the request. Without Google (no
   account, or the plugin off, or Gmail refusing) or when the mail is slow, it answers
   `signedIn: false` with the email sent and why, and `booking.finish` takes the link the person

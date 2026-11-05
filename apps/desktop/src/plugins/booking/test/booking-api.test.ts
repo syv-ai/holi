@@ -147,6 +147,14 @@ describe('booking site client', () => {
     ])
   })
 
+  it('reads a rooms answer that is not a list as the site failing, never as no rooms', async () => {
+    for (const answer of [json({}), new Response('', { status: 200 })]) {
+      await expect(
+        createBookingApi(SITE, fakeFetch(() => answer).fetch).rooms(),
+      ).rejects.toMatchObject({ kind: 'network' })
+    }
+  })
+
   it('reads an answer with no slots as the site failing, never as a free day', async () => {
     for (const answer of [json({}), new Response('', { status: 200 })]) {
       await expect(
@@ -218,6 +226,13 @@ describe('booking site client', () => {
         end: new Date(),
       }),
     ).rejects.toMatchObject({ kind: 'conflict', message: 'Room is not available' })
+  })
+
+  it('names the site asking to wait a rate limit, not a failure', async () => {
+    const f = fakeFetch(() => json({ error: 'Too many requests' }, 429))
+    await expect(
+      createBookingApi(SITE, f.fetch).schedule(SESSION, 'r1', '2026-11-05'),
+    ).rejects.toMatchObject({ kind: 'rate-limited' })
   })
 
   it('names a session the site refuses an auth failure', async () => {
