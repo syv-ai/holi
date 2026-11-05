@@ -8,8 +8,8 @@
  * through `@date-fns/tz`, which knows the zone's daylight saving, and folds
  * a run of busy slots into one busy interval.
  */
-import { TZDate } from '@date-fns/tz'
-import { format } from 'date-fns'
+import { TZDate, tz } from '@date-fns/tz'
+import { format, parseISO } from 'date-fns'
 
 /** A slot as the site sends it. */
 export interface SiteSlot {
@@ -53,10 +53,9 @@ export function localDay(instant: Date, timeZone: string): string {
 
 /** A wall-clock time on the site's clock, as an instant. */
 export function fromLocal(local: string, timeZone: string): Date {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(local)
-  if (m === null) throw new Error(`not a local time: ${local}`)
-  const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0))
-  return new Date(new TZDate(y!, mo! - 1, d!, h!, mi!, s!, timeZone).getTime())
+  const at = +parseISO(local, { in: tz(timeZone) })
+  if (Number.isNaN(at)) throw new Error(`not a local time: ${local}`)
+  return new Date(at)
 }
 
 /**

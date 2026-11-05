@@ -255,6 +255,19 @@ describe('booking capabilities', () => {
     expect(result.value).toMatchObject({ signedIn: true, email: 'me@example.test', message: null })
   })
 
+  it('says why the site refused a link when no other comes', async () => {
+    const link = `${SITE.base}/auth/v1/verify?token=pkce_x`
+    const mail: MailLookup = {
+      search: async () => [{ id: 't', date: new Date(NOW).toISOString() }],
+      messages: async () => [{ date: new Date(NOW).toISOString(), body: link, html: null }],
+    }
+    const { run, finish } = setup({ mail, signedIn: false, polls: 2 })
+    finish.mockRejectedValue(new BookingApiError('auth', 'Email link is invalid or has expired'))
+    const result = await run('booking.login', { email: 'me@example.test' })
+    expect(result.value).toMatchObject({ signedIn: false })
+    expect((result.value as { message: string }).message).toContain('invalid or has expired')
+  })
+
   it('passes over an older login’s link and signs in with this one’s', async () => {
     const at = new Date(NOW).toISOString()
     const older = `${SITE.base}/auth/v1/verify?token=pkce_old`

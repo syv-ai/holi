@@ -85,11 +85,20 @@ const ROOM_COLUMNS = 'id,display_name,email_address,capacity'
 export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): BookingApi {
   const host = new URL(site.base).host
 
-  /** `fetch`, never following a redirect, with a site that does not answer
-   *  as a network failure. */
-  async function send(url: string, init: RequestInit): Promise<Response> {
+  /** `fetch`, never following a redirect, a body sent as JSON, and a site
+   *  that does not answer as a network failure. */
+  async function send(
+    url: string,
+    init: { method?: string; headers: Record<string, string>; body?: unknown },
+  ): Promise<Response> {
+    const json = init.body !== undefined
     try {
-      return await fetchImpl(url, { ...init, redirect: 'manual' })
+      return await fetchImpl(url, {
+        method: init.method ?? (json ? 'POST' : 'GET'),
+        redirect: 'manual',
+        headers: json ? { ...init.headers, 'Content-Type': 'application/json' } : init.headers,
+        ...(json ? { body: JSON.stringify(init.body) } : {}),
+      })
     } catch (err) {
       throw new BookingApiError(
         'network',
@@ -103,13 +112,8 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
     init: { method?: string; body?: unknown; token?: string },
   ): Promise<Response> {
     const res = await send(`${site.base}${path}`, {
-      method: init.method ?? 'GET',
-      headers: {
-        apikey: site.anonKey,
-        Authorization: `Bearer ${init.token ?? site.anonKey}`,
-        ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...init,
+      headers: { apikey: site.anonKey, Authorization: `Bearer ${init.token ?? site.anonKey}` },
     })
     if (res.ok) return res
     throw await failure(res)
@@ -131,17 +135,11 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
   async function siteRequest(
     path: string,
     session: AuthTokens,
-    body?: unknown,
-    method = body === undefined ? 'GET' : 'POST',
+    init: { method?: string; body?: unknown } = {},
   ): Promise<Response> {
     const res = await send(`${site.base}${path}`, {
-      method,
-      headers: {
-        Accept: 'application/json',
-        Cookie: sessionCookie(session, host),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...init,
+      headers: { Accept: 'application/json', Cookie: sessionCookie(session, host) },
     })
     if (res.status >= 300 && res.status < 400) {
       throw new BookingApiError('auth', 'the booking site asked to sign in again')
@@ -236,22 +234,21 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
       // Any 2xx is the booking made; its body is not read, so an answer that
       // is not JSON never reports a booking that was made as a failure.
       await siteRequest('/api/bookings', session, {
-        room_id: b.roomId,
-        title: b.title,
-        description: b.description ?? null,
-        start_time: toLocal(b.start, site.timeZone),
-        end_time: toLocal(b.end, site.timeZone),
+        body: {
+          room_id: b.roomId,
+          title: b.title,
+          description: b.description ?? null,
+          start_time: toLocal(b.start, site.timeZone),
+          end_time: toLocal(b.end, site.timeZone),
+        },
       })
     },
 
     async cancelBooking(session, bookingId) {
       // As with a booking, any 2xx is done and the body is not read.
-      await siteRequest(
-        `/api/bookings/${encodeURIComponent(bookingId)}`,
-        session,
-        undefined,
-        'DELETE',
-      )
+      await siteRequest(`/api/bookings/${encodeURIComponent(bookingId)}`, session, {
+        method: 'DELETE',
+      })
     },
   }
 }
@@ -286,7 +283,8 @@ const COOKIE_CHUNK = 3180
  * The session as the site's pages carry it: Supabase's SSR cookie,
  * `sb-<first label of the host>-auth-token`, holding `base64-` and the session
  * JSON, split into `.0`, `.1`… when long. The site's routes read nothing else.
- * Holi refreshes a token before it expires, so the site never needs to.
+ * Holi refreshes a token minutes before it expires, well before the site's
+ * own client would, so the site never needs to (auth.ts says why it matters).
  */
 export function sessionCookie(t: AuthTokens, host: string): string {
   const name = `sb-${host.split('.')[0]}-auth-token`

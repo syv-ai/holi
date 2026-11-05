@@ -123,6 +123,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
         // Links the site refused: an older login's email can land within the
         // clock slack, and this login's own is still on its way.
         const refused = new Set<string>()
+        // Why the last of them was refused: when no other link comes, it may
+        // have been this login's own, and the person needs to hear why.
+        let refusal: string | null = null
         for (;;) {
           let secret
           try {
@@ -141,7 +144,10 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
             if (settled.signedIn) return settled
             return { ...settled, message: 'This login was cancelled or replaced by a newer one.' }
           }
-          if (secret === null) return answer(`The email has not arrived yet. ${PASTE}`)
+          if (secret === null) {
+            if (refusal !== null) return answer(`The site refused the login link: ${refusal}`)
+            return answer(`The email has not arrived yet. ${PASTE}`)
+          }
           const text = secretText(secret)
           const took = await site(async () => {
             try {
@@ -150,8 +156,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
             } catch (err) {
               const stale =
                 err instanceof BookingApiError && (err.kind === 'auth' || err.kind === 'rejected')
-              if (stale) return false
-              throw err
+              if (!stale) throw err
+              refusal = err.message
+              return false
             }
           })
           if (took) return answer(null)

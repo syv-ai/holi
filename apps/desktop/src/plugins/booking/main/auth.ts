@@ -15,8 +15,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { BookingApiError, type AuthTokens, type BookingApi } from './api'
 import type { SessionStore } from './session-store'
 
-/** Refresh this long before the access token runs out. */
-const REFRESH_EARLY_MS = 60_000
+/** Refresh this long before the access token runs out: well before the
+ *  site's own margin (Supabase's client renews inside 90 seconds). A site that
+ *  renewed first would rotate the refresh token in a cookie Holi never reads,
+ *  and Holi's next refresh, with the old one, would sign the person out. */
+const REFRESH_EARLY_MS = 5 * 60_000
 /** A pending login link is good for as long as the site's (an hour by default). */
 const PENDING_MS = 60 * 60_000
 

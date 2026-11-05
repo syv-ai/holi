@@ -38,10 +38,11 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   is passed over and the watch goes on. It stops watching once its login is over another way: a
   pasted link, a newer login or a sign-out.
 - **The session is per machine**, in `userData/booking-session.enc`, encrypted with
-  `safeStorage`; never in a vault. Writes and clears of the file land one at a time, in order. Access
-  tokens refresh a minute before they expire, single-flight because refresh tokens rotate. A refused refresh signs out, unless the file already holds a newer
-  session; a network failure does not; a refresh that lands after a sign-out or a new sign-in writes
-  nothing.
+  `safeStorage`; never in a vault. Writes and clears of the file land one at a time, in order.
+  Access tokens refresh five minutes before they expire, before the site's own client would (that
+  would rotate the refresh token where Holi cannot see it), and single-flight because refresh
+  tokens rotate. A refused refresh signs out, unless the file already holds a newer session; a
+  network failure does not; a refresh that lands after a sign-out or a new sign-in writes nothing.
 - **Settings shows the sign-in.** The plugin's Room booking section of the settings tab says who
   this machine is signed in as, signs out, and signs in through the same `booking.login`, with the
   connected Google address offered as the email (read through a typed slice of `google.status`)

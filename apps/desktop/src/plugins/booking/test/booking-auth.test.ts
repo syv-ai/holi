@@ -89,13 +89,13 @@ describe('booking sign-in', () => {
 
   it('refreshes a token about to expire, once for racing callers', async () => {
     let t = 0
-    const refresh = vi.fn(async () => tokens({ accessToken: 'new', expiresAt: 999_999 }))
-    const store = memoryStore(tokens({ expiresAt: 200_000 }))
+    const refresh = vi.fn(async () => tokens({ accessToken: 'new', expiresAt: 9_999_999 }))
+    const store = memoryStore(tokens({ expiresAt: 1_000_000 }))
     const auth = createBookingAuth({ api: fakeApi({ refresh }), store, now: () => t })
     expect((await auth.session()).accessToken).toBe('access')
     expect(refresh).not.toHaveBeenCalled()
-    // A minute from expiry, less a second.
-    t = 200_000 - 59_000
+    // Inside the site's own 90-second margin: Holi must have renewed by then.
+    t = 1_000_000 - 89_000
     const [a, b] = await Promise.all([auth.session(), auth.session()])
     expect(a.accessToken).toBe('new')
     expect(b.accessToken).toBe('new')
