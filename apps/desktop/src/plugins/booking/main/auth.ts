@@ -120,20 +120,15 @@ export function createBookingAuth(deps: {
     async finish(input) {
       const text = input.trim()
       const p = live()
-      let tokens: AuthTokens
-      if (/^\d{6,10}$/.test(text)) {
-        if (p === null) throw new BookingApiError('auth', 'send a login email first')
-        tokens = await deps.api.verifyCode(p.email, text)
-      } else {
-        // Asked before the link is followed, which spends it.
-        if (p === null) {
-          throw new BookingApiError('auth', 'that link belongs to a login Holi did not start')
-        }
-        const { code } = await deps.api.followLoginLink(text)
-        tokens = await deps.api.exchangeCode(code, p.verifier)
+      // Asked before a link is followed, which spends it.
+      if (p === null) {
+        throw new BookingApiError('auth', 'Holi did not start this login: send a login email first')
       }
+      const tokens = /^\d{6,10}$/.test(text)
+        ? await deps.api.verifyCode(p.email, text)
+        : await deps.api.exchangeCode((await deps.api.followLoginLink(text)).code, p.verifier)
       generation++
-      const kept = await save(tokens, p?.email ?? '')
+      const kept = await save(tokens, p.email)
       pending = null
       return { email: kept.email }
     },
