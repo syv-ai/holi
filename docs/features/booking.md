@@ -48,7 +48,8 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   it never sees a token.
 - **One set of capabilities, three doors** (`booking.*`, [architecture](../architecture.md)):
   `status`, `login`, `finish`, `logout`, `rooms`, `availability` (every room's busy times on
-  one of the site's days, today by default) and `book`. The agent reaches them as
+  one of the site's days, today by default, with the id of each booking that is the person's),
+  `book` and `cancel`. The agent reaches them as
   `holi booking <verb>`, the app as `holi.booking.*`. A room is named by id, mailbox, name or
   number (`"Garage 2"`, `2`); `book` takes ISO instants with an offset, never a bare local time,
   since main's zone is not the person's.
@@ -56,17 +57,24 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   the schedule shows busy (`CONFLICT`, as is the site refusing an overlap), then posts the booking
   in the site's local time. The site keeps the last word. A lost sign-in is `UNAUTHORIZED`, whose
   next step tells the agent to run `holi booking login`.
+- **`cancel`** takes a booking id and deletes it through the site's own route, as its bookings
+  page does; the site checks the booking is the caller's and takes it off the room's Outlook
+  calendar.
 - **The app** is `Booking.local.app`, seeded once and kept on this machine. It places rooms by the
   number in their mailbox: the three meeting rooms on top, the two small MuteBoxes and the MuteBox
   Meet below, sized by how many fit; a room the site adds later lands under "Other rooms". Each
   room shows its day, 08 to 18, as the site's half-hour blocks (free, taken, yours, faded once
   past), with the blocks the chosen slot covers at full strength and a bar under its exact span,
   and says how long it stays free or when it is next free. A slot is a start and an end, each in
-  quarter hours; a new start keeps the length, an hour by default. It looks again, sign-in
+  quarter hours, picked in a panel of hours and quarter hours; a new start keeps the length, an
+  hour by default. A booking is one button, titled "Meeting" for the site, which wants a title.
+  The chosen room's list of the day gives each of the person's own bookings a Cancel button that
+  asks once more before it cancels. It looks again, sign-in
   included, every minute and when Holi comes back to the front; a plan left open on today moves
   to the new day at midnight.
-- **The agent** gets the shipped `room-booking` skill, and an `ask` rule on
-  `holi booking book` merged into `.claude/settings.json`, so a booking never happens unseen.
+- **The agent** gets the shipped `room-booking` skill, and `ask` rules on `holi booking book`
+  and `holi booking cancel` merged into `.claude/settings.json`, so a booking is never made or
+  cancelled unseen.
 
 ## Rules
 

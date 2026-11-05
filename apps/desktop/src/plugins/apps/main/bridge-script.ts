@@ -151,6 +151,8 @@ export const BRIDGE_JS = `(() => {
       rooms: () => call('booking.rooms'),
       availability: (day) => call('booking.availability', day ? { day } : {}),
       book: (booking) => call('booking.book', booking),
+      // One of the person's bookings, by the id availability gives it.
+      cancel: (id) => call('booking.cancel', { booking: id }),
     },
     on,
     // A line in the app's log, for whoever debugs it next.

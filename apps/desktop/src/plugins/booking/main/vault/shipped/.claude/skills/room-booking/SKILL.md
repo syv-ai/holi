@@ -1,12 +1,12 @@
 ---
 name: room-booking
-description: See and book the office meeting rooms (Garage 1–3, the MuteBoxes and the MuteBox Meet) at booking.birdsatfive.dk. Use whenever the user asks for a room, whether a room is free, or what is booked.
+description: See, book and cancel the office meeting rooms (Garage 1–3, the MuteBoxes and the MuteBox Meet) at booking.birdsatfive.dk. Use whenever the user asks for a room, whether a room is free, what is booked, or to cancel a booking.
 ---
 
 # Room booking
 
 Holi is signed in to the office's booking site on the user's behalf. One
-command, `holi booking`, reads and books the rooms. Everything prints text;
+command, `holi booking`, reads, books and cancels the rooms. Everything prints text;
 add `--json` for JSON.
 
 ```sh
@@ -14,6 +14,7 @@ holi booking status                      # signed in? as whom
 holi booking rooms                       # name, mailbox, id
 holi booking availability [YYYY-MM-DD]   # every room's busy times that day (today)
 holi booking book <room> <start> <end> "<title>" ["<description>"]
+holi booking cancel <booking id>         # one of the user's own bookings
 ```
 
 - `<room>` is a name (`"Garage 2"`), a number (`2`), a mailbox or an id.
@@ -26,7 +27,9 @@ holi booking book <room> <start> <end> "<title>" ["<description>"]
 - Check `holi booking availability <day>` before you book, and say what you
   are about to book. `book` refuses a slot the schedule shows taken, and a
   booking must start and end on the same day.
-- Holi asks the user before every `book`. That prompt is expected.
+- `availability` marks the user's own bookings `(yours, id …)`; that id is
+  what `cancel` takes. Say which booking you are about to cancel first.
+- Holi asks the user before every `book` and `cancel`. That prompt is expected.
 
 ## The rooms
 

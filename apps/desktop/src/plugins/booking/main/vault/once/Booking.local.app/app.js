@@ -42,6 +42,7 @@ const state = {
   start: nextHalfHour(), // minutes after midnight, in quarter hours
   minutes: 60, // the length: an hour unless the person picks another end
   selected: null, // a room id
+  confirming: null, // the id of a booking whose Cancel was pressed once
 }
 
 // ── time ────────────────────────────────────────────────────────────────────
@@ -128,6 +129,7 @@ async function fetchBookings(day) {
   const answer = await holi.booking.availability(day)
   return answer.rooms.flatMap((room) =>
     room.busy.map((b) => ({
+      id: b.bookingId,
       roomId: room.id,
       start: b.start,
       end: b.end,
@@ -394,6 +396,7 @@ function render() {
 // ── the booking sheet ───────────────────────────────────────────────────────
 function select(id) {
   state.selected = state.selected === id ? null : id
+  state.confirming = null
   render()
   if (state.selected && !$('book').hidden) $('book').focus()
 }
@@ -428,8 +431,53 @@ function renderSheet() {
     w.className = 'what'
     w.textContent = b.title + (b.mine ? ' (yours)' : b.organizer ? ` · ${b.organizer}` : '')
     li.append(t, w)
+    if (b.mine && b.id) li.append(cancelButton(b, room))
     list.append(li)
   }
+}
+
+/** Cancel asks once more before it acts: the first press turns the button
+ *  into "Yes, cancel", and only that one cancels. */
+function cancelButton(b, room) {
+  const asking = state.confirming === b.id
+  const button = document.createElement('button')
+  button.className = asking ? 'danger compact' : 'ghost compact'
+  button.textContent = asking ? 'Yes, cancel' : 'Cancel'
+  button.dataset.booking = b.id
+  button.setAttribute(
+    'aria-label',
+    asking
+      ? `Confirm cancelling ${hm(new Date(b.start))}–${hm(new Date(b.end))}`
+      : `Cancel ${hm(new Date(b.start))}–${hm(new Date(b.end))}`,
+  )
+  button.onclick = () => (asking ? cancel(b, room) : askToCancel(b.id))
+  return button
+}
+
+function askToCancel(id) {
+  state.confirming = id
+  renderSheet()
+  $('sheetDay').querySelector(`[data-booking="${CSS.escape(id)}"]`)?.focus()
+}
+
+let cancelling = false
+async function cancel(b, room) {
+  if (cancelling) return
+  cancelling = true
+  state.confirming = null
+  const when = `${hm(new Date(b.start))}–${hm(new Date(b.end))}`
+  say(`Cancelling ${shortName(room)}, ${when}…`)
+  try {
+    await holi.booking.cancel(b.id)
+  } catch (e) {
+    await refresh()
+    fail(e)
+    return
+  } finally {
+    cancelling = false
+  }
+  await refresh()
+  say(`Cancelled ${shortName(room)}, ${when}.`)
 }
 
 async function book() {

@@ -31,6 +31,7 @@ describe('APP_METHODS', () => {
       'booking.rooms',
       'booking.availability',
       'booking.book',
+      'booking.cancel',
       'tasks.complete',
       'env.get',
       'docs.write',

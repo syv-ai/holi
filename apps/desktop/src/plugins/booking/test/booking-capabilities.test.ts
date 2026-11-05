@@ -48,7 +48,13 @@ function setup(
     timezone: 'Europe/Oslo',
     slots: opts.schedules?.[roomId] ?? [],
   }))
-  const api = { rooms: async () => ROOMS, schedule, createBooking } as unknown as BookingApi
+  const cancelBooking = vi.fn<BookingApi['cancelBooking']>(async () => {})
+  const api = {
+    rooms: async () => ROOMS,
+    schedule,
+    createBooking,
+    cancelBooking,
+  } as unknown as BookingApi
   const finish = vi.fn(async (_input: string) => ({ email: 'me@example.test' }))
   let signedIn = opts.signedIn ?? true
   let pending: { email: string; sentAt: number } | null = null
@@ -78,7 +84,7 @@ function setup(
     }),
   )
   const run = (name: string, params: unknown) => registry.run(name, 'cli', ctx, params)
-  return { registry, run, createBooking, schedule, finish, auth }
+  return { registry, run, createBooking, cancelBooking, schedule, finish, auth }
 }
 
 describe('booking capabilities', () => {
@@ -103,7 +109,7 @@ describe('booking capabilities', () => {
         '2026-11-05',
         'Garage1\tbusy 09:00–10:00',
         'Garage2\tfree all day',
-        'Garage3\tbusy 10:00–10:30 (yours)',
+        'Garage3\tbusy 10:00–10:30 (yours, id b1)',
         'Garage 4 – (MuteBox)\tfree all day',
         'Garage 5 (MuteBox)\tfree all day',
         'Garage 6 – (MuteBox Meet)\tfree all day',
@@ -151,6 +157,24 @@ describe('booking capabilities', () => {
     await expect(run('booking.availability', {})).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
       next: expect.stringContaining('holi booking login'),
+    })
+  })
+
+  it('cancels one of the person’s bookings by its id, through the site', async () => {
+    const { run, cancelBooking } = setup()
+    const result = await run('booking.cancel', { booking: 'b1' })
+    expect(cancelBooking).toHaveBeenCalledWith(SESSION, 'b1')
+    expect(result.text).toBe('cancelled booking b1')
+  })
+
+  it('takes only a booking id to cancel, and passes on the site refusing', async () => {
+    const { run, cancelBooking } = setup()
+    await expect(run('booking.cancel', { booking: '../rooms' })).rejects.toThrow(/booking id/)
+    expect(cancelBooking).not.toHaveBeenCalled()
+    cancelBooking.mockRejectedValueOnce(new BookingApiError('rejected', 'Not your booking', 403))
+    await expect(run('booking.cancel', { booking: 'b2' })).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'Not your booking',
     })
   })
 

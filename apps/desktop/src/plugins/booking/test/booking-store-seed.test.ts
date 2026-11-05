@@ -88,7 +88,7 @@ describe('Room booking seed', () => {
 
   it('asks before the agent books', () => {
     expect(bookingSeed.fragments?.['.claude/settings.json']).toEqual([
-      { permissions: { ask: ['Bash(holi booking book:*)'] } },
+      { permissions: { ask: ['Bash(holi booking book:*)', 'Bash(holi booking cancel:*)'] } },
     ])
   })
 })

@@ -173,6 +173,13 @@ describe('booking site client', () => {
     })
   })
 
+  it('cancels through the site’s route, as its bookings page does', async () => {
+    const f = fakeFetch(() => new Response(null, { status: 204 }))
+    await createBookingApi(SITE, f.fetch).cancelBooking(SESSION, 'b 1')
+    expect(f.seen[0]!.url).toBe(`${SITE.base}/api/bookings/b%201`)
+    expect(f.seen[0]!.method).toBe('DELETE')
+  })
+
   it('reads the site sending a caller to its login page as a sign-in to make again', async () => {
     const f = fakeFetch(() => new Response(null, { status: 307, headers: { location: '/login' } }))
     await expect(

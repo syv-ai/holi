@@ -257,7 +257,12 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
                   ? 'free all day'
                   : 'busy ' +
                     r.busy
-                      .map((b) => `${clock(b.start)}–${clock(b.end)}${b.mine ? ' (yours)' : ''}`)
+                      .map(
+                        (b) =>
+                          `${clock(b.start)}–${clock(b.end)}${
+                            b.mine ? ` (yours${b.bookingId ? `, id ${b.bookingId}` : ''})` : ''
+                          }`,
+                      )
                       .join(', ')
               }`,
           ),
@@ -347,6 +352,31 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
       },
       text: (b: MadeBooking) =>
         `booked ${b.roomName}, ${clock(b.start)}–${clock(b.end)} on ${localDay(new Date(b.start), deps.site.timeZone)}: ${b.title}`,
+    }),
+
+    /**
+     * Cancel one of the person's bookings by its id, which `availability`
+     * gives for each booking that is theirs. Made through the site's own
+     * route, as its bookings page does: the site checks the booking is the
+     * caller's and takes it off the room's Outlook calendar.
+     */
+    'booking.cancel': cap({
+      doors: ['ui', 'cli', 'app'],
+      appGrant: GRANT,
+      cli: { args: ['booking'], summary: 'cancel one of your bookings by its id' },
+      params: (raw) => {
+        const booking = stringParam(paramsObject(raw), 'booking').trim()
+        if (!/^[\w-]{1,100}$/.test(booking)) {
+          throw new CapabilityError('BAD_REQUEST', '`booking` is a booking id from availability')
+        }
+        return { booking }
+      },
+      run: async (_ctx, p: { booking: string }) =>
+        site(async () => {
+          await deps.api.cancelBooking(await deps.auth.session(), p.booking)
+          return { cancelled: p.booking }
+        }),
+      text: (r: { cancelled: string }) => `cancelled booking ${r.cancelled}`,
     }),
   } satisfies CapabilityTable
 }

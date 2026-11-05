@@ -20,7 +20,7 @@ const folder = seedFolder(
 )
 
 const SETTINGS: SettingsFragment = {
-  permissions: { ask: ['Bash(holi booking book:*)'] },
+  permissions: { ask: ['Bash(holi booking book:*)', 'Bash(holi booking cancel:*)'] },
 }
 
 export const bookingSeed: SeedContribution = {

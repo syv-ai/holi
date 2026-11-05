@@ -84,6 +84,9 @@ export interface BookingApi {
   /** Book through the site's own route, which also puts the booking in the
    *  room's Outlook calendar. Times go on the site's wall clock in `timeZone`. */
   createBooking(session: AuthTokens, booking: NewBooking, timeZone: string): Promise<void>
+  /** Cancel a booking through the site's own route, as its bookings page
+   *  does; the site checks it is the caller's and takes it off Outlook. */
+  cancelBooking(session: AuthTokens, bookingId: string): Promise<void>
 }
 
 const ROOM_COLUMNS = 'id,display_name,email_address,capacity,amenities,image_url'
@@ -134,9 +137,14 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
    * cookie the site's pages carry, as those pages send it. A redirect is the
    * site's middleware sending a signed-out caller to its login page.
    */
-  async function siteRequest(path: string, session: AuthTokens, body?: unknown): Promise<Response> {
+  async function siteRequest(
+    path: string,
+    session: AuthTokens,
+    body?: unknown,
+    method = body === undefined ? 'GET' : 'POST',
+  ): Promise<Response> {
     const res = await send(`${site.base}${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: {
         Accept: 'application/json',
         Cookie: sessionCookie(session, host),
@@ -236,6 +244,16 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
         start_time: toLocal(b.start, timeZone),
         end_time: toLocal(b.end, timeZone),
       })
+    },
+
+    async cancelBooking(session, bookingId) {
+      // As with a booking, any 2xx is done and the body is not read.
+      await siteRequest(
+        `/api/bookings/${encodeURIComponent(bookingId)}`,
+        session,
+        undefined,
+        'DELETE',
+      )
     },
   }
 }
