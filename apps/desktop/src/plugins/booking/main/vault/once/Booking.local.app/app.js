@@ -4,8 +4,9 @@
 const $ = (id) => document.getElementById(id)
 // Holi says its mode in the page's address; native controls (the date
 // picker, the time list) follow it rather than the system's.
-document.documentElement.style.colorScheme =
-  new URLSearchParams(location.search).get('mode') === 'dark' ? 'dark' : 'light'
+const MODE = new URLSearchParams(location.search).get('mode') === 'dark' ? 'dark' : 'light'
+document.documentElement.style.colorScheme = MODE
+document.documentElement.dataset.mode = MODE
 const prefs = holi.store('prefs')
 
 // Where each room sits, by the number in its mailbox (Garage4@…): the three
@@ -459,7 +460,13 @@ async function book() {
   say(`Booked ${shortName(room)}, ${hm(start)}–${hm(end)}.`)
 }
 
-// ── controls ────────────────────────────────────────────────────────────────
+// ── the time picker ─────────────────────────────────────────────────────────
+// Start and end are buttons that open one small panel: hours on the left,
+// quarter hours on the right. The end can never come before the start, so
+// earlier times are greyed out, and a new start carries the end along.
+const STEP = 15
+const picker = { which: null } // 'start' or 'end' while the panel is open
+
 function clock(m) {
   return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`
 }
@@ -468,41 +475,142 @@ function length(m) {
   if (h === 0) return `${m} min`
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`
 }
-
-/** The end list runs from a quarter hour after the start to the end of the
- *  day, each with its length; picking one sets the length. */
-function syncTimes() {
-  state.minutes = Math.min(state.minutes, DAY_END * 60 - state.start)
-  $('start').value = String(state.start)
-  const endSel = $('end')
-  endSel.replaceChildren()
-  for (let m = state.start + 15; m <= DAY_END * 60; m += 15) {
-    const o = document.createElement('option')
-    o.value = String(m)
-    o.textContent = `${clock(m)}  (${length(m - state.start)})`
-    endSel.append(o)
-  }
-  endSel.value = String(state.start + state.minutes)
+function bounds(which) {
+  return which === 'start'
+    ? { min: DAY_START * 60, max: DAY_END * 60 - STEP }
+    : { min: state.start + STEP, max: DAY_END * 60 }
+}
+function timeOf(which) {
+  return which === 'start' ? state.start : state.start + state.minutes
+}
+function setTime(which, m) {
+  // A new start keeps the length, cut short at the end of the day.
+  if (which === 'start') state.start = m
+  else state.minutes = m - state.start
+  syncTimes()
+  render()
 }
 
+/** The two buttons and the length beside them, from the state. */
+function syncTimes() {
+  state.minutes = Math.min(state.minutes, DAY_END * 60 - state.start)
+  $('start').querySelector('.value').textContent = clock(state.start)
+  $('end').querySelector('.value').textContent = clock(state.start + state.minutes)
+  $('duration').textContent = length(state.minutes)
+  if (picker.which) fillPicker()
+}
+
+function option(label, selected, disabled, pick) {
+  const b = document.createElement('button')
+  b.className = 'option'
+  b.setAttribute('role', 'option')
+  b.setAttribute('aria-selected', String(selected))
+  b.disabled = disabled
+  b.textContent = label
+  b.onclick = pick
+  return b
+}
+
+function fillPicker() {
+  const which = picker.which
+  const { min, max } = bounds(which)
+  const now = timeOf(which)
+  const hour = Math.floor(now / 60)
+  const minute = now % 60
+  // Redrawing drops the focused option: put focus back on its column's pick.
+  const focusedColumn = document.activeElement?.closest?.('.column')?.id
+
+  const hours = $('pickHours')
+  hours.replaceChildren()
+  for (let h = Math.floor(min / 60); h <= Math.floor(max / 60); h++) {
+    // Another hour keeps the minutes where they fit, else the nearest that do.
+    const pick = () => setTime(which, Math.min(Math.max(h * 60 + minute, min), max))
+    hours.append(option(pad(h), h === hour, false, pick))
+  }
+  const minutes = $('pickMinutes')
+  minutes.replaceChildren()
+  for (let m = 0; m < 60; m += STEP) {
+    const t = hour * 60 + m
+    const pick = () => {
+      setTime(which, t)
+      closePicker(true)
+    }
+    minutes.append(option(pad(m), m === minute, t < min || t > max, pick))
+  }
+  if (focusedColumn) $(focusedColumn).querySelector('[aria-selected="true"]')?.focus()
+}
+
+function openPicker(which) {
+  if (picker.which === which) return closePicker(true)
+  picker.which = which
+  const pop = $('picker')
+  pop.setAttribute('aria-label', which === 'start' ? 'Start time' : 'End time')
+  for (const id of ['start', 'end']) $(id).setAttribute('aria-expanded', String(id === which))
+  pop.hidden = false
+  fillPicker()
+  // Under its button, kept inside the window.
+  const r = $(which).getBoundingClientRect()
+  const left = Math.min(r.left, document.documentElement.clientWidth - pop.offsetWidth - 8)
+  pop.style.left = `${Math.max(8, left) + window.scrollX}px`
+  pop.style.top = `${r.bottom + window.scrollY + 6}px`
+  for (const column of pop.querySelectorAll('.column')) {
+    const chosen = column.querySelector('[aria-selected="true"]')
+    if (chosen) column.scrollTop = chosen.offsetTop - (column.clientHeight - chosen.offsetHeight) / 2
+  }
+  $('pickHours').querySelector('[aria-selected="true"]')?.focus({ preventScroll: true })
+}
+
+function closePicker(refocus) {
+  if (!picker.which) return
+  const trigger = $(picker.which)
+  picker.which = null
+  $('picker').hidden = true
+  for (const id of ['start', 'end']) $(id).setAttribute('aria-expanded', 'false')
+  if (refocus) trigger.focus()
+}
+
+/** Up and down walk a column, left and right cross to the other one. */
+function pickerKeys(e) {
+  if (e.key === 'Escape' || e.key === 'Tab') {
+    e.preventDefault()
+    return closePicker(true)
+  }
+  const column = e.target.closest('.column')
+  if (!column) return
+  const enabled = (col) => [...col.querySelectorAll('.option:not(:disabled)')]
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    const other = column.id === 'pickHours' ? $('pickMinutes') : $('pickHours')
+    const target =
+      other.querySelector('[aria-selected="true"]:not(:disabled)') ?? enabled(other)[0]
+    target?.focus()
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const options = enabled(column)
+    const next = options[options.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]
+    next?.focus()
+    next?.scrollIntoView({ block: 'nearest' })
+  }
+}
+
+// ── controls ────────────────────────────────────────────────────────────────
+const CLOCK =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3l2 1.25" /></svg>'
+
 function buildControls() {
-  const startSel = $('start')
-  for (let m = DAY_START * 60; m < DAY_END * 60; m += 15) {
-    const o = document.createElement('option')
-    o.value = String(m)
-    o.textContent = clock(m)
-    startSel.append(o)
+  for (const which of ['start', 'end']) {
+    const button = $(which)
+    button.innerHTML = `${CLOCK}<span class="value"></span>`
+    button.onclick = () => openPicker(which)
   }
-  // A new start keeps the length, cut short at the end of the day.
-  startSel.onchange = () => {
-    state.start = Number(startSel.value)
-    syncTimes()
-    render()
-  }
-  $('end').onchange = () => {
-    state.minutes = Number($('end').value) - state.start
-    render()
-  }
+  $('picker').addEventListener('keydown', pickerKeys)
+  document.addEventListener('pointerdown', (e) => {
+    if (picker.which && !e.target.closest('#picker, #start, #end')) closePicker(false)
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && picker.which) closePicker(true)
+  })
+  window.addEventListener('resize', () => closePicker(false))
   syncTimes()
 
   const dayInput = $('day')
