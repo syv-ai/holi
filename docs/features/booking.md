@@ -48,6 +48,11 @@ false` (Holi never signs anyone up), and the callback the site's own page uses. 
   connected Google address offered as the email (read through a typed slice of `google.status`)
   and a field for the pasted link when Gmail does not deliver it. It only shows main's answer;
   it never sees a token.
+- **The person's own bookings keep their exact times.** The schedule knows only half hours, so a
+  13:30–14:15 booking fills the 14:00 slot and would read as ending at 14:30. `availability` and
+  `book`'s clash check take the person's bookings' own start and end from the list the site's
+  bookings page reads (`/api/bookings`), matched by id; other companies' bookings carry no id
+  and keep the schedule's half hours, and so do the person's when that list does not answer.
 - **One set of capabilities, three doors** (`booking.*`, [architecture](../architecture.md)):
   `status`, `login`, `finish`, `logout`, `rooms`, `availability` (every room's busy times on
   one of the site's days, today by default, with the id of each booking that is the person's),

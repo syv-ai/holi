@@ -38,6 +38,8 @@ const SESSION = {
 function setup(
   opts: {
     schedules?: Record<string, SiteSlot[]>
+    /** The person's own bookings at their exact times. */
+    exact?: { id: string; start: string; end: string }[]
     mail?: MailLookup
     signedIn?: boolean
     polls?: number
@@ -52,11 +54,13 @@ function setup(
     async (_s, roomId) => opts.schedules?.[roomId] ?? [],
   )
   const cancelBooking = vi.fn<BookingApi['cancelBooking']>(async () => {})
+  const myBookings = vi.fn<BookingApi['myBookings']>(async () => opts.exact ?? [])
   const api = {
     rooms: async () => ROOMS,
     schedule,
     createBooking,
     cancelBooking,
+    myBookings,
   } as unknown as BookingApi
   const finish = vi.fn(async (_input: string) => ({ email: 'me@example.test' }))
   let signedIn = opts.signedIn ?? true
@@ -119,6 +123,17 @@ describe('booking capabilities', () => {
       await registry.run(name, 'app', appCtx, p, admit).catch(() => {})
       expect(admit, name).toHaveBeenCalledWith(appCtx, 'booking')
     }
+  })
+
+  it('gives the person’s own bookings their exact times, not the schedule’s half hours', async () => {
+    const mine = { id: 'b1', title: 'Meeting', user_id: 'user-1' }
+    const { run } = setup({
+      // 13:30–14:15 fills the 13:30 and 14:00 slots.
+      schedules: { 'room-4': [busy('13:30', mine), busy('14:00', mine)] },
+      exact: [{ id: 'b1', start: '2026-11-05T12:30:00.000Z', end: '2026-11-05T13:15:00.000Z' }],
+    })
+    const result = await run('booking.availability', { day: '2026-11-05' })
+    expect(result.text).toContain('Garage 4 – (MuteBox)\tbusy 13:30–14:15 (yours, id b1)')
   })
 
   it('reads every room’s busy times from the site’s schedule', async () => {

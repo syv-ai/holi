@@ -9,7 +9,7 @@
  * holds, `rejected` a request the site refused, `network` the site not
  * answering.
  */
-import { toLocal, type SiteSlot } from './schedule'
+import { toLocal, type ExactBooking, type SiteSlot } from './schedule'
 import type { BookingSite } from './site'
 
 export type BookingErrorKind = 'auth' | 'conflict' | 'rejected' | 'rate-limited' | 'network'
@@ -72,6 +72,9 @@ export interface BookingApi {
    *  booking page reads it: half-hour slots on the site's wall clock, every
    *  company's bookings and the room's Outlook events among the busy ones. */
   schedule(session: AuthTokens, roomId: string, day: string): Promise<SiteSlot[]>
+  /** The person's own bookings around `day`, at their exact times, from the
+   *  list the site's bookings page reads; cancelled ones left out. */
+  myBookings(session: AuthTokens, day: string): Promise<ExactBooking[]>
   /** Book through the site's own route, which also puts the booking in the
    *  room's Outlook calendar. Times go on the site's wall clock. */
   createBooking(session: AuthTokens, booking: NewBooking): Promise<void>
@@ -228,6 +231,30 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
         throw new BookingApiError('network', 'the booking site sent no schedule')
       }
       return body.time_slots as SiteSlot[]
+    },
+
+    async myBookings(session, day) {
+      const next = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+      const body = (await readJson(
+        await siteRequest(`/api/bookings?date_start=${day}&date_end=${next}`, session),
+      )) as { bookings?: unknown } | null
+      if (!Array.isArray(body?.bookings)) {
+        throw new BookingApiError('network', 'the booking site sent no bookings')
+      }
+      return (body.bookings as Record<string, unknown>[]).flatMap((b) =>
+        b.status !== 'cancelled' &&
+        typeof b.id === 'string' &&
+        typeof b.start_time === 'string' &&
+        typeof b.end_time === 'string'
+          ? [
+              {
+                id: b.id,
+                start: new Date(b.start_time).toISOString(),
+                end: new Date(b.end_time).toISOString(),
+              },
+            ]
+          : [],
+      )
     },
 
     async createBooking(session, b) {

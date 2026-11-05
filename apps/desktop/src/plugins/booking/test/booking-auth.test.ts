@@ -38,6 +38,7 @@ function fakeApi(over: Partial<BookingApi> = {}): BookingApi {
     schedule: no,
     createBooking: no,
     cancelBooking: no,
+    myBookings: no,
     ...over,
   }
 }

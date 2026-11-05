@@ -183,6 +183,34 @@ describe('booking site client', () => {
     })
   })
 
+  it('reads the person’s bookings at their exact times, leaving out cancelled ones', async () => {
+    const f = fakeFetch(() =>
+      json({
+        bookings: [
+          {
+            id: 'b1',
+            status: 'confirmed',
+            start_time: '2026-11-05T12:30:00+00:00',
+            end_time: '2026-11-05T13:15:00+00:00',
+          },
+          {
+            id: 'b2',
+            status: 'cancelled',
+            start_time: '2026-11-05T08:30:00+00:00',
+            end_time: '2026-11-05T08:45:00+00:00',
+          },
+        ],
+      }),
+    )
+    const mine = await createBookingApi(SITE, f.fetch).myBookings(SESSION, '2026-11-05')
+    expect(f.seen[0]!.url).toBe(
+      `${SITE.base}/api/bookings?date_start=2026-11-05&date_end=2026-11-06`,
+    )
+    expect(mine).toEqual([
+      { id: 'b1', start: '2026-11-05T12:30:00.000Z', end: '2026-11-05T13:15:00.000Z' },
+    ])
+  })
+
   it('cancels through the site’s route, as its bookings page does', async () => {
     const f = fakeFetch(() => new Response(null, { status: 204 }))
     await createBookingApi(SITE, f.fetch).cancelBooking(SESSION, 'b 1')

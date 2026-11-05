@@ -58,6 +58,29 @@ export function fromLocal(local: string, timeZone: string): Date {
   return new Date(at)
 }
 
+/** A booking at its exact times, as instants. */
+export interface ExactBooking {
+  id: string
+  start: string
+  end: string
+}
+
+/**
+ * The intervals with the person's own bookings at their exact times. The
+ * schedule knows only half hours, so a 13:30–14:15 booking fills the 14:00
+ * slot and folds out to 14:30; the site's bookings list has 14:15.
+ */
+export function withExactTimes(
+  busy: readonly BusyInterval[],
+  exact: readonly ExactBooking[],
+): BusyInterval[] {
+  const byId = new Map(exact.map((b) => [b.id, b]))
+  return busy.map((x) => {
+    const b = x.bookingId === null ? undefined : byId.get(x.bookingId)
+    return b === undefined ? x : { ...x, start: b.start, end: b.end }
+  })
+}
+
 /**
  * The busy slots, folded into intervals: consecutive busy slots that share a
  * booking are one interval. Slots with no booking id (an Outlook event, say)

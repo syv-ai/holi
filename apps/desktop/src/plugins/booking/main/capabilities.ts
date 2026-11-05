@@ -23,10 +23,24 @@ import {
   stringParam,
   type CapabilityTable,
 } from '../../../main/plugin-api'
-import { BookingApiError, type BookingApi, type BookingErrorKind, type Room } from './api'
+import {
+  BookingApiError,
+  type AuthTokens,
+  type BookingApi,
+  type BookingErrorKind,
+  type Room,
+} from './api'
 import type { BookingAuth } from './auth'
 import { secretText, waitForLoginSecret, type MailLookup } from './login-mail'
-import { busyIntervals, localDay, toLocal, type BusyInterval } from './schedule'
+import {
+  busyIntervals,
+  localDay,
+  toLocal,
+  withExactTimes,
+  type BusyInterval,
+  type ExactBooking,
+  type SiteSlot,
+} from './schedule'
 import type { BookingSite } from './site'
 
 export const BOOKING_NAMESPACES = ['booking'] as const
@@ -78,6 +92,24 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
 
   /** The session and the rooms, which every read below needs. */
   const signedIn = () => Promise.all([deps.auth.session(), deps.api.rooms()])
+
+  /**
+   * A room's busy times on `day`, with the person's own bookings at their
+   * exact times rather than the schedule's half hours. Those times only
+   * sharpen the picture, so without them (the list not answering) the half
+   * hours stand.
+   */
+  const busyOn = (
+    slots: readonly SiteSlot[],
+    session: AuthTokens,
+    exact: readonly ExactBooking[],
+  ) =>
+    withExactTimes(
+      busyIntervals(slots, deps.site.timeZone, { userId: session.userId, email: session.email }),
+      exact,
+    )
+  const exactOn = (session: AuthTokens, day: string) =>
+    deps.api.myBookings(session, day).catch(() => [])
 
   /** HH:MM on the site's clock, for the CLI's text. */
   const clock = (iso: string) => toLocal(new Date(iso), deps.site.timeZone).slice(11, 16)
@@ -220,15 +252,17 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
         site(async () => {
           const [session, rooms] = await signedIn()
           const day = p.day ?? localDay(new Date(now()), deps.site.timeZone)
-          const me = { userId: session.userId, email: session.email }
-          const days = await Promise.all(rooms.map((r) => deps.api.schedule(session, r.id, day)))
+          const [days, exact] = await Promise.all([
+            Promise.all(rooms.map((r) => deps.api.schedule(session, r.id, day))),
+            exactOn(session, day),
+          ])
           return {
             day,
             rooms: rooms.map((r, i): RoomDay => ({
               id: r.id,
               name: r.name,
               email: r.email,
-              busy: busyIntervals(days[i]!, deps.site.timeZone, me),
+              busy: busyOn(days[i]!, session, exact),
             })),
           }
         }),
@@ -303,9 +337,11 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
           if (localDay(new Date(b.end.getTime() - 1), deps.site.timeZone) !== day) {
             throw new CapabilityError('BAD_REQUEST', 'a booking starts and ends on the same day')
           }
-          const slots = await deps.api.schedule(session, room.id, day)
-          const me = { userId: session.userId, email: session.email }
-          const clash = busyIntervals(slots, deps.site.timeZone, me).find(
+          const [slots, exact] = await Promise.all([
+            deps.api.schedule(session, room.id, day),
+            exactOn(session, day),
+          ])
+          const clash = busyOn(slots, session, exact).find(
             (x) => Date.parse(x.start) < b.end.getTime() && Date.parse(x.end) > b.start.getTime(),
           )
           if (clash !== undefined) {
