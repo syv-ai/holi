@@ -79,31 +79,29 @@ export async function findLoginSecret(
 }
 
 /**
- * Poll for the login email until it arrives, `timeoutMs` runs out or `stop`
- * says the login is over. `skip` holds secrets already tried, such as an
- * older login's link that arrived within the clock slack. Null on a timeout
- * or a stop; a Google failure (no account, plugin off) is thrown, so the
- * caller can say "paste the link instead".
+ * Poll for the login email until it arrives or `stop` says to give up: the
+ * login is over, or its time has run out (the caller keeps the clock, so the
+ * time Gmail takes to answer counts too). `skip` holds secrets already tried,
+ * such as an older login's link that arrived within the clock slack. Null on
+ * a stop; a Google failure (no account, plugin off) is thrown, so the caller
+ * can say "paste the link instead".
  */
 export async function waitForLoginSecret(
   mail: MailLookup,
   host: string,
   since: number,
   opts: {
-    timeoutMs: number
     intervalMs: number
+    stop: () => boolean
     sleep?: (ms: number) => Promise<void>
-    stop?: () => boolean
     skip?: ReadonlySet<string>
   },
 ): Promise<LoginSecret | null> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
-  const polls = Math.max(1, Math.floor(opts.timeoutMs / opts.intervalMs) + 1)
-  for (let i = 0; i < polls; i++) {
-    if (i > 0) await sleep(opts.intervalMs)
-    if (opts.stop?.() === true) return null
+  for (let first = true; ; first = false) {
+    if (!first) await sleep(opts.intervalMs)
+    if (opts.stop()) return null
     const found = await findLoginSecret(mail, host, since, opts.skip)
     if (found !== null) return found
   }
-  return null
 }

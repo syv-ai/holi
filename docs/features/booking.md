@@ -19,18 +19,18 @@ the agent books with `holi booking`. It is a plugin, off by default, because it 
   3180 characters), so Holi sends its session as that cookie; a redirect means signed out.
 - **The site speaks its own wall clock.** Slots and bookings are local times with no offset in
   the site's zone (`Europe/Oslo`, the same clock as Copenhagen). `main/schedule.ts` converts both
-  ways through `Intl`, which knows daylight saving, and folds a run of busy slots that share a
-  booking into one interval.
+  ways through `@date-fns/tz`, which knows daylight saving, and folds a run of busy slots that
+  share a booking into one interval.
 - **Sign-in is the site's emailed login link, asked for by Holi with PKCE.** `booking.login`
   sends `/auth/v1/otp` a challenge whose verifier stays in main's memory, with `create_user:
 false` (Holi never signs anyone up), and the callback the site's own page uses. The link the
   email carries is useless without that verifier, so a forwarded or intercepted link signs no one
   in. Holi follows it one hop (to the `?code=` the callback would get) and exchanges the code for
   a session. A template that sends a one-time code instead works too (`/auth/v1/verify`).
-- **Gmail delivers the link when Google is connected.** `booking.login` watches Gmail for up to
-  90 seconds all told (inside the two minutes the agent's command gets), through Google's own
-  `google.search` and `google.thread` at the UI door (`ctx.call`), so the booking plugin never
-  imports Google's. It takes only a link to the site's
+- **Gmail delivers the link when Google is connected.** `booking.login` watches Gmail for about
+  90 seconds all told, Gmail's own time included (inside the two minutes the agent's command
+  gets), through Google's own `google.search` and `google.thread` at the UI door (`ctx.call`), so
+  the booking plugin never imports Google's. It takes only a link to the site's
   `/auth/v1/verify` or `/callback`, only from mail newer than the request. Without Google (no
   account, or the plugin off, or Gmail refusing) or when the mail is slow, it answers
   `signedIn: false` with the email sent and why, and `booking.finish` takes the link the person

@@ -41,8 +41,12 @@ function setup(
     mail?: MailLookup
     signedIn?: boolean
     polls?: number
+    /** The login's budget and poll interval, when not one poll per `polls`. */
+    wait?: { timeoutMs: number; intervalMs: number }
   } = {},
 ) {
+  // A clock the login's sleeps (and the test's slow Gmail) move forward.
+  const clock = { t: NOW }
   const createBooking = vi.fn<BookingApi['createBooking']>(async () => {})
   const schedule = vi.fn<BookingApi['schedule']>(
     async (_s, roomId) => opts.schedules?.[roomId] ?? [],
@@ -78,12 +82,15 @@ function setup(
       api,
       auth,
       mailFor: () => opts.mail ?? { search: async () => [], messages: async () => [] },
-      loginWait: { timeoutMs: (opts.polls ?? 1) - 1, intervalMs: 1, sleep: async () => {} },
-      now: () => NOW,
+      loginWait: {
+        ...(opts.wait ?? { timeoutMs: (opts.polls ?? 1) - 1, intervalMs: 1 }),
+        sleep: async (ms) => void (clock.t += ms),
+      },
+      now: () => clock.t,
     }),
   )
   const run = (name: string, params: unknown) => registry.run(name, 'cli', ctx, params)
-  return { registry, run, createBooking, cancelBooking, schedule, finish, auth }
+  return { registry, run, createBooking, cancelBooking, schedule, finish, auth, clock }
 }
 
 describe('booking capabilities', () => {
@@ -215,6 +222,25 @@ describe('booking capabilities', () => {
     await expect(book('2026-11-05T11:00Z', '2026-11-05T10:00Z')).rejects.toThrow(/end after/)
     await expect(book('2026-11-05T06:00Z', '2026-11-05T07:00Z')).rejects.toThrow(/has passed/)
     await expect(book('2026-11-05T10:00Z', '2026-11-06T10:00Z')).rejects.toThrow(/12 hours/)
+  })
+
+  it('watches Gmail for its time, counting the time Gmail takes to answer', async () => {
+    let slow = (_ms: number) => {}
+    const mail: MailLookup = {
+      search: async () => (slow(2_000), []),
+      messages: async () => [],
+    }
+    const { run, clock } = setup({
+      mail,
+      signedIn: false,
+      wait: { timeoutMs: 90_000, intervalMs: 4_000 },
+    })
+    slow = (ms) => void (clock.t += ms)
+    const result = await run('booking.login', { email: 'me@example.test' })
+    expect(result.value).toMatchObject({ signedIn: false })
+    // The deadline, plus at most the poll under way and the sleep before the
+    // stop: well inside the two minutes the agent's command gets.
+    expect(clock.t - NOW).toBeLessThanOrEqual(96_000)
   })
 
   it('signs in from Gmail when the email arrives', async () => {

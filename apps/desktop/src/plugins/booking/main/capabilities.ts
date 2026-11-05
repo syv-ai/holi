@@ -93,9 +93,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
 
     /**
      * Ask the site for a login email, then watch Gmail for it and finish the
-     * sign-in. Long-lived, but at most 90 seconds all told, refused links
-     * included, so the agent's command (cut off at two minutes) still hears
-     * the answer. When Gmail cannot be read, or
+     * sign-in. Long-lived, but about 90 seconds all told (refused links and
+     * Gmail's own time included; a poll under way finishes), so the agent's
+     * command, cut off at two minutes, still hears the answer. When Gmail cannot be read, or
      * the mail is slow, it answers `signedIn: false` with the email sent, and
      * `booking.finish` takes the link the person pastes.
      */
@@ -127,9 +127,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
           let secret
           try {
             secret = await waitForLoginSecret(deps.mailFor(ctx.remote), host, sent.sentAt, {
-              ...wait,
-              timeoutMs: Math.max(0, deadline - now()),
-              stop: () => !ours(),
+              intervalMs: wait.intervalMs,
+              ...(wait.sleep ? { sleep: wait.sleep } : {}),
+              stop: () => !ours() || now() > deadline,
               skip: refused,
             })
           } catch (err) {

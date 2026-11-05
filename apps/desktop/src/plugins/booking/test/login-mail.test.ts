@@ -52,21 +52,20 @@ describe('the login email', () => {
     expect(mail.messages).toHaveBeenCalledWith('new')
   })
 
-  it('polls until the email arrives, and gives up after its time', async () => {
+  it('polls until the email arrives, and gives up when told', async () => {
     let polls = 0
     const mail: MailLookup = {
       search: async () => (++polls >= 3 ? [{ id: 't', date: new Date().toISOString() }] : []),
       messages: async () => [{ date: new Date().toISOString(), body: LINK, html: null }],
     }
     const sleep = vi.fn(async () => {})
-    const opts = { timeoutMs: 10_000, intervalMs: 1_000, sleep }
+    const opts = { intervalMs: 1_000, sleep, stop: () => false }
     expect(await waitForLoginSecret(mail, HOST, Date.now(), opts)).toEqual({ link: LINK })
     expect(polls).toBe(3)
 
     const never: MailLookup = { search: async () => [], messages: async () => [] }
-    expect(
-      await waitForLoginSecret(never, HOST, Date.now(), { ...opts, timeoutMs: 3_000 }),
-    ).toBeNull()
+    const stop = () => sleep.mock.calls.length >= 5
+    expect(await waitForLoginSecret(never, HOST, Date.now(), { ...opts, stop })).toBeNull()
   })
 
   it('stops when the login is over', async () => {
@@ -74,7 +73,7 @@ describe('the login email', () => {
     const mail: MailLookup = { search, messages: async () => [] }
     let over = false
     const sleep = async () => void (over = true)
-    const opts = { timeoutMs: 10_000, intervalMs: 1_000, sleep, stop: () => over }
+    const opts = { intervalMs: 1_000, sleep, stop: () => over }
     expect(await waitForLoginSecret(mail, HOST, Date.now(), opts)).toBeNull()
     expect(search).toHaveBeenCalledTimes(1)
   })
@@ -85,7 +84,7 @@ describe('the login email', () => {
       messages: async () => [],
     }
     await expect(
-      waitForLoginSecret(mail, HOST, Date.now(), { timeoutMs: 0, intervalMs: 1 }),
+      waitForLoginSecret(mail, HOST, Date.now(), { intervalMs: 1, stop: () => false }),
     ).rejects.toThrow('no Google account')
   })
 })
