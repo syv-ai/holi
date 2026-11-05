@@ -17,7 +17,6 @@
 import {
   cap,
   CapabilityError,
-  flagParam,
   noParams,
   optionalStringParam,
   paramsObject,
@@ -74,13 +73,7 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
 
   const status = async () => {
     const who = await deps.auth.current()
-    const pending = deps.auth.pending()
-    return {
-      signedIn: who !== null,
-      email: who?.email ?? null,
-      pending: pending === null ? null : { email: pending.email },
-      site: host,
-    }
+    return { signedIn: who !== null, email: who?.email ?? null, site: host }
   }
 
   /** The session and the rooms, which every read below needs. */
@@ -107,24 +100,17 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
     'booking.login': cap({
       doors: ['ui', 'cli', 'app'],
       appGrant: GRANT,
-      cli: {
-        args: ['email'],
-        flags: ['no-wait'],
-        summary: 'email a login link and sign in with it from Gmail',
-      },
+      cli: { args: ['email'], summary: 'email a login link and sign in with it from Gmail' },
       params: (raw) => {
         const p = paramsObject(raw)
         const email = stringParam(p, 'email').trim()
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           throw new CapabilityError('BAD_REQUEST', 'that is not an email address')
         }
-        return { email, ...(flagParam(p, 'no-wait') ? { noWait: true as const } : {}) }
+        return { email }
       },
-      run: async (ctx, params) => {
-        const { email } = params
-        const watch = !('noWait' in params)
+      run: async (ctx, { email }) => {
         const sent = await site(() => deps.auth.start(email))
-        if (!watch) return { ...(await status()), sent: true, message: PASTE }
         // Still this login's email: a pasted link, a newer login or a sign-out
         // ends it, and then there is nothing left to watch for.
         const ours = () => deps.auth.pending()?.sentAt === sent.sentAt
@@ -238,12 +224,11 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
           const days = await Promise.all(rooms.map((r) => deps.api.schedule(session, r.id, day)))
           return {
             day,
-            timezone: days[0]?.timezone ?? deps.site.timeZone,
             rooms: rooms.map((r, i): RoomDay => ({
               id: r.id,
               name: r.name,
               email: r.email,
-              busy: busyIntervals(days[i]!.slots, days[i]!.timezone, me),
+              busy: busyIntervals(days[i]!, deps.site.timeZone, me),
             })),
           }
         }),
@@ -318,9 +303,9 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
           if (localDay(new Date(b.end.getTime() - 1), deps.site.timeZone) !== day) {
             throw new CapabilityError('BAD_REQUEST', 'a booking starts and ends on the same day')
           }
-          const schedule = await deps.api.schedule(session, room.id, day)
+          const slots = await deps.api.schedule(session, room.id, day)
           const me = { userId: session.userId, email: session.email }
-          const clash = busyIntervals(schedule.slots, schedule.timezone, me).find(
+          const clash = busyIntervals(slots, deps.site.timeZone, me).find(
             (x) => Date.parse(x.start) < b.end.getTime() && Date.parse(x.end) > b.start.getTime(),
           )
           if (clash !== undefined) {
@@ -330,17 +315,13 @@ export function bookingCapabilities(deps: BookingCapabilityDeps) {
               TAKEN,
             )
           }
-          await deps.api.createBooking(
-            session,
-            {
-              roomId: room.id,
-              title: b.title,
-              description: b.description,
-              start: b.start,
-              end: b.end,
-            },
-            schedule.timezone,
-          )
+          await deps.api.createBooking(session, {
+            roomId: room.id,
+            title: b.title,
+            description: b.description,
+            start: b.start,
+            end: b.end,
+          })
           return {
             roomId: room.id,
             roomName: room.name,

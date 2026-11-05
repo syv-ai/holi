@@ -16,14 +16,8 @@
  */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import type { SafeStorageLike } from '../../../main/plugin-api'
 import type { AuthTokens } from './api'
-
-/** The OS keychain's encryption, as Electron's `safeStorage` offers it. */
-export interface SafeStorageLike {
-  isEncryptionAvailable(): boolean
-  encryptString(plain: string): Buffer
-  decryptString(encrypted: Buffer): string
-}
 
 export interface SessionStore {
   read(): Promise<AuthTokens | null>

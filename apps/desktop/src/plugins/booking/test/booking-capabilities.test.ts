@@ -44,10 +44,9 @@ function setup(
   } = {},
 ) {
   const createBooking = vi.fn<BookingApi['createBooking']>(async () => {})
-  const schedule = vi.fn<BookingApi['schedule']>(async (_s, roomId) => ({
-    timezone: 'Europe/Oslo',
-    slots: opts.schedules?.[roomId] ?? [],
-  }))
+  const schedule = vi.fn<BookingApi['schedule']>(
+    async (_s, roomId) => opts.schedules?.[roomId] ?? [],
+  )
   const cancelBooking = vi.fn<BookingApi['cancelBooking']>(async () => {})
   const api = {
     rooms: async () => ROOMS,
@@ -148,7 +147,6 @@ describe('booking capabilities', () => {
     expect(createBooking).toHaveBeenCalledWith(
       SESSION,
       expect.objectContaining({ roomId: 'room-2', title: 'Client call' }),
-      'Europe/Oslo',
     )
     expect(result.text).toBe('booked Garage2, 11:00–12:00 on 2026-11-05: Client call')
   })

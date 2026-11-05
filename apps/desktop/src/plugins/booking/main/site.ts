@@ -15,8 +15,7 @@ export interface BookingSite {
   /** Where the emailed login link lands. The site allows this redirect; it is
    *  what its own login page asks for, so the link has the same shape. */
   callback: string
-  /** The wall clock the site's schedule and bookings are in, until a
-   *  schedule says otherwise. */
+  /** The wall clock the site's schedule and bookings are in. */
   timeZone: string
 }
 

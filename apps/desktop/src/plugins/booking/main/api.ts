@@ -42,15 +42,6 @@ export interface Room {
    *  the display name is not, so the app places rooms by it. */
   email: string
   capacity: number | null
-  amenities: string[]
-  imageUrl: string | null
-}
-
-/** One room's day, as the site's own booking page reads it. */
-interface RoomSchedule {
-  /** The site's timezone, which its wall-clock times are in. */
-  timezone: string
-  slots: SiteSlot[]
 }
 
 interface NewBooking {
@@ -78,18 +69,19 @@ export interface BookingApi {
   refresh(refreshToken: string): Promise<AuthTokens>
   signOut(accessToken: string): Promise<void>
   rooms(): Promise<Room[]>
-  /** One room's day (`YYYY-MM-DD`, the site's local day), every company's
-   *  bookings and the room's Outlook events folded into busy slots. */
-  schedule(session: AuthTokens, roomId: string, day: string): Promise<RoomSchedule>
+  /** One room's day (`YYYY-MM-DD`, the site's local day) as the site's own
+   *  booking page reads it: half-hour slots on the site's wall clock, every
+   *  company's bookings and the room's Outlook events among the busy ones. */
+  schedule(session: AuthTokens, roomId: string, day: string): Promise<SiteSlot[]>
   /** Book through the site's own route, which also puts the booking in the
-   *  room's Outlook calendar. Times go on the site's wall clock in `timeZone`. */
-  createBooking(session: AuthTokens, booking: NewBooking, timeZone: string): Promise<void>
+   *  room's Outlook calendar. Times go on the site's wall clock. */
+  createBooking(session: AuthTokens, booking: NewBooking): Promise<void>
   /** Cancel a booking through the site's own route, as its bookings page
    *  does; the site checks it is the caller's and takes it off Outlook. */
   cancelBooking(session: AuthTokens, bookingId: string): Promise<void>
 }
 
-const ROOM_COLUMNS = 'id,display_name,email_address,capacity,amenities,image_url'
+const ROOM_COLUMNS = 'id,display_name,email_address,capacity'
 
 export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): BookingApi {
   const host = new URL(site.base).host
@@ -227,22 +219,25 @@ export function createBookingApi(site: BookingSite, fetchImpl: Fetch = fetch): B
           `/api/rooms/${encodeURIComponent(roomId)}/schedule?date=${encodeURIComponent(day)}`,
           session,
         ),
-      )) as { timezone?: unknown; time_slots?: unknown } | null
-      return {
-        timezone: typeof body?.timezone === 'string' ? body.timezone : site.timeZone,
-        slots: Array.isArray(body?.time_slots) ? (body.time_slots as SiteSlot[]) : [],
+      )) as { time_slots?: unknown } | null
+      // The site always lists the day's slots, free ones too. An answer
+      // without them is not an empty day: read as one, every room would show
+      // free and a booking would skip its clash check.
+      if (!Array.isArray(body?.time_slots)) {
+        throw new BookingApiError('network', 'the booking site sent no schedule')
       }
+      return body.time_slots as SiteSlot[]
     },
 
-    async createBooking(session, b, timeZone) {
+    async createBooking(session, b) {
       // Any 2xx is the booking made; its body is not read, so an answer that
       // is not JSON never reports a booking that was made as a failure.
       await siteRequest('/api/bookings', session, {
         room_id: b.roomId,
         title: b.title,
         description: b.description ?? null,
-        start_time: toLocal(b.start, timeZone),
-        end_time: toLocal(b.end, timeZone),
+        start_time: toLocal(b.start, site.timeZone),
+        end_time: toLocal(b.end, site.timeZone),
       })
     },
 
@@ -326,14 +321,8 @@ async function failure(res: Response): Promise<BookingApiError> {
   const message = String(
     body?.msg ?? body?.message ?? body?.error_description ?? body?.error ?? `HTTP ${res.status}`,
   )
-  const code = typeof body?.code === 'string' ? body.code : ''
-  // 23P01 is an exclusion constraint (an overlapping booking), 23505 a unique one.
-  if (res.status === 409 || code === '23P01' || code === '23505') {
-    return new BookingApiError('conflict', message, res.status)
-  }
-  if (res.status === 401 || code === 'PGRST301' || code === 'PGRST303') {
-    return new BookingApiError('auth', message, res.status)
-  }
+  if (res.status === 409) return new BookingApiError('conflict', message, res.status)
+  if (res.status === 401) return new BookingApiError('auth', message, res.status)
   if (res.status === 429)
     return new BookingApiError('network', 'the booking site asks to wait a moment', 429)
   return new BookingApiError(res.status >= 500 ? 'network' : 'rejected', message, res.status)
@@ -344,7 +333,6 @@ function asArray(value: unknown): Record<string, unknown>[] {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
-const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
 function readRoom(row: Record<string, unknown>): Room {
   return {
@@ -352,10 +340,6 @@ function readRoom(row: Record<string, unknown>): Room {
     name: str(row.display_name),
     email: str(row.email_address),
     capacity: typeof row.capacity === 'number' ? row.capacity : null,
-    amenities: Array.isArray(row.amenities)
-      ? row.amenities.filter((a) => typeof a === 'string')
-      : [],
-    imageUrl: strOrNull(row.image_url),
   }
 }
 

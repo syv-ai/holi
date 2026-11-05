@@ -60,7 +60,7 @@ import { hostBridgeMessage } from './bridge-host'
 const AFFORDANCE_TEXT: Record<AppAffordance, string> = {
   mail: 'your mail',
   calendar: 'your calendar',
-  booking: 'your room bookings, and book rooms in your name',
+  booking: 'your room bookings, and book rooms and cancel your bookings in your name',
 }
 
 /** The topics this frame is told about: the vault's, and its own collections'. */

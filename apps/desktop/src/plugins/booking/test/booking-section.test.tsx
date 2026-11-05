@@ -30,7 +30,7 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-const OUT = { signedIn: false, email: null, pending: null, site: 'booking.example.test' }
+const OUT = { signedIn: false, email: null, site: 'booking.example.test' }
 const IN = { ...OUT, signedIn: true, email: 'ada@syv.ai' }
 
 beforeEach(() => {

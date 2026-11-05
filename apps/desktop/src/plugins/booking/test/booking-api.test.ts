@@ -136,31 +136,33 @@ describe('booking site client', () => {
   it('reads a room’s schedule from the site’s own route, signed in by its cookie', async () => {
     const f = fakeFetch(() =>
       json({
-        timezone: 'Europe/Oslo',
         time_slots: [{ start: '2026-11-05T09:00:00', end: '2026-11-05T09:30:00', status: 'busy' }],
       }),
     )
     const day = await createBookingApi(SITE, f.fetch).schedule(SESSION, 'room 1', '2026-11-05')
     expect(f.seen[0]!.url).toBe(`${SITE.base}/api/rooms/room%201/schedule?date=2026-11-05`)
     expect(f.seen[0]!.headers.Cookie).toBe(sessionCookie(SESSION, 'booking.example.test'))
-    expect(day).toEqual({
-      timezone: 'Europe/Oslo',
-      slots: [{ start: '2026-11-05T09:00:00', end: '2026-11-05T09:30:00', status: 'busy' }],
-    })
+    expect(day).toEqual([
+      { start: '2026-11-05T09:00:00', end: '2026-11-05T09:30:00', status: 'busy' },
+    ])
+  })
+
+  it('reads an answer with no slots as the site failing, never as a free day', async () => {
+    for (const answer of [json({}), new Response('', { status: 200 })]) {
+      await expect(
+        createBookingApi(SITE, fakeFetch(() => answer).fetch).schedule(SESSION, 'r1', '2026-11-05'),
+      ).rejects.toMatchObject({ kind: 'network' })
+    }
   })
 
   it('books through the site’s route, in the site’s wall-clock time', async () => {
     const f = fakeFetch(() => json({ ok: true }, 201))
-    await createBookingApi(SITE, f.fetch).createBooking(
-      SESSION,
-      {
-        roomId: 'r1',
-        title: 'Client call',
-        start: new Date('2026-11-05T09:00:00Z'),
-        end: new Date('2026-11-05T10:00:00Z'),
-      },
-      'Europe/Oslo',
-    )
+    await createBookingApi(SITE, f.fetch).createBooking(SESSION, {
+      roomId: 'r1',
+      title: 'Client call',
+      start: new Date('2026-11-05T09:00:00Z'),
+      end: new Date('2026-11-05T10:00:00Z'),
+    })
     expect(f.seen[0]!.url).toBe(`${SITE.base}/api/bookings`)
     expect(f.seen[0]!.method).toBe('POST')
     // 09:00 UTC is 10:00 in Oslo in November.
@@ -197,36 +199,32 @@ describe('booking site client', () => {
   it('takes any 2xx as the booking made, whatever its body', async () => {
     const f = fakeFetch(() => new Response('<html>Created</html>', { status: 201 }))
     await expect(
-      createBookingApi(SITE, f.fetch).createBooking(
-        SESSION,
-        { roomId: 'r1', title: 'x', start: new Date(), end: new Date() },
-        'Europe/Oslo',
-      ),
+      createBookingApi(SITE, f.fetch).createBooking(SESSION, {
+        roomId: 'r1',
+        title: 'x',
+        start: new Date(),
+        end: new Date(),
+      }),
     ).resolves.toBeUndefined()
   })
 
   it('passes on why the site refused a booking', async () => {
     const f = fakeFetch(() => json({ error: 'Room is not available' }, 409))
     await expect(
-      createBookingApi(SITE, f.fetch).createBooking(
-        SESSION,
-        { roomId: 'r1', title: 'x', start: new Date(), end: new Date() },
-        'Europe/Oslo',
-      ),
+      createBookingApi(SITE, f.fetch).createBooking(SESSION, {
+        roomId: 'r1',
+        title: 'x',
+        start: new Date(),
+        end: new Date(),
+      }),
     ).rejects.toMatchObject({ kind: 'conflict', message: 'Room is not available' })
   })
 
-  it('names an overlapping booking a conflict, and an expired session an auth failure', async () => {
-    const conflict = createBookingApi(
-      SITE,
-      fakeFetch(() => json({ code: '23P01', message: 'conflicting key value' }, 409)).fetch,
-    )
-    await expect(conflict.rooms()).rejects.toMatchObject({ kind: 'conflict' })
-    const expired = createBookingApi(
-      SITE,
-      fakeFetch(() => json({ code: 'PGRST301', message: 'JWT expired' }, 401)).fetch,
-    )
-    await expect(expired.rooms()).rejects.toMatchObject({ kind: 'auth', message: 'JWT expired' })
+  it('names a session the site refuses an auth failure', async () => {
+    const f = fakeFetch(() => json({ error: 'Unauthorized' }, 401))
+    await expect(
+      createBookingApi(SITE, f.fetch).schedule(SESSION, 'r1', '2026-11-05'),
+    ).rejects.toMatchObject({ kind: 'auth', message: 'Unauthorized' })
   })
 
   it('names a site that does not answer a network failure', async () => {

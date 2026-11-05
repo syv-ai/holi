@@ -50,6 +50,4 @@ export const ROOMS: Room[] = [
   name,
   email: `Garage${i + 1}@example.test`,
   capacity: null,
-  amenities: [],
-  imageUrl: null,
 }))

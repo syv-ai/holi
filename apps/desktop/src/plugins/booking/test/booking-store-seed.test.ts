@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BOOKING_INFO } from '../info'
 import { bookingSeed } from '../main/seed'
-import { createSessionStore, type SafeStorageLike } from '../main/session-store'
+import type { SafeStorageLike } from '../../../main/plugin-api'
+import { createSessionStore } from '../main/session-store'
 
 const reversing = (available = true): SafeStorageLike => ({
   isEncryptionAvailable: () => available,
