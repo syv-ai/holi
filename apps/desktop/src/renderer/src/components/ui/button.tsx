@@ -23,6 +23,10 @@ const buttonVariants = cva(
           "text-xs text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
         dashed:
           "border-dashed border-border bg-background/70 text-muted-foreground hover:bg-muted hover:text-foreground",
+        // Glass over a picture (the start page's backdrop): mostly the page,
+        // the picture shining through blurred, as the sidebar's glass.
+        glass:
+          "border-background/60 bg-background/45 shadow-sm backdrop-blur-md backdrop-saturate-150 hover:bg-background/70 aria-expanded:bg-background/70 dark:border-foreground/10 dark:bg-background/35 dark:hover:bg-background/60",
       },
       size: {
         default:

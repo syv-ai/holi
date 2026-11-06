@@ -45,6 +45,7 @@ import {
 } from '../../../../main/plugin-api'
 import type { ActionResult, AgentSessions, Geometry, OpenResult, StartResult } from './sessions'
 import type { AgentTerminals, TerminalSummary } from './terminals'
+import type { Exchange } from '../claude/exchange'
 import { JOB_ID, type SessionSummary } from '../claude/listing'
 import {
   hasBackground,
@@ -85,6 +86,7 @@ export interface AgentCapabilitiesDeps {
     | 'start'
     | 'launch'
     | 'watched'
+    | 'exchange'
     | 'send'
     | 'message'
     | 'stop'
@@ -735,6 +737,14 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         return { ok: true }
       },
       text: () => 'sent',
+    }),
+
+    /** A session's latest prompt and reply, for the dock's small chat. */
+    'agent.exchange': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }): Promise<Exchange | null> =>
+        live(ctx) ? deps.sessions.exchange(id) : null,
     }),
 
     'agent.stop': cap({

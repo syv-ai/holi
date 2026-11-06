@@ -244,6 +244,10 @@ Release ends a game, and focus goes back to the pill. It never moves on its own 
 motion, and its loop parks while the view is hidden or off screen. `gridArcade` (Settings,
 Appearance; machine-local, on by default) turns it off.
 
+**A backdrop in its place.** A running plugin with a `backdrop` (`RendererPlugin.backdrop`) draws
+that instead, and the arcade and its pill are not shown: Weather mood's landscape
+([weather](weather.md)). The backdrop lies behind the whole window, not only the pane (a portal under `#root`), and takes no pointer. While it is up the view gives up its ground so it shows, and the sidebar and the title band blur what shines through their tint as the system's glass blurs the desktop (`data-backdrop`, `index.css`); a view beside it in a split keeps its own ground. The start page leaves the picture its middle: the day and the mark at its top, lifted off the picture by a soft halo of the page's ground, and the start cards at its foot as glass (the Button's `glass` variant), with Start kept for screen readers only. The backdrop says how its picture reads (`onTone`): over a dark one the content takes the dark theme's light ink (`data-theme='dark'` on the content alone). The first running plugin with one wins.
+
 **The scoreboard.** A run that ends on a new personal best at its speed is committed to
 `.holi/arcade/scores/<login>.json`, so the team plays against each other. Each player has a file of
 their own, written only by their machines, so two records set at once never conflict and never

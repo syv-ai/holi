@@ -171,7 +171,8 @@ test('duplicate opens the copy in its provider-marked session tab', async () => 
 
   expect(shown(store)).toBeNull()
   expect(store.get(surfaceTabIdsAtom('agent'))).toHaveLength(0)
-  expect(store.get(appModeAtom)).toBe('agents')
+  // No Agents side to switch to: the copy opens as a tab from the vault.
+  expect(store.get(appModeAtom)).toBe('documents')
   expect(store.get(agentsViewAtom)).toEqual({ kind: 'session', id: copiedId })
   expect(store.get(viewTerminalsAtom)[copiedId]).toBe('copied')
 })

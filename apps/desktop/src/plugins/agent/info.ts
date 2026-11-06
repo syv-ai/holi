@@ -15,4 +15,15 @@ export const AGENT_INFO: PluginInfo = {
   builtIn: true,
   description:
     'Claude Code in this vault, in tabs beside your notes, with the skills and hooks it was given.',
+  settings: [
+    {
+      key: 'dock',
+      label: 'Agent dock',
+      explanation:
+        'Your open sessions float as orbs in the bottom right of every tab: hover to see them all, press a face to peek at one, its name to open it in full. Off, they are only on the Agents side.',
+      type: { kind: 'boolean' },
+      default: true,
+      target: 'local',
+    },
+  ],
 }

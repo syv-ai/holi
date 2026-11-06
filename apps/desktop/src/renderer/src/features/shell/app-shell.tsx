@@ -364,7 +364,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         {/* The views, then the bottom panel under all of them: one column,
             so the panel spans every split and stays put across tabs. */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             {isMobile ? (
               memberBody(focusedKey ?? NO_TAB)
             ) : (
@@ -375,6 +375,14 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 onShareChange={resizeMember}
               />
             )}
+            {/* What plugins float over every view (the agent's dock): a layer
+                the pointer passes through, each component taking it back
+                where it draws. */}
+            <div data-floating-layer="" className="pointer-events-none absolute inset-0 z-30">
+              {running.flatMap(({ info, floating = [] }) =>
+                floating.map((Floating, i) => <Floating key={`${info.id}:${i}`} />),
+              )}
+            </div>
           </main>
           {isMobile ? null : <BottomPanel onRetryOutput={retryActivity} />}
         </div>

@@ -54,6 +54,9 @@
         // Stock shadcn and ReUI files, installed by the CLI and edited in place:
         // they export a component's whole API whether or not Holi uses it yet.
         "src/renderer/src/components/ui/**": ["exports", "types"],
+        // Weather mood's landscape, copied from the owner's design system with only
+        // its imports changed, so it keeps that module's whole API.
+        "src/plugins/weather/renderer/landscape/**": ["exports", "types"],
       },
       // A system binary one community-plugin test shells out to.
       "ignoreBinaries": ["pgrep"],

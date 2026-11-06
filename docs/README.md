@@ -46,6 +46,7 @@ other rather than repeating each other.
 | [browser](features/browser.md)                     | Web pages in a tab, which the agent drives with `holi browser`           |
 | [vault-apps](features/vault-apps.md)               | Agent-written apps in their own origin, their records, slash commands    |
 | [booking](features/booking.md)                     | Booking the office's meeting rooms, from an app and the agent            |
+| [weather](features/weather.md)                     | The start page's landscape for the weather where you are, night at dusk  |
 | [meetings](features/meetings.md)                   | Live captions, minutes by topic, and tasks sent from a meeting           |
 | [community-plugins](features/community-plugins.md) | Plugins from other repositories, run as their own processes              |
 | [command-palette](features/command-palette.md)     | ⌘K: documents, views and the shell's actions                             |

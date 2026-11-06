@@ -3,9 +3,24 @@
  * Documents, writing in the vault, or Agents, the work being done for you.
  * The agent plugin's `agentsMode` supplies the Agents side; core owns the
  * toggle and this atom.
+ *
+ * Without an Agents side (no running plugin's `agentsMode.sidebar`) the mode
+ * is always Documents: a plugin may still ask for Agents, and nothing moves.
  */
+import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
+import { runningPluginsAtom } from './plugins'
 
 export type AppMode = 'documents' | 'agents'
 
-export const appModeAtom = atomWithStorage<AppMode>('holi.app-mode', 'documents')
+const storedAppModeAtom = atomWithStorage<AppMode>('holi.app-mode', 'documents')
+
+/** Whether any running plugin draws an Agents side for the toggle. */
+export const hasAgentsSideAtom = atom((get) =>
+  get(runningPluginsAtom).some((plugin) => plugin.agentsMode?.sidebar !== undefined),
+)
+
+export const appModeAtom = atom(
+  (get): AppMode => (get(hasAgentsSideAtom) ? get(storedAppModeAtom) : 'documents'),
+  (_get, set, mode: AppMode) => set(storedAppModeAtom, mode),
+)

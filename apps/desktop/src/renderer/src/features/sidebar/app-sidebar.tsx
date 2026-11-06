@@ -173,19 +173,21 @@ export function AppSidebar({
       <SidebarContent className="overflow-hidden">
         <div className="flex flex-col gap-3 px-2 py-3">
           <VaultSwitcher onAddVault={onAddVault} />
-          <Tabs
-            value={section}
-            onValueChange={(value) => {
-              if (!value) return
-              setSection(value as AppMode)
-              setSwitched(true)
-            }}
-          >
-            <TabsList className="bg-foreground/5 grid w-full grid-cols-2">
-              <TabsTrigger value="documents">Vault</TabsTrigger>
-              <TabsTrigger value="agents">Agents</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          {AgentsSidebar === undefined ? null : (
+            <Tabs
+              value={section}
+              onValueChange={(value) => {
+                if (!value) return
+                setSection(value as AppMode)
+                setSwitched(true)
+              }}
+            >
+              <TabsList className="bg-foreground/5 grid w-full grid-cols-2">
+                <TabsTrigger value="documents">Vault</TabsTrigger>
+                <TabsTrigger value="agents">Agents</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
         </div>
 
         {/* A switch of tab or vault cross-fades the body instead of swapping it. */}

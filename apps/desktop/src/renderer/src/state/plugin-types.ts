@@ -409,7 +409,11 @@ export interface ArcadeCastMember {
 
 /** @public */
 export interface AgentsMode {
-  sidebar: ComponentType
+  /** The Agents side of the sidebar, behind the Vault/Agents toggle. Absent,
+   *  there is no Agents side and no toggle: the sidebar is the vault's, and
+   *  the agents live elsewhere (the agent's dock), their sessions still
+   *  opening as tabs through `main`. */
+  sidebar?: ComponentType
   /** The mode's main view for one tab: `selection` is what the tab shows
    *  (null for the mode's home), so two tabs can show two sessions. */
   main: ComponentType<{ selection: { owner: string; id: string } | null }>
@@ -604,6 +608,19 @@ export interface RendererPlugin {
   sidebarApps?: readonly SidebarApp[]
   /** Characters it puts on the empty view's arcade (`ArcadeCastMember`). */
   arcadeCast?: Atom<readonly ArcadeCastMember[]>
+  /**
+   * Drawn behind the empty view in place of the arcade (docs/features/tabs-panes.md,
+   * The arcade): behind the whole window while the start page shows, the
+   * chrome and the view letting it through as glass. The start page then puts
+   * the day and the mark at its top and the start cards, as glass, at its
+   * foot. It fills what it is given and takes no pointer. The first running
+   * plugin with one wins.
+   */
+  backdrop?: ComponentType<{
+    /** How the picture reads under the words: on a dark one they take the
+     *  dark theme's light ink. */
+    onTone: (tone: 'light' | 'dark') => void
+  }>
   /** Its additions to the Agents mode another plugin provides. */
   agentsSlot?: AgentsSlot
   /**
@@ -616,6 +633,12 @@ export interface RendererPlugin {
   sidebarSection?: ComponentType
   /** Right-hand drawers; each decides whether it is open. */
   drawers?: readonly ComponentType[]
+  /**
+   * What floats over the views on every tab, inside the main area's frame
+   * (the agent's dock). Core draws a layer that lets the pointer through;
+   * each component positions itself and takes the pointer where it draws.
+   */
+  floating?: readonly ComponentType[]
   /** Its items in the status bar (`StatusItem`). */
   statusItems?: readonly StatusItem[]
   /**

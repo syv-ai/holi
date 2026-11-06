@@ -8,7 +8,7 @@ import { ensureTodaysDailyAtom } from '@/state/daily'
 import { runningPluginsAtom } from '@/state/plugins'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
-import { appModeAtom } from '@/state/app-mode'
+import { appModeAtom, hasAgentsSideAtom } from '@/state/app-mode'
 import { BOARD_KEY } from '@/state/tab-descriptor'
 
 /** What the shell can do, for its keys (`lib/shortcuts.ts`). */
@@ -55,6 +55,7 @@ export function useShellShortcuts(shell: ShellActions): void {
   const hasAgents = useAtomValue(runningPluginsAtom).some(
     (plugin) => plugin.agentsMode !== undefined,
   )
+  const hasAgentsSide = useAtomValue(hasAgentsSideAtom)
   const listedAtom = useMemo(
     () =>
       atom((get) =>
@@ -94,10 +95,17 @@ export function useShellShortcuts(shell: ShellActions): void {
     },
     'sidebar.toggle': toggleSidebar,
     'sidebar.documents': () => showSection('documents'),
-    'sidebar.agents': hasAgents ? () => showSection('agents') : undefined,
+    // With no Agents side, ⇧⌘A brings the agents up where they live instead
+    // (the agent's dock, through the mode's overview).
+    'sidebar.agents': hasAgentsSide
+      ? () => showSection('agents')
+      : hasAgents
+        ? () => void showAgentsOverview()
+        : undefined,
     'agents.overview': hasAgents
       ? () => {
-          if (showAgentsOverview()) shell.showFiles()
+          // The overview is in the sidebar only where there is an Agents side.
+          if (showAgentsOverview() && hasAgentsSide) shell.showFiles()
         }
       : undefined,
     'board.open': () => shell.open(BOARD_KEY),

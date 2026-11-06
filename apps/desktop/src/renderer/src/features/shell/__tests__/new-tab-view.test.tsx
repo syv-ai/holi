@@ -2,6 +2,7 @@
  * The empty view: where you are, the mark, and the three things to start,
  * over the Holis' arcade.
  */
+import { useEffect } from 'react'
 import { Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
@@ -121,4 +122,37 @@ test('with the arcade off on this machine, there is no board and no pill', () =>
   )
   expect(screen.queryByRole('button', { name: /take control/i })).toBeNull()
   expect(document.querySelector('[data-slot=arcade]')).toBeNull()
+})
+
+test("a plugin's backdrop takes the arcade's place, behind the window", () => {
+  function Backdrop() {
+    return <div data-testid="backdrop" />
+  }
+  mount((store) =>
+    store.set(installedPluginsAtom, [
+      { info: { id: 'weather', label: 'Weather mood', builtIn: true }, backdrop: Backdrop },
+    ] as unknown as RendererPlugin[]),
+  )
+  // Laid under the whole window, not in the pane.
+  expect(screen.getByTestId('backdrop').closest('[data-slot=backdrop]')?.parentElement).toBe(
+    document.body,
+  )
+  expect(document.querySelector('[data-slot=empty-view]')?.hasAttribute('data-backdrop')).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Take control · Paper run' })).toBeNull()
+  // The cards stay, and Start stays for screen readers.
+  expect(screen.getByRole('button', { name: 'New document' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Start' })).toBeTruthy()
+})
+
+test('over a dark picture the words take the dark theme', () => {
+  function Backdrop({ onTone }: { onTone: (tone: 'light' | 'dark') => void }) {
+    useEffect(() => onTone('dark'), [onTone])
+    return null
+  }
+  mount((store) =>
+    store.set(installedPluginsAtom, [
+      { info: { id: 'weather', label: 'Weather mood', builtIn: true }, backdrop: Backdrop },
+    ] as unknown as RendererPlugin[]),
+  )
+  expect(content().getAttribute('data-theme')).toBe('dark')
 })

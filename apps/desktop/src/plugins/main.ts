@@ -15,6 +15,7 @@ import { linksMain } from './links/main'
 import { pdfMain } from './pdf/main'
 import { tasksMain } from './tasks/main'
 import { transcribeMain } from './transcribe/main'
+import { weatherMain } from './weather/main'
 
 export const MAIN_PLUGINS: readonly MainPlugin[] = [
   agentMain,
@@ -29,4 +30,5 @@ export const MAIN_PLUGINS: readonly MainPlugin[] = [
   communityMain,
   transcribeMain,
   bookingMain,
+  weatherMain,
 ]

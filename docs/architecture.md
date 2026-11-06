@@ -177,7 +177,7 @@ only, for `capClient`, and its tests live in its own `test/`. The built-in part 
 ([pdf](features/pdf.md)), links ([links](features/links.md)), the browser
 ([browser](features/browser.md)), Google
 ([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)), room booking
-([booking](features/booking.md)) and community
+([booking](features/booking.md)), Weather mood ([weather](features/weather.md)) and community
 plugins ([community plugins](features/community-plugins.md)), which hosts plugins from other
 repositories as processes it runs, never as code it loads. A renderer plugin may give its claims as
 an atom, for claims that follow what main tells it, and a plugin may register a frame origin with
@@ -302,6 +302,7 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
 | [browser](features/browser.md)                 | Web pages in a tab, and `holi browser` for the agent                |
 | [vault-apps](features/vault-apps.md)           | Agent-authored apps in their own origin                             |
 | [booking](features/booking.md)                 | The office's meeting rooms, from an app and the agent               |
+| [weather](features/weather.md)                 | The start page's landscape for the weather, the night after sunset  |
 | [command-palette](features/command-palette.md) | The ⌘K command menu                                                 |
 | [onboarding](features/onboarding.md)           | First run and adding a vault                                        |
 

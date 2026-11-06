@@ -72,7 +72,7 @@ import { rowSelection } from './session-card'
  * row's owner (its slot's `rename`, `pin`, `archive`, `remove`), this
  * machine's read state, or the live session's own verbs.
  */
-type MenuAction =
+export type MenuAction =
   | {
       kind: 'item'
       label: string
@@ -82,7 +82,7 @@ type MenuAction =
     }
   | { kind: 'separator' }
 
-function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
+export function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
   return actions.map((action, index) =>
     action.kind === 'separator' ? (
       <ContextMenuSeparator key={index} />
@@ -99,7 +99,7 @@ function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
   )
 }
 
-function DropdownMenuActions({ actions }: { actions: MenuAction[] }) {
+export function DropdownMenuActions({ actions }: { actions: MenuAction[] }) {
   return actions.map((action, index) =>
     action.kind === 'separator' ? (
       <DropdownMenuSeparator key={index} />
@@ -124,7 +124,7 @@ function joinGroups(groups: MenuAction[][]): MenuAction[] {
 }
 
 /** What a row's menu offers, as data both menus draw. */
-function useRowActions(
+export function useRowActions(
   row: SessionRow,
   {
     onRename,
@@ -404,7 +404,13 @@ export function CardWithMenu({
 
 /** The card's title as a field: Enter saves, Escape cancels, and leaving it
  *  saves, as the documents tree's rename does. */
-function RenameField({ row, onDone }: { row: SessionRow; onDone: () => void }): React.JSX.Element {
+export function RenameField({
+  row,
+  onDone,
+}: {
+  row: SessionRow
+  onDone: () => void
+}): React.JSX.Element {
   const rename = useSetAtom(renameSessionRowAtom)
   const done = useRef(false)
   const finish = (value: string | null) => {

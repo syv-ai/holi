@@ -136,6 +136,7 @@ async function setup() {
       stop: unexpected,
       respawn: unexpected,
       duplicate: unexpected,
+      exchange: unexpected,
     },
     own,
     jobs: {

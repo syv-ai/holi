@@ -1,12 +1,13 @@
 /**
- * The agent's renderer side (docs/features/agent-sessions.md): the sidebar's
- * Agents mode (its sidebar with the Inbox and the sessions, its main view and
- * the status the mode toggle reports), with a slot other plugins fill without
- * the agent knowing them (Automations, Holis); its home, the new-session
- * page, and the session view, each session in its terminal;
- * its terminal tab, the surface `agent`, kept mounted, one per
- * terminal; its nav item; its turn review drawer; leaving a vault asks while a
- * session is busy; and it provides the agent service.
+ * The agent's renderer side (docs/features/agent-sessions.md). There is no
+ * Agents side of the sidebar: the agents live in the dock (`dock/`), floating
+ * over every tab, with the open sessions, the Inbox, History and the rest,
+ * and every session opens as a tab beside the notes. Besides the dock: the
+ * main view a session tab draws (its terminal, or the Inbox, History, Memory
+ * and other plugins' rows, through the Agents slot); its terminal tab, the
+ * surface `agent`, kept mounted, one per terminal; its turn review drawer;
+ * leaving a vault asks while a session is busy; and it provides the
+ * agent service.
  */
 import { atom } from 'jotai'
 import { Astroid } from 'lucide-react'
@@ -17,9 +18,7 @@ import { agentIndicator } from './lib/notices'
 import { AGENT_SERVICE } from './service'
 import { SessionActions } from './session-actions'
 import { AgentsView } from './agents/agents-view'
-import { AgentsSidebar } from './agents/agents-sidebar'
 import { agentsStatusAtom } from './state/agents-status'
-import { showHistoryAtom } from './state/agents-view'
 import { inboxEvents, inboxVault } from './state/inbox'
 import { newSessionAtom, sessionListVault, sessionTabLookAtom } from './state/session-list'
 import {
@@ -41,6 +40,8 @@ import {
 import { startConversationViewAtom } from './state/session-view'
 import { TurnReview } from './turn-review'
 import { AgentStatusItem } from './sessions/agent-status-item'
+import { AgentDock } from './dock/agent-dock'
+import { showDockAtom } from './dock/state'
 
 /**
  * Each terminal's tab, in Holi's names so a tab and its sidebar row agree. A
@@ -83,14 +84,16 @@ export const agentRenderer: RendererPlugin = {
     },
   ],
   agentsMode: {
-    sidebar: AgentsSidebar,
     main: AgentsView,
     status: agentsStatusAtom,
     tabLook: sessionTabLookAtom,
     newSession: newSessionAtom,
-    overview: showHistoryAtom,
+    // No Agents side: the dock is where the agents live, and ⌘J opens it.
+    overview: showDockAtom,
   },
   drawers: [TurnReview],
+  // The sessions as orbs over every tab, one hover from wherever you are.
+  floating: [AgentDock],
   statusItems: [{ id: 'sessions', side: 'right', order: 10, Component: AgentStatusItem }],
   leaveGuard: agentLeaveGuardAtom,
   // The agent's terminals and the session list's turn ends while the vault

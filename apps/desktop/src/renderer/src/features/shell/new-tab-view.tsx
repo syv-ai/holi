@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
 import { AstroidIcon, CalendarDaysIcon, FilePlusIcon } from 'lucide-react'
@@ -51,12 +52,22 @@ export function NewTabView({
   const openTasks = useAtomValue(openTaskCountAtom)
   const ensureDaily = useSetAtom(ensureTodaysDailyAtom)
   const newAgentSession = useSetAtom(newAgentSessionAtom)
+  const running = useAtomValue(runningPluginsAtom)
   /** A new agent session only where the agent can start one. */
-  const hasAgents = useAtomValue(runningPluginsAtom).some(
-    (plugin) => plugin.agentsMode?.newSession !== undefined,
-  )
+  const hasAgents = running.some((plugin) => plugin.agentsMode?.newSession !== undefined)
 
-  const arcadeOn = useAtomValue(gridArcadeAtom)
+  /** A running plugin's backdrop, drawn in place of the arcade. */
+  const Backdrop = running.find((plugin) => plugin.backdrop !== undefined)?.backdrop
+  const arcadeOn = useAtomValue(gridArcadeAtom) && Backdrop === undefined
+  /** How the backdrop's picture reads: on a dark one the words take the dark
+   *  theme (its tokens hang off `data-theme`, so a subtree can). */
+  const [tone, setTone] = useState<'light' | 'dark'>('light')
+  const darkInk = Backdrop !== undefined && tone === 'dark'
+  /** Over a backdrop the day and the mark stand on the picture itself,
+   *  lifted off it by a soft halo of the page's ground. Not on the column: a
+   *  filter there would keep the start cards' glass from seeing the picture
+   *  behind it. */
+  const halo = Backdrop !== undefined && 'drop-shadow-lg drop-shadow-background/80'
   const cast = useAtomValue(arcadeCastAtom)
   /** While someone plays, the board covers the pane and the content steps
    *  out; Escape or Release brings it back, focus on the take-control pill. */
@@ -97,12 +108,25 @@ export function NewTabView({
   return (
     <div
       data-slot="empty-view"
+      data-backdrop={Backdrop !== undefined || undefined}
       className="@container relative isolate flex min-h-0 flex-1 flex-col"
     >
       {/* The Holis' arcade, under everything and melting into the pane:
           content wins, so it takes no pointer until someone takes control,
           and then it covers the pane. Gone below a 48rem pane;
           machine-local, on by default (`gridArcade`). */}
+      {/* Or a plugin's backdrop in its place (`RendererPlugin.backdrop`),
+          behind the whole window rather than this pane: the chrome and the
+          view let it through as the window's glass lets the desktop through
+          (`data-backdrop`, index.css), and it takes no pointer. */}
+      {Backdrop !== undefined
+        ? createPortal(
+            <div data-slot="backdrop" className="pointer-events-none fixed inset-0 -z-10">
+              <Backdrop onTone={setTone} />
+            </div>,
+            document.body,
+          )
+        : null}
       {arcadeOn ? (
         <HoliArcade
           cast={cast}
@@ -115,22 +139,29 @@ export function NewTabView({
           while a game is on. */}
       <div
         data-slot="empty-view-content"
+        data-theme={darkInk ? 'dark' : undefined}
         inert={playing}
         aria-hidden={playing || undefined}
         onPointerMove={arcadeOn ? trackBoard : undefined}
         onPointerLeave={() => setOverBoard(false)}
         className={cn(
-          'relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto motion-respond',
+          // Its own ink, so the dark theme's (`darkInk`) reaches unclassed text too.
+          'text-foreground relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto motion-respond',
           playing && 'opacity-0',
         )}
       >
-        {/* Centred in the pane; no entrance, since a New tab opens many times
-          a day and lands at once everywhere else. */}
+        {/* Centred in the pane; over a backdrop, the day and the mark at its
+          top and the start cards at its foot, leaving the picture the middle.
+          No entrance, since a New tab opens many times a day and lands at
+          once everywhere else. */}
         <div
           ref={columnRef}
-          className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8"
+          className={cn(
+            'mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8',
+            Backdrop === undefined ? 'my-auto' : 'flex-1',
+          )}
         >
-          <header className="flex flex-col gap-1">
+          <header className={cn('flex flex-col gap-1', halo)}>
             {vaultName ? (
               <p className="text-muted-foreground text-xs font-medium">{vaultName}</p>
             ) : null}
@@ -154,25 +185,43 @@ export function NewTabView({
           </header>
 
           {/* The arcade keeps clear of the mark (`data-arcade-keepout`). */}
-          <div data-arcade-keepout="" className="w-fit">
+          <div data-arcade-keepout="" className={cn('w-fit', halo)}>
             <BrandMark size="xl" className="text-foreground" />
           </div>
 
-          <section aria-labelledby="start" className="flex flex-col gap-2">
-            <h2 id="start" className="text-muted-foreground text-xs font-medium">
+          <section
+            aria-labelledby="start"
+            className={cn('flex flex-col gap-2', Backdrop !== undefined && 'mt-auto')}
+          >
+            {/* Over a backdrop the cards speak for themselves, and so small a
+                word is lost on a picture: it stays for screen readers. */}
+            <h2
+              id="start"
+              className={cn(
+                'text-muted-foreground text-xs font-medium',
+                Backdrop !== undefined && 'sr-only',
+              )}
+            >
               Start
             </h2>
             <div role="list" className="grid gap-2 @lg:grid-cols-3">
-              <StartCard icon={<FilePlusIcon />} label="New document" onClick={onNewDocument} />
+              <StartCard
+                icon={<FilePlusIcon />}
+                label="New document"
+                glass={Backdrop !== undefined}
+                onClick={onNewDocument}
+              />
               <StartCard
                 icon={<CalendarDaysIcon />}
                 label="Today’s note"
+                glass={Backdrop !== undefined}
                 onClick={() => void openToday()}
               />
               {hasAgents ? (
                 <StartCard
                   icon={<AstroidIcon />}
                   label="New agent session"
+                  glass={Backdrop !== undefined}
                   onClick={() => void newAgentSession()}
                 />
               ) : null}
@@ -201,12 +250,15 @@ function StartCard({
   icon,
   label,
   keys,
+  glass = false,
   onClick,
 }: {
   icon: React.ReactNode
   label: string
   /** Its shortcut, shown at the card's end. */
   keys?: string
+  /** Glass over a backdrop: the picture shines through, blurred. */
+  glass?: boolean
   onClick: () => void
 }) {
   return (
@@ -214,7 +266,7 @@ function StartCard({
     <div role="listitem">
       <Button
         type="button"
-        variant="outline"
+        variant={glass ? 'glass' : 'outline'}
         size="lg"
         onClick={onClick}
         className="w-full justify-start font-normal"

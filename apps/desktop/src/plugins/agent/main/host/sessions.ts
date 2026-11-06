@@ -26,6 +26,7 @@ import { CapabilityError, type PluginCtx } from '../../../../main/plugin-api'
 import type { VaultCliTarget } from '../claude/cli'
 import type { ClaudeRow, SessionSummary } from '../claude/listing'
 import type { SessionChannel } from '../claude/messaging'
+import { conversationExchange, type Exchange } from '../claude/exchange'
 import { firstSpawnNotice, type BackgroundProvider } from '../provider'
 import type { AgentTerminals } from './terminals'
 import { ContextSnapshot, type FocusInput } from './context-snapshot'
@@ -93,6 +94,9 @@ export interface AgentSessions {
   past(): SessionSummary[]
   /** Re-read the listing now. Never rejects. */
   refresh(): Promise<void>
+  /** A session's latest prompt and reply, from its transcript (the dock's
+   *  small chat), or null when it has none Holi can read. Never rejects. */
+  exchange(id: string): Promise<Exchange | null>
   /** A terminal on the list (no `attach`), on one session, or on a copy of
    *  a conversation by Claude Code's session id (`fork`). Its sign-in is a
    *  session Holi runs (`pty-sessions.ts`). */
@@ -461,6 +465,13 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions {
     sessions: summaries,
     past,
     refresh,
+
+    async exchange(id) {
+      const c = current
+      if (c === null) return null
+      const conversation = [...summaries(), ...past()].find((s) => s.id === id)?.conversationId
+      return conversation === undefined ? null : conversationExchange(c.configDir, conversation)
+    },
 
     async open(args) {
       const c = await ensureCurrent()

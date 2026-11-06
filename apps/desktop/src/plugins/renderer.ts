@@ -15,6 +15,7 @@ import { linksRenderer } from './links/renderer'
 import { pdfRenderer } from './pdf/renderer'
 import { tasksRenderer } from './tasks/renderer'
 import { transcribeRenderer } from './transcribe/renderer'
+import { weatherRenderer } from './weather/renderer'
 
 export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   agentRenderer,
@@ -29,4 +30,5 @@ export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   communityRenderer,
   transcribeRenderer,
   bookingRenderer,
+  weatherRenderer,
 ]
