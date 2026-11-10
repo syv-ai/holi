@@ -1,7 +1,7 @@
 /**
- * A session as an orb: a pearl body in a colour of its own inside a thin
- * metal rim, two eyes and a mouth in one ink, and a status dot at the top
- * right. The face says the state by the shape of its features alone
+ * A session as an orb: a glass bead in a colour of its own, shaded in the
+ * weather landscape's dither (`orb-dither.ts`), two eyes and a mouth in one
+ * ink, and a status dot at the top right. The face says the state by the shape of its features alone
  * (`dock.css`): idle is neutral, working glances up and to the right, done
  * smiles, waiting on you is wide-eyed in an amber ring, and a session with
  * nothing running is a flat line. The eyes follow the pointer
@@ -18,15 +18,18 @@ import {
   blinkingOff,
   trackOrb,
 } from './orb-loop'
+import { orbDitherFor } from './orb-dither'
 
-/** The bodies, each with the ink that reads on it: four pearls and a
- *  graphite, far enough apart that neighbours in the stack are told apart. */
+/** The bodies, each with the ink and the glint that read on it: four pale
+ *  tints and a graphite, far enough apart that neighbours in the stack are
+ *  told apart. */
 const BODIES = [
-  { body: 'var(--orb-sky)', ink: 'var(--orb-ink)' },
-  { body: 'var(--orb-lilac)', ink: 'var(--orb-ink)' },
-  { body: 'var(--orb-mint)', ink: 'var(--orb-ink)' },
-  { body: 'var(--orb-graphite)', ink: 'var(--orb-ink-light)' },
-  { body: 'var(--orb-peach)', ink: 'var(--orb-ink)' },
+  { body: 'var(--orb-sky)', ink: 'var(--orb-ink)', glint: 'var(--orb-glint)' },
+  { body: 'var(--orb-lilac)', ink: 'var(--orb-ink)', glint: 'var(--orb-glint)' },
+  { body: 'var(--orb-mint)', ink: 'var(--orb-ink)', glint: 'var(--orb-glint)' },
+  // A dark body takes a dimmer glint, or its dots crowd the face.
+  { body: 'var(--orb-graphite)', ink: 'var(--orb-ink-light)', glint: 'var(--orb-glint-dim)' },
+  { body: 'var(--orb-peach)', ink: 'var(--orb-ink)', glint: 'var(--orb-glint)' },
 ] as const
 
 const STORE = 'holi.agent-dock.bodies'
@@ -61,6 +64,10 @@ function bodyOf(seed: string): (typeof BODIES)[number] {
   return BODIES[n % BODIES.length]!
 }
 
+/** The body's width in the dither's 2px cells: the orb less its 2px rim
+ *  (`dock.css`), so a dot is one 2px cell as in the landscape. */
+const BODY_CELLS = { sm: 10, md: 16 } as const
+
 type Mood = 'neutral' | 'happy' | 'alert' | 'working' | 'idle'
 
 /** The bead's colour per mood; none for a session with nothing running. */
@@ -91,7 +98,7 @@ export function AgentOrb({
   state: SessionRowState
   /** Whether a process is behind it. One that is not is dimmed, eyes shut. */
   live: boolean
-  /** A colour of its own (a Holi's), mixed into a pearl. */
+  /** A colour of its own (a Holi's), mixed into a pale tint. */
   tint?: string
   size?: 'sm' | 'md'
 }): React.JSX.Element {
@@ -149,9 +156,13 @@ export function AgentOrb({
   }, [])
 
   const body = tint === undefined ? look.body : `color-mix(in oklab, ${tint} 38%, white)`
+  const dither = orbDitherFor(BODY_CELLS[size])
   const style = {
     '--body': body,
+    '--orb-light': dither.light,
+    '--orb-shade': dither.shade,
     '--ink': tint === undefined ? look.ink : 'var(--orb-ink)',
+    '--glint': tint === undefined ? look.glint : 'var(--orb-glint)',
     '--dot': dot ?? 'transparent',
   } as CSSProperties
   return (

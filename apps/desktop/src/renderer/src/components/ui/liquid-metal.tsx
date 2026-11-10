@@ -1,13 +1,14 @@
 /**
- * Liquid metal: frosted glass with a chrome hairline, and round controls (index.css, Liquid metal).
- * Holi's floating surfaces (the agent dock) are built from these, so the
- * look lives in one place.
+ * Holi's floating glass: see-through, blurred panes with a frost of dither
+ * along their top edge, and round controls (index.css, Glass). Holi's
+ * floating surfaces (the agent dock) are built from these, so the look lives
+ * in one place.
  */
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/cn'
 
-/** A frosted pane with a chrome hairline round its edge. */
+/** A glass pane with a plain hairline round its edge. */
 function LiquidGlass({ className, ...props }: React.ComponentProps<'div'>) {
   return <div data-slot="liquid-glass" className={cn('lm-glass', className)} {...props} />
 }

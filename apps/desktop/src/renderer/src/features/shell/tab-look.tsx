@@ -102,7 +102,7 @@ export function useTabLook(): (key: string) => HeaderTab {
               : null
           return {
             id: key,
-            title: typeof label === 'function' ? label(tab.id ?? '') : (label ?? tab.surface),
+            title: typeof label === 'function' ? label(tab.id) : (label ?? tab.surface),
             icon: surface?.icon ?? AppWindowIcon,
             ...(path === null ? {} : { mark: <FolderDocumentMark name={basename(path)} /> }),
           }

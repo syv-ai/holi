@@ -2,14 +2,15 @@
  * The agent dock (agent-dock.tsx): the sessions as bubbles over every tab,
  * in the dock or in groups the person dragged them into, the small chat a
  * bubble opens, and the menu's panel. The glass and pills are the design
- * system's (`components/ui/liquid-metal.tsx`); this file holds what is the
- * dock's alone, hooked by `data-slot` as shadcn's own components are.
+ * system's (`components/ui/liquid-metal.tsx`, Glass in index.css); this
+ * file holds what is the dock's alone, hooked by `data-slot` as shadcn's
+ * own components are.
  *
  * Quiet by intent: at rest it is a few small bubbles and nothing else.
  */
 
 [data-slot='dock'] {
-  /* The bubbles' pearl bodies, and the ink read on them. */
+  /* The bubbles' glass tints, and the ink read on them. */
   --orb-ink: oklch(0.26 0.012 260);
   --orb-ink-light: oklch(0.97 0 0);
   --orb-sky: oklch(0.93 0.035 230);
@@ -20,6 +21,9 @@
   --orb-working: oklch(0.68 0.13 245);
   --orb-done: oklch(0.7 0.15 155);
   --orb-ready: oklch(0.8 0.02 250);
+  --orb-edge: rgb(255 255 255 / 0.6);
+  --orb-glint: rgb(255 255 255 / 0.92);
+  --orb-glint-dim: rgb(255 255 255 / 0.32);
 
   --size: 2.25rem;
   --pitch: 2.875rem;
@@ -34,6 +38,9 @@
   --orb-lilac: oklch(0.8 0.06 300);
   --orb-peach: oklch(0.83 0.055 60);
   --orb-graphite: oklch(0.32 0.012 260);
+  --orb-edge: rgb(255 255 255 / 0.18);
+  --orb-glint: rgb(255 255 255 / 0.7);
+  --orb-glint-dim: rgb(255 255 255 / 0.24);
 }
 
 /* ── The orb (AgentOrb) ────────────────────────────────────────────────────
@@ -42,7 +49,9 @@
  * pointer is written per frame by `orb-loop.ts`. */
 [data-slot='orb'] {
   --u: calc(var(--d) / 10);
-  --rim: calc(var(--d) * 0.045);
+  /* 2px, so the body is a whole number of the dither's 2px cells
+     (`BODY_CELLS` in agent-orb.tsx). */
+  --rim: 2px;
   position: relative;
   display: inline-block;
   flex-shrink: 0;
@@ -135,52 +144,46 @@
   inset: 0;
   transform-origin: 50% 80%;
 }
-/* A thin, quiet metal edge. */
+/* The bead's edge: clear glass over what is behind it, a light hairline
+   inside and a faint one out, and a soft shadow under it. */
 [data-slot='orb-rim'] {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  background: var(--lm-chrome);
+  background: color-mix(in oklab, var(--body) 40%, transparent);
+  backdrop-filter: blur(6px) saturate(150%);
   box-shadow:
-    0 1px 1px rgb(0 0 0 / 0.1),
-    0 calc(var(--d) * 0.1) calc(var(--d) * 0.25) calc(var(--d) * -0.1) rgb(0 0 0 / 0.3);
+    inset 0 0 0 1px var(--orb-edge),
+    0 0 0 0.5px color-mix(in oklab, var(--foreground) 16%, transparent),
+    0 calc(var(--d) * 0.1) calc(var(--d) * 0.25) calc(var(--d) * -0.1) rgb(0 0 0 / 0.25);
 }
-[data-slot='orb-rim']::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--lm-iris);
-  mix-blend-mode: overlay;
-  opacity: 0.35;
-}
+/* The body: its tint, mostly opaque, shaded by the two dither masks
+   (`orb-dither.ts`) at their 2px cells. */
 [data-slot='orb-body'] {
   position: absolute;
   inset: var(--rim);
   overflow: hidden;
   border-radius: 9999px;
-  background: radial-gradient(
-    120% 90% at 32% 22%,
-    color-mix(in oklab, white 70%, var(--body)) 0%,
-    var(--body) 50%,
-    color-mix(in oklab, black 10%, var(--body)) 100%
-  );
-  box-shadow: inset 0 calc(var(--d) * 0.02) calc(var(--d) * 0.05) rgb(0 0 0 / 0.15);
+  background: color-mix(in oklab, var(--body) 88%, transparent);
 }
+[data-slot='orb-body']::before,
 [data-slot='orb-body']::after {
   content: '';
   position: absolute;
-  left: 18%;
-  top: 7%;
-  width: 52%;
-  height: 30%;
-  border-radius: 50%;
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.6), rgb(255 255 255 / 0));
+  inset: 0;
+  mask: var(--orb-light) 0 0 / 100% 100% no-repeat;
+  background: var(--glint);
   pointer-events: none;
 }
+[data-slot='orb-body']::after {
+  mask-image: var(--orb-shade);
+  background: color-mix(in oklab, var(--orb-ink) 24%, transparent);
+}
+/* Over the shading, which the body's ::after would otherwise lay on it. */
 [data-slot='orb-feat'] {
   position: absolute;
   inset: 0;
+  z-index: 1;
 }
 [data-slot='orb-lid'] {
   position: absolute;
@@ -255,6 +258,7 @@
 /* Waiting on you: one soft amber ring. */
 [data-slot='orb'][data-mood='alert'] [data-slot='orb-rim'] {
   box-shadow:
+    inset 0 0 0 1px var(--orb-edge),
     0 0 0 2px color-mix(in oklab, var(--lm-amber) 70%, transparent),
     0 calc(var(--d) * 0.1) calc(var(--d) * 0.25) calc(var(--d) * -0.1) rgb(0 0 0 / 0.3);
 }

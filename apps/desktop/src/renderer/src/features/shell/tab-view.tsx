@@ -69,7 +69,13 @@ export function TabView({
       // onboarding, as the agent's surface on its terminal.
       const Surface = surfaces.get(descriptor.surface)?.render
       if (Surface !== undefined) {
-        return <Surface key={tab} id={descriptor.id ?? ''} visible />
+        return (
+          <Surface
+            key={tab}
+            {...(descriptor.id === undefined ? {} : { id: descriptor.id })}
+            visible
+          />
+        )
       }
       return (
         <IconStackEmpty
