@@ -6,7 +6,7 @@ import type { HeldBackFile } from '../../../main/vault/large-files'
 import type { RendererPlugin } from '@/state/plugin-types'
 import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
 import { flushSync } from 'react-dom'
-import { shellWorkspaceAtom } from './shell-tabs'
+import { everyWorkspaceAtom } from './shell-tabs'
 import { retargetTabs as retargetShellTabs, closeTabsWhere } from './shell-workspace'
 import { tabPath } from './tab-descriptor'
 import { trpc } from '@/lib/trpc'
@@ -355,7 +355,7 @@ export const renameNoteAtom = atom(
         ...(localLinksOnly === true ? { localLinksOnly } : {}),
       })
       flushSync(() => {
-        set(shellWorkspaceAtom, (ws) =>
+        set(everyWorkspaceAtom, (ws) =>
           retargetShellTabs(ws, [{ from, to }], get(folderSurfacesAtom)),
         )
       })
@@ -394,7 +394,7 @@ export const moveNotesAtom = atom(
       await flushAllBuffers()
       await trpc.notes.move.mutate({ remote, moves, folders })
       flushSync(() => {
-        set(shellWorkspaceAtom, (ws) => retargetShellTabs(ws, moves, get(folderSurfacesAtom)))
+        set(everyWorkspaceAtom, (ws) => retargetShellTabs(ws, moves, get(folderSurfacesAtom)))
       })
       await set(loadSnapshotAtom)
       await trpc.sync.commitNow.mutate()
@@ -445,7 +445,7 @@ export const deleteManyAtom = atom(
       await trpc.notes.deleteMany.mutate({ remote, paths, folders })
       const gone = new Set(paths)
       flushSync(() => {
-        set(shellWorkspaceAtom, (ws) => closeTabsWhere(ws, (key) => gone.has(tabPath(key) ?? '')))
+        set(everyWorkspaceAtom, (ws) => closeTabsWhere(ws, (key) => gone.has(tabPath(key) ?? '')))
       })
       await set(loadSnapshotAtom)
       await trpc.sync.commitNow.mutate()

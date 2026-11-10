@@ -2,7 +2,14 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  // What the app keeps on this machine (a vault's spaces and their tabs, what
+  // is kept in the dock) is restored by the next store that asks, so one
+  // test's tabs would open in the next. A test that swapped `localStorage`
+  // for a stub of its own may have left one without `clear`.
+  globalThis.localStorage?.clear?.()
+})
 
 // Radix relies on DOM APIs jsdom omits. Polyfill the ones its Dialog touches,
 // or focus-trap/pointer interactions throw instead of exercising real behaviour.

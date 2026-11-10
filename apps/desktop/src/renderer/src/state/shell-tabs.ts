@@ -1,9 +1,13 @@
 /**
- * The shell's tab strip and its split views as state (`shell-workspace.ts`
- * holds the rules), one workspace per vault: switching vaults shows that
- * vault's tabs, and coming back finds them as they were. Kept in memory, as
- * the shell's tabs always were; a restart opens on an empty strip
- * (docs/features/tabs-panes.md).
+ * A vault's spaces as state (`spaces.ts` holds their rules, `shell-workspace.ts`
+ * those of one strip), each vault's own, by remote: switching vaults shows
+ * that vault's spaces, and coming back finds them as they were. Every change
+ * passes through `updateSpacesAtom`, which also keeps them on this machine: a
+ * space is a place to come back to, so a restart opens on the spaces and the
+ * tabs it can still show (docs/features/tabs-panes.md).
+ *
+ * `shellWorkspaceAtom` is the strip in front, the active space's workspace:
+ * what the tab strip, the split view and the keys read and write.
  *
  * `openTabAtom` is the seam for everything that is not the shell: a plugin
  * asks for a tab by its descriptor (an agent session "to the side"), and the
@@ -11,48 +15,122 @@
  * comes forward.
  */
 import { atom } from 'jotai'
+import { selectAtom } from 'jotai/utils'
 
+import { openInSplit, openTab, trackRecent, type ShellWorkspace } from './shell-workspace'
 import {
-  emptyWorkspace,
-  openInSplit,
-  openTab,
-  trackRecent,
-  type ShellWorkspace,
-} from './shell-workspace'
+  activeSpace,
+  decodeSpaces,
+  defaultSpaces,
+  encodeSpaces,
+  updateActive,
+  updateEvery,
+  type VaultSpaces,
+} from './spaces'
 import { openingBeside } from './alt-open'
 import { tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 
-const workspacesAtom = atom<Record<string, ShellWorkspace>>({})
-const EMPTY = emptyWorkspace()
+type WorkspaceChange = (ws: ShellWorkspace) => ShellWorkspace
+type SpacesChange = (vs: VaultSpaces) => VaultSpaces
 
-type WorkspaceUpdate = ShellWorkspace | ((ws: ShellWorkspace) => ShellWorkspace)
+function storageKey(remote: string): string {
+  return `holi.spaces.${remote}`
+}
 
-/** The workspace of the vault at `remote`, open or not: what a plugin
- *  watching its own vault's tabs reads, so a vault switch does not look like
- *  its tabs closing. */
-export const workspaceOfAtom = atom(
-  (get) =>
-    (remote: string): ShellWorkspace =>
-      get(workspacesAtom)[remote] ?? EMPTY,
-)
+/** A vault's spaces as this machine stored them, else its one default space. */
+function readSpaces(remote: string): VaultSpaces {
+  let stored: VaultSpaces | null = null
+  try {
+    const raw = localStorage.getItem(storageKey(remote))
+    const parsed: unknown = raw === null ? null : JSON.parse(raw)
+    stored = decodeSpaces(parsed)
+  } catch {
+    // Storage off, or text that is not JSON: the vault starts on its default space.
+  }
+  return stored ?? defaultSpaces(crypto.randomUUID())
+}
 
-/** Write the workspace of the vault at `remote`, with a value or an update. */
-export const updateWorkspaceAtom = atom(
+function writeSpaces(remote: string, vs: VaultSpaces): void {
+  try {
+    localStorage.setItem(storageKey(remote), JSON.stringify(encodeSpaces(vs)))
+  } catch {
+    // Storage off (a private window): the spaces and their tabs last the session only.
+  }
+}
+
+/** Remote → its spaces, for each vault changed since launch. */
+const changedSpacesAtom = atom<Record<string, VaultSpaces>>({})
+
+/** Remote → what that vault started from, read from storage on first ask.
+ *  One map per store, filled as vaults are asked for: a default space gets
+ *  its id here, so it has to be the same one on every read until a change
+ *  takes its place. */
+const restoredSpacesAtom = atom(() => new Map<string, VaultSpaces>())
+
+/** The spaces of the vault at `remote`, open or not: what a plugin watching
+ *  its own vault's tabs reads, so a vault switch does not look like its tabs
+ *  closing. The same object until that vault's spaces are changed. */
+export const spacesOfAtom = atom((get) => {
+  const changed = get(changedSpacesAtom)
+  const restored = get(restoredSpacesAtom)
+  return (remote: string): VaultSpaces => {
+    const known = changed[remote] ?? restored.get(remote)
+    if (known !== undefined) return known
+    const read = readSpaces(remote)
+    restored.set(remote, read)
+    return read
+  }
+})
+
+/** Change the spaces of the vault at `remote`. The one writer: it keeps each
+ *  workspace's recency, and stores the vault's spaces on this machine. */
+export const updateSpacesAtom = atom(
   null,
-  (get, set, remote: string, update: WorkspaceUpdate): void => {
-    const current = get(workspacesAtom)[remote] ?? EMPTY
-    const next = trackRecent(typeof update === 'function' ? update(current) : update)
+  (get, set, remote: string, change: SpacesChange): void => {
+    const current = get(spacesOfAtom)(remote)
+    const next = updateEvery(change(current), trackRecent)
     if (next === current) return
-    set(workspacesAtom, (all) => ({ ...all, [remote]: next }))
+    set(changedSpacesAtom, (all) => ({ ...all, [remote]: next }))
+    writeSpaces(remote, next)
   },
 )
 
-/** The open vault's workspace. Written with a value or an update. */
+/** The open vault's spaces. Written with a change to them. */
+export const vaultSpacesAtom = atom(
+  (get): VaultSpaces => get(spacesOfAtom)(get(activeRemoteAtom) ?? ''),
+  (get, set, change: SpacesChange): void =>
+    set(updateSpacesAtom, get(activeRemoteAtom) ?? '', change),
+)
+
+/** The workspace in front: the open vault's active space's. Written with a
+ *  value or an update, which goes to that space (`updateActive`). */
 export const shellWorkspaceAtom = atom(
-  (get): ShellWorkspace => get(workspacesAtom)[get(activeRemoteAtom) ?? ''] ?? EMPTY,
-  (get, set, update: WorkspaceUpdate) =>
-    set(updateWorkspaceAtom, get(activeRemoteAtom) ?? '', update),
+  (get): ShellWorkspace => activeSpace(get(vaultSpacesAtom)).ws,
+  (_get, set, update: ShellWorkspace | WorkspaceChange): void =>
+    set(vaultSpacesAtom, (vs) =>
+      updateActive(vs, typeof update === 'function' ? update : () => update),
+    ),
+)
+
+/** One change to the workspace of every space of the open vault: a rename or
+ *  a delete reaches a document's tab in whichever spaces have it open. */
+export const everyWorkspaceAtom = atom(null, (_get, set, change: WorkspaceChange): void =>
+  set(vaultSpacesAtom, (vs) => updateEvery(vs, change)),
+)
+
+/** The open vault's spaces by id and name, and which is in front: what draws
+ *  them without their tabs. The same object while none of that changed. */
+export const spaceListAtom = selectAtom(
+  vaultSpacesAtom,
+  (vs): { active: string; spaces: { id: string; name: string }[] } => ({
+    active: vs.active,
+    spaces: vs.spaces.map(({ id, name }) => ({ id, name })),
+  }),
+  (a, b) =>
+    a.active === b.active &&
+    a.spaces.length === b.spaces.length &&
+    a.spaces.every((s, i) => s.id === b.spaces[i]!.id && s.name === b.spaces[i]!.name),
 )
 
 /** Open a tab, or select it where it is (its split, focused on it);
