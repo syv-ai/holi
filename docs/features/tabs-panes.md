@@ -31,7 +31,9 @@ directory its claim still matches, and closes when the folder is deleted.
 seq, recent}`. An entry is a single view (its tab key) or a split `{id, views, shares, focused}`: two or
 three keys, each member's share of the width, and the focused member. A split's id is
 `holi:split:<n>`, a `holi:` key no tab kind parses, so it never meets a tab key; `active` is a
-tab's key or a split's id. `state/shell-tabs.ts` keeps one workspace per vault, in memory:
+tab's key or a split's id. A vault's tabs are split into **spaces**, each with a workspace of its own
+([the dock and spaces](dock.md)); `state/shell-tabs.ts` keeps each vault's spaces, and the strip, the
+splits and every opener work on the active space's workspace (`shellWorkspaceAtom`):
 switching vaults shows that vault's tabs and coming back finds them. `recent` is the open entries'
 ids, the active one first and then each by when it was last active: every write of the workspace
 goes through that atom, which brings it up to date (`trackRecent`), so whatever changes the active
@@ -70,8 +72,9 @@ view in front the files sidebar folds to its rail, and leaving it gives the side
 
 ## The strip
 
-The strip (`features/shell/tab-strip.tsx`) rides in the title band always, split or not. A tab is a 224px
-pill: its mark, its title, × on hover. A split is one wider pill holding each member's mark and
+The strip (`features/shell/tab-strip.tsx`) rides in the title band always, split or not. A tab is a pill, its mark, its title, × on hover: 224px while there is room, and the tabs share the
+strip when there is not, each giving up width down to 112px before the strip scrolls. The tab in
+front is always in sight: opening or selecting one past the strip's edge scrolls the strip to it. A split is one wider pill holding each member's mark and
 title side by side, a hairline between them, truncating evenly; with the split active the focused
 member's title has the full weight and the others are muted. Clicking the pill selects the split;
 clicking a member inside it selects the split focused on that member. + opens a New tab (⌘T), or
@@ -216,8 +219,10 @@ already; dropped on the strip it opens as a tab at that place. A file row keeps 
 folders: the tab's type joins the tree's data in the same dragstart. A drop that would change
 nothing is refused. The menus and ⌥-click are the keyboard's way to the same places.
 
-**Persistence.** Tabs and splits live for the app's session, per vault; a restart opens on an
-empty strip, as the shell always has. The widths a vault last had for a two-, three- and four-member
+**Persistence.** A vault's spaces and the tabs in them that still mean something after a restart
+(documents, vault apps, the board, Apps, the graph, an app, Settings; splits of them included) are
+kept on this machine and restored ([the dock and spaces](dock.md)). A session's or a terminal's tab
+is not: its process is gone by then. The widths a vault last had for a two-, three- and four-member
 split are kept on this machine (`localStorage`, `holi.panes.<remote>.<count>`), and a new split
 opens at them.
 
@@ -298,10 +303,10 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 
 ## Code
 
-- `apps/desktop/src/renderer/src/state/tab-descriptor.ts`, `shell-workspace.ts`, `shell-tabs.ts`,
-  `alt-open.ts`
+- `apps/desktop/src/renderer/src/state/tab-descriptor.ts`, `shell-workspace.ts`, `spaces.ts`,
+  `shell-tabs.ts`, `alt-open.ts`
 - `apps/desktop/src/renderer/src/features/shell/`: `app-shell.tsx` (ReUI's `app-shell-21`),
-  `tab-strip.tsx`, `tab-switcher.tsx`, `tab-switch.ts`, `split-view.tsx`, `use-tab-drag.ts`,
+  `tab-strip.tsx`, `tab-place-items.tsx`, `tab-switcher.tsx`, `tab-switch.ts`, `split-view.tsx`, `use-tab-drag.ts`,
   `tab-view.tsx`, `tab-look.tsx`, `use-shell-shortcuts.ts`, `new-tab-view.tsx`;
   `hooks/use-session-tabs.ts`
 - `apps/desktop/src/renderer/src/components/ui/motion-panels.tsx`

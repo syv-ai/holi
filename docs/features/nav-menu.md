@@ -1,8 +1,8 @@
 # Nav menu
 
-The nav's items: the places that are not files, each with its state (`useNavItems`). The sidebar
-shows the board from them ([sidebar](sidebar.md)); the rest are reached from the
-[command palette](command-palette.md). `NavMenu`, a dropdown menu of them, and `useNavItems` are not in the renderer today (the code is gone, see [not-built](../not-built.md)); the sidebar and ⌘K reach the same places. They are the surfaces that are not files: Home, Search, the vault's apps, the board,
+The nav's items: the places that are not files, each with its state (`useNavItems`). The dock's
+launcher shows the board, Apps and the plugins' apps from them ([the dock and spaces](dock.md)); the
+rest are reached from the [command palette](command-palette.md). `NavMenu`, a dropdown menu of them, and `useNavItems` are not in the renderer today (the code is gone, see [not-built](../not-built.md)); the dock's launcher and ⌘K reach the same places. They are the surfaces that are not files: Home, Search, the vault's apps, the board,
 settings, and, once Google is connected, email and the agenda.
 
 ## How it works
@@ -59,4 +59,4 @@ settings, and, once Google is connected, email and the agenda.
 ## Where it lives
 
 - `apps/desktop/src/renderer/src/state/plugins.ts`: the rail items plugins contribute (`railAtom`), the surfaces they open.
-- `apps/desktop/src/renderer/src/features/sidebar/app-sidebar.tsx`: where the destinations are today.
+- `apps/desktop/src/renderer/src/features/dock/launcher.tsx`: where the destinations are today.

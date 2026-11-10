@@ -60,6 +60,17 @@ A task's state: one of the vault's statuses in `.holi/statuses.yaml`, by default
 The vault itself, seen as one ongoing piece of work: `.holi/project.md` holds its name, status,
 lead, dates, milestones and About. There is one per vault. See [planning](features/planning.md).
 
+### Space
+
+One of the named groups a vault's open tabs are split into, each with a tab strip of its own; one
+is in front. An agent session sits in a space. Machine-local, never synced. Not a project: a project
+is the vault.
+
+### Dock
+
+The band at the foot of the window: the launcher, the vault's spaces with their agents inside, and
+the status tray.
+
 ### Autosave commit
 
 A local commit made when editing goes idle. It keeps the working tree clean so a pull can

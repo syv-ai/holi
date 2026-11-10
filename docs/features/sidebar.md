@@ -47,13 +47,11 @@ mode, the mode's own list, and who is signed in. Everywhere else is one keystrok
   done) and its mark (a Holi's face, an automation's bolt, else the agent's). The mode's views paint no ground of
   their own: on macOS the window is glass and `<main>` tints it as the vault's Transparency asks,
   so only controls, cards, menus and overlays inside them carry a background.
-- **Vault** is a search field and a destination, then what you pinned, then the files:
+- **Vault** is a search field, then what you pinned, then the files. The places that are not files
+  (Board, Apps, Mail, Calendar) are in the dock's launcher ([the dock and spaces](dock.md)):
   - **Search** is a field at the top (a grey fill, as every text field is) that opens the
     [command menu](command-palette.md) (⌘K): files, notes and actions. It is a press, not a
     field that filters here, so there is one search and not two.
-  - **Board** opens the [board](tasks.md) and shows how many tasks are open (in the destructive
-    colour when one is late). Under the pointer or focus the count gives way to a **+** that opens
-    the board and starts a task in Todo; it is its own control beside the row, not inside it.
   - **Pinned** is absent until something is pinned. A row's context menu in the tree pins or
     unpins it (Pin to Sidebar). Pins are per vault and machine-local (local storage): what one person keeps at hand is not a decision about the vault. A pin whose path
     has gone is hidden, not removed, so an undone rename brings it back.
@@ -76,9 +74,8 @@ mode, the mode's own list, and who is signed in. Everywhere else is one keystrok
 
 **The toggle sits beside the window's lights** (`features/shell/title-bar.tsx`), where
 the window's own controls already are, and ⌘B does the same. Hidden, the sidebar collapses to a
-80px **rail** rather than to nothing: the lights and the toggle at its top, the two modes, the
-board and Search as icons with tooltips (a mode button switches the mode without opening the
-sidebar), and the avatar's menu at its foot. The rail slides in as the sidebar slides out, on the
+80px **rail** rather than to nothing: the lights and the toggle at its top, Search and New document
+as icons with tooltips, and the avatar's menu at its foot. The rail slides in as the sidebar slides out, on the
 drawer's own width transition. 80px is the lights' width and the panel's 8px margin, so they never sit
 over the content panel. The sidebar's edge still resizes it by dragging, and the arrow keys.
 
@@ -97,6 +94,6 @@ over the content panel. The sidebar's edge still resizes it by dragging, and the
 
 ## Code
 
-- `apps/desktop/src/renderer/src/features/sidebar/`: `app-sidebar.tsx` (the sidebar and its modes), `vault-switcher.tsx`, `files-section.tsx` (Files, the tree) and `documents-nav.tsx`, `sidebar-apps.tsx` (a plugin's sidebar apps), `account-menu.tsx` (the profile).
+- `apps/desktop/src/renderer/src/features/sidebar/`: `app-sidebar.tsx` (the sidebar and its modes), `vault-switcher.tsx`, `files-section.tsx` (Files, the tree) and `documents-nav.tsx` (Search), `account-menu.tsx` (the profile).
 - `apps/desktop/src/renderer/src/features/shell/title-bar.tsx`, `app-shell.tsx`: the window's band, the toggle and the content panel.
 - `apps/desktop/src/renderer/src/composites/sidebar-nav-item.tsx`, `section-label.tsx`: the shared row and label.

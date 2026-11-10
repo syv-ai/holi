@@ -70,7 +70,7 @@ with a real voice activity detector before anything is uploaded (below). When on
 had (the system refused the computer's sound, say), the other records: the audio toggles show what
 actually records, and the header says which source is missing and how to fix it, so half a
 conversation is not lost unseen. Recording lives outside the tab, so leaving the tab keeps it going;
-the status bar shows a timer. A Stop while Record is still starting cancels it: whatever the start
+the status tray shows a timer. A Stop while Record is still starting cancels it: whatever the start
 gets after that (the meeting, the capture) is let go as it arrives. The tab is reached from ⌘K:
 **Meetings** under Go to, or **Start meeting**, which also starts recording with the picked profile
 (the Default without one); and from the vault's tree (**Files**, below).

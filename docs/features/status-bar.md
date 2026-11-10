@@ -1,17 +1,17 @@
-# Status bar and bottom panel
+# Status tray and bottom panel
 
-VS Code's foot of the window, in the fresh shell: a thin status bar under the main column, and
-above it a resizable bottom panel holding a Terminal, an Output log of what Holi does in the
+The foot of the window: the status tray at the end of the dock ([the dock and spaces](dock.md)), and
+above the dock a resizable bottom panel holding a Terminal, an Output log of what Holi does in the
 background, and the raw application Logs. Both belong to the shell, not to a tab: they stay as they are while tabs and splits
 change.
 
 ## How it works
 
-**The status bar** is one 24px row (`h-6`, `text-xs`, muted, a `border-t` hairline) at the foot of
-the main column, on the chrome's glass (`data-slot="app-chrome"`, as the title band). It spans the
-views, every split and the bottom panel, and the right-hand drawers, but not the sidebar: the
-sidebar is a full-height column with its own foot (the profile), and the band at the top is the one
-row that crosses both. It is drawn on desktop only. Each item is a ghost button (`size="xs"`) with a
+**The status tray** is the last group of the dock, the 48px band at the foot of the main column on
+the chrome's glass (`data-slot="app-chrome"`, as the title band). The dock spans the views, every
+split and the bottom panel, and the right-hand drawers, but not the sidebar: the sidebar is a
+full-height column with its own foot (the profile), and the band at the top is the one row that
+crosses both. In a narrow window the tray holds only what plugins add. Each item is a ghost button (`size="xs"`) with a
 tooltip, a Lucide icon at `size-3.5` and its words. Only what is true is drawn:
 
 - **Branch**: the vault's checked-out branch, with `*` while the tree has uncommitted changes.
@@ -22,9 +22,10 @@ tooltip, a Lucide icon at `size-3.5` and its words. Only what is true is drawn:
   the counts; the tooltip adds the last failure's first line. Clicking runs a sync now (commit,
   pull, push: `sync.now`) when the state is up to date, ahead and behind, or offline, and opens the Output when it is
   one to read rather than retry.
-- **Synced 2m ago**: when the remote last answered a pull or a push, while the bar is wide enough.
-- **Plugins' items** (`statusItems`), then **Terminal** and **Output**, which toggle the panel on
-  their tab. Output carries a red dot while an error has been logged since the Output was last on
+- **Synced 2m ago**: when the remote last answered a pull or a push, while the dock is wide enough.
+- **Plugins' items** (`statusItems`) lead the tray; **Terminal** and **Output** end it, and toggle
+  the panel on their tab. They are their glyphs, with their names beside them while the dock is wide
+  enough. Output carries a red dot while an error has been logged since the Output was last on
   screen.
 
 Branch, counts and the last sync come from one query, `sync.info` (a `git status` and the vault's
@@ -49,12 +50,10 @@ open editors reload from the new tree as after a pull.
 
 **The plugin slot.** `RendererPlugin.statusItems` lists `{id, side, order, Component}`; a plugin
 draws its item with `StatusBarItem` from `@/plugin-api` and renders nothing when it has nothing to
-say. Left items follow the sync items, right items come before Terminal and Output. The agent's
-item is its own: `2 working` or `1 needs you` from the counts the Agents toggle reports
-(`agentsStatusAtom`), else `3 sessions`, the rows the sidebar's Sessions holds (a live session
-closed out of it is History's, not counted), hidden while Sessions is empty; a click opens Agents.
+say. Left items lead the tray and right items follow them, before the branch. The agent's item is New
+task and the Inbox with its count ([the dock and spaces](dock.md), Agents in the dock).
 
-**The bottom panel** opens between the views and the status bar. Its top edge is the resize
+**The bottom panel** opens between the views and the dock. Its top edge is the resize
 handle, drawn as the split view's: a 1px hairline with a wider hit area, the ring colour on hover,
 focus and drag. Arrow keys move it 16px (64 with Shift), Home and End go to the largest and the
 smallest, and a double-click returns to 280px. It is held between 120px and 70% of the column, and
@@ -182,11 +181,11 @@ keys back rather than typing them. See [keyboard shortcuts](keyboard-shortcuts.m
   `cd`s.
 - The person's shell setup runs as it would in their own terminal: Holi only adds a prompt hook,
   after their files.
-- Nothing fake in the bar: an item with nothing true to say is not drawn.
+- Nothing fake in the tray: an item with nothing true to say is not drawn.
 
 ## Rejected
 
-- The bar under the sidebar too, as in VS Code: the sidebar is a full-height column with its own
+- The band under the sidebar too, as in VS Code: the sidebar is a full-height column with its own
   foot, and the person asked for the bar in the main view.
 - Reusing the agent's terminal host for the panel: its PTYs are Claude Code clients with a mirror
   and turn hooks, and it is a plugin core cannot import. The PTY primitive moved to core instead.
@@ -209,7 +208,8 @@ keys back rather than typing them. See [keyboard shortcuts](keyboard-shortcuts.m
   `sync.fetchBranches`, `sync.branchNameValid`, `sync.switchBranch`, `activity`, `terminal`),
   `src/preload/index.ts` (`activity`, `terminal` pushes)
 - `apps/desktop/src/plugins/agent/main/host/session-log.ts`: the agent's lines
-- `apps/desktop/src/renderer/src/features/status-bar/`: `status-bar.tsx`, `branch-picker.tsx`
+- `apps/desktop/src/renderer/src/features/status-bar/`: `status-bar.tsx` (`StatusTray`,
+  `StatusBarItem`), `branch-picker.tsx`
 - `apps/desktop/src/renderer/src/features/bottom-panel/`: `bottom-panel.tsx`, `panel-terminal.tsx`,
   `terminal-context-chips.tsx`, `log-table.tsx`, `log-detail.tsx`, `log-search.tsx`,
   `panel-output.tsx`, `output-search.tsx`, `output-columns.tsx`, `output-filters.tsx`,
@@ -217,4 +217,4 @@ keys back rather than typing them. See [keyboard shortcuts](keyboard-shortcuts.m
 - `apps/desktop/src/renderer/src/lib/terminal-theme.ts`
 - `apps/desktop/src/renderer/src/state/activity.ts`, `app-logs.ts`, `bottom-panel.ts`,
   `panel-terminals.ts`
-- `apps/desktop/src/plugins/agent/renderer/sessions/agent-status-item.tsx`
+- `apps/desktop/src/plugins/agent/renderer/dock/agent-tray.tsx`

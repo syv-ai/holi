@@ -64,6 +64,7 @@ command list: `?`, ↓ to a row, ↩ runs it, so a person who forgot a key can s
 | Tabs       | New tab                       | ⌘T           | Ctrl T                    |
 | Tabs       | Close all tabs                | ⌥⌘W          | Ctrl Alt W                |
 | Tabs       | Reopen closed tab             | ⇧⌘T          | Ctrl Shift T              |
+| Tabs       | Next / previous space         | ⌃⌥↓ / ⌃⌥↑    | Ctrl Alt ↓ / ↑            |
 | Split view | Split view                    | ⌘\           | Ctrl \                    |
 | Split view | Separate split view           | ⇧⌘\          | Ctrl Shift \              |
 | Split view | Focus next / previous view    | ⌃⌥→ / ⌃⌥←    | Ctrl Alt → / ←            |
