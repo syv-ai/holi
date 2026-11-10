@@ -154,6 +154,17 @@ export function TabStrip({
     return () => observer.disconnect()
   }, [ws.entries])
 
+  // The entry in front is always in sight: opening or selecting one past
+  // the strip's edge scrolls the strip to it.
+  useEffect(() => {
+    if (ws.active === null) return
+    for (const entry of listRef.current?.children ?? []) {
+      if (entry.getAttribute('data-entry-id') === ws.active) {
+        entry.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+    }
+  }, [ws.active, count])
+
   /** The insertion point under the pointer: before the first entry whose
    *  middle is right of it, else the end. */
   function indexAt(event: DragEvent<HTMLElement>): number {
@@ -269,7 +280,14 @@ export function TabStrip({
                           )
                         }
                         className={cn(
-                          'group/tab relative flex h-full',
+                          'group/tab relative flex h-full shrink',
+                          // Entries share the strip: each gives up width
+                          // down to a floor, and only then does it scroll.
+                          tab !== null
+                            ? 'max-w-56 min-w-28 basis-56'
+                            : members!.length > 2
+                              ? 'max-w-80 min-w-56 basis-80'
+                              : 'max-w-64 min-w-44 basis-64',
                           // Where a dragged entry would land: a hairline in
                           // the gap.
                           'data-drop-before:before:bg-primary data-drop-before:before:absolute data-drop-before:before:inset-y-1.5 data-drop-before:before:-start-0.5 data-drop-before:before:w-0.5 data-drop-before:before:rounded-full',
@@ -290,7 +308,7 @@ export function TabStrip({
                           className={cn(
                             'hover:bg-foreground/5',
                             'group-data-[variant=line]/tabs-list:data-active:bg-foreground/8 dark:group-data-[variant=line]/tabs-list:data-active:bg-foreground/8',
-                            tab !== null ? 'w-56' : members!.length > 2 ? 'w-80' : 'w-64',
+                            'w-full min-w-0',
                           )}
                         >
                           {tab !== null ? (
