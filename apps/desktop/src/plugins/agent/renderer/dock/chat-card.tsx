@@ -10,8 +10,11 @@
  *   terminal in the card.
  *
  * Everything else (its terminal, restart, duplicate, rename, review the
- * turn…) is behind the card's ⋯, and a double press on its bubble, or ⤢
- * here, opens it as a tab.
+ * turn…) is behind the card's ⋯, and a double press on its orb, or ⤢ here,
+ * opens it as a tab.
+ *
+ * A card sits just above the dock: a session's over the orb it opened from,
+ * a new task's over the tray.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArchiveIcon, EllipsisIcon, Maximize2Icon, SquareTerminalIcon, XIcon } from 'lucide-react'
@@ -42,7 +45,7 @@ import {
 import { NEW_SESSION, agentSessionsAtom, type AgentSession } from '../state/sessions'
 import { AgentOrb } from './agent-orb'
 import { subline } from './rows'
-import { replyAtom, startTaskAtom, type Anchor } from './state'
+import { replyAtom, startTaskAtom } from './state'
 
 /** A session's last prompt, reply and what it is doing now. */
 type Exchange = NonNullable<Awaited<ReturnType<typeof agentCap.exchange>>>
@@ -79,21 +82,14 @@ function onEscape(close: () => void) {
 }
 
 /** A new task: describe it, Enter starts it. */
-export function NewTaskCard({
-  anchor,
-  onClose,
-}: {
-  /** Where the session's card opens once it has started. */
-  anchor: () => Anchor
-  onClose: () => void
-}): React.JSX.Element {
+export function NewTaskCard({ onClose }: { onClose: () => void }): React.JSX.Element {
   const start = useSetAtom(startTaskAtom)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async () => {
     if (busy || text.trim() === '') return
     setBusy(true)
-    const res = await start({ text, anchor: anchor() })
+    const res = await start(text)
     setBusy(false)
     if (res.ok) setText('')
   }
@@ -102,7 +98,7 @@ export function NewTaskCard({
       role="dialog"
       aria-label="New task"
       data-slot="chat"
-      data-at="new"
+      data-at="tray"
       onKeyDown={onEscape(onClose)}
     >
       <div data-slot="chat-head">
@@ -178,33 +174,19 @@ function useExchange(
 const repliable = (session: AgentSession | undefined): boolean =>
   session !== undefined && session.provider === 'claude' && session.signIn !== true
 
-/** Where the card sits beside its bubble: on the side with room, its edge
- *  level with the bubble's, growing away from the window's nearer edge. */
-function placement(anchor: Anchor, layer: { width: number; height: number }) {
-  const gap = 10
-  const left = anchor.left + anchor.width / 2 > layer.width / 2
-  const up = anchor.top + anchor.height / 2 > layer.height / 2
-  return {
-    x: `${left ? anchor.left - gap : anchor.left + anchor.width + gap}px`,
-    y: `${up ? anchor.top + anchor.height : anchor.top}px`,
-    left,
-    up,
-  }
-}
-
 export function SessionChatCard({
   id,
-  anchor,
+  x,
   prompt: described,
-  layer,
   onClose,
   onDelete,
 }: {
   id: string
-  anchor: Anchor
+  /** The middle of its orb, from the layer's left edge; without one the
+   *  card sits over the tray. */
+  x?: number
   /** The task as it was just described, for a session not listed yet. */
   prompt?: string
-  layer: { width: number; height: number }
   onClose: () => void
   onDelete: (row: SessionRow) => void
 }): React.JSX.Element {
@@ -247,7 +229,6 @@ export function SessionChatCard({
   const working = state === 'working' || sent !== null
   const canReply = repliable(session)
   const finished = state === 'idle' || state === 'done'
-  const place = placement(anchor, layer)
 
   const archive = () => {
     if (row !== undefined) void closeRow(row.item)
@@ -271,12 +252,10 @@ export function SessionChatCard({
       role="dialog"
       aria-label={title}
       data-slot="chat"
-      data-at="anchor"
+      data-at={x === undefined ? 'tray' : 'orb'}
       data-terminal={terminal ? '' : undefined}
       data-session={id}
-      data-left={place.left ? '' : undefined}
-      data-up={place.up ? '' : undefined}
-      style={{ '--cx': place.x, '--cy': place.y } as CSSProperties}
+      style={x === undefined ? undefined : ({ '--cx': `${x}px` } as CSSProperties)}
       onKeyDown={onEscape(onClose)}
     >
       <div data-slot="chat-head">
@@ -410,7 +389,7 @@ function CardMenu({
   onDelete: () => void
 }): React.JSX.Element {
   const actions = useRowActions(row, { onRename: () => {}, onDelete, onClose: onArchive })
-    // Rename lives on the bubble's own menu, where its field can open.
+    // Rename lives on the orb's own menu, where its field can open.
     .filter((a) => a.kind === 'separator' || a.label !== 'Rename')
     .map((a) => (a.kind === 'item' && a.label === 'Close session' ? { ...a, label: 'Archive' } : a))
   return (

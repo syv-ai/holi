@@ -1,8 +1,9 @@
 /**
  * The agent's renderer side (docs/features/agent-sessions.md). There is no
- * Agents side of the sidebar: the agents live in the dock (`dock/`), floating
- * over every tab, with the open sessions, the Inbox, History and the rest,
- * and every session opens as a tab beside the notes. Besides the dock: the
+ * Agents side of the sidebar: the agents live in the dock at the window's
+ * foot (`dock/`, docs/features/dock.md), each open session an orb inside its
+ * space, with New task and the Inbox in the tray, and every session opens as
+ * a tab beside the notes. Besides the dock: the
  * main view a session tab draws (its terminal, or the Inbox, History, Memory
  * and other plugins' rows, through the Agents slot); its terminal tab, the
  * surface `agent`, kept mounted, one per terminal; its turn review drawer;
@@ -39,8 +40,9 @@ import {
 } from './state/providers'
 import { startConversationViewAtom } from './state/session-view'
 import { TurnReview } from './turn-review'
-import { AgentStatusItem } from './sessions/agent-status-item'
 import { AgentDock } from './dock/agent-dock'
+import { AgentTray } from './dock/agent-tray'
+import { SpaceAgents } from './dock/space-agents'
 import { showDockAtom } from './dock/state'
 
 /**
@@ -90,11 +92,12 @@ export const agentRenderer: RendererPlugin = {
     newSession: newSessionAtom,
     // No Agents side: the dock is where the agents live, and ⌘J opens it.
     overview: showDockAtom,
+    spaceAgents: SpaceAgents,
   },
   drawers: [TurnReview],
-  // The sessions as orbs over every tab, one hover from wherever you are.
+  // The cards the orbs and the tray open, over the page above the dock.
   floating: [AgentDock],
-  statusItems: [{ id: 'sessions', side: 'right', order: 10, Component: AgentStatusItem }],
+  statusItems: [{ id: 'tray', side: 'right', order: 10, Component: AgentTray }],
   leaveGuard: agentLeaveGuardAtom,
   // The agent's terminals and the session list's turn ends while the vault
   // is open.

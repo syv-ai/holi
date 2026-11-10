@@ -1,16 +1,28 @@
 /*
- * The agent dock (agent-dock.tsx): the sessions as bubbles over every tab,
- * in the dock or in groups the person dragged them into, the small chat a
- * bubble opens, and the menu's panel. The glass and pills are the design
- * system's (`components/ui/liquid-metal.tsx`, Glass in index.css); this
- * file holds what is the dock's alone, hooked by `data-slot` as shadcn's
- * own components are.
+ * The agents in the dock (docs/features/dock.md): a session's orb inside its
+ * space (space-agents.tsx), and what the agents open over the page
+ * (agent-dock.tsx): the small chat an orb opens, the tray's panel, and the
+ * orb under the pointer while it is dragged to another space. The glass and
+ * pills are the design system's (`components/ui/liquid-metal.tsx`, Glass in
+ * index.css); this file holds what is the agents' alone, hooked by
+ * `data-slot` as shadcn's own components are.
  *
- * Quiet by intent: at rest it is a few small bubbles and nothing else.
+ * Quiet by intent: at rest it is a few small orbs in the dock and nothing
+ * else.
  */
 
-[data-slot='dock'] {
-  /* The bubbles' glass tints, and the ink read on them. */
+/* The layer the cards open in: the whole main column, above the dock. */
+[data-slot='agent-layer'] {
+  position: absolute;
+  inset: 0;
+}
+
+/* ── The orb (AgentOrb) ────────────────────────────────────────────────────
+ * Every measure is a fraction of the diameter `--d`, `--u` a tenth of it.
+ * Moods change only the shape of the eyes and mouth. What follows the
+ * pointer is written per frame by `orb-loop.ts`. */
+[data-slot='orb'] {
+  /* The glass tints, and the ink read on them. */
   --orb-ink: oklch(0.26 0.012 260);
   --orb-ink-light: oklch(0.97 0 0);
   --orb-sky: oklch(0.93 0.035 230);
@@ -25,29 +37,6 @@
   --orb-glint: rgb(255 255 255 / 0.92);
   --orb-glint-dim: rgb(255 255 255 / 0.32);
 
-  --size: 2.25rem;
-  --pitch: 2.875rem;
-  --peek: 0.5rem;
-
-  position: absolute;
-  inset: 0;
-}
-[data-theme='dark'] [data-slot='dock'] {
-  --orb-sky: oklch(0.82 0.05 230);
-  --orb-mint: oklch(0.82 0.055 165);
-  --orb-lilac: oklch(0.8 0.06 300);
-  --orb-peach: oklch(0.83 0.055 60);
-  --orb-graphite: oklch(0.32 0.012 260);
-  --orb-edge: rgb(255 255 255 / 0.18);
-  --orb-glint: rgb(255 255 255 / 0.7);
-  --orb-glint-dim: rgb(255 255 255 / 0.24);
-}
-
-/* ── The orb (AgentOrb) ────────────────────────────────────────────────────
- * Every measure is a fraction of the diameter `--d`, `--u` a tenth of it.
- * Moods change only the shape of the eyes and mouth. What follows the
- * pointer is written per frame by `orb-loop.ts`. */
-[data-slot='orb'] {
   --u: calc(var(--d) / 10);
   /* 2px, so the body is a whole number of the dither's 2px cells
      (`BODY_CELLS` in agent-orb.tsx). */
@@ -74,11 +63,21 @@
   --mfill: transparent;
   --mx: 0;
 }
+[data-theme='dark'] [data-slot='orb'] {
+  --orb-sky: oklch(0.82 0.05 230);
+  --orb-mint: oklch(0.82 0.055 165);
+  --orb-lilac: oklch(0.8 0.06 300);
+  --orb-peach: oklch(0.83 0.055 60);
+  --orb-graphite: oklch(0.32 0.012 260);
+  --orb-edge: rgb(255 255 255 / 0.18);
+  --orb-glint: rgb(255 255 255 / 0.7);
+  --orb-glint-dim: rgb(255 255 255 / 0.24);
+}
 [data-slot='orb'][data-size='sm'] {
   --d: 1.5rem;
 }
 [data-slot='orb'][data-size='md'] {
-  --d: var(--size);
+  --d: 2.25rem;
 }
 [data-slot='orb'][data-mood='happy'] {
   --ew: 1.2;
@@ -268,183 +267,54 @@
   }
 }
 
-/* ── Stacks (OrbStack) ─────────────────────────────────────────────────────
- * A stack is the box of its first bubble; the others are placed from it by
- * `--i`, up or down (`--dir`). Resting, three overlap, each a step further
- * and smaller; open, they stand in a column with their names beside them. */
-[data-slot='stack'] {
-  --dir: -1;
-  position: absolute;
-  width: var(--size);
-  height: var(--size);
-  pointer-events: none;
-  left: calc(var(--x) * 100%);
-  top: calc(var(--y) * 100%);
-  transform: translate(-50%, -50%);
-  /* Stepped aside from what the page has under its spot (avoid.ts). */
-  translate: var(--ax, 0) var(--ay, 0);
-  transition: translate 360ms var(--ease-settle);
-}
-[data-slot='stack'][data-down] {
-  --dir: 1;
-}
-[data-slot='stack'][data-home] {
-  left: auto;
-  top: auto;
-  right: 1rem;
-  bottom: 1rem;
-  transform: none;
-}
-[data-slot='bubble'] {
-  position: absolute;
-  inset: 0;
-  z-index: calc(100 - var(--i));
-  pointer-events: auto;
-  transform: translateY(calc(min(var(--i), 2) * var(--peek) * var(--dir)))
-    scale(calc(1 - min(var(--i), 2) * 0.12));
-  opacity: clamp(0, calc(3 - var(--i)), 1);
-  transition:
-    transform 280ms var(--ease-settle),
-    opacity 180ms;
-}
-[data-slot='stack'][data-open] [data-slot='bubble'] {
-  transform: translateY(calc(var(--i) * var(--pitch) * var(--dir)));
-  opacity: 1;
-  transition-delay: calc(var(--i) * 14ms);
-}
-/* Resting, only the first bubble takes the pointer. */
-[data-slot='stack']:not([data-open]) [data-slot='bubble']:not([data-top]) {
-  pointer-events: none;
-}
-[data-slot='bubble'] > [data-shape='round'] {
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-}
-[data-slot='stack'][data-drop] [data-slot='bubble'][data-top] > [data-shape='round'] {
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent);
-}
-[data-slot='bubble'][data-dragging] {
-  opacity: 0.25;
-}
-
-/* A bubble's name, on a glass tag beside it, while the stack is open. */
-[data-slot='bubble-label'] {
-  position: absolute;
-  top: 50%;
-  right: calc(100% + 0.5rem);
+/* ── A space's agents (SpaceAgents) ────────────────────────────────────────
+ * The orbs of the sessions that sit in a space, in a row inside its pill in
+ * the dock. An orb rests only there: dragged, it leaves a faint copy behind
+ * and every other space shows the place it would land. */
+[data-slot='space-agents'] {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  max-width: 15rem;
-  padding: 0.25rem 0.25rem 0.25rem 0.625rem;
-  border-radius: 0.75rem;
-  white-space: nowrap;
-  opacity: 0;
-  visibility: hidden;
-  transform: translate(0.25rem, -50%);
-  transition:
-    opacity 140ms var(--ease-settle),
-    transform 200ms var(--ease-settle),
-    visibility 0s 140ms;
+  padding-inline-end: 0.125rem;
 }
-[data-slot='stack'][data-labels='right'] [data-slot='bubble-label'] {
-  right: auto;
-  left: calc(100% + 0.5rem);
-  transform: translate(-0.25rem, -50%);
-}
-[data-slot='stack'][data-open] [data-slot='bubble-label'] {
-  opacity: 1;
-  visibility: visible;
-  transform: translate(0, -50%);
-  transition:
-    opacity 200ms 60ms var(--ease-settle),
-    transform 240ms 60ms var(--ease-settle),
-    visibility 0s;
-}
-/* With a chat or the panel open, names would sit under it. */
-[data-slot='dock']:has(> [data-slot='chat'], > [data-slot='dock-panel'])
-  [data-slot='bubble-label'] {
-  opacity: 0;
-  visibility: hidden;
-}
-[data-slot='bubble-words'] {
+[data-slot='space-orb'] {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding-right: 0.25rem;
 }
-/* The label's one action, shown on the hovered bubble only. */
-[data-slot='bubble-action'] {
-  display: none;
+[data-slot='space-orb'] > [data-shape='round'] {
+  width: 2.25rem;
+  height: 2.25rem;
+  touch-action: none;
 }
-[data-slot='bubble']:hover [data-slot='bubble-action'],
-[data-slot='bubble']:focus-within [data-slot='bubble-action'] {
-  display: inline-flex;
+[data-slot='space-orb'][data-dragging] {
+  opacity: 0.25;
+}
+/* Where a dragged orb would land in this space. */
+[data-slot='orb-landing'] {
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  border: 1.5px dashed color-mix(in oklab, var(--foreground) 28%, transparent);
+  border-radius: 9999px;
+  animation: dock-in 220ms var(--ease-settle) both;
+  transition:
+    border-color 140ms,
+    background-color 140ms,
+    scale 200ms var(--ease-settle);
+}
+[data-slot='orb-landing'][data-over] {
+  border-color: var(--ring);
+  background: color-mix(in oklab, var(--ring) 16%, transparent);
+  scale: 1.1;
 }
 
-/* The dock's own two: + and the menu, after its last bubble while it is
-   open; the + alone when there is nothing to stack. */
-[data-slot='dock-tools'] {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  gap: 0.375rem;
-  pointer-events: none;
-  transform: translateY(calc(var(--n) * var(--pitch) * -1));
-  opacity: 0;
-  transition:
-    opacity 160ms,
-    transform 280ms var(--ease-settle);
-}
-[data-slot='stack'][data-open] [data-slot='dock-tools'],
-[data-slot='stack'][data-empty] [data-slot='dock-tools'] {
-  opacity: 1;
-}
-[data-slot='stack'][data-open] [data-slot='dock-tools'] > *,
-[data-slot='stack'][data-empty] [data-slot='dock-tools'] > * {
-  pointer-events: auto;
-}
-/* Empty and resting, only the + shows, where a bubble would be. */
-[data-slot='stack'][data-empty]:not([data-open]) [data-slot='dock-tools'] > :not(:first-child) {
-  display: none;
-}
-/* Below the screen's middle a group grows down, its tools after it. */
-[data-slot='stack'][data-down] [data-slot='dock-tools'] {
-  top: 0;
-  bottom: auto;
-  flex-direction: column;
-  transform: translateY(calc(var(--n) * var(--pitch)));
-}
-[data-slot='tool-count'] {
-  position: absolute;
-  top: -0.25rem;
-  right: -0.375rem;
-  pointer-events: none;
-}
-[data-slot='more-count'] {
-  position: absolute;
-  top: -0.25rem;
-  right: -0.375rem;
-  z-index: 200;
-  pointer-events: none;
-  transition: opacity 160ms;
-}
-[data-slot='stack'][data-open] [data-slot='more-count'] {
-  opacity: 0;
-}
-
-/* A bubble being dragged, under the pointer. */
+/* An orb being dragged, under the pointer, wherever in the window that is. */
 [data-slot='drag-ghost'] {
-  position: absolute;
+  position: fixed;
   left: var(--gx);
   top: var(--gy);
-  width: var(--size);
-  height: var(--size);
+  width: 2.25rem;
+  height: 2.25rem;
   transform: translate(-50%, -50%) scale(1.08);
   pointer-events: none;
   z-index: 300;
@@ -452,38 +322,35 @@
 }
 
 /* ── The small chat (ChatCard) ─────────────────────────────────────────────
- * Beside the bubble it opened from, or above the dock for a new task. */
+ * Just above the dock: over the orb it opened from, or over the tray for a
+ * new task. */
 [data-slot='chat'] {
+  --w: min(21rem, calc(100% - 1rem));
   position: absolute;
+  bottom: 0.5rem;
   z-index: 250;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  width: min(21rem, calc(100% - 2rem));
-  max-height: min(26rem, calc(100% - 2rem));
+  width: var(--w);
+  max-height: min(26rem, calc(100% - 1rem));
   border-radius: 1.125rem;
   animation: dock-in 220ms var(--ease-settle) both;
 }
 [data-slot='chat'][data-terminal] {
-  width: min(38rem, calc(100% - 2rem));
-  height: min(28rem, calc(100% - 2rem));
+  --w: min(38rem, calc(100% - 1rem));
+  height: min(28rem, calc(100% - 1rem));
   max-height: none;
 }
-/* Beside the dock's column, so its bubbles stay in sight. */
-[data-slot='chat'][data-at='new'] {
-  right: calc(1.75rem + var(--size));
-  bottom: 1rem;
+/* Over the tray, at the dock's end. */
+[data-slot='chat'][data-at='tray'] {
+  right: 0.5rem;
 }
-[data-slot='chat'][data-at='anchor'] {
-  left: var(--cx);
-  top: var(--cy);
-  translate: calc(var(--tx, 0) * -100%) calc(var(--ty, 0) * -100%);
-}
-[data-slot='chat'][data-left] {
-  --tx: 1;
-}
-[data-slot='chat'][data-up] {
-  --ty: 1;
+/* Centred on its orb (`--cx`, from the layer's left edge), kept inside the
+   layer. `translate`, since the arriving animation owns `transform`. */
+[data-slot='chat'][data-at='orb'] {
+  left: clamp(calc(var(--w) / 2 + 0.5rem), var(--cx), calc(100% - var(--w) / 2 - 0.5rem));
+  translate: -50% 0;
 }
 [data-slot='chat-head'] {
   display: flex;
@@ -542,18 +409,18 @@
   border-radius: 0.75rem;
 }
 
-/* ── The menu's panel ──────────────────────────────────────────────────────
- * Inbox, History and the rest, above the dock. */
+/* ── The tray's panel ──────────────────────────────────────────────────────
+ * Inbox, History and the rest, above the dock's tray. */
 [data-slot='dock-panel'] {
   position: absolute;
-  right: calc(1.75rem + var(--size));
-  bottom: 1rem;
+  right: 0.5rem;
+  bottom: 0.5rem;
   z-index: 240;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  width: min(23rem, calc(100% - 2rem));
-  max-height: min(32rem, calc(100% - 2rem));
+  width: min(23rem, calc(100% - 1rem));
+  max-height: min(32rem, calc(100% - 1rem));
   border-radius: 1.125rem;
   animation: dock-in 220ms var(--ease-settle) both;
 }
@@ -578,9 +445,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-slot='dock'] *,
-  [data-slot='dock'] *::before,
-  [data-slot='dock'] *::after {
+  [data-slot='agent-layer'] *,
+  [data-slot='agent-layer'] *::before,
+  [data-slot='agent-layer'] *::after,
+  [data-slot='space-agents'] *,
+  [data-slot='space-agents'] *::before,
+  [data-slot='space-agents'] *::after {
     animation: none !important;
     transition-duration: 0s !important;
   }
