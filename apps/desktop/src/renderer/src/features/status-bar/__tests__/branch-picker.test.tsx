@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@/test/render'
 import { activeRemoteAtom } from '@/state/vaults'
 
-import { StatusBar } from '../status-bar'
+import { StatusTray } from '../status-bar'
 
 const calls: { name: string; input: unknown }[] = []
 let branches: () => Promise<unknown>
@@ -74,7 +74,7 @@ async function openPicker() {
   store.set(activeRemoteAtom, 'o/r')
   render(
     <Provider store={store}>
-      <StatusBar />
+      <StatusTray />
     </Provider>,
   )
   fireEvent.click(await screen.findByRole('button', { name: /^Branch main/ }))

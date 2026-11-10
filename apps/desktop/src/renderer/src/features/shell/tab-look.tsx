@@ -21,7 +21,7 @@ import { parseTabKey } from '@/state/tab-descriptor'
 import { basename } from '@/lib/tree-paths'
 
 import type { HeaderTab } from './tab-strip'
-import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { useLauncherApps } from '@/features/dock/launcher-apps'
 
 type LookUp = (selection: { owner: string; id: string }) => AgentsTabLook | undefined
 
@@ -60,7 +60,7 @@ function SessionMark({ look }: { look: AgentsTabLook | undefined }) {
 /** How each tab looks in a strip: its title, its mark, and its state: a
  *  session's, or Updated for a document that changed while hidden. */
 export function useTabLook(): (key: string) => HeaderTab {
-  const apps = useSidebarApps()
+  const apps = useLauncherApps()
   const surfaces = useAtomValue(surfacesAtom)
   const folderClaims = useAtomValue(folderClaimsAtom)
   const looksAtom =

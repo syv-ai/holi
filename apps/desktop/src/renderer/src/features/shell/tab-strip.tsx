@@ -68,6 +68,7 @@ import {
 } from '@/state/shell-workspace'
 
 import { useTabLook } from './tab-look'
+import { TabPlaceItems } from './tab-place-items'
 import { TabSwitcher, type SwitcherRow } from './tab-switcher'
 import { TAB_MIME, tabDragAtom, useTabDragSource } from './use-tab-drag'
 
@@ -345,6 +346,7 @@ export function TabStrip({
                       </div>
                     </ContextMenuTrigger>
                     <EntryMenu
+                      tab={tab === null ? null : id}
                       split={isSplit(entry) ? entry : null}
                       member={
                         isSplit(entry) && menuMember !== null && entry.views.includes(menuMember)
@@ -459,6 +461,7 @@ function SplitMembers({
 
 /** A strip entry's right-click menu. */
 function EntryMenu({
+  tab,
   split,
   member,
   onMoveOut,
@@ -473,6 +476,8 @@ function EntryMenu({
   onCloseRight,
   onReopen,
 }: {
+  /** The entry's key when it is a tab, null for a split. */
+  tab: string | null
   split: ShellSplit | null
   /** The right-clicked member of a split's pill, if any. */
   member: HeaderTab | null
@@ -523,6 +528,8 @@ function EntryMenu({
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
+      {/* The tab itself, or the member of the pill that was pressed. */}
+      {(member?.id ?? tab) === null ? null : <TabPlaceItems tab={(member?.id ?? tab)!} />}
       <ContextMenuItem onSelect={onClose}>
         <XIcon aria-hidden="true" />
         Close

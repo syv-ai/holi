@@ -22,11 +22,11 @@ import { BranchPicker } from './branch-picker'
 import { activeRemoteAtom, historyEpochsAtom, syncStateAtom } from '@/state/vaults'
 
 /**
- * The status bar (docs/features/status-bar.md), VS Code's: one thin row at
- * the foot of the main column, under every view, split and the bottom panel,
- * and the same whichever tab is in front. Left, the vault's branch and its
- * sync; right, what plugins add (the agent's sessions), then the Terminal and
- * Output toggles. Only what is true: an item with nothing to say is not drawn.
+ * The status tray (docs/features/status-bar.md): the end of the dock at the
+ * window's foot (docs/features/dock.md), the same whichever tab is in front.
+ * What plugins add (the agent's New task and Inbox), the vault's branch and
+ * its sync, then the Terminal and Output toggles. Only what is true: an item
+ * with nothing to say is not drawn.
  */
 
 /** One item: a compact ghost button with its tooltip. Plugins draw theirs
@@ -259,7 +259,7 @@ function SyncItems() {
         {view.problem === null ? null : <span className="max-w-48 truncate">{label.text}</span>}
       </StatusBarItem>
       {info.lastSyncAt === null ? null : (
-        <span className="text-muted-foreground hidden px-1 text-xs @2xl/status:inline">
+        <span className="text-muted-foreground hidden px-1 text-xs @6xl/status:inline">
           {syncedAgo(info.lastSyncAt, now)}
         </span>
       )}
@@ -280,11 +280,12 @@ function PanelToggles() {
     <>
       <StatusBarItem
         tooltip={`${onTerminal ? 'Hide' : 'Show'} the terminal (${terminalKey})`}
+        label="Terminal"
         pressed={onTerminal}
         onClick={() => toggle('terminal')}
       >
         <SquareTerminalIcon aria-hidden />
-        Terminal
+        <span className="hidden @6xl/status:inline">Terminal</span>
       </StatusBarItem>
       <StatusBarItem
         tooltip={
@@ -292,7 +293,7 @@ function PanelToggles() {
             ? `Something failed in the background: show the output (${outputKey})`
             : `${onOutput ? 'Hide' : 'Show'} the output (${outputKey})`
         }
-        label={unseenError ? 'Output, with a new error' : undefined}
+        label={unseenError ? 'Output, with a new error' : 'Output'}
         pressed={onOutput}
         onClick={() => toggle('output')}
       >
@@ -305,36 +306,39 @@ function PanelToggles() {
             />
           ) : null}
         </span>
-        Output
+        <span className="hidden @6xl/status:inline">Output</span>
       </StatusBarItem>
     </>
   )
 }
 
-export function StatusBar() {
+/** The tray's items, in the dock's last group. `compact` is the narrow
+ *  window's: what plugins add and nothing else, as the branch, sync and the
+ *  bottom panel are not drawn there. */
+export function StatusTray({ compact = false }: { compact?: boolean }) {
   const running = useAtomValue(runningPluginsAtom)
   const items = running
     .flatMap(({ info, statusItems = [] }) =>
       statusItems.map((item) => ({ ...item, key: `${info.id}:${item.id}` })),
     )
     .sort((a, b) => (a.order ?? 100) - (b.order ?? 100))
-  const left = items.filter((item) => item.side === 'left')
-  const right = items.filter((item) => item.side === 'right')
+  // A plugin's `left` items lead the tray and its `right` ones follow them,
+  // each side in its own order.
+  const ordered = [
+    ...items.filter((item) => item.side === 'left'),
+    ...items.filter((item) => item.side === 'right'),
+  ]
   return (
-    <footer
-      data-slot="app-chrome"
-      aria-label="Status bar"
-      className="@container/status text-muted-foreground flex h-6 shrink-0 items-center gap-1 overflow-hidden border-t px-1 text-xs"
-    >
-      <SyncItems />
-      {left.map(({ key, Component }) => (
+    <>
+      {ordered.map(({ key, Component }) => (
         <Component key={key} />
       ))}
-      <div className="min-w-0 flex-1" />
-      {right.map(({ key, Component }) => (
-        <Component key={key} />
-      ))}
-      <PanelToggles />
-    </footer>
+      {compact ? null : (
+        <>
+          <SyncItems />
+          <PanelToggles />
+        </>
+      )}
+    </>
   )
 }

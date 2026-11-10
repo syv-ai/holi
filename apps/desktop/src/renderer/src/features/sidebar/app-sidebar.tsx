@@ -18,14 +18,12 @@ import { runningPluginsAtom } from '@/state/plugins'
 import { appModeAtom, type AppMode } from '@/state/app-mode'
 import { activeRemoteAtom } from '@/state/vaults'
 import type { Move } from '@/lib/tree-actions'
-import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
-import { DocumentsNav, useAppsOn } from './documents-nav'
+import { DocumentsNav } from './documents-nav'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
-import { SidebarAppItem, useSidebarApps } from './sidebar-apps'
-import { AppWindowIcon, PanelLeftIcon, PlusIcon, SearchIcon, SquareKanbanIcon } from 'lucide-react'
+import { PanelLeftIcon, PlusIcon, SearchIcon } from 'lucide-react'
 
 export function AppSidebar({
   activeId,
@@ -36,8 +34,6 @@ export function AppSidebar({
   onAddVault,
   onToggle,
   onOpenSearch,
-  activeApp,
-  onOpenApp,
 }: {
   /** The open tab: a vault path, or the board. */
   activeId: string | null
@@ -49,14 +45,9 @@ export function AppSidebar({
   onAddVault: () => void
   onToggle: () => void
   onOpenSearch: () => void
-  /** The app holding the window (Mail, Calendar), or null for the files. */
-  activeApp: string | null
-  onOpenApp: (id: string) => void
 }) {
-  const apps = useSidebarApps()
   const [section, setSection] = useAtom(appModeAtom)
   const remote = useAtomValue(activeRemoteAtom)
-  const appsOn = useAppsOn()
   /** Off until the first switch, so the sidebar's first paint is never held
    *  back by a fade. */
   const [switched, setSwitched] = useState(false)
@@ -87,36 +78,6 @@ export function AppSidebar({
 
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  tooltip="Board"
-                  isActive={activeId === BOARD_KEY}
-                  onClick={() => onOpen(BOARD_KEY)}
-                  aria-label="Board"
-                  variant="fill"
-                  size="rail"
-                >
-                  <SquareKanbanIcon aria-hidden="true" />
-                  <span>Board</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              {appsOn ? (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    tooltip="Apps"
-                    isActive={activeId === APPS_KEY}
-                    onClick={() => onOpen(APPS_KEY)}
-                    aria-label="Apps"
-                    variant="fill"
-                    size="rail"
-                  >
-                    <AppWindowIcon aria-hidden="true" />
-                    <span>Apps</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ) : null}
-
-              <SidebarMenuItem>
-                <SidebarMenuButton
                   tooltip="New document"
                   onClick={onNewDocument}
                   aria-label="New document"
@@ -132,17 +93,6 @@ export function AppSidebar({
         </SidebarContent>
 
         <SidebarFooter>
-          <SidebarMenu>
-            {apps.map((app) => (
-              <SidebarAppItem
-                key={app.id}
-                app={app}
-                collapsed
-                active={app.id === activeApp}
-                onSelect={onOpenApp}
-              />
-            ))}
-          </SidebarMenu>
           <AccountMenu collapsed />
         </SidebarFooter>
       </Sidebar>
@@ -199,7 +149,7 @@ export function AppSidebar({
             // Space between the groups, not a rule, as in the Agents tab; the
             // Files group's own inset makes up the rest.
             <div className="flex min-h-0 flex-1 flex-col gap-2">
-              <DocumentsNav activeId={activeId} onOpenSearch={onOpenSearch} onOpen={onOpen} />
+              <DocumentsNav onOpenSearch={onOpenSearch} />
               <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
               {/* What plugins say under the tree: a community plugin this
                   vault uses that this machine cannot run yet. */}
@@ -221,19 +171,6 @@ export function AppSidebar({
       </SidebarContent>
 
       <SidebarFooter>
-        {/* Apps that take the window over (Mail, Calendar), above the profile. */}
-        <SidebarMenu>
-          {apps.map((app) => (
-            <SidebarAppItem
-              key={app.id}
-              app={app}
-              collapsed={false}
-              active={app.id === activeApp}
-              onSelect={onOpenApp}
-            />
-          ))}
-        </SidebarMenu>
-
         <AccountMenu />
       </SidebarFooter>
     </Sidebar>

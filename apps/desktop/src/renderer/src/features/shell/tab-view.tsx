@@ -14,7 +14,7 @@ import { FileView } from '@/features/files/file-view'
 import { GraphView } from '@/features/graph/graph-view'
 import { PlanningView } from '@/features/planning/planning-view'
 import { NewTabView } from './new-tab-view'
-import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { useLauncherApps } from '@/features/dock/launcher-apps'
 
 /**
  * What one tab shows (docs/features/tabs-panes.md): the view switch the shell
@@ -50,7 +50,7 @@ export function TabView({
   const surfaces = useAtomValue(surfacesAtom)
   /** The vault's non-markdown files, which open in the file viewer. */
   const vaultFiles = useAtomValue(snapshotAtom).files
-  const apps = useSidebarApps()
+  const apps = useLauncherApps()
   const AgentsMain = running.find((plugin) => plugin.agentsMode)?.agentsMode?.main
   const descriptor = tab === null ? null : parseTabKey(tab)
 

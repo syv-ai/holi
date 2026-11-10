@@ -211,6 +211,26 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
 
+  // Spaces (docs/features/dock.md). Arrows, since a bracket is not a key of
+  // its own on every layout; ⌃⌥← and ⌃⌥→ step a split's members, so the
+  // spaces step on the other axis, as a desktop's workspaces do.
+  {
+    id: 'space.next',
+    label: 'Next space',
+    group: 'Tabs',
+    keys: ['⌃⌥↓'],
+    whileTyping: true,
+    repeats: true,
+  },
+  {
+    id: 'space.previous',
+    label: 'Previous space',
+    group: 'Tabs',
+    keys: ['⌃⌥↑'],
+    whileTyping: true,
+    repeats: true,
+  },
+
   // Split view (docs/features/tabs-panes.md): ⌘W closes the focused member
   // inside a split, so it has no row of its own here.
   {

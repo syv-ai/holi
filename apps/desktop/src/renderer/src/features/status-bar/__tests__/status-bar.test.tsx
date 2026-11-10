@@ -1,5 +1,5 @@
 /**
- * The status bar, the bottom panel and its Output
+ * The status tray, the bottom panel and its Output
  * (docs/features/status-bar.md): what the bar's items say and do, the keys
  * that toggle the panel, and the Output's grid, its search and filters, and
  * the lines that open under their rows.
@@ -38,7 +38,7 @@ import { BottomPanel } from '../../bottom-panel/bottom-panel'
 import { OutputSearch } from '../../bottom-panel/output-search'
 import { LogsSearch, PanelLogs } from '../../bottom-panel/panel-logs'
 import { PanelOutput } from '../../bottom-panel/panel-output'
-import { StatusBar, syncedAgo, syncItemView } from '../status-bar'
+import { StatusTray, syncedAgo, syncItemView } from '../status-bar'
 
 const calls: { name: string; input: unknown }[] = []
 let syncInfo: unknown = null
@@ -136,7 +136,7 @@ function shell(store = createStore()) {
       <div style={{ height: 800 }}>
         <BottomPanel onRetryOutput={() => {}} />
       </div>
-      <StatusBar />
+      <StatusTray />
     </Provider>,
   )
   return store
@@ -240,7 +240,7 @@ describe('pure rules', () => {
   })
 })
 
-describe('status bar', () => {
+describe('status tray', () => {
   test('shows the branch with a star when dirty, the counts, and when it last synced', async () => {
     syncInfo = {
       remote: 'o/r',
@@ -336,7 +336,7 @@ describe('status bar', () => {
     await waitFor(() => expect(store.get(activityUnseenErrorAtom)).toBe(false))
   })
 
-  test("a plugin's item joins the bar", () => {
+  test("a plugin's item joins the tray", () => {
     const store = createStore()
     store.set(installedPluginsAtom, [
       {

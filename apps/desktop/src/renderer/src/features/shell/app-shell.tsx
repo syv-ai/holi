@@ -19,7 +19,7 @@ import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
 import { appModeAtom } from '@/state/app-mode'
 import { folderSurfacesAtom, runningPluginsAtom } from '@/state/plugins'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { everyWorkspaceAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 // Split tabs (docs/features/tabs-panes.md): one strip, a split being one
 // entry of it.
 import {
@@ -55,9 +55,9 @@ import { CommandMenu } from '@/features/command-menu/command-menu'
 import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
 // The status bar and the bottom panel (docs/features/status-bar.md).
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
-import { StatusBar } from '@/features/status-bar/status-bar'
+import { Dock } from '@/features/dock/dock'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
-import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { useLauncherApps } from '@/features/dock/launcher-apps'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { MobileHeader } from './mobile-header'
@@ -80,6 +80,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
   /** The tab strip and its splits, this vault's (`state/shell-tabs.ts`). */
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
+  const setEveryWs = useSetAtom(everyWorkspaceAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const tabForPath = useAtomValue(shellTabForPathAtom)
   const folders = useAtomValue(folderSurfacesAtom)
@@ -98,7 +99,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const [searchOpen, setSearchOpen] = useState(false)
   /** Pointer x at press, so a drag does not also register as a click. */
   const pressX = useRef<number | null>(null)
-  const apps = useSidebarApps()
+  const apps = useLauncherApps()
   /** The app in front (Mail, Calendar): the focused pane's tab, when it is
    *  one. An app folds the files sidebar to its rail while it is in front. */
   const app = activeTab?.kind === 'app' ? activeTab.id : null
@@ -190,9 +191,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setMobileNavOpen(false)
   }
 
-  /** A moved file's tab follows it to its new path, splits included. */
+  /** A moved file's tab follows it to its new path, splits included, in
+   *  every space that has it open. */
   function retargetTabs(moves: Move[]) {
-    setWs((w) => retargetTabsIn(w, moves, folders))
+    setEveryWs((w) => retargetTabsIn(w, moves, folders))
   }
 
   /** Split tabs: a sized member of the active split was resized; it takes
@@ -277,8 +279,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onMoved={retargetTabs}
       onNewDocument={newDocument}
       onAddVault={onAddVault}
-      activeApp={app}
-      onOpenApp={openApp}
     />
   )
 
@@ -292,8 +292,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onMoved={retargetTabs}
       onNewDocument={newDocument}
       onAddVault={onAddVault}
-      activeApp={app}
-      onOpenApp={openApp}
     />
   )
 
@@ -363,8 +361,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       <div className="flex min-h-0 flex-1">
         {/* The views, then the bottom panel under all of them: one column,
             so the panel spans every split and stays put across tabs. */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {isMobile ? (
               memberBody(focusedKey ?? NO_TAB)
             ) : (
@@ -375,24 +373,29 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 onShareChange={resizeMember}
               />
             )}
-            {/* What plugins float over every view (the agent's dock): a layer
-                the pointer passes through, each component taking it back
-                where it draws. */}
-            <div data-floating-layer="" className="pointer-events-none absolute inset-0 z-30">
-              {running.flatMap(({ info, floating = [] }) =>
-                floating.map((Floating, i) => <Floating key={`${info.id}:${i}`} />),
-              )}
-            </div>
           </main>
           {isMobile ? null : <BottomPanel onRetryOutput={retryActivity} />}
+          {/* What plugins float over the views and the bottom panel, down to
+              the dock (the cards the agent's orbs open): a layer the pointer
+              passes through, each component taking it back where it draws. */}
+          <div className="pointer-events-none absolute inset-0 z-30">
+            {running.flatMap(({ info, floating = [] }) =>
+              floating.map((Floating, i) => <Floating key={`${info.id}:${i}`} />),
+            )}
+          </div>
         </div>
         {running.flatMap(({ info, drawers = [] }) =>
           drawers.map((Drawer, i) => <Drawer key={`${info.id}:${i}`} />),
         )}
       </div>
-      {/* The status bar: the column's foot, under the drawers too, on
-          desktop only. */}
-      {isMobile ? null : <StatusBar />}
+      {/* The dock: the column's foot, under the drawers too. */}
+      <Dock
+        activeId={focusedKey}
+        activeApp={app}
+        compact={isMobile}
+        onOpen={openTabKey}
+        onOpenApp={openApp}
+      />
     </div>
   )
 

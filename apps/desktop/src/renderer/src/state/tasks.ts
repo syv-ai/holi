@@ -36,7 +36,7 @@ export const taskTagsAtom = atom((get) =>
 export const brokenTasksAtom = atom((get) => get(snapshotTasksAtom).broken)
 
 /** How many tasks are still open, by the vault's own statuses (any status
- *  not filed under `completed`): the badge on the sidebar's Board. */
+ *  not filed under `completed`): the badge on the dock's Board. */
 export const openTaskCountAtom = atom((get) => {
   const isClosed = get(isClosedAtom)
   return get(snapshotTasksAtom).items.filter((t) => !isClosed(t.status)).length

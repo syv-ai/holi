@@ -428,6 +428,10 @@ export interface AgentsMode {
   newSession?: WritableAtom<null, [beside?: boolean], unknown>
   /** ⌘J: the sessions at a glance, ready to pick one or start one. */
   overview?: WritableAtom<null, [], unknown>
+  /** The agents that sit in a space, drawn inside that space's pill in the
+   *  dock (docs/features/dock.md). Each pill carries its id as `data-space`,
+   *  which is how an agent dragged over the dock finds the space under it. */
+  spaceAgents?: ComponentType<{ space: string }>
 }
 
 /** A session tab as the strip draws it: its title, the state its dot shows,
@@ -571,11 +575,11 @@ export interface AgentsSlot {
 }
 
 /**
- * An item of the status bar at the foot of the main column
+ * An item of the status tray at the end of the dock
  * (docs/features/status-bar.md). Its `Component` draws itself, usually as a
  * `StatusBarItem`, and renders nothing when it has nothing true to say.
- * Left items follow core's sync items, right items come before core's
- * Terminal and Output toggles; within a side, lower `order` first.
+ * Left items lead the tray and right items follow them, before core's
+ * branch, sync, Terminal and Output; within a side, lower `order` first.
  *
  * @public
  */
@@ -634,12 +638,13 @@ export interface RendererPlugin {
   /** Right-hand drawers; each decides whether it is open. */
   drawers?: readonly ComponentType[]
   /**
-   * What floats over the views on every tab, inside the main area's frame
-   * (the agent's dock). Core draws a layer that lets the pointer through;
-   * each component positions itself and takes the pointer where it draws.
+   * What floats over the views and the bottom panel on every tab, down to
+   * the dock's top edge (the cards the agent's orbs open). Core draws a layer
+   * that lets the pointer through; each component positions itself and takes
+   * the pointer where it draws.
    */
   floating?: readonly ComponentType[]
-  /** Its items in the status bar (`StatusItem`). */
+  /** Its items in the dock's status tray (`StatusItem`). */
   statusItems?: readonly StatusItem[]
   /**
    * Why leaving the open vault (switching, or adding one) costs something
