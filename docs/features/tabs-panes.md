@@ -1,12 +1,13 @@
 # Tabs and split view
 
-One strip, in the title band, holds everything open, as **open apps** and not as a browser's tabs.
-A tab holds any view: a document, a vault app, the board, a New tab, the Agents home, an agent
-session, Mail or Calendar, or Settings. The strip groups the tabs by the app each belongs to: every
+The dock, at the window's foot, holds everything open, as **open apps** and not as a browser's
+tabs. A tab holds any view: a document, a vault app, the board, a New tab, the Agents home, an agent
+session, Mail or Calendar, or Settings. The dock groups the tabs by the app each belongs to: every
 open document is one app, Files, with its files inside it to switch between; so are the sessions,
 and a surface's pages. Several apps are open at once, one in front. A **split view** is one entry
-of that strip holding two to four views side by side: selecting it shows them together, selecting
-anything else shows that view alone at full width, the split staying in the strip as its own entry.
+of the workspace holding two to four views side by side: selecting it shows them together,
+selecting anything else shows that view alone at full width, the split staying in the dock as an
+app of its own.
 
 ## How it works
 
@@ -34,7 +35,7 @@ seq, recent}`. An entry is a single view (its tab key) or a split `{id, views, s
 three keys, each member's share of the width, and the focused member. A split's id is
 `holi:split:<n>`, a `holi:` key no tab kind parses, so it never meets a tab key; `active` is a
 tab's key or a split's id. A vault's tabs are split into **spaces**, each with a workspace of its own
-([the dock and spaces](dock.md)); `state/shell-tabs.ts` keeps each vault's spaces, and the strip, the
+([the dock and spaces](dock.md)); `state/shell-tabs.ts` keeps each vault's spaces, and the dock's apps, the
 splits and every opener work on the active space's workspace (`shellWorkspaceAtom`):
 switching vaults shows that vault's tabs and coming back finds them. `recent` is the open entries'
 ids, the active one first and then each by when it was last active: every write of the workspace
@@ -43,22 +44,22 @@ entry is recorded and a closed entry drops out. A plugin opens a tab through
 `openTabAtom` (`@/plugin-api`) with a descriptor, and `{beside: true}` makes a split of the active
 tab and it, or adds it to the active split.
 
-**A plugin hears its tabs from the same strip** (`state/surfaces.ts`): `surfaceTabIdsAtom(surface,
+**A plugin hears its tabs from the same workspace** (`state/surfaces.ts`): `surfaceTabIdsAtom(surface,
 remote)` lists the ids of a surface's open tabs (a vault app's tab is the `app` surface's, by its
 bundle), `activeSurfaceIdAtom(surface)` is the view in front when it is one of them, and
 `closeSurfaceTabsAtom` and `closeSurfaceTabAtom` close them. A plugin watching for closes reads its
-own vault's strip by passing its remote, because the strip changes with the vault before the
+own vault's tabs by passing its remote, because the open tabs change with the vault before the
 plugin's `vault()` is torn down; read through the open vault instead, a switch would look like
-every tab closing. So closing an agent or browser tab from the strip or with ⌘W detaches its
-terminal or closes its page, an exited terminal's or a gone page's tab leaves the strip, and a
+every tab closing. So closing an agent or browser tab from the dock or with ⌘W detaches its
+terminal or closes its page, an exited terminal's or a gone page's tab closes, and a
 vault switch does neither. A plugin opens a document through `openDocumentAtom`, which the shell
 answers.
 
 **The view in front** is the active tab, or the active split's focused member. It is what the
-sidebar marks, what Settings' nav and an app's folded sidebar follow, what `useSessionTabs` writes
+sidebar marks, what the sidebar's list, Settings' nav and the fold for an app follow, what `useSessionTabs` writes
 back as the Agents selection, and what ⌘W closes.
 
-**What each tab shows** is one switch, `TabView`: the New tab's empty view (also an empty strip's),
+**What each tab shows** is one switch, `TabView`: the New tab's empty view (also an empty dock's),
 the board, Settings (its nav in the sidebar while it is the view in front and the sidebar is open,
 inline otherwise), a sidebar app's view, the Agents mode's `main` for a session or the home, the
 `app` surface for a vault app, and the document editor for a document. Only the active entry's
@@ -68,38 +69,45 @@ views are mounted.
 session tab, and the view in front writes the selection back, so inside a split the selection
 follows the focused member. A tab's title, mark and state dot come from the mode's `tabLook`.
 
-**Apps are tabs.** Mail and Calendar open as tabs and keep their own behaviour: while one is the
-view in front the files sidebar folds to its spine, and leaving it gives the sidebar back as it was.
+**Apps are tabs.** Mail and Calendar open as tabs and keep their own behaviour. The sidebar is the
+list of the app in front ([sidebar](sidebar.md)): Files brings the file tree and Agents its own
+side, and an app that is its view alone (the board, Mail, a vault app, a surface's page) folds the
+sidebar away while it is the view in front; leaving it gives the sidebar back as it was.
 `foldSidebarForApps` (Settings, Appearance; on, machine-local) turns the fold off.
 
-## The strip
+## The open apps
 
-The strip (`features/shell/tab-strip.tsx`) rides in the title band always, split or not, and shows
-the **open apps**. Which app a tab belongs to is one pure rule (`appOf` in `state/app-groups.ts`):
-a document belongs to Files, a session and the Agents home to Agents, a surface's page to its
-surface (the browser's pages are one app), a New tab to the New tabs, and every other view (the
-board, the graph, Apps, Settings, Mail, a vault app) is an app of its own, as a split is. The
-groups are worked out from the workspace on every render (`groupApps`) and stored nowhere, so the
-workspace, its spaces and what is kept across a restart are as they were. An app stands where its
-first item does.
+The dock's apps (`features/dock/dock-apps.tsx`) show the **open apps**, each at its place; which
+apps stand there with nothing open, and what a press on one of those does, is in
+[the dock and spaces](dock.md). Which app a tab belongs to is one pure rule (`appOf` in
+`state/app-groups.ts`): a document belongs to Files, and so does a New tab, which is Files with
+nothing chosen yet; a session and the Agents home belong to Agents, a surface's page to its
+surface (the browser's pages are one app), and every other view (the board, the graph, Apps,
+Settings, Mail, a vault app) is an app of its own, as a split is. The groups are worked out from
+the workspace on every render (`groupApps`) and stored nowhere, so the workspace, its spaces and
+what is kept across a restart are as they were. An open app with no place of its own in the dock
+stands after those that have one, in the workspace's order (`dockApps`).
 
-**The app in front** is one segmented pill holding its open items, to switch between: each its
-title, with × on hover and always on the item in front. An app of several items says which it is
-first, its mark and name in muted `text-xs`; an app that is one view (the board, a split) is named
-by that view. Inside a named app an item shows a mark only when it has one of its own (a Holi's
-face, a deck's glyph). Items are 192px while there is room and share the pill when there is not,
-each giving up width down to 96px before the pill scrolls. The item in front is always in sight:
-opening or selecting one past the pill's edge scrolls the pill to it.
+**The app in front** is its filled icon, then one segmented pill holding its open items, to switch
+between: each its title, with × on hover and always on the item in front. An app that is one view
+(the board, a split) has no icon before it: it is its pill alone, named by that view. Inside a
+named app an item shows a mark only when it has one of its own (a Holi's face, a deck's glyph).
+Items are 192px while there is room and share the pill when there is not, each giving up width
+down to 96px before the pill scrolls. The item in front is always in sight: opening or selecting
+one past the pill's edge scrolls the pill to it. A press on the filled icon of an app that keeps a
+list in the sidebar (Files, Agents) folds or shows the sidebar ([sidebar](sidebar.md)).
 
-**An app behind** is a chip: its mark, its name, and how many items it holds when that is more
-than one. Pressing it brings the app forward on the item it last showed (the most recently used of
-its items, by `entriesByRecency`), so going to another app and back loses nothing.
+**An app behind** is its icon with a dot under it; its name, and how many items it holds when that
+is more than one, are its tooltip. Pressing it brings the app forward on the item it last showed
+(the most recently used of its items, by `entriesByRecency`), so going to another app and back
+loses nothing.
 
 A split is one wider pill holding each member's mark and title side by side, a hairline between
 them, truncating evenly; with the split active the focused member's title has the full weight and
 the others are muted. Clicking the pill selects the split; clicking a member inside it selects the
-split focused on that member. Behind, it is a chip of the same members. + opens a New tab (⌘T), or
-while the sidebar is on Agents starts a session in the default agent, in a tab of its own.
+split focused on that member. Behind, it is an icon with a dot, named by its members. + opens a New
+tab (⌘T), or while the sidebar is on Agents starts a session in the default agent, in a tab of its
+own.
 
 **An item says its state** as a dot, on its mark or before its title where it has no mark: a
 session's working (pulsing, still under reduced motion), needs you, or done (not opened yet), and a
@@ -110,8 +118,8 @@ seconds later, so the text is compared, both sides tidied, against what the view
 tab not shown since it opened compares against the file as first read. An app behind shows the
 most urgent state among its items: needs you, then working, done, updated.
 
-**The switcher.** Hold ⌃ and press Tab: a list of the strip's entries hangs under the strip, each
-with its mark and title as the strip draws them (a split's members side by side), most recently
+**The switcher.** Hold ⌃ and press Tab: a list of the open entries stands over the dock's apps, each
+with its mark and title as the dock draws them (a split's members side by side), most recently
 used first (`entriesByRecency`), with the tab used before this one selected. Each further Tab walks
 further back, ⇧Tab comes forward, both wrapping; letting go of ⌃ opens the entry selected, so a
 quick ⌃Tab goes back to the tab you were just in. Escape, a click outside or the window losing
@@ -123,11 +131,11 @@ stock `Popover` holding a `Command` list (`tab-switcher.tsx`) that takes no focu
 the editor or terminal it was in. ⌃Tab reaches it from there because its row runs before the
 focused widget sees the key ([keyboard shortcuts](keyboard-shortcuts.md)).
 
-Items drag along the strip to reorder (a hairline marks where one would land). An app's chip takes
+Items drag along the dock to reorder (a hairline marks where one would land). The icon of an app behind takes
 the whole app with it, every item in its order (`moveApp`); dragged onto the content it is the
 item it would show. A drop that would leave the apps and their items as they are is refused. An item's right-click menu: **Open in split view**, Close, Close others, Reopen closed
-tab. A split's: **Separate**, then the same closes. An app's own menu, on its name in front or on
-its chip when it holds several: its items to go to, and **Close all in** the app. The strip's ⋯
+tab. A split's: **Separate**, then the same closes. An app's own menu, on its icon in front, or behind
+when it holds several: its items to go to, and **Close all in** the app. The dock's ⋮
 holds Split view, Separate (with a split active), Reopen closed tab and Close all tabs.
 
 **Opening.** A view already open is selected where it is: its tab, or its split with it focused.
@@ -156,10 +164,10 @@ session in the Agents sidebar, a search result, a link, and it opens beside what
 instead of in its place (`state/alt-open.ts`: a capture listener notes whether ⌥ was held, and
 the open asks within the same moment). ⌘\ on a tab makes a split of that tab and a New tab on its right, focused (on a
 split with room, a New tab joins it). A tab's **Open in split view** makes a split of the active
-tab and that tab, whose own entry goes. Dragging a strip tab, or a row of the sidebar, onto the content
+tab and that tab, whose own entry goes. Dragging an item from the dock, or a row of the sidebar, onto the content
 opens a gap where it would land and drops it there (Drag targets, below); dropping it in a member's
 middle replaces that member, which gets a tab of its own. The tab in front dropped on its own left or right half splits
-there with its neighbour in the strip (the one before it, else after it), or with a New tab when it
+there with its neighbour in the workspace (the entry before it, else after it), or with a New tab when it
 is the only tab. Inside one split, a member dragged from the pill onto another swaps the two, or on
 an edge reorders them. A split holds four views at most: at four, the edges replace instead of
 splitting. A view is open once: putting it into a split takes it out of its tab
@@ -167,7 +175,7 @@ or its other split, as two editors on one document would race two autosaves.
 
 **Leaving one.** Right-clicking a member's part of the split's pill offers **Move out of split**
 (it becomes its own tab, after the split), **Replace with New tab** (a New tab in its place, the
-old view keeping a tab) and Close. Dragging a member's part of the pill along the strip moves it
+old view keeping a tab) and Close. Dragging a member's part of the pill along the dock moves it
 out there. **Separate** (⇧⌘\, or the
 pill's menu) turns every member back into its own tab, in place.
 
@@ -177,7 +185,7 @@ full height, which is the resize handle: it reaches 4px either side for the poin
 `col-resize` cursor, and turns `bg-ring` on hover, keyboard focus and while dragging
 (`transition-colors`). **A member has no header of its own**: a document's, a session's or the
 board's own top row is its header, and a second bar above it read as two headers that disagreed.
-The pill in the strip names the members, and its menu moves and closes them. **The focused member**
+The pill in the dock names the members, and its menu moves and closes them. **The focused member**
 (where an open lands) has a 1px `bg-ring` line along its top edge, and its part of the pill is at
 the foreground's full weight, the others' muted. Clicking or focusing anywhere in a member focuses
 it.
@@ -185,8 +193,8 @@ it.
 **Keys.** ⌘\ split view, ⇧⌘\ separate, ⌃⌥→ / ⌃⌥← focus the next or previous member, ⌘W closes the
 focused member inside a split and the tab otherwise ([keyboard shortcuts](keyboard-shortcuts.md)).
 The tab switcher (⌃Tab, ⌃⇧Tab) goes over every open entry, a split counting as one. ⌘1–8 go to
-the open apps by their place in the strip and ⌘9 to the last, each coming forward on the item it
-last showed.
+the open apps in the dock's order (`useDockApps`: left to right as the dock shows them, apps with
+nothing open not counted) and ⌘9 to the last, each coming forward on the item it last showed.
 
 **motion-panels** (MIT, Valerii Strilets; `components/ui/motion-panels.tsx` is its shadcn item)
 lays the views out in `features/shell/split-view.tsx`. Its group holds one panel that fills and sized panels around
@@ -207,7 +215,7 @@ folds. The filling slot cannot fold, so a member arriving or leaving there lands
 another entry is not a fold: its views just land. The library folds instantly under reduced motion,
 inside `MotionConfig reducedMotion="user"`.
 
-**Drag targets: the views make room.** A strip tab, a member's part of a pill, or a sidebar row
+**Drag targets: the views make room.** An item or an app's icon in the dock, a member's part of a pill, or a sidebar row
 drags (native drag, its own MIME type `application/x-holi-tab`, so nothing else takes it). While
 one is dragged, one transparent catcher lies over the whole content (a view may be an iframe or a
 terminal, which would swallow the drag), and the views shrink to open a gap where the dragged
@@ -232,12 +240,12 @@ the gap there; leaving the content or cancelling gives every view its width back
 mounted afresh (the views keep their hosts), and the widths it placed are not reseeded from the
 remembered ones. Under reduced motion the gap simply appears.
 
-The tab in front dragged onto its own view opens the gap on that side and shows its strip
+The tab in front dragged onto its own view opens the gap on that side and shows its
 neighbour filling the rest, which is where it splits. A member dragged inside its own split moves:
 a line marks where it would go, its own place dimmed, and its middle third swaps it with another.
 A view dragged from the sidebar (a document, a vault app or the Board from the files sidebar, a
 session or a Holi from the Agents sidebar) opens in that place, or moves there when it is open
-already; dropped on the strip it opens as a tab at that place. A file row keeps its own drag into
+already; dropped on the dock's apps it opens as a tab at that place. A file row keeps its own drag into
 folders: the tab's type joins the tree's data in the same dragstart. A drop that would change
 nothing is refused. The menus and ⌥-click are the keyboard's way to the same places.
 
@@ -273,7 +281,7 @@ Appearance; machine-local, on by default) turns it off.
 
 **A backdrop in its place.** A running plugin with a `backdrop` (`RendererPlugin.backdrop`) draws
 that instead, and the arcade and its pill are not shown: Weather mood's landscape
-([weather](weather.md)). The backdrop lies behind the whole window, not only the pane (a portal under `#root`), and takes no pointer. While it is up the view gives up its ground so it shows, and the sidebar and the title band blur what shines through their tint as the system's glass blurs the desktop (`data-backdrop`, `index.css`); a view beside it in a split keeps its own ground. The start page leaves the picture its middle: the day and the mark at its top, lifted off the picture by a soft halo of the page's ground, and the start cards at its foot as glass (the Button's `glass` variant), with Start kept for screen readers only. The backdrop says how its picture reads (`onTone`): over a dark one the content takes the dark theme's light ink (`data-theme='dark'` on the content alone). The first running plugin with one wins.
+([weather](weather.md)). The backdrop lies behind the whole window, not only the pane (a portal under `#root`), and takes no pointer. While it is up the view gives up its ground so it shows, and the sidebar, the dock and the band of the traffic lights blur what shines through their tint as the system's glass blurs the desktop (`data-backdrop`, `index.css`); a view beside it in a split keeps its own ground. The start page leaves the picture its middle: the day and the mark at its top, lifted off the picture by a soft halo of the page's ground, and the start cards at its foot as glass (the Button's `glass` variant), with Start kept for screen readers only. The backdrop says how its picture reads (`onTone`): over a dark one the content takes the dark theme's light ink (`data-theme='dark'` on the content alone). The first running plugin with one wins.
 
 **The scoreboard.** A run that ends on a new personal best at its speed is committed to
 `.holi/arcade/scores/<login>.json`, so the team plays against each other. Each player has a file of
@@ -288,12 +296,13 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 
 - A view is open once: as a tab, or as one member of one split. Every opener selects it where it
   is; putting it into a split takes it out of where it was.
-- A split is one strip entry. Selecting any other entry shows that view alone; the split stays.
+- A split is one entry of the workspace, and one app in the dock. Selecting any other entry shows
+  that view alone; the split stays.
 - The open apps are read off the workspace, never stored: one rule says which app a tab belongs
-  to, and a tab opened, closed or moved changes the strip with no second list to keep in step.
+  to, and a tab opened, closed or moved changes the dock with no second list to keep in step.
 - A plain open beside an active split is a new tab after it; only a New tab member is filled.
 - Every workspace function returns the same workspace for a no-op, so a caller can tell. A drop
-  target asks `dropTab` (or the strip `dropOnStrip`) whether a drop would change anything before
+  target asks `dropTab` (or the dock `dropOnStrip`) whether a drop would change anything before
   it takes one.
 - A view's content renders through its own host, never as a child of a layout slot, or a layout
   change remounts it.
@@ -305,11 +314,15 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 
 ## Rejected
 
-- One pill per tab, as a browser's (the earlier strip): ten notes were ten pills, the board and
-  the sessions lost among them, and the window read as a browser.
-- Every app's items shown at once, as a browser's tab groups: the strip is then as long as it was.
-  Only the app in front shows its items; the rest are one chip each.
-- An app's items in a menu under its chip only: switching between two notes is the commonest act,
+- One pill per tab, as a browser's: ten notes were ten pills, the board and the sessions lost
+  among them, and the window read as a browser.
+- The open apps as a strip in the title band, apart from the places that open them: an app then
+  stood in two rows, and the window had a band of chrome more ([the dock and spaces](dock.md)).
+- A New tab as an app of its own: it is Files with nothing chosen yet, and what is opened from it
+  takes its place in Files.
+- Every app's items shown at once, as a browser's tab groups: the row is then as long as a
+  browser's. Only the app in front shows its items; the rest are one icon each.
+- An app's items in a menu under its icon only: switching between two notes is the commonest act,
   and it would be two presses.
 - Each pane owning its own tab list (the earlier shell): splitting made the window panes, and every
   other tab disappeared into one of them.
@@ -336,9 +349,11 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 - `apps/desktop/src/renderer/src/state/tab-descriptor.ts`, `shell-workspace.ts`, `app-groups.ts`,
   `spaces.ts`, `shell-tabs.ts`, `alt-open.ts`
 - `apps/desktop/src/renderer/src/features/shell/`: `app-shell.tsx` (ReUI's `app-shell-21`),
-  `tab-strip.tsx`, `tab-place-items.tsx`, `tab-switcher.tsx`, `tab-switch.ts`, `split-view.tsx`, `use-tab-drag.ts`,
+  `tab-place-items.tsx`, `tab-switcher.tsx`, `tab-switch.ts`, `split-view.tsx`, `use-tab-drag.ts`,
   `tab-view.tsx`, `tab-look.tsx`, `use-shell-shortcuts.ts`, `new-tab-view.tsx`;
   `hooks/use-session-tabs.ts`
+- `apps/desktop/src/renderer/src/features/dock/dock-apps.tsx`, `dock-item.tsx`: the open apps, their
+  pill and menus
 - `apps/desktop/src/renderer/src/components/ui/motion-panels.tsx`
 - `apps/desktop/src/main/menu.ts`: ⌘W and ⌘⇧W
 - `state/surfaces.ts`: the plugin seam onto the shell's tabs.

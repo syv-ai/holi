@@ -322,7 +322,7 @@ there attaches any session), so a terminal is never taken to be a session. When 
 (a detach, `/exit`, its session stopped) the tab closes. An agent tab is the surface `agent`, kept mounted,
 with the terminal id as its id. The agent is `agent` (`src/plugins/agent/`), a part of Holi
 written to the plugin contract and built in, so no vault turns it off
-([architecture](../architecture.md), Plugins), and its renderer side (`renderer/index.tsx`) registers its tab (with `tabs`, so the strip,
+([architecture](../architecture.md), Plugins), and its renderer side (`renderer/index.tsx`) registers its tab (with `tabs`, so the dock,
 the palette and the recents read each terminal's label and status dot), its nav item (which runs
 `agent.show`), its commands (`agent.show` on ⌘J, `agent.new`), its rows and turn review, the
 palette's session rows, the leave question, and the agent service every "Ask" goes through
@@ -444,7 +444,7 @@ in the row's menu.
 A vault path in the output is a link that opens the file in a
 pane, and only a path the vault has is one (`renderer/lib/terminal-links.ts`).
 
-**New sessions start at once, in their terminal.** The Sessions **+**, ⌘N, the tab strip's + and
+**New sessions start at once, in their terminal.** The Sessions **+**, ⌘N, the dock's + and
 ⌘T on the Agents side and the command menu's **New session** start one in this machine's default
 agent, waiting for the first message, and bring its tab forward (the mode's `newSession`). There
 is no page in between: the terminal is where the first message goes. Hovering the Sessions + (or

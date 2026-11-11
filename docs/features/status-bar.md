@@ -7,11 +7,10 @@ change.
 
 ## How it works
 
-**The status tray** is the last group of the dock, the 48px band at the foot of the main column on
-the chrome's glass (`data-slot="app-chrome"`, as the title band). The dock spans the views, every
-split and the bottom panel, and the right-hand drawers, but not the sidebar: the sidebar is a
-full-height column with its own foot (the profile), and the band at the top is the one row that
-crosses both. In a narrow window the tray holds only what plugins add. Each item is a ghost button (`size="xs"`) with a
+**The status tray** is the last group of the dock, the 48px band at the foot of the window on
+the chrome's glass (`data-slot="app-chrome"`, as the band of the traffic lights). The dock spans
+the whole window: the sidebar, the views, every split and the bottom panel, and the right-hand
+drawers. In a narrow window the tray holds only what plugins add. Each item is a ghost button (`size="xs"`) with a
 tooltip, a Lucide icon at `size-3.5` and its words. Only what is true is drawn:
 
 - **Branch**: the vault's checked-out branch, with `*` while the tree has uncommitted changes.

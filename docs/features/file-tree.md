@@ -1,6 +1,6 @@
 # File tree
 
-The sidebar explorer shows the vault as the folders and files on disk. It reads as a plain list: each row is a chevron, an icon and a name, indented a step per level. It does what an editor's explorer does: context menu, inline create and rename, multi-select, keyboard navigation, drag to move, cut, copy and paste. Every move keeps `[[links]]` intact, and files dropped in from Finder are copied into the vault.
+The sidebar explorer shows the vault as the folders and files on disk. It is the sidebar of the app Files, out while Files is in front ([sidebar](sidebar.md)). It reads as a plain list: each row is a chevron, an icon and a name, indented a step per level. It does what an editor's explorer does: context menu, inline create and rename, multi-select, keyboard navigation, drag to move, cut, copy and paste. Every move keeps `[[links]]` intact, and files dropped in from Finder are copied into the vault.
 
 ## How it works
 
@@ -44,7 +44,7 @@ the editor rather than past the window's edge.
   task file while task files are hidden) is let go once a newer snapshot still lacks it, rather
   than shown whenever it next appears.
 - **Reveal in Files**, from outside the tree (an app's card on the Apps page), brings the
-  Vault sidebar forward and open and lands the row (`state/reveal-in-files.ts`, a numbered
+  files sidebar forward and open and lands the row (`state/reveal-in-files.ts`, a numbered
   request the shell and the tree both hear; the tree keeps the last one it answered, since it
   may mount after the ask).
 

@@ -1,10 +1,14 @@
 # The dock and spaces
 
-The foot of the window, after a desktop's panel (GNOME's top bar and dash, KDE's panel, a browser's
-spaces): one band that says where you are, takes you to the places you use most, and shows the
-agents at work. Three parts, left to right: the **launcher**, the vault's **spaces** with their
-agents inside them, and the **status tray**. It belongs to the shell, not to a tab, and is the same
-whichever view is in front.
+The foot of the window, after a desktop's dock: one band, the whole width of the window, that holds
+every app, says where you are, and shows the agents at work. From its start: the account and
+Search; the **apps**, open or not, the one in front with its open items beside it; the vault's
+**spaces** with their agents inside them; and the **status tray**. It belongs to the shell, not to
+a tab, and is the same whichever view is in front.
+
+Everything about apps is here and nowhere else. The window's top band holds only the traffic
+lights, and the sidebar is only the list of the app in front ([sidebar](sidebar.md)), so there is
+one place to look for what is open and one place to open anything.
 
 The dock replaced two things that did not hold up: a thin status bar that only reported, and the
 agents' bubbles floating over the page, which could be dragged anywhere and so were never in a place
@@ -12,8 +16,8 @@ you could count on.
 
 ## Spaces
 
-A vault's tabs are split into **spaces**: one per piece of work, each with a tab strip of its own.
-Switching space swaps the whole strip and nothing in the space left behind closes, as switching
+A vault's tabs are split into **spaces**: one per piece of work, each with open apps of its own.
+Switching space swaps everything open in the dock and nothing in the space left behind closes, as switching
 workspace does on a desktop. A vault always has one space (the first is named Main), and exactly one
 is in front.
 
@@ -24,12 +28,12 @@ is in front.
   the pill's menu, renames it.
 - **Close space** (the pill's menu) removes the space but not its tabs: they join the space before it
   (else the one after), a split's members as tabs of their own. The last space cannot be closed.
-- **A tab moves to another space** from its menu in the strip (Move to space), or by dragging it from
-  the strip onto the space's pill, which rings while it would take it. The space in front stays in
+- **A tab moves to another space** from its menu in the dock (Move to space), or by dragging it from
+  the dock's apps onto the space's pill, which rings while it would take it. The space in front stays in
   front: sending a tab away is not following it.
 
 **What is per space, and what is not.** A document, a vault app, the board and the other views can
-be open in several spaces at once, each with its own place in the strip. A session and a surface tab
+be open in several spaces at once, each with its own place in the dock. A session and a surface tab
 (a terminal, a browser page) is open in one space of the vault at most: a plugin tracks such a tab by
 its id, so two of it would be two views onto one running thing. Asked to open one that another space
 holds, the shell goes to that space and brings the tab forward there (`updateActive` in
@@ -41,31 +45,57 @@ deleted file's tab closes in every space (`everyWorkspaceAtom`). A plugin watchi
 counts as open.
 
 **Kept across restarts**, on this machine (`localStorage`, `holi.spaces.<remote>`): each space's id,
-name, strip and the view in front. Only tabs that still mean something after a restart are stored:
+name, open tabs and the view in front. Only tabs that still mean something after a restart are stored:
 documents, vault apps, the board, Apps, the graph, an app and Settings. A session's or a terminal's
 process is gone by then (its orb in the dock is what reopens a session), and a New tab is not worth
 keeping. What is read back is checked as outside input; anything malformed starts the vault on its
 one default space. Spaces are machine-local, like the sidebar's width: how one person lays out their
 work is not a decision about the vault.
 
-## The launcher
+## The apps
 
-The places that are not files, at the dock's start: **Board** (with the count of open tasks),
-**Apps** (while the vault-apps part runs), and the apps plugins add (Mail, Calendar, Meetings; a
-plugin's `sidebarApps`, hidden while its `visible` says no). They left the sidebar, which is now the
-vault's files and nothing else.
+Every app has one place in the dock, open or not (`DockApps`, `features/dock/dock-apps.tsx`;
+`dockApps` in `state/app-groups.ts` says which, and in what order):
 
-After a hairline, **what the person keeps there**: any document, vault app, the graph or Settings,
-added from its tab's menu (Keep in dock) and removed from the same menu or the item's own (Remove
-from dock). Kept per vault on this machine (`holi.dock.kept.<remote>`). A kept file that is renamed
-or moved in Holi stays in the dock under its new path, as its tabs do (`retargetTabsAtom`). One whose
-file is gone (deleted, or renamed outside Holi) is hidden rather than removed, so a file that comes
-back is in the dock again.
+- **The apps that are always there:** Files, Agents (when a plugin gives an Agents side), Board,
+  Apps (while the vault-apps part runs), and the apps plugins add (Mail, Calendar, Meetings; a
+  plugin's `sidebarApps`, hidden while its `visible` says no).
+- **What the person keeps** that is an app of its own: a vault app, the graph or Settings, added
+  from its menu in the dock (Keep in dock) and removed from the same menu or, with nothing of it
+  open, its icon's own (Remove from dock).
+- **Every other open app**, in the workspace's order: a surface with pages open (the browser), a
+  split view, a vault app that is not kept.
 
-An item is its glyph with a tooltip naming it. One press opens it in the space in front, or comes
-forward to it where it is open there; ⌥ opens it beside what is in front, and Board, Apps and a kept
-item can be dragged into a split as a tab can. The item of the view in front is filled, and a dot under an item says it
-is open in this space.
+An app is its glyph (`DockItem`), with a tooltip naming it, and says how it stands:
+
+- **Nothing open:** the icon alone. One press opens it in the space in front: Files opens a New
+  tab, Agents a new session in the default agent (the Agents home when it cannot start one), and
+  anything else its own tab. ⌥ opens that tab beside what is in front, and such an icon can be
+  dragged into a split as a tab can.
+- **Open behind another:** a dot under the icon. A press brings the app forward on the item it
+  last showed.
+- **In front:** the icon is filled. A collection (Files, Agents, a surface's pages) is followed by
+  a segmented pill of its open items, to switch between; an app that is one view (the board, a
+  split) is its pill alone. A press on the filled icon of Files or Agents folds or shows its
+  sidebar ([sidebar](sidebar.md)).
+
+The board's icon carries the count of open tasks as a badge. How the pill, an item's state, the
+menus, dragging and closing work is in [tabs and split view](tabs-panes.md).
+
+After a hairline, **shortcuts**: a document the person keeps is not an app but one item of Files,
+so it stands here as a shortcut to that file. One press opens it, or comes forward to it where it
+is open; it is filled while it is the view in front and has a dot while it is open in this space.
+What is kept is per vault on this machine (`holi.dock.kept.<remote>`). A kept file that is renamed
+or moved in Holi stays in the dock under its new path, as its tabs do (`retargetTabsAtom`). One
+whose file is gone (deleted, or renamed outside Holi) is hidden rather than removed, so a file that
+comes back is in the dock again.
+
+Then **+**, a New tab (⌘T; a session while the sidebar is on Agents), and **⋮**: Split view,
+Separate (with a split in front), Reopen closed tab and Close all tabs.
+
+**Before the apps**, at the dock's start: the account's avatar, whose menu is the profile
+([sidebar](sidebar.md)), and **Search** (⌘K), which opens the
+[command menu](command-palette.md).
 
 ## Agents in the dock
 
@@ -111,12 +141,12 @@ toggles' glyphs always. See [status tray and bottom panel](status-bar.md) for wh
 - **State.** `state/spaces.ts` holds the rules as pure functions over a `VaultSpaces` (`{spaces,
 active}`, each space `{id, name, ws}` with a `ShellWorkspace`). `state/shell-tabs.ts` owns each
   vault's spaces and has the one writer (`updateSpacesAtom`). `shellWorkspaceAtom` is the active
-  space's workspace, so the strip, the splits and every opener work on the space in front without
+  space's workspace, so the dock's apps, the splits and every opener work on the space in front without
   knowing spaces exist.
 - **The band** is `features/dock/dock.tsx`: a 48px `footer` on the chrome's glass
-  (`data-slot="app-chrome"`), at the foot of the main column under every view, split, the bottom
-  panel and the drawers. In a narrow window (the mobile layout) it drops the branch, sync and panel
-  toggles, as the status bar was not drawn there at all.
+  (`data-slot="app-chrome"`), at the foot of the window under the sidebar, every view, split, the
+  bottom panel and the drawers. In a narrow window (the mobile layout) the tray holds only what
+  plugins add, and nothing in the dock drags.
 - **The plugin seam.** Core draws the pills and knows nothing of sessions: the Agents mode gives it
   one component, `agentsMode.spaceAgents`, drawn inside each pill with the space's id, and each pill
   carries `data-space`, which is how a dragged orb finds the space under the pointer. The agent reads
@@ -131,10 +161,17 @@ active}`, each space `{id, name, ws}` with a `ShellWorkspace`). `state/shell-tab
 - A session or surface tab is open once per vault; everything else is per space.
 - Closing a space never closes a tab.
 - Only what survives a restart is stored, and what is read back is validated.
-- The launcher holds places, not actions: everything in it opens a tab.
+- An app has one place in the dock, open or not. Nothing else in the window opens or switches
+  apps.
+- An app or a shortcut that is not in front is a place, not an action: a press opens its tab or
+  brings it forward.
 
 ## Rejected
 
+- **The open apps as a strip in the title band, with a launcher of places in the dock:** an app
+  then stood in two rows, one to open it and one to switch to it, and the sidebar's sections were
+  a third. With the sidebar's spine that was four bands of chrome around the page. One row at the
+  foot holds an app whether it is open or not.
 - **Free-floating agent bubbles** (what this replaced): any position is as good as another, so there
   was nowhere to look for an agent, and a bubble over the page had to step aside from what was under
   it.
@@ -150,10 +187,13 @@ active}`, each space `{id, name, ws}` with a `ShellWorkspace`). `state/shell-tab
 
 ## Code
 
-- `apps/desktop/src/renderer/src/state/spaces.ts`, `shell-tabs.ts`, `dock-kept.ts`
-- `apps/desktop/src/renderer/src/features/dock/`: `dock.tsx`, `launcher.tsx`, `space-switcher.tsx`
+- `apps/desktop/src/renderer/src/state/spaces.ts`, `shell-tabs.ts`, `dock-kept.ts`, `app-groups.ts`
+  (`dockApps`)
+- `apps/desktop/src/renderer/src/features/dock/`: `dock.tsx`, `dock-apps.tsx`, `use-dock-apps.ts`, `dock-item.tsx`,
+  `space-switcher.tsx`
+- `apps/desktop/src/renderer/src/features/sidebar/account-menu.tsx`: the account, at the dock's start
 - `apps/desktop/src/renderer/src/features/status-bar/status-bar.tsx`: `StatusTray`
-- `apps/desktop/src/renderer/src/features/shell/tab-strip.tsx`: Move to space, Keep in dock
+- `apps/desktop/src/renderer/src/features/shell/tab-place-items.tsx`: Move to space, Keep in dock
 - `apps/desktop/src/plugins/agent/renderer/dock/`: `space-agents.tsx`, `space-members.ts`,
   `agent-tray.tsx`, `agent-dock.tsx` (the cards' layer), `chat-card.tsx`, `dock-panels.tsx`,
   `dock.css`

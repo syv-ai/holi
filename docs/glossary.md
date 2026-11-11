@@ -62,28 +62,31 @@ lead, dates, milestones and About. There is one per vault. See [planning](featur
 
 ### Space
 
-One of the named groups a vault's open tabs are split into, each with a strip of open apps of its
-own; one is in front. An agent session sits in a space. Machine-local, never synced. Not a project: a project
+One of the named groups a vault's open tabs are split into, each with open apps of its own in the
+dock; one is in front. An agent session sits in a space. Machine-local, never synced. Not a project: a project
 is the vault.
 
 ### Open app
 
-What the strip in the title band shows: the open tabs that belong to one app, as one thing. Every
-open document is the app Files, every session Agents, a surface's pages that surface; the board,
-Settings, a vault app or a split view is an app of its own. The app in front shows its items to
-switch between; the others are a chip each. Read off the open tabs, never stored. See
-[tabs and split view](features/tabs-panes.md).
+The open tabs that belong to one app, as one thing in the dock. Every open document is the app
+Files, and so is a New tab; every session is Agents, a surface's pages that surface; the board,
+Settings, a vault app or a split view is an app of its own. The app in front is filled and shows
+its items in a pill to switch between; the others are an icon with a dot each. Read off the open
+tabs, never stored. See [tabs and split view](features/tabs-panes.md).
 
-### Spine
+### Sidebar
 
-The slim strip on the window's left edge that is always there: the sidebar's sections, Search, New
-document and the account. The section in front is a panel bulging out of it; folded, a small tab
-does. See [sidebar](features/sidebar.md).
+The panel of the app in front, bulging out of the window's left edge: the file tree for Files, the
+Agents side for Agents, Settings' sections for Settings. An app that is its view alone (the board,
+Mail, a vault app) folds it. Folded, it is gone, and a small **tab** on the window's edge brings
+it back. See [sidebar](features/sidebar.md).
 
 ### Dock
 
-The band at the foot of the window: the launcher, the vault's spaces with their agents inside, and
-the status tray.
+The band at the foot of the window, across its whole width: the account and Search, every app
+(open or not, the one in front with its open items beside it), the shortcuts a person keeps, the
+vault's spaces with their agents inside, and the status tray. See
+[the dock and spaces](features/dock.md).
 
 ### Autosave commit
 

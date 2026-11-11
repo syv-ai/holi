@@ -101,8 +101,12 @@ screen.
 - **The focused widget wins.** A key it handled (`defaultPrevented`) is not a shortcut, which is how
   the editor's ⌘B stays bold. shadcn's sidebar had its own ⌘B listener; it is removed, or the
   sidebar would toggle twice.
-- **⌘B in an app only opens the sidebar.** With Mail or Calendar in front, ⌘B shows or hides the
-  files sidebar as it does anywhere, and the app stays in front, so there is nothing to confirm.
+- **⌘B in an app only opens the sidebar.** An app that is its view alone (the board, Mail, a
+  vault app) folds the sidebar while it is in front ([sidebar](sidebar.md)). ⌘B still shows or
+  hides it there as it does anywhere, and the app stays in front, so there is nothing to confirm.
+- **⇧⌘E and ⇧⌘A choose the sidebar's list.** The list follows the app in front, the files for
+  Files and the Agents side for Agents; these two put the files or the Agents side there and
+  bring the sidebar out, whatever is in front.
 - **⌘N is the side's own new.** On the Vault side a document; on the Agents side a session in
   the default agent (the mode's `newSession`). One binding, so the two never fire together.
 - **Behind a dialog** only the dialog toggles fire (⌘K, ⌘/, `?`): ⌘N must not make a document
@@ -115,10 +119,10 @@ screen.
   the terminal too (`inTerminal`) and before it (`capture`), so the agent never gets the Tab or the
   Escape. The list is most recently used first, so a quick ⌃Tab goes back to the tab you were
   just in. Run from the dialog it goes there at once.
-- **The tab keys act on the one strip** ([tabs and split view](tabs-panes.md)): the switcher
-  goes over its entries, most recently used first, a split counting as one; ⌘1–9 go over the open apps in strip order, each coming forward on the item it last showed; ⌥⌘W closes every tab. **⌘W closes the
+- **The tab keys act on the open apps in the dock** ([tabs and split view](tabs-panes.md)): the switcher
+  goes over the open entries, most recently used first, a split counting as one; ⌘1–9 go over the open apps in the dock's order, left to right (apps with nothing open are not counted), each coming forward on the item it last showed; ⌥⌘W closes every tab. **⌘W closes the
   view in front:** the focused member inside a split (a 2-split turns back into a tab), the tab
-  otherwise. ⌘T opens a New tab at the strip's end, or while the sidebar is on Agents starts a
+  otherwise. ⌘T opens a New tab after everything open, or while the sidebar is on Agents starts a
   session in the default agent, as + does.
 - **⌥-click opens beside.** ⌥-click (or ⌥↩) a document, a session, a search result or a link and
   it opens in split view beside what is in front, up to four views; the dialog lists it as a
