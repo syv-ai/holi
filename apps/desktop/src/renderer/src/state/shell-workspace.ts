@@ -750,16 +750,15 @@ export function setShares(ws: ShellWorkspace, splitId: string, shares: number[])
 
 // ------------------------------------------------------------------ files
 
-/** A moved document's tab follows it to its new path: as a tab, inside a
- *  split, in front, and in Reopen. So does a folder document's (a vault app,
- *  a plugin's deck): the moves name files, so it follows its entry file, and
- *  only to a directory its claim still matches. A file dragged out of an
- *  expanded folder document is not the document moving. */
-export function retargetTabs(
-  ws: ShellWorkspace,
+/** Where a tab's key goes when files move: a document's to its new path, a
+ *  folder document's (a vault app, a plugin's deck) with its entry file,
+ *  since the moves name files, and only to a directory its claim still
+ *  matches. A file dragged out of an expanded folder document is not the
+ *  document moving. Any other key comes back as it is. */
+export function retargetKey(
   moves: readonly { from: string; to: string }[],
   folders: readonly FolderSurface[] = [],
-): ShellWorkspace {
+): (key: string) => string {
   const to = new Map(moves.map((m) => [tabKey(tabForPath(m.from)), tabKey(tabForPath(m.to))]))
   const paths = new Map(moves.map((m) => [m.from, m.to]))
   /** Where the folder document at `path`, opened in `surface`, went. */
@@ -771,7 +770,7 @@ export function retargetTabs(
     const moved = dest.slice(0, -folder.entry.length - 1)
     return folder.match(moved) ? moved : null
   }
-  const move = (key: string): string => {
+  return (key) => {
     const moved = to.get(key)
     if (moved !== undefined) return moved
     const tab = parseTabKey(key)
@@ -785,6 +784,16 @@ export function retargetTabs(
     }
     return key
   }
+}
+
+/** A moved document's tab follows it to its new path (`retargetKey`): as a
+ *  tab, inside a split, in front, and in Reopen. */
+export function retargetTabs(
+  ws: ShellWorkspace,
+  moves: readonly { from: string; to: string }[],
+  folders: readonly FolderSurface[] = [],
+): ShellWorkspace {
+  const move = retargetKey(moves, folders)
   const has = (key: string) => move(key) !== key
   const inClosed = ws.closed.some((c) => (typeof c === 'string' ? has(c) : c.views.some(has)))
   if (!allTabs(ws).some(has) && !inClosed) return ws

@@ -5,6 +5,7 @@
 import { createStore } from 'jotai'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { dockKeptAtom, keepable } from '@/state/dock-kept'
+import { retargetTabsAtom } from '@/state/shell-tabs'
 import { tabKey, type TabDescriptor } from '@/state/tab-descriptor'
 import { activeRemoteAtom } from '@/state/vaults'
 
@@ -108,5 +109,32 @@ describe('dockKeptAtom', () => {
   ])('reads a stored value that is %s as what of it is valid', (_what, stored, expected) => {
     localStorage.setItem('holi.dock.kept.o/a', stored)
     expect(storeFor('o/a').get(dockKeptAtom)).toEqual(expected)
+  })
+})
+
+describe('a kept file that moves', () => {
+  it('stays in the dock under its new path, where it was in the order', () => {
+    const store = storeFor('o/a')
+    for (const key of [PLAN, BUDGET, 'holi:graph']) store.set(dockKeptAtom, key)
+    store.set(retargetTabsAtom, [{ from: PLAN, to: 'Notes/Roadmap.md' }])
+    expect(store.get(dockKeptAtom)).toEqual(['Notes/Roadmap.md', BUDGET, 'holi:graph'])
+    expect(storeFor('o/a').get(dockKeptAtom)).toEqual(['Notes/Roadmap.md', BUDGET, 'holi:graph'])
+  })
+
+  it('is kept once when it lands on a path that is kept already', () => {
+    const store = storeFor('o/a')
+    for (const key of [PLAN, 'Notes/Roadmap.md']) store.set(dockKeptAtom, key)
+    store.set(retargetTabsAtom, [{ from: PLAN, to: 'Notes/Roadmap.md' }])
+    expect(store.get(dockKeptAtom)).toEqual(['Notes/Roadmap.md'])
+  })
+
+  it('writes nothing when no kept file moved', () => {
+    const store = storeFor('o/a')
+    store.set(dockKeptAtom, PLAN)
+    const stored = localStorage.getItem('holi.dock.kept.o/a')
+    localStorage.removeItem('holi.dock.kept.o/a')
+    store.set(retargetTabsAtom, [{ from: 'Notes/Other.md', to: 'Notes/Else.md' }])
+    expect(localStorage.getItem('holi.dock.kept.o/a')).toBeNull()
+    expect(stored).toBe(JSON.stringify([PLAN]))
   })
 })

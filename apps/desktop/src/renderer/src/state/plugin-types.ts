@@ -578,14 +578,13 @@ export interface AgentsSlot {
  * An item of the status tray at the end of the dock
  * (docs/features/status-bar.md). Its `Component` draws itself, usually as a
  * `StatusBarItem`, and renders nothing when it has nothing true to say.
- * Left items lead the tray and right items follow them, before core's
- * branch, sync, Terminal and Output; within a side, lower `order` first.
+ * Plugins' items lead the tray, lower `order` first, before core's branch,
+ * sync, Terminal and Output.
  *
  * @public
  */
 export interface StatusItem {
   id: string
-  side: 'left' | 'right'
   order?: number
   Component: ComponentType
 }

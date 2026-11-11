@@ -6,8 +6,8 @@ import type { HeldBackFile } from '../../../main/vault/large-files'
 import type { RendererPlugin } from '@/state/plugin-types'
 import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
 import { flushSync } from 'react-dom'
-import { everyWorkspaceAtom } from './shell-tabs'
-import { retargetTabs as retargetShellTabs, closeTabsWhere } from './shell-workspace'
+import { everyWorkspaceAtom, retargetTabsAtom } from './shell-tabs'
+import { closeTabsWhere } from './shell-workspace'
 import { tabPath } from './tab-descriptor'
 import { trpc } from '@/lib/trpc'
 // A cycle (`plugins` reads `activeRemoteAtom`), safe because neither module
@@ -16,7 +16,6 @@ import { openDocumentAtom } from './open-document'
 // A cycle too (`document-runs` reads `activeRemoteAtom`), safe the same way.
 import { documentRunsAtom } from './document-runs'
 import { settledRect } from '@/lib/settled-rect'
-import { folderSurfacesAtom } from './plugins'
 
 type JotaiStore = ReturnType<typeof createStore>
 
@@ -355,9 +354,7 @@ export const renameNoteAtom = atom(
         ...(localLinksOnly === true ? { localLinksOnly } : {}),
       })
       flushSync(() => {
-        set(everyWorkspaceAtom, (ws) =>
-          retargetShellTabs(ws, [{ from, to }], get(folderSurfacesAtom)),
-        )
+        set(retargetTabsAtom, [{ from, to }])
       })
       await set(loadSnapshotAtom)
       await trpc.sync.commitNow.mutate()
@@ -394,7 +391,7 @@ export const moveNotesAtom = atom(
       await flushAllBuffers()
       await trpc.notes.move.mutate({ remote, moves, folders })
       flushSync(() => {
-        set(everyWorkspaceAtom, (ws) => retargetShellTabs(ws, moves, get(folderSurfacesAtom)))
+        set(retargetTabsAtom, moves)
       })
       await set(loadSnapshotAtom)
       await trpc.sync.commitNow.mutate()

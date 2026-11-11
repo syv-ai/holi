@@ -341,7 +341,7 @@ describe('status tray', () => {
     store.set(installedPluginsAtom, [
       {
         info: { id: 'x', label: 'X', default: true, builtIn: true },
-        statusItems: [{ id: 'hi', side: 'right', Component: () => <span>2 working</span> }],
+        statusItems: [{ id: 'hi', Component: () => <span>2 working</span> }],
       },
     ])
     expect(store.get(runningPluginsAtom)).toHaveLength(1)

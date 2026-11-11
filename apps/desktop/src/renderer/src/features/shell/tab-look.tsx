@@ -21,7 +21,7 @@ import { parseTabKey } from '@/state/tab-descriptor'
 import { basename } from '@/lib/tree-paths'
 
 import type { HeaderTab } from './tab-strip'
-import { useLauncherApps } from '@/features/dock/launcher-apps'
+import { useLauncherApps } from '@/hooks/use-launcher-apps'
 
 type LookUp = (selection: { owner: string; id: string }) => AgentsTabLook | undefined
 

@@ -57,8 +57,10 @@ vault's files and nothing else.
 
 After a hairline, **what the person keeps there**: any document, vault app, the graph or Settings,
 added from its tab's menu (Keep in dock) and removed from the same menu or the item's own (Remove
-from dock). Kept per vault on this machine (`holi.dock.kept.<remote>`). A kept file that has been
-deleted or renamed is hidden rather than removed, so an undone rename brings it back.
+from dock). Kept per vault on this machine (`holi.dock.kept.<remote>`). A kept file that is renamed
+or moved in Holi stays in the dock under its new path, as its tabs do (`retargetTabsAtom`). One whose
+file is gone (deleted, or renamed outside Holi) is hidden rather than removed, so a file that comes
+back is in the dock again.
 
 An item is its glyph with a tooltip naming it. One press opens it in the space in front, or comes
 forward to it where it is open there; ⌥ opens it beside what is in front, and Board, Apps and a kept
@@ -82,10 +84,11 @@ else, so the agents working on a piece of work are always in the same place, nex
 
 **Which space a session sits in.** The space in front when the session is first seen: describe a task
 in Research and its orb appears in Research. It stays there until it is moved, across restarts
-(`holi.agent-dock.spaces`, row key → space id). Nothing takes a row out of a space automatically; one
-whose space has been closed is drawn in the vault's first space. Where the orb sits and where the
-session's tab is open are independent: the orb is where the work belongs, the tab is where you are
-reading it.
+(`holi.agent-dock.spaces`, row key → space id). Nothing takes an open row out of a space
+automatically; one whose space has been closed is drawn in the vault's first space. The record holds
+300 rows, and past that the oldest rows that are no longer open are forgotten. Where the orb sits
+and where the session's tab is open are independent: the orb is where the work belongs, the tab is
+where you are reading it.
 
 **The tray's two.** At the start of the status tray, **New task** (`⌘J`): one field, Enter starts a
 session in the default agent with the description as its first turn, and the card stays on that

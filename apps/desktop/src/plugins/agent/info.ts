@@ -20,7 +20,7 @@ export const AGENT_INFO: PluginInfo = {
       key: 'dock',
       label: 'Agent dock',
       explanation:
-        'Your open sessions float as orbs in the bottom right of every tab: hover to see them all, press a face to peek at one, its name to open it in full. Off, they are only on the Agents side.',
+        'Your open sessions sit as orbs inside their space in the dock, with New task and the Inbox beside them: press an orb for its chat, twice to open it as a tab. Off, they are only on the Agents side.',
       type: { kind: 'boolean' },
       default: true,
       target: 'local',

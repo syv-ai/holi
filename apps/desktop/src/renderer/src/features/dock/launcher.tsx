@@ -13,7 +13,7 @@ import { IconButton } from '@/composites/icon-button'
 import { useTabLook } from '@/features/shell/tab-look'
 import { TabMark } from '@/features/shell/tab-strip'
 import { useTabDragSource } from '@/features/shell/use-tab-drag'
-import { useLauncherApps } from './launcher-apps'
+import { useLauncherApps } from '@/hooks/use-launcher-apps'
 import type { SidebarApp } from '@/plugin-api'
 import { dockKeptAtom } from '@/state/dock-kept'
 import { surfacesAtom } from '@/state/plugins'
@@ -111,8 +111,9 @@ function AppItem({
   )
 }
 
-/** What the person keeps in the dock, after a hairline. One whose file has
- *  gone is hidden, not removed, so an undone rename brings it back. */
+/** What the person keeps in the dock, after a hairline. One whose file is
+ *  gone is hidden, not removed, so a file that comes back is in the dock
+ *  again; a rename in Holi moves the kept key with it (`retargetTabsAtom`). */
 function KeptItems({
   activeId,
   open,

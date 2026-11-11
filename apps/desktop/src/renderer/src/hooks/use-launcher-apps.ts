@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai'
 import { useMemo } from 'react'
 
-import type { SidebarApp } from '@/plugin-api'
+import type { SidebarApp } from '@/state/plugin-types'
 import { runningPluginsAtom } from '@/state/plugins'
 
 /** Every running plugin's apps (Mail, Calendar), in their order: what the

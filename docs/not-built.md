@@ -12,7 +12,7 @@ folding its reasoning into the owning page.
 
 **Surfacing a pre-commit hook's failure when no session made the commit.** What the transforms
 say on a commit an agent session made goes to that session ([agent-sessions](features/agent-sessions.md)); on
-Holi's own commits it is only in `.holi/state/hooks.local.log`. The sync status bar does not show
+Holi's own commits it is only in `.holi/state/hooks.local.log`. The status tray's sync item does not show
 it.
 
 **A cap on concurrent sessions.** A vault can run any number.

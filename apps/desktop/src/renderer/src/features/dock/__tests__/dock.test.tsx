@@ -186,7 +186,7 @@ test('a tab moves to another space from its menu', async () => {
   expect(store.get(vaultSpacesAtom).active).toBe(main)
 })
 
-test('a tab dragged from the strip onto a space’s pill moves there', () => {
+test('a tab dragged from the strip onto a space’s pill moves there', async () => {
   const { store } = setup(['notes/Plan.md'])
   const main = store.get(vaultSpacesAtom).active
   act(() => store.set(vaultSpacesAtom, (vs) => selectSpace(addSpace(vs, 'r', 'Research'), main)))
@@ -200,6 +200,9 @@ test('a tab dragged from the strip onto a space’s pill moves there', () => {
   fireEvent.dragOver(pill, { dataTransfer })
   expect(pill).toHaveAttribute('data-drop')
   fireEvent.drop(pill, { dataTransfer })
-  expect(allTabs(store.get(vaultSpacesAtom).spaces[1]!.ws)).toEqual(['notes/Plan.md'])
   expect(pill).not.toHaveAttribute('data-drop')
+  // As from the menu, the move waits for the open editors to be saved.
+  await vi.waitFor(() =>
+    expect(allTabs(store.get(vaultSpacesAtom).spaces[1]!.ws)).toEqual(['notes/Plan.md']),
+  )
 })

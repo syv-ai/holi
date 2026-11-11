@@ -47,7 +47,7 @@ export const transcribeRenderer: RendererPlugin = {
   // After Agenda, before Agents.
   rail: [{ surface: MEETINGS_SURFACE, order: 55, live: recordingAtom }],
   commandMenu: { entries: meetingMenuEntriesAtom, run: runMeetingMenuEntryAtom },
-  statusItems: [{ id: 'recording', side: 'left', order: 10, Component: RecordingStatusItem }],
+  statusItems: [{ id: 'recording', order: 5, Component: RecordingStatusItem }],
   leaveGuard: atom((get) =>
     get(recordingAtom) ? 'A meeting is recording. Leaving this vault stops it.' : null,
   ),

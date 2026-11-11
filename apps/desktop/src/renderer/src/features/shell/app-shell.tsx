@@ -18,8 +18,8 @@ import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
 import { appModeAtom } from '@/state/app-mode'
-import { folderSurfacesAtom, runningPluginsAtom } from '@/state/plugins'
-import { everyWorkspaceAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
+import { runningPluginsAtom } from '@/state/plugins'
+import { retargetTabsAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 // Split tabs (docs/features/tabs-panes.md): one strip, a split being one
 // entry of it.
 import {
@@ -33,7 +33,6 @@ import {
   openNewTab as openNewTabIn,
   openTab as openTabIn,
   reopenClosed,
-  retargetTabs as retargetTabsIn,
   selectEntry,
   separate,
   setShares,
@@ -44,7 +43,6 @@ import { openingBeside } from '@/state/alt-open'
 import { AGENTS_HOME_KEY, parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { activeRemoteAtom } from '@/state/vaults'
-import type { Move } from '@/lib/tree-actions'
 import { saveBeforeClosing } from '@/lib/buffer-registry'
 import { useShortcutDispatcher } from '@/hooks/use-shortcuts'
 import { useActivityLog } from '@/state/activity'
@@ -57,7 +55,7 @@ import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { Dock } from '@/features/dock/dock'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
-import { useLauncherApps } from '@/features/dock/launcher-apps'
+import { useLauncherApps } from '@/hooks/use-launcher-apps'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { MobileHeader } from './mobile-header'
@@ -80,10 +78,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
   /** The tab strip and its splits, this vault's (`state/shell-tabs.ts`). */
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
-  const setEveryWs = useSetAtom(everyWorkspaceAtom)
+  /** A moved file's tab follows it to its new path, splits included, in
+   *  every space that has it open; so does what the dock keeps of it. */
+  const retargetTabs = useSetAtom(retargetTabsAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const tabForPath = useAtomValue(shellTabForPathAtom)
-  const folders = useAtomValue(folderSurfacesAtom)
   /** The key a sidebar row, a search hit or a plugin's request opens: a view's
    *  own key (the board), or a vault path's tab, which a plugin's folder
    *  document (a deck) opens as its surface. */
@@ -189,12 +188,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     const beside = openingBeside()
     setWs((w) => (beside ? openInSplit(w, key) : openTabIn(w, key)))
     setMobileNavOpen(false)
-  }
-
-  /** A moved file's tab follows it to its new path, splits included, in
-   *  every space that has it open. */
-  function retargetTabs(moves: Move[]) {
-    setEveryWs((w) => retargetTabsIn(w, moves, folders))
   }
 
   /** Split tabs: a sized member of the active split was resized; it takes

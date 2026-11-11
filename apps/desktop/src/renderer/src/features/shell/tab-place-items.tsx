@@ -1,4 +1,4 @@
-import { useAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ArrowRightLeftIcon, PinIcon, PinOffIcon } from 'lucide-react'
 
 import {
@@ -8,11 +8,9 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from '@/components/ui/context-menu'
-import { saveBeforeClosing } from '@/lib/buffer-registry'
 import { dockKeptAtom, keepable } from '@/state/dock-kept'
-import { vaultSpacesAtom } from '@/state/shell-tabs'
+import { moveTabToSpaceAtom, vaultSpacesAtom } from '@/state/shell-tabs'
 import { moveTabToSpace } from '@/state/spaces'
-import { parseTabKey } from '@/state/tab-descriptor'
 
 /**
  * Where a tab can go besides its strip (docs/features/dock.md), as items of
@@ -21,10 +19,10 @@ import { parseTabKey } from '@/state/tab-descriptor'
  * come back to).
  */
 export function TabPlaceItems({ tab }: { tab: string }) {
-  const [vs, change] = useAtom(vaultSpacesAtom)
+  const vs = useAtomValue(vaultSpacesAtom)
+  const moveTo = useSetAtom(moveTabToSpaceAtom)
   const [kept, toggleKept] = useAtom(dockKeptAtom)
-  const others =
-    parseTabKey(tab)?.kind === 'new' ? [] : vs.spaces.filter((space) => space.id !== vs.active)
+  const others = vs.spaces.filter((space) => moveTabToSpace(vs, tab, space.id) !== vs)
   const canKeep = keepable(tab)
   if (others.length === 0 && !canKeep) return null
   return (
@@ -37,15 +35,7 @@ export function TabPlaceItems({ tab }: { tab: string }) {
           </ContextMenuSubTrigger>
           <ContextMenuSubContent className="w-44">
             {others.map((space) => (
-              <ContextMenuItem
-                key={space.id}
-                // It leaves this strip, so its editor is saved first, as on a close.
-                onSelect={() =>
-                  void saveBeforeClosing(() =>
-                    change((spaces) => moveTabToSpace(spaces, tab, space.id)),
-                  )
-                }
-              >
+              <ContextMenuItem key={space.id} onSelect={() => moveTo(tab, space.id)}>
                 {space.name}
               </ContextMenuItem>
             ))}

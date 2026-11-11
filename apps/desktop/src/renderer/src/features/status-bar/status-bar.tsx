@@ -322,15 +322,9 @@ export function StatusTray({ compact = false }: { compact?: boolean }) {
       statusItems.map((item) => ({ ...item, key: `${info.id}:${item.id}` })),
     )
     .sort((a, b) => (a.order ?? 100) - (b.order ?? 100))
-  // A plugin's `left` items lead the tray and its `right` ones follow them,
-  // each side in its own order.
-  const ordered = [
-    ...items.filter((item) => item.side === 'left'),
-    ...items.filter((item) => item.side === 'right'),
-  ]
   return (
     <>
-      {ordered.map(({ key, Component }) => (
+      {items.map(({ key, Component }) => (
         <Component key={key} />
       ))}
       {compact ? null : (

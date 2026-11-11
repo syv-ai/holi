@@ -94,7 +94,7 @@ screen.
   copies; `?` and F2 are characters or the field's own there. In the terminal no Control key fires:
   those are the terminal's (Claude Code's own keys included), and on a Mac ⌘ is free because xterm
   leaves Command alone. The exceptions are ⌃Tab (the tab switcher, below) and ⌃\`, which toggles
-  the bottom panel ([status bar](status-bar.md)) and is marked `inTerminal`, so the panel closes
+  the bottom panel ([status tray and bottom panel](status-bar.md)) and is marked `inTerminal`, so the panel closes
   from inside the shell it shows; the panel's xterm hands it back rather than typing it. The panel keys are VS
   Code's, registered by the panel itself, and clash with nothing in the menu or the table (⌘\` is
   macOS's window cycling, so the toggle is on Control).

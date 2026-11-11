@@ -9,8 +9,9 @@ import { createStore, Provider } from 'jotai'
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { changedDocsAtom, docTabs, sawText, useDocChangeMarks } from '../doc-changes'
-import { shellWorkspaceAtom } from '../shell-tabs'
+import { shellWorkspaceAtom, vaultSpacesAtom } from '../shell-tabs'
 import { emptyWorkspace, openTab, selectEntry } from '../shell-workspace'
+import { addSpace, selectSpace } from '../spaces'
 import { activeRemoteAtom, snapshotAtom } from '../vaults'
 
 const read = vi.fn<(input: { remote: string; path: string }) => Promise<string>>()
@@ -70,4 +71,28 @@ test('a new time with the same text, or only the tidy, is not a change', async (
   await waitFor(() => expect(read).toHaveBeenCalled())
   await act(async () => {})
   expect(store.get(changedDocsAtom).size).toBe(0)
+})
+
+test('the mark outlasts a visit to another space', async () => {
+  sawText(REMOTE, PLAN, '# Q4\n\nShip it.\n')
+  const { store, at } = setup()
+  const home = store.get(vaultSpacesAtom).active
+  read.mockResolvedValue('# Q4\n\nShip it.\n\nAnd the agent added this.\n')
+  act(() => at('2026-10-25T10:05:00Z'))
+  await waitFor(() => expect(store.get(changedDocsAtom)).toEqual(new Set([PLAN])))
+
+  act(() => store.set(vaultSpacesAtom, (spaces) => addSpace(spaces, 'research', 'Research')))
+  expect(store.get(vaultSpacesAtom).active).toBe('research')
+  expect(store.get(changedDocsAtom)).toEqual(new Set([PLAN]))
+  act(() => store.set(vaultSpacesAtom, (spaces) => selectSpace(spaces, home)))
+  expect(store.get(changedDocsAtom)).toEqual(new Set([PLAN]))
+})
+
+test('a document that changes in a space behind is marked there', async () => {
+  sawText(REMOTE, PLAN, '# Q4\n\nShip it.\n')
+  const { store, at } = setup()
+  act(() => store.set(vaultSpacesAtom, (spaces) => addSpace(spaces, 'research', 'Research')))
+  read.mockResolvedValue('# Q4\n\nShip it.\n\nAnd the agent added this.\n')
+  act(() => at('2026-10-25T10:07:00Z'))
+  await waitFor(() => expect(store.get(changedDocsAtom)).toEqual(new Set([PLAN])))
 })

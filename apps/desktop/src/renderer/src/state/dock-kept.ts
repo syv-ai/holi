@@ -52,9 +52,23 @@ function writeKept(remote: string, kept: readonly string[]): void {
   }
 }
 
-/** Remote → its list, for each vault toggled since launch. A vault not in it
+/** Remote → its list, for each vault changed since launch. A vault not in it
  *  yet is read from storage. */
 const keptByVaultAtom = atom<Record<string, readonly string[]>>({})
+
+/** The one writer of the open vault's list; the same list back writes nothing. */
+const changeKeptAtom = atom(
+  null,
+  (get, set, change: (kept: readonly string[]) => readonly string[]): void => {
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return
+    const kept = get(keptByVaultAtom)[remote] ?? readKept(remote)
+    const next = change(kept)
+    if (next === kept) return
+    set(keptByVaultAtom, (all) => ({ ...all, [remote]: next }))
+    writeKept(remote, next)
+  },
+)
 
 /** The open vault's kept keys, in the order they were kept; empty with no
  *  vault. Writing a key toggles it. */
@@ -64,13 +78,15 @@ export const dockKeptAtom = atom(
     if (remote === null) return NONE
     return get(keptByVaultAtom)[remote] ?? readKept(remote)
   },
-  (get, set, key: string): void => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return
-    const kept = get(dockKeptAtom)
-    const next = toggleKept(kept, key)
-    if (next === kept) return
-    set(keptByVaultAtom, (all) => ({ ...all, [remote]: next }))
-    writeKept(remote, next)
-  },
+  (_get, set, key: string): void => set(changeKeptAtom, (kept) => toggleKept(kept, key)),
+)
+
+/** What is kept follows its file: written with where each key goes when
+ *  files move (`retargetKey`), so a renamed note stays in the dock. A key
+ *  that lands on one already kept is not kept twice. */
+export const retargetKeptAtom = atom(null, (_get, set, move: (key: string) => string): void =>
+  set(changeKeptAtom, (kept) => {
+    const moved = [...new Set(kept.map(move))]
+    return moved.length === kept.length && moved.every((key, i) => key === kept[i]) ? kept : moved
+  }),
 )

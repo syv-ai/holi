@@ -48,9 +48,9 @@ open. A switch writes the open buffers to disk, then `sync.switchBranch` settles
 switches (see [vaults and sync](vaults-sync.md), Branches); the snapshot is read again and the
 open editors reload from the new tree as after a pull.
 
-**The plugin slot.** `RendererPlugin.statusItems` lists `{id, side, order, Component}`; a plugin
+**The plugin slot.** `RendererPlugin.statusItems` lists `{id, order, Component}`; a plugin
 draws its item with `StatusBarItem` from `@/plugin-api` and renders nothing when it has nothing to
-say. Left items lead the tray and right items follow them, before the branch. The agent's item is New
+say. Plugins' items lead the tray, lower `order` first, before the branch. The agent's item is New
 task and the Inbox with its count ([the dock and spaces](dock.md), Agents in the dock).
 
 **The bottom panel** opens between the views and the dock. Its top edge is the resize

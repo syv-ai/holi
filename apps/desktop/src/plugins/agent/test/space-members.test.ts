@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   adopt,
   assign,
-  rowsIn,
   spaceMembersAtom,
   spaceOf,
   type SpaceMembers,
@@ -38,6 +37,17 @@ describe('adopt', () => {
     expect(adopt(members, keys, 's2')).toBe(members)
   })
 
+  test('past what is kept, an open row stays and a closed one goes instead', () => {
+    const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, 's1']))
+    // k0 is the oldest and still open (it is among the rows given).
+    const next = adopt(many, ['k0', 'new'], 's2')
+    expect(Object.keys(next)).toHaveLength(300)
+    expect(next.k0).toBe('s1')
+    expect(next.k1).toBeUndefined()
+    expect(next.k2).toBe('s1')
+    expect(next.new).toBe('s2')
+  })
+
   test('past what is kept, the oldest rows go', () => {
     const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, 's1']))
     const next = adopt(many, ['new'], 's2')
@@ -55,17 +65,6 @@ describe('spaceOf', () => {
     ['none, before a space adopted it', 'c', undefined],
   ])('%s', (_name, key, expected) => {
     expect(spaceOf({ a: 's2', b: 'closed' }, key, ['s1', 's2'])).toBe(expected)
-  })
-})
-
-describe('rowsIn', () => {
-  test("a space's rows, in the order given; a row with no space is in none", () => {
-    const rows = [{ key: 'a' }, { key: 'b' }, { key: 'c' }, { key: 'd' }, { key: 'new' }]
-    const members: SpaceMembers = { a: 's1', b: 's2', c: 's1', d: 'closed' }
-    const inSpace = (space: string) => rowsIn(rows, (r) => r.key, members, ['s1', 's2'], space)
-    expect(inSpace('s1')).toEqual([{ key: 'a' }, { key: 'c' }, { key: 'd' }])
-    expect(inSpace('s2')).toEqual([{ key: 'b' }])
-    expect(inSpace('closed')).toEqual([])
   })
 })
 

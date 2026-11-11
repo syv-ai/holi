@@ -14,7 +14,7 @@ import { FileView } from '@/features/files/file-view'
 import { GraphView } from '@/features/graph/graph-view'
 import { PlanningView } from '@/features/planning/planning-view'
 import { NewTabView } from './new-tab-view'
-import { useLauncherApps } from '@/features/dock/launcher-apps'
+import { useLauncherApps } from '@/hooks/use-launcher-apps'
 
 /**
  * What one tab shows (docs/features/tabs-panes.md): the view switch the shell

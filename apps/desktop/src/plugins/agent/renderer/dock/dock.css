@@ -296,15 +296,14 @@
   flex-shrink: 0;
   border: 1.5px dashed color-mix(in oklab, var(--foreground) 28%, transparent);
   border-radius: 9999px;
-  animation: dock-in 220ms var(--ease-settle) both;
+  animation: dock-in var(--motion-arrive) var(--ease-settle) both;
   transition:
-    border-color 140ms,
-    background-color 140ms,
-    scale 200ms var(--ease-settle);
+    background-color var(--motion-respond),
+    scale var(--motion-respond) var(--ease-settle);
 }
+/* Under the pointer it fills: state shows by ground, not by its border. */
 [data-slot='orb-landing'][data-over] {
-  border-color: var(--ring);
-  background: color-mix(in oklab, var(--ring) 16%, transparent);
+  background: color-mix(in oklab, var(--primary) 16%, transparent);
   scale: 1.1;
 }
 

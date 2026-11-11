@@ -1,7 +1,7 @@
 /**
  * Which space each of the agent's session rows sits in: its orb is drawn
  * inside that space's pill in the dock. Kept on this machine, by session row
- * key. Pure: the dock draws what `rowsIn` says and changes it only through
+ * key. Pure: the dock draws what `spaceOf` says and changes it only through
  * `assign` and `adopt`, each of which returns the members it was given when
  * nothing changes.
  *
@@ -17,9 +17,9 @@ import { atom } from 'jotai'
 /** Session row key → the id of the space the row sits in, oldest first. */
 export type SpaceMembers = Readonly<Record<string, string>>
 
-/** How many rows' spaces are kept. Past it the oldest go, so what is stored
- *  does not grow with every session there ever was; a row that old and still
- *  open joins the space in front again. */
+/** How many rows' spaces are kept, so what is stored does not grow with
+ *  every session there ever was. Past it the oldest rows that are not open
+ *  go; an open row goes only when more than this many are open at once. */
 const KEPT = 300
 
 /** A row moved to a space. */
@@ -27,8 +27,9 @@ export function assign(members: SpaceMembers, key: string, space: string): Space
   return members[key] === space ? members : { ...members, [key]: space }
 }
 
-/** The members with every one of `keys` in a space: a row that has none yet
- *  joins `active`, the space in front when it was first seen. */
+/** The members with every one of `keys`, the open rows, in a space: a row
+ *  that has none yet joins `active`, the space in front when it was first
+ *  seen. */
 export function adopt(
   members: SpaceMembers,
   keys: readonly string[],
@@ -37,7 +38,10 @@ export function adopt(
   const fresh = keys.filter((key) => members[key] === undefined)
   if (fresh.length === 0) return members
   const all = [...Object.entries(members), ...fresh.map((key): [string, string] => [key, active])]
-  return Object.fromEntries(all.slice(-KEPT))
+  const open = new Set(keys)
+  const closed = all.filter(([key]) => !open.has(key)).map(([key]) => key)
+  const dropped = new Set(closed.slice(0, Math.max(0, all.length - KEPT)))
+  return Object.fromEntries(all.filter(([key]) => !dropped.has(key)).slice(-KEPT))
 }
 
 /** The space a row sits in, among the vault's `spaces`: where it was put,
@@ -51,17 +55,6 @@ export function spaceOf(
   const space = members[key]
   if (space === undefined) return undefined
   return spaces.includes(space) ? space : spaces[0]
-}
-
-/** The rows that sit in `space`, in the order given. */
-export function rowsIn<T>(
-  rows: readonly T[],
-  keyOf: (row: T) => string,
-  members: SpaceMembers,
-  spaces: readonly string[],
-  space: string,
-): T[] {
-  return rows.filter((row) => spaceOf(members, keyOf(row), spaces) === space)
 }
 
 const STORED = 'holi.agent-dock.spaces'

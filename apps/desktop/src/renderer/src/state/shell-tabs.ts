@@ -17,17 +17,29 @@
 import { atom } from 'jotai'
 import { selectAtom } from 'jotai/utils'
 
-import { openInSplit, openTab, trackRecent, type ShellWorkspace } from './shell-workspace'
+import { saveBeforeClosing } from '@/lib/buffer-registry'
+
+import {
+  openInSplit,
+  openTab,
+  retargetKey,
+  retargetTabs,
+  trackRecent,
+  type ShellWorkspace,
+} from './shell-workspace'
 import {
   activeSpace,
   decodeSpaces,
   defaultSpaces,
   encodeSpaces,
+  moveTabToSpace,
   updateActive,
   updateEvery,
   type VaultSpaces,
 } from './spaces'
 import { openingBeside } from './alt-open'
+import { retargetKeptAtom } from './dock-kept'
+import { folderSurfacesAtom } from './plugins'
 import { tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 
@@ -118,6 +130,24 @@ export const shellWorkspaceAtom = atom(
 export const everyWorkspaceAtom = atom(null, (_get, set, change: WorkspaceChange): void =>
   set(vaultSpacesAtom, (vs) => updateEvery(vs, change)),
 )
+
+/** Files moved: their tabs follow in every space, and so does what the dock
+ *  keeps of them. The one place a move reaches what names a file by its key. */
+export const retargetTabsAtom = atom(
+  null,
+  (get, set, moves: readonly { from: string; to: string }[]): void => {
+    const folders = get(folderSurfacesAtom)
+    set(everyWorkspaceAtom, (ws) => retargetTabs(ws, moves, folders))
+    set(retargetKeptAtom, retargetKey(moves, folders))
+  },
+)
+
+/** Move a tab of the space in front to another space. Its view leaves this
+ *  strip, so its editor is saved first, as on a close; a save that fails
+ *  leaves the tab where it is. */
+export const moveTabToSpaceAtom = atom(null, (_get, set, key: string, to: string): void => {
+  void saveBeforeClosing(() => set(vaultSpacesAtom, (vs) => moveTabToSpace(vs, key, to)))
+})
 
 /** The open vault's spaces by id and name, and which is in front: what draws
  *  them without their tabs. The same object while none of that changed. */

@@ -35,7 +35,7 @@ import {
 import { agentSessionsAtom } from '../state/sessions'
 import { AgentOrb } from './agent-orb'
 import { subline } from './rows'
-import { assign, rowsIn, spaceMembersAtom, spaceOf } from './space-members'
+import { assign, spaceMembersAtom, spaceOf } from './space-members'
 import { dockChatAtom, dockDeletingAtom, dockPanelAtom, orbDragAtom } from './state'
 
 /** How many orbs a space shows before the rest are a count. */
@@ -46,7 +46,7 @@ const DRAG_PX = 5
 /** The space whose pill is under a point, by the `data-space` core puts on
  *  each pill. */
 function spaceAt(x: number, y: number): string | null {
-  for (const el of document.elementsFromPoint?.(x, y) ?? []) {
+  for (const el of document.elementsFromPoint(x, y)) {
     const pill = el.closest<HTMLElement>('[data-space]')
     if (pill !== null) return pill.dataset.space ?? null
   }
@@ -63,7 +63,7 @@ export function SpaceAgents({ space }: { space: string }): React.JSX.Element | n
   const setChat = useSetAtom(dockChatAtom)
   if (!enabled) return null
   const ids = spaces.map((s) => s.id)
-  const mine = rowsIn(rows, (row) => row.item.key, members, ids, space)
+  const mine = rows.filter((row) => spaceOf(members, row.item.key, ids) === space)
   /** Where a dragged orb from another space would land. */
   const landing = drag !== null && spaceOf(members, drag.key, ids) !== space
   if (mine.length === 0 && !landing) return null

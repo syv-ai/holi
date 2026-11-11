@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { IconButton } from '@/composites/icon-button'
 import { TAB_MIME, tabDragAtom } from '@/features/shell/use-tab-drag'
 import { runningPluginsAtom } from '@/state/plugins'
-import { vaultSpacesAtom } from '@/state/shell-tabs'
+import { moveTabToSpaceAtom, vaultSpacesAtom } from '@/state/shell-tabs'
 import { allTabs } from '@/state/shell-workspace'
 import {
   addSpace,
@@ -47,6 +47,7 @@ export function SpaceSwitcher() {
     ?.agentsMode?.spaceAgents
   const dragged = useAtomValue(tabDragAtom)
   const setDrag = useSetAtom(tabDragAtom)
+  const moveTo = useSetAtom(moveTabToSpaceAtom)
   const [renaming, setRenaming] = useState<string | null>(null)
   /** The pill a dragged tab is over, when dropping it there would move it. */
   const [dropOn, setDropOn] = useState<string | null>(null)
@@ -92,9 +93,9 @@ export function SpaceSwitcher() {
                   setDrag(null)
                   if (key === null) return
                   event.preventDefault()
-                  change((spaces) => moveTabToSpace(spaces, key, space.id))
+                  moveTo(key, space.id)
                 }}
-                className="bg-foreground/4 hover:bg-foreground/8 data-active:bg-foreground/12 data-drop:ring-ring motion-respond flex h-10 shrink-0 items-center gap-1 rounded-full px-1 data-drop:ring-2"
+                className="bg-foreground/4 hover:bg-foreground/8 data-active:bg-foreground/12 data-drop:bg-primary/15 motion-respond flex h-10 shrink-0 items-center gap-1 rounded-full px-1"
               >
                 {renaming === space.id ? (
                   <SpaceNameField
@@ -161,22 +162,21 @@ export function SpaceSwitcher() {
   )
 }
 
-/** A space's name, typed in place: Enter or leaving the field keeps it,
- *  Escape leaves it as it was. */
+/** A space's name, typed in place: Enter or leaving the field hands it
+ *  over (`renameSpace` decides whether it is a name), Escape leaves it. */
 function SpaceNameField({
   name,
   onDone,
 }: {
   name: string
-  /** The name typed, or null when it was left as it was. */
+  /** What was typed, or null for Escape. */
   onDone: (name: string | null) => void
 }) {
   const done = useRef(false)
   const finish = (value: string | null) => {
     if (done.current) return
     done.current = true
-    const typed = value?.trim() ?? ''
-    onDone(typed === '' || typed === name ? null : typed)
+    onDone(value)
   }
   return (
     <div className="w-32 px-1">

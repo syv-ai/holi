@@ -97,7 +97,7 @@ export const agentRenderer: RendererPlugin = {
   drawers: [TurnReview],
   // The cards the orbs and the tray open, over the page above the dock.
   floating: [AgentDock],
-  statusItems: [{ id: 'tray', side: 'right', order: 10, Component: AgentTray }],
+  statusItems: [{ id: 'tray', order: 10, Component: AgentTray }],
   leaveGuard: agentLeaveGuardAtom,
   // The agent's terminals and the session list's turn ends while the vault
   // is open.
