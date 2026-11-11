@@ -3,10 +3,13 @@
  * space keeps its own, and what a restart can bring back is on this machine.
  */
 import { createStore } from 'jotai'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { registerBuffer } from '@/lib/buffer-registry'
 
 import {
   everyWorkspaceAtom,
+  moveTabToSpaceAtom,
   openTabAtom,
   shellWorkspaceAtom,
   spaceListAtom,
@@ -200,5 +203,60 @@ describe('spaceListAtom', () => {
 
     store.set(vaultSpacesAtom, (vs) => selectSpace(vs, main))
     expect(store.get(spaceListAtom)).toEqual({ ...renamed, active: main })
+  })
+})
+
+describe('moving a tab to another space', () => {
+  /** A open in Main, a second space Work behind it, and an editor whose
+   *  save the test settles. */
+  function withUnsavedEditor() {
+    const store = storeFor('o/a')
+    store.set(shellWorkspaceAtom, (ws) => openTab(ws, A))
+    const { main, work } = addWork(store)
+    store.set(vaultSpacesAtom, (vs) => selectSpace(vs, main))
+    let saved!: () => void
+    let failed!: (error: Error) => void
+    const save = new Promise<void>((resolve, reject) => {
+      saved = resolve
+      failed = reject
+    })
+    const unregister = registerBuffer(() => save)
+    return { store, main, work, saved, failed, unregister }
+  }
+
+  it('waits for the open editors to be saved', async () => {
+    const { store, work, saved, unregister } = withUnsavedEditor()
+    store.set(moveTabToSpaceAtom, A, work)
+    expect(tabsBySpace(store)).toEqual({ Main: [A], Work: [] })
+    saved()
+    await vi.waitFor(() => expect(tabsBySpace(store)).toEqual({ Main: [], Work: [A] }))
+    unregister()
+  })
+
+  it('leaves the tab where it is when the save fails', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { store, work, failed, unregister } = withUnsavedEditor()
+    store.set(moveTabToSpaceAtom, A, work)
+    failed(new Error('disk full'))
+    await vi.waitFor(() => expect(logged).toHaveBeenCalled())
+    expect(tabsBySpace(store)).toEqual({ Main: [A], Work: [] })
+    unregister()
+    logged.mockRestore()
+  })
+
+  it('moves nothing when another space came forward during the save', async () => {
+    const { store, work, saved, unregister } = withUnsavedEditor()
+    // A is open in Work too: the space that comes forward holds the same key.
+    store.set(vaultSpacesAtom, (vs) => selectSpace(vs, work))
+    store.set(shellWorkspaceAtom, (ws) => openTab(ws, A))
+    store.set(vaultSpacesAtom, (vs) => addSpace(vs, 'review', 'Review'))
+    store.set(vaultSpacesAtom, (vs) => selectSpace(vs, store.get(vaultSpacesAtom).spaces[0]!.id))
+    store.set(moveTabToSpaceAtom, A, 'review')
+    store.set(vaultSpacesAtom, (vs) => selectSpace(vs, work))
+    saved()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await Promise.resolve()
+    expect(tabsBySpace(store)).toEqual({ Main: [A], Work: [A], Review: [] })
+    unregister()
   })
 })

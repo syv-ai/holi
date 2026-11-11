@@ -56,13 +56,19 @@ function writeKept(remote: string, kept: readonly string[]): void {
  *  yet is read from storage. */
 const keptByVaultAtom = atom<Record<string, readonly string[]>>({})
 
+/** The open vault's list: as changed since launch, else as stored. */
+const keptAtom = atom((get): readonly string[] => {
+  const remote = get(activeRemoteAtom)
+  return remote === null ? NONE : (get(keptByVaultAtom)[remote] ?? readKept(remote))
+})
+
 /** The one writer of the open vault's list; the same list back writes nothing. */
 const changeKeptAtom = atom(
   null,
   (get, set, change: (kept: readonly string[]) => readonly string[]): void => {
     const remote = get(activeRemoteAtom)
     if (remote === null) return
-    const kept = get(keptByVaultAtom)[remote] ?? readKept(remote)
+    const kept = get(keptAtom)
     const next = change(kept)
     if (next === kept) return
     set(keptByVaultAtom, (all) => ({ ...all, [remote]: next }))
@@ -73,11 +79,7 @@ const changeKeptAtom = atom(
 /** The open vault's kept keys, in the order they were kept; empty with no
  *  vault. Writing a key toggles it. */
 export const dockKeptAtom = atom(
-  (get): readonly string[] => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return NONE
-    return get(keptByVaultAtom)[remote] ?? readKept(remote)
-  },
+  (get): readonly string[] => get(keptAtom),
   (_get, set, key: string): void => set(changeKeptAtom, (kept) => toggleKept(kept, key)),
 )
 

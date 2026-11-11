@@ -10,7 +10,8 @@
  * the way the commit tidies (`differsBeyondTidy`). A tab never shown since it
  * opened is compared against what the file said the first time it was read.
  *
- * Kept for this window only, like the tabs themselves.
+ * Kept for this window only: a mark does not outlast a restart, though the
+ * tabs do.
  */
 import { useEffect, useRef } from 'react'
 import { atom, useAtomValue, useSetAtom } from 'jotai'

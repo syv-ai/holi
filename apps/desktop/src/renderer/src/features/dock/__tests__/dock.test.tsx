@@ -201,7 +201,6 @@ test('a tab dragged from the strip onto a space’s pill moves there', async () 
   expect(pill).toHaveAttribute('data-drop')
   fireEvent.drop(pill, { dataTransfer })
   expect(pill).not.toHaveAttribute('data-drop')
-  // As from the menu, the move waits for the open editors to be saved.
   await vi.waitFor(() =>
     expect(allTabs(store.get(vaultSpacesAtom).spaces[1]!.ws)).toEqual(['notes/Plan.md']),
   )

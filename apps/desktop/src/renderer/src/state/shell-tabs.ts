@@ -144,9 +144,14 @@ export const retargetTabsAtom = atom(
 
 /** Move a tab of the space in front to another space. Its view leaves this
  *  strip, so its editor is saved first, as on a close; a save that fails
- *  leaves the tab where it is. */
-export const moveTabToSpaceAtom = atom(null, (_get, set, key: string, to: string): void => {
-  void saveBeforeClosing(() => set(vaultSpacesAtom, (vs) => moveTabToSpace(vs, key, to)))
+ *  leaves the tab where it is. The move is from the space that was in front
+ *  when it was asked for: another one coming forward during the save calls
+ *  it off, as that space may hold the same key. */
+export const moveTabToSpaceAtom = atom(null, (get, set, key: string, to: string): void => {
+  const from = get(vaultSpacesAtom).active
+  void saveBeforeClosing(() =>
+    set(vaultSpacesAtom, (vs) => (vs.active === from ? moveTabToSpace(vs, key, to) : vs)),
+  )
 })
 
 /** The open vault's spaces by id and name, and which is in front: what draws
