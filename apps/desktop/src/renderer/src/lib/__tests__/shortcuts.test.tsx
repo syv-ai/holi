@@ -362,7 +362,7 @@ describe('the dialog runs a row', () => {
       </Provider>,
     )
     const field = await screen.findByRole('combobox', { name: 'Search keyboard shortcuts' })
-    const gotoRow = screen.getByRole('option', { name: /^Go to tab/ })
+    const gotoRow = screen.getByRole('option', { name: /^Go to app/ })
     expect(gotoRow).toHaveAttribute('aria-disabled', 'true')
     const gesture = screen.getByRole('option', { name: /^Split with a tab/ })
     expect(gesture).toHaveAttribute('aria-disabled', 'true')

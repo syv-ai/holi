@@ -175,7 +175,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: 'tab.goto',
-    label: 'Go to tab 1 to 8, or the last',
+    label: 'Go to app 1 to 8, or the last',
     group: 'Tabs',
     keys: ['⌘1', '⌘2', '⌘3', '⌘4', '⌘5', '⌘6', '⌘7', '⌘8', '⌘9'],
     display: '⌘1–9',

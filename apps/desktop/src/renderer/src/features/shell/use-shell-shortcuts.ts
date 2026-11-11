@@ -113,7 +113,7 @@ export function useShellShortcuts(shell: ShellActions): void {
       : undefined,
     'board.open': () => shell.open(BOARD_KEY),
     // ⌃Tab and ⌃⇧Tab are the tab switcher's (`tab-switcher.tsx`).
-    // ⌘9 is the last tab, as in a browser.
+    // Over the open apps, each as it was left; ⌘9 is the last.
     'tab.goto': (index) => {
       const id = index === 8 ? tabIds[tabIds.length - 1] : tabIds[index]
       if (id !== undefined) shell.selectTab(id)
