@@ -92,12 +92,12 @@ test("an app's last item, and an item behind, close as any entry does", () => {
 test('an app moves along the strip with every item it holds, in their order', () => {
   const ws = workspace(open(A), open(BOARD_KEY), open(B), open(MAIL))
   const order = (w: ShellWorkspace) => groupApps(w).map((group) => [group.id, group.members])
-  expect(order(moveApp(ws, FILES_APP, null))).toEqual([
+  expect(order(moveApp(ws, B, null))).toEqual([
     [BOARD_KEY, [BOARD_KEY]],
     [MAIL, [MAIL]],
     [FILES_APP, [A, B]],
   ])
-  expect(order(moveApp(ws, FILES_APP, MAIL))).toEqual([
+  expect(order(moveApp(ws, A, MAIL))).toEqual([
     [BOARD_KEY, [BOARD_KEY]],
     [FILES_APP, [A, B]],
     [MAIL, [MAIL]],
@@ -106,7 +106,8 @@ test('an app moves along the strip with every item it holds, in their order', ()
 
 test('an app dropped where it stands is the same workspace', () => {
   const ws = workspace(open(A), open(B), open(BOARD_KEY))
-  expect(moveApp(ws, FILES_APP, A)).toBe(ws)
-  expect(moveApp(ws, FILES_APP, BOARD_KEY)).toBe(ws)
+  expect(moveApp(ws, B, A)).toBe(ws)
+  expect(moveApp(ws, A, BOARD_KEY)).toBe(ws)
   expect(moveApp(ws, BOARD_KEY, null)).toBe(ws)
+  expect(moveApp(ws, C, null)).toBe(ws)
 })

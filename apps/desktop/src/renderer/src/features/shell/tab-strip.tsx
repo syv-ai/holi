@@ -99,6 +99,9 @@ function spoken(tab: HeaderTab): string {
   return tab.status === undefined ? tab.title : `${tab.title}, ${STATUS_WORDS[tab.status]}`
 }
 
+/** Beside the tab's own type in a chip's drag: the drag is its whole app. */
+const APP_MIME = 'application/x-holi-app'
+
 /** The groups of a workspace as the strip shows them: a drop that leaves
  *  this as it is would change nothing a person can see. */
 function shape(ws: ShellWorkspace): string {
@@ -133,20 +136,17 @@ export function TabStrip({
   /** Where a drag along the strip would land: before this entry, or at the
    *  strip's end. */
   const [dropBefore, setDropBefore] = useState<string | 'end' | null>(null)
-  /** The app whose chip is being dragged: a chip moves its whole app along
-   *  the strip, not only the item it would show. */
-  const [appDrag, setAppDrag] = useState<string | null>(null)
-  const chipDrag = (group: AppGroup) => {
-    const source = dragSource(group.current)
+  /** A chip drags as the item it shows, and says in the drag itself that it
+   *  is a whole app, which is what the strip then moves. Kept in the drag
+   *  and not in state here: a chip dropped on the content is gone before
+   *  its dragend, and state would outlive the drag. */
+  const chipDrag = (key: string) => {
+    const source = dragSource(key)
     return {
       ...source,
       onDragStart: (event: DragEvent) => {
-        setAppDrag(group.id)
+        event.dataTransfer.setData(APP_MIME, key)
         source.onDragStart(event)
-      },
-      onDragEnd: () => {
-        setAppDrag(null)
-        source.onDragEnd()
       },
     }
   }
@@ -194,10 +194,15 @@ export function TabStrip({
     return 'end'
   }
 
-  /** `ws` after a drop of `key` before `before`: an app's chip takes its
-   *  whole app there, anything else lands alone. */
-  function dropped(w: ShellWorkspace, key: string, before: string | 'end'): ShellWorkspace {
-    if (appDrag !== null) return moveApp(w, appDrag, before === 'end' ? null : before)
+  /** `ws` after a drop of `key` before `before`: an app's chip (`app`)
+   *  takes its whole app there, anything else lands alone. */
+  function dropped(
+    w: ShellWorkspace,
+    key: string,
+    before: string | 'end',
+    app: boolean,
+  ): ShellWorkspace {
+    if (app) return moveApp(w, key, before === 'end' ? null : before)
     const at = before === 'end' ? -1 : w.entries.findIndex((entry) => entryId(entry) === before)
     return dropOnStrip(w, key, at === -1 ? w.entries.length : at)
   }
@@ -208,7 +213,8 @@ export function TabStrip({
     if (!draggable || !event.dataTransfer.types.includes(TAB_MIME)) return null
     if (dragged === null) return null
     const before = entryAt(event)
-    return shape(dropped(ws, dragged, before)) === shape(ws) ? null : before
+    const app = event.dataTransfer.types.includes(APP_MIME)
+    return shape(dropped(ws, dragged, before, app)) === shape(ws) ? null : before
   }
 
   /** An entry as the tab switcher lists it: a tab's mark and title, a
@@ -430,7 +436,7 @@ export function TabStrip({
           <div
             data-entry-id={group.members[0]}
             data-drop-before={dropBefore === group.members[0] || undefined}
-            {...(draggable ? chipDrag(group) : {})}
+            {...(draggable ? chipDrag(group.current) : {})}
             onContextMenu={() => setMenuMember(null)}
             className={cn('relative flex shrink-0', dropMark)}
           >
@@ -492,12 +498,12 @@ export function TabStrip({
           onDrop={(event) => {
             const before = stripDrop(event)
             const key = event.dataTransfer.getData(TAB_MIME) || dragged
+            const app = event.dataTransfer.types.includes(APP_MIME)
             setDropBefore(null)
             setDrag(null)
-            setAppDrag(null)
             if (before === null || key === null) return
             event.preventDefault()
-            act((w) => dropped(w, key, before))
+            act((w) => dropped(w, key, before, app))
           }}
         >
           {groups.map((group) =>
@@ -686,7 +692,6 @@ function StatusDot({
   return (
     <span
       aria-hidden="true"
-      data-tab-status={status}
       className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status], className)}
     />
   )

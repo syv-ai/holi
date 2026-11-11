@@ -99,11 +99,15 @@ export function closeInApp(ws: ShellWorkspace, id: string): ShellWorkspace {
 }
 
 /**
- * Move a whole app along the strip: its entries, kept in their order, to
- * stand before the entry `before` (null for the strip's end). The same
- * workspace when nothing would move, as every workspace function gives.
+ * Move a whole app along the strip: the app the entry `item` belongs to,
+ * its entries kept in their order, to stand before the entry `before` (null
+ * for the strip's end). The same workspace when nothing would move, as
+ * every workspace function gives.
  */
-export function moveApp(ws: ShellWorkspace, app: string, before: string | null): ShellWorkspace {
+export function moveApp(ws: ShellWorkspace, item: string, before: string | null): ShellWorkspace {
+  const dragged = ws.entries.find((entry) => entryId(entry) === item)
+  if (dragged === undefined) return ws
+  const app = appOf(dragged)
   const moving = ws.entries.filter((entry) => appOf(entry) === app)
   if (moving.some((entry) => entryId(entry) === before)) return ws
   const rest = ws.entries.filter((entry) => appOf(entry) !== app)
