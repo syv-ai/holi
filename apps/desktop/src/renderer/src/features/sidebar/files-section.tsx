@@ -878,11 +878,7 @@ export function FilesSection({
                     >
                       <TreeItemLabel
                         onClick={(event) => onLabelClick(item, event)}
-                        // The file in front is a window in the panel, on
-                        // the page's ground (`spine-bulge.css`).
-                        data-spine-window={
-                          tabKey(tabForPath(item.getId())) === activeId || undefined
-                        }
+                        current={tabKey(tabForPath(item.getId())) === activeId}
                         className="hover:bg-foreground/5 bg-transparent"
                       >
                         <RowHover card={hoverOf(item.getId())} path={item.getId()}>

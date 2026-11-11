@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { FILES_APP, AGENTS_APP, groupApps } from '../app-groups'
+import { AGENTS_APP, closeInApp, FILES_APP, groupApps, moveApp } from '../app-groups'
 import {
   emptyWorkspace,
   openInSplit,
@@ -73,4 +73,40 @@ test('a split is an app of its own, and its members leave their apps', () => {
   expect(typeof split).toBe('object')
   expect(groups.map((group) => group.members)).toEqual([[ws.active], [C]])
   expect(groups[0]?.id).toBe(ws.active)
+})
+
+test('closing the item in front hands over inside its app while it holds another', () => {
+  // B opened from the board stands after it: the entries are A, board, B.
+  const ws = workspace(open(A), open(BOARD_KEY), open(B), select(A))
+  expect(closeInApp(ws, A).active).toBe(B)
+  const last = workspace(() => ws, select(B))
+  expect(closeInApp(last, B).active).toBe(A)
+})
+
+test("an app's last item, and an item behind, close as any entry does", () => {
+  const ws = workspace(open(A), open(BOARD_KEY))
+  expect(closeInApp(ws, BOARD_KEY).active).toBe(A)
+  expect(closeInApp(ws, A).active).toBe(BOARD_KEY)
+})
+
+test('an app moves along the strip with every item it holds, in their order', () => {
+  const ws = workspace(open(A), open(BOARD_KEY), open(B), open(MAIL))
+  const order = (w: ShellWorkspace) => groupApps(w).map((group) => [group.id, group.members])
+  expect(order(moveApp(ws, FILES_APP, null))).toEqual([
+    [BOARD_KEY, [BOARD_KEY]],
+    [MAIL, [MAIL]],
+    [FILES_APP, [A, B]],
+  ])
+  expect(order(moveApp(ws, FILES_APP, MAIL))).toEqual([
+    [BOARD_KEY, [BOARD_KEY]],
+    [FILES_APP, [A, B]],
+    [MAIL, [MAIL]],
+  ])
+})
+
+test('an app dropped where it stands is the same workspace', () => {
+  const ws = workspace(open(A), open(B), open(BOARD_KEY))
+  expect(moveApp(ws, FILES_APP, A)).toBe(ws)
+  expect(moveApp(ws, FILES_APP, BOARD_KEY)).toBe(ws)
+  expect(moveApp(ws, BOARD_KEY, null)).toBe(ws)
 })

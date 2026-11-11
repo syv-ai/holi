@@ -12,7 +12,7 @@ import { appModeAtom } from '@/state/app-mode'
 import { installedPluginsAtom } from '@/state/plugins'
 import type { RendererPlugin } from '@/state/plugin-types'
 
-import { SidebarSpine } from '../app-sidebar'
+import { SidebarSpine } from '../sidebar-spine'
 
 vi.mock('@/lib/trpc', () => ({ trpc: {} }))
 
@@ -25,41 +25,53 @@ const agents: RendererPlugin = {
   },
 }
 
-function setup(plugins: RendererPlugin[] = []) {
+function setup(
+  plugins: RendererPlugin[] = [],
+  panel: 'section' | 'settings' | 'folded' = 'section',
+) {
   const store = createStore()
   store.set(installedPluginsAtom, plugins)
   const onTogglePanel = vi.fn()
-  const onShowPanel = vi.fn()
+  const onShowSection = vi.fn()
   render(
     <Provider store={store}>
       <SidebarProvider>
         <SidebarSpine
-          panelOpen
+          panel={panel}
           onTogglePanel={onTogglePanel}
-          onShowPanel={onShowPanel}
+          onShowSection={onShowSection}
           onOpenSearch={() => {}}
           onNewDocument={() => {}}
         />
       </SidebarProvider>
     </Provider>,
   )
-  return { store, onTogglePanel, onShowPanel }
+  return { store, onTogglePanel, onShowSection }
 }
 
 test('the section whose panel is out folds it when pressed again', async () => {
-  const { onTogglePanel, onShowPanel } = setup()
+  const { onTogglePanel, onShowSection } = setup()
   const vault = screen.getByRole('button', { name: 'Vault' })
   expect(vault).toHaveAttribute('aria-pressed', 'true')
   await userEvent.click(vault)
   expect(onTogglePanel).toHaveBeenCalledOnce()
-  expect(onShowPanel).not.toHaveBeenCalled()
+  expect(onShowSection).not.toHaveBeenCalled()
 })
 
 test('another section takes the panel and brings it out', async () => {
-  const { store, onTogglePanel, onShowPanel } = setup([agents])
+  const { store, onTogglePanel, onShowSection } = setup([agents])
   await userEvent.click(screen.getByRole('button', { name: 'Agents' }))
   expect(store.get(appModeAtom)).toBe('agents')
-  expect(onShowPanel).toHaveBeenCalledOnce()
+  expect(onShowSection).toHaveBeenCalledOnce()
+  expect(onTogglePanel).not.toHaveBeenCalled()
+})
+
+test("while Settings' nav holds the panel no section is marked, and one pressed brings its list", async () => {
+  const { onTogglePanel, onShowSection } = setup([], 'settings')
+  const vault = screen.getByRole('button', { name: 'Vault' })
+  expect(vault).toHaveAttribute('aria-pressed', 'false')
+  await userEvent.click(vault)
+  expect(onShowSection).toHaveBeenCalledOnce()
   expect(onTogglePanel).not.toHaveBeenCalled()
 })
 

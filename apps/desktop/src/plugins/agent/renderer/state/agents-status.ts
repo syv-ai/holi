@@ -1,5 +1,5 @@
 /**
- * What the mode toggle reports from either mode (docs/features/sidebar.md):
+ * The Agents mode's status, whatever section is in front (docs/features/sidebar.md):
  * everything waiting on the person, and everything working. Live sessions,
  * and what other plugins add through their slots (a Holi's report that asked
  * for the person).

@@ -307,6 +307,13 @@
 [data-platform='mac'] [data-slot='app-chrome'] {
   background: color-mix(in oklab, var(--sidebar) var(--glass-chrome), transparent);
 }
+/* The tree's row in front (`TreeItemLabel` `current`) is a window cut into
+   the sidebar's panel: the page's own ground, inside a rim. On every
+   platform; the view's ground is opaque where there is no glass. */
+[data-slot='tree-item-label'][data-current] {
+  background: color-mix(in oklab, var(--background) var(--glass-view, 100%), transparent);
+  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+}
 /* The sidebar's divider has no line at rest (the panel draws its own edge),
    so on glass it lays the view's ground, as the page beside it does. Hovered
    or dragged, its primary fill is opaque already. */

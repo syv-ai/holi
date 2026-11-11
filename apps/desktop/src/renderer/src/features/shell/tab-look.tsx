@@ -139,8 +139,13 @@ export function useTabLook(): (key: string) => HeaderTab {
   )
 }
 
-/** A group's state is its most pressing member's. */
-const BY_URGENCY = ['needs-you', 'working', 'done', 'updated'] as const
+/** A group's state is its most pressing member's: the lowest here. */
+const URGENCY: Record<NonNullable<HeaderTab['status']>, number> = {
+  'needs-you': 0,
+  working: 1,
+  done: 2,
+  updated: 3,
+}
 
 /**
  * How each open app looks in the strip: its name and mark, and the most
@@ -149,11 +154,12 @@ const BY_URGENCY = ['needs-you', 'working', 'done', 'updated'] as const
  */
 export function useAppLook(): (group: AppGroup) => HeaderTab {
   const look = useTabLook()
-  const surfaces = useAtomValue(surfacesAtom)
   return useCallback(
     (group: AppGroup): HeaderTab => {
-      const states = group.members.map((member) => look(member).status)
-      const status = BY_URGENCY.find((state) => states.includes(state))
+      const status = group.members
+        .map((member) => look(member).status)
+        .filter((state) => state !== undefined)
+        .sort((a, b) => URGENCY[a] - URGENCY[b])[0]
       const named = (title: string, icon: HeaderTab['icon']): HeaderTab => ({
         id: group.id,
         title,
@@ -163,17 +169,10 @@ export function useAppLook(): (group: AppGroup) => HeaderTab {
       if (group.id === FILES_APP) return named('Files', FilesIcon)
       if (group.id === AGENTS_APP) return named('Agents', BotIcon)
       if (group.id === NEW_APP) return named('New tab', FileTextIcon)
-      const tab = parseTabKey(group.id)
-      if (tab?.kind === 'surface') {
-        const surface = surfaces.get(tab.surface)
-        const label = surface?.label
-        return named(
-          typeof label === 'function' ? label() : (label ?? tab.surface),
-          surface?.icon ?? AppWindowIcon,
-        )
-      }
-      return look(group.current)
+      // A surface's app is its key without a page, and every other app is
+      // the one view it holds: both look as that key does.
+      return { ...look(group.id), ...(status === undefined ? {} : { status }) }
     },
-    [look, surfaces],
+    [look],
   )
 }

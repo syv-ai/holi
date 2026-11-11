@@ -150,6 +150,9 @@ function TreeItem<T = any>({
 interface TreeItemLabelProps<T = any> extends HTMLAttributes<HTMLSpanElement> {
   item?: ItemInstance<T>
   asChild?: boolean
+  /** The row in front: a window cut into the panel, on the page's ground
+   *  inside a rim (`index.css`, docs/features/sidebar.md). */
+  current?: boolean
 }
 
 function TreeItemLabel<T = any>({
@@ -157,6 +160,7 @@ function TreeItemLabel<T = any>({
   children,
   className,
   asChild = false,
+  current = false,
   ...props
 }: TreeItemLabelProps<T>) {
   const { currentItem, toggleIconType } = useTreeContext<T>()
@@ -172,6 +176,7 @@ function TreeItemLabel<T = any>({
   return (
     <Comp
       data-slot="tree-item-label"
+      data-current={current || undefined}
       className={cn(
         "in-focus-visible:ring-ring/50 bg-background hover:bg-accent in-data-[selected=true]:bg-accent in-data-[selected=true]:text-accent-foreground in-data-[drag-target=true]:bg-accent flex items-center gap-1 transition-colors not-in-data-[folder=true]:ps-7 in-focus-visible:ring-[3px] in-data-[search-match=true]:bg-blue-50! [&_svg]:pointer-events-none [&_svg]:shrink-0",
         "rounded-md",

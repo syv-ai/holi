@@ -37,7 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/cn'
 import { saveBeforeClosing } from '@/lib/buffer-registry'
 import type { IconGlyph } from '@/lib/icon-glyph'
-import { groupApps, type AppGroup } from '@/state/app-groups'
+import { closeInApp, groupApps, moveApp, type AppGroup } from '@/state/app-groups'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import {
   activeSplit,
@@ -74,8 +74,8 @@ export type HeaderTab = {
   icon?: IconGlyph
   /** Drawn in place of the glyph: a session's Claude mark or Holi face. */
   mark?: ReactNode
-  /** A session's state, or a document's Updated: a badge on a tab, a dot
-   *  on a split member's mark. */
+  /** A session's state, or a document's Updated: a dot on the item's mark,
+   *  or before its title where it has none. */
   status?: 'working' | 'needs-you' | 'done' | 'updated'
 }
 
@@ -84,6 +84,15 @@ const STATUS_WORDS: Record<NonNullable<HeaderTab['status']>, string> = {
   'needs-you': 'needs you',
   done: 'done, not opened yet',
   updated: 'changed since you last looked',
+}
+
+/** The dot each state is drawn as. Working pulses, and holds still under
+ *  reduced motion. */
+const STATUS_DOT: Record<NonNullable<HeaderTab['status']>, string> = {
+  working: 'bg-info animate-pulse motion-reduce:animate-none',
+  'needs-you': 'bg-warning',
+  done: 'bg-success',
+  updated: 'bg-primary',
 }
 
 function spoken(tab: HeaderTab): string {
@@ -102,8 +111,8 @@ function shape(ws: ShellWorkspace): string {
  * one app, Files; so are the sessions, and a surface's pages. The app in
  * front is a segmented pill holding its open items, to switch between; the
  * others are chips, each with how many it holds. A split view is an app of
- * its own, its members side by side in its pill. Items drag along the strip
- * to reorder and onto the content to split (`split-view.tsx`), and a split
+ * its own, its members side by side in its pill. Items and apps drag along
+ * the strip to reorder and onto the content to split (`split-view.tsx`), and a split
  * member's part of its pill drags here to leave its split. On the phone's
  * one column nothing drags.
  */
@@ -124,6 +133,23 @@ export function TabStrip({
   /** Where a drag along the strip would land: before this entry, or at the
    *  strip's end. */
   const [dropBefore, setDropBefore] = useState<string | 'end' | null>(null)
+  /** The app whose chip is being dragged: a chip moves its whole app along
+   *  the strip, not only the item it would show. */
+  const [appDrag, setAppDrag] = useState<string | null>(null)
+  const chipDrag = (group: AppGroup) => {
+    const source = dragSource(group.current)
+    return {
+      ...source,
+      onDragStart: (event: DragEvent) => {
+        setAppDrag(group.id)
+        source.onDragStart(event)
+      },
+      onDragEnd: () => {
+        setAppDrag(null)
+        source.onDragEnd()
+      },
+    }
+  }
   /** The member of a split's pill that was right-clicked, whose own
    *  actions its menu offers: a member has no header of its own. */
   const [menuMember, setMenuMember] = useState<string | null>(null)
@@ -168,8 +194,10 @@ export function TabStrip({
     return 'end'
   }
 
-  /** `ws` after a drop of `key` before `before`. */
+  /** `ws` after a drop of `key` before `before`: an app's chip takes its
+   *  whole app there, anything else lands alone. */
   function dropped(w: ShellWorkspace, key: string, before: string | 'end'): ShellWorkspace {
+    if (appDrag !== null) return moveApp(w, appDrag, before === 'end' ? null : before)
     const at = before === 'end' ? -1 : w.entries.findIndex((entry) => entryId(entry) === before)
     return dropOnStrip(w, key, at === -1 ? w.entries.length : at)
   }
@@ -222,7 +250,7 @@ export function TabStrip({
         only={count < 2}
         onOpenInSplit={() => act((w) => openInSplit(w, id))}
         onSeparate={() => act((w) => separate(w, id))}
-        onClose={() => close((w) => closeEntry(w, id))}
+        onClose={() => close((w) => closeInApp(w, id))}
         onCloseOthers={() => close((w) => closeOtherTabs(w, id))}
         onReopen={() => act(reopenClosed)}
       />
@@ -280,7 +308,6 @@ export function TabStrip({
         <TabsList
           ref={itemsRef}
           aria-label={views === null ? app.title : 'Split view'}
-          data-app={group.id}
           className="max-w-full min-w-0 justify-start overflow-x-auto"
         >
           {labelled ? (
@@ -367,7 +394,7 @@ export function TabStrip({
                         variant="ghost"
                         size="icon-xs"
                         aria-label={views === null ? `Close ${tab.title}` : 'Close split view'}
-                        onClick={() => close((w) => closeEntry(w, id))}
+                        onClick={() => close((w) => closeInApp(w, id))}
                       >
                         <XIcon aria-hidden="true" />
                       </Button>
@@ -384,7 +411,8 @@ export function TabStrip({
   }
 
   /** An app that is not in front: a chip that brings it forward as it was
-   *  left, and drags as the item it would show. */
+   *  left. Dragged along the strip it moves its whole app; dragged onto the
+   *  content it is the item it would show. */
   function appChip(group: AppGroup) {
     const app = appLook(group)
     const entry = ws.entries.find((candidate) => entryId(candidate) === group.current)
@@ -401,9 +429,8 @@ export function TabStrip({
         <ContextMenuTrigger asChild>
           <div
             data-entry-id={group.members[0]}
-            data-app={group.id}
             data-drop-before={dropBefore === group.members[0] || undefined}
-            {...(draggable ? dragSource(group.current) : {})}
+            {...(draggable ? chipDrag(group) : {})}
             onContextMenu={() => setMenuMember(null)}
             className={cn('relative flex shrink-0', dropMark)}
           >
@@ -467,6 +494,7 @@ export function TabStrip({
             const key = event.dataTransfer.getData(TAB_MIME) || dragged
             setDropBefore(null)
             setDrag(null)
+            setAppDrag(null)
             if (before === null || key === null) return
             event.preventDefault()
             act((w) => dropped(w, key, before))
@@ -659,14 +687,7 @@ function StatusDot({
     <span
       aria-hidden="true"
       data-tab-status={status}
-      className={cn(
-        'size-1.5 shrink-0 rounded-full',
-        status === 'working' && 'bg-info animate-pulse motion-reduce:animate-none',
-        status === 'needs-you' && 'bg-warning',
-        status === 'done' && 'bg-success',
-        status === 'updated' && 'bg-primary',
-        className,
-      )}
+      className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status], className)}
     />
   )
 }

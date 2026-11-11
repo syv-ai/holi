@@ -302,7 +302,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   `TabsTrigger` variant `tab`; `Toggle` size `icon`; `ResizableHandle` variant `primary`
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `motion-reduce` on `Skeleton` and `Spinner`; the scroll fade on `CommandList`; ReUI
-  `KanbanBoard` variant `row`, `FramePanel` `flush`, `TreeItem` `arrived`, the data grid's
+  `KanbanBoard` variant `row`, `FramePanel` `flush`, `TreeItem` `arrived`, `TreeItemLabel` `current`, the data grid's
   `tableLayout.edgeInset`. `git log -p -- apps/desktop/src/renderer/src/components` shows
   each. Need a look a stock component lacks? Add a variant there, never a className at
   the call site (`@shadcn/lint`'s `no-restyle`).

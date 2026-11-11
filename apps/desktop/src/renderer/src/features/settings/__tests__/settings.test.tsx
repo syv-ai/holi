@@ -132,7 +132,6 @@ vi.mock('@/components/ui/resizable', () => ({
 // only whether it or Settings' nav holds the sidebar.
 vi.mock('@/features/sidebar/app-sidebar', () => ({
   AppSidebar: () => <div>Documents</div>,
-  SidebarSpine: () => <div>Spine</div>,
 }))
 
 const { AppShell } = await import('@/features/shell/app-shell')

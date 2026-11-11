@@ -1,6 +1,6 @@
 /**
  * The sidebar's mode follows whether a running plugin draws an Agents side:
- * without one there is no toggle, and the mode is the vault's whatever a
+ * without one there is no Agents section, and the mode is the vault's whatever a
  * plugin asks for.
  */
 import { atom, createStore } from 'jotai'

@@ -1,116 +1,20 @@
-import { useAtom, useAtomValue } from 'jotai'
+import { useAtomValue } from 'jotai'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  useSidebar,
-} from '@/components/ui/sidebar'
+import { Sidebar, SidebarContent, SidebarHeader, useSidebar } from '@/components/ui/sidebar'
 import { cn } from '@/lib/cn'
 import { runningPluginsAtom } from '@/state/plugins'
-import { appModeAtom, hasAgentsSideAtom, type AppMode } from '@/state/app-mode'
+import { appModeAtom } from '@/state/app-mode'
 import { activeRemoteAtom } from '@/state/vaults'
 import type { Move } from '@/lib/tree-actions'
 import { FilesSection } from './files-section'
-import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
-import { BotIcon, FolderTreeIcon, PanelLeftIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { PanelLeftIcon } from 'lucide-react'
 
-/**
- * The spine (docs/features/sidebar.md): the slim strip on the window's left
- * edge that is always there. It holds the sidebar's sections, Search, New
- * document and the account; the section in front is the panel that bulges
- * out of it (`AppSidebar`), and pressing that section again folds the panel
- * away.
- */
-export function SidebarSpine({
-  panelOpen,
-  onTogglePanel,
-  onShowPanel,
-  onOpenSearch,
-  onNewDocument,
-}: {
-  /** Whether the panel is out, which is when a section is marked. */
-  panelOpen: boolean
-  onTogglePanel: () => void
-  onShowPanel: () => void
-  onOpenSearch: () => void
-  onNewDocument: () => void
-}) {
-  const [section, setSection] = useAtom(appModeAtom)
-  const hasAgents = useAtomValue(hasAgentsSideAtom)
-
-  /** A section's button brings its panel out; the one already out folds. */
-  function pick(next: AppMode) {
-    if (next === section) return onTogglePanel()
-    setSection(next)
-    onShowPanel()
-  }
-
-  // The spine is always narrow, so its tooltips show whatever the panel does.
-  const rows = [
-    {
-      label: 'Vault',
-      icon: FolderTreeIcon,
-      current: panelOpen && section === 'documents',
-      onClick: () => pick('documents'),
-    },
-    ...(hasAgents
-      ? [
-          {
-            label: 'Agents',
-            icon: BotIcon,
-            current: panelOpen && section === 'agents',
-            onClick: () => pick('agents'),
-          },
-        ]
-      : []),
-    { label: 'Search', icon: SearchIcon, onClick: onOpenSearch },
-    { label: 'New document', icon: PlusIcon, onClick: onNewDocument },
-  ]
-
-  return (
-    <Sidebar collapsible="none" className="relative h-full w-12 shrink-0 overflow-hidden">
-      <SidebarContent className="overflow-hidden">
-        <div className="px-2 pt-3">
-          <SidebarMenu>
-            {rows.map(({ label, icon: Icon, current, onClick }) => (
-              <SidebarMenuItem key={label}>
-                <SidebarMenuButton
-                  tooltip={{ children: label, hidden: false }}
-                  onClick={onClick}
-                  aria-label={label}
-                  aria-pressed={current}
-                  isActive={current}
-                  variant="fill"
-                  size="rail"
-                >
-                  <Icon aria-hidden="true" />
-                  <span>{label}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-        </div>
-      </SidebarContent>
-
-      <SidebarFooter>
-        <AccountMenu />
-      </SidebarFooter>
-      <span aria-hidden="true" data-spine="rim" />
-    </Sidebar>
-  )
-}
-
-/** The panel that bulges out of the spine: the vault, then the section's
- *  own list (the files, or the agent plugin's sidebar). */
+/** The panel that bulges out of the spine (`sidebar-spine.tsx`): the vault,
+ *  then the section's own list (the files, or the agent plugin's sidebar). */
 export function AppSidebar({
   activeId,
   onOpen,

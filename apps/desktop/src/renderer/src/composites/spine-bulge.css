@@ -196,11 +196,3 @@
     transform: none;
   }
 }
-
-/* The file in front is a window cut into the panel: the page's own ground,
-   inside a rim. Said whole, as the phone's sheet shows the list with no
-   bulge around it. */
-[data-spine-window] {
-  background: color-mix(in oklab, var(--background) var(--glass-view, 100%), transparent);
-  box-shadow: inset 0 0 0 1px var(--sidebar-border);
-}

@@ -11,10 +11,11 @@ import {
   type ResolvedVaultSettings,
 } from '@holi/shared'
 
-import { createEvent, fireEvent, render, screen, waitFor, within } from '@/test/render'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeSplit, focusedTab, isSplit, openTab } from '@/state/shell-workspace'
 import { vaultSettingsAtom } from '@/state/settings'
+import { BOARD_KEY } from '@/state/tab-descriptor'
 import { tabDragAtom } from '@/features/shell/use-tab-drag'
 import { activeRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 
@@ -71,7 +72,6 @@ vi.mock('@/components/ui/resizable', () => ({
 // only whether it or Settings' nav holds the sidebar.
 vi.mock('@/features/sidebar/app-sidebar', () => ({
   AppSidebar: () => <div>Documents</div>,
-  SidebarSpine: () => <div>Spine</div>,
 }))
 
 const { AppShell } = await import('@/features/shell/app-shell')
@@ -169,6 +169,28 @@ test("a member moves out of its split from the pill's menu", async () => {
   const ws = store.get(shellWorkspaceAtom)
   expect(ws.entries).toEqual(['A.md', 'B.md'])
   expect(ws.active).toBe('B.md')
+})
+
+test('⌘1–9 go over the open apps, each coming forward as it was left', async () => {
+  const store = mount()
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, BOARD_KEY)))
+  // The entries are A, B, the board: Files is the first app, left on B.
+  fireEvent.keyDown(window, { key: '1', ctrlKey: true })
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).active).toBe('B.md'))
+  fireEvent.keyDown(window, { key: '2', ctrlKey: true })
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).active).toBe(BOARD_KEY))
+})
+
+test('a section pressed on the spine while Settings is in front leaves Settings for its list', async () => {
+  const store = mount()
+  fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+  await screen.findByRole('navigation', { name: 'Settings' })
+  const vault = screen.getByRole('button', { name: 'Vault' })
+  expect(vault).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(vault)
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull())
+  expect(screen.getByText('Documents')).toBeTruthy()
+  expect(store.get(shellWorkspaceAtom).active).toBe('B.md')
 })
 
 test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next member', async () => {

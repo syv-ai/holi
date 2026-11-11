@@ -409,8 +409,8 @@ export interface ArcadeCastMember {
 
 /** @public */
 export interface AgentsMode {
-  /** The Agents side of the sidebar, behind the Vault/Agents toggle. Absent,
-   *  there is no Agents side and no toggle: the sidebar is the vault's, and
+  /** The Agents side of the sidebar, a section on the spine. Absent, there
+   *  is no Agents side and no Agents section: the sidebar is the vault's, and
    *  the agents live elsewhere (the agent's dock), their sessions still
    *  opening as tabs through `main`. */
   sidebar?: ComponentType
@@ -560,7 +560,7 @@ export interface AgentsSlot {
   /** The mode's main view while nothing is selected, in place of the
    *  provider's own new-session page: the first running slot with one wins. */
   home?: ComponentType
-  /** Added to what the mode toggle reports. */
+  /** Added to what the mode's `status` counts. */
   status?: Atom<AgentsStatus>
   /** Its rows in the provider's one session list (a Holi's runs). */
   sessions?: AgentsSessionsSource

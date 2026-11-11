@@ -98,7 +98,7 @@ export const holiAsksAtom = atom((get) => {
   )
 })
 
-/** What the mode toggle adds for Holis: the reports waiting on the person.
+/** What Holis add to the mode's status: the reports waiting on the person.
  *  Their sessions' states are the agent's to count. */
 export const holisStatusAtom = atom((get): AgentsStatus => ({
   needsYou: get(holiAsksAtom).length,

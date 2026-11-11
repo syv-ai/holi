@@ -123,9 +123,9 @@ stock `Popover` holding a `Command` list (`tab-switcher.tsx`) that takes no focu
 the editor or terminal it was in. ⌃Tab reaches it from there because its row runs before the
 focused widget sees the key ([keyboard shortcuts](keyboard-shortcuts.md)).
 
-Items drag along the strip to reorder (a hairline marks where one would land), and an app's chip
-drags as the item it would show. A drop that would leave the apps and their items as they are is
-refused. An item's right-click menu: **Open in split view**, Close, Close others, Reopen closed
+Items drag along the strip to reorder (a hairline marks where one would land). An app's chip takes
+the whole app with it, every item in its order (`moveApp`); dragged onto the content it is the
+item it would show. A drop that would leave the apps and their items as they are is refused. An item's right-click menu: **Open in split view**, Close, Close others, Reopen closed
 tab. A split's: **Separate**, then the same closes. An app's own menu, on its name in front or on
 its chip when it holds several: its items to go to, and **Close all in** the app. The strip's ⋯
 holds Split view, Separate (with a split active), Reopen closed tab and Close all tabs.
@@ -141,7 +141,9 @@ Otherwise:
   Joining a split is its own gesture: ⌥-click, Open in split view (a tab's menu, or a file
   row's in the tree), ⌘\, or a drop on a member's edge.
 
-**Closing.** Closing the active tab hands over to the entry after it, else the one before. Closing
+**Closing.** Closing the item in front hands over to the next item of its own app, else the one
+before it (`closeInApp`), so closing one of two files leaves the other in front; an app's last item
+hands over to the entry after it, else the one before. Closing
 a split member takes it out of the split, and a 2-split turns back into a tab of the one left.
 Closing a split's pill closes all its members; Reopen closed tab (⇧⌘T, the last closed first,
 skipping New tabs) brings a closed split back as the split it was, with its widths, less any view

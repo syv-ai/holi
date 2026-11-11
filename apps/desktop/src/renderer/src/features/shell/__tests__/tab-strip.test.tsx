@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { act, fireEvent, render, screen, within } from '@/test/render'
+import { changedDocsAtom } from '@/state/doc-changes'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { entryIds, openTab, selectEntry } from '@/state/shell-workspace'
 import { BOARD_KEY } from '@/state/tab-descriptor'
@@ -81,4 +82,35 @@ test('a drop that would leave the apps as they are is refused', () => {
   expect(fireEvent.dragOver(strip, { dataTransfer })).toBe(true)
   act(() => store.set(tabDragAtom, 'a.md'))
   expect(fireEvent.dragOver(strip, { dataTransfer })).toBe(false)
+})
+
+test("an app's chip dragged along the strip takes every item of the app with it", () => {
+  // B opened from the board stands after it: the entries are a, board, b.
+  const store = setup(['a.md', BOARD_KEY])
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'b.md')))
+  act(() => store.set(shellWorkspaceAtom, (ws) => selectEntry(ws, BOARD_KEY)))
+  const strip = screen.getByRole('group', { name: 'Open apps' })
+  const chip = screen.getByRole('button', { name: 'Files, 2 open' }).parentElement!
+  const dataTransfer = {
+    types: [TAB_MIME],
+    dropEffect: 'none',
+    effectAllowed: 'none',
+    setData: () => {},
+    getData: () => 'b.md',
+  }
+
+  fireEvent.dragStart(chip, { dataTransfer })
+  act(() => store.set(tabDragAtom, 'b.md'))
+  // The item it shows is last already; the app is not.
+  expect(fireEvent.dragOver(strip, { dataTransfer })).toBe(false)
+  fireEvent.drop(strip, { dataTransfer })
+  expect(entryIds(store.get(shellWorkspaceAtom))).toEqual([BOARD_KEY, 'a.md', 'b.md'])
+})
+
+test('an app behind shows the state of its items', () => {
+  const store = setup(['a.md', 'b.md', BOARD_KEY])
+  act(() => store.set(changedDocsAtom, new Set(['b.md'])))
+  expect(
+    screen.getByRole('button', { name: 'Files, changed since you last looked, 2 open' }),
+  ).toBeTruthy()
 })

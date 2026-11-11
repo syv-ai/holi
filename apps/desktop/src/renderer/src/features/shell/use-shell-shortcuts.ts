@@ -41,7 +41,7 @@ export interface ShellActions {
   splitRight: () => void
   newDocument: () => void
   toggleFiles: () => void
-  /** Bring the files sidebar out: leave any app, expand the rail. */
+  /** Bring the files sidebar out: leave any app, unfold the panel. */
   showFiles: () => void
   openApp: (id: string) => void
   setSearchOpen: (update: (open: boolean) => boolean) => void

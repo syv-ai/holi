@@ -3,7 +3,7 @@
  * places other plugins add beside them, their sections by order, then the
  * open sessions (the slots' rows and the live sessions) as cards, what needs
  * you first; History with every one, by day, under the search; and the status
- * the mode toggle reports.
+ * the mode's status counts.
  */
 import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
@@ -345,7 +345,7 @@ test('arrow keys move between cards and Enter opens', async () => {
   expect(store.get(agentsViewAtom)).toEqual({ kind: 'session', id: 'efgh5678' })
 })
 
-test('the toggle and the Inbox count sessions and slots alike', () => {
+test("the mode's status and the Inbox count sessions and slots alike", () => {
   const store = setup()
   expect(store.get(agentsStatusAtom)).toEqual({ needsYou: 2, working: 1 })
   expect(store.get(inboxCountAtom)).toBe(2)

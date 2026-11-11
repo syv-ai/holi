@@ -7,9 +7,11 @@
  * key. Pure, as `shell-workspace.ts` is.
  */
 import {
+  closeEntry,
   entriesByRecency,
   entryId,
   isSplit,
+  selectEntry,
   type ShellEntry,
   type ShellWorkspace,
 } from './shell-workspace'
@@ -32,7 +34,9 @@ export const NEW_APP = 'holi:app-group:new'
 function appOf(entry: ShellEntry): string {
   if (isSplit(entry)) return entry.id
   const tab = parseTabKey(entry)
-  switch (tab?.kind) {
+  // A key no kind parses is an app of its own, as every single view is.
+  if (tab === null) return entry
+  switch (tab.kind) {
     case 'doc':
       return FILES_APP
     case 'session':
@@ -42,8 +46,16 @@ function appOf(entry: ShellEntry): string {
       return tabKey({ kind: 'surface', surface: tab.surface })
     case 'new':
       return NEW_APP
-    default:
+    case 'vault-app':
+    case 'board':
+    case 'graph':
+    case 'apps':
+    case 'app':
+    case 'settings':
       return entry
+    default:
+      // A new kind of tab says here which app it belongs to.
+      return tab satisfies never
   }
 }
 
@@ -69,4 +81,34 @@ export function groupApps(ws: ShellWorkspace): AppGroup[] {
     members: ids,
     current: byRecency.find((entry) => ids.includes(entry))!,
   }))
+}
+
+/**
+ * Close an item as the strip shows it: the one in front hands over to the
+ * next item of its own app, else the one before it, so closing one of two
+ * files leaves the other in front. An app's last item hands over as
+ * `closeEntry` does, to the entry beside it.
+ */
+export function closeInApp(ws: ShellWorkspace, id: string): ShellWorkspace {
+  const closed = closeEntry(ws, id)
+  if (ws.active !== id) return closed
+  const { members } = groupApps(ws).find((group) => group.members.includes(id))!
+  const at = members.indexOf(id)
+  const heir = members[at + 1] ?? members[at - 1]
+  return heir === undefined ? closed : selectEntry(closed, heir)
+}
+
+/**
+ * Move a whole app along the strip: its entries, kept in their order, to
+ * stand before the entry `before` (null for the strip's end). The same
+ * workspace when nothing would move, as every workspace function gives.
+ */
+export function moveApp(ws: ShellWorkspace, app: string, before: string | null): ShellWorkspace {
+  const moving = ws.entries.filter((entry) => appOf(entry) === app)
+  if (moving.some((entry) => entryId(entry) === before)) return ws
+  const rest = ws.entries.filter((entry) => appOf(entry) !== app)
+  const found = rest.findIndex((entry) => entryId(entry) === before)
+  const at = found === -1 ? rest.length : found
+  const entries = [...rest.slice(0, at), ...moving, ...rest.slice(at)]
+  return entries.every((entry, index) => entry === ws.entries[index]) ? ws : { ...ws, entries }
 }

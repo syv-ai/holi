@@ -20,7 +20,7 @@ import { SpineBulge } from '@/composites/spine-bulge'
 import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
-import { groupApps } from '@/state/app-groups'
+import { closeInApp, groupApps } from '@/state/app-groups'
 import { appModeAtom } from '@/state/app-mode'
 import { runningPluginsAtom } from '@/state/plugins'
 import { retargetTabsAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -29,7 +29,6 @@ import { retargetTabsAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import {
   activeSplit,
   closeAllTabs as closeAllTabsIn,
-  closeTab as closeTabIn,
   focusedTab,
   focusMember,
   openInSplit,
@@ -57,7 +56,8 @@ import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
 // The status bar and the bottom panel (docs/features/status-bar.md).
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { Dock } from '@/features/dock/dock'
-import { AppSidebar, SidebarSpine } from '@/features/sidebar/app-sidebar'
+import { AppSidebar } from '@/features/sidebar/app-sidebar'
+import { SidebarSpine } from '@/features/sidebar/sidebar-spine'
 import { useLauncherApps } from '@/hooks/use-launcher-apps'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
@@ -103,7 +103,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const pressX = useRef<number | null>(null)
   const apps = useLauncherApps()
   /** The app in front (Mail, Calendar): the focused pane's tab, when it is
-   *  one. An app folds the files sidebar to its rail while it is in front. */
+   *  one. An app folds the files sidebar to its spine while it is in front. */
   const app = activeTab?.kind === 'app' ? activeTab.id : null
   const {
     sidebarOpen,
@@ -173,7 +173,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   }
 
   function closeTab(key: string) {
-    void saveBeforeClosing(() => setWs((w) => closeTabIn(w, key)))
+    void saveBeforeClosing(() => setWs((w) => closeInApp(w, key)))
   }
 
   function closeAllTabs() {
@@ -278,12 +278,16 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   )
 
   /** The spine: in the sheet its panel is always out, and a section pressed
-   *  again closes the sheet. */
+   *  again closes the sheet. A section pressed while Settings' nav holds the
+   *  panel leaves Settings for that section's list. */
   const spine = (
     <SidebarSpine
-      panelOpen={isMobile || sidebarOpen}
+      panel={!isMobile && !sidebarOpen ? 'folded' : settingsActive ? 'settings' : 'section'}
       onTogglePanel={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
-      onShowPanel={showFiles}
+      onShowSection={() => {
+        if (settingsActive) leaveSettings()
+        showFiles()
+      }}
       onOpenSearch={() => setSearchOpen(true)}
       onNewDocument={newDocument}
     />
