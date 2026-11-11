@@ -4,7 +4,7 @@
  */
 import { createStore } from 'jotai'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { dockKeptAtom, keepable, toggleKept } from '@/state/dock-kept'
+import { dockKeptAtom, keepable } from '@/state/dock-kept'
 import { tabKey, type TabDescriptor } from '@/state/tab-descriptor'
 import { activeRemoteAtom } from '@/state/vaults'
 
@@ -42,21 +42,6 @@ describe('keepable', () => {
   })
 })
 
-describe('toggleKept', () => {
-  it('appends a key that is not kept', () => {
-    expect(toggleKept([PLAN], BUDGET)).toEqual([PLAN, BUDGET])
-  })
-
-  it('removes a key that is kept, leaving the order of the rest', () => {
-    expect(toggleKept([PLAN, BUDGET, 'holi:graph'], BUDGET)).toEqual([PLAN, 'holi:graph'])
-  })
-
-  it('returns the same list for a key that cannot be kept', () => {
-    const kept = [PLAN]
-    expect(toggleKept(kept, 'holi:board')).toBe(kept)
-  })
-})
-
 describe('dockKeptAtom', () => {
   it('is empty with no vault, and a toggle keeps nothing', () => {
     const store = storeFor(null)
@@ -73,6 +58,13 @@ describe('dockKeptAtom', () => {
 
     store.set(dockKeptAtom, PLAN)
     expect(store.get(dockKeptAtom)).toEqual([BUDGET])
+  })
+
+  it('removes a kept key from the middle, leaving the order of the rest', () => {
+    const store = storeFor('o/a')
+    for (const key of [PLAN, BUDGET, 'holi:graph']) store.set(dockKeptAtom, key)
+    store.set(dockKeptAtom, BUDGET)
+    expect(store.get(dockKeptAtom)).toEqual([PLAN, 'holi:graph'])
   })
 
   it('keeps one list per vault', () => {

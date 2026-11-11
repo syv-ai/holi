@@ -157,7 +157,9 @@ export function trackRecent(ws: ShellWorkspace): ShellWorkspace {
   return same ? ws : { ...ws, recent }
 }
 
-function isNewKey(key: string | null): boolean {
+/** Whether `key` names a New tab: the one tab that is nowhere worth keeping,
+ *  so an open replaces it and a move or a restart leaves it behind. */
+export function isNewKey(key: string | null): boolean {
   return key !== null && parseTabKey(key)?.kind === 'new'
 }
 

@@ -38,7 +38,7 @@ export const dockMountedAtom = atom(false)
 
 /** The orb being dragged: its row, where the pointer is in the window, and
  *  the space under it, if any. */
-export interface OrbDrag {
+interface OrbDrag {
   key: string
   x: number
   y: number

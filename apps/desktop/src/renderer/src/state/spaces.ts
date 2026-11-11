@@ -25,6 +25,7 @@ import {
   focusMember,
   focusedTab,
   insertIntoActive,
+  isNewKey,
   isSplit,
   MAX_SPLIT,
   openTab,
@@ -68,10 +69,6 @@ function mapWorkspaces(vs: VaultSpaces, change: (space: Space) => ShellWorkspace
     return ws === space.ws ? space : { ...space, ws }
   })
   return spaces.every((s, i) => s === vs.spaces[i]) ? vs : { ...vs, spaces }
-}
-
-function isNewKey(key: string): boolean {
-  return parseTabKey(key)?.kind === 'new'
 }
 
 /**

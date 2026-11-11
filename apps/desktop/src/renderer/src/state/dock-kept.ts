@@ -21,7 +21,7 @@ export function keepable(key: string): boolean {
 
 /** `kept` with `key` appended, or without it when it was kept. The same list
  *  for a key that cannot be kept, so a caller can tell a no-op. */
-export function toggleKept(kept: readonly string[], key: string): readonly string[] {
+function toggleKept(kept: readonly string[], key: string): readonly string[] {
   if (!keepable(key)) return kept
   return kept.includes(key) ? kept.filter((k) => k !== key) : [...kept, key]
 }
