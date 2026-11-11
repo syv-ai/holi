@@ -80,8 +80,8 @@ export function AppearancePage() {
         />
       </SettingsFieldRow>
       <SettingsFieldRow
-        title="Fold the sidebar in Mail and Calendar"
-        description="Mail or Calendar in front folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way."
+        title="Fold the sidebar for apps without one"
+        description="An app that is its view alone (the board, Mail, a vault app) folds the sidebar away while it is in front, and leaving gives it back. ⌘B opens it either way."
         htmlFor="settings-fold-sidebar"
       >
         <Switch

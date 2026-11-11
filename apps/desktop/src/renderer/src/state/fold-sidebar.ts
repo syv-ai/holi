@@ -1,5 +1,5 @@
 /**
- * Whether Mail or Calendar in front folds the files sidebar to its rail: the
+ * Whether an app that is its view alone folds the sidebar while in front: the
  * vault's machine-local `foldSidebarForApps` (`.holi/settings/app.local.yaml`),
  * read off the settings cache the way `grid-arcade.ts` reads `gridArcade`.
  */

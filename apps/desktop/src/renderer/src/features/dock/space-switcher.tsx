@@ -35,10 +35,10 @@ function nextName(spaces: readonly Space[]): string {
 }
 
 /**
- * The vault's spaces, in the middle of the dock (docs/features/dock.md): one
+ * The vault's spaces, after the dock's apps (docs/features/dock.md): one
  * pill per space with its name, how many tabs it holds and, inside it, the
  * agents that work there (the Agents mode's `spaceAgents`). A press goes to
- * the space; a tab dragged from the strip onto a pill moves there; + makes
+ * the space; an item dragged from the dock's apps onto a pill moves there; + makes
  * a space and asks its name in place.
  */
 export function SpaceSwitcher() {
@@ -60,10 +60,7 @@ export function SpaceSwitcher() {
     moveTabToSpace(vs, dragged, space) !== vs
 
   return (
-    <nav
-      aria-label="Spaces"
-      className="flex min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto"
-    >
+    <nav aria-label="Spaces" className="flex shrink-0 items-center gap-1">
       {vs.spaces.map((space) => {
         const active = space.id === vs.active
         const tabs = allTabs(space.ws).length

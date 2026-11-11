@@ -13,8 +13,8 @@ import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
 import { PanelLeftIcon } from 'lucide-react'
 
-/** The panel that bulges out of the spine (`sidebar-spine.tsx`): the vault,
- *  then the section's own list (the files, or the agent plugin's sidebar). */
+/** The sidebar's panel (docs/features/sidebar.md): the vault, then the list
+ *  of the app in front (the files, or the agent plugin's sidebar). */
 export function AppSidebar({
   activeId,
   onOpen,
@@ -47,7 +47,7 @@ export function AppSidebar({
 
   return (
     <Sidebar collapsible="none" className="h-full w-full">
-      {/* On desktop the title band carries these; the phone sheet has no band. */}
+      {/* The phone sheet names itself and has its own close. */}
       {isMobile ? (
         <SidebarHeader>
           <div className="flex items-center gap-2 px-1 pt-1">

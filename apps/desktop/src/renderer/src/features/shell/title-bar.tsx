@@ -1,62 +1,16 @@
-import { type CSSProperties, type ReactNode, type Ref } from 'react'
-
-import { IconButton } from '@/composites/icon-button'
-import { PanelLeftIcon } from 'lucide-react'
-
 /**
- * The window's one top band, after MonoCode and Superset: the traffic lights,
- * the sidebar's toggle over the sidebar, and the view's header (the open
- * apps) beside them, with a hairline under all of it. Open, the lead matches
- * the sidebar's width, so the apps start where the page does; collapsed, it
- * shrinks to the lights and the toggle.
+ * The window's top band on macOS: room for the traffic lights, and the
+ * handle that drags the window. Everything else is in the dock
+ * (docs/features/dock.md). Not drawn where there are no lights to hold: in
+ * fullscreen, and on a platform that frames the window itself (index.css,
+ * Window).
  */
-/**
- * The lead's width for a sidebar this wide: the sidebar and the pixel its
- * resize handle takes after it.
- */
-export function leadWidth(sidebarWidth: number) {
-  return sidebarWidth + 1
-}
-
-export function TitleBar({
-  sidebarOpen,
-  sidebarWidth,
-  leadRef,
-  onToggleSidebar,
-  children,
-}: {
-  sidebarOpen: boolean
-  sidebarWidth: number
-  /** Resized by the shell as the sidebar moves, without a render. */
-  leadRef: Ref<HTMLDivElement>
-  onToggleSidebar: () => void
-  children: ReactNode
-}) {
+export function TitleBar() {
   return (
-    <header data-slot="app-chrome" className="app-drag flex h-11 shrink-0 items-center border-b">
-      <div
-        ref={leadRef}
-        data-window-band="lights"
-        data-open={sidebarOpen || undefined}
-        style={
-          sidebarOpen
-            ? ({ '--lead-width': `${leadWidth(sidebarWidth)}px` } as CSSProperties)
-            : undefined
-        }
-        className="group/lead data-open:w-(--lead-width) flex h-full shrink-0 items-center gap-1 overflow-hidden px-2"
-      >
-        {/* Open, the toggle rides the sidebar's edge (and so follows a
-            resize); collapsed, it sits by the traffic lights. Off the
-            attribute the shell flips mid-toggle, so it moves with the motion. */}
-        <div className="hidden flex-1 group-data-open/lead:block" />
-        <IconButton
-          label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-          onClick={onToggleSidebar}
-        >
-          <PanelLeftIcon aria-hidden="true" />
-        </IconButton>
-      </div>
-      {children}
-    </header>
+    <header
+      data-slot="app-chrome"
+      data-window-band="lights"
+      className="app-drag h-9 shrink-0 border-b"
+    />
   )
 }

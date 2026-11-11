@@ -16,16 +16,16 @@ import {
 } from '@/components/ui/sheet'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { IconButton } from '@/composites/icon-button'
-import { SpineBulge } from '@/composites/spine-bulge'
+import { EdgeBulge } from '@/composites/edge-bulge'
 import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
-import { closeInApp, groupApps } from '@/state/app-groups'
+import { AGENTS_APP, closeInApp, FILES_APP, listOf } from '@/state/app-groups'
 import { appModeAtom } from '@/state/app-mode'
 import { runningPluginsAtom } from '@/state/plugins'
 import { retargetTabsAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
-// Split tabs (docs/features/tabs-panes.md): one strip, a split being one
-// entry of it.
+// Split tabs (docs/features/tabs-panes.md): a split is one entry of the
+// workspace, and one app in the dock.
 import {
   activeSplit,
   closeAllTabs as closeAllTabsIn,
@@ -56,15 +56,14 @@ import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
 // The status bar and the bottom panel (docs/features/status-bar.md).
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { Dock } from '@/features/dock/dock'
+import { useDockApps } from '@/features/dock/use-dock-apps'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
-import { SidebarSpine } from '@/features/sidebar/sidebar-spine'
 import { useLauncherApps } from '@/hooks/use-launcher-apps'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { MobileHeader } from './mobile-header'
 import { readShares, writeShares } from './split-shares'
 import { SplitView, type MemberSlot } from './split-view'
-import { TabStrip } from './tab-strip'
 import { TabView } from './tab-view'
 import { TitleBar } from './title-bar'
 import { placedByDrop } from './use-tab-drag'
@@ -73,13 +72,13 @@ import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
 
-/** Split tabs: the view slot of an empty strip, which shows the New tab's
+/** Split tabs: the view slot of an empty dock, which shows the New tab's
  *  view. No tab key reads this way (`holi:` keys name a known kind). */
 const NO_TAB = 'holi:none'
 
 export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
-  /** The tab strip and its splits, this vault's (`state/shell-tabs.ts`). */
+  /** The open tabs and their splits, this vault's (`state/shell-tabs.ts`). */
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
   /** A moved file's tab follows it to its new path, splits included, in
    *  every space that has it open; so does what the dock keeps of it. */
@@ -102,9 +101,14 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   /** Pointer x at press, so a drag does not also register as a click. */
   const pressX = useRef<number | null>(null)
   const apps = useLauncherApps()
-  /** The app in front (Mail, Calendar): the focused pane's tab, when it is
-   *  one. An app folds the files sidebar to its spine while it is in front. */
+  /** A plugin's app in front (Mail, Calendar), for its shortcuts. */
   const app = activeTab?.kind === 'app' ? activeTab.id : null
+  /** Settings in front: its nav takes the sidebar's place. */
+  const settingsActive = activeTab?.kind === 'settings'
+  /** The list the app in front keeps in the sidebar: the files, or the
+   *  Agents side. Null for an app that is its view alone (the board, Mail, a
+   *  vault app), which folds the sidebar while it is in front. */
+  const list = settingsActive ? null : listOf(focusedKey)
   const {
     sidebarOpen,
     sidebarWidth,
@@ -113,14 +117,16 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     fadeRef,
     pinRef,
     tabRef,
-    leadRef,
     toggleSidebar,
     showSidebar,
     onPanelResize,
-  } = useSidebarFold(app)
-  /** The sidebar's tab. It no longer swaps the main area: a session opens
-   *  as a tab, and + on the Agents side opens the Agents home. */
+  } = useSidebarFold(settingsActive || list !== null ? null : focusedKey)
+  /** Which list the sidebar holds. It follows the app in front: Files
+   *  brings the files, Agents its own side. */
   const [section, setSection] = useAtom(appModeAtom)
+  useEffect(() => {
+    if (list !== null) setSection(list)
+  }, [focusedKey, list, setSection])
   const running = useAtomValue(runningPluginsAtom)
   const hasAgents = running.some((plugin) => plugin.agentsMode !== undefined)
   const newAgentSession = useSetAtom(newAgentSessionAtom)
@@ -161,14 +167,15 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     showSettings()
   }
 
-  /** + and ⌘T: a New tab, or on the Agents side a new session in the
-   *  default agent (the mode's `newSession`), else the Agents home. */
+  /** A new session in the default agent (the mode's `newSession`), else
+   *  the Agents home. */
+  function openNewSession() {
+    if (!newAgentSession()) setWs((w) => openTabIn(w, AGENTS_HOME_KEY))
+  }
+
+  /** + and ⌘T: a New tab, or on the Agents side a new session. */
   function openNewTab() {
-    if (section === 'agents' && hasAgents) {
-      if (newAgentSession()) return
-      setWs((w) => openTabIn(w, AGENTS_HOME_KEY))
-      return
-    }
+    if (section === 'agents' && hasAgents) return openNewSession()
     setWs(openNewTabIn)
   }
 
@@ -184,14 +191,19 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
    *  active split's focused member (`openTab`). */
   function openTabKey(id: string) {
     const key = keyFor(id)
-    // A vault path, whatever tab it opens as (a deck is a surface tab).
-    if (parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')) {
-      setSection('documents')
-    }
     // ⌥-click (or ⌥↩) opens it beside what is in front.
     const beside = openingBeside()
     setWs((w) => (beside ? openInSplit(w, key) : openTabIn(w, key)))
     setMobileNavOpen(false)
+  }
+
+  /** A press in the dock on an app with nothing open, or on a kept
+   *  shortcut: Files opens a New tab, Agents a new session, and anything
+   *  else is its own tab's key. */
+  function openFromDock(id: string) {
+    if (id === FILES_APP) return setWs(openNewTabIn)
+    if (id === AGENTS_APP) return openNewSession()
+    openTabKey(id)
   }
 
   /** Split tabs: a sized member of the active split was resized; it takes
@@ -230,18 +242,19 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     },
   })
 
+  const docked = useDockApps()
   useShortcutDispatcher()
   // The activity log and the panel's shells are followed from here, for the
   // window's life, so the Output collects while the panel is closed.
   const retryActivity = useActivityLog()
   usePanelTerminals()
-  // Which hidden document tabs changed, for the strip's Updated.
+  // Which hidden document tabs changed, for the dock's Updated.
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
   useShellShortcuts({
-    // ⌘1–9 go over the open apps, each as it was left, and ⌘W closes the
-    // view in front (a split's focused member).
-    tabIds: groupApps(ws).map((group) => group.current),
+    // ⌘1–9 go over the open apps in the dock's order, each as it was left,
+    // and ⌘W closes the view in front (a split's focused member).
+    tabIds: docked(ws).apps.flatMap((app) => (app.group === null ? [] : [app.group.current])),
     activeTabId: focusedKey,
     newTab: openNewTab,
     separate: split === null ? undefined : () => setWs((w) => separate(w, split.id)),
@@ -260,11 +273,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     openApp,
     setSearchOpen,
   })
-  /** Settings in front: its nav takes the sidebar's place. */
-  const settingsActive = activeTab?.kind === 'settings'
-
-  /** The panel that bulges out of the spine: Settings' nav while Settings
-   *  is in front, else the section's list. */
+  /** The sidebar: Settings' nav while Settings is in front, else the list
+   *  of the app in front. */
   const sidebar = settingsActive ? (
     <SettingsNav onBack={leaveSettings} />
   ) : (
@@ -277,24 +287,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     />
   )
 
-  /** The spine: in the sheet its panel is always out, and a section pressed
-   *  again closes the sheet. A section pressed while Settings' nav holds the
-   *  panel leaves Settings for that section's list. */
-  const spine = (
-    <SidebarSpine
-      panel={!isMobile && !sidebarOpen ? 'folded' : settingsActive ? 'settings' : 'section'}
-      onTogglePanel={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
-      onShowSection={() => {
-        if (settingsActive) leaveSettings()
-        showFiles()
-      }}
-      onOpenSearch={() => setSearchOpen(true)}
-      onNewDocument={newDocument}
-    />
-  )
-
   // Split tabs: the active entry's views side by side, a split's members
-  // each under a header of its own; one strip, always in the title band.
+  // each named by its part of the split's pill in the dock.
   const multi = !isMobile && split !== null
   /** The views in front: the split's members, else the active tab, else
    *  the New tab's view of an empty strip. */
@@ -321,7 +315,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         onPointerDownCapture={focus}
         onFocusCapture={focus}
         // No header of its own: the view's own top row is its header, and
-        // the split's pill in the strip names, closes and moves its members.
+        // the split's pill in the dock names, closes and moves its members.
         // A hairline over the focused member says where an open lands.
         className="data-pane-focused:before:bg-ring relative flex min-h-0 min-w-0 flex-1 flex-col data-pane-focused:before:absolute data-pane-focused:before:inset-x-0 data-pane-focused:before:top-0 data-pane-focused:before:z-10 data-pane-focused:before:h-px"
       >
@@ -345,12 +339,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     )
   }
 
-  const header = <TabStrip onNewTab={openNewTab} draggable={!isMobile} />
-
   const main = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      {/* On desktop the header rides in the title band above both columns. */}
-      {isMobile ? <div className="bg-background flex h-12 shrink-0 border-b">{header}</div> : null}
       {/* The landmark stays with the shell, so whatever fills the view
           inherits it. */}
       {/* The main area, then the running plugins' right-hand drawers (the
@@ -386,15 +376,25 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           drawers.map((Drawer, i) => <Drawer key={`${info.id}:${i}`} />),
         )}
       </div>
-      {/* The dock: the column's foot, under the drawers too. */}
-      <Dock
-        activeId={focusedKey}
-        activeApp={app}
-        compact={isMobile}
-        onOpen={openTabKey}
-        onOpenApp={openApp}
-      />
     </div>
+  )
+
+  /** The dock: the window's foot, under the sidebar and the drawers too. */
+  const dock = (
+    <Dock
+      compact={isMobile}
+      draggable={!isMobile}
+      onOpen={openFromDock}
+      onNewTab={openNewTab}
+      onOpenSearch={() => setSearchOpen(true)}
+      panel={
+        list === null
+          ? null
+          : isMobile
+            ? { open: mobileNavOpen, toggle: () => setMobileNavOpen((open) => !open) }
+            : { open: sidebarOpen, toggle: toggleSidebar }
+      }
+    />
   )
 
   return (
@@ -410,6 +410,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
             <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
             {main}
+            {dock}
           </div>
           {/* No stock close button: it would sit on the sidebar's Search
                   button, and the sidebar header carries Close chats instead. */}
@@ -418,58 +419,46 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               <SheetTitle>Chats</SheetTitle>
               <SheetDescription>Switch between your conversations.</SheetDescription>
             </SheetHeader>
-            <div className="flex h-full min-h-0">
-              {spine}
-              <div className="min-w-0 flex-1">{sidebar}</div>
-            </div>
+            {sidebar}
           </SheetContent>
         </Sheet>
       ) : (
         <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-          <TitleBar
-            sidebarOpen={sidebarOpen}
-            sidebarWidth={sidebarWidth}
-            leadRef={leadRef}
-            onToggleSidebar={toggleSidebar}
-          >
-            {header}
-          </TitleBar>
+          <TitleBar />
           <div className="relative flex min-h-0 flex-1">
             <ResizablePanelGroup
               orientation="horizontal"
               animateFirst={animate}
               className="group/panels min-h-0 flex-1"
             >
-              {/* One mounted panel that animates between the spine alone and
-                  the spine with its panel out. */}
+              {/* One mounted panel that animates between folded away and out. */}
               <ResizablePanel
                 panelRef={sidebarPanel}
                 defaultSize={SIDEBAR_WIDTH}
-                minSize={248}
-                maxSize={408}
+                minSize={200}
+                maxSize={360}
                 collapsible
-                collapsedSize={48}
+                collapsedSize={0}
                 groupResizeBehavior="preserve-pixel-size"
                 onResize={onPanelResize}
                 className="min-h-0"
               >
                 <div
                   ref={fadeRef}
-                  data-spine-shell=""
+                  data-edge-shell=""
                   data-state={sidebarOpen ? 'open' : 'collapsed'}
                   className="group/fade relative h-full overflow-hidden"
                 >
                   {/* The panel keeps its width while the sidebar folds, and
-                      fades as it is covered; the spine stands over its start. */}
+                      fades as it is covered. */}
                   <div
                     ref={pinRef}
                     inert={!sidebarOpen}
                     style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
-                    className="motion-respond h-full w-(--sidebar-pin) ps-12 group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
+                    className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
                   >
-                    <SpineBulge ground>{sidebar}</SpineBulge>
+                    <EdgeBulge ground>{sidebar}</EdgeBulge>
                   </div>
-                  <div className="absolute inset-y-0 start-0 w-12">{spine}</div>
                 </div>
               </ResizablePanel>
 
@@ -492,29 +481,33 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 {main}
               </ResizablePanel>
             </ResizablePanelGroup>
-            {/* Folded, a small tab bulges out of the spine over the page's
-                edge, and brings the panel back. */}
-            <div
-              ref={tabRef}
-              data-spine="tab"
-              data-state={sidebarOpen ? 'open' : 'collapsed'}
-              inert={sidebarOpen}
-              className="start-12"
-            >
-              <SpineBulge>
-                <IconButton
-                  variant="text"
-                  label="Show sidebar"
-                  shortcut={['mod', 'B']}
-                  tooltipSide="right"
-                  onClick={toggleSidebar}
-                  className="h-full w-full"
-                >
-                  <GripVerticalIcon aria-hidden="true" />
-                </IconButton>
-              </SpineBulge>
-            </div>
+            {/* Folded, a small tab bulges out of the window's edge over the
+                page, and brings the panel back. An app that is its view alone
+                has no panel to bring back, so no tab. */}
+            {settingsActive || list !== null ? (
+              <div
+                ref={tabRef}
+                data-edge="tab"
+                data-state={sidebarOpen ? 'open' : 'collapsed'}
+                inert={sidebarOpen}
+                className="start-0"
+              >
+                <EdgeBulge>
+                  <IconButton
+                    variant="text"
+                    label="Show sidebar"
+                    shortcut={['mod', 'B']}
+                    tooltipSide="right"
+                    onClick={toggleSidebar}
+                    className="h-full w-full"
+                  >
+                    <GripVerticalIcon aria-hidden="true" />
+                  </IconButton>
+                </EdgeBulge>
+              </div>
+            ) : null}
           </div>
+          {dock}
         </div>
       )}
 

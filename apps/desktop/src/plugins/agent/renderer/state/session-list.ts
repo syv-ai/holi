@@ -522,7 +522,7 @@ export const openSessionRowAtom = atom(null, async (get, set, item: AgentsSessio
 })
 
 /** A new session in the default agent: the list's +, its empty state, ⌘N,
- *  the tab strip's + on the Agents side (the mode's `newSession`). */
+ *  the dock's + on the Agents side (the mode's `newSession`). */
 export const newSessionAtom = atom(null, (_get, set, beside?: boolean) =>
   set(startViewSessionAtom, beside ? { beside: true } : {}),
 )

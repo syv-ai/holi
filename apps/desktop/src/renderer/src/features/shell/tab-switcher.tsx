@@ -6,7 +6,7 @@ import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 
 import { tabSwitch, type TabSwitch, type TabSwitchEvent } from './tab-switch'
 
-/** How the switcher shows one strip entry: its mark and title as the strip
+/** How the switcher shows one open entry: its mark and title as the dock
  *  draws them, and what a screen reader says for it. */
 export interface SwitcherRow {
   name: string
@@ -15,7 +15,7 @@ export interface SwitcherRow {
 
 /**
  * Hold Control and press Tab (docs/features/tabs-panes.md): the first press
- * opens a list of the strip's entries under the strip, most recently used
+ * opens a list of the open entries over the dock's apps, most recently used
  * first, with the one used before this selected; each further Tab moves on
  * (Shift+Tab back), letting go of Control opens the selected entry (or
  * pressing a row opens that one), and Escape or a click outside cancels. The
@@ -30,13 +30,13 @@ export function TabSwitcher({
   row,
   children,
 }: {
-  /** The strip's entries, most recently used first. */
+  /** The open entries, most recently used first. */
   order: readonly string[]
   active: string | null
   /** Select an entry, as a click on its tab does. */
   onSelect: (id: string) => void
   row: (id: string) => SwitcherRow
-  /** The strip, which the list hangs under. */
+  /** The dock's apps, which the list stands over. */
   children: ReactNode
 }) {
   const [state, setState] = useState<TabSwitch>(null)
@@ -113,6 +113,7 @@ export function TabSwitcher({
     >
       <PopoverAnchor asChild>{children}</PopoverAnchor>
       <PopoverContent
+        side="top"
         align="center"
         variant="flush"
         className="w-80"

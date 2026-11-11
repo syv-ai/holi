@@ -13,8 +13,8 @@ import { moveTabToSpaceAtom, vaultSpacesAtom } from '@/state/shell-tabs'
 import { moveTabToSpace } from '@/state/spaces'
 
 /**
- * Where a tab can go besides its strip (docs/features/dock.md), as items of
- * its menu: to another of the vault's spaces, and into the dock's launcher.
+ * Where a tab can go besides its own place (docs/features/dock.md), as items
+ * of its menu: to another of the vault's spaces, and into the dock to keep.
  * Nothing when neither applies (one space, and a tab that is not a place to
  * come back to).
  */

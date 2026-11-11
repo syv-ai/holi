@@ -1,6 +1,14 @@
 import { expect, test } from 'vitest'
 
-import { AGENTS_APP, closeInApp, FILES_APP, groupApps, moveApp } from '../app-groups'
+import {
+  AGENTS_APP,
+  closeInApp,
+  dockApps,
+  FILES_APP,
+  groupApps,
+  listOf,
+  moveApp,
+} from '../app-groups'
 import {
   emptyWorkspace,
   openInSplit,
@@ -43,10 +51,40 @@ test.each([
   expect(groupApps(workspace(open(key))).map((group) => group.id)).toEqual([app])
 })
 
-test('every New tab is one app', () => {
-  const ws = workspace(open(A), openNewTab, select(A), openNewTab)
-  const groups = groupApps(ws)
-  expect(groups.map((group) => group.members.length)).toEqual([1, 2])
+test('a New tab is an item of Files', () => {
+  const ws = workspace(open(A), openNewTab)
+  expect(groupApps(ws).map((group) => [group.id, group.members.length])).toEqual([[FILES_APP, 2]])
+})
+
+test.each([
+  [null, 'documents'],
+  [A, 'documents'],
+  [tabKey({ kind: 'new', n: 1 }), 'documents'],
+  [S, 'agents'],
+  [AGENTS_HOME_KEY, 'agents'],
+  [BOARD_KEY, null],
+  [PAGE_1, null],
+  [MAIL, null],
+  [CRM, null],
+])('the app of %s keeps the list %s in the sidebar', (key, list) => {
+  expect(listOf(key)).toBe(list)
+})
+
+test('the dock holds the apps that are always there, then the other open ones', () => {
+  const ws = workspace(open(PAGE_1), open(A), open(MAIL), open(B))
+  const { apps } = dockApps(ws, [FILES_APP, BOARD_KEY], [])
+  expect(apps.map((app) => [app.id, app.group?.members ?? null])).toEqual([
+    [FILES_APP, [A, B]],
+    [BOARD_KEY, null],
+    [BROWSER, [PAGE_1]],
+    [MAIL, [MAIL]],
+  ])
+})
+
+test('a kept view of its own is an app in the dock; a kept document is a shortcut', () => {
+  const { apps, shortcuts } = dockApps(workspace(open(CRM)), [FILES_APP], [CRM, A])
+  expect(apps.map((app) => app.id)).toEqual([FILES_APP, CRM])
+  expect(shortcuts).toEqual([A])
 })
 
 test('documents are one app, standing where its first item does', () => {

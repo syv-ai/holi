@@ -3,28 +3,26 @@ import { useEffect, useRef, useState } from 'react'
 import type { PanelImperativeHandle } from 'react-resizable-panels'
 
 import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
-import { leadWidth } from './title-bar'
-
-/** Expanded width in pixels (the spine and its panel), and the drag point
- *  below which only the spine is left. */
-export const SIDEBAR_WIDTH = 296
-const RAIL_THRESHOLD = 190
+/** The panel's width in pixels when out, and the drag point below which it
+ *  is folded. */
+export const SIDEBAR_WIDTH = 248
+const FOLD_THRESHOLD = 142
 /** Matches the panel transition, so state lands after the motion finishes. */
 const SETTLE_MS = 280
 
 /**
- * The sidebar's panel: open or folded to its spine, its width, and the
- * imperative parts of moving between them.
+ * The sidebar's panel: out or folded away, its width, and the imperative
+ * parts of moving between them.
  *
  * The motion is driven by hand during a gesture: a React render there
  * re-renders the whole shell, and a flex transition cannot draw behind that.
- * So `toggleSidebar` and a drag set the fade, the pinned width and the title
- * band's lead on their elements directly, and React state (`sidebarOpen`,
- * `sidebarWidth`) catches up once the motion has finished.
+ * So `toggleSidebar` and a drag set the fade and the pinned width on their
+ * elements directly, and React state (`sidebarOpen`, `sidebarWidth`) catches
+ * up once the motion has finished.
  *
- * An app in front (`app`: Mail, Calendar) folds the files to the spine, unless
- * this machine's `foldSidebarForApps` is off; leaving it for any other tab
- * gives them back as they were.
+ * An app in front that is its view alone (`app`: the board, Mail, a vault
+ * app) folds the panel, unless this machine's `foldSidebarForApps` is off;
+ * leaving it for an app that keeps a list there gives it back as it was.
  */
 export function useSidebarFold(app: string | null) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -36,8 +34,6 @@ export function useSidebarFold(app: string | null) {
   const pinRef = useRef<HTMLDivElement>(null)
   /** The folded sidebar's tab, which shows as the panel goes. */
   const tabRef = useRef<HTMLDivElement>(null)
-  /** The title band's sidebar half, kept to the sidebar's width the same way. */
-  const leadRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(SIDEBAR_WIDTH)
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
@@ -91,18 +87,10 @@ export function useSidebarFold(app: string | null) {
 
   /** The panel's `onResize`, every frame of a drag or of the animated toggle. */
   function onPanelResize(size: { inPixels: number }) {
-    // The band's divider follows the panel every frame, the animated toggle
-    // included, so the two never part.
-    const lead = leadRef.current
-    if (lead) {
-      const wide = size.inPixels > RAIL_THRESHOLD
-      lead.style.setProperty('--lead-width', wide ? `${leadWidth(size.inPixels)}px` : '')
-      lead.toggleAttribute('data-open', wide)
-    }
-    // Drags update everything else live too; the animated toggle updates
-    // nothing else until it settles.
+    // A drag updates everything live; the animated toggle updates nothing
+    // until it settles.
     if (!settling.current) {
-      const open = size.inPixels > RAIL_THRESHOLD
+      const open = size.inPixels > FOLD_THRESHOLD
       stamp(open)
       if (open && pinRef.current) {
         widthRef.current = size.inPixels
@@ -135,7 +123,6 @@ export function useSidebarFold(app: string | null) {
     fadeRef,
     pinRef,
     tabRef,
-    leadRef,
     toggleSidebar,
     showSidebar,
     onPanelResize,

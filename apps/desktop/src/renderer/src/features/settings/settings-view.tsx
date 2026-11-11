@@ -1,7 +1,7 @@
 // ReUI block: @reui/profile-9 (`npx shadcn@latest view @reui/profile-9` shows the published source)
 /**
  * The open settings page: its title and one line, then its cards. With the
- * nav out of sight (the sidebar folded to its rail, or a phone) a picker in
+ * nav out of sight (the sidebar folded away, or a phone) a picker in
  * the heading reaches the other pages.
  */
 import { useAtom, useAtomValue } from 'jotai'

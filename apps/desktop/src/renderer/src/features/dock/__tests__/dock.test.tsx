@@ -1,7 +1,7 @@
 /**
- * The dock (docs/features/dock.md): the launcher's places and what a person
- * keeps there, the vault's spaces with their agents inside, and a tab's way
- * into both from its menu in the strip.
+ * The dock (docs/features/dock.md): its apps and what a person keeps there,
+ * Search, the vault's spaces with their agents inside, and an item's way
+ * into both from its menu.
  */
 import { Provider, atom, createStore } from 'jotai'
 import { MailIcon } from 'lucide-react'
@@ -10,7 +10,6 @@ import userEvent from '@testing-library/user-event'
 import { emptyVaultSnapshot } from '@holi/shared'
 
 import { act, fireEvent, render, screen, within } from '@/test/render'
-import { TabStrip } from '@/features/shell/tab-strip'
 import { TAB_MIME, tabDragAtom } from '@/features/shell/use-tab-drag'
 import { dockKeptAtom } from '@/state/dock-kept'
 import { installedPluginsAtom } from '@/state/plugins'
@@ -18,7 +17,7 @@ import type { RendererPlugin } from '@/state/plugin-types'
 import { shellWorkspaceAtom, vaultSpacesAtom } from '@/state/shell-tabs'
 import { allTabs, openTab } from '@/state/shell-workspace'
 import { activeSpace, addSpace, selectSpace } from '@/state/spaces'
-import { BOARD_KEY } from '@/state/tab-descriptor'
+import { BOARD_KEY, tabKey } from '@/state/tab-descriptor'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { Dock } from '../dock'
 
@@ -47,37 +46,38 @@ function setup(open: string[] = []) {
   })
   for (const key of open) store.set(shellWorkspaceAtom, (ws) => openTab(ws, key))
   const onOpen = vi.fn()
-  const onOpenApp = vi.fn()
+  const onOpenSearch = vi.fn()
   render(
     <Provider store={store}>
-      <TabStrip onNewTab={() => {}} />
       <Dock
-        activeId={open.at(-1) ?? null}
-        activeApp={null}
         compact={false}
         onOpen={onOpen}
-        onOpenApp={onOpenApp}
+        onNewTab={() => {}}
+        onOpenSearch={onOpenSearch}
+        panel={null}
       />
     </Provider>,
   )
-  return { store, onOpen, onOpenApp }
+  return { store, onOpen, onOpenSearch }
 }
 
-const launcher = () => screen.getByRole('navigation', { name: 'Launcher' })
+const launcher = () => screen.getByRole('contentinfo', { name: 'Dock' })
 const spaces = () => screen.getByRole('navigation', { name: 'Spaces' })
 const spaceNames = (store: ReturnType<typeof createStore>) =>
   store.get(vaultSpacesAtom).spaces.map((space) => space.name)
 
-test('the launcher opens Board and a plugin’s app', async () => {
+test('the dock opens Board, a plugin’s app and Search', async () => {
   const user = userEvent.setup()
-  const { onOpen, onOpenApp } = setup()
+  const { onOpen, onOpenSearch } = setup()
   await user.click(within(launcher()).getByRole('button', { name: 'Board' }))
   expect(onOpen).toHaveBeenCalledWith(BOARD_KEY)
   await user.click(within(launcher()).getByRole('button', { name: 'Mail' }))
-  expect(onOpenApp).toHaveBeenCalledWith('mail')
+  expect(onOpen).toHaveBeenCalledWith(tabKey({ kind: 'app', id: 'mail' }))
+  await user.click(within(launcher()).getByRole('button', { name: 'Search' }))
+  expect(onOpenSearch).toHaveBeenCalledOnce()
 })
 
-test('the view in front is marked, and one open behind it has a dot', () => {
+test('an app open behind the one in front has a dot', () => {
   setup([BOARD_KEY, 'notes/Plan.md'])
   const board = within(launcher()).getByRole('button', { name: 'Board' })
   expect(board).not.toHaveAttribute('aria-current')
@@ -186,7 +186,7 @@ test('a tab moves to another space from its menu', async () => {
   expect(store.get(vaultSpacesAtom).active).toBe(main)
 })
 
-test('a tab dragged from the strip onto a space’s pill moves there', async () => {
+test('an item dragged from the dock’s apps onto a space’s pill moves there', async () => {
   const { store } = setup(['notes/Plan.md'])
   const main = store.get(vaultSpacesAtom).active
   act(() => store.set(vaultSpacesAtom, (vs) => selectSpace(addSpace(vs, 'r', 'Research'), main)))

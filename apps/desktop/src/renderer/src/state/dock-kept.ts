@@ -1,9 +1,9 @@
 /**
- * What a person keeps in the dock's launcher, per vault, on this machine.
+ * What a person keeps in the dock, per vault, on this machine.
  * Machine-local like the sidebar's pins: what one person keeps at hand is not
  * a decision about the vault.
  *
- * Board, Apps and the sidebar apps are always in the launcher, so they are
+ * Board, Apps and the plugins' apps are always in the dock, so they are
  * not kept; a New tab, the Agents home, a session and a surface tab are not
  * places to come back to.
  */
@@ -13,7 +13,7 @@ import { activeRemoteAtom } from './vaults'
 
 const NONE: readonly string[] = []
 
-/** Whether the tab `key` names can be kept in the launcher. */
+/** Whether the tab `key` names can be kept in the dock. */
 export function keepable(key: string): boolean {
   const kind = parseTabKey(key)?.kind
   return kind === 'doc' || kind === 'vault-app' || kind === 'graph' || kind === 'settings'

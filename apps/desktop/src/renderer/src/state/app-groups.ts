@@ -1,6 +1,6 @@
 /**
- * The open apps (docs/features/tabs-panes.md): the strip's entries grouped by
- * the app each belongs to, so the strip shows Files once with every open
+ * The open apps (docs/features/tabs-panes.md): the workspace's entries grouped
+ * by the app each belongs to, so the dock shows Files once with every open
  * document inside it, not a tab per document.
  *
  * Derived from the workspace and never stored: an entry's app is read off its
@@ -15,6 +15,7 @@ import {
   type ShellEntry,
   type ShellWorkspace,
 } from './shell-workspace'
+import type { AppMode } from './app-mode'
 import { parseTabKey, tabKey } from './tab-descriptor'
 
 /** Every open document. No tab key reads this way (`holi:` keys name a known
@@ -22,14 +23,13 @@ import { parseTabKey, tabKey } from './tab-descriptor'
 export const FILES_APP = 'holi:app-group:files'
 /** Every open session, and the Agents home. */
 export const AGENTS_APP = 'holi:app-group:agents'
-/** Every New tab. */
-export const NEW_APP = 'holi:app-group:new'
 
 /**
- * The app an entry belongs to. Documents are Files, sessions and their home
- * are Agents, a surface's tabs (the browser's pages, a reader's PDFs) are
- * that surface, and New tabs are one. Everything else is an app of its own
- * under its own key: the board, Mail, Settings, a vault app, a split.
+ * The app an entry belongs to. Documents are Files, and so is a New tab (Files
+ * with nothing chosen yet); sessions and their home are Agents; a surface's
+ * tabs (the browser's pages, a reader's PDFs) are that surface. Everything
+ * else is an app of its own under its own key: the board, Mail, Settings, a
+ * vault app, a split.
  */
 function appOf(entry: ShellEntry): string {
   if (isSplit(entry)) return entry.id
@@ -38,14 +38,13 @@ function appOf(entry: ShellEntry): string {
   if (tab === null) return entry
   switch (tab.kind) {
     case 'doc':
+    case 'new':
       return FILES_APP
     case 'session':
     case 'agents-home':
       return AGENTS_APP
     case 'surface':
       return tabKey({ kind: 'surface', surface: tab.surface })
-    case 'new':
-      return NEW_APP
     case 'vault-app':
     case 'board':
     case 'graph':
@@ -62,7 +61,7 @@ function appOf(entry: ShellEntry): string {
 export interface AppGroup {
   /** The app: `appOf` of every member. */
   id: string
-  /** Its open entries' ids, in the strip's order. */
+  /** Its open entries' ids, in the workspace's order. */
   members: string[]
   /** The member it shows: the one in front, else the one last in front. */
   current: string
@@ -84,7 +83,7 @@ export function groupApps(ws: ShellWorkspace): AppGroup[] {
 }
 
 /**
- * Close an item as the strip shows it: the one in front hands over to the
+ * Close an item as the dock shows it: the one in front hands over to the
  * next item of its own app, else the one before it, so closing one of two
  * files leaves the other in front. An app's last item hands over as
  * `closeEntry` does, to the entry beside it.
@@ -99,9 +98,9 @@ export function closeInApp(ws: ShellWorkspace, id: string): ShellWorkspace {
 }
 
 /**
- * Move a whole app along the strip: the app the entry `item` belongs to,
+ * Move a whole app along the dock: the app the entry `item` belongs to,
  * its entries kept in their order, to stand before the entry `before` (null
- * for the strip's end). The same workspace when nothing would move, as
+ * for the dock's end). The same workspace when nothing would move, as
  * every workspace function gives.
  */
 export function moveApp(ws: ShellWorkspace, item: string, before: string | null): ShellWorkspace {
@@ -115,4 +114,45 @@ export function moveApp(ws: ShellWorkspace, item: string, before: string | null)
   const at = found === -1 ? rest.length : found
   const entries = [...rest.slice(0, at), ...moving, ...rest.slice(at)]
   return entries.every((entry, index) => entry === ws.entries[index]) ? ws : { ...ws, entries }
+}
+
+/**
+ * The list the app of the view `tab` keeps beside it, in the sidebar: the
+ * files for Files (and for an empty dock, which shows a New tab's view), the
+ * Agents side for Agents. Null for an app that is its view alone.
+ */
+export function listOf(tab: string | null): AppMode | null {
+  const app = tab === null ? FILES_APP : appOf(tab)
+  return app === FILES_APP ? 'documents' : app === AGENTS_APP ? 'agents' : null
+}
+
+export interface DockApp {
+  id: string
+  /** Its open entries, or null while nothing of it is open. */
+  group: AppGroup | null
+}
+
+/**
+ * What the dock shows (docs/features/dock.md): the apps that are always
+ * there (`fixed`, as app ids) and the ones a person keeps (`kept`, tab keys
+ * that are an app of their own), each with what it has open; then every
+ * other open app, in the workspace's order. A kept key inside another app (a
+ * document, in Files) is a shortcut to that one item instead.
+ */
+export function dockApps(
+  ws: ShellWorkspace,
+  fixed: readonly string[],
+  kept: readonly string[],
+): { apps: DockApp[]; shortcuts: string[] } {
+  const groups = groupApps(ws)
+  const pinned = [...new Set([...fixed, ...kept.filter((key) => appOf(key) === key)])]
+  return {
+    apps: [
+      ...pinned.map((id) => ({ id, group: groups.find((group) => group.id === id) ?? null })),
+      ...groups
+        .filter((group) => !pinned.includes(group.id))
+        .map((group) => ({ id: group.id, group })),
+    ],
+    shortcuts: kept.filter((key) => appOf(key) !== key),
+  }
 }

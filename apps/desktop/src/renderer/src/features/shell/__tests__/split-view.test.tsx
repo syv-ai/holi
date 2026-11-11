@@ -1,9 +1,9 @@
 /**
- * Split tabs in the shell (docs/features/tabs-panes.md): one strip in the
- * title band holds every tab, a split view being one pill of it; ⌘\\, a
+ * Split tabs in the shell (docs/features/tabs-panes.md): the dock holds
+ * every app, a split view being one pill of it; ⌘\\, a
  * tab's menu and a drag make a split; its members carry thin headers.
  */
-import { Provider, createStore } from 'jotai'
+import { Provider, atom, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import {
   VAULT_SETTING_DEFAULTS,
@@ -12,10 +12,12 @@ import {
 } from '@holi/shared'
 
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@/test/render'
+import { appModeAtom } from '@/state/app-mode'
+import { installedPluginsAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { activeSplit, focusedTab, isSplit, openTab } from '@/state/shell-workspace'
+import { activeSplit, closeAllTabs, focusedTab, isSplit, openTab } from '@/state/shell-workspace'
 import { vaultSettingsAtom } from '@/state/settings'
-import { BOARD_KEY } from '@/state/tab-descriptor'
+import { AGENTS_HOME_KEY, BOARD_KEY, GRAPH_KEY } from '@/state/tab-descriptor'
 import { tabDragAtom } from '@/features/shell/use-tab-drag'
 import { activeRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 
@@ -115,7 +117,7 @@ function views(): HTMLElement[] {
 }
 
 function stripOf(): HTMLElement {
-  return document.querySelector<HTMLElement>('[data-slot=site-header]')!
+  return screen.getByRole('group', { name: 'Apps' })
 }
 
 test('⌘\\\\ makes a split of the tab and a New tab: one pill, two views', async () => {
@@ -126,7 +128,7 @@ test('⌘\\\\ makes a split of the tab and a New tab: one pill, two views', asyn
   const ws = store.get(shellWorkspaceAtom)
   expect(ws.entries).toHaveLength(2)
   expect(isSplit(ws.entries[1])).toBe(true)
-  // Both stay in the one strip: A behind in Files, the split as a pill.
+  // Both stay in the dock: A behind in Files, the split as a pill.
   const strip = within(stripOf())
   expect(strip.getByRole('button', { name: 'Files' })).toBeTruthy()
   expect(strip.getByRole('tab', { name: 'Split view: B, New tab' })).toBeTruthy()
@@ -136,7 +138,7 @@ test('⌘\\\\ makes a split of the tab and a New tab: one pill, two views', asyn
   expect(within(views()[1]!).queryByRole('tab')).toBeNull()
 })
 
-test('selecting another tab shows it alone, the split staying in the strip', async () => {
+test('selecting another tab shows it alone, the split staying in the dock', async () => {
   const store = mount()
   fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
   await waitFor(() => expect(views()).toHaveLength(2))
@@ -171,26 +173,58 @@ test("a member moves out of its split from the pill's menu", async () => {
   expect(ws.active).toBe('B.md')
 })
 
-test('⌘1–9 go over the open apps, each coming forward as it was left', async () => {
+test('⌘1–9 go over the open apps in the dock’s order, each as it was left', async () => {
   const store = mount()
-  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, BOARD_KEY)))
-  // The entries are A, B, the board: Files is the first app, left on B.
+  // The graph opened first, then A and B, then the board: the dock still
+  // has Files first and the board second, with the graph after them.
+  act(() =>
+    store.set(shellWorkspaceAtom, (ws) =>
+      openTab(openTab(openTab(openTab(closeAllTabs(ws), GRAPH_KEY), 'A.md'), 'B.md'), BOARD_KEY),
+    ),
+  )
   fireEvent.keyDown(window, { key: '1', ctrlKey: true })
   await waitFor(() => expect(store.get(shellWorkspaceAtom).active).toBe('B.md'))
   fireEvent.keyDown(window, { key: '2', ctrlKey: true })
   await waitFor(() => expect(store.get(shellWorkspaceAtom).active).toBe(BOARD_KEY))
+  fireEvent.keyDown(window, { key: '3', ctrlKey: true })
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).active).toBe(GRAPH_KEY))
 })
 
-test('a section pressed on the spine while Settings is in front leaves Settings for its list', async () => {
+test('Files pressed in the dock while Settings is in front leaves Settings for its list', async () => {
   const store = mount()
   fireEvent.keyDown(window, { key: ',', ctrlKey: true })
   await screen.findByRole('navigation', { name: 'Settings' })
-  const vault = screen.getByRole('button', { name: 'Vault' })
-  expect(vault).toHaveAttribute('aria-pressed', 'false')
-  fireEvent.click(vault)
+  fireEvent.click(within(stripOf()).getByRole('button', { name: 'Files, 2 open' }))
   await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull())
   expect(screen.getByText('Documents')).toBeTruthy()
   expect(store.get(shellWorkspaceAtom).active).toBe('B.md')
+})
+
+test('Files with nothing open opens a New tab from the dock', async () => {
+  const store = mount()
+  act(() => store.set(shellWorkspaceAtom, closeAllTabs))
+  fireEvent.click(within(stripOf()).getByRole('button', { name: 'Files' }))
+  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toMatch(/^holi:new:/))
+})
+
+test('the sidebar holds the list of the app in front', async () => {
+  const store = mount()
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'x', label: 'X', default: true, builtIn: true },
+        agentsMode: {
+          main: () => null,
+          sidebar: () => null,
+          status: atom({ needsYou: 0, working: 0 }),
+        },
+      },
+    ]),
+  )
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, AGENTS_HOME_KEY)))
+  await waitFor(() => expect(store.get(appModeAtom)).toBe('agents'))
+  fireEvent.click(within(stripOf()).getByRole('button', { name: 'Files, 2 open' }))
+  await waitFor(() => expect(store.get(appModeAtom)).toBe('documents'))
 })
 
 test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next member', async () => {

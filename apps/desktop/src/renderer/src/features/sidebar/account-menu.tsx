@@ -26,7 +26,6 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useSidebar } from '@/components/ui/sidebar'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ColorSchemeToggle } from '@/composites/color-scheme-toggle'
 import { isMac } from '@/lib/platform'
@@ -181,19 +180,14 @@ function UpdateDot() {
   )
 }
 
-function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
+function AccountMenuContent() {
   const signOut = useSetAtom(signOutAtom)
   const openShortcuts = useSetAtom(shortcutsDialogOpenAtom)
   const openSettings = useSetAtom(openSettingsAtom)
   const openSection = useSetAtom(openSettingsSectionAtom)
 
   return (
-    <DropdownMenuContent
-      side={isMobile ? 'top' : 'right'}
-      align="end"
-      sideOffset={8}
-      className="w-60"
-    >
+    <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-60">
       <UpdateItems />
       <DropdownMenuGroup>
         <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
@@ -278,14 +272,13 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
 }
 
 export function AccountMenu() {
-  const { isMobile } = useSidebar()
   const viewer = useAtomValue(sessionAtom)
   const name = viewer?.name ?? viewer?.login ?? ''
   const initials = name.slice(0, 2).toUpperCase()
   // The dot says it to the eye; the label says it to a screen reader.
   const offering = useUpdateOffers().any ? ', an update to look at' : ''
 
-  // On the spine the avatar is the whole control.
+  // In the dock the avatar is the whole control.
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -302,7 +295,7 @@ export function AccountMenu() {
           <UpdateDot />
         </Button>
       </DropdownMenuTrigger>
-      <AccountMenuContent isMobile={isMobile} />
+      <AccountMenuContent />
     </DropdownMenu>
   )
 }

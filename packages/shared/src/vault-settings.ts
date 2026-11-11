@@ -596,9 +596,9 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   },
   {
     key: 'foldSidebarForApps',
-    label: 'Fold the sidebar in Mail and Calendar',
+    label: 'Fold the sidebar for apps without one',
     explanation:
-      'Mail or Calendar in front folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way.',
+      'An app that is its view alone (the board, Mail, a vault app) folds the sidebar away while it is in front, and leaving gives it back. ⌘B opens it either way.',
     type: { kind: 'boolean' },
     default: true,
     // Machine-local, like Appearance: how much room one person's mail gets

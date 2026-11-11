@@ -1,31 +1,29 @@
+import type { ComponentProps } from 'react'
+import { SearchIcon } from 'lucide-react'
+
+import { IconButton } from '@/composites/icon-button'
+import { AccountMenu } from '@/features/sidebar/account-menu'
 import { StatusTray } from '@/features/status-bar/status-bar'
 
-import { Launcher } from './launcher'
+import { DockApps } from './dock-apps'
 import { SpaceSwitcher } from './space-switcher'
 
 /**
  * The dock (docs/features/dock.md): the one band at the window's foot, under
- * every view, split and the bottom panel, after a desktop's panel. Left, the
- * launcher: the places that are not files, and what the person keeps there.
- * In the middle, the vault's spaces, each with its agents inside it. Right,
- * the status tray: what plugins say, the branch and its sync, and the
- * Terminal and Output toggles.
+ * every view, split and the bottom panel, after a desktop's dock. From its
+ * start: the account and Search; every app, open or not, the one in front
+ * with its open items beside it; the vault's spaces, each with its agents
+ * inside it; and the status tray (what plugins say, the branch and its sync,
+ * the Terminal and Output toggles).
  */
 export function Dock({
-  activeId,
-  activeApp,
   compact,
-  onOpen,
-  onOpenApp,
-}: {
-  /** The view in front, which the launcher marks. */
-  activeId: string | null
-  /** The app in front (Mail, Calendar), or null. */
-  activeApp: string | null
+  onOpenSearch,
+  ...apps
+}: ComponentProps<typeof DockApps> & {
   /** The narrow window's dock: the tray holds only what plugins add. */
   compact: boolean
-  onOpen: (id: string) => void
-  onOpenApp: (id: string) => void
+  onOpenSearch: () => void
 }) {
   return (
     <footer
@@ -33,7 +31,19 @@ export function Dock({
       aria-label="Dock"
       className="@container/status flex h-12 shrink-0 items-center gap-2 border-t px-2"
     >
-      <Launcher activeId={activeId} activeApp={activeApp} onOpen={onOpen} onOpenApp={onOpenApp} />
+      <div className="flex shrink-0 items-center gap-1">
+        <AccountMenu />
+        <IconButton
+          label="Search"
+          shortcut={['mod', 'K']}
+          tooltipSide="top"
+          size="icon-lg"
+          onClick={onOpenSearch}
+        >
+          <SearchIcon aria-hidden="true" />
+        </IconButton>
+      </div>
+      <DockApps {...apps} />
       <SpaceSwitcher />
       <div
         role="group"

@@ -259,7 +259,7 @@ function SyncItems() {
         {view.problem === null ? null : <span className="max-w-48 truncate">{label.text}</span>}
       </StatusBarItem>
       {info.lastSyncAt === null ? null : (
-        <span className="text-muted-foreground hidden px-1 text-xs @6xl/status:inline">
+        <span className="text-muted-foreground hidden px-1 text-xs @7xl/status:inline">
           {syncedAgo(info.lastSyncAt, now)}
         </span>
       )}
@@ -285,7 +285,7 @@ function PanelToggles() {
         onClick={() => toggle('terminal')}
       >
         <SquareTerminalIcon aria-hidden />
-        <span className="hidden @6xl/status:inline">Terminal</span>
+        <span className="hidden @7xl/status:inline">Terminal</span>
       </StatusBarItem>
       <StatusBarItem
         tooltip={
@@ -306,7 +306,7 @@ function PanelToggles() {
             />
           ) : null}
         </span>
-        <span className="hidden @6xl/status:inline">Output</span>
+        <span className="hidden @7xl/status:inline">Output</span>
       </StatusBarItem>
     </>
   )

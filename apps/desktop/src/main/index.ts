@@ -187,9 +187,9 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     width: 1200,
     height: 800,
     show,
-    // No title bar on macOS: the traffic lights sit in the sidebar's top band
-    // and the tab strip is the window's handle (docs/ui-system.md, Window).
-    // The lights' centre is the tab strip's (36px tall).
+    // No title bar on macOS: the traffic lights sit in a band of their own,
+    // which is the window's handle (docs/ui-system.md, Window). The lights'
+    // centre is that band's (36px tall).
     // On macOS the window is glass (after MonoCode's): transparent, with the
     // system's blur of what is behind it, which the shell's ground tints
     // (index.css, Window). Elsewhere the ground is opaque.

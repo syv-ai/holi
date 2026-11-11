@@ -376,10 +376,9 @@ export interface AgentsStatus {
 }
 
 /**
- * An app that takes the window over from the files (Mail, Calendar): listed at
- * the foot of the sidebar, above the profile. Picking it folds the files
- * sidebar to its rail and shows `render` beside it, which brings its own
- * sidebar; picking anything of the files' brings them back.
+ * An app that takes the window over from the files (Mail, Calendar): always
+ * in the dock. In front it folds the sidebar away and shows `render`, which
+ * brings its own sidebar; an app that keeps a list there brings it back.
  */
 export interface SidebarApp {
   id: string
@@ -409,8 +408,9 @@ export interface ArcadeCastMember {
 
 /** @public */
 export interface AgentsMode {
-  /** The Agents side of the sidebar, a section on the spine. Absent, there
-   *  is no Agents side and no Agents section: the sidebar is the vault's, and
+  /** The Agents side of the sidebar: the list Agents keeps there, which
+   *  also gives Agents its own place in the dock. Absent, there is no
+   *  Agents side: the sidebar is the vault's, and
    *  the agents live elsewhere (the agent's dock), their sessions still
    *  opening as tabs through `main`. */
   sidebar?: ComponentType
@@ -602,9 +602,9 @@ export interface RendererPlugin {
   settingsSections?: readonly SettingsSection[]
   /**
    * The sidebar's Agents mode (docs/features/sidebar.md): its sidebar body and
-   * main view replace Documents' while the spine's section is Agents, and
+   * main view replace Documents' while Agents is the app in front, and
    * `status` counts what needs the person and what works. One plugin provides
-   * it (the agent); without it the spine has no Agents section.
+   * it (the agent); without it the dock has no Agents of its own.
    */
   agentsMode?: AgentsMode
   /** Apps it lists at the foot of the sidebar (`SidebarApp`). */

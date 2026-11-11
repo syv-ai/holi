@@ -273,8 +273,8 @@
  * The window is the system's glass (liquid glass on macOS 26, vibrancy
  * before: `main/liquid-glass.ts`), so nothing between it and the page may
  * paint a ground: not the root, and not shadcn's sidebar wrapper, whose
- * `bg-background` otherwise hides the glass entirely. The chrome (sidebar and
- * title band) and the view then lay their own colour over it, as much as the
+ * `bg-background` otherwise hides the glass entirely. The chrome (sidebar,
+ * dock and the band of the traffic lights) and the view then lay their own colour over it, as much as the
  * vault's Transparency asks (`state/window-glass.ts`, `data-glass`). */
 [data-platform='mac'] :is(html, body, #root),
 [data-platform='mac'] [data-slot='sidebar-wrapper'] {
@@ -369,17 +369,18 @@
 }
 
 /* ── Window ───────────────────────────────────────────────────────────────
- * macOS draws its traffic lights over the page (`hiddenInset`, ending near
- * 73px), so whatever holds them keeps its first 80px clear, except in
- * fullscreen. A handle drags the window; what you click in one opts out. */
+ * macOS draws its traffic lights over the page (`hiddenInset`), so a band
+ * of its own holds them, and is gone where there are none: in fullscreen,
+ * and on a platform that frames the window itself. A handle drags the
+ * window; what you click in one opts out. */
 .app-drag {
   -webkit-app-region: drag;
 }
 .app-drag :is(button, a, input, [role='button'], [role='tab']) {
   -webkit-app-region: no-drag;
 }
-[data-platform='mac']:not([data-fullscreen]) [data-window-band='lights'] {
-  padding-inline-start: 5rem;
+[data-window-band='lights']:not([data-platform='mac']:not([data-fullscreen]) *) {
+  display: none;
 }
 
 /* ── Holi's own tokens ────────────────────────────────────────────────────

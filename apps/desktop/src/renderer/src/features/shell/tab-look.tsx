@@ -17,13 +17,13 @@ import {
 import { AgentMark, FolderDocumentMark } from '@/composites/marks'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import type { AgentsTabLook } from '@/plugin-api'
-import { AGENTS_APP, FILES_APP, NEW_APP, type AppGroup } from '@/state/app-groups'
+import { AGENTS_APP, FILES_APP, type AppGroup } from '@/state/app-groups'
 import { changedDocsAtom } from '@/state/doc-changes'
 import { folderClaimsAtom, runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { parseTabKey } from '@/state/tab-descriptor'
 import { basename } from '@/lib/tree-paths'
 
-import type { HeaderTab } from './tab-strip'
+import type { HeaderTab } from '@/features/dock/dock-apps'
 import { useLauncherApps } from '@/hooks/use-launcher-apps'
 
 type LookUp = (selection: { owner: string; id: string }) => AgentsTabLook | undefined
@@ -148,14 +148,14 @@ const URGENCY: Record<NonNullable<HeaderTab['status']>, number> = {
 }
 
 /**
- * How each open app looks in the strip: its name and mark, and the most
- * pressing state among its items. An app that is one view (the board, Mail,
- * a vault app) looks as that view does.
+ * How each app looks in the dock: its name and mark, and the most pressing
+ * state among its open items. An app that is one view (the board, Mail, a
+ * vault app) looks as that view does.
  */
-export function useAppLook(): (group: AppGroup) => HeaderTab {
+export function useAppLook(): (group: Pick<AppGroup, 'id' | 'members'>) => HeaderTab {
   const look = useTabLook()
   return useCallback(
-    (group: AppGroup): HeaderTab => {
+    (group: Pick<AppGroup, 'id' | 'members'>): HeaderTab => {
       const status = group.members
         .map((member) => look(member).status)
         .filter((state) => state !== undefined)
@@ -168,7 +168,6 @@ export function useAppLook(): (group: AppGroup) => HeaderTab {
       })
       if (group.id === FILES_APP) return named('Files', FilesIcon)
       if (group.id === AGENTS_APP) return named('Agents', BotIcon)
-      if (group.id === NEW_APP) return named('New tab', FileTextIcon)
       // A surface's app is its key without a page, and every other app is
       // the one view it holds: both look as that key does.
       return { ...look(group.id), ...(status === undefined ? {} : { status }) }
