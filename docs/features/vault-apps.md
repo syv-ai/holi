@@ -32,7 +32,7 @@ the note as it was, in a session the person can watch and add to ([editor](edito
   the name without `.app`, and Duplicate makes `Budget copy.app`. A drop on the row lands beside
   it, not among its files. A personal app's row shows like any other, dimmed as a
   local file. See [file tree](file-tree.md).
-- **Launchers.** The tree's app row, and **Apps** under Search in the sidebar (and on the rail):
+- **Launchers.** The tree's app row, and **Apps** in the dock's launcher:
   a page of every finished app, most recently opened first, each on a card (ReUI's c-card-7):
   the app's icon on a plate, whether it is shared through the vault or personal (`.local.app`),
   its folder, its name, its manifest's `description` (read through the surface's `describe`, so

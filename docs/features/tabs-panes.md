@@ -1,10 +1,12 @@
 # Tabs and split view
 
-One tab strip, in the title band, holds every tab, after Arc's. A tab holds any view: a document,
-a vault app, the board, a New tab, the Agents home, an agent session, Mail or Calendar, or
-Settings. A **split view** is one entry of that strip holding two to four views side by side:
-selecting it shows them together, selecting any other tab shows that one alone at full width, the
-split staying in the strip as its own entry.
+One strip, in the title band, holds everything open, as **open apps** and not as a browser's tabs.
+A tab holds any view: a document, a vault app, the board, a New tab, the Agents home, an agent
+session, Mail or Calendar, or Settings. The strip groups the tabs by the app each belongs to: every
+open document is one app, Files, with its files inside it to switch between; so are the sessions,
+and a surface's pages. Several apps are open at once, one in front. A **split view** is one entry
+of that strip holding two to four views side by side: selecting it shows them together, selecting
+anything else shows that view alone at full width, the split staying in the strip as its own entry.
 
 ## How it works
 
@@ -67,32 +69,46 @@ session tab, and the view in front writes the selection back, so inside a split 
 follows the focused member. A tab's title, mark and state dot come from the mode's `tabLook`.
 
 **Apps are tabs.** Mail and Calendar open as tabs and keep their own behaviour: while one is the
-view in front the files sidebar folds to its rail, and leaving it gives the sidebar back as it was.
+view in front the files sidebar folds to its spine, and leaving it gives the sidebar back as it was.
 `foldSidebarForApps` (Settings, Appearance; on, machine-local) turns the fold off.
 
 ## The strip
 
-The strip (`features/shell/tab-strip.tsx`) rides in the title band always, split or not. A tab is a pill, its mark, its title, × on hover: 224px while there is room, and the tabs share the
-strip when there is not, each giving up width down to 112px before the strip scrolls. The tab in
-front is always in sight: opening or selecting one past the strip's edge scrolls the strip to it. A split is one wider pill holding each member's mark and
-title side by side, a hairline between them, truncating evenly; with the split active the focused
-member's title has the full weight and the others are muted. Clicking the pill selects the split;
-clicking a member inside it selects the split focused on that member. + opens a New tab (⌘T), or
+The strip (`features/shell/tab-strip.tsx`) rides in the title band always, split or not, and shows
+the **open apps**. Which app a tab belongs to is one pure rule (`appOf` in `state/app-groups.ts`):
+a document belongs to Files, a session and the Agents home to Agents, a surface's page to its
+surface (the browser's pages are one app), a New tab to the New tabs, and every other view (the
+board, the graph, Apps, Settings, Mail, a vault app) is an app of its own, as a split is. The
+groups are worked out from the workspace on every render (`groupApps`) and stored nowhere, so the
+workspace, its spaces and what is kept across a restart are as they were. An app stands where its
+first item does.
+
+**The app in front** is one segmented pill holding its open items, to switch between: each its
+title, with × on hover and always on the item in front. An app of several items says which it is
+first, its mark and name in muted `text-xs`; an app that is one view (the board, a split) is named
+by that view. Inside a named app an item shows a mark only when it has one of its own (a Holi's
+face, a deck's glyph). Items are 192px while there is room and share the pill when there is not,
+each giving up width down to 96px before the pill scrolls. The item in front is always in sight:
+opening or selecting one past the pill's edge scrolls the pill to it.
+
+**An app behind** is a chip: its mark, its name, and how many items it holds when that is more
+than one. Pressing it brings the app forward on the item it last showed (the most recently used of
+its items, by `entriesByRecency`), so going to another app and back loses nothing.
+
+A split is one wider pill holding each member's mark and title side by side, a hairline between
+them, truncating evenly; with the split active the focused member's title has the full weight and
+the others are muted. Clicking the pill selects the split; clicking a member inside it selects the
+split focused on that member. Behind, it is a chip of the same members. + opens a New tab (⌘T), or
 while the sidebar is on Agents starts a session in the default agent, in a tab of its own.
 
-**A tab says its state** in a badge at its end, which gives way to × on hover: a session's
-Working (a spinner, still under reduced motion), Needs you, or Done (not opened yet), and a
-document's **Updated** when its text changed while another tab was in front, until it is looked
-at (`state/doc-changes.ts`). The file's time is only the cue to read it: leaving a document
-writes its pending edits and the commit's tidy rewrites it seconds later, so the text is compared,
-both sides tidied, against what the view last showed. A tab not shown since it opened compares
-against the file as first read. A split's members have no room for a badge, so each shows its
-state as a dot on its mark.
-
-**The count.** When the strip holds more entries than it has room to show, a muted `text-xs` line
-beside its ⋯ says how many are open (`12 tabs`), a split counting as one. While every tab is in
-sight it says nothing. A `ResizeObserver` on the strip and its entries compares what it holds with
-what it shows, so a window resize or a tab opening brings the count in or out.
+**An item says its state** as a dot, on its mark or before its title where it has no mark: a
+session's working (pulsing, still under reduced motion), needs you, or done (not opened yet), and a
+document's **updated** when its text changed while another item was in front, until it is looked
+at (`state/doc-changes.ts`). The words are in the item's accessible name. The file's time is only
+the cue to read it: leaving a document writes its pending edits and the commit's tidy rewrites it
+seconds later, so the text is compared, both sides tidied, against what the view last showed. A
+tab not shown since it opened compares against the file as first read. An app behind shows the
+most urgent state among its items: needs you, then working, done, updated.
 
 **The switcher.** Hold ⌃ and press Tab: a list of the strip's entries hangs under the strip, each
 with its mark and title as the strip draws them (a split's members side by side), most recently
@@ -107,10 +123,12 @@ stock `Popover` holding a `Command` list (`tab-switcher.tsx`) that takes no focu
 the editor or terminal it was in. ⌃Tab reaches it from there because its row runs before the
 focused widget sees the key ([keyboard shortcuts](keyboard-shortcuts.md)).
 
-Entries drag along the strip to reorder (a hairline marks where it would land). A tab's
-right-click menu: **Open in split view**, Close, Close others, Close tabs to the right, Reopen
-closed tab. A split's: **Separate**, then the same closes. The strip's ⋯ holds Split view,
-Separate (with a split active), Reopen closed tab and Close all tabs.
+Items drag along the strip to reorder (a hairline marks where one would land), and an app's chip
+drags as the item it would show. A drop that would leave the apps and their items as they are is
+refused. An item's right-click menu: **Open in split view**, Close, Close others, Reopen closed
+tab. A split's: **Separate**, then the same closes. An app's own menu, on its name in front or on
+its chip when it holds several: its items to go to, and **Close all in** the app. The strip's ⋯
+holds Split view, Separate (with a split active), Reopen closed tab and Close all tabs.
 
 **Opening.** A view already open is selected where it is: its tab, or its split with it focused.
 Otherwise:
@@ -164,7 +182,9 @@ it.
 
 **Keys.** ⌘\ split view, ⇧⌘\ separate, ⌃⌥→ / ⌃⌥← focus the next or previous member, ⌘W closes the
 focused member inside a split and the tab otherwise ([keyboard shortcuts](keyboard-shortcuts.md)).
-The tab switcher (⌃Tab, ⌃⇧Tab) and ⌘1–9 go over strip entries, a split counting as one.
+The tab switcher (⌃Tab, ⌃⇧Tab) goes over every open entry, a split counting as one. ⌘1–8 go to
+the open apps by their place in the strip and ⌘9 to the last, each coming forward on the item it
+last showed.
 
 **motion-panels** (MIT, Valerii Strilets; `components/ui/motion-panels.tsx` is its shadcn item)
 lays the views out in `features/shell/split-view.tsx`. Its group holds one panel that fills and sized panels around
@@ -267,6 +287,8 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 - A view is open once: as a tab, or as one member of one split. Every opener selects it where it
   is; putting it into a split takes it out of where it was.
 - A split is one strip entry. Selecting any other entry shows that view alone; the split stays.
+- The open apps are read off the workspace, never stored: one rule says which app a tab belongs
+  to, and a tab opened, closed or moved changes the strip with no second list to keep in step.
 - A plain open beside an active split is a new tab after it; only a New tab member is filled.
 - Every workspace function returns the same workspace for a no-op, so a caller can tell. A drop
   target asks `dropTab` (or the strip `dropOnStrip`) whether a drop would change anything before
@@ -281,6 +303,12 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 
 ## Rejected
 
+- One pill per tab, as a browser's (the earlier strip): ten notes were ten pills, the board and
+  the sessions lost among them, and the window read as a browser.
+- Every app's items shown at once, as a browser's tab groups: the strip is then as long as it was.
+  Only the app in front shows its items; the rest are one chip each.
+- An app's items in a menu under its chip only: switching between two notes is the commonest act,
+  and it would be two presses.
 - Each pane owning its own tab list (the earlier shell): splitting made the window panes, and every
   other tab disappeared into one of them.
 - Duplicating a tab on split (VS Code, Obsidian): breaks one editor per document.
@@ -303,8 +331,8 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 
 ## Code
 
-- `apps/desktop/src/renderer/src/state/tab-descriptor.ts`, `shell-workspace.ts`, `spaces.ts`,
-  `shell-tabs.ts`, `alt-open.ts`
+- `apps/desktop/src/renderer/src/state/tab-descriptor.ts`, `shell-workspace.ts`, `app-groups.ts`,
+  `spaces.ts`, `shell-tabs.ts`, `alt-open.ts`
 - `apps/desktop/src/renderer/src/features/shell/`: `app-shell.tsx` (ReUI's `app-shell-21`),
   `tab-strip.tsx`, `tab-place-items.tsx`, `tab-switcher.tsx`, `tab-switch.ts`, `split-view.tsx`, `use-tab-drag.ts`,
   `tab-view.tsx`, `tab-look.tsx`, `use-shell-shortcuts.ts`, `new-tab-view.tsx`;

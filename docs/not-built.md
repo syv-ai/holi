@@ -186,7 +186,7 @@ menu that listed the places that are not files ([home](features/home.md),
 **Vault history and Restore.** The right-hand file drawer, the vault history tab and restoring an
 old version ([history](features/history.md)). A file's history opens as a dialog.
 
-**The rest of the sidebar and the tree.** The Pinned group, the collapsed icon rail, a folder's
+**The rest of the sidebar and the tree.** The Pinned group, a folder's
 colour and file count, and the emoji icon map on a row and its tab
 ([sidebar](features/sidebar.md), [file-tree](features/file-tree.md)).
 

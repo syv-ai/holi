@@ -432,9 +432,8 @@ Earlier. The model
 comes from the session's status line (`model.display_name`), the start time from the listing's
 `startedAt`. A session or Holi that needs you is a steady amber dot elsewhere too, never a
 breathing one, since waiting is a state and not work. A stopped session that no plugin lists is
-not in the view: it is in the agent list, where opening it picks it up again. The mode toggle
-counts what needs you and what works, sessions and Holis and what other plugins add, from either
-mode.
+not in the view: it is in the agent list, where opening it picks it up again. The mode's
+`status` counts what needs you and what works: sessions, Holis and what other plugins add.
 
 **The session view.** A session opened in the Agents mode is its terminal, in a window of the
 view's own (`agents/agents-view.tsx`): a background session's is a `claude attach` that closes

@@ -42,8 +42,8 @@ command list: `?`, ↓ to a row, ↩ runs it, so a person who forgot a key can s
   focuses (a new tab, the terminal) keeps it. A plain close hands focus back the same way, since
   the dialog has no trigger for Radix to return to.
 - **Rows it only shows** are options marked `aria-disabled`, dimmed and skipped by the arrows: a
-  gesture (Split view's drags, ⌥-click), Go to tab ⌘1–9 (one line for nine keys cannot say which
-  tab), and Show keyboard shortcuts, the dialog itself. Those carry `listOnly` in the table;
+  gesture (Split view's drags, ⌥-click), Go to app ⌘1–9 (one line for nine keys cannot say which
+  app), and Show keyboard shortcuts, the dialog itself. Those carry `listOnly` in the table;
   `runsFromList` says which rows run, and a test pins that every one of them has a handler
   registered somewhere in the renderer. Keys that need focus in a particular place (the editor's
   bold, a list's arrows) are not in the table at all.
@@ -59,7 +59,7 @@ command list: `?`, ↓ to a row, ↩ runs it, so a person who forgot a key can s
 | Navigation | Agent sessions                | ⌘J           | Ctrl J                    |
 | Navigation | Open board                    | ⇧⌘B          | Ctrl Shift B              |
 | Tabs       | Next tab / previous tab       | ⌃Tab / ⌃⇧Tab | Ctrl Tab / Ctrl Shift Tab |
-| Tabs       | Go to tab 1 to 8, or the last | ⌘1 to ⌘9     | Ctrl 1 to Ctrl 9          |
+| Tabs       | Go to app 1 to 8, or the last | ⌘1 to ⌘9     | Ctrl 1 to Ctrl 9          |
 | Tabs       | Close tab                     | ⌘W (menu)    | Ctrl W (menu)             |
 | Tabs       | New tab                       | ⌘T           | Ctrl T                    |
 | Tabs       | Close all tabs                | ⌥⌘W          | Ctrl Alt W                |
@@ -116,7 +116,7 @@ screen.
   Escape. The list is most recently used first, so a quick ⌃Tab goes back to the tab you were
   just in. Run from the dialog it goes there at once.
 - **The tab keys act on the one strip** ([tabs and split view](tabs-panes.md)): the switcher
-  and ⌘1–9 go over its entries (the switcher most recently used first, ⌘1–9 in strip order), a split counting as one; ⌥⌘W closes them all. **⌘W closes the
+  goes over its entries, most recently used first, a split counting as one; ⌘1–9 go over the open apps in strip order, each coming forward on the item it last showed; ⌥⌘W closes every tab. **⌘W closes the
   view in front:** the focused member inside a split (a 2-split turns back into a tab), the tab
   otherwise. ⌘T opens a New tab at the strip's end, or while the sidebar is on Agents starts a
   session in the default agent, as + does.

@@ -1,41 +1,53 @@
 # Sidebar
 
-The sidebar sits on the window's own ground, and the content floats beside it as one rounded panel
-(the content panel). It has two modes, **Vault** and **Agents**, and stays deliberately small: the vault, the
-mode, the mode's own list, and who is signed in. Everywhere else is one keystroke away in the
-[command menu](command-palette.md) (⌘K).
+The sidebar is a **spine** with a panel bulging out of it, after the spine menu: a slim strip on
+the window's left edge that is always there, and the section in front as a panel that swells out of
+the spine through two concave joints, one hairline rim around the whole shape. The page shows above
+and below the panel. It stays deliberately small: the sections, Search, New document and who is
+signed in on the spine, and in the panel the vault and the section's own list. Everywhere else is
+one keystroke away in the [command menu](command-palette.md) (⌘K).
 
 ## How it works
 
-- **Vault switcher** (after shadcn's team switcher), the full width of the sidebar: the vault's
-  initial on a tile, its name and owner, and a menu of the vaults with Add vault. It sits just
-  under the window's band.
-- **The window's band** is the sidebar's top row: on macOS the traffic lights, then the sidebar's
-  toggle beside them, the rest of the row a handle to drag the window by. Fullscreen hides the
-  lights, and main says so (`window:fullscreen`), so the toggle moves to the band's start.
-- **Mode toggle** (`features/sidebar/app-sidebar.tsx`): Vault and Agents as two wide `Tabs`
-  segments, the active one raised in place, with no thumb travelling between them: it is pressed
-  all day, and a switch that moves is one that lags. Arrow keys move it. The Agents segment wears a Holi's pixel face (idle it bobs, working it hops, waiting on
-  you it gets an idea) and reports the
-  agents from either mode: an amber count while something needs you (`motion-pulse`), a turning
-  ring (`motion-orbit`) and a count while
-  agents work, both in its accessible name. The mode is `appModeAtom`, remembered across launches;
-  opening anything into the panes (a note from the palette, a link, Settings) brings Vault
-  back, since the panes are where it opens.
+- **The spine** (`SidebarSpine` in `features/sidebar/app-sidebar.tsx`) is 48px wide and holds, from
+  the top: the sections (Vault, and Agents when a plugin provides that side), Search, which opens
+  the command menu, and New document; at its foot the account's avatar. Every one is an icon with a
+  tooltip. A section's button brings its panel out; the section whose panel is already out folds it
+  away, so the spine is also the sidebar's toggle. The section is `appModeAtom`, remembered across
+  launches; opening anything into the views (a note from the palette, a link, Settings) brings
+  Vault back, since the views are where it opens.
+- **The panel** (`AppSidebar`) bulges out of the spine: the vault switcher, then the section's
+  list. A switch of section or vault cross-fades the list.
+- **The shape** is one composite, `composites/spine-bulge.tsx`, drawn from pieces that never
+  overlap (two joints, the body between them, the card), because on macOS the body is translucent
+  glass and two layers of it would show as a darker patch. Where nothing else paints the page (the
+  panel) it lays the page's ground around the card too. The spine and what bulges out of it stand a
+  step off the theme's sidebar colour toward its ink (`--spine-tone`), so a theme whose sidebar and
+  page are alike still shows the shape; a theme that sets `--sidebar` moves both.
+- **Folded** (⌘B, the toggle in the title band, the section's own button, or a still click on the
+  panel's edge), only the spine is left, and a small **tab** bulges out of its middle over the
+  page's edge, through the same joints. It swells under the pointer, and a press brings the panel
+  back. The panel fades as the page slides over it, on the drawer's own width transition. The
+  panel's edge has no line of its own; it still resizes by dragging, and the arrow keys.
+- **Vault switcher** (after shadcn's team switcher), the full width of the panel: the vault's
+  initial on a tile, its name, and a menu of the vaults with New vault.
+- **The window's band** is over all of it: on macOS the traffic lights, then the sidebar's
+  toggle, the rest of the row the open apps ([tabs and split view](tabs-panes.md)). Open, the band's
+  lead is as wide as the sidebar, so the apps start where the page does.
 - **The Agents side is a plugin's.** `RendererPlugin.agentsMode` gives a sidebar, a main view and a
   status atom. In Agents mode the sidebar body is its sidebar, and its view covers the panes, which
   stay mounted underneath so nothing open is lost. The built-in agent provides it: the Inbox, then its live background sessions under Sessions
-  ([agent sessions](agent-sessions.md)); with no plugin providing it there is one mode and no
-  toggle. **Other plugins add to it without the agent knowing them**: `RendererPlugin.agentsSlot`
+  ([agent sessions](agent-sessions.md)); with no plugin providing it there is one section and no
+  Agents button on the spine. **Other plugins add to it without the agent knowing them**: `RendererPlugin.agentsSlot`
   gives a row for the top group beside the Inbox (`nav`: [Automations](scheduled-agents.md)), a
   section (`sidebar`: [Holis](holis.md); both locked as **In progress** rows until they are
   finished, see [agent sessions](agent-sessions.md)) placed by its `order` (the sessions are at 100; a slot with
   none comes after them), rows in the Inbox (`inbox`), a main view for its rows, the
   mode's main view while nothing is selected (`home`, the first running slot's wins; the Inbox is
-  its own row, never the home) and a status the toggle adds in. What is shown is core's `agentsSelectionAtom`,
+  its own row, never the home) and a status the mode's own counts in. What is shown is core's `agentsSelectionAtom`,
   `{owner, id}`, so a plugin's row opens its own view. With no slot's `home`, the home is the
-  agent's own, which says no session is open there and offers one. In the shell the sidebar's Agents tab is the mode
-  (`appModeAtom`), and it switches the sidebar only. **Agents opens tabs**
+  agent's own, which says no session is open there and offers one. In the shell the spine's Agents section is the mode
+  (`appModeAtom`), and it switches the panel only. **Agents opens tabs**
   ([tabs and split view](tabs-panes.md)): a row picked, an Inbox card or a session started is a
   session tab (in the focused member while a split is active), selected where it already is, never
   opened twice; the mode's `main` draws one tab's selection (`{selection}`), so a split can show
@@ -47,11 +59,10 @@ mode, the mode's own list, and who is signed in. Everywhere else is one keystrok
   done) and its mark (a Holi's face, an automation's bolt, else the agent's). The mode's views paint no ground of
   their own: on macOS the window is glass and `<main>` tints it as the vault's Transparency asks,
   so only controls, cards, menus and overlays inside them carry a background.
-- **Vault** is a search field, then what you pinned, then the files. The places that are not files
-  (Board, Apps, Mail, Calendar) are in the dock's launcher ([the dock and spaces](dock.md)):
-  - **Search** is a field at the top (a grey fill, as every text field is) that opens the
-    [command menu](command-palette.md) (⌘K): files, notes and actions. It is a press, not a
-    field that filters here, so there is one search and not two.
+- **Vault** is what you pinned, then the files. The places that are not files (Board, Apps, Mail,
+  Calendar) are in the dock's launcher ([the dock and spaces](dock.md)), and Search is on the
+  spine: a press that opens the [command menu](command-palette.md), so there is one search and not
+  two.
   - **Pinned** is absent until something is pinned. A row's context menu in the tree pins or
     unpins it (Pin to Sidebar). Pins are per vault and machine-local (local storage): what one person keeps at hand is not a decision about the vault. A pin whose path
     has gone is hidden, not removed, so an undone rename brings it back.
@@ -60,40 +71,43 @@ mode, the mode's own list, and who is signed in. Everywhere else is one keystrok
     hidden-files filters as checkable rows, Collapse all). The everyday act is one press,
     everything else one menu away. A folder can be coloured on this machine, and shows how many
     files it holds ([file tree](file-tree.md)).
+- **The file in front is a window** cut into the panel: its row is on the page's own ground,
+  inside a rim (`data-spine-window`, `spine-bulge.css`), as the spine menu's item in front is the
+  page showing through the glass. Hover is a fill on the foreground, as on every other row.
 - **Type and alignment.** Every row is `text-nav` (13px on an 18px line, medium, muted until
   hovered or current), a step under body text so the chrome reads quieter than the page; section
-  labels are `text-xs`. A row shows its press on pointer-down; current is a fill, never an outline.
-- **Profile** (after ReUI's app-shell nav-user): the avatar, name and handle, with a dot on the
-  avatar while an update waits or sync needs a hand. Its menu: Settings, the GitHub profile, Theme
-  as a three-way pill (light, dark, system: the machine-local `colorScheme`; arrow keys move it),
-  one row for the machine (sync in words with its glyph, the running version and an update or
-  up-to-date mark, opening the sync and update panels), and Sign out, which goes to Settings'
-  Account, where the sign-out dialog asks about the clones.
-- **Settings in front:** the sidebar's body becomes Back and Settings' sections (see
+  labels are `text-xs`. A row shows its press on pointer-down.
+- **Profile**: the avatar at the spine's foot, with a dot on it while an update waits or sync
+  needs a hand. Its menu: Settings, the GitHub profile, Theme as a three-way pill (light, dark,
+  system: the machine-local `colorScheme`; arrow keys move it), one row for the machine (sync in
+  words with its glyph, the running version and an update or up-to-date mark, opening the sync and
+  update panels), and Sign out, which goes to Settings' Account, where the sign-out dialog asks
+  about the clones.
+- **Settings in front:** the panel's body becomes Back and Settings' sections (see
   [settings](settings.md)).
-
-**The toggle sits beside the window's lights** (`features/shell/title-bar.tsx`), where
-the window's own controls already are, and ⌘B does the same. Hidden, the sidebar collapses to a
-80px **rail** rather than to nothing: the lights and the toggle at its top, Search and New document
-as icons with tooltips, and the avatar's menu at its foot. The rail slides in as the sidebar slides out, on the
-drawer's own width transition. 80px is the lights' width and the panel's 8px margin, so they never sit
-over the content panel. The sidebar's edge still resizes it by dragging, and the arrow keys.
+- **A narrow window** has no room for either: the spine and the panel are one sheet, opened from
+  the header, with no bulge around the list.
 
 ## Rejected
 
-- The seam as the toggle, with no button: a hairline is hard to find as a control, and hidden, the
-  sidebar left only a grip at the window's edge. A button beside the window's own controls is
-  where people look for one.
+- The seam as the only toggle: a hairline is hard to find as a control. The spine's section
+  button, the tab and the button beside the window's own controls are where people look for one.
 - Hiding the sidebar to nothing: the destinations went with it, and the lights then sat over the
-  first pane's tabs.
-- The content flush beside the sidebar on one hairline: sidebar and page read as one surface. A
-  panel floating on the ground tells them apart at a glance, as the knowledge bases this follows
-  do.
+  page's first row.
+- The spine in a colour of its own, dark in a light theme as the spine menu is: a vault's theme
+  sets `--sidebar`, and a sidebar that ignored it would break every theme. It takes a step off
+  that colour instead.
+- The panel floating over the page as the spine menu's does: the file tree is used beside the
+  document all day, so it pushes the page and keeps its width.
+- Vault and Agents as two wide segments inside the panel: one more row of tabs, and gone with the
+  panel when it folds. On the spine they are always there.
 
-**Not built in the fresh sidebar:** the Pinned group and Pin to Sidebar, the 80px icon rail the sidebar collapses to (hidden, it goes to nothing and the toggle in the title band brings it back), and folder colours and counts in the Files group ([not-built](../not-built.md)).
+**Not built:** the Pinned group and Pin to Sidebar, and folder colours and counts in the Files
+group ([not-built](../not-built.md)).
 
 ## Code
 
-- `apps/desktop/src/renderer/src/features/sidebar/`: `app-sidebar.tsx` (the sidebar and its modes), `vault-switcher.tsx`, `files-section.tsx` (Files, the tree) and `documents-nav.tsx` (Search), `account-menu.tsx` (the profile).
-- `apps/desktop/src/renderer/src/features/shell/title-bar.tsx`, `app-shell.tsx`: the window's band, the toggle and the content panel.
+- `apps/desktop/src/renderer/src/features/sidebar/`: `app-sidebar.tsx` (the spine and the panel), `vault-switcher.tsx`, `files-section.tsx` (Files, the tree), `account-menu.tsx` (the profile).
+- `apps/desktop/src/renderer/src/composites/spine-bulge.tsx`, `spine-bulge.css`: the bulge, its joints and rim, the folded tab, the window row.
+- `apps/desktop/src/renderer/src/features/shell/title-bar.tsx`, `app-shell.tsx`, `use-sidebar-fold.ts`: the window's band, the fold and the folded tab.
 - `apps/desktop/src/renderer/src/composites/sidebar-nav-item.tsx`, `section-label.tsx`: the shared row and label.
