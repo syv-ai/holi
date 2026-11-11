@@ -26,12 +26,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  useSidebar,
-} from '@/components/ui/sidebar'
+import { useSidebar } from '@/components/ui/sidebar'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ColorSchemeToggle } from '@/composites/color-scheme-toggle'
 import { isMac } from '@/lib/platform'
@@ -47,7 +42,6 @@ import {
   LogOutIcon,
   BugIcon,
   HelpCircleIcon,
-  MoreHorizontalIcon,
   RefreshCwIcon,
   SparklesIcon,
 } from 'lucide-react'
@@ -283,7 +277,7 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
   )
 }
 
-export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
+export function AccountMenu() {
   const { isMobile } = useSidebar()
   const viewer = useAtomValue(sessionAtom)
   const name = viewer?.name ?? viewer?.login ?? ''
@@ -291,59 +285,24 @@ export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
   // The dot says it to the eye; the label says it to a screen reader.
   const offering = useUpdateOffers().any ? ', an update to look at' : ''
 
-  // Rail mode: the avatar is the whole control, and the menu is unchanged.
-  if (collapsed) {
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Account menu${offering}`}
-            className="relative shrink-0"
-          >
-            <Avatar>
-              <AvatarImage src={viewer?.avatarUrl} alt="" />
-              <AvatarFallback className="text-xs">{initials}</AvatarFallback>
-            </Avatar>
-            <UpdateDot />
-          </Button>
-        </DropdownMenuTrigger>
-        <AccountMenuContent isMobile={isMobile} />
-      </DropdownMenu>
-    )
-  }
-
+  // On the spine the avatar is the whole control.
   return (
-    <SidebarMenu>
-      {/* Sidebar */}
-      <SidebarMenuItem>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton variant="fill" size="lg" aria-label={`Open account menu${offering}`}>
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="relative shrink-0">
-                  <Avatar>
-                    <AvatarImage src={viewer?.avatarUrl} alt="" />
-                    <AvatarFallback className="text-xs font-semibold">{initials}</AvatarFallback>
-                  </Avatar>
-                  <UpdateDot />
-                </span>
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-sm font-medium">{name}</span>
-                  <span className="text-muted-foreground truncate text-xs">@{viewer?.login}</span>
-                </div>
-              </div>
-              <MoreHorizontalIcon
-                className="mr-1 ml-auto size-4 shrink-0 opacity-50"
-                aria-hidden="true"
-              />
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-
-          <AccountMenuContent isMobile={isMobile} />
-        </DropdownMenu>
-      </SidebarMenuItem>
-    </SidebarMenu>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Account menu${offering}`}
+          className="relative shrink-0"
+        >
+          <Avatar>
+            <AvatarImage src={viewer?.avatarUrl} alt="" />
+            <AvatarFallback className="text-xs">{initials}</AvatarFallback>
+          </Avatar>
+          <UpdateDot />
+        </Button>
+      </DropdownMenuTrigger>
+      <AccountMenuContent isMobile={isMobile} />
+    </DropdownMenu>
   )
 }

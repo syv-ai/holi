@@ -70,8 +70,8 @@ vi.mock('@/components/ui/resizable', () => ({
 // The files sidebar's tree does not settle in jsdom; what matters here is
 // only whether it or Settings' nav holds the sidebar.
 vi.mock('@/features/sidebar/app-sidebar', () => ({
-  AppSidebar: ({ collapsed }: { collapsed?: boolean }) =>
-    collapsed ? <div>Rail</div> : <div>Documents</div>,
+  AppSidebar: () => <div>Documents</div>,
+  SidebarSpine: () => <div>Spine</div>,
 }))
 
 const { AppShell } = await import('@/features/shell/app-shell')

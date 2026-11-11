@@ -12,91 +12,135 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/cn'
 import { runningPluginsAtom } from '@/state/plugins'
 import { appModeAtom, type AppMode } from '@/state/app-mode'
 import { activeRemoteAtom } from '@/state/vaults'
 import type { Move } from '@/lib/tree-actions'
-import { DocumentsNav } from './documents-nav'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
-import { PanelLeftIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { BotIcon, FolderTreeIcon, PanelLeftIcon, PlusIcon, SearchIcon } from 'lucide-react'
 
+/**
+ * The spine (docs/features/sidebar.md): the slim strip on the window's left
+ * edge that is always there. It holds the sidebar's sections, Search, New
+ * document and the account; the section in front is the panel that bulges
+ * out of it (`AppSidebar`), and pressing that section again folds the panel
+ * away.
+ */
+export function SidebarSpine({
+  panelOpen,
+  onTogglePanel,
+  onShowPanel,
+  onOpenSearch,
+  onNewDocument,
+}: {
+  /** Whether the panel is out, which is when a section is marked. */
+  panelOpen: boolean
+  onTogglePanel: () => void
+  onShowPanel: () => void
+  onOpenSearch: () => void
+  onNewDocument: () => void
+}) {
+  const [section, setSection] = useAtom(appModeAtom)
+  const hasAgents = useAtomValue(runningPluginsAtom).some(
+    (plugin) => plugin.agentsMode?.sidebar !== undefined,
+  )
+
+  /** A section's button brings its panel out; the one already out folds. */
+  function pick(next: AppMode) {
+    if (next === section) return onTogglePanel()
+    setSection(next)
+    onShowPanel()
+  }
+
+  // The spine is always narrow, so its tooltips show whatever the panel does.
+  const rows = [
+    {
+      label: 'Vault',
+      icon: FolderTreeIcon,
+      current: panelOpen && section === 'documents',
+      onClick: () => pick('documents'),
+    },
+    ...(hasAgents
+      ? [
+          {
+            label: 'Agents',
+            icon: BotIcon,
+            current: panelOpen && section === 'agents',
+            onClick: () => pick('agents'),
+          },
+        ]
+      : []),
+    { label: 'Search', icon: SearchIcon, onClick: onOpenSearch },
+    { label: 'New document', icon: PlusIcon, onClick: onNewDocument },
+  ]
+
+  return (
+    <Sidebar collapsible="none" className="relative h-full w-12 shrink-0 overflow-hidden">
+      <SidebarContent className="overflow-hidden">
+        <div className="px-2 pt-3">
+          <SidebarMenu>
+            {rows.map(({ label, icon: Icon, current, onClick }) => (
+              <SidebarMenuItem key={label}>
+                <SidebarMenuButton
+                  tooltip={{ children: label, hidden: false }}
+                  onClick={onClick}
+                  aria-label={label}
+                  aria-pressed={current}
+                  isActive={current}
+                  variant="fill"
+                  size="rail"
+                >
+                  <Icon aria-hidden="true" />
+                  <span>{label}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </div>
+      </SidebarContent>
+
+      <SidebarFooter>
+        <AccountMenu />
+      </SidebarFooter>
+      <span aria-hidden="true" data-spine="rim" />
+    </Sidebar>
+  )
+}
+
+/** The panel that bulges out of the spine: the vault, then the section's
+ *  own list (the files, or the agent plugin's sidebar). */
 export function AppSidebar({
   activeId,
-  collapsed = false,
   onOpen,
   onMoved,
-  onNewDocument,
   onAddVault,
   onToggle,
-  onOpenSearch,
 }: {
   /** The open tab: a vault path, or the board. */
   activeId: string | null
-  /** Rail mode: the list is closed but the shell keeps its spine. */
-  collapsed?: boolean
   onOpen: (id: string) => void
   onMoved: (moves: Move[]) => void
-  onNewDocument: () => void
   onAddVault: () => void
+  /** The phone sheet's own close. */
   onToggle: () => void
-  onOpenSearch: () => void
 }) {
-  const [section, setSection] = useAtom(appModeAtom)
+  const section = useAtomValue(appModeAtom)
   const remote = useAtomValue(activeRemoteAtom)
-  /** Off until the first switch, so the sidebar's first paint is never held
-   *  back by a fade. */
-  const [switched, setSwitched] = useState(false)
   const { isMobile } = useSidebar()
   const running = useAtomValue(runningPluginsAtom)
   const AgentsSidebar = running.find((plugin) => plugin.agentsMode)?.agentsMode?.sidebar
-
-  if (collapsed) {
-    // Same SidebarMenuButton as the expanded nav, so hover, active and the
-    // label transition are the component's, not a second implementation.
-    return (
-      <Sidebar collapsible="none" className="h-full w-full overflow-hidden">
-        <SidebarContent className="overflow-hidden">
-          <div className="px-2 pt-2">
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip="Search"
-                  onClick={onOpenSearch}
-                  aria-label="Search"
-                  variant="fill"
-                  size="rail"
-                >
-                  <SearchIcon aria-hidden="true" />
-                  <span>Search</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip="New document"
-                  onClick={onNewDocument}
-                  aria-label="New document"
-                  variant="fill"
-                  size="rail"
-                >
-                  <PlusIcon aria-hidden="true" />
-                  <span>New document</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </div>
-        </SidebarContent>
-
-        <SidebarFooter>
-          <AccountMenu collapsed />
-        </SidebarFooter>
-      </Sidebar>
-    )
+  /** A switch of section or vault cross-fades the body. Off until the first
+   *  one, so the sidebar's first paint is never held back by a fade. */
+  const shown = `${section}:${remote}`
+  const [seen, setSeen] = useState(shown)
+  const [switched, setSwitched] = useState(false)
+  if (seen !== shown) {
+    setSeen(shown)
+    setSwitched(true)
   }
 
   return (
@@ -109,9 +153,6 @@ export function AppSidebar({
             <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">
               Holi
             </span>
-            <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={onOpenSearch}>
-              <SearchIcon aria-hidden="true" />
-            </Button>
             <Button variant="ghost" size="icon-sm" aria-label="Close sidebar" onClick={onToggle}>
               <PanelLeftIcon aria-hidden="true" />
             </Button>
@@ -119,37 +160,17 @@ export function AppSidebar({
         </SidebarHeader>
       ) : null}
 
-      {/* Two equal tabs: the body below switches with them. */}
       <SidebarContent className="overflow-hidden">
-        <div className="flex flex-col gap-3 px-2 py-3">
+        <div className="px-2 pt-3">
           <VaultSwitcher onAddVault={onAddVault} />
-          {AgentsSidebar === undefined ? null : (
-            <Tabs
-              value={section}
-              onValueChange={(value) => {
-                if (!value) return
-                setSection(value as AppMode)
-                setSwitched(true)
-              }}
-            >
-              <TabsList className="bg-foreground/5 grid w-full grid-cols-2">
-                <TabsTrigger value="documents">Vault</TabsTrigger>
-                <TabsTrigger value="agents">Agents</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          )}
         </div>
 
-        {/* A switch of tab or vault cross-fades the body instead of swapping it. */}
         <div
-          key={`${section}:${remote}`}
+          key={shown}
           className={cn('flex min-h-0 flex-1 flex-col', switched && 'motion-in-fade')}
         >
           {section === 'documents' ? (
-            // Space between the groups, not a rule, as in the Agents tab; the
-            // Files group's own inset makes up the rest.
             <div className="flex min-h-0 flex-1 flex-col gap-2">
-              <DocumentsNav onOpenSearch={onOpenSearch} />
               <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
               {/* What plugins say under the tree: a community plugin this
                   vault uses that this machine cannot run yet. */}
@@ -169,10 +190,6 @@ export function AppSidebar({
           ) : null}
         </div>
       </SidebarContent>
-
-      <SidebarFooter>
-        <AccountMenu />
-      </SidebarFooter>
     </Sidebar>
   )
 }

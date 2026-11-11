@@ -144,7 +144,7 @@ test('the account menu offers the update, with a dot on the avatar', async () =>
     </Provider>,
   )
   const trigger = await screen.findByRole('button', {
-    name: 'Open account menu, an update to look at',
+    name: 'Account menu, an update to look at',
   })
   expect(document.querySelector('[data-update-dot]')).not.toBeNull()
   await user.click(trigger)

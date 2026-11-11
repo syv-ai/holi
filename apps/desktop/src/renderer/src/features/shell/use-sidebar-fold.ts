@@ -5,14 +5,15 @@ import type { PanelImperativeHandle } from 'react-resizable-panels'
 import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
 import { leadWidth } from './title-bar'
 
-/** Expanded width in pixels, and the drag point below which the rail takes over. */
-export const SIDEBAR_WIDTH = 248
+/** Expanded width in pixels (the spine and its panel), and the drag point
+ *  below which only the spine is left. */
+export const SIDEBAR_WIDTH = 296
 const RAIL_THRESHOLD = 190
 /** Matches the panel transition, so state lands after the motion finishes. */
 const SETTLE_MS = 280
 
 /**
- * The sidebar's panel: open or folded to its rail, its width, and the
+ * The sidebar's panel: open or folded to its spine, its width, and the
  * imperative parts of moving between them.
  *
  * The motion is driven by hand during a gesture: a React render there
@@ -21,7 +22,7 @@ const SETTLE_MS = 280
  * band's lead on their elements directly, and React state (`sidebarOpen`,
  * `sidebarWidth`) catches up once the motion has finished.
  *
- * An app in front (`app`: Mail, Calendar) folds the files to the rail, unless
+ * An app in front (`app`: Mail, Calendar) folds the files to the spine, unless
  * this machine's `foldSidebarForApps` is off; leaving it for any other tab
  * gives them back as they were.
  */
@@ -33,6 +34,8 @@ export function useSidebarFold(app: string | null) {
   const sidebarPanel = useRef<PanelImperativeHandle>(null)
   const fadeRef = useRef<HTMLDivElement>(null)
   const pinRef = useRef<HTMLDivElement>(null)
+  /** The folded sidebar's tab, which shows as the panel goes. */
+  const tabRef = useRef<HTMLDivElement>(null)
   /** The title band's sidebar half, kept to the sidebar's width the same way. */
   const leadRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(SIDEBAR_WIDTH)
@@ -50,6 +53,14 @@ export function useSidebarFold(app: string | null) {
     }
   }, [])
 
+  /** The panel's fade and the folded tab follow a gesture at once, ahead of
+   *  React. */
+  function stamp(open: boolean) {
+    for (const element of [fadeRef.current, tabRef.current]) {
+      element?.setAttribute('data-state', open ? 'open' : 'collapsed')
+    }
+  }
+
   /** React state catches up only after the motion has finished. */
   function settleOpen(next: boolean) {
     if (settleTimer.current) window.clearTimeout(settleTimer.current)
@@ -65,7 +76,7 @@ export function useSidebarFold(app: string | null) {
     const panel = sidebarPanel.current
     if (!panel) return
     const next = panel.isCollapsed()
-    fadeRef.current?.setAttribute('data-state', next ? 'open' : 'collapsed')
+    stamp(next)
     // Guard first: collapse()/expand() fire onResize synchronously, and that
     // callback must not re-render the shell while the motion runs.
     settleOpen(next)
@@ -92,7 +103,7 @@ export function useSidebarFold(app: string | null) {
     // nothing else until it settles.
     if (!settling.current) {
       const open = size.inPixels > RAIL_THRESHOLD
-      fadeRef.current?.setAttribute('data-state', open ? 'open' : 'collapsed')
+      stamp(open)
       if (open && pinRef.current) {
         widthRef.current = size.inPixels
         pinRef.current.style.setProperty('--sidebar-pin', `${size.inPixels}px`)
@@ -123,6 +134,7 @@ export function useSidebarFold(app: string | null) {
     sidebarPanel,
     fadeRef,
     pinRef,
+    tabRef,
     leadRef,
     toggleSidebar,
     showSidebar,

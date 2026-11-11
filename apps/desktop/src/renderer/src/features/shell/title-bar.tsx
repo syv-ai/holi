@@ -5,15 +5,14 @@ import { PanelLeftIcon } from 'lucide-react'
 
 /**
  * The window's one top band, after MonoCode and Superset: the traffic lights,
- * the sidebar's own controls over the sidebar, and the view's header (the
- * tabs) beside them, with a hairline under all of it. Open, the lead matches
- * the sidebar's width, so its divider runs on from the resize handle below;
- * collapsed, it shrinks to the lights and the toggle.
+ * the sidebar's toggle over the sidebar, and the view's header (the open
+ * apps) beside them, with a hairline under all of it. Open, the lead matches
+ * the sidebar's width, so the apps start where the page does; collapsed, it
+ * shrinks to the lights and the toggle.
  */
 /**
- * The lead's width for a sidebar this wide. The resize handle is a 1px line
- * after the panel, and the lead's divider is its own last pixel, so the lead
- * runs a pixel past the sidebar to put the two in one line.
+ * The lead's width for a sidebar this wide: the sidebar and the pixel its
+ * resize handle takes after it.
  */
 export function leadWidth(sidebarWidth: number) {
   return sidebarWidth + 1
@@ -44,11 +43,11 @@ export function TitleBar({
             ? ({ '--lead-width': `${leadWidth(sidebarWidth)}px` } as CSSProperties)
             : undefined
         }
-        className="group/lead data-open:border-e data-open:w-(--lead-width) flex h-full shrink-0 items-center gap-1 overflow-hidden px-2"
+        className="group/lead data-open:w-(--lead-width) flex h-full shrink-0 items-center gap-1 overflow-hidden px-2"
       >
-        {/* Open, the toggle rides the divider (and so follows a resize);
-            collapsed, it sits by the traffic lights. Off the attribute the
-            shell flips mid-toggle, so it moves with the motion. */}
+        {/* Open, the toggle rides the sidebar's edge (and so follows a
+            resize); collapsed, it sits by the traffic lights. Off the
+            attribute the shell flips mid-toggle, so it moves with the motion. */}
         <div className="hidden flex-1 group-data-open/lead:block" />
         <IconButton
           label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}

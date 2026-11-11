@@ -1,5 +1,6 @@
 // Adapted from ReUI's app-shell-21 block (`npx shadcn@latest view @reui/app-shell-21` shows the published source).
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { GripVerticalIcon } from 'lucide-react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -14,6 +15,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { SidebarProvider } from '@/components/ui/sidebar'
+import { IconButton } from '@/composites/icon-button'
+import { SpineBulge } from '@/composites/spine-bulge'
 import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
@@ -54,7 +57,7 @@ import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
 // The status bar and the bottom panel (docs/features/status-bar.md).
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { Dock } from '@/features/dock/dock'
-import { AppSidebar } from '@/features/sidebar/app-sidebar'
+import { AppSidebar, SidebarSpine } from '@/features/sidebar/app-sidebar'
 import { useLauncherApps } from '@/hooks/use-launcher-apps'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
@@ -109,6 +112,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     sidebarPanel,
     fadeRef,
     pinRef,
+    tabRef,
     leadRef,
     toggleSidebar,
     showSidebar,
@@ -259,32 +263,29 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   /** Settings in front: its nav takes the sidebar's place. */
   const settingsActive = activeTab?.kind === 'settings'
 
-  /** In the sheet the header button closes it; on desktop it collapses the panel. */
+  /** The panel that bulges out of the spine: Settings' nav while Settings
+   *  is in front, else the section's list. */
   const sidebar = settingsActive ? (
     <SettingsNav onBack={leaveSettings} />
   ) : (
     <AppSidebar
-      collapsed={false}
-      onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
-      onOpenSearch={() => setSearchOpen(true)}
+      onToggle={() => setMobileNavOpen(false)}
       activeId={focusedKey}
       onOpen={openTabKey}
       onMoved={retargetTabs}
-      onNewDocument={newDocument}
       onAddVault={onAddVault}
     />
   )
 
-  const rail = (
-    <AppSidebar
-      collapsed
-      onToggle={toggleSidebar}
+  /** The spine: in the sheet its panel is always out, and a section pressed
+   *  again closes the sheet. */
+  const spine = (
+    <SidebarSpine
+      panelOpen={isMobile || sidebarOpen}
+      onTogglePanel={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
+      onShowPanel={showFiles}
       onOpenSearch={() => setSearchOpen(true)}
-      activeId={focusedKey}
-      onOpen={openTabKey}
-      onMoved={retargetTabs}
       onNewDocument={newDocument}
-      onAddVault={onAddVault}
     />
   )
 
@@ -413,7 +414,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               <SheetTitle>Chats</SheetTitle>
               <SheetDescription>Switch between your conversations.</SheetDescription>
             </SheetHeader>
-            {sidebar}
+            <div className="flex h-full min-h-0">
+              {spine}
+              <div className="min-w-0 flex-1">{sidebar}</div>
+            </div>
           </SheetContent>
         </Sheet>
       ) : (
@@ -426,66 +430,87 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           >
             {header}
           </TitleBar>
-          <ResizablePanelGroup
-            orientation="horizontal"
-            animateFirst={animate}
-            className="group/panels min-h-0 flex-1"
-          >
-            {/* One mounted panel that animates between rail and full width, the
-                way the shadcn sidebar transitions. */}
-            <ResizablePanel
-              panelRef={sidebarPanel}
-              defaultSize={SIDEBAR_WIDTH}
-              minSize={208}
-              maxSize={360}
-              collapsible
-              collapsedSize={48}
-              groupResizeBehavior="preserve-pixel-size"
-              onResize={onPanelResize}
-              className="min-h-0"
+          <div className="relative flex min-h-0 flex-1">
+            <ResizablePanelGroup
+              orientation="horizontal"
+              animateFirst={animate}
+              className="group/panels min-h-0 flex-1"
             >
-              <div
-                ref={fadeRef}
-                data-state={sidebarOpen ? 'open' : 'collapsed'}
-                className="group/fade relative h-full overflow-hidden"
+              {/* One mounted panel that animates between the spine alone and
+                  the spine with its panel out. */}
+              <ResizablePanel
+                panelRef={sidebarPanel}
+                defaultSize={SIDEBAR_WIDTH}
+                minSize={248}
+                maxSize={408}
+                collapsible
+                collapsedSize={48}
+                groupResizeBehavior="preserve-pixel-size"
+                onResize={onPanelResize}
+                className="min-h-0"
               >
                 <div
-                  ref={pinRef}
-                  inert={!sidebarOpen}
-                  style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
-                  className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
+                  ref={fadeRef}
+                  data-spine-shell=""
+                  data-state={sidebarOpen ? 'open' : 'collapsed'}
+                  className="group/fade relative h-full overflow-hidden"
                 >
-                  {sidebar}
+                  {/* The panel keeps its width while the sidebar folds, and
+                      fades as it is covered; the spine stands over its start. */}
+                  <div
+                    ref={pinRef}
+                    inert={!sidebarOpen}
+                    style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
+                    className="motion-respond h-full w-(--sidebar-pin) ps-12 group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
+                  >
+                    <SpineBulge ground>{sidebar}</SpineBulge>
+                  </div>
+                  <div className="absolute inset-y-0 start-0 w-12">{spine}</div>
                 </div>
-                <div
-                  inert={sidebarOpen}
-                  className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
+              </ResizablePanel>
+
+              {/* No line of its own: drag resizes, a still click folds. */}
+              <ResizableHandle
+                data-shell-divider=""
+                title="Drag to resize. Click to collapse."
+                onPointerDown={(event) => {
+                  pressX.current = event.clientX
+                }}
+                onClick={(event) => {
+                  const moved = Math.abs(event.clientX - (pressX.current ?? 0))
+                  if (moved > 4) return
+                  toggleSidebar()
+                }}
+                variant="primary"
+              />
+
+              <ResizablePanel minSize={360} className="min-h-0">
+                {main}
+              </ResizablePanel>
+            </ResizablePanelGroup>
+            {/* Folded, a small tab bulges out of the spine over the page's
+                edge, and brings the panel back. */}
+            <div
+              ref={tabRef}
+              data-spine="tab"
+              data-state={sidebarOpen ? 'open' : 'collapsed'}
+              inert={sidebarOpen}
+              className="start-12"
+            >
+              <SpineBulge>
+                <IconButton
+                  variant="text"
+                  label="Show sidebar"
+                  shortcut={['mod', 'B']}
+                  tooltipSide="right"
+                  onClick={toggleSidebar}
+                  className="h-full w-full"
                 >
-                  {rail}
-                </div>
-              </div>
-            </ResizablePanel>
-
-            {/* One hairline divider: drag resizes, a still click toggles. */}
-            <ResizableHandle
-              withHandle
-              data-shell-divider=""
-              title="Drag to resize. Click to collapse."
-              onPointerDown={(event) => {
-                pressX.current = event.clientX
-              }}
-              onClick={(event) => {
-                const moved = Math.abs(event.clientX - (pressX.current ?? 0))
-                if (moved > 4) return
-                toggleSidebar()
-              }}
-              variant="primary"
-            />
-
-            <ResizablePanel minSize={360} className="min-h-0">
-              {main}
-            </ResizablePanel>
-          </ResizablePanelGroup>
+                  <GripVerticalIcon aria-hidden="true" />
+                </IconButton>
+              </SpineBulge>
+            </div>
+          </div>
         </div>
       )}
 
