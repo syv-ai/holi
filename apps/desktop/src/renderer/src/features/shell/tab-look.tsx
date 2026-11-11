@@ -1,6 +1,6 @@
 import { atom, useAtomValue } from 'jotai'
 import { DEFAULT_HOLI_COLOUR } from '@holi/shared'
-import { useCallback } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import {
   AppWindowIcon,
   BotIcon,
@@ -21,10 +21,66 @@ import { AGENTS_APP, FILES_APP, type AppGroup } from '@/state/app-groups'
 import { changedDocsAtom } from '@/state/doc-changes'
 import { folderClaimsAtom, runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { parseTabKey } from '@/state/tab-descriptor'
+import { cn } from '@/lib/cn'
+import type { IconGlyph } from '@/lib/icon-glyph'
 import { basename } from '@/lib/tree-paths'
 
-import type { HeaderTab } from '@/features/dock/dock-apps'
 import { useLauncherApps } from '@/hooks/use-launcher-apps'
+
+export type HeaderTab = {
+  id: string
+  title: string
+  /** A view's own glyph (Settings' cog); a page when absent. */
+  icon?: IconGlyph
+  /** Drawn in place of the glyph: a session's Claude mark or Holi face. */
+  mark?: ReactNode
+  /** A session's state, or a document's Updated: a dot on the item's mark,
+   *  or before its title where it has none. */
+  status?: 'working' | 'needs-you' | 'done' | 'updated'
+}
+
+/** The dot each state is drawn as. Working pulses, and holds still under
+ *  reduced motion. */
+const STATUS_DOT: Record<NonNullable<HeaderTab['status']>, string> = {
+  working: 'bg-info animate-pulse motion-reduce:animate-none',
+  'needs-you': 'bg-warning',
+  done: 'bg-success',
+  updated: 'bg-primary',
+}
+
+/** An item's state as a dot: what a session is doing, or that a document
+ *  changed while another was in front. Said in the item's own label, so
+ *  hidden from the reader here. */
+export function StatusDot({
+  status,
+  className,
+}: {
+  status: NonNullable<HeaderTab['status']>
+  className?: string
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status], className)}
+    />
+  )
+}
+
+/** A tab's mark, with its state as a dot on its corner (`dot`). */
+export function TabMark({ tab, dot = true }: { tab: HeaderTab; dot?: boolean }) {
+  const Glyph = tab.icon ?? FileTextIcon
+  return (
+    <span className="relative flex shrink-0 items-center">
+      {tab.mark ?? <Glyph aria-hidden={true} />}
+      {dot && tab.status !== undefined ? (
+        <StatusDot
+          status={tab.status}
+          className="ring-background absolute -end-0.5 -top-0.5 ring-2"
+        />
+      ) : null}
+    </span>
+  )
+}
 
 type LookUp = (selection: { owner: string; id: string }) => AgentsTabLook | undefined
 

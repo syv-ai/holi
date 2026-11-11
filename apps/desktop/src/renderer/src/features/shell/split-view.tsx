@@ -25,7 +25,7 @@ import {
   type ShellWorkspace,
 } from '@/state/shell-workspace'
 
-import { TabMark } from '@/features/dock/dock-apps'
+import { TabMark } from './tab-look'
 import { useTabLook } from './tab-look'
 import {
   insertPreview,

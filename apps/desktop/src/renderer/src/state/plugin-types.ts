@@ -607,7 +607,7 @@ export interface RendererPlugin {
    * it (the agent); without it the dock has no Agents of its own.
    */
   agentsMode?: AgentsMode
-  /** Apps it lists at the foot of the sidebar (`SidebarApp`). */
+  /** Apps it puts in the dock (`SidebarApp`). */
   sidebarApps?: readonly SidebarApp[]
   /** Characters it puts on the empty view's arcade (`ArcadeCastMember`). */
   arcadeCast?: Atom<readonly ArcadeCastMember[]>

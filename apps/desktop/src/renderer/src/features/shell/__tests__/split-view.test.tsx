@@ -200,6 +200,23 @@ test('Files pressed in the dock while Settings is in front leaves Settings for i
   expect(store.get(shellWorkspaceAtom).active).toBe('B.md')
 })
 
+test('Agents without a side of its own is in the dock and has no sidebar to fold', async () => {
+  const store = mount()
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'x', label: 'X', default: true, builtIn: true },
+        agentsMode: { main: () => null, status: atom({ needsYou: 0, working: 0 }) },
+      },
+    ]),
+  )
+  fireEvent.click(await within(stripOf()).findByRole('button', { name: 'Agents' }))
+  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toBe(AGENTS_HOME_KEY))
+  expect(within(stripOf()).getByRole('button', { name: 'Agents' })).not.toHaveAttribute(
+    'aria-pressed',
+  )
+})
+
 test('Files with nothing open opens a New tab from the dock', async () => {
   const store = mount()
   act(() => store.set(shellWorkspaceAtom, closeAllTabs))

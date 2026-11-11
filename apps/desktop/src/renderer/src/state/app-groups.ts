@@ -67,7 +67,8 @@ export interface AppGroup {
   current: string
 }
 
-/** The strip's entries as apps, each standing where its first entry does. */
+/** The workspace's entries as apps, each standing where its first entry does.
+ * @public exported for its test */
 export function groupApps(ws: ShellWorkspace): AppGroup[] {
   const byRecency = entriesByRecency(ws)
   const members = new Map<string, string[]>()
@@ -128,6 +129,8 @@ export function listOf(tab: string | null): AppMode | null {
 
 export interface DockApp {
   id: string
+  /** Always in the dock, open or not, at its own place. */
+  fixed: boolean
   /** Its open entries, or null while nothing of it is open. */
   group: AppGroup | null
 }
@@ -148,10 +151,14 @@ export function dockApps(
   const pinned = [...new Set([...fixed, ...kept.filter((key) => appOf(key) === key)])]
   return {
     apps: [
-      ...pinned.map((id) => ({ id, group: groups.find((group) => group.id === id) ?? null })),
+      ...pinned.map((id) => ({
+        id,
+        fixed: true,
+        group: groups.find((group) => group.id === id) ?? null,
+      })),
       ...groups
         .filter((group) => !pinned.includes(group.id))
-        .map((group) => ({ id: group.id, group })),
+        .map((group) => ({ id: group.id, fixed: false, group })),
     ],
     shortcuts: kept.filter((key) => appOf(key) !== key),
   }

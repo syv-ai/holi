@@ -3,9 +3,8 @@ import { atom, useAtomValue } from 'jotai'
 
 import { useLauncherApps } from '@/hooks/use-launcher-apps'
 import { AGENTS_APP, dockApps, FILES_APP } from '@/state/app-groups'
-import { hasAgentsSideAtom } from '@/state/app-mode'
 import { dockKeptAtom } from '@/state/dock-kept'
-import { surfacesAtom } from '@/state/plugins'
+import { runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import type { ShellWorkspace } from '@/state/shell-workspace'
 import { APPS_KEY, BOARD_KEY, parseTabKey, tabKey } from '@/state/tab-descriptor'
 import { snapshotAtom } from '@/state/vaults'
@@ -13,11 +12,13 @@ import { snapshotAtom } from '@/state/vaults'
 /**
  * The dock's apps for a workspace (docs/features/dock.md), in the order the
  * dock shows them, which is the order ⌘1–9 count them in: Files, Agents
- * where there is an Agents side, Board, Apps where they are on, what plugins
+ * where a plugin gives an Agents mode, Board, Apps where they are on, what plugins
  * add, what a person keeps, then every other open app (`dockApps`).
  */
 export function useDockApps(): (ws: ShellWorkspace) => ReturnType<typeof dockApps> {
-  const hasAgents = useAtomValue(hasAgentsSideAtom)
+  const hasAgents = useAtomValue(runningPluginsAtom).some(
+    (plugin) => plugin.agentsMode !== undefined,
+  )
   const appsOn = useAtomValue(surfacesAtom).has('app')
   const launcherApps = useLauncherApps()
   /** A plugin's app is hidden while its `visible` says no (no account, say). */

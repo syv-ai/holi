@@ -57,7 +57,7 @@ work is not a decision about the vault.
 Every app has one place in the dock, open or not (`DockApps`, `features/dock/dock-apps.tsx`;
 `dockApps` in `state/app-groups.ts` says which, and in what order):
 
-- **The apps that are always there:** Files, Agents (when a plugin gives an Agents side), Board,
+- **The apps that are always there:** Files, Agents (when a plugin gives an Agents mode), Board,
   Apps (while the vault-apps part runs), and the apps plugins add (Mail, Calendar, Meetings; a
   plugin's `sidebarApps`, hidden while its `visible` says no).
 - **What the person keeps** that is an app of its own: a vault app, the graph or Settings, added
@@ -76,8 +76,8 @@ An app is its glyph (`DockItem`), with a tooltip naming it, and says how it stan
   last showed.
 - **In front:** the icon is filled. A collection (Files, Agents, a surface's pages) is followed by
   a segmented pill of its open items, to switch between; an app that is one view (the board, a
-  split) is its pill alone. A press on the filled icon of Files or Agents folds or shows its
-  sidebar ([sidebar](sidebar.md)).
+  split) is its pill alone. A press on the filled icon of an app that keeps a list in the sidebar (Files; Agents where a
+  plugin draws an Agents side) folds or shows it ([sidebar](sidebar.md)).
 
 The board's icon carries the count of open tasks as a badge. How the pill, an item's state, the
 menus, dragging and closing work is in [tabs and split view](tabs-panes.md).

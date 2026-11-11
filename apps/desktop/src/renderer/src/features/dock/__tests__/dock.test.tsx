@@ -25,7 +25,7 @@ vi.mock('@/lib/trpc', () => ({
   trpc: { sync: { info: { query: async () => null } } },
 }))
 
-/** A plugin with an app for the launcher and agents for the spaces. */
+/** A plugin with an app for the dock and agents for the spaces. */
 const plugin: RendererPlugin = {
   info: { id: 'x', label: 'X', default: true, builtIn: true },
   sidebarApps: [{ id: 'mail', label: 'Mail', icon: MailIcon, order: 1, render: () => null }],
@@ -61,7 +61,7 @@ function setup(open: string[] = []) {
   return { store, onOpen, onOpenSearch }
 }
 
-const launcher = () => screen.getByRole('contentinfo', { name: 'Dock' })
+const dock = () => screen.getByRole('contentinfo', { name: 'Dock' })
 const spaces = () => screen.getByRole('navigation', { name: 'Spaces' })
 const spaceNames = (store: ReturnType<typeof createStore>) =>
   store.get(vaultSpacesAtom).spaces.map((space) => space.name)
@@ -69,17 +69,17 @@ const spaceNames = (store: ReturnType<typeof createStore>) =>
 test('the dock opens Board, a plugin’s app and Search', async () => {
   const user = userEvent.setup()
   const { onOpen, onOpenSearch } = setup()
-  await user.click(within(launcher()).getByRole('button', { name: 'Board' }))
+  await user.click(within(dock()).getByRole('button', { name: 'Board' }))
   expect(onOpen).toHaveBeenCalledWith(BOARD_KEY)
-  await user.click(within(launcher()).getByRole('button', { name: 'Mail' }))
+  await user.click(within(dock()).getByRole('button', { name: 'Mail' }))
   expect(onOpen).toHaveBeenCalledWith(tabKey({ kind: 'app', id: 'mail' }))
-  await user.click(within(launcher()).getByRole('button', { name: 'Search' }))
+  await user.click(within(dock()).getByRole('button', { name: 'Search' }))
   expect(onOpenSearch).toHaveBeenCalledOnce()
 })
 
 test('an app open behind the one in front has a dot', () => {
   setup([BOARD_KEY, 'notes/Plan.md'])
-  const board = within(launcher()).getByRole('button', { name: 'Board' })
+  const board = within(dock()).getByRole('button', { name: 'Board' })
   expect(board).not.toHaveAttribute('aria-current')
   expect(board.parentElement!.querySelector('[data-open-here]')).not.toBeNull()
 })
@@ -91,7 +91,7 @@ test('a tab is kept in the dock from its menu, and removed from the item’s own
   await user.click(screen.getByRole('menuitem', { name: 'Keep in dock' }))
   expect(store.get(dockKeptAtom)).toEqual(['notes/Plan.md'])
 
-  const kept = within(launcher()).getByRole('button', { name: 'Plan' })
+  const kept = within(dock()).getByRole('button', { name: 'Plan' })
   await user.click(kept)
   expect(onOpen).toHaveBeenCalledWith('notes/Plan.md')
   await user.pointer({ keys: '[MouseRight]', target: kept })
@@ -102,7 +102,7 @@ test('a tab is kept in the dock from its menu, and removed from the item’s own
 test('a kept file that is gone is not drawn', () => {
   localStorage.setItem('holi.dock.kept.o/dock', JSON.stringify(['Gone.md']))
   setup()
-  expect(within(launcher()).queryByRole('button', { name: 'Gone' })).toBeNull()
+  expect(within(dock()).queryByRole('button', { name: 'Gone' })).toBeNull()
 })
 
 test('each space is a pill with its tab count and its agents inside', () => {

@@ -1,11 +1,10 @@
 'use client'
 
-import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
   Columns2Icon,
   EllipsisVerticalIcon,
-  FileTextIcon,
   PanelRightCloseIcon,
   PinOffIcon,
   PlusIcon,
@@ -37,8 +36,13 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/cn'
 import { saveBeforeClosing } from '@/lib/buffer-registry'
-import type { IconGlyph } from '@/lib/icon-glyph'
-import { useAppLook, useTabLook } from '@/features/shell/tab-look'
+import {
+  StatusDot,
+  TabMark,
+  useAppLook,
+  useTabLook,
+  type HeaderTab,
+} from '@/features/shell/tab-look'
 import { TabPlaceItems } from '@/features/shell/tab-place-items'
 import { TabSwitcher, type SwitcherRow } from '@/features/shell/tab-switcher'
 import { TAB_MIME, tabDragAtom, useTabDragSource } from '@/features/shell/use-tab-drag'
@@ -47,6 +51,7 @@ import { dockKeptAtom } from '@/state/dock-kept'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import {
   activeSplit,
+  allTabs,
   closeAllTabs,
   closeEntry,
   closeOtherTabs,
@@ -74,32 +79,11 @@ import { openTaskCountAtom } from '@/state/tasks'
 import { DockItem } from './dock-item'
 import { useDockApps } from './use-dock-apps'
 
-export type HeaderTab = {
-  id: string
-  title: string
-  /** A view's own glyph (Settings' cog); a page when absent. */
-  icon?: IconGlyph
-  /** Drawn in place of the glyph: a session's Claude mark or Holi face. */
-  mark?: ReactNode
-  /** A session's state, or a document's Updated: a dot on the item's mark,
-   *  or before its title where it has none. */
-  status?: 'working' | 'needs-you' | 'done' | 'updated'
-}
-
 const STATUS_WORDS: Record<NonNullable<HeaderTab['status']>, string> = {
   working: 'working',
   'needs-you': 'needs you',
   done: 'done, not opened yet',
   updated: 'changed since you last looked',
-}
-
-/** The dot each state is drawn as. Working pulses, and holds still under
- *  reduced motion. */
-const STATUS_DOT: Record<NonNullable<HeaderTab['status']>, string> = {
-  working: 'bg-info animate-pulse motion-reduce:animate-none',
-  'needs-you': 'bg-warning',
-  done: 'bg-success',
-  updated: 'bg-primary',
 }
 
 function spoken(tab: HeaderTab): string {
@@ -234,6 +218,12 @@ export function DockApps({
     if (dragged === null) return null
     const before = entryAt(event)
     const app = event.dataTransfer.types.includes(APP_MIME)
+    // The mark is drawn in the dock's order and the drop lands in the
+    // workspace's: the two agree only among the apps that are not always
+    // there, and for an item inside its own app.
+    const target = apps.find(({ group }) => group?.members.includes(before))
+    const own = apps.find(({ group }) => group?.members.includes(dragged))
+    if (app ? target?.fixed === true : target !== undefined && target !== own) return null
     return shape(dropped(ws, dragged, before, app)) === shape(ws) ? null : before
   }
 
@@ -325,7 +315,7 @@ export function DockApps({
     const members = group.members.map(look)
     /** A collection stands in the dock before its items; an app that is
      *  one view (the board, a split) is its pill alone, named by that view. */
-    const labelled = !isSplit(entry) && members.some((member) => member.title !== app.title)
+    const labelled = !isSplit(entry) && group.id !== group.current
     /** A split's members, when this app is one. */
     const views = isSplit(entry) ? entry.views.map(look) : null
     return (
@@ -506,8 +496,8 @@ export function DockApps({
         key={id}
         label={tab.title}
         tooltip={countOf(id) > 0 ? `${tab.title}, ${countOf(id)} open tasks` : undefined}
-        current={shortcut && focused === id}
-        open={shortcut && ws.entries.some((entry) => entryId(entry) === id)}
+        current={focused === id}
+        open={allTabs(ws).includes(id)}
         count={countOf(id)}
         onClick={() => onOpen(id)}
         drag={draggable && isTab ? dragSource(id) : undefined}
@@ -743,39 +733,5 @@ function EntryMenu({
         <ContextMenuShortcut>⇧⌘T</ContextMenuShortcut>
       </ContextMenuItem>
     </ContextMenuContent>
-  )
-}
-
-/** An item's state as a dot: what a session is doing, or that a document
- *  changed while another was in front. Said in the item's own label, so
- *  hidden from the reader here. */
-function StatusDot({
-  status,
-  className,
-}: {
-  status: NonNullable<HeaderTab['status']>
-  className?: string
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status], className)}
-    />
-  )
-}
-
-/** A tab's mark, with its state as a dot on its corner (`dot`). */
-export function TabMark({ tab, dot = true }: { tab: HeaderTab; dot?: boolean }) {
-  const Glyph = tab.icon ?? FileTextIcon
-  return (
-    <span className="relative flex shrink-0 items-center">
-      {tab.mark ?? <Glyph aria-hidden={true} />}
-      {dot && tab.status !== undefined ? (
-        <StatusDot
-          status={tab.status}
-          className="ring-background absolute -end-0.5 -top-0.5 ring-2"
-        />
-      ) : null}
-    </span>
   )
 }

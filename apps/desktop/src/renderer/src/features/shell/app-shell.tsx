@@ -21,7 +21,8 @@ import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
 import { AGENTS_APP, closeInApp, FILES_APP, listOf } from '@/state/app-groups'
-import { appModeAtom } from '@/state/app-mode'
+import { appModeAtom, hasAgentsSideAtom } from '@/state/app-mode'
+import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
 import { runningPluginsAtom } from '@/state/plugins'
 import { retargetTabsAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 // Split tabs (docs/features/tabs-panes.md): a split is one entry of the
@@ -105,10 +106,16 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const app = activeTab?.kind === 'app' ? activeTab.id : null
   /** Settings in front: its nav takes the sidebar's place. */
   const settingsActive = activeTab?.kind === 'settings'
+  const hasAgentsSide = useAtomValue(hasAgentsSideAtom)
+  const ownList = listOf(focusedKey)
   /** The list the app in front keeps in the sidebar: the files, or the
-   *  Agents side. Null for an app that is its view alone (the board, Mail, a
-   *  vault app), which folds the sidebar while it is in front. */
-  const list = settingsActive ? null : listOf(focusedKey)
+   *  Agents side where a plugin draws one. Null for an app that is its view
+   *  alone (the board, Mail, a vault app, Agents without a side), which
+   *  folds the sidebar while it is in front. */
+  const list = settingsActive || (ownList === 'agents' && !hasAgentsSide) ? null : ownList
+  /** The app in front when it is its view alone, which folds the sidebar.
+   *  Never a split: focus moving between its members would fold and unfold. */
+  const alone = settingsActive || list !== null || split !== null ? null : focusedKey
   const {
     sidebarOpen,
     sidebarWidth,
@@ -120,7 +127,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     toggleSidebar,
     showSidebar,
     onPanelResize,
-  } = useSidebarFold(settingsActive || list !== null ? null : focusedKey)
+  } = useSidebarFold(alone)
+  const foldedByApp = useAtomValue(foldSidebarForAppsAtom) && alone !== null
   /** Which list the sidebar holds. It follows the app in front: Files
    *  brings the files, Agents its own side. */
   const [section, setSection] = useAtom(appModeAtom)
@@ -291,7 +299,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   // each named by its part of the split's pill in the dock.
   const multi = !isMobile && split !== null
   /** The views in front: the split's members, else the active tab, else
-   *  the New tab's view of an empty strip. */
+   *  the New tab's view of an empty dock. */
   const members: MemberSlot[] =
     split !== null
       ? split.views.map((key, i) => ({ key, share: split.shares[i]! }))
@@ -482,9 +490,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               </ResizablePanel>
             </ResizablePanelGroup>
             {/* Folded, a small tab bulges out of the window's edge over the
-                page, and brings the panel back. An app that is its view alone
-                has no panel to bring back, so no tab. */}
-            {settingsActive || list !== null ? (
+                page, and brings the panel back. Not over an app that folded
+                the panel itself: it has no list to bring back, and the tab
+                would lie on its view. */}
+            {foldedByApp ? null : (
               <div
                 ref={tabRef}
                 data-edge="tab"
@@ -505,7 +514,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                   </IconButton>
                 </EdgeBulge>
               </div>
-            ) : null}
+            )}
           </div>
           {dock}
         </div>

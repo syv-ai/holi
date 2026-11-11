@@ -1,7 +1,7 @@
 # Sidebar
 
-The sidebar is the **panel of the app in front**: the file tree while Files is in front, the agent
-plugin's lists while Agents is, Settings' sections while Settings is. It is a card that bulges out
+The sidebar is the **panel of the app in front**: the file tree while Files is in front, a
+plugin's Agents side while Agents is (where a plugin draws one), Settings' sections while Settings is. It is a card that bulges out
 of the window's left edge through two concave joints, one hairline rim around the whole shape, and
 the page shows above and below it. It holds the vault and that app's own list, nothing else: the
 apps themselves, Search and who is signed in are in the [dock](dock.md). So everything about apps
@@ -33,8 +33,9 @@ close. Everywhere else is one keystroke away in the [command menu](command-palet
   fold and show it: ⌘B, a press on the app in front in the dock (its filled icon, which says
   "Hide the Files sidebar" or "Show" it), and a still click on the panel's edge. While it is
   folded a small **tab** bulges out of the middle of the window's left edge over the page, through
-  the same joints. It swells under the pointer, and a press brings the panel back. An app that is
-  its view alone has no list to bring back, so the tab is not drawn for it; ⌘B still works there.
+  the same joints. It swells under the pointer, and a press brings the panel back. An app that
+  folded the panel itself (a view alone, with `foldSidebarForApps` on) has no list to bring back, so the tab is not drawn
+  over it; ⌘B still works there. A split view never folds the panel, whatever its members are.
   The panel fades as the page slides over it, on the drawer's own width transition.
 - **The window's band** (`TitleBar`) is over all of it on macOS: 36px that hold the traffic lights
   and nothing else, and drag the window. It is not drawn in fullscreen, or on a platform that
@@ -43,9 +44,9 @@ close. Everywhere else is one keystroke away in the [command menu](command-palet
   initial on a tile, its name, and a menu of the vaults with New vault.
 - **The Agents side is a plugin's.** `RendererPlugin.agentsMode` gives a sidebar, a main view and a
   status atom. In Agents mode the sidebar body is its sidebar, and its view covers the panes, which
-  stay mounted underneath so nothing open is lost. The built-in agent provides it: the Inbox, then its live background sessions under Sessions
-  ([agent sessions](agent-sessions.md)); with no plugin providing it the panel holds the files only
-  and the dock has no Agents of its own. **Other plugins add to it without the agent knowing them**: `RendererPlugin.agentsSlot`
+  stay mounted underneath so nothing open is lost. The built-in agent gives the mode without a sidebar of its own: its agents live in the dock
+  ([agent sessions](agent-sessions.md)), so Agents in front is a view alone and folds the panel like the board does.
+  With no plugin giving the mode the dock has no Agents of its own. **Other plugins add to it without the agent knowing them**: `RendererPlugin.agentsSlot`
   gives a row for the top group beside the Inbox (`nav`: [Automations](scheduled-agents.md)), a
   section (`sidebar`: [Holis](holis.md); both locked as **In progress** rows until they are
   finished, see [agent sessions](agent-sessions.md)) placed by its `order` (the sessions are at 100; a slot with

@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@/test/render'
 import { changedDocsAtom } from '@/state/doc-changes'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { entryIds, openTab, selectEntry } from '@/state/shell-workspace'
+import { entryIds, openInSplit, openTab, selectEntry } from '@/state/shell-workspace'
 import { FILES_APP } from '@/state/app-groups'
 import { BOARD_KEY, GRAPH_KEY, tabKey } from '@/state/tab-descriptor'
 import { activeRemoteAtom } from '@/state/vaults'
@@ -87,6 +87,21 @@ test('the app in front folds and shows its sidebar', async () => {
   await userEvent.click(files)
   expect(toggle).toHaveBeenCalledOnce()
   expect(onOpen).not.toHaveBeenCalled()
+})
+
+test('Files stands before its items whatever they are called', () => {
+  setup(['Files.md'], { open: true, toggle: () => {} })
+  expect(screen.getByRole('button', { name: 'Files' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('an app open only inside a split has its dot, and is filled while focused there', () => {
+  const store = setup(['a.md'])
+  act(() => store.set(shellWorkspaceAtom, (ws) => openInSplit(ws, BOARD_KEY)))
+  const board = screen.getByRole('button', { name: 'Board' })
+  expect(board).toHaveAttribute('aria-current', 'page')
+  act(() => store.set(shellWorkspaceAtom, (ws) => selectEntry(ws, 'a.md')))
+  expect(board).not.toHaveAttribute('aria-current')
+  expect(board.parentElement!.querySelector('[data-open-here]')).not.toBeNull()
 })
 
 test('a New tab is an item of Files', () => {

@@ -104,7 +104,7 @@ export function TabView({
           />
         )
       }
-      // An app arrives from the rail's edge, where the files just folded
+      // An app arrives from the window's edge, where the sidebar just folded
       // away: once per switch, keyed on the tab.
       return (
         <div key={tab} className="motion-in-rise flex min-h-0 flex-1 flex-col">
