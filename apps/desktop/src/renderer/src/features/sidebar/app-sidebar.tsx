@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/sidebar'
 import { cn } from '@/lib/cn'
 import { runningPluginsAtom } from '@/state/plugins'
-import { appModeAtom, type AppMode } from '@/state/app-mode'
+import { appModeAtom, hasAgentsSideAtom, type AppMode } from '@/state/app-mode'
 import { activeRemoteAtom } from '@/state/vaults'
 import type { Move } from '@/lib/tree-actions'
 import { FilesSection } from './files-section'
@@ -45,9 +45,7 @@ export function SidebarSpine({
   onNewDocument: () => void
 }) {
   const [section, setSection] = useAtom(appModeAtom)
-  const hasAgents = useAtomValue(runningPluginsAtom).some(
-    (plugin) => plugin.agentsMode?.sidebar !== undefined,
-  )
+  const hasAgents = useAtomValue(hasAgentsSideAtom)
 
   /** A section's button brings its panel out; the one already out folds. */
   function pick(next: AppMode) {

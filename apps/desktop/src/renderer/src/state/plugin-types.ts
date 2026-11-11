@@ -602,9 +602,9 @@ export interface RendererPlugin {
   settingsSections?: readonly SettingsSection[]
   /**
    * The sidebar's Agents mode (docs/features/sidebar.md): its sidebar body and
-   * main view replace Documents' while the mode toggle is on Agents, and
-   * `status` is what the toggle reports from either mode. One plugin provides
-   * it (the agent); without it the toggle is not shown.
+   * main view replace Documents' while the spine's section is Agents, and
+   * `status` counts what needs the person and what works. One plugin provides
+   * it (the agent); without it the spine has no Agents section.
    */
   agentsMode?: AgentsMode
   /** Apps it lists at the foot of the sidebar (`SidebarApp`). */

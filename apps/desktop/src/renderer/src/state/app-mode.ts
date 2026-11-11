@@ -2,7 +2,7 @@
  * Which of the sidebar's two modes is in front (docs/features/sidebar.md):
  * Documents, writing in the vault, or Agents, the work being done for you.
  * The agent plugin's `agentsMode` supplies the Agents side; core owns the
- * toggle and this atom.
+ * spine's section buttons and this atom.
  *
  * Without an Agents side (no running plugin's `agentsMode.sidebar`) the mode
  * is always Documents: a plugin may still ask for Agents, and nothing moves.
@@ -15,7 +15,7 @@ export type AppMode = 'documents' | 'agents'
 
 const storedAppModeAtom = atomWithStorage<AppMode>('holi.app-mode', 'documents')
 
-/** Whether any running plugin draws an Agents side for the toggle. */
+/** Whether any running plugin draws an Agents side, a section on the spine. */
 export const hasAgentsSideAtom = atom((get) =>
   get(runningPluginsAtom).some((plugin) => plugin.agentsMode?.sidebar !== undefined),
 )
