@@ -29,7 +29,7 @@ export const NEW_APP = 'holi:app-group:new'
  * that surface, and New tabs are one. Everything else is an app of its own
  * under its own key: the board, Mail, Settings, a vault app, a split.
  */
-export function appOf(entry: ShellEntry): string {
+function appOf(entry: ShellEntry): string {
   if (isSplit(entry)) return entry.id
   const tab = parseTabKey(entry)
   switch (tab?.kind) {

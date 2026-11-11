@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { appOf, FILES_APP, AGENTS_APP, groupApps } from '../app-groups'
+import { FILES_APP, AGENTS_APP, groupApps } from '../app-groups'
 import {
   emptyWorkspace,
   openInSplit,
@@ -40,7 +40,7 @@ test.each([
   [MAIL, MAIL],
   [CRM, CRM],
 ])('%s belongs to the app %s', (key, app) => {
-  expect(appOf(key)).toBe(app)
+  expect(groupApps(workspace(open(key))).map((group) => group.id)).toEqual([app])
 })
 
 test('every New tab is one app', () => {
