@@ -1,17 +1,20 @@
 import { Provider, createStore } from 'jotai'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { act, render, screen } from '@/test/render'
+import { act, fireEvent, render, screen, within } from '@/test/render'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { openTab, selectEntry } from '@/state/shell-workspace'
+import { entryIds, openTab, selectEntry } from '@/state/shell-workspace'
+import { BOARD_KEY } from '@/state/tab-descriptor'
 import { activeRemoteAtom } from '@/state/vaults'
 
 import { TabStrip } from '../tab-strip'
+import { TAB_MIME, tabDragAtom } from '../use-tab-drag'
 
-function setup(paths: string[]) {
+function setup(keys: string[]) {
   const store = createStore()
   store.set(activeRemoteAtom, 'o/strip')
-  for (const path of paths) store.set(shellWorkspaceAtom, (ws) => openTab(ws, path))
+  for (const key of keys) store.set(shellWorkspaceAtom, (ws) => openTab(ws, key))
   render(
     <Provider store={store}>
       <TabStrip onNewTab={() => {}} />
@@ -25,7 +28,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-test('the tab in front is brought into sight when it changes', () => {
+test('the item in front is brought into sight when it changes', () => {
   const scrolled: (string | null)[] = []
   vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
     scrolled.push(this.getAttribute('data-entry-id'))
@@ -37,8 +40,45 @@ test('the tab in front is brought into sight when it changes', () => {
   expect(scrolled.at(-1)).toBe('a.md')
 })
 
-test('tabs share the strip: each can give up width, down to a floor', () => {
-  setup(['a.md', 'b.md'])
-  const entry = screen.getByRole('tab', { name: 'a' }).closest('[data-entry-id]')
-  expect(entry).toHaveClass('shrink', 'min-w-28', 'max-w-56')
+test('open documents are one app, with its files inside it to switch between', async () => {
+  const store = setup(['a.md', 'b.md'])
+  const files = screen.getByRole('tablist', { name: 'Files' })
+  expect(
+    within(files)
+      .getAllByRole('tab')
+      .map((tab) => tab.getAttribute('aria-label')),
+  ).toEqual(['a', 'b'])
+
+  await userEvent.click(within(files).getByRole('tab', { name: 'a' }))
+  expect(store.get(shellWorkspaceAtom).active).toBe('a.md')
+})
+
+test('an app behind says how many it holds and comes forward as it was left', async () => {
+  const store = setup(['a.md', 'b.md'])
+  act(() => store.set(shellWorkspaceAtom, (ws) => selectEntry(ws, 'a.md')))
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, BOARD_KEY)))
+  expect(screen.queryByRole('tablist', { name: 'Files' })).toBeNull()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Files, 2 open' }))
+  expect(store.get(shellWorkspaceAtom).active).toBe('a.md')
+})
+
+test("an app's menu closes every item in it", async () => {
+  const store = setup(['a.md', 'b.md', BOARD_KEY])
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Files, 2 open' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Close all in Files' }))
+  await vi.waitFor(() => expect(entryIds(store.get(shellWorkspaceAtom))).toEqual([BOARD_KEY]))
+})
+
+test('a drop that would leave the apps as they are is refused', () => {
+  const store = setup(['a.md', 'b.md'])
+  const strip = screen.getByRole('group', { name: 'Open apps' })
+  const dataTransfer = { types: [TAB_MIME], dropEffect: 'none' }
+
+  // jsdom lays nothing out, so every drop lands at the strip's end: where
+  // b already is, and where a is not.
+  act(() => store.set(tabDragAtom, 'b.md'))
+  expect(fireEvent.dragOver(strip, { dataTransfer })).toBe(true)
+  act(() => store.set(tabDragAtom, 'a.md'))
+  expect(fireEvent.dragOver(strip, { dataTransfer })).toBe(false)
 })

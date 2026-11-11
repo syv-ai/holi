@@ -468,15 +468,6 @@ export function closeOtherTabs(ws: ShellWorkspace, id: string): ShellWorkspace {
   return closeWhere(ws, (i) => i === at, id)
 }
 
-/** Close the entries after `id`; `id` comes forward when the active one
- *  went with them. */
-export function closeTabsToRight(ws: ShellWorkspace, id: string): ShellWorkspace {
-  const at = indexOfEntry(ws, id)
-  if (at === -1) return ws
-  const kept = ws.active !== null && indexOfEntry(ws, ws.active) <= at
-  return closeWhere(ws, (i) => i <= at, kept ? ws.active : id)
-}
-
 /** Close every entry. */
 export function closeAllTabs(ws: ShellWorkspace): ShellWorkspace {
   return closeWhere(ws, () => false, null)

@@ -7,7 +7,6 @@ import {
   closeEntry,
   closeOtherTabs,
   closeTab,
-  closeTabsToRight,
   closeTabsWhere,
   dropOnStrip,
   dropTab,
@@ -327,12 +326,9 @@ describe('closing and reopening', () => {
     expect(ws.active).toBe(A)
   })
 
-  test('close others and close to the right', () => {
+  test('close others and close all', () => {
     const ws = selectEntry(withTabs(A, B, C), C)
     expect(strip(closeOtherTabs(ws, B))).toEqual([B])
-    const right = closeTabsToRight(ws, A)
-    expect(strip(right)).toEqual([A])
-    expect(right.active).toBe(A)
     expect(closeAllTabs(ws).entries).toEqual([])
   })
 

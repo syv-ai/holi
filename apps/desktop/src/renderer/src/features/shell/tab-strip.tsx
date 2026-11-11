@@ -3,12 +3,9 @@
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
-  CheckIcon,
-  CircleAlertIcon,
   Columns2Icon,
   EllipsisVerticalIcon,
   FileTextIcon,
-  PencilIcon,
   PanelRightCloseIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -17,9 +14,7 @@ import {
   XIcon,
 } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -42,6 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/cn'
 import { saveBeforeClosing } from '@/lib/buffer-registry'
 import type { IconGlyph } from '@/lib/icon-glyph'
+import { groupApps, type AppGroup } from '@/state/app-groups'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import {
   activeSplit,
@@ -49,7 +45,6 @@ import {
   closeEntry,
   closeOtherTabs,
   closeTab,
-  closeTabsToRight,
   dropOnStrip,
   entriesByRecency,
   entryId,
@@ -67,7 +62,7 @@ import {
   type ShellWorkspace,
 } from '@/state/shell-workspace'
 
-import { useTabLook } from './tab-look'
+import { useAppLook, useTabLook } from './tab-look'
 import { TabPlaceItems } from './tab-place-items'
 import { TabSwitcher, type SwitcherRow } from './tab-switcher'
 import { TAB_MIME, tabDragAtom, useTabDragSource } from './use-tab-drag'
@@ -95,14 +90,22 @@ function spoken(tab: HeaderTab): string {
   return tab.status === undefined ? tab.title : `${tab.title}, ${STATUS_WORDS[tab.status]}`
 }
 
+/** The groups of a workspace as the strip shows them: a drop that leaves
+ *  this as it is would change nothing a person can see. */
+function shape(ws: ShellWorkspace): string {
+  return JSON.stringify(groupApps(ws).map((group) => [group.id, group.members]))
+}
+
 /**
- * The one tab strip (docs/features/tabs-panes.md), in the title band always,
- * after Arc's: every entry, a split view among them as one pill holding its
- * members' marks and titles side by side. Clicking the pill selects the
- * split; clicking a member in it selects the split focused on that member.
- * Entries drag along the strip to reorder and onto the content to split
- * (`split-view.tsx`), and a split member's header drags here to leave its
- * split. On the phone's one column nothing drags.
+ * The strip in the title band (docs/features/tabs-panes.md): the open apps,
+ * after a desktop's taskbar and not a browser's tabs. Every open document is
+ * one app, Files; so are the sessions, and a surface's pages. The app in
+ * front is a segmented pill holding its open items, to switch between; the
+ * others are chips, each with how many it holds. A split view is an app of
+ * its own, its members side by side in its pill. Items drag along the strip
+ * to reorder and onto the content to split (`split-view.tsx`), and a split
+ * member's part of its pill drags here to leave its split. On the phone's
+ * one column nothing drags.
  */
 export function TabStrip({
   onNewTab,
@@ -114,11 +117,13 @@ export function TabStrip({
 }) {
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
   const look = useTabLook()
+  const appLook = useAppLook()
   const dragSource = useTabDragSource()
   const dragged = useAtomValue(tabDragAtom)
   const setDrag = useSetAtom(tabDragAtom)
-  /** Where a drag along the strip would land: before entry `n`. */
-  const [dropAt, setDropAt] = useState<number | null>(null)
+  /** Where a drag along the strip would land: before this entry, or at the
+   *  strip's end. */
+  const [dropBefore, setDropBefore] = useState<string | 'end' | null>(null)
   /** The member of a split's pill that was right-clicked, whose own
    *  actions its menu offers: a member has no header of its own. */
   const [menuMember, setMenuMember] = useState<string | null>(null)
@@ -139,51 +144,43 @@ export function TabStrip({
     void saveBeforeClosing(() => setWs(change))
   const split = activeSplit(ws)
   const count = ws.entries.length
-  /** Whether the strip holds more tabs than it shows, which is when it says
-   *  how many there are. */
-  const listRef = useRef<HTMLDivElement>(null)
-  const [overflowing, setOverflowing] = useState(false)
-  useEffect(() => {
-    const list = listRef.current
-    if (list === null) return
-    // The list and each entry: a window resize, or an entry turning into a
-    // wider split. A newly observed element reports at once, so the first
-    // measure needs no call of its own.
-    const observer = new ResizeObserver(() => setOverflowing(list.scrollWidth > list.clientWidth))
-    observer.observe(list)
-    for (const child of list.children) observer.observe(child)
-    return () => observer.disconnect()
-  }, [ws.entries])
+  const groups = groupApps(ws)
+  const itemsRef = useRef<HTMLDivElement>(null)
 
-  // The entry in front is always in sight: opening or selecting one past
-  // the strip's edge scrolls the strip to it.
+  // The item in front is always in sight: opening or selecting one past the
+  // pill's edge scrolls the pill to it.
   useEffect(() => {
     if (ws.active === null) return
-    for (const entry of listRef.current?.children ?? []) {
+    for (const entry of itemsRef.current?.children ?? []) {
       if (entry.getAttribute('data-entry-id') === ws.active) {
         entry.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       }
     }
   }, [ws.active, count])
 
-  /** The insertion point under the pointer: before the first entry whose
-   *  middle is right of it, else the end. */
-  function indexAt(event: DragEvent<HTMLElement>): number {
-    const items = event.currentTarget.querySelectorAll<HTMLElement>('[data-entry-id]')
-    for (let i = 0; i < items.length; i += 1) {
-      const rect = items[i]!.getBoundingClientRect()
-      if (event.clientX < rect.left + rect.width / 2) return i
+  /** The entry a drop under the pointer would land before: the first one
+   *  drawn whose middle is right of it, else the strip's end. */
+  function entryAt(event: DragEvent<HTMLElement>): string | 'end' {
+    for (const item of event.currentTarget.querySelectorAll<HTMLElement>('[data-entry-id]')) {
+      const rect = item.getBoundingClientRect()
+      if (event.clientX < rect.left + rect.width / 2) return item.dataset.entryId!
     }
-    return items.length
+    return 'end'
+  }
+
+  /** `ws` after a drop of `key` before `before`. */
+  function dropped(w: ShellWorkspace, key: string, before: string | 'end'): ShellWorkspace {
+    const at = before === 'end' ? -1 : w.entries.findIndex((entry) => entryId(entry) === before)
+    return dropOnStrip(w, key, at === -1 ? w.entries.length : at)
   }
 
   /** Where a drag over the strip would land, or null when it would change
-   *  nothing (an entry dropped where it is). */
-  function stripDrop(event: DragEvent<HTMLElement>): number | null {
+   *  nothing to see (an item dropped where it is). */
+  function stripDrop(event: DragEvent<HTMLElement>): string | 'end' | null {
     if (!draggable || !event.dataTransfer.types.includes(TAB_MIME)) return null
     if (dragged === null) return null
-    const at = indexAt(event)
-    return dropOnStrip(ws, dragged, at) === ws ? null : at
+    const before = entryAt(event)
+    return shape(dropped(ws, dragged, before)) === shape(ws) ? null : before
   }
 
   /** An entry as the tab switcher lists it: a tab's mark and title, a
@@ -209,6 +206,236 @@ export function TabStrip({
     }
   }
 
+  /** One entry's menu: a tab's, or a split's with the member that was
+   *  right-clicked. */
+  function entryMenu(id: string) {
+    const entry = ws.entries.find((candidate) => entryId(candidate) === id)
+    const members = isSplit(entry) ? entry.views.map(look) : null
+    return (
+      <EntryMenu
+        tab={members === null ? id : null}
+        split={isSplit(entry) ? entry : null}
+        member={menuMember === null ? null : (members?.find((m) => m.id === menuMember) ?? null)}
+        onMoveOut={(key) => act((w) => moveOut(w, key))}
+        onReplace={(key) => close((w) => replaceWithNew(w, key))}
+        onCloseMember={(key) => close((w) => closeTab(w, key))}
+        only={count < 2}
+        onOpenInSplit={() => act((w) => openInSplit(w, id))}
+        onSeparate={() => act((w) => separate(w, id))}
+        onClose={() => close((w) => closeEntry(w, id))}
+        onCloseOthers={() => close((w) => closeOtherTabs(w, id))}
+        onReopen={() => act(reopenClosed)}
+      />
+    )
+  }
+
+  /** An app's own menu: its items to go to, and closing them all. */
+  function appMenu(group: AppGroup, app: HeaderTab) {
+    return (
+      <ContextMenuContent className="w-56">
+        <ContextMenuLabel className="text-muted-foreground truncate text-xs font-normal">
+          {app.title}
+        </ContextMenuLabel>
+        {group.members.map((id) => {
+          const tab = look(id)
+          return (
+            <ContextMenuItem key={id} onSelect={() => act((w) => selectEntry(w, id))}>
+              <TabMark tab={tab} />
+              <span className="truncate">{tab.title}</span>
+            </ContextMenuItem>
+          )
+        })}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => close((w) => group.members.reduce((next, id) => closeEntry(next, id), w))}
+        >
+          <XIcon aria-hidden="true" />
+          Close all in {app.title}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    )
+  }
+
+  /** The hairline where a dragged item would land, before this entry. */
+  const dropMark =
+    'data-drop-before:before:bg-primary data-drop-before:before:absolute data-drop-before:before:inset-y-1.5 data-drop-before:before:-start-0.5 data-drop-before:before:w-0.5 data-drop-before:before:rounded-full'
+
+  /** The app in front: its items in one segmented pill. */
+  function frontApp(group: AppGroup) {
+    const app = appLook(group)
+    const entry = ws.entries.find((candidate) => entryId(candidate) === group.current)
+    const members = group.members.map(look)
+    /** A collection says which app it is before its items; an app that is
+     *  one view (the board, a split) is named by that view. */
+    const labelled = !isSplit(entry) && members.some((member) => member.title !== app.title)
+    /** A split's members, when this app is one. */
+    const views = isSplit(entry) ? entry.views.map(look) : null
+    return (
+      <Tabs
+        key={group.id}
+        value={ws.active ?? ''}
+        onValueChange={(id) => act((w) => selectEntry(w, id))}
+        className="min-w-0 shrink items-center data-horizontal:flex-row"
+      >
+        <TabsList
+          ref={itemsRef}
+          aria-label={views === null ? app.title : 'Split view'}
+          data-app={group.id}
+          className="max-w-full min-w-0 justify-start overflow-x-auto"
+        >
+          {labelled ? (
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <span className="text-muted-foreground flex shrink-0 items-center gap-1.5 ps-2 pe-1.5 text-xs font-medium [&_svg]:size-3.5">
+                  <TabMark tab={app} dot={false} />
+                  {app.title}
+                </span>
+              </ContextMenuTrigger>
+              {appMenu(group, app)}
+            </ContextMenu>
+          ) : null}
+          {group.members.map((id, index) => {
+            const tab = members[index]!
+            return (
+              <ContextMenu key={id}>
+                <ContextMenuTrigger asChild>
+                  {/* The close button is the trigger's sibling: a button
+                    cannot hold another button. */}
+                  <div
+                    data-entry-id={id}
+                    data-tab-key={views === null ? id : undefined}
+                    data-drop-before={dropBefore === id || undefined}
+                    {...(draggable ? dragSource(id) : {})}
+                    onContextMenu={(event) =>
+                      setMenuMember(
+                        (event.target as HTMLElement)
+                          .closest<HTMLElement>('[data-member]')
+                          ?.getAttribute('data-member') ?? null,
+                      )
+                    }
+                    className={cn(
+                      'group/tab relative flex h-full shrink',
+                      // Items share the pill: each gives up width down to a
+                      // floor, and only then does the pill scroll.
+                      views === null
+                        ? 'max-w-48 min-w-24'
+                        : views.length > 2
+                          ? 'max-w-80 min-w-56'
+                          : 'max-w-64 min-w-44',
+                      dropMark,
+                    )}
+                  >
+                    <TabsTrigger
+                      value={id}
+                      aria-label={
+                        views === null ? spoken(tab) : `Split view: ${views.map(spoken).join(', ')}`
+                      }
+                      onClick={(event) => {
+                        // A member's part of the pill focuses that member.
+                        const member = (event.target as HTMLElement)
+                          .closest<HTMLElement>('[data-member]')
+                          ?.getAttribute('data-member')
+                        if (member) act((w) => focusMember(w, id, member))
+                      }}
+                      variant="tab"
+                      className="w-full min-w-0"
+                    >
+                      {views !== null ? (
+                        <SplitMembers
+                          drag={draggable ? memberDrag : undefined}
+                          members={views}
+                          focused={split?.id === id ? split.focused : null}
+                        />
+                      ) : (
+                        <>
+                          {/* Inside a named app only a mark of the item's
+                            own says more than the app's: a Holi's face, a
+                            deck's glyph. Its state is then a dot alone. */}
+                          {!labelled || tab.mark !== undefined ? (
+                            <TabMark tab={tab} />
+                          ) : tab.status !== undefined ? (
+                            <StatusDot status={tab.status} />
+                          ) : null}
+                          <span className="truncate">{tab.title}</span>
+                        </>
+                      )}
+                    </TabsTrigger>
+                    {/* Shown on hover and keyboard focus, and always on the
+                      item in front. */}
+                    <span className="absolute end-1 top-1/2 -translate-y-1/2 opacity-0 group-hover/tab:opacity-100 group-has-data-active/tab:opacity-100 has-focus-visible:opacity-100">
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={views === null ? `Close ${tab.title}` : 'Close split view'}
+                        onClick={() => close((w) => closeEntry(w, id))}
+                      >
+                        <XIcon aria-hidden="true" />
+                      </Button>
+                    </span>
+                  </div>
+                </ContextMenuTrigger>
+                {entryMenu(id)}
+              </ContextMenu>
+            )
+          })}
+        </TabsList>
+      </Tabs>
+    )
+  }
+
+  /** An app that is not in front: a chip that brings it forward as it was
+   *  left, and drags as the item it would show. */
+  function appChip(group: AppGroup) {
+    const app = appLook(group)
+    const entry = ws.entries.find((candidate) => entryId(candidate) === group.current)
+    const views = isSplit(entry) ? entry.views.map(look) : null
+    const several = group.members.length > 1
+    const name =
+      views !== null
+        ? `Split view: ${views.map(spoken).join(', ')}`
+        : several
+          ? `${spoken(app)}, ${group.members.length} open`
+          : spoken(app)
+    return (
+      <ContextMenu key={group.id}>
+        <ContextMenuTrigger asChild>
+          <div
+            data-entry-id={group.members[0]}
+            data-app={group.id}
+            data-drop-before={dropBefore === group.members[0] || undefined}
+            {...(draggable ? dragSource(group.current) : {})}
+            onContextMenu={() => setMenuMember(null)}
+            className={cn('relative flex shrink-0', dropMark)}
+          >
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={name}
+              onClick={() => act((w) => selectEntry(w, group.current))}
+            >
+              {views !== null ? (
+                <span className="flex max-w-56 min-w-0">
+                  <SplitMembers members={views} focused={null} />
+                </span>
+              ) : (
+                <>
+                  <TabMark tab={app} />
+                  <span className="max-w-32 truncate">{app.title}</span>
+                  {several ? (
+                    <span aria-hidden="true" className="text-muted-foreground text-xs tabular-nums">
+                      {group.members.length}
+                    </span>
+                  ) : null}
+                </>
+              )}
+            </Button>
+          </div>
+        </ContextMenuTrigger>
+        {several ? appMenu(group, app) : entryMenu(group.current)}
+      </ContextMenu>
+    )
+  }
+
   return (
     <TabSwitcher
       order={entriesByRecency(ws)}
@@ -218,173 +445,48 @@ export function TabStrip({
     >
       {/* A row, not a landmark: the title band holds it on desktop, the mobile
         column's header on phones. */}
-      <div
-        data-slot="site-header"
-        className="group/strip flex h-full min-w-0 flex-1 items-center gap-2 px-2"
-      >
-        <Tabs
-          value={ws.active ?? ''}
-          onValueChange={(id) => act((w) => selectEntry(w, id))}
-          className="min-w-0 flex-1 items-center data-horizontal:flex-row"
+      <div data-slot="site-header" className="flex h-full min-w-0 flex-1 items-center gap-1 px-2">
+        <div
+          role="group"
+          aria-label="Open apps"
+          data-drop-end={dropBefore === 'end' || undefined}
+          className="data-drop-end:after:bg-primary relative flex min-w-0 shrink items-center gap-1 data-drop-end:after:absolute data-drop-end:after:inset-y-1.5 data-drop-end:after:-end-0.5 data-drop-end:after:w-0.5 data-drop-end:after:rounded-full"
+          onDragOver={(event) => {
+            const before = stripDrop(event)
+            if (before !== dropBefore) setDropBefore(before)
+            if (before === null) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+          }}
+          onDragLeave={(event) => {
+            const to = event.relatedTarget
+            if (!(to instanceof Node) || !event.currentTarget.contains(to)) setDropBefore(null)
+          }}
+          onDrop={(event) => {
+            const before = stripDrop(event)
+            const key = event.dataTransfer.getData(TAB_MIME) || dragged
+            setDropBefore(null)
+            setDrag(null)
+            if (before === null || key === null) return
+            event.preventDefault()
+            act((w) => dropped(w, key, before))
+          }}
         >
-          {count > 0 ? (
-            <TabsList
-              ref={listRef}
-              variant="line"
-              aria-label="Tabs"
-              className="min-w-0 justify-start overflow-x-auto group-data-horizontal/tabs:h-9"
-              onDragOver={(event) => {
-                const at = stripDrop(event)
-                if (at !== dropAt) setDropAt(at)
-                if (at === null) return
-                event.preventDefault()
-                event.dataTransfer.dropEffect = 'move'
-              }}
-              onDragLeave={(event) => {
-                const to = event.relatedTarget
-                if (!(to instanceof Node) || !event.currentTarget.contains(to)) {
-                  setDropAt(null)
-                }
-              }}
-              onDrop={(event) => {
-                const at = stripDrop(event)
-                const key = event.dataTransfer.getData(TAB_MIME) || dragged
-                setDropAt(null)
-                setDrag(null)
-                if (at === null || key === null) return
-                event.preventDefault()
-                act((w) => dropOnStrip(w, key, at))
-              }}
-            >
-              {ws.entries.map((entry, index) => {
-                const id = entryId(entry)
-                const members = isSplit(entry) ? entry.views.map(look) : null
-                const tab = members === null ? look(id) : null
-                const label =
-                  tab !== null ? spoken(tab) : `Split view: ${members!.map(spoken).join(', ')}`
-                return (
-                  <ContextMenu key={id}>
-                    <ContextMenuTrigger asChild>
-                      {/* The close button is the trigger's sibling: a button
-                        cannot hold another button. */}
-                      <div
-                        data-entry-id={id}
-                        data-tab-key={tab === null ? undefined : id}
-                        data-drop-before={dropAt === index || undefined}
-                        data-drop-after={(dropAt === count && index === count - 1) || undefined}
-                        {...(draggable ? dragSource(id) : {})}
-                        onContextMenu={(event) =>
-                          setMenuMember(
-                            (event.target as HTMLElement)
-                              .closest<HTMLElement>('[data-member]')
-                              ?.getAttribute('data-member') ?? null,
-                          )
-                        }
-                        className={cn(
-                          'group/tab relative flex h-full shrink',
-                          // Entries share the strip: each gives up width
-                          // down to a floor, and only then does it scroll.
-                          tab !== null
-                            ? 'max-w-56 min-w-28 basis-56'
-                            : members!.length > 2
-                              ? 'max-w-80 min-w-56 basis-80'
-                              : 'max-w-64 min-w-44 basis-64',
-                          // Where a dragged entry would land: a hairline in
-                          // the gap.
-                          'data-drop-before:before:bg-primary data-drop-before:before:absolute data-drop-before:before:inset-y-1.5 data-drop-before:before:-start-0.5 data-drop-before:before:w-0.5 data-drop-before:before:rounded-full',
-                          'data-drop-after:after:bg-primary data-drop-after:after:absolute data-drop-after:after:inset-y-1.5 data-drop-after:after:-end-0.5 data-drop-after:after:w-0.5 data-drop-after:after:rounded-full',
-                        )}
-                      >
-                        <TabsTrigger
-                          value={id}
-                          aria-label={label}
-                          onClick={(event) => {
-                            // A member's part of the pill focuses that member.
-                            const member = (event.target as HTMLElement)
-                              .closest<HTMLElement>('[data-member]')
-                              ?.getAttribute('data-member')
-                            if (member) act((w) => focusMember(w, id, member))
-                          }}
-                          variant="tab"
-                          className={cn(
-                            'hover:bg-foreground/5',
-                            'group-data-[variant=line]/tabs-list:data-active:bg-foreground/8 dark:group-data-[variant=line]/tabs-list:data-active:bg-foreground/8',
-                            'w-full min-w-0',
-                          )}
-                        >
-                          {tab !== null ? (
-                            <>
-                              <TabMark tab={tab} dot={false} />
-                              <span className="truncate">{tab.title}</span>
-                              {tab.status !== undefined ? <TabStatus status={tab.status} /> : null}
-                            </>
-                          ) : (
-                            <SplitMembers
-                              drag={draggable ? memberDrag : undefined}
-                              members={members!}
-                              focused={split?.id === id ? (entry as ShellSplit).focused : null}
-                            />
-                          )}
-                        </TabsTrigger>
-                        {/* Shown on hover and keyboard focus, and always on the tab
-                          in front unless its status badge holds the place. */}
-                        <span
-                          className={cn(
-                            'absolute end-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover/tab:opacity-100 has-focus-visible:opacity-100',
-                            tab?.status === undefined && 'group-has-data-active/tab:opacity-100',
-                          )}
-                        >
-                          <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={tab !== null ? `Close ${tab.title}` : 'Close split view'}
-                            onClick={() => close((w) => closeEntry(w, id))}
-                          >
-                            <XIcon aria-hidden="true" />
-                          </Button>
-                        </span>
-                      </div>
-                    </ContextMenuTrigger>
-                    <EntryMenu
-                      tab={tab === null ? null : id}
-                      split={isSplit(entry) ? entry : null}
-                      member={
-                        isSplit(entry) && menuMember !== null && entry.views.includes(menuMember)
-                          ? (members!.find((m) => m.id === menuMember) ?? null)
-                          : null
-                      }
-                      onMoveOut={(key) => act((w) => moveOut(w, key))}
-                      onReplace={(key) => close((w) => replaceWithNew(w, key))}
-                      onCloseMember={(key) => close((w) => closeTab(w, key))}
-                      last={index === count - 1}
-                      only={count < 2}
-                      onOpenInSplit={() => act((w) => openInSplit(w, id))}
-                      onSeparate={() => act((w) => separate(w, id))}
-                      onClose={() => close((w) => closeEntry(w, id))}
-                      onCloseOthers={() => close((w) => closeOtherTabs(w, id))}
-                      onCloseRight={() => close((w) => closeTabsToRight(w, id))}
-                      onReopen={() => act(reopenClosed)}
-                    />
-                  </ContextMenu>
-                )
-              })}
-            </TabsList>
-          ) : null}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="New tab" onClick={onNewTab}>
-                <PlusIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>New tab</TooltipContent>
-          </Tooltip>
-        </Tabs>
-
-        {count > 0 && overflowing ? (
-          <span className="text-muted-foreground text-xs whitespace-nowrap tabular-nums">
-            {count === 1 ? '1 tab' : `${count} tabs`}
-          </span>
-        ) : null}
+          {groups.map((group) =>
+            ws.active !== null && group.members.includes(ws.active)
+              ? frontApp(group)
+              : appChip(group),
+          )}
+        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="New tab" onClick={onNewTab}>
+              <PlusIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>New tab</TooltipContent>
+        </Tooltip>
+        <div className="flex-1" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label="Tab options">
@@ -467,13 +569,11 @@ function EntryMenu({
   onMoveOut,
   onReplace,
   onCloseMember,
-  last,
   only,
   onOpenInSplit,
   onSeparate,
   onClose,
   onCloseOthers,
-  onCloseRight,
   onReopen,
 }: {
   /** The entry's key when it is a tab, null for a split. */
@@ -484,13 +584,11 @@ function EntryMenu({
   onMoveOut: (key: string) => void
   onReplace: (key: string) => void
   onCloseMember: (key: string) => void
-  last: boolean
   only: boolean
   onOpenInSplit: () => void
   onSeparate: () => void
   onClose: () => void
   onCloseOthers: () => void
-  onCloseRight: () => void
   onReopen: () => void
 }) {
   return (
@@ -537,9 +635,6 @@ function EntryMenu({
       <ContextMenuItem disabled={only} onSelect={onCloseOthers}>
         Close others
       </ContextMenuItem>
-      <ContextMenuItem disabled={last} onSelect={onCloseRight}>
-        Close tabs to the right
-      </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={onReopen}>
         <RotateCcwIcon aria-hidden="true" />
@@ -550,54 +645,42 @@ function EntryMenu({
   )
 }
 
-/** A tab's state, at its end: what a session is doing, or that a document
- *  changed while another tab was in front. Said in the tab's own label, so
+/** An item's state as a dot: what a session is doing, or that a document
+ *  changed while another was in front. Said in the item's own label, so
  *  hidden from the reader here. */
-const TAB_STATUS = {
-  working: { variant: 'info-light', label: 'Working' },
-  'needs-you': { variant: 'warning-light', label: 'Needs you' },
-  done: { variant: 'success-light', label: 'Done' },
-  updated: { variant: 'primary-light', label: 'Updated' },
-} as const
-
-function TabStatus({ status }: { status: NonNullable<HeaderTab['status']> }) {
-  const { variant, label } = TAB_STATUS[status]
+function StatusDot({
+  status,
+  className,
+}: {
+  status: NonNullable<HeaderTab['status']>
+  className?: string
+}) {
   return (
-    <span className="ms-auto group-hover/tab:opacity-0 group-has-[button:focus-visible]/tab:opacity-0">
-      <Badge aria-hidden="true" variant={variant} data-tab-status={status}>
-        {status === 'working' ? (
-          <Spinner className="size-3" />
-        ) : status === 'needs-you' ? (
-          <CircleAlertIcon />
-        ) : status === 'done' ? (
-          <CheckIcon />
-        ) : (
-          <PencilIcon />
-        )}
-        {label}
-      </Badge>
-    </span>
+    <span
+      aria-hidden="true"
+      data-tab-status={status}
+      className={cn(
+        'size-1.5 shrink-0 rounded-full',
+        status === 'working' && 'bg-info animate-pulse motion-reduce:animate-none',
+        status === 'needs-you' && 'bg-warning',
+        status === 'done' && 'bg-success',
+        status === 'updated' && 'bg-primary',
+        className,
+      )}
+    />
   )
 }
 
-/** A tab's mark, with its state as a dot on its corner where there is no
- *  room for its badge (`dot`: a split's members, a dragged view's label). */
+/** A tab's mark, with its state as a dot on its corner (`dot`). */
 export function TabMark({ tab, dot = true }: { tab: HeaderTab; dot?: boolean }) {
   const Glyph = tab.icon ?? FileTextIcon
   return (
     <span className="relative flex shrink-0 items-center">
       {tab.mark ?? <Glyph aria-hidden={true} />}
       {dot && tab.status !== undefined ? (
-        <span
-          aria-hidden="true"
-          data-tab-status={tab.status}
-          className={cn(
-            'ring-background absolute -end-0.5 -top-0.5 size-1.5 rounded-full ring-2',
-            tab.status === 'working' && 'bg-info animate-pulse motion-reduce:animate-none',
-            tab.status === 'needs-you' && 'bg-warning',
-            tab.status === 'done' && 'bg-success',
-            tab.status === 'updated' && 'bg-primary',
-          )}
+        <StatusDot
+          status={tab.status}
+          className="ring-background absolute -end-0.5 -top-0.5 ring-2"
         />
       ) : null}
     </span>

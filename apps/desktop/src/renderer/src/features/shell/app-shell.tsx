@@ -17,6 +17,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
+import { groupApps } from '@/state/app-groups'
 import { appModeAtom } from '@/state/app-mode'
 import { runningPluginsAtom } from '@/state/plugins'
 import { retargetTabsAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -26,7 +27,6 @@ import {
   activeSplit,
   closeAllTabs as closeAllTabsIn,
   closeTab as closeTabIn,
-  entryIds,
   focusedTab,
   focusMember,
   openInSplit,
@@ -235,9 +235,9 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
   useShellShortcuts({
-    // Split tabs: ⌘1–9 go over strip entries, and ⌘W closes the view in
-    // front (a split's focused member).
-    tabIds: entryIds(ws),
+    // ⌘1–9 go over the open apps, each as it was left, and ⌘W closes the
+    // view in front (a split's focused member).
+    tabIds: groupApps(ws).map((group) => group.current),
     activeTabId: focusedKey,
     newTab: openNewTab,
     separate: split === null ? undefined : () => setWs((w) => separate(w, split.id)),

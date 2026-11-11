@@ -3,6 +3,8 @@ import { DEFAULT_HOLI_COLOUR } from '@holi/shared'
 import { useCallback } from 'react'
 import {
   AppWindowIcon,
+  BotIcon,
+  FilesIcon,
   FileTextIcon,
   LayoutGridIcon,
   SettingsIcon,
@@ -15,6 +17,7 @@ import {
 import { AgentMark, FolderDocumentMark } from '@/composites/marks'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
 import type { AgentsTabLook } from '@/plugin-api'
+import { AGENTS_APP, FILES_APP, NEW_APP, type AppGroup } from '@/state/app-groups'
 import { changedDocsAtom } from '@/state/doc-changes'
 import { folderClaimsAtom, runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { parseTabKey } from '@/state/tab-descriptor'
@@ -133,5 +136,44 @@ export function useTabLook(): (key: string) => HeaderTab {
       }
     },
     [apps, surfaces, folderClaims, lookUp, changedDocs],
+  )
+}
+
+/** A group's state is its most pressing member's. */
+const BY_URGENCY = ['needs-you', 'working', 'done', 'updated'] as const
+
+/**
+ * How each open app looks in the strip: its name and mark, and the most
+ * pressing state among its items. An app that is one view (the board, Mail,
+ * a vault app) looks as that view does.
+ */
+export function useAppLook(): (group: AppGroup) => HeaderTab {
+  const look = useTabLook()
+  const surfaces = useAtomValue(surfacesAtom)
+  return useCallback(
+    (group: AppGroup): HeaderTab => {
+      const states = group.members.map((member) => look(member).status)
+      const status = BY_URGENCY.find((state) => states.includes(state))
+      const named = (title: string, icon: HeaderTab['icon']): HeaderTab => ({
+        id: group.id,
+        title,
+        icon,
+        ...(status === undefined ? {} : { status }),
+      })
+      if (group.id === FILES_APP) return named('Files', FilesIcon)
+      if (group.id === AGENTS_APP) return named('Agents', BotIcon)
+      if (group.id === NEW_APP) return named('New tab', FileTextIcon)
+      const tab = parseTabKey(group.id)
+      if (tab?.kind === 'surface') {
+        const surface = surfaces.get(tab.surface)
+        const label = surface?.label
+        return named(
+          typeof label === 'function' ? label() : (label ?? tab.surface),
+          surface?.icon ?? AppWindowIcon,
+        )
+      }
+      return look(group.current)
+    },
+    [look, surfaces],
   )
 }
