@@ -11,10 +11,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn } from '@/lib/cn'
 import { enabledPluginsAtom, runningPluginsAtom } from '@/state/plugins'
-import { appModeAtom, type AppMode } from '@/state/app-mode'
 import { activeRemoteAtom } from '@/state/vaults'
 import { taskDueAttentionAtom } from '@/state/tasks'
 import type { Move } from '@/lib/tree-actions'
@@ -187,14 +184,14 @@ export function AppSidebar({
             <DocumentsNav activeId={activeId} onOpenSearch={onOpenSearch} onOpen={onOpen} />
             {agentsMode?.navigation ? <agentsMode.navigation /> : null}
             <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
-            {running.map(({ info, sidebarSection: Section }) =>
-              Section === undefined ? null : <Section key={info.id} />,
-            )}
             {agentsMode?.sidebar ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                 <agentsMode.sidebar />
               </div>
             ) : null}
+            {running.map(({ info, sidebarSection: Section }) =>
+              Section === undefined ? null : <Section key={info.id} />,
+            )}
           </div>
         </div>
       </SidebarContent>

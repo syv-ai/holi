@@ -43,6 +43,33 @@ beforeEach(() => {
     )
 })
 
+it.each([
+  { disabled: 'Inbox', key: 'agentInbox' },
+  { disabled: 'History', key: 'agentHistory' },
+  { disabled: 'Memory', key: 'agentMemory' },
+])('disabling $disabled leaves its siblings and Sessions available', async ({ disabled, key }) => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'fixture/navigation')
+  transport.settings.mockResolvedValue({
+    ...settings(true),
+    [key]: false,
+  })
+  await store.set(loadVaultSettingsAtom)
+  render(
+    <Provider store={store}>
+      <SidebarProvider>
+        <AgentsNavigation />
+        <AgentsSidebar />
+      </SidebarProvider>
+    </Provider>,
+  )
+  expect(screen.queryByRole('button', { name: disabled })).not.toBeInTheDocument()
+  for (const sibling of ['Inbox', 'History', 'Memory'].filter((item) => item !== disabled)) {
+    expect(screen.getByRole('button', { name: sibling })).toBeInTheDocument()
+  }
+  expect(screen.getByText('Sessions', { exact: true })).toBeInTheDocument()
+})
+
 it('hides disabled optional navigation while retaining Sessions', async () => {
   const store = await setup(false)
   render(

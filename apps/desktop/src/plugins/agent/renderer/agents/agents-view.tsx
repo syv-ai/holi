@@ -133,6 +133,7 @@ function InboxView(): React.JSX.Element {
  *  Agents tab with its session closed). New sessions start straight in their
  *  terminal, so this only offers one. */
 function HomeView(): React.JSX.Element {
+  const historyEnabled = useAtomValue(activeVaultSettingsAtom)?.agentHistory ?? true
   const create = useSetAtom(newSessionAtom)
   const provider = useAtomValue(newSessionProviderAtom)
   const providers = useAtomValue(providersAtom)
@@ -143,7 +144,11 @@ function HomeView(): React.JSX.Element {
       title="No session here"
       description={`Start one and it opens in its terminal, in ${providerLabel(providers, provider)}. Use the sidebar's + to choose an agent.`}
       action={{ label: 'New session', icon: SquarePen, onClick: () => void create() }}
-      secondary={{ label: 'History', onClick: () => setView({ kind: 'history' }) }}
+      secondary={
+        historyEnabled
+          ? { label: 'History', onClick: () => setView({ kind: 'history' }) }
+          : undefined
+      }
     />
   )
 }
