@@ -73,6 +73,7 @@ test("a vault with chat: false pinned still opens on the agent's home", () => {
   expect(screen.getByText(/Use the sidebar's \+ to choose an agent\./)).toBeInTheDocument()
   expect(screen.queryByText(/Hover the sidebar/)).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'New session' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument()
   expect(screen.queryByText('Nothing needs you')).not.toBeInTheDocument()
 })
 
@@ -95,6 +96,17 @@ test('the main Agents view passes the session provider to its terminal', () => {
   )
 
   expect(screen.getByTestId('session-terminal')).toHaveAttribute('data-provider', 'pi')
+})
+
+test('the home keeps New session but hides History when history is disabled', () => {
+  const store = vaultPinning('plugins: {}\n', { agentHistory: false })
+  render(
+    <Provider store={store}>
+      <AgentsView selection={null} />
+    </Provider>,
+  )
+  expect(screen.getByRole('button', { name: 'New session' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'History' })).not.toBeInTheDocument()
 })
 
 test("the home names this machine's agent", () => {
