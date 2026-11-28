@@ -135,4 +135,26 @@ describe('Codex TUI terminal adapter', () => {
     expect(retired).toBe(false)
     expect(terminals.list().map(({ id }) => id)).toContain(opened.id)
   })
+
+  it('refuses revoked input and preserves a newer presentation during stale discard', async () => {
+    const fake = fakeHandle()
+    let active = true
+    const first = () => active
+    const second = () => true
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open({ ...args, lease: first })
+    if (!opened.ok) throw new Error(opened.message)
+    const queued = terminals.write(opened.id, 'stale', first)
+    active = false
+    await queued
+    expect(terminals.paste(opened.id, 'stale', first)).toBe(false)
+    expect(fake.writes).toEqual([])
+    expect(terminals.claim(opened.id, second)).toBe(true)
+    expect(await terminals.discard(opened.id, first)).toBe(false)
+    await terminals.write(opened.id, 'current', second)
+    expect(fake.writes).toEqual(['current'])
+    expect(await terminals.discard(opened.id, second)).toBe(true)
+    expect(terminals.list()).toEqual([])
+  })
 })

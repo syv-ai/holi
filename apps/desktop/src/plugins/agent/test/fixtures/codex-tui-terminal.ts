@@ -47,7 +47,7 @@ export interface CodexTuiTerminals {
   discard(id: string, lease: PresentationLease): Promise<boolean>
   paste(id: string, text: string, lease: PresentationLease): boolean
   list(): Array<{ id: string; launchedFor: string | null; title: string }>
-  write(id: string, bytes: string): Promise<void>
+  write(id: string, bytes: string, lease?: PresentationLease): Promise<void>
   snapshot(id: string): { output: string; inputs: string[]; receipt?: Receipt }
 }
 
@@ -184,18 +184,19 @@ export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): C
     paste(id, text, lease) {
       const s = sessions.get(id)
       if (!lease() || !s || s.draining || s.retired) return false
-      void this.write(id, `\x1b[200~${text}\x1b[201~`)
+      void this.write(id, `\x1b[200~${text}\x1b[201~`, lease)
       return sessions.has(id)
     },
     list: () =>
       [...sessions]
         .filter(([, s]) => !s.retired)
         .map(([id, s]) => ({ id, launchedFor: s.args.attach ?? null, title: '' })),
-    async write(id, bytes) {
+    async write(id, bytes, presenting) {
       const s = sessions.get(id)
-      if (!s || s.retired || s.draining) return
+      const lease = presenting ?? s?.claimant
+      if (!s || !lease?.() || s.retired || s.draining) return
       await s.start
-      if (!s.handle || s.draining || s.retired) return
+      if (!lease() || !s.handle || s.draining || s.retired) return
       s.inputs.push(bytes)
       s.args.onInput?.(bytes)
       await s.handle.write(bytes)
