@@ -78,6 +78,60 @@ describe('managed merge provenance lifecycle', () => {
     expect(JSON.parse(await readFile(file, 'utf8')).records).toHaveLength(1)
   })
 
+  it('persists an exact owned merge with bounded read latency', async () => {
+    const remote = await makeRemote()
+    const local = await makeClone(remote, 'local')
+    const teammate = await makeClone(remote, 'teammate')
+    await commitFile(local, 'ours.md', 'ours\n')
+    await commitFile(teammate, 'theirs.md', 'theirs\n')
+    await plainGit(teammate, ['push', 'origin', 'HEAD:main'])
+    await plainGit(local, ['remote', 'set-url', 'origin', 'https://github.com/owner/repo.git'])
+    const file = join(await state(), 'records.json')
+    const recorder = createManagedCommitProvenance({
+      file,
+      remote: 'owner/repo',
+      identity: () => ({ accountId: 1, generation: 1 }),
+      subscribed: async () => true,
+      subscribedNow: () => true,
+    })
+    const fetcher = join(await tmp('holi-merge-delayed-git-'), 'git')
+    await writeFile(
+      fetcher,
+      '#!/bin/sh\n' +
+        'case "$1" in\n' +
+        '  fetch) exec git fetch "$LOCAL_BARE_REMOTE" +refs/heads/*:refs/remotes/origin/* ;;\n' +
+        '  --no-replace-objects) sleep 0.4 ;;\n' +
+        'esac\n' +
+        'exec git "$@"\n',
+    )
+    await chmod(fetcher, 0o755)
+    const result = await openRepo(local, {
+      gitPath: fetcher,
+      env: { LOCAL_BARE_REMOTE: remote },
+      commitProvenance: recorder,
+    }).pull()
+    expect(result.kind).toBe('merged')
+    const records = JSON.parse(await readFile(file, 'utf8')).records as Array<{
+      oid: string
+      remote: string
+      accountId: number
+    }>
+    const owned = await plainGit(local, ['rev-parse', 'HEAD'])
+    expect(records).toEqual([
+      expect.objectContaining({ oid: owned, remote: 'owner/repo', accountId: 1 }),
+    ])
+    const restarted = createManagedCommitProvenance({
+      file,
+      remote: 'owner/repo',
+      identity: () => ({ accountId: 1, generation: 1 }),
+      subscribed: async () => true,
+      subscribedNow: () => true,
+    })
+    const ticket = await restarted.begin(local)
+    await restarted.record(ticket, local, owned)
+    expect(JSON.parse(await readFile(file, 'utf8')).records).toHaveLength(1)
+  })
+
   it('isolates concurrent canonical roots and remotes in one durable ledger', async () => {
     const [remoteA, remoteB] = await Promise.all([makeRemote(), makeRemote()])
     const [localA, localB] = await Promise.all([
