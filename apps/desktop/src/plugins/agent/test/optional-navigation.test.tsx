@@ -1,7 +1,7 @@
 import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { emptyVaultSnapshot, resolveAppSettings, type ResolvedVaultSettings } from '@holi/shared'
-import { act, render, screen, waitFor } from '@/test/render'
+import { act, render, screen, waitFor, within } from '@/test/render'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { activeRemoteAtom, loadVaultSettingsAtom, snapshotAtom } from '@/plugin-api'
 import { AgentsNavigation, AgentsSidebar } from '../renderer/agents/agents-sidebar'
@@ -63,9 +63,10 @@ it.each([
       </SidebarProvider>
     </Provider>,
   )
-  expect(screen.queryByRole('button', { name: disabled })).not.toBeInTheDocument()
+  const navigation = within(screen.getByRole('navigation', { name: 'Agents' }))
+  expect(navigation.queryByRole('button', { name: disabled })).not.toBeInTheDocument()
   for (const sibling of ['Inbox', 'History', 'Memory'].filter((item) => item !== disabled)) {
-    expect(screen.getByRole('button', { name: sibling })).toBeInTheDocument()
+    expect(navigation.getByRole('button', { name: sibling })).toBeInTheDocument()
   }
   expect(screen.getByText('Sessions', { exact: true })).toBeInTheDocument()
 })
