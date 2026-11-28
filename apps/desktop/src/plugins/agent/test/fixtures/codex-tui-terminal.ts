@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 const { startOwnedPty } = createRequire(import.meta.url)(
   '../../../../../../../scripts/pi-native-tui-process.mjs',
 ) as { startOwnedPty(options: Record<string, unknown>): Promise<Handle> }
-import type { OpenArgs } from '../../main/host/terminals'
+import type { OpenArgs, PresentationLease } from '../../main/host/terminals'
 
 const MAX_CAPTURE = 262_144
 const REPLIES: ReadonlyArray<[string, string]> = [
@@ -24,6 +24,7 @@ type Handle = {
 type Launch = (args: OpenArgs) => Promise<Handle>
 type Session = {
   args: OpenArgs
+  claimant: PresentationLease
   start: Promise<void>
   handle?: Handle
   closeWork?: Promise<void>
@@ -42,7 +43,9 @@ type Session = {
 export interface CodexTuiTerminals {
   open(args: OpenArgs): { ok: true; id: string } | { ok: false; message: string }
   close(id: string): Promise<void>
-  paste(id: string, text: string): boolean
+  claim(id: string, lease: PresentationLease): boolean
+  discard(id: string, lease: PresentationLease): Promise<boolean>
+  paste(id: string, text: string, lease: PresentationLease): boolean
   list(): Array<{ id: string; launchedFor: string | null; title: string }>
   write(id: string, bytes: string): Promise<void>
   snapshot(id: string): { output: string; inputs: string[]; receipt?: Receipt }
@@ -107,9 +110,11 @@ export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): C
   }
   return {
     open(args) {
+      if (!args.lease()) return { ok: false, message: 'The presentation is no longer active.' }
       const id = `codex-${++serial}`
       const s: Session = {
         args,
+        claimant: args.lease,
         start: Promise.resolve(),
         offset: 0,
         output: '',
@@ -164,7 +169,21 @@ export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): C
       const s = sessions.get(id)
       return s ? stop(id, s) : Promise.resolve()
     },
-    paste(id, text) {
+    claim(id, lease) {
+      const s = sessions.get(id)
+      if (!lease() || !s || s.draining || s.retired) return false
+      s.claimant = lease
+      return true
+    },
+    async discard(id, lease) {
+      const s = sessions.get(id)
+      if (!s || s.claimant !== lease) return false
+      await this.close(id)
+      return true
+    },
+    paste(id, text, lease) {
+      const s = sessions.get(id)
+      if (!lease() || !s || s.draining || s.retired) return false
       void this.write(id, `\x1b[200~${text}\x1b[201~`)
       return sessions.has(id)
     },

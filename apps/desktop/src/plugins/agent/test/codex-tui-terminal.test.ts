@@ -36,7 +36,7 @@ afterEach(async () => {
     adapters.splice(0).flatMap((adapter) => adapter.list().map(({ id }) => adapter.close(id))),
   )
 })
-const args = { remote: 'a/b', cwd: '/vault', command: null, notInstalled: '' }
+const args = { remote: 'a/b', cwd: '/vault', command: null, notInstalled: '', lease: () => true }
 
 describe('Codex TUI terminal adapter', () => {
   it('keeps live output, answers split native queries and forwards only explicit human input', async () => {

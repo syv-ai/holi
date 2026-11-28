@@ -75,12 +75,16 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
       // A cleaned contract failure does not prevent independent ownership scenarios.
     }
     const start = async (context: Context) => {
-      const started = await context.sessions.start('codex', {
-        sessionId: id,
-        cols: 120,
-        rows: 40,
-        prompt: 'Reply with a short fixture acknowledgement.',
-      })
+      const started = await context.sessions.start(
+        'codex',
+        {
+          sessionId: id,
+          cols: 120,
+          rows: 40,
+          prompt: 'Reply with a short fixture acknowledgement.',
+        },
+        () => true,
+      )
       expect(started.ok).toBe(true)
       const terminal = context.sessions.terminalOf(id)
       if (!terminal) throw new Error('Production host did not attach a terminal')
