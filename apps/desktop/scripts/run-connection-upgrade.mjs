@@ -128,6 +128,27 @@ async function click(text) {
     node.click(); return true;
   })()`)
 }
+async function installReadyUpdate() {
+  return renderer(`(() => {
+    const visible = (element) => {
+      const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+      return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+    };
+    const dialogs = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible);
+    const updateVersion = ${JSON.stringify(candidateTarget?.version ?? '0.8.1-dev.276')};
+    if (dialogs.length) {
+      if (dialogs.length !== 1 || !dialogs[0].textContent.includes('Holi ' + updateVersion + ' is ready')) return null;
+      const buttons = [...dialogs[0].querySelectorAll('button')].filter(button => visible(button) && !button.disabled && button.textContent.trim() === 'Restart now');
+      if (buttons.length !== 1) return null;
+      buttons[0].click(); return 'ready-dialog';
+    }
+    const page = [...document.querySelectorAll('[data-slot="settings-view"]')].find(visible);
+    if (!page || page.inert || page.getAttribute('aria-hidden') === 'true') return null;
+    const buttons = [...page.querySelectorAll('button')].filter(button => visible(button) && !button.disabled && button.textContent.trim() === 'Restart to update');
+    if (buttons.length !== 1) return null;
+    buttons[0].click(); return 'updates-page';
+  })()`)
+}
 async function accounts(path) {
   try {
     const output = await command(join(profile, 'bin', 'holi'), ['google', 'accounts', '--json'], {
@@ -435,9 +456,36 @@ async function observeBeforeUpgrade() {
   receipt.before.googleUiConnected = true
   await writeFile(join(evidence, 'before-google-connected.png'), Buffer.from(image, 'base64'))
   await wait('updates-navigation', () => click('Updates'))
+  await renderer(
+    'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+  )
+  const manualCheck = await renderer(`(() => {
+    const visible = (element) => {
+      const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+      return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+    };
+    const page = [...document.querySelectorAll('[data-slot="settings-view"]')].find(visible);
+    if (!page || page.inert || page.getAttribute('aria-hidden') === 'true') return false;
+    const buttons = [...page.querySelectorAll('button')].filter(button => visible(button) && !button.disabled && button.textContent.trim() === 'Check now');
+    if (buttons.length !== 1) return false;
+    buttons[0].click(); return true;
+  })()`)
+  assert(manualCheck === true, 'ordinary manual update check unavailable')
+  receipt.oldAppPreparation.manualCheckAction = 'visible-updates-page-check-now'
   await wait(
     'real-update-ready',
-    () => renderer('document.body.innerText.includes("Restart to update")'),
+    () =>
+      renderer(`(() => {
+      const visible = (element) => {
+        const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+        return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+      };
+      const targetVersion = ${JSON.stringify(candidateTarget?.version ?? '0.8.1-dev.276')};
+      const readyDialog = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible);
+      return readyDialog.length === 1
+        ? readyDialog[0].textContent.includes('Holi ' + targetVersion + ' is ready')
+        : readyDialog.length === 0 && [...document.querySelectorAll('[data-slot="settings-view"]')].some(page => visible(page) && !page.inert && page.getAttribute('aria-hidden') !== 'true' && [...page.querySelectorAll('button')].some(button => visible(button) && !button.disabled && button.textContent.trim() === 'Restart to update'));
+    })()`),
     600_000,
   )
   return seeded
@@ -560,7 +608,20 @@ async function main() {
   await mkdir(profile, { recursive: true, mode: 0o700 })
   await mkdir(vaultRoot, { recursive: true, mode: 0o700 })
   ownsProfile = true
-  await writeFile(join(profile, 'updates.json'), JSON.stringify({ enabled: true, channel: 'dev' }))
+  const updatePreferencesPath = join(profile, 'updates.json')
+  await writeFile(updatePreferencesPath, JSON.stringify({ enabled: false, channel: 'dev' }))
+  const updatePreferences = JSON.parse(await readFile(updatePreferencesPath, 'utf8'))
+  assert(
+    updatePreferences.enabled === false && updatePreferences.channel === 'dev',
+    'ordinary automatic updates preference was not persisted',
+  )
+  receipt.oldAppPreparation = {
+    automaticUpdatesDisabled: true,
+    channel: 'dev',
+    persisted: true,
+    manualCheckAction: null,
+    installAction: null,
+  }
   const child = owned.start(
     join(artifact, 'Contents', 'MacOS', 'Holi'),
     ['--inspect-brk=127.0.0.1:0'],
@@ -623,7 +684,9 @@ async function main() {
   // A normal DOM click invokes the renderer's install atom, tRPC mutation and
   // main's guarded shutdown. No installer/download method is replaced.
   upgradeNotBeforeMicros = Date.now() * 1000
-  assert(await click('Restart to update'), 'normal install action unavailable')
+  const installAction = await installReadyUpdate()
+  assert(installAction, 'unique visible ready-update install action unavailable')
+  receipt.oldAppPreparation.installAction = installAction
   inspector.close()
   inspector = null
   await checkpoint('native-shipit-replacement')

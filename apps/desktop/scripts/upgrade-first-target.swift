@@ -617,6 +617,10 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     var githubProfileSeen = false
     var githubSignoutSeen = false
     var githubScopedMatch = false
+    var githubFragmentedUserSeen = false
+    var githubClosestGroupFragmentMatch = false
+    var githubAncestorFragmentMatch = false
+    var githubBlockingDialogSeen = false
     var githubCaptureAttempted = false
     var githubCaptureSucceeded = false
     var speechAsserted = false
@@ -651,6 +655,10 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
           "githubProfileSeen": githubProfileSeen,
           "githubSignoutSeen": githubSignoutSeen,
           "githubScopedMatch": githubScopedMatch,
+          "githubFragmentedUserSeen": githubFragmentedUserSeen,
+          "githubClosestGroupFragmentMatch": githubClosestGroupFragmentMatch,
+          "githubAncestorFragmentMatch": githubAncestorFragmentMatch,
+          "githubBlockingDialogSeen": githubBlockingDialogSeen,
           "githubCaptureAttempted": githubCaptureAttempted,
           "githubCaptureSucceeded": githubCaptureSucceeded,
           "speechAsserted": speechAsserted,
@@ -668,31 +676,90 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         account.content[$0].role == "AXHeading" && account.content[$0].name == "GitHub account"
       }
       if account.complete {
+        let previousGithubDiagnostics = (
+          githubFragmentedUserSeen,
+          githubClosestGroupFragmentMatch,
+          githubAncestorFragmentMatch,
+          githubBlockingDialogSeen
+        )
+        githubFragmentedUserSeen = false
+        githubClosestGroupFragmentMatch = false
+        githubAncestorFragmentMatch = false
+        githubBlockingDialogSeen = account.content.contains(where: isDialog)
         githubHeadingSeen = account.content.contains { $0.role == "AXHeading" && $0.name == "GitHub account" }
         let completeNames = account.content.map(\.name)
         githubExpectedUserSeen = completeNames.contains("@holi-upgrade-fixture")
         githubProfileSeen = completeNames.contains("Profile")
         githubSignoutSeen = completeNames.contains("Sign out")
-      }
-      if let heading {
-        var parent = account.content[heading].parent
-        var group: Int?
-        while let current = parent {
-          if account.content[current].role == kAXGroupRole { group = current; break }
-          parent = account.content[current].parent
+
+        // The account page can expose @login as adjacent static-text siblings.
+        // Prove that exact adjacency in this complete snapshot; don't concatenate
+        // arbitrary labels or accept a substring from the display name.
+        var children = [[Int]](repeating: [], count: account.content.count)
+        for index in account.content.indices {
+          if let parent = account.content[index].parent { children[parent].append(index) }
         }
-        if let group {
-          let descendants = account.content.indices.filter { index in
-            var parent = account.content[index].parent
-            while let current = parent {
-              if current == group { return true }
-              parent = account.content[current].parent
+        var fragmentedIdentity = Set<Int>()
+        for siblings in children {
+          guard siblings.count > 1 else { continue }
+          for pair in zip(siblings, siblings.dropFirst()) {
+            let at = account.content[pair.0]
+            let login = account.content[pair.1]
+            if at.role == "AXStaticText" && at.name == "@"
+              && login.role == "AXStaticText" && login.name == "holi-upgrade-fixture" {
+              githubFragmentedUserSeen = true
+              fragmentedIdentity.insert(pair.1)
             }
-            return false
           }
-          let values = descendants.map { account.content[$0].name }
-          githubScopedMatch = account.complete && values.contains("@holi-upgrade-fixture") && values.contains("Profile") && values.contains("Sign out")
-          githubAsserted = githubScopedMatch
+        }
+        let exactIdentity = Set(account.content.indices.filter {
+          account.content[$0].name == "@holi-upgrade-fixture"
+        }).union(fragmentedIdentity)
+        var facts = [Int](repeating: 0, count: account.content.count)
+        for index in account.content.indices.reversed() {
+          let node = account.content[index]
+          if node.role == "AXHeading" && node.name == "GitHub account" { facts[index] |= 1 }
+          if exactIdentity.contains(index) { facts[index] |= 2 }
+          if node.name == "Profile" && node.role == kAXButtonRole { facts[index] |= 4 }
+          if node.name == "Sign out" && node.role == kAXButtonRole { facts[index] |= 8 }
+          if let parent = node.parent { facts[parent] |= facts[index] }
+        }
+        if let heading {
+          var parent = account.content[heading].parent
+          var group: Int?
+          var ancestorMatch = false
+          while let current = parent {
+            let node = account.content[current]
+            if [kAXGroupRole, "AXWebArea"].contains(node.role), facts[current] & 15 == 15 {
+              ancestorMatch = true
+            }
+            if node.role == kAXGroupRole { group = current; break }
+            parent = node.parent
+          }
+          githubAncestorFragmentMatch = ancestorMatch
+          if let group {
+            let values = facts[group]
+            githubClosestGroupFragmentMatch = values & 14 == 14
+            let descendants = account.content.indices.filter { index in
+              var parent = account.content[index].parent
+              while let current = parent {
+                if current == group { return true }
+                parent = account.content[current].parent
+              }
+              return false
+            }
+            let names = descendants.map { account.content[$0].name }
+            // Preserve the original acceptance rule; these new facts are diagnostic only.
+            githubScopedMatch = account.complete && names.contains("@holi-upgrade-fixture")
+              && names.contains("Profile") && names.contains("Sign out")
+            githubAsserted = githubScopedMatch
+          }
+        }
+        if !account.complete {
+          githubFragmentedUserSeen = previousGithubDiagnostics.0
+          githubClosestGroupFragmentMatch = previousGithubDiagnostics.1
+          githubAncestorFragmentMatch = previousGithubDiagnostics.2
+          githubBlockingDialogSeen = previousGithubDiagnostics.3
         }
       }
       if !githubAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }

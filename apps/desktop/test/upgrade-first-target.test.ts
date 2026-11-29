@@ -251,6 +251,10 @@ async function fixture(scenario: Scenario) {
         githubProfileSeen: false,
         githubSignoutSeen: false,
         githubScopedMatch: false,
+        githubFragmentedUserSeen: scenario === 'github-navigation-failed',
+        githubClosestGroupFragmentMatch: scenario === 'github-navigation-failed',
+        githubAncestorFragmentMatch: scenario === 'github-navigation-failed',
+        githubBlockingDialogSeen: scenario === 'github-navigation-failed',
         githubCaptureAttempted: false,
         githubCaptureSucceeded: false,
         speechAsserted: false,
@@ -530,6 +534,10 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
           partialDiagnostics: {
             failureStage: reason,
             remainingBudgetMs: 12000,
+            githubFragmentedUserSeen: scenario === 'github-navigation-failed',
+            githubClosestGroupFragmentMatch: scenario === 'github-navigation-failed',
+            githubAncestorFragmentMatch: scenario === 'github-navigation-failed',
+            githubBlockingDialogSeen: scenario === 'github-navigation-failed',
             screenshots:
               scenario === 'failure-frame-unavailable'
                 ? ['first-target-google-connected.png']
