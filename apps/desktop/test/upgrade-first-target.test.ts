@@ -21,6 +21,9 @@ type Scenario =
   | 'manual-accessibility-refused'
   | 'unsafe-manual-accessibility-status'
   | 'unacknowledged-native-success'
+  | 'missing-github-observation'
+  | 'wrong-speech-observation'
+  | 'provider-ownership-changed'
 
 // Callback protocol fixtures do not exercise native signing, AX label matching,
 // secure-field exclusion, snapshot completeness, deadlines, or real capture.
@@ -106,6 +109,7 @@ async function fixture(scenario: Scenario) {
     if (request.action === 'identify') {
       if (
         (scenario === 'process-changed' && requests > 0) ||
+        (scenario === 'provider-ownership-changed' && observationReturned) ||
         (scenario === 'navigation-replaced' && observationReturned)
       )
         return {
@@ -222,14 +226,17 @@ async function fixture(scenario: Scenario) {
           screenshot: '../outside.png',
         }),
       }
-    await writeFile(
-      join(evidenceDirectory, 'first-target-google-connected.png'),
-      Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
-        'base64',
-      ),
-      { mode: 0o600 },
+    const screenshot = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
+      'base64',
     )
+    for (const name of [
+      'first-target-google-connected.png',
+      'first-target-github-account.png',
+      'first-target-speech-service.png',
+    ])
+      await writeFile(join(evidenceDirectory, name), screenshot, { mode: 0o600 })
+    observationReturned = true
     return {
       output: JSON.stringify({
         outcome: 'observed',
@@ -239,8 +246,15 @@ async function fixture(scenario: Scenario) {
         windowId: 7,
         navigationStats,
         googleConnectionsPanelAsserted: true,
+        githubAccountAsserted: scenario !== 'missing-github-observation',
+        speechServiceConfiguredAsserted: scenario !== 'wrong-speech-observation',
         permissions: { screenCapture: true, accessibility: true },
         screenshot: 'first-target-google-connected.png',
+        screenshots: [
+          'first-target-google-connected.png',
+          'first-target-github-account.png',
+          'first-target-speech-service.png',
+        ],
       }),
     }
   }
@@ -283,6 +297,8 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
         outcome: 'observed',
         backendBoundToTarget: true,
         googleConnectionsPanelAsserted: true,
+        githubAccountAsserted: true,
+        speechServiceConfiguredAsserted: true,
         navigationStats: {
           manualAccessibilityRequested: true,
           manualAccessibilitySucceeded: true,
@@ -290,6 +306,11 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
           lastCompleteWebAreaSeen: true,
         },
       })
+      expect(result.screenshots).toEqual([
+        'first-target-google-connected.png',
+        'first-target-github-account.png',
+        'first-target-speech-service.png',
+      ])
       expect(await readdir(app.evidenceDirectory)).toContain(result.screenshot)
       expect(JSON.stringify(result)).not.toContain(app.token)
     } finally {
@@ -421,20 +442,22 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
     },
   )
 
-  it.each(['malformed-native', 'unacknowledged-native-success'] as const)(
-    'rejects %s without accepting an image',
-    async (scenario) => {
-      const app = await fixture(scenario)
-      try {
-        expect(await app.observe()).toMatchObject({
-          outcome: 'ownership-refused',
-          screenshot: null,
-        })
-        if (scenario === 'malformed-native')
-          expect(await readdir(app.evidenceDirectory)).toEqual([])
-      } finally {
-        await app.close()
-      }
-    },
-  )
+  it.each([
+    'malformed-native',
+    'unacknowledged-native-success',
+    'missing-github-observation',
+    'wrong-speech-observation',
+    'provider-ownership-changed',
+  ] as const)('rejects %s without accepting an image', async (scenario) => {
+    const app = await fixture(scenario)
+    try {
+      expect(await app.observe()).toMatchObject({
+        outcome: 'ownership-refused',
+        screenshot: null,
+      })
+      if (scenario === 'malformed-native') expect(await readdir(app.evidenceDirectory)).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
 })

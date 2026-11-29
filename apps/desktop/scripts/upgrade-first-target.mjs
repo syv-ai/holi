@@ -141,6 +141,9 @@ export async function observeFirstTargetConnections({
     ...(identity ? { pid, startMicros: identity.startMicros, signatureVerified: true } : {}),
     backendBoundToTarget: false,
     googleConnectionsPanelAsserted: false,
+    githubAccountAsserted: false,
+    speechServiceConfiguredAsserted: false,
+    screenshots: null,
     screenshot: null,
   })
   const request = { fixtureRoot, bundlePath, teamIdentifier, pid, notBeforeMicros }
@@ -327,6 +330,8 @@ export async function observeFirstTargetConnections({
       observed.startMicros !== identity.startMicros ||
       observed.signatureVerified !== true ||
       observed.googleConnectionsPanelAsserted !== true ||
+      observed.githubAccountAsserted !== true ||
+      observed.speechServiceConfiguredAsserted !== true ||
       !validNavigationStats(observed.navigationStats) ||
       observed.navigationStats.manualAccessibilityRequested !== true ||
       observed.navigationStats.manualAccessibilitySucceeded !== true ||
@@ -336,30 +341,38 @@ export async function observeFirstTargetConnections({
       observed.permissions?.screenCapture !== true ||
       observed.permissions?.accessibility !== true ||
       observed.screenshot !== 'first-target-google-connected.png' ||
+      JSON.stringify(observed.screenshots) !==
+        JSON.stringify([
+          'first-target-google-connected.png',
+          'first-target-github-account.png',
+          'first-target-speech-service.png',
+        ]) ||
       !(await sameIdentity()) ||
       (await listenerState(endpoint)) !== 'owned'
     )
       return failed('ownership-refused', 'invalid-native-result')
-    const image = await open(
-      join(evidence, observed.screenshot),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    )
-    try {
-      const info = await image.stat()
-      if (
-        !info.isFile() ||
-        info.uid !== process.getuid() ||
-        (info.mode & 0o077) !== 0 ||
-        info.size < 8 ||
-        info.size > 20_000_000
+    for (const screenshot of observed.screenshots) {
+      const image = await open(
+        join(evidence, screenshot),
+        constants.O_RDONLY | constants.O_NOFOLLOW,
       )
-        return failed('ownership-refused', 'unsafe-image')
-      const header = Buffer.alloc(8)
-      await image.read(header, 0, 8, 0)
-      if (!header.equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
-        return failed('observation-unavailable', 'invalid-image')
-    } finally {
-      await image.close()
+      try {
+        const info = await image.stat()
+        if (
+          !info.isFile() ||
+          info.uid !== process.getuid() ||
+          (info.mode & 0o077) !== 0 ||
+          info.size < 8 ||
+          info.size > 20_000_000
+        )
+          return failed('ownership-refused', 'unsafe-image')
+        const header = Buffer.alloc(8)
+        await image.read(header, 0, 8, 0)
+        if (!header.equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+          return failed('observation-unavailable', 'invalid-image')
+      } finally {
+        await image.close()
+      }
     }
     return {
       outcome: 'observed',
@@ -368,8 +381,11 @@ export async function observeFirstTargetConnections({
       signatureVerified: true,
       backendBoundToTarget: true,
       googleConnectionsPanelAsserted: true,
+      githubAccountAsserted: true,
+      speechServiceConfiguredAsserted: true,
       windowId: observed.windowId,
       screenshot: observed.screenshot,
+      screenshots: observed.screenshots,
       permissions: { screenCapture: true, accessibility: true },
       navigationStats: observed.navigationStats,
     }
