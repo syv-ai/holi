@@ -11,29 +11,46 @@
  * `timeMax`, so incremental calendar sync would mean mirroring every event at
  * every date, per calendar, to serve an agenda that shows seven days.
  *
- * Two failure modes are **normal outcomes**, not errors:
- * - `history.list` 404s when `startHistoryId` is older than Gmail keeps
- *   (roughly a week). That means full resync.
- * - Nothing cached, or no cursor held, means full resync too.
+ * If history cannot be checked within one bounded read, the UI must
+ * explicitly choose a new snapshot baseline and revalidate open readers.
  */
 import { GoogleApiError, type GoogleApi } from './api'
 import type { GoogleCache } from './cache'
 import {
   applyLabelDelta,
-  fetchThreadSummaries,
+  describeThreadList,
+  fetchThreadMetadata,
+  fetchThreadPage,
   listThreads,
   listThreadIds,
-  mailboxLabel,
   PATCHABLE_LABELS,
-  supportsMailListSync,
+  summarizeThreadMetadata,
+  threadMetadataFailures,
   type ListThreadsOptions,
   type MailPage,
   type MailThreadSummary,
+  type ThreadMetadataOutcome,
 } from './gmail'
-
-import type { MailListContext, MailListCursor, MailListResult } from './mail-list-types'
+import { isGmailMessageId } from './gmail-thread'
+import type { MailListContext } from './mail-list-types'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
+
+// History is mailbox-wide, including threads never returned to a Holi reader.
+// Bound both its traversal and the work it can fan out into on one sync.
+const MAX_HISTORY_PAGES = 20
+const MAX_HISTORY_CHANGES = 10_000
+const MAX_DELTA_READS = 500
+const MAX_MEMBERSHIP_PAGES = 20
+
+export interface MailListRead {
+  freshPage?: boolean
+  refresh?: boolean
+  assertCurrent?: () => void
+  /** Identical requests can share work within one live vault binding. */
+  bindingRevision?: string
+  uiList?: MailListContext
+}
 
 /**
  * Which labels a cached summary can be repatched from, rather than refetched.
@@ -83,16 +100,239 @@ interface RawHistoryPage {
 /**
  * The cached list brought up to date.
  *
- * Falls back to a full `listThreads` when there is no cache, no history id, or
- * Google has expired the id.
+ * A cold list seeds a baseline. Replacing a baseline without replaying its
+ * history requires an explicit refresh, even when Gmail has expired it.
  */
 export async function syncThreads(
   api: GoogleApi,
   cache: GoogleCache,
   options: ListThreadsOptions = {},
   knownAddresses?: string[],
-  context?: { freshPage?: boolean; uiList?: MailListContext },
+  context?: MailListRead,
 ): Promise<MailPage> {
+  try {
+    return await syncList(api, cache, options, knownAddresses, context)
+  } catch (error) {
+    if (!(error instanceof HistoryRecoveryRequired)) throw error
+    context?.assertCurrent?.()
+    return { threads: [], nextPageToken: null, syncedAt: '', historyRecoveryRequired: true }
+  }
+}
+
+async function syncLoadedList(
+  api: GoogleApi,
+  _cache: GoogleCache,
+  options: ListThreadsOptions,
+  knownAddresses: string[] | undefined,
+  context: MailListRead,
+): Promise<MailPage> {
+  const { owner, request } = context.uiList!
+  if (!owner || request.loadedIds.length > 2000) throw new Error('invalid loaded mail list')
+  const identityKey =
+    knownAddresses === undefined
+      ? ''
+      : `|identity:${
+          [...knownAddresses]
+            .map((address) => address.trim().toLowerCase())
+            .sort()
+            .join(',') || 'unknown'
+        }`
+  const key = `${cacheKey(options)}${identityKey}`
+  const previous = request.cursor
+  const validCursor =
+    previous?.version === 1 &&
+    previous.owner === owner &&
+    previous.key === key &&
+    /^\d+$/.test(previous.historyId)
+  const paginating = options.pageToken !== undefined
+  if (paginating && (!validCursor || request.refresh))
+    throw new Error('mail continuation cursor does not match this list')
+
+  const loaded = new Set(request.loadedIds)
+  if (paginating) {
+    let pageToken: string | undefined = options.pageToken
+    const seen = new Set<string>()
+    let page: MailPage | undefined
+    for (let remaining = loaded.size + 1; remaining > 0; remaining--) {
+      const ids = await listThreadIds(api, { ...options, pageToken })
+      const freshIds = ids.ids.filter((id) => !loaded.has(id))
+      const metadata = await fetchThreadMetadata(api, freshIds, new Set(freshIds), {
+        failOnTransient: true,
+      })
+      assertLoadedMetadataComplete(metadata)
+      const threads = await summarizeThreadMetadata(api, metadata, knownAddresses, {
+        strictLabels: true,
+      })
+      page = {
+        threads,
+        nextPageToken: ids.nextPageToken,
+        syncedAt: new Date().toISOString(),
+        ...threadMetadataFailures(metadata),
+      }
+      if (freshIds.length > 0 || ids.nextPageToken === null) break
+      if (seen.has(ids.nextPageToken)) throw new Error('Gmail repeated a continuation page')
+      seen.add(ids.nextPageToken)
+      pageToken = ids.nextPageToken
+      if (remaining === 1) throw new Error('Gmail continuation exceeded loaded coverage')
+    }
+    const additions = (page?.threads ?? []).filter(({ id }) => !loaded.has(id))
+    const diskKey = `ui:${key}`
+    const cached = _cache.readThreads(diskKey) ?? []
+    _cache.writeThreads(diskKey, [
+      ...additions,
+      ...cached.filter(({ id }) => loaded.has(id) && !additions.some((row) => row.id === id)),
+    ])
+    return {
+      ...(page ?? { threads: [], nextPageToken: null, syncedAt: '' }),
+      threads: additions,
+      uiList: { mode: 'page', cursor: previous!, revalidatedIds: [], removedIds: [] },
+    }
+  }
+
+  // Capture a fresh mailbox cursor before listing. History that lands while
+  // Gmail is returning the page is therefore replayed on the next refresh.
+  const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
+  context.assertCurrent?.()
+  if (profile.historyId === undefined || !/^\d+$/.test(profile.historyId))
+    throw new Error('Gmail did not return a history cursor')
+  let mode: 'page' | 'delta' | 'coverage' = 'page'
+  const revalidate = new Set<string>()
+  if (request.refresh) {
+    mode = validCursor ? 'delta' : 'coverage'
+    if (validCursor) {
+      let token: string | undefined
+      const seen = new Set<string>()
+      try {
+        for (let pages = 0; ; pages++) {
+          if (pages === MAX_HISTORY_PAGES) throw new HistoryRecoveryRequired()
+          const history = await api.get<RawHistoryPage>(`${BASE}/history`, {
+            startHistoryId: previous!.historyId,
+            pageToken: token,
+          })
+          context.assertCurrent?.()
+          for (const record of history.history ?? []) {
+            const messages = [
+              ...(record.messages ?? []),
+              ...(record.messagesAdded ?? []).flatMap(({ message }) => (message ? [message] : [])),
+              ...(record.messagesDeleted ?? []).flatMap(({ message }) =>
+                message ? [message] : [],
+              ),
+              ...(record.labelsAdded ?? []).flatMap(({ message }) => (message ? [message] : [])),
+              ...(record.labelsRemoved ?? []).flatMap(({ message }) => (message ? [message] : [])),
+            ]
+            for (const message of messages)
+              if (message.threadId && loaded.has(message.threadId)) revalidate.add(message.threadId)
+          }
+          token = history.nextPageToken
+          if (token === undefined) break
+          if (seen.has(token)) throw new Error('Gmail repeated a history continuation')
+          seen.add(token)
+        }
+      } catch (error) {
+        if (
+          !(error instanceof GoogleApiError && error.status === 404) &&
+          !(error instanceof HistoryRecoveryRequired)
+        )
+          throw error
+        mode = 'coverage'
+      }
+    }
+    if (mode === 'coverage') for (const id of loaded) revalidate.add(id)
+  }
+
+  const listed = await listThreadIds(api, options)
+  context.assertCurrent?.()
+  const freshIds = listed.ids.filter((id) => !loaded.has(id))
+  const freshOutcomes = await fetchThreadMetadata(api, freshIds, new Set(freshIds), {
+    failOnTransient: true,
+  })
+  assertLoadedMetadataComplete(freshOutcomes)
+  const fresh = await summarizeThreadMetadata(api, freshOutcomes, knownAddresses, {
+    strictLabels: true,
+  })
+  const outcomes = await fetchThreadMetadata(api, revalidate, revalidate, {
+    failOnTransient: true,
+  })
+  assertLoadedMetadataComplete(outcomes)
+  context.assertCurrent?.()
+  const revalidated = await summarizeThreadMetadata(api, outcomes, knownAddresses, {
+    strictLabels: true,
+  })
+  const summaries = [...fresh, ...revalidated]
+  const membershipQuery = describeThreadList(options).q
+  const knownQueryMatches = queryUsesKnownSummaryFilters(membershipQuery)
+    ? new Map(
+        outcomes
+          .filter((item) => item.kind === 'readable')
+          .map((item) => [item.id, matchesKnownQuery(item.messages, membershipQuery)]),
+      )
+    : null
+  const exactMatches =
+    options.query === undefined || knownQueryMatches !== null
+      ? null
+      : await findQueryMatches(
+          api,
+          options,
+          new Set(outcomes.filter(({ kind }) => kind === 'readable').map(({ id }) => id)),
+          () => context.assertCurrent?.(),
+        )
+  const admitted = new Map(
+    summaries
+      .filter(
+        (thread) =>
+          stillMatches(thread, options) &&
+          (exactMatches === null || exactMatches.has(thread.id)) &&
+          (knownQueryMatches?.get(thread.id) ?? true),
+      )
+      .map((thread) => [thread.id, thread]),
+  )
+  const removedIds = outcomes
+    .filter(
+      (item) =>
+        item.kind === 'not-found' ||
+        (item.kind === 'readable' && exactMatches !== null && !exactMatches.has(item.id)) ||
+        (item.kind === 'readable' && knownQueryMatches?.get(item.id) === false) ||
+        (item.kind === 'readable' && !admitted.has(item.id)),
+    )
+    .map(({ id }) => id)
+  const revalidatedIds = outcomes.filter(({ kind }) => kind !== 'unreadable').map(({ id }) => id)
+  const removed = new Set(removedIds)
+  const diskKey = `ui:${key}`
+  const cached = _cache.readThreads(diskKey) ?? []
+  const current = new Map(summaries.map((thread) => [thread.id, thread]))
+  _cache.writeThreads(
+    diskKey,
+    [
+      ...current.values(),
+      ...cached.filter(
+        (thread) => loaded.has(thread.id) && !removed.has(thread.id) && !current.has(thread.id),
+      ),
+    ].sort((a, b) => b.date.localeCompare(a.date)),
+  )
+  return {
+    threads: summaries.filter(({ id }) => !removed.has(id)),
+    nextPageToken: listed.nextPageToken,
+    syncedAt: new Date().toISOString(),
+    ...threadMetadataFailures(freshOutcomes),
+    uiList: {
+      mode,
+      cursor: { version: 1, owner, key, historyId: profile.historyId },
+      removedIds,
+      revalidatedIds,
+    },
+  }
+}
+
+async function syncList(
+  api: GoogleApi,
+  cache: GoogleCache,
+  options: ListThreadsOptions,
+  knownAddresses?: string[],
+  context?: MailListRead,
+): Promise<MailPage> {
+  const assertCurrent = context?.assertCurrent ?? (() => {})
+  if (context?.uiList !== undefined)
+    return syncLoadedList(api, cache, options, knownAddresses, context)
   // Recipient classification depends on the resolved account identities. Keep
   // summaries from an outage/previous identity from becoming authoritative once
   // send-as addresses recover or change.
@@ -107,234 +347,176 @@ export async function syncThreads(
         }`
   const key = `${cacheKey(options)}${identityKey}`
 
-  if (context?.uiList !== undefined && supportsMailListSync(options)) {
-    return syncLoadedList(api, cache, options, key, context.uiList, knownAddresses)
-  }
-
   // "Load more" asks for what is past the tail: the one thing a last-N cache
   // does not hold. Explicit searches go to Gmail because mailbox history cannot
   // evaluate arbitrary Gmail query grammar or reproduce a current page token.
   // Needs-reply also always fetches one fresh Gmail page: filtering a cached
   // slice would lose a valid continuation when that slice has no matches. Ordinary
   // unfiltered/category/unread/mailbox lists remain delta-backed.
-  if (options.pageToken !== undefined || options.needsReply === true || context?.freshPage === true)
+  if (options.needsReply === true || context?.freshPage === true)
     return listThreads(api, options, knownAddresses)
-  if (options.query?.trim()) return fullSync(api, cache, options, key, knownAddresses)
-  const cached = cache.readThreads(key)
-  // The cursor THIS list was written at. Gmail's cursor is mailbox-wide, but
-  // each cached list was written at a different moment.
-  const since = cache.historyId(key)
-
-  if (cached === null || since === null) return fullSync(api, cache, options, key, knownAddresses)
-
-  // The mailbox this list is of, as Gmail labels it: the scope of the delta,
-  // and the label whose removal means a thread has left.
-  const label = mailboxLabel(options.mailbox)
+  // Keep unresolved reads across a pagination reset, including failures found
+  // on continuation pages. This key is independent of send-as resolution:
+  // a change in recipient classification does not resolve a metadata failure.
+  const pendingKey = cacheKey(options)
+  if (!context?.refresh && options.pageToken !== undefined) {
+    const { page, outcomes } = await fetchThreadPage(api, options, knownAddresses)
+    assertCurrent()
+    return cache.updateMailList(() => recordReads(cache, pendingKey, page, outcomes))
+  }
+  const { mailboxLabel, excludes } = describeThreadList(options)
+  const baselineKey = mailboxLabel === null ? null : cache.latestMailListKey(pendingKey)
+  const fresh = () =>
+    fullSync(
+      api,
+      cache,
+      { ...options, pageToken: undefined },
+      key,
+      pendingKey,
+      knownAddresses,
+      assertCurrent,
+      mailboxLabel !== null,
+      baselineKey,
+    )
+  if (context?.refresh || mailboxLabel === null || baselineKey === null) return fresh()
+  const cached = cache.readThreads(baselineKey)
+  // The cursor belongs to the list, not to the send-as result. Reclassify its
+  // rows when identities change, without skipping any mailbox history.
+  const since = cache.historyId(baselineKey)
+  if (cached === null || since === null) throw new HistoryRecoveryRequired()
 
   const history: RawHistoryRecord[] = []
   let historyId: string | undefined
   let pageToken: string | undefined
+  let remainingChanges = MAX_HISTORY_CHANGES
   try {
-    do {
+    for (let pages = 0; ; pages++) {
+      if (pages === MAX_HISTORY_PAGES) throw new HistoryRecoveryRequired()
       const page = await api.get<RawHistoryPage>(`${BASE}/history`, {
         startHistoryId: since,
         pageToken,
+        maxResults: '100',
         // Gmail's labelId filter omits cross-label updates to existing threads:
         // a SENT-only reply to an inbox thread is precisely such an update. Read
-        // mailbox history unfiltered, then restrict refetches to cached threads
-        // (plus explicit arrivals into this mailbox) below.
+        // mailbox history unfiltered, then resolve query rows and deletion probes below.
       })
-      history.push(...(page.history ?? []))
+      assertCurrent()
+      for (const record of page.history ?? []) {
+        remainingChanges -=
+          1 +
+          (record.messagesAdded?.length ?? 0) +
+          (record.messagesDeleted?.length ?? 0) +
+          (record.labelsAdded?.length ?? 0) +
+          (record.labelsRemoved?.length ?? 0)
+        if (remainingChanges < 0) throw new HistoryRecoveryRequired()
+        history.push(record)
+      }
       historyId = page.historyId ?? historyId
       pageToken = page.nextPageToken
-    } while (pageToken !== undefined)
-  } catch (error) {
-    // Gmail keeps roughly a week. Older than that is a resync, not a failure,
-    // and must never reach the user as one.
-    if (error instanceof GoogleApiError && error.status === 404) {
-      return fullSync(api, cache, options, key, knownAddresses)
+      if (pageToken === undefined) break
     }
+  } catch (error) {
+    // Unlike threads.get, this 404 means continuity was lost, not that
+    // there is evidence about any particular thread.
+    if (error instanceof GoogleApiError && error.status === 404) throw new HistoryRecoveryRequired()
     throw error
   }
 
-  const { changed, deleted, left, patches } = readHistory(history, label)
+  const { changed, deleted, left, patches } = readHistory(history, mailboxLabel)
   const cachedIds = new Set(cached.map((thread) => thread.id))
-  // History's label changes describe individual messages, while Gmail's list
-  // membership is decided across the whole conversation. Confirm every
-  // departure with the active query before removing a cached thread.
-  for (const id of left) if (cachedIds.has(id)) changed.add(id)
-  const candidates = new Set([...changed, ...left, ...deleted])
-  const candidatesToConfirm = [...candidates].filter(
-    (id) => !cachedIds.has(id) || left.has(id) || deleted.has(id),
+  const departures = new Set([...left, ...[...deleted].filter((id) => cachedIds.has(id))])
+  const candidates = new Set([...departures, ...[...changed].filter((id) => !cachedIds.has(id))])
+
+  // Exact deletion probes include uncached Load more threads, even if they
+  // cannot possibly match the list. A deleted message isn't a deleted thread.
+  const reads = new Set([...candidates, ...changed, ...deleted])
+  if (baselineKey !== key) for (const id of cachedIds) reads.add(id)
+  if (reads.size > MAX_DELTA_READS) throw new HistoryRecoveryRequired()
+  const metadata = await fetchThreadMetadata(api, reads, new Set([...candidates, ...deleted]))
+  assertCurrent()
+
+  // Use authoritative whole-thread labels to rule out clear nonmembers before
+  // paging. Possible matches still need Gmail's query; unreadable resources
+  // stay pending, and a real 404 needs no list check to prove absence.
+  const unresolved = new Set(
+    metadata.flatMap((thread) =>
+      candidates.has(thread.id) && thread.kind === 'readable' && !excludes(thread)
+        ? [thread.id]
+        : [],
+    ),
   )
-  const confirmedIds = new Set(candidatesToConfirm)
-  const queryMatches =
-    candidatesToConfirm.length === 0
-      ? []
-      : await findQueryMatches(api, options, knownAddresses, confirmedIds)
-  const admitted = new Set(queryMatches.map((thread) => thread.id))
-  for (const id of changed) {
-    if (!cachedIds.has(id) && !admitted.has(id)) changed.delete(id)
+  const admitted = await findQueryMatches(api, options, unresolved, assertCurrent)
+  if (admitted === null) {
+    assertCurrent()
+    // Don't rebaseline or lose exact probe evidence just because membership
+    // ran out of pages. No successful read completes pending work in this delta.
+    return cache.updateMailList(() => ({
+      ...recordReads(
+        cache,
+        pendingKey,
+        { threads: [], nextPageToken: null, syncedAt: '' },
+        metadata.filter(({ kind }) => kind !== 'readable'),
+      ),
+      historyRecoveryRequired: true,
+    }))
   }
-  // A message-level archive/trash event is only a thread departure if Gmail's
-  // current list query no longer returns the conversation.
-  const gone = new Set(
-    [...new Set([...left, ...deleted])].filter((id) => cachedIds.has(id) && !admitted.has(id)),
+  const departed = new Set([...departures].filter((id) => !admitted.has(id)))
+  const rows = metadata.filter(({ id }) =>
+    candidates.has(id)
+      ? admitted.has(id)
+      : changed.has(id) || (baselineKey !== key && cachedIds.has(id)),
   )
-  for (const id of new Set([...left, ...deleted])) {
-    if (admitted.has(id)) changed.add(id)
+  const refreshed = await summarizeThreadMetadata(api, rows, knownAddresses)
+  const retain = new Set<string>()
+  for (const { id, kind } of metadata) {
+    // Exact absence overrides any previous list or cached row.
+    if (kind === 'not-found') departed.add(id)
+    // Keep the previous summary of an unreadable off-page probe in storage only.
+    if (kind === 'unreadable' && departed.has(id)) retain.add(id)
   }
-
-  // Only the threads that actually moved, and never one we already know has
-  // gone. Two changed threads cost two requests, not 25.
-  const queryMatchIds = new Set(queryMatches.map((thread) => thread.id))
-  const refetched = await fetchThreadSummaries(
-    api,
-    [...changed].filter((id) => !gone.has(id) && !queryMatchIds.has(id) && !confirmedIds.has(id)),
-    knownAddresses,
-  )
-  const available = new Set([
-    ...refetched.map((thread) => thread.id),
-    ...queryMatches.map((thread) => thread.id),
-  ])
-  // A deleted message can be a draft, not a conversation. A thread disappears
-  // only when refetch or the authoritative list query confirms it is gone.
-  for (const id of deleted) if (!available.has(id)) gone.add(id)
-  const refreshed = new Map(refetched.map((thread) => [thread.id, thread]))
-  for (const thread of queryMatches) refreshed.set(thread.id, thread)
-
-  const threads = merge(cached, [...refreshed.values()], gone, patches, options)
-  cache.writeThreads(key, threads)
-  if (historyId !== undefined) cache.setHistoryId(key, historyId)
-
-  // A delta IS a sync: these threads are current as of this moment, even
-  // though most of them were served from disk rather than refetched.
-  return { threads, nextPageToken: null, syncedAt: new Date().toISOString() }
+  const threads = merge(cached, refreshed, departed, patches, options)
+  assertCurrent()
+  return cache.updateMailList(() => {
+    const result = recordReads(
+      cache,
+      pendingKey,
+      { threads, nextPageToken: null, syncedAt: new Date().toISOString() },
+      metadata,
+    )
+    // A partial result cannot leave a cursor that would skip unresolved work.
+    cache.writeThreads(key, [...threads, ...cached.filter(({ id }) => retain.has(id))])
+    cache.setHistoryId(key, result.unreadableThreadIds ? null : (historyId ?? since))
+    return result
+  })
 }
 
-/** The caller owns the loaded set, not the bounded disk cache. Every result is
- * all-or-nothing: no cursor/cache mutation until all Google reads succeed. */
-async function syncLoadedList(
-  api: GoogleApi,
+class HistoryRecoveryRequired extends Error {}
+
+function recordReads(
   cache: GoogleCache,
-  options: ListThreadsOptions,
   key: string,
-  context: MailListContext,
-  knownAddresses?: string[],
-): Promise<MailPage> {
-  const { owner, request } = context
-  if (!owner) throw new Error('loaded mail list requires an owner')
-  const loaded = new Set(request.loadedIds)
-  const previous = request.cursor
-  const validCursor =
-    previous?.version === 1 &&
-    previous.owner === owner &&
-    previous.key === key &&
-    typeof previous.historyId === 'string' &&
-    /^\d+$/.test(previous.historyId)
-  const paginating = options.pageToken !== undefined
-  if (paginating && request.refresh === true) throw new Error('cannot refresh a continuation page')
-  if (paginating && !validCursor)
-    throw new Error('mail continuation cursor does not match this list')
-
-  // Never advance history on pagination. On initial load/refresh capture BEFORE
-  // the list so changes arriving during its reads will be replayed next time.
-  let cursor: MailListCursor
-  if (paginating) cursor = previous!
-  else {
-    const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
-    if (profile.historyId === undefined || !/^\d+$/.test(profile.historyId)) {
-      throw new Error('Gmail did not return a history cursor')
-    }
-    cursor = { version: 1, owner, key, historyId: profile.historyId }
-  }
-
-  const revalidated = new Set<string>()
-  let mode: MailListResult['mode'] = 'page'
-  if (request.refresh === true) {
-    mode = validCursor ? 'delta' : 'coverage'
-    if (validCursor) {
-      let pageToken: string | undefined
-      const seenTokens = new Set<string>()
-      try {
-        do {
-          const page = await api.get<RawHistoryPage>(`${BASE}/history`, {
-            startHistoryId: previous!.historyId,
-            pageToken,
-          })
-          for (const record of page.history ?? []) {
-            const messages = [
-              ...(record.messages ?? []),
-              ...(record.messagesAdded ?? []).flatMap((entry) => entry.message ?? []),
-              ...(record.messagesDeleted ?? []).flatMap((entry) => entry.message ?? []),
-              ...(record.labelsAdded ?? []).flatMap((entry) => entry.message ?? []),
-              ...(record.labelsRemoved ?? []).flatMap((entry) => entry.message ?? []),
-            ]
-            for (const message of messages) {
-              if (message.threadId !== undefined && loaded.has(message.threadId)) {
-                revalidated.add(message.threadId)
-              }
-            }
-          }
-          pageToken = page.nextPageToken
-          if (pageToken !== undefined) {
-            if (seenTokens.has(pageToken)) throw new Error('Gmail repeated a history continuation')
-            seenTokens.add(pageToken)
-          }
-        } while (pageToken !== undefined)
-      } catch (error) {
-        if (!(error instanceof GoogleApiError && error.status === 404)) throw error
-        mode = 'coverage'
-      }
-    }
-    if (mode === 'coverage') for (const id of loaded) revalidated.add(id)
-  }
-
-  let pageToken = options.pageToken
-  let nextPageToken: string | null = null
-  const ids = new Set<string>()
-  const seenTokens = new Set<string>()
-  // A continuation may have shifted backwards after arrivals. Discard already
-  // loaded IDs BEFORE hydration. At most loaded coverage plus one page of work,
-  // never a scan to the end of the mailbox. Empty/repeating broken pages fail
-  // rather than falsely claiming exhaustion or publishing partial success.
-  for (let remaining = loaded.size + 1; remaining > 0; remaining--) {
-    const page = await listThreadIds(api, { ...options, pageToken })
-    for (const id of page.ids) {
-      // Refresh lists discover arrivals, not an excuse to download unchanged
-      // loaded rows again. History (or coverage recovery) selects those below.
-      if ((!paginating && request.refresh !== true) || !loaded.has(id)) ids.add(id)
-    }
-    nextPageToken = page.nextPageToken
-    if (!paginating || ids.size > 0 || nextPageToken === null) break
-    if (seenTokens.has(nextPageToken) || remaining === 1) {
-      throw new Error('Gmail continuation exceeded loaded coverage')
-    }
-    seenTokens.add(nextPageToken)
-    pageToken = nextPageToken
-  }
-  for (const id of revalidated) ids.add(id)
-  const threads = await fetchThreadSummaries(api, [...ids], knownAddresses, options)
-  const admitted = new Set(threads.map((thread) => thread.id))
-  const removedIds = [...revalidated].filter((id) => !admitted.has(id))
-  // Separate from the legacy last-N cache: advancing its history would bless
-  // stale rows that this UI did not load/revalidate. writeThreads retains its
-  // existing 500-row bound; the response is NEVER truncated to that bound.
-  const diskKey = `ui:${key}`
-  const cached = cache.readThreads(diskKey) ?? []
-  const removed = new Set(removedIds)
-  const retained = cached.filter(
-    (thread) => loaded.has(thread.id) && !removed.has(thread.id) && !admitted.has(thread.id),
+  snapshot: Pick<MailPage, 'threads' | 'nextPageToken' | 'syncedAt'>,
+  outcomes: ThreadMetadataOutcome[],
+): MailPage {
+  // A 404 from threads.get invalidates every cached list for this account,
+  // unlike a query departure. Return that evidence with this read; don't
+  // depend on the cache or the visible rows to reconstruct it later.
+  const { notFoundThreadIds, unreadableThreadIds } = threadMetadataFailures(outcomes)
+  for (const id of notFoundThreadIds ?? []) cache.dropThread(id)
+  // A failed read stays pending but moves to the end so repeated failures
+  // cannot starve the rest of the bounded off-page probe queue.
+  const pending = cache.updateUnreadableThreads(
+    key,
+    outcomes.map(({ id }) => id),
+    unreadableThreadIds ?? [],
   )
-  cache.writeThreads(
-    diskKey,
-    [...threads, ...retained].sort((a, b) => b.date.localeCompare(a.date)),
-  )
+  const page = { ...snapshot, ...(notFoundThreadIds ? { notFoundThreadIds } : {}) }
+  if (!pending.length) return page
+  const unreadable = new Set(pending)
   return {
-    threads,
-    nextPageToken,
-    syncedAt: new Date().toISOString(),
-    uiList: { mode, cursor, removedIds, revalidatedIds: [...revalidated] },
+    ...page,
+    threads: page.threads.filter(({ id }) => !unreadable.has(id)),
+    unreadableThreadIds: pending,
   }
 }
 
@@ -350,58 +532,78 @@ async function fullSync(
   cache: GoogleCache,
   options: ListThreadsOptions,
   key: string,
-  knownAddresses?: string[],
+  pendingKey: string,
+  knownAddresses: string[] | undefined,
+  assertCurrent: () => void,
+  establishBaseline: boolean,
+  baselineKey: string | null,
 ): Promise<MailPage> {
-  const cursor = currentHistoryId(api)
-  const page = await listThreads(api, options, knownAddresses)
-  cache.writeThreads(key, page.threads)
-  const historyId = await cursor
-  if (historyId !== null) cache.setHistoryId(key, historyId)
-  return page
+  // Searches always fetch independently of history and don't own a baseline.
+  const cursor = establishBaseline
+    ? (await api.get<{ historyId?: string }>(`${BASE}/profile`)).historyId
+    : undefined
+  assertCurrent()
+  if (establishBaseline && (typeof cursor !== 'string' || !/^\d+$/.test(cursor)))
+    throw new Error('Gmail did not return a history baseline')
+  const { page, outcomes } = await fetchThreadPage(api, options, knownAddresses)
+  assertCurrent()
+  const onPage = new Set(outcomes.map(({ id }) => id))
+  // A fresh first page is not proof that a failed thread outside it has
+  // recovered or gone. Check at most 25 pending IDs per refresh, without
+  // mixing off-page summaries into the snapshot that owns the new token.
+  const probeIds = cache
+    .unreadableThreads(pendingKey)
+    .filter((id) => !onPage.has(id))
+    .slice(0, 25)
+  const probes = await fetchThreadMetadata(api, probeIds, new Set(probeIds))
+  assertCurrent()
+  return cache.updateMailList(() => {
+    const result = recordReads(cache, pendingKey, page, [...outcomes, ...probes])
+    if (!establishBaseline) return result
+    const pending = new Set(result.unreadableThreadIds)
+    // This is the new snapshot's baseline, not proof we replayed skipped
+    // history or that any thread omitted by the snapshot is gone.
+    // Pending rows survive in storage only, not in the page that owns the token.
+    const retained =
+      pending.size && baselineKey !== null
+        ? (cache.readThreads(baselineKey) ?? []).filter(({ id }) => pending.has(id))
+        : []
+    cache.writeThreads(key, [...result.threads, ...retained])
+    cache.setHistoryId(key, result.unreadableThreadIds ? null : (cursor ?? null))
+    return result
+  })
 }
 
 async function findQueryMatches(
   api: GoogleApi,
   options: ListThreadsOptions,
-  knownAddresses: string[] | undefined,
   candidates: Set<string>,
-): Promise<MailThreadSummary[]> {
+  assertCurrent: () => void,
+) {
   const matches = new Set<string>()
+  if (!candidates.size) return matches
   let pageToken: string | undefined
 
-  do {
+  for (let pages = 0; ; pages++) {
+    if (pages === MAX_MEMBERSHIP_PAGES) return null
     const page = await listThreadIds(api, { ...options, pageToken })
+    assertCurrent()
     for (const id of page.ids) {
       if (candidates.has(id)) matches.add(id)
     }
     if (matches.size === candidates.size || page.nextPageToken === null) break
     pageToken = page.nextPageToken
-  } while (true)
-
-  return fetchThreadSummaries(api, [...matches], knownAddresses)
-}
-
-/** The mailbox's current cursor. A failure costs the *next* refresh its delta,
- *  never this one its mail. */
-async function currentHistoryId(api: GoogleApi): Promise<string | null> {
-  try {
-    const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
-    return profile.historyId ?? null
-  } catch {
-    return null
   }
+
+  return matches
 }
 
 interface Changes {
   /** Threads to refetch. */
   changed: Set<string>
-  /** Permanently gone from the mailbox. */
+  /** Threads with at least one permanently deleted message. */
   deleted: Set<string>
-  /**
-   * Still in the mailbox, but no longer in the inbox: archived, trashed or
-   * marked spam. Distinct from `deleted` because `threads.get` still answers
-   * for these, so they would otherwise come back as "new mail".
-   */
+  /** Threads with message-level departures: archive, trash or spam. */
   left: Set<string>
   /** threadId → the label ids now on it, as far as history says. */
   patches: Map<string, { added: Set<string>; removed: Set<string> }>
@@ -440,10 +642,8 @@ function readHistory(records: RawHistoryRecord[], leftWhenRemoved: string): Chan
     }
     for (const entry of record.messagesDeleted ?? []) {
       const threadId = entry.message?.threadId
-      if (threadId !== undefined) {
-        deleted.add(threadId)
-        changed.add(threadId)
-      }
+      // Message and thread IDs have the same Gmail resource ID grammar.
+      if (isGmailMessageId(threadId)) deleted.add(threadId)
     }
     for (const [entries, side] of [
       [record.labelsAdded ?? [], 'added'],
@@ -489,9 +689,9 @@ function readHistory(records: RawHistoryRecord[], leftWhenRemoved: string): Chan
  *
  * **"Left the mailbox" and "left this list" are not the same thing.**
  * `LEFT_WHEN_ADDED` and the mailbox label handle a thread leaving the *place*;
- * this handles a thread falling out of the *filter*, because the filter is a
- * Gmail query and Gmail is not asked again on the delta path. E.g. opening a
- * thread marks it read, and without this "unread only" would keep the row.
+ * this handles a cached row falling out of the *filter* without a membership
+ * scan. E.g. opening a thread marks it read, and without this "unread only"
+ * would keep the row.
  *
  * Local, and free: the summary already carries both flags. It is deliberately
  * only the filters this module can evaluate: an explicit user query is Gmail's
@@ -500,7 +700,55 @@ function readHistory(records: RawHistoryRecord[], leftWhenRemoved: string): Chan
 function stillMatches(thread: MailThreadSummary, options: ListThreadsOptions): boolean {
   if (options.unread === true && !thread.unread) return false
   if (options.category !== undefined && thread.category !== options.category) return false
+  const terms = (options.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+  if (terms.includes('is:starred') && !thread.starred) return false
+  if (terms.includes('is:unread') && !thread.unread) return false
+  if (terms.includes('is:important') && !thread.important) return false
   return true
+}
+
+function queryUsesKnownSummaryFilters(query: string): boolean {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const supported = new Set([
+    'in:inbox',
+    'in:sent',
+    'category:primary',
+    'category:social',
+    'category:promotions',
+    'category:updates',
+    'category:forums',
+    'is:starred',
+    'is:unread',
+    'is:important',
+  ])
+  return terms.length > 0 && terms.every((term) => supported.has(term))
+}
+
+function matchesKnownQuery(messages: { labelIds?: string[] }[], query: string): boolean {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const categoryLabels: Record<string, string> = {
+    'category:primary': 'CATEGORY_PERSONAL',
+    'category:social': 'CATEGORY_SOCIAL',
+    'category:promotions': 'CATEGORY_PROMOTIONS',
+    'category:updates': 'CATEGORY_UPDATES',
+    'category:forums': 'CATEGORY_FORUMS',
+  }
+  return messages.some(({ labelIds = [] }) => {
+    const labels = new Set(labelIds)
+    return terms.every((term) => {
+      if (term === 'in:inbox') return labels.has('INBOX')
+      if (term === 'in:sent') return labels.has('SENT')
+      if (term === 'is:starred') return labels.has('STARRED')
+      if (term === 'is:unread') return labels.has('UNREAD')
+      if (term === 'is:important') return labels.has('IMPORTANT')
+      return labels.has(categoryLabels[term]!)
+    })
+  })
+}
+
+function assertLoadedMetadataComplete(outcomes: Pick<ThreadMetadataOutcome, 'kind'>[]): void {
+  if (outcomes.some(({ kind }) => kind === 'unreadable'))
+    throw new Error('Gmail returned incomplete mail metadata')
 }
 
 /** The cached list with the deltas applied: departures removed, patches
@@ -509,23 +757,19 @@ function stillMatches(thread: MailThreadSummary, options: ListThreadsOptions): b
 function merge(
   cached: MailThreadSummary[],
   refetched: MailThreadSummary[],
-  gone: Set<string>,
+  departed: Set<string>,
   patches: Changes['patches'],
   options: ListThreadsOptions,
 ): MailThreadSummary[] {
   const replacements = new Map(refetched.map((thread) => [thread.id, thread]))
 
   const kept = cached
-    .filter((thread) => !gone.has(thread.id))
+    .filter((thread) => !departed.has(thread.id))
     .map((thread) => replacements.get(thread.id) ?? patch(thread, patches.get(thread.id)))
 
-  // A thread whose first message just arrived is not in the cached list at all.
-  //
-  // **`gone` is filtered here too, not only above.** The cache may already have
-  // dropped an archived thread (this app's own write), so it would fail the "is
-  // it cached?" test and arrive through this branch as new mail.
+  // Admitted arrivals need not have a cached row yet.
   const added = refetched.filter(
-    (thread) => !gone.has(thread.id) && !cached.some((c) => c.id === thread.id),
+    (thread) => !departed.has(thread.id) && !cached.some((c) => c.id === thread.id),
   )
 
   // AFTER the patches and the replacements, never before: what decides is the
@@ -547,11 +791,11 @@ function patch(
  *
  * **Every option that narrows the list, or the key is a lie.** The query, the
  * category and the unread filter all become part of the Gmail query
- * (`composeQuery`), so all of them belong here; a missing one serves one
+ * (`describeThreadList`), so all of them belong here; a missing one serves one
  * list's answer under another list's key.
  *
- * `pageToken` is deliberately absent: a later page never consults the cache
- * (see `syncThreads`), so it has no key to belong to.
+ * `pageToken` is deliberately absent: only first-page rows are cached, and
+ * unresolved reads belong to the query, not to a particular continuation.
  */
 export function cacheKey(options: ListThreadsOptions): string {
   const parts = [
@@ -560,5 +804,5 @@ export function cacheKey(options: ListThreadsOptions): string {
     options.unread === true ? 'unread' : '',
     options.mailbox ?? '',
   ]
-  return parts.join('|')
+  return parts.join('|') + (options.limit === undefined ? '' : `|limit:${options.limit}`)
 }

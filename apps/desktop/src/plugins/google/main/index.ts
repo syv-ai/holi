@@ -18,6 +18,8 @@ import { openGoogleCache } from './cache'
 import type { CalendarOverrides } from './calendar'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
 import { createGoogleData, type GoogleData } from './data'
+import { createMailInvitationSession } from './mail-invitation-session'
+import { createMailInvitationStore } from './mail-invitation-store'
 import { createMailAttention, MAIL_ATTENTION_EVENT, type MailAttention } from './mail-attention'
 import { createMailMarkerStore, migrateMailMarkers } from './markers'
 import { googleSeed } from './seed'
@@ -27,6 +29,7 @@ import { startGoogleTriggers } from './triggers'
 
 type GoogleOwner = {
   accounts: Awaited<ReturnType<typeof import('./electron').createGoogleAccountsManager>>
+  mailInvitations: ReturnType<typeof createMailInvitationSession>
   dataForSession: (session: GoogleSession) => GoogleData
   mailAttention: MailAttention
 }
@@ -49,9 +52,9 @@ export const googleMain: MainPlugin = {
         const accounts = await createGoogleAccountsManager(ctx.userData)
         const bySub = new Map<string, { data: GoogleData; session: GoogleSession }>()
         const markersBySub = new Map<string, ReturnType<typeof createMailMarkerStore>>()
-        const mailAttention = createMailAttention<GoogleSession>({
-          grantFor: (session) => session.grantIdentity,
+        const mailAttention = createMailAttention({
           sessionFor: (remote) => accounts.sessionFor(remote),
+          grantFor: (session) => session.grantIdentity,
           apiFor: (session) => {
             const sub = session.accountSub
             if (sub === null) throw new Error('that Google account is no longer connected')
@@ -91,46 +94,59 @@ export const googleMain: MainPlugin = {
           return data
         }
         accounts.onChange(async (sub, reason) => {
-          if (sub === null) return
-          // Linking another vault does not replace the grant or its shared cache.
-          if (bySub.get(sub)?.session === accounts.sessionForSub(sub)) return
-          // An old request can still finish after reconnecting the same account.
-          // Retire its data handle and cache so it cannot return or persist stale rows.
-          bySub.get(sub)?.data.forget()
-          bySub.delete(sub)
-          if (!/^[A-Za-z0-9_-]+$/.test(sub)) return
-          // An expired grant can be reconnected to the same Google identity;
-          // keep its durable annotations. Only deliberate account deletion
-          // removes them (including an explicit removal after expiry).
           try {
-            if (reason === 'removed') {
-              const markers = markersBySub.get(sub) ?? createMailMarkerStore(ctx.userData, sub)
-              markersBySub.delete(sub)
-              await markers.purge()
+            if (sub === null) return
+            // Linking another vault does not replace the grant or its shared cache.
+            if (bySub.get(sub)?.session === accounts.sessionForSub(sub)) return
+            // An old request can still finish after reconnecting the same account.
+            // Retire its data handle and cache so it cannot return or persist stale rows.
+            bySub.get(sub)?.data.forget()
+            bySub.delete(sub)
+            if (!/^[A-Za-z0-9_-]+$/.test(sub)) return
+            // An expired grant can be reconnected to the same Google identity;
+            // keep its durable annotations. Only deliberate account deletion
+            // removes them (including an explicit removal after expiry).
+            try {
+              if (reason === 'removed') {
+                const markers = markersBySub.get(sub) ?? createMailMarkerStore(ctx.userData, sub)
+                markersBySub.delete(sub)
+                await markers.purge()
+              }
+            } catch (error) {
+              throw new Error(
+                `Google account was removed, but personal mail markers could not be deleted: ${String(error)}`,
+              )
+            } finally {
+              // Also erase accounts that never opened a data handle this process.
+              const retired = openGoogleCache(join(ctx.userData, `google-cache-${sub}.db`))
+              retired.retire()
             }
-          } catch (error) {
-            throw new Error(
-              `Google account was removed, but personal mail markers could not be deleted: ${String(error)}`,
-            )
           } finally {
-            // Also erase accounts that never opened a data handle this process.
-            const retired = openGoogleCache(join(ctx.userData, `google-cache-${sub}.db`))
-            retired.retire()
+            // A dead grant can be discovered by this module's own queued refresh. Waiting
+            // for another refresh from inside that token-expiry callback would queue it
+            // behind the poll that is waiting for this callback and deadlock both.
             if (reason === 'expired') {
               void mailAttention
                 .refresh({ drain: false })
                 .catch((error) => console.warn(`[google mail attention] refresh: ${String(error)}`))
             } else {
+              // Deliberate lifecycle changes still drain the retired account before the
+              // settings action completes.
               await mailAttention.refresh()
             }
           }
         })
-        return { accounts, dataForSession, mailAttention }
+        return {
+          accounts,
+          dataForSession,
+          mailAttention,
+          mailInvitations: createMailInvitationSession(createMailInvitationStore(ctx.userData)),
+        }
       })()
       owners.set(ctx.userData, ownerPromise)
       void ownerPromise.catch(() => owners.delete(ctx.userData))
     }
-    const { accounts, dataForSession, mailAttention } = await ownerPromise
+    const { accounts, dataForSession, mailInvitations, mailAttention } = await ownerPromise
     const legacy = accounts.legacyConnection(ctx.remote)
     if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
 
@@ -168,6 +184,7 @@ export const googleMain: MainPlugin = {
 
     const capabilities = googleCapabilities({
       accounts,
+      mailInvitations,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       dataFor,
       dataForSession,

@@ -312,8 +312,11 @@ test('history refresh preserves later pages and continuation after cached rows d
   expect(search.mock.calls[2]?.[1]).toMatchObject({
     pageToken: 'fresh-next',
     uiList: {
-      loadedIds: expect.arrayContaining(['cached', 'arrived']),
-      cursor: { ...cursor, historyId: '101' },
+      owner: '1:0:account-a',
+      request: {
+        loadedIds: expect.arrayContaining(['cached', 'arrived']),
+        cursor: { ...cursor, historyId: '101' },
+      },
     },
   })
   await advance()
@@ -342,9 +345,12 @@ test('pagination is single flight with polling and refresh uses every loaded row
   await advance()
   expect(search.mock.lastCall?.[1]).toMatchObject({
     uiList: {
-      loadedIds: expect.arrayContaining(['cached', 'later']),
-      refresh: true,
-      cursor,
+      owner: '1:0:account-a',
+      request: {
+        loadedIds: expect.arrayContaining(['cached', 'later']),
+        refresh: true,
+        cursor,
+      },
     },
   })
   expect(result.current.threads.map((thread) => thread.id).sort()).toEqual([
@@ -372,7 +378,9 @@ test.each(['sidebar', 'surface'] as const)(
       </Provider>,
     )
     await act(async () => {})
-    expect(search.mock.calls[0]?.[1]).toMatchObject({ uiList: { loadedIds: [] } })
+    expect(search.mock.calls[0]?.[1]).toMatchObject({
+      uiList: { owner: expect.any(String), request: { loadedIds: [] } },
+    })
     await act(async () => fireEvent.click(screen.getByText('existing', { exact: true })))
     const reader = screen.getByRole('heading', { name: 'Opened mail' })
     const update = delta(['incoming', 'existing'], ['existing', 'departed'], ['departed'], 'fresh')
@@ -385,9 +393,12 @@ test.each(['sidebar', 'surface'] as const)(
     expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
     expect(search.mock.lastCall?.[1]).toMatchObject({
       uiList: {
-        loadedIds: expect.arrayContaining(['existing', 'departed']),
-        refresh: true,
-        cursor,
+        owner: '1:0:account-a',
+        request: {
+          loadedIds: expect.arrayContaining(['existing', 'departed']),
+          refresh: true,
+          cursor,
+        },
       },
     })
     const later = deferred<ReturnType<typeof page>>()
@@ -579,14 +590,19 @@ test('a refused later-page removal while hidden recovers authoritative rows on r
     await removal
   })
   search.mockImplementation(async (_remote, params) => ({
-    ...page('first', ...(params.uiList.loadedIds.includes('later') ? ['later'] : [])),
-    uiList: { mode: 'coverage', cursor, revalidatedIds: params.uiList.loadedIds, removedIds: [] },
+    ...page('first', ...(params.uiList.request.loadedIds.includes('later') ? ['later'] : [])),
+    uiList: {
+      mode: 'coverage',
+      cursor,
+      revalidatedIds: params.uiList.request.loadedIds,
+      removedIds: [],
+    },
   }))
   rerender({ account: 'account-a', visible: true })
   await act(async () => {})
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['first', 'later'])
   expect(result.current.writeError).toBeTruthy()
-  expect(search.mock.lastCall?.[1].uiList).not.toHaveProperty('cursor')
+  expect(search.mock.lastCall?.[1].uiList.request).not.toHaveProperty('cursor')
 })
 
 test('a manual search refresh hidden before completion resumes without waiting for polling', async () => {
@@ -730,8 +746,9 @@ test('concurrent flag refusal restores the refused row even when history only ch
     threads: [{ ...summary('a'), unread: true }, summary('b')],
     uiList: { ...checked.uiList, mode: 'coverage' as const },
   }
-  search.mockImplementation((_remote: string, params: { uiList?: { cursor?: unknown } }) =>
-    Promise.resolve(params.uiList?.cursor ? delta(['b'], ['a', 'b']) : coverage),
+  search.mockImplementation(
+    (_remote: string, params: { uiList?: { request: { cursor?: unknown } } }) =>
+      Promise.resolve(params.uiList?.request.cursor ? delta(['b'], ['a', 'b']) : coverage),
   )
   await act(async () => {
     refused.reject(new Error('Read change refused'))
@@ -843,7 +860,10 @@ test.each(['sidebar', 'surface'] as const)(
     expect(search.mock.lastCall?.[1]).toMatchObject({
       category: 'updates',
       unread: true,
-      uiList: { refresh: true, loadedIds: ['existing'] },
+      uiList: {
+        owner: '1:0:account-a',
+        request: { refresh: true, loadedIds: ['existing'] },
+      },
     })
     expect(screen.getByText('filtered-arrival', { exact: true })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
@@ -892,12 +912,12 @@ test('mixed later-page bulk failures recover only refused rows after all concurr
   )
   // Coverage returns the surviving candidate even though it is beyond the first page.
   search.mockImplementation(async (_remote, params) => ({
-    ...page(...(params.uiList.loadedIds.includes('later-a') ? ['later-a'] : [])),
+    ...page(...(params.uiList.request.loadedIds.includes('later-a') ? ['later-a'] : [])),
     uiList: {
       mode: 'coverage',
       cursor,
-      revalidatedIds: params.uiList.loadedIds,
-      removedIds: params.uiList.loadedIds.filter((id: string) => id !== 'later-a'),
+      revalidatedIds: params.uiList.request.loadedIds,
+      removedIds: params.uiList.request.loadedIds.filter((id: string) => id !== 'later-a'),
     },
   }))
   let bulk!: Promise<void>
@@ -920,7 +940,7 @@ test('mixed later-page bulk failures recover only refused rows after all concurr
   })
   expect(result.current.threads.map((row) => row.id)).toEqual(['later-a'])
   expect(result.current.writeError).toBeTruthy()
-  expect(search.mock.lastCall?.[1].uiList).not.toHaveProperty('cursor')
+  expect(search.mock.lastCall?.[1].uiList.request).not.toHaveProperty('cursor')
 })
 
 test('Undo restores later-page mail through authoritative coverage', async () => {
@@ -931,13 +951,18 @@ test('Undo restores later-page mail through authoritative coverage', async () =>
   await act(async () => result.current.removeThreads(['later'], 'archive'))
   await advance(1)
   search.mockImplementation(async (_remote, params) => ({
-    ...page('first', ...(params.uiList.loadedIds.includes('later') ? ['later'] : [])),
-    uiList: { mode: 'coverage', cursor, revalidatedIds: params.uiList.loadedIds, removedIds: [] },
+    ...page('first', ...(params.uiList.request.loadedIds.includes('later') ? ['later'] : [])),
+    uiList: {
+      mode: 'coverage',
+      cursor,
+      revalidatedIds: params.uiList.request.loadedIds,
+      removedIds: [],
+    },
   }))
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Undo' })))
   expect(unarchive).toHaveBeenCalledWith('team/one', { id: 'later' })
   expect(result.current.threads.map((row) => row.id)).toEqual(['first', 'later'])
-  expect(search.mock.lastCall?.[1].uiList).not.toHaveProperty('cursor')
+  expect(search.mock.lastCall?.[1].uiList.request).not.toHaveProperty('cursor')
 })
 
 test.each(['folder', 'filter', 'hidden'] as const)(
