@@ -56,6 +56,13 @@ export function useMailList(
   currentList.current = list
   const request = useRef(0)
   const paging = useRef(false)
+  const flight = useRef<{
+    at: number
+    call: Call
+    remoteRevision: number
+    accountRevision: number
+  } | null>(null)
+  const queued = useRef<(() => void) | null>(null)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const store = useStore()
@@ -93,6 +100,15 @@ export function useMailList(
         resetting.current === source
       )
         return
+      const sameScope =
+        flight.current?.call === call &&
+        flight.current.remoteRevision === remoteRevision &&
+        flight.current.accountRevision === accountRevision
+      if (sameScope) {
+        request.current++
+        queued.current = () => read(mode, token)
+        return
+      }
       const more = mode === 'more'
       const retry = mode === 'retry'
       const force = retry || (mode === 'refresh' && recovery.current === source)
@@ -103,11 +119,12 @@ export function useMailList(
         return
       }
       const at = ++request.current
+      flight.current = { at, call, remoteRevision, accountRevision }
       const inScope = () =>
         request.current === at && liveSource.current === source && scopeIsCurrent()
-      paging.current = more || retry
+      paging.current = true
       setWorking(more ? 'more' : retry ? 'retry' : null)
-      if (force || (mode === 'load' && currentList.current.kind !== 'ready')) {
+      if (force || mode === 'load') {
         generation.current++
         setList((previous) => ({ kind: 'loading', held: heldPage(previous, source) }))
       }
@@ -192,8 +209,14 @@ export function useMailList(
           // The snapshot can change continuity even if its list unmounted or
           // changed its query while the request was in flight.
           settle?.(published)
+          if (flight.current?.at === at) {
+            flight.current = null
+            paging.current = false
+            const next = queued.current
+            queued.current = null
+            if (next !== null) next()
+          }
           if (!inScope()) return
-          paging.current = false
           setWorking(null)
         })
     },
@@ -221,25 +244,33 @@ export function useMailList(
   useEffect(() => {
     if (!activeEnabled) return
     const timer = window.setInterval(() => {
-      if (currentList.current.kind === 'ready' && !currentList.current.unreadableThreadIds?.length)
+      if (
+        (flight.current === null ||
+          flight.current.call !== call ||
+          flight.current.remoteRevision !== remoteRevision ||
+          flight.current.accountRevision !== accountRevision) &&
+        currentList.current.kind === 'ready' &&
+        !currentList.current.unreadableThreadIds?.length
+      )
         read('refresh')
     }, 30_000)
     return () => window.clearInterval(timer)
-  }, [activeEnabled, read])
-  useLayoutEffect(
-    () => () => {
-      request.current++
-      paging.current = false
-    },
-    [load],
-  )
+  }, [activeEnabled, read, call, remoteRevision, accountRevision])
   useEffect(() => {
     if (!activeEnabled) return
     const previous = currentList.current
-    if (previous.kind === 'ready' && (previous.source as typeof source).currentSub === currentSub)
+    const previousSource = previous.kind === 'ready' ? (previous.source as typeof source) : null
+    if (
+      previousSource !== null &&
+      previousSource.currentSub === currentSub &&
+      previousSource.params === params
+    )
       read('refresh')
     else load()
-  }, [activeEnabled, source, currentSub, read, load])
+    return () => {
+      if (flight.current !== null) queued.current = () => load()
+    }
+  }, [activeEnabled, source, currentSub, read, load, accountRevision, call, remoteRevision, params])
 
   return {
     list,
