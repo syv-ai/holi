@@ -630,7 +630,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     new GoogleApi({
       accessToken: () => session.getAccessToken(),
       beforeRequest: () => {
-        if (disposed || session.accountSub === null)
+        if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+        if (session.accountSub === null)
           throw new CapabilityError('FORBIDDEN', 'Google connection changed')
       },
     })
@@ -645,7 +646,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return held.getAccessToken()
       },
       beforeRequest: () => {
-        if (disposed || held?.accountSub == null)
+        if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+        if (held?.accountSub == null)
           throw new CapabilityError('FORBIDDEN', 'Google connection changed')
       },
     })
