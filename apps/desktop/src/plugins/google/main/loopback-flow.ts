@@ -279,24 +279,23 @@ function identityFrom(idToken: unknown): { sub: string; email: string } {
 
 class GoogleHttpError extends Error {
   status: number
-  oauthError: string | null
+  oauthCode?: string
   constructor(status: number, body: string) {
     super(`Google returned ${status}: ${body}`)
     this.name = 'GoogleHttpError'
     this.status = status
-    let parsed: unknown
     try {
-      parsed = JSON.parse(body)
+      const parsed: unknown = JSON.parse(body)
+      if (
+        parsed !== null &&
+        typeof parsed === 'object' &&
+        'error' in parsed &&
+        typeof parsed.error === 'string'
+      )
+        this.oauthCode = parsed.error
     } catch {
-      parsed = null
+      // A non-JSON failure is not evidence that the account's grant expired.
     }
-    this.oauthError =
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      'error' in parsed &&
-      typeof parsed.error === 'string'
-        ? parsed.error
-        : null
   }
 }
 

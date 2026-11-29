@@ -20,7 +20,7 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { toast } from 'sonner'
-import { GITKEEP, holiWebLink, isSecretPath, TASKS_CLAIM } from '@holi/shared'
+import { GITKEEP, holiWebLink, isSecretPath, TASKS_CLAIM, vaultPathIndex } from '@holi/shared'
 import { cn } from '@/lib/cn'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -49,8 +49,15 @@ import { Tree, TreeDragLine, TreeItem, TreeItemLabel } from '@/components/ui/tre
 import { folderDocumentAt } from '@/state/folder-documents'
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
 import { buildTreeData, ROOT_ID, type TreeItemData } from '@/lib/tree-data'
-import { planMoveInto, planRenameFolder, type Move } from '@/lib/tree-actions'
-import { basename, joinPath, parentOf } from '@/lib/tree-paths'
+import { planMoveFolders, planMoveInto, planRenameFolder, type Move } from '@/lib/tree-actions'
+import {
+  basename,
+  isWindowsPath,
+  joinPath,
+  parentOf,
+  sourceInside,
+  sourceName,
+} from '@/lib/tree-paths'
 import { canMoveInto } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
@@ -66,6 +73,7 @@ import {
   createFolderAtom,
   createNoteAtom,
   activeRemoteAtom,
+  vaultNavigationKeyAtom,
   deleteManyAtom,
   heldBackAtom,
   ignoredPathsAtom,
@@ -108,6 +116,7 @@ export function FilesSection({
   onMoved: (moves: Move[]) => void
 }) {
   const files = useFiles()
+  const navigation = useAtomValue(vaultNavigationKeyAtom)
   const renameVim = useVimField('file-rename')
   const store = useStore()
   const mounted = useRef(true)
@@ -199,15 +208,23 @@ export function FilesSection({
    *  dropped rather than shown whenever they next appear. */
   const [landing, setLanding] = useState<{
     paths: string[]
+    directory?: boolean
+    navigation: string
     name: boolean
     remote: string | null
   } | null>(null)
   /** Every row the tree makes, moves or is asked to show lands here, the one
    *  place a row is brought into view. */
-  const land = (paths: string[], { name = false } = {}) => {
+  const land = (paths: string[], { name = false, directory = false } = {}) => {
     if (paths.length === 0 || !stillCurrent(files.remote)) return
     setArrived((current) => new Set([...current, ...paths]))
-    setLanding({ paths, name, remote: files.remote })
+    setLanding({
+      paths,
+      name,
+      directory,
+      remote: files.remote,
+      navigation: store.get(vaultNavigationKeyAtom),
+    })
   }
   const stillCurrent = useCallback(
     (remote: string | null) =>
@@ -321,40 +338,57 @@ export function FilesSection({
       files.dirs,
       (folder, has) => {
         const doc = folderDocumentAt(folderClaims, folder, has)
-        if (doc !== null && doc.folder.surface !== 'app') browsable.add(folder)
+        if (
+          doc !== null &&
+          (doc.folder.surface !== 'app' ||
+            folder === files.revealedDirectory ||
+            files.revealedDirectory?.startsWith(`${folder}/`))
+        )
+          browsable.add(folder)
         return doc !== null
       },
       order,
     )
     return { data, browsable }
-  }, [files.paths, files.dirs, folderClaims, order])
+  }, [files.paths, files.dirs, files.revealedDirectory, folderClaims, order])
 
   const folderOf = (item: ItemInstance<TreeItemData>) =>
     item.getId() === ROOT_ID ? '' : item.getId()
 
-  async function move(moves: Move[]) {
+  async function move(moves: Move[], folders: Move[] = []) {
     const remote = files.remote
-    await moveNotes({ moves })
+    await moveNotes({ moves, folders })
     if (stillCurrent(remote)) onMoved(moves)
   }
 
   /** Move `sources` into `dest`; the paths they land at, for the caller to land. */
   async function moveInto(sources: string[], dest: string): Promise<string[]> {
-    if (!canMoveInto(sources, dest)) return []
-    await move(planMoveInto(files.allPaths, sources, dest))
+    const remote = files.remote
+    if (remote === null || !canMoveInto(sources, dest)) return []
+    const dirs = await trpc.notes.directories.query({
+      remote,
+      paths: sources,
+    })
+    if (!stillCurrent(remote)) return []
+    const moves = planMoveInto(files.allPaths, sources, dest)
+    const folders = planMoveFolders(dirs, sources, dest)
+    if (moves.length === 0 && folders.length === 0) return []
+    await move(moves, folders)
     return sources.map((source) => joinPath(dest, basename(source)))
   }
 
   /** Rows from this vault move; anything else is copied in from outside. */
   async function dropPaths(sources: string[], dest: string) {
     const root = vaults.find((vault) => vault.remote === files.remote)?.path
-    const prefix = root ? `${root}/` : null
-    const inside = prefix
-      ? sources
-          .filter((source) => source.startsWith(prefix))
-          .map((source) => source.slice(prefix.length))
-      : []
-    const outside = sources.filter((source) => !prefix || !source.startsWith(prefix))
+    const inside: string[] = []
+    const outside: string[] = []
+    // Files and folders as the vault spells them, read the way the dropped OS does.
+    const index = vaultPathIndex(files.taken, sources.some(isWindowsPath) ? 'win32' : 'posix')
+    for (const source of sources) {
+      const rel = root ? sourceInside(root, source, index) : null
+      if (rel === null) outside.push(source)
+      else inside.push(rel)
+    }
     const moved = inside.length > 0 ? await moveInto(inside, dest) : []
     const copied: string[] = []
     if (outside.length > 0) {
@@ -362,7 +396,7 @@ export function FilesSection({
       for (const { name, reason } of skipped) toast.error(`${name}: ${reason}`)
       const took = new Set(skipped.map((skip) => skip.name))
       for (const source of outside) {
-        if (!took.has(basename(source))) copied.push(joinPath(dest, basename(source)))
+        if (!took.has(sourceName(source))) copied.push(joinPath(dest, sourceName(source)))
       }
     }
     land([...moved, ...copied])
@@ -493,7 +527,11 @@ export function FilesSection({
   // computes: expanding, selecting and focusing go by id.
   useEffect(() => {
     if (landing === null) return
-    if (landing.remote !== files.remote || !stillCurrent(landing.remote)) {
+    if (
+      landing.remote !== files.remote ||
+      (landing.directory === true && landing.navigation !== navigation) ||
+      !stillCurrent(landing.remote)
+    ) {
       setLanding(null)
       return
     }
@@ -532,20 +570,45 @@ export function FilesSection({
       if (!folder.isExpanded()) folder.expand()
     }
     const item = tree.getItemInstance(path)
+    if (landing.directory && item.isFolder() && !item.isExpanded()) item.expand()
     tree.setSelectedItems(shown)
     item.setFocused()
-    void item.scrollTo({ block: 'nearest' })
+    void item.scrollTo({ block: 'nearest' }).then(() => {
+      if (
+        landing.directory &&
+        stillCurrent(landing.remote) &&
+        store.get(vaultNavigationKeyAtom) === landing.navigation &&
+        tree.getFocusedItem()?.getId() === path
+      )
+        item.getElement()?.focus({ preventScroll: true })
+    })
     if (landing.name) item.startRenaming()
-  }, [data, files.remote, files.showHidden, files.showTasks, landing, snapshot, stillCurrent, tree])
+  }, [
+    data,
+    files.remote,
+    files.showHidden,
+    files.showTasks,
+    landing,
+    navigation,
+    snapshot,
+    stillCurrent,
+    store,
+    tree,
+  ])
 
   // Reveal in Files (an app's card). The tree may mount with the request
   // already made (the sidebar was on Agents), so it catches up; a row the
   // tree does not have yet keeps the request waiting.
   useRequest(
     revealInFilesRequestAtom,
-    ({ path }) => {
-      if (data[path] === undefined) return false
-      land([path])
+    ({ path, directory, remote, navigation: requestedNavigation }) => {
+      if (requestedNavigation !== undefined && requestedNavigation !== navigation) return
+      if (remote != null && remote !== files.remote) return false
+      if (directory) files.revealHidden(path)
+      // Folder documents (notably app bundles) are document rows, but a
+      // directory reveal still browses their contents rather than opening them.
+      if (data[path] === undefined || (directory && !snapshot.dirs.includes(path))) return false
+      land([path], { directory: directory === true })
     },
     { catchUp: true },
   )
@@ -958,7 +1021,9 @@ export function FilesSection({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {subscriptionData?.remote === files.remote && subscriptionData.loading ? (
+      {subscriptionData?.remote === files.remote &&
+      subscriptionData.loading &&
+      subscriptionData.scopes.length === 0 ? (
         <div className="px-2 py-1 text-xs text-muted-foreground" role="status">
           Loading subscriptions…
         </div>

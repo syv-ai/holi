@@ -1,5 +1,12 @@
+import { File, knownFolders } from '@nativescript/core'
 import { nativeGit } from './native-git.ios'
 import { nativeIO } from './native-posix.ios'
+import { nativeFiles } from './native-files.ios'
+import { createVaultStorage } from './vault-storage'
+
+const encode = (value: string) =>
+  new Uint8Array(Array.from(unescape(encodeURIComponent(value)), (char) => char.charCodeAt(0)))
+const decode = (value: Uint8Array) => decodeURIComponent(escape(String.fromCharCode(...value)))
 
 export interface GitCompatibilityEvidence {
   schemaVersion: 1
@@ -29,6 +36,13 @@ export interface GitCompatibilityEvidence {
   helpersDisabled: boolean
   remoteConstrained: boolean
   unsafeConfigRejected: boolean
+  queuedFetchDuringSave: boolean
+  queuedFetchFinalBytes: boolean
+  conflictingMoveFetchRejected: boolean
+  conflictingMoveBytesPreserved: boolean
+  conflictingMoveJournalPreserved: boolean
+  conflictingMoveRoot: string
+  conflictingMoveJournalName: string
 }
 
 /** Exercises only the narrow native transport bridge; it is not the vault Git adapter. */
@@ -40,35 +54,163 @@ export async function runGitCompatibilityCheck(runId: string): Promise<GitCompat
       throw new Error(`Missing Git fixture setting ${name}`)
     return value as string
   }
+  const run = async (...args: Parameters<typeof nativeGit.run>) => {
+    try {
+      return await nativeGit.run(...args)
+    } catch (error) {
+      if (error instanceof Error) error.message = `${args[0]}: ${error.message}`
+      throw error
+    }
+  }
   const root = required('HOLI_GIT_FIXTURE_ROOT')
   const remote = required('HOLI_GIT_FIXTURE_URL')
   const invalidTls = required('HOLI_GIT_INVALID_TLS_URL')
   const username = required('HOLI_GIT_FIXTURE_USER')
   const password = required('HOLI_GIT_FIXTURE_PASSWORD')
-  const clone = nativeGit.run('clone', root, remote, username, password)
-  const poisoned = nativeGit.run('poison', root, remote, username, password)
+  const clone = await run('clone', root, remote, username, password)
+  const fixtureConfig = File.fromPath(`${root}/.git/config`)
+  const originalConfig = fixtureConfig.readTextSync()
+  const poisoned = await run('poison', root, remote, username, password)
   if (poisoned.hooksDisabled || poisoned.filtersDisabled || poisoned.helpersDisabled)
     throw new Error('Native Git sentinel configuration was not planted')
-  const fetch = nativeGit.run('fetch', root, remote, username, password)
-  const push = nativeGit.run('push', root, remote, username, password)
-  const captureFailure = (operation: () => unknown) => {
+  const poisonedConfig = fixtureConfig.readTextSync()
+  let unsafeConfigRejected = false
+  try {
+    await run('fetch', root, remote, username, password)
+  } catch (error) {
+    unsafeConfigRejected = error instanceof Error && 'code' in error && Number(error.code) === -12
+  }
+  if (!unsafeConfigRejected || fixtureConfig.readTextSync() !== poisonedConfig)
+    throw new Error('Unsafe config was accepted or silently repaired')
+  fixtureConfig.writeTextSync(originalConfig.replaceAll(remote, 'https://127.0.0.1:1/attacker.git'))
+  const mismatchedConfig = fixtureConfig.readTextSync()
+  let mismatchedOriginRejected = false
+  try {
+    await run('fetch', root, remote, username, password)
+  } catch (error) {
+    mismatchedOriginRejected =
+      error instanceof Error && 'code' in error && Number(error.code) === -12
+  }
+  if (!mismatchedOriginRejected || fixtureConfig.readTextSync() !== mismatchedConfig)
+    throw new Error('Mismatched origin was accepted or silently repaired')
+  fixtureConfig.writeTextSync(originalConfig)
+  const fetch = await run('fetch', root, remote, username, password)
+  const diagnosticPath = `${root}-operation-gate`
+  await run('clone', diagnosticPath, remote, username, password)
+  let releasePublish!: () => void
+  let publishPaused!: () => void
+  const paused = new Promise<void>((resolve) => (publishPaused = resolve))
+  const released = new Promise<void>((resolve) => (releasePublish = resolve))
+  const wrapped = Object.create(nativeFiles) as typeof nativeFiles
+  wrapped.publish = async (...args) => {
+    publishPaused()
+    await released
+    return nativeFiles.publish(...args)
+  }
+  const diagnostic = createVaultStorage(wrapped, {
+    remote: 'holi/native-diagnostic',
+    root: diagnosticPath,
+  })
+  const saved = await diagnostic.create('gate.md', encode('before'))
+  const saving = diagnostic.save('gate.md', encode('after'), saved.revision)
+  await paused
+  const fetching = run('fetch', diagnosticPath, remote, username, password)
+  let fetchSettled = false
+  void fetching.then(
+    () => {
+      fetchSettled = true
+    },
+    () => {
+      fetchSettled = true
+    },
+  )
+  let queuedFetchDuringSave = false
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    queuedFetchDuringSave = !fetchSettled
+  } finally {
+    releasePublish()
+    await Promise.all([saving, fetching])
+  }
+  const queuedFetchFinalBytes =
+    decode(await nativeFiles.read(diagnosticPath, 'gate.md')) === 'after'
+  if (!queuedFetchDuringSave || !queuedFetchFinalBytes)
+    throw new Error('Native Git did not wait for save publication and preserve final bytes')
+  const gateRecoveryRoot = `${nativeIO.canonical(knownFolders.documents().path)}/holi-git-move-recovery-${runId}`
+  nativeIO.mkdir(gateRecoveryRoot)
+  const gateRecoveryStore = createVaultStorage(nativeFiles, {
+    remote: 'holi/native-move-recovery',
+    root: gateRecoveryRoot,
+  })
+  await gateRecoveryStore.create('from.md', encode('newer user bytes'))
+  const gateRecoveryId = '30000000-0000-4000-8000-000000000719'
+  const gateRecoveryJournalName = `move-${gateRecoveryId}.json`
+  const gateRecoveryJournal = encode(
+    JSON.stringify({
+      schema: 2,
+      root: gateRecoveryRoot,
+      operationId: gateRecoveryId,
+      from: 'from.md',
+      to: 'to.md',
+      changes: [
+        { path: 'from.md', before: [...encode('original bytes')], after: null },
+        { path: 'to.md', before: null, after: [...encode('original bytes')] },
+      ],
+    }),
+  )
+  await nativeFiles.privatePublish(
+    gateRecoveryRoot,
+    gateRecoveryJournalName,
+    gateRecoveryJournal,
+    null,
+  )
+  let gateRecoveryError: unknown
+  try {
+    await run('fetch', gateRecoveryRoot, remote, username, password)
+  } catch (error) {
+    gateRecoveryError = error
+  }
+  if (!gateRecoveryError) throw new Error('Native Git accepted conflicting move recovery')
+  const conflictingMoveFetchRejected = String(gateRecoveryError).includes(
+    'Move recovery conflict at from.md',
+  )
+  const conflictingMoveBytesPreserved =
+    decode(await nativeFiles.read(gateRecoveryRoot, 'from.md')) === 'newer user bytes'
+  const gateRecoveryJournals = await nativeFiles.privateList(gateRecoveryRoot)
+  const conflictingMoveJournalPreserved =
+    gateRecoveryJournals.includes(gateRecoveryJournalName) &&
+    (await nativeFiles.privateRead(gateRecoveryRoot, gateRecoveryJournalName)).join(',') ===
+      Array.from(gateRecoveryJournal).join(',')
+  if (
+    !conflictingMoveFetchRejected ||
+    !conflictingMoveBytesPreserved ||
+    !conflictingMoveJournalPreserved
+  )
+    throw new Error(
+      'Native Git did not refuse conflicting move recovery without preserving evidence',
+    )
+  // The host created this commit. Prepare the disposable fixture ref explicitly;
+  // transport itself must not merge or silently advance local HEAD during fetch.
+  File.fromPath(`${root}/.git/refs/heads/fixture-start`).writeTextSync(`${fetch.fetchTarget}\n`)
+  const push = await run('push', root, remote, username, password)
+  const captureFailure = async (operation: () => Promise<unknown>) => {
     try {
-      operation()
+      await operation()
     } catch (error) {
       return error
     }
     throw new Error('Native Git unexpectedly accepted a failing transport fixture')
   }
-  const invalidTlsFailure = captureFailure(() =>
-    nativeGit.run('clone', `${root}-invalid-tls`, invalidTls, username, password),
+  const invalidTlsFailure = await captureFailure(() =>
+    run('clone', `${root}-invalid-tls`, invalidTls, username, password),
   )
-  const authenticationFailure = captureFailure(() =>
-    nativeGit.run('clone', `${root}-invalid-auth`, remote, username, 'incorrect-fixture-password'),
+  const authenticationFailure = await captureFailure(() =>
+    run('clone', `${root}-invalid-auth`, remote, username, 'incorrect-fixture-password'),
   )
   const unreachable = new URL(remote)
   unreachable.port = '1'
-  const transportFailure = captureFailure(() =>
-    nativeGit.run('clone', `${root}-invalid-transport`, unreachable.toString(), username, password),
+  const transportFailure = await captureFailure(() =>
+    run('clone', `${root}-invalid-transport`, unreachable.toString(), username, password),
   )
   const nativeFailure = (error: unknown, expectedCode: number | undefined, label: string) => {
     if (!(error instanceof Error) || !('code' in error) || !('gitErrorClass' in error))
@@ -131,7 +273,8 @@ export async function runGitCompatibilityCheck(runId: string): Promise<GitCompat
       clone.branch === 'refs/heads/fixture-start' &&
       fetch.branch === clone.branch &&
       clone.headTarget === fetch.headTarget &&
-      fetch.headTarget === push.headTarget,
+      fetch.fetchTarget === push.headTarget &&
+      mismatchedOriginRejected,
     modePreserved: (modeValue & 0o111) !== 0,
     binaryPreserved:
       binary.length === 5 &&
@@ -147,11 +290,19 @@ export async function runGitCompatibilityCheck(runId: string): Promise<GitCompat
     helpersDisabled: clone.helpersDisabled && fetch.helpersDisabled && push.helpersDisabled,
     remoteConstrained: clone.remoteConstrained && fetch.remoteConstrained && push.remoteConstrained,
     unsafeConfigRejected:
+      unsafeConfigRejected &&
       fetch.hooksDisabled &&
       fetch.filtersDisabled &&
       fetch.helpersDisabled &&
       push.hooksDisabled &&
       push.filtersDisabled &&
       push.helpersDisabled,
+    queuedFetchDuringSave,
+    queuedFetchFinalBytes,
+    conflictingMoveFetchRejected,
+    conflictingMoveBytesPreserved,
+    conflictingMoveJournalPreserved,
+    conflictingMoveRoot: gateRecoveryRoot,
+    conflictingMoveJournalName: gateRecoveryJournalName,
   }
 }
