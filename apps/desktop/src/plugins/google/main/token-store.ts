@@ -12,8 +12,9 @@
  *     decryption must not look like an empty account store: a later write could
  *     otherwise replace credentials that are still recoverable.
  */
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { GoogleClient, GoogleClientSource } from './credentials'
 
 /** The OS keychain's encryption, as Electron's `safeStorage` offers it. */
@@ -44,6 +45,8 @@ export interface StoredGoogleAuth {
   issuingClients?: Record<string, GoogleClient & { source: GoogleClientSource }>
   /** What was actually granted, so a failure can name the missing scope. */
   scopes: string[]
+  /** A grant staged during consent but not durably published to its vault. */
+  pendingConsent?: true
 }
 
 /** Every connected account, keyed by `sub`. */
@@ -127,6 +130,26 @@ export class GoogleTokenStore {
     await rename(tmp, this.#file)
   }
 
+  // Credential-free markers survive local token deletion and fence consent
+  // after an uncertain remote revocation.
+  async readRevocationFences(): Promise<Set<string>> {
+    try {
+      const markers = await readdir(`${this.#file}.revocations`)
+      return new Set(markers.map((name) => name.split('.', 1)[0]!))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
+      throw error
+    }
+  }
+
+  async beginRevocation(subjectDigest: string): Promise<() => Promise<void>> {
+    const directory = `${this.#file}.revocations`
+    const marker = join(directory, `${subjectDigest}.${randomUUID()}`)
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    await writeFile(marker, '', { mode: 0o600, flag: 'wx' })
+    return () => rm(marker, { force: true })
+  }
+
   async clear(): Promise<void> {
     // `force` because disconnect can be pressed twice, and the second is not a
     // failure.
@@ -181,6 +204,7 @@ function isStoredGoogleAuth(value: unknown): value is StoredGoogleAuth {
           String((a.client as Record<string, unknown>).source),
         ))) &&
     Array.isArray(a.scopes) &&
-    a.scopes.every((s) => typeof s === 'string')
+    a.scopes.every((s) => typeof s === 'string') &&
+    (a.pendingConsent === undefined || a.pendingConsent === true)
   )
 }
