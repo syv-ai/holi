@@ -15,8 +15,9 @@ const sha = 'a'.repeat(40)
 const baseDispatch = {
   eventName: 'workflow_dispatch',
   mode: 'connection-test',
-  workflow: '.github/workflows/release.yml',
-  workflowRef: '.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration',
+  workflow: 'syv-ai/holi/.github/workflows/release.yml',
+  workflowRef:
+    'syv-ai/holi/.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration',
   ref: 'refs/heads/fix/565-upgrade-connection-restoration',
   repository: 'syv-ai/holi',
   pullRequest: 729,
@@ -35,7 +36,18 @@ test('dispatch guard accepts only the reviewed live head for the exact workflow 
     { ...baseDispatch, eventName: 'push' },
     { ...baseDispatch, mode: 'normal' },
     { ...baseDispatch, ref: 'refs/heads/main' },
-    { ...baseDispatch, workflowRef: '.github/workflows/release.yml@refs/heads/main' },
+    { ...baseDispatch, workflowRef: 'syv-ai/holi/.github/workflows/release.yml@refs/heads/main' },
+    {
+      ...baseDispatch,
+      workflow: '.github/workflows/release.yml',
+      workflowRef:
+        '.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration',
+    },
+    {
+      ...baseDispatch,
+      workflowRef:
+        'attacker/holi/.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration',
+    },
     { ...baseDispatch, workflowSha: 'b'.repeat(40) },
     { ...baseDispatch, workflowDefinitionSha: 'b'.repeat(40) },
     { ...baseDispatch, branch: 'main' },

@@ -29,8 +29,9 @@ export function validateCandidateDispatch(input) {
     throw new Error('candidate route is restricted to Holi PR 729')
   }
   if (
-    input.workflow !== '.github/workflows/release.yml' ||
-    input.workflowRef !== `.github/workflows/release.yml@refs/heads/${CANDIDATE_BRANCH}` ||
+    input.workflow !== `${CANDIDATE_REPOSITORY}/.github/workflows/release.yml` ||
+    input.workflowRef !==
+      `${CANDIDATE_REPOSITORY}/.github/workflows/release.yml@refs/heads/${CANDIDATE_BRANCH}` ||
     input.ref !== `refs/heads/${CANDIDATE_BRANCH}`
   )
     throw new Error('candidate route requires the release workflow on the exact PR branch')
