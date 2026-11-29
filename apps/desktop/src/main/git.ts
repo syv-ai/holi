@@ -874,11 +874,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         try {
           evidenceDeadline = Date.now() + 1000
           const evidence = boundedMergeEvidence
-          const [mergeHeadResult, currentHead, reflog] = await Promise.allSettled([
-            evidence(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']),
-            evidence(['rev-parse', '--verify', 'HEAD']),
-            evidence(['reflog', 'show', '-n2', '--format=%H%x00%gs', 'HEAD']),
-          ])
+          const [mergeHeadResult, currentHead, reflog, rawResult, typeResult] =
+            await Promise.allSettled([
+              evidence(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']),
+              evidence(['rev-parse', '--verify', 'HEAD']),
+              evidence(['reflog', 'show', '-n2', '--format=%H%x00%gs', 'HEAD']),
+              evidence(['cat-file', '-p', after]),
+              evidence(['cat-file', '-t', after]),
+            ])
           if (mergeHeadResult.status === 'fulfilled')
             throw new Error('Merge state remains active after settlement')
           if (
@@ -896,10 +899,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           const [oid, action] = entries[0]!.split('\0')
           if (oid !== after || !action?.startsWith(`${marker}:`))
             throw new Error('Missing merge invocation marker')
-          const [rawResult, typeResult] = await Promise.allSettled([
-            evidence(['cat-file', '-p', oid]),
-            evidence(['cat-file', '-t', oid]),
-          ])
           if (rawResult.status === 'rejected') throw rawResult.reason
           if (typeResult.status === 'rejected') throw typeResult.reason
           const parents = rawCommitParents(rawResult.value)
