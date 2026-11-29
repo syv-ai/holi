@@ -115,6 +115,7 @@ describe('ConnectionsSection', () => {
   it('shows a settings read retry and retries a failed write without racing the switch', async () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'syv-ai/vault')
+    await vaultWorkflow(store).open('syv-ai/vault')
     status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: [] })
     settingsRead.mockRejectedValueOnce(new Error('read failed'))
     await expect(store.set(loadVaultSettingsAtom, { force: true })).rejects.toThrow('read failed')
@@ -215,7 +216,7 @@ describe('ConnectionsSection', () => {
   it('ignores a delayed connect phase after Settings hides and returns', async () => {
     let finishConnect!: () => void
     connect.mockReturnValueOnce(new Promise<void>((resolve) => (finishConnect = resolve)))
-    const mounted = render()
+    const mounted = await render()
     const button = await screen.findByRole('button', { name: 'Connect' })
     await userEvent.click(button)
     expect(button).toBeDisabled()
@@ -243,7 +244,7 @@ describe('ConnectionsSection', () => {
       .mockReturnValueOnce(new Promise((resolve) => (settleFirst = resolve)))
       .mockReturnValueOnce(new Promise((resolve) => (settleSecond = resolve)))
 
-    const mounted = render()
+    const mounted = await render()
     const label = 'Connect'
     await userEvent.click(await screen.findByRole('button', { name: label }))
     await waitFor(() => expect(awaitConnect).toHaveBeenCalledTimes(1))
@@ -277,7 +278,7 @@ describe('ConnectionsSection', () => {
   it('invalidates a pending connect when unmounted', async () => {
     let settle!: (value: { kind: 'granted' }) => void
     awaitConnect.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)))
-    const mounted = render()
+    const mounted = await render()
     const button = await screen.findByRole('button', { name: 'Connect' })
     await userEvent.click(button)
     await waitFor(() => expect(awaitConnect).toHaveBeenCalledTimes(1))
@@ -289,7 +290,7 @@ describe('ConnectionsSection', () => {
   })
 
   it('keeps foreign machine accounts out of the vault and connects only through consent', async () => {
-    render()
+    await render()
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled())
     expect(screen.queryByText(ADA.email)).not.toBeInTheDocument()
@@ -328,7 +329,7 @@ describe('ConnectionsSection', () => {
   it('treats a successful disconnected read as authoritative, not a read error', async () => {
     let finishRead!: (value: { account: null; currentSub: null; missingScopes: string[] }) => void
     status.mockReturnValueOnce(new Promise((resolve) => (finishRead = resolve)))
-    render()
+    await render()
     const connect = screen.getByRole('button', { name: /^Connect$/ })
     expect(connect).toBeDisabled()
     await act(async () => finishRead({ account: null, currentSub: null, missingScopes: [] }))
@@ -344,7 +345,7 @@ describe('ConnectionsSection', () => {
       throw new Error('offline')
     })
     try {
-      render()
+      await render()
       await userEvent.click(await screen.findByRole('button', { name: 'Connect' }))
       expect(await screen.findByRole('alert')).toBeInTheDocument()
       expect(connect).not.toHaveBeenCalled()
@@ -372,7 +373,7 @@ describe('ConnectionsSection', () => {
       currentSub: 'sub-1',
       missingScopes: [],
     })
-    render()
+    await render()
 
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
 
@@ -386,7 +387,7 @@ describe('ConnectionsSection', () => {
       missingScopes: [],
       needsReconnect: true,
     })
-    render()
+    await render()
 
     await userEvent.click(
       await screen.findByRole('button', { name: "Forget this vault's connection" }),
@@ -400,7 +401,7 @@ describe('the OAuth client', () => {
   it('changes the future-connect client without disconnecting existing accounts', async () => {
     const user = userEvent.setup()
     status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: ['calendar'] })
-    render()
+    await render()
     expect(
       await screen.findByText(/Holi’s client, which accepts syv.ai accounts only/),
     ).toBeTruthy()
@@ -439,7 +440,7 @@ it('drops unsaved OAuth client fields when the active vault changes', async () =
         ? 'vault-a.apps.googleusercontent.com'
         : 'vault-b.apps.googleusercontent.com',
   }))
-  const { store } = render()
+  const { store } = await render()
   const user = userEvent.setup()
   await screen.findByText(/vault-a\.apps\.googleusercontent\.com/)
   await user.click(screen.getByRole('button', { name: 'Change client…' }))

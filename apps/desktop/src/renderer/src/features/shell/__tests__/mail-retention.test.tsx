@@ -475,7 +475,7 @@ test('parked Mail closes its More actions menu without losing the open thread', 
 })
 
 test('replacing the Google connection releases its previous Mail state', async () => {
-  const { store } = mountMailTabs()
+  const { store } = await mountMailTabs()
   const list = await screen.findByRole('list', { name: 'Inbox' })
   await userEvent.click(within(list).getByText('Q2 budget'))
   await screen.findByRole('heading', { name: 'Q2 budget' })
@@ -542,7 +542,7 @@ test('archiving a thread releases its pristine inline reply guard', async () => 
 
 test('a native mail notice focuses Inbox through the retained composer save guard', async () => {
   const user = userEvent.setup()
-  const { store, show } = mountMailTabs()
+  const { store, show } = await mountMailTabs()
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
   await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
@@ -581,7 +581,7 @@ test('a native mail notice focuses Inbox through the retained composer save guar
 
 test('Connections preserves a parked reply when flushing fails and disconnects only after it saves', async () => {
   const user = userEvent.setup()
-  const { store, show } = mountMailTabs()
+  const { store, show } = await mountMailTabs()
 
   const list = await screen.findByRole('list', { name: 'Inbox' })
   await user.click(within(list).getByText('Q2 budget'))
