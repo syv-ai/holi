@@ -428,7 +428,9 @@ test.each(['sidebar', 'surface'] as const)(
     search.mockReturnValueOnce(oldVault.promise)
     await advance()
     search.mockResolvedValue(page('current-vault'))
-    await vaultWorkflow(store).open('team/two')
+    await act(async () => {
+      await vaultWorkflow(store).open('team/two')
+    })
     expect(screen.getByText('current-vault', { exact: true })).toBeInTheDocument()
     await act(async () => oldVault.resolve(page('stale-vault')))
     expect(screen.queryByText('stale-vault', { exact: true })).toBeNull()

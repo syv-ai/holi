@@ -56,13 +56,7 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 const openVaultMock = vi.fn()
 const statusMock = vi.fn()
 const google: Record<string, (params: unknown) => unknown> = {
-  status: () => ({
-    account:
-      accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
-    currentSub: accountSub || null,
-    missingScopes: [],
-    needsReconnect: false,
-  }),
+  status: () => statusMock(),
   allAccounts: () => ({
     accounts: [
       { sub: 'a', email: 'ada@syv.ai' },
