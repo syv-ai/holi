@@ -69,13 +69,14 @@ export async function runAppHintInteractions(
     await assertInputOwnership()
     if (process.platform === 'darwin') {
       const keyCode = key === 'f' ? 3 : 7
+      // Let Chromium consume the complete native key pair before the next fixture round-trip.
       await promisify(execFile)(
         '/usr/bin/osascript',
         [
           '-l',
           'JavaScript',
           '-e',
-          `ObjC.import('CoreGraphics');for(const down of [true,false]){const event=$.CGEventCreateKeyboardEvent(null,${keyCode},down);$.CGEventSetFlags(event,0);$.CGEventPostToPid(${process.pid},event)}`,
+          `ObjC.import('CoreGraphics');for(const down of [true,false]){const event=$.CGEventCreateKeyboardEvent(null,${keyCode},down);$.CGEventSetFlags(event,0);$.CGEventPostToPid(${process.pid},event)}delay(0.05)`,
         ],
         { timeout: 5_000 },
       )
