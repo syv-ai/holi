@@ -154,11 +154,25 @@ async function syncLoadedList(
     const seen = new Set<string>()
     let page: MailPage | undefined
     for (let remaining = loaded.size + 1; remaining > 0; remaining--) {
-      page = await listThreads(api, { ...options, pageToken }, knownAddresses)
-      if (page.threads.some(({ id }) => !loaded.has(id)) || page.nextPageToken === null) break
-      if (seen.has(page.nextPageToken)) throw new Error('Gmail repeated a continuation page')
-      seen.add(page.nextPageToken)
-      pageToken = page.nextPageToken
+      const ids = await listThreadIds(api, { ...options, pageToken })
+      const freshIds = ids.ids.filter((id) => !loaded.has(id))
+      const metadata = await fetchThreadMetadata(api, freshIds, new Set(freshIds), {
+        failOnTransient: true,
+      })
+      assertLoadedMetadataComplete(metadata)
+      const threads = await summarizeThreadMetadata(api, metadata, knownAddresses, {
+        strictLabels: true,
+      })
+      page = {
+        threads,
+        nextPageToken: ids.nextPageToken,
+        syncedAt: new Date().toISOString(),
+        ...threadMetadataFailures(metadata),
+      }
+      if (freshIds.length > 0 || ids.nextPageToken === null) break
+      if (seen.has(ids.nextPageToken)) throw new Error('Gmail repeated a continuation page')
+      seen.add(ids.nextPageToken)
+      pageToken = ids.nextPageToken
       if (remaining === 1) throw new Error('Gmail continuation exceeded loaded coverage')
     }
     const additions = (page?.threads ?? []).filter(({ id }) => !loaded.has(id))
@@ -226,19 +240,35 @@ async function syncLoadedList(
     if (mode === 'coverage') for (const id of loaded) revalidate.add(id)
   }
 
-  const page = await listThreads(api, options, knownAddresses)
+  const listed = await listThreadIds(api, options)
   context.assertCurrent?.()
-  const fresh = page.threads.filter(({ id }) => !loaded.has(id))
-  const outcomes = await fetchThreadMetadata(api, revalidate, revalidate)
+  const freshIds = listed.ids.filter((id) => !loaded.has(id))
+  const freshOutcomes = await fetchThreadMetadata(api, freshIds, new Set(freshIds), {
+    failOnTransient: true,
+  })
+  assertLoadedMetadataComplete(freshOutcomes)
+  const fresh = await summarizeThreadMetadata(api, freshOutcomes, knownAddresses, {
+    strictLabels: true,
+  })
+  const outcomes = await fetchThreadMetadata(api, revalidate, revalidate, {
+    failOnTransient: true,
+  })
+  assertLoadedMetadataComplete(outcomes)
   context.assertCurrent?.()
-  const revalidated = await summarizeThreadMetadata(
-    api,
-    outcomes.filter((item) => item.kind === 'readable'),
-    knownAddresses,
-  )
+  const revalidated = await summarizeThreadMetadata(api, outcomes, knownAddresses, {
+    strictLabels: true,
+  })
   const summaries = [...fresh, ...revalidated]
+  const membershipQuery = describeThreadList(options).q
+  const knownQueryMatches = queryUsesKnownSummaryFilters(membershipQuery)
+    ? new Map(
+        outcomes
+          .filter((item) => item.kind === 'readable')
+          .map((item) => [item.id, matchesKnownQuery(item.messages, membershipQuery)]),
+      )
+    : null
   const exactMatches =
-    options.query === undefined || queryUsesKnownSummaryFilters(options.query)
+    options.query === undefined || knownQueryMatches !== null
       ? null
       : await findQueryMatches(
           api,
@@ -250,7 +280,9 @@ async function syncLoadedList(
     summaries
       .filter(
         (thread) =>
-          stillMatches(thread, options) && (exactMatches === null || exactMatches.has(thread.id)),
+          stillMatches(thread, options) &&
+          (exactMatches === null || exactMatches.has(thread.id)) &&
+          (knownQueryMatches?.get(thread.id) ?? true),
       )
       .map((thread) => [thread.id, thread]),
   )
@@ -259,6 +291,7 @@ async function syncLoadedList(
       (item) =>
         item.kind === 'not-found' ||
         (item.kind === 'readable' && exactMatches !== null && !exactMatches.has(item.id)) ||
+        (item.kind === 'readable' && knownQueryMatches?.get(item.id) === false) ||
         (item.kind === 'readable' && !admitted.has(item.id)),
     )
     .map(({ id }) => id)
@@ -277,8 +310,10 @@ async function syncLoadedList(
     ].sort((a, b) => b.date.localeCompare(a.date)),
   )
   return {
-    ...page,
     threads: summaries.filter(({ id }) => !removed.has(id)),
+    nextPageToken: listed.nextPageToken,
+    syncedAt: new Date().toISOString(),
+    ...threadMetadataFailures(freshOutcomes),
     uiList: {
       mode,
       cursor: { version: 1, owner, key, historyId: profile.historyId },
@@ -665,7 +700,7 @@ function readHistory(records: RawHistoryRecord[], leftWhenRemoved: string): Chan
 function stillMatches(thread: MailThreadSummary, options: ListThreadsOptions): boolean {
   if (options.unread === true && !thread.unread) return false
   if (options.category !== undefined && thread.category !== options.category) return false
-  const terms = (options.query ?? '').toLowerCase().split(/\\s+/).filter(Boolean)
+  const terms = (options.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   if (terms.includes('is:starred') && !thread.starred) return false
   if (terms.includes('is:unread') && !thread.unread) return false
   if (terms.includes('is:important') && !thread.important) return false
@@ -673,11 +708,47 @@ function stillMatches(thread: MailThreadSummary, options: ListThreadsOptions): b
 }
 
 function queryUsesKnownSummaryFilters(query: string): boolean {
-  const terms = query.toLowerCase().split(/\\s+/).filter(Boolean)
-  return (
-    terms.length > 0 &&
-    terms.every((term) => ['is:starred', 'is:unread', 'is:important'].includes(term))
-  )
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const supported = new Set([
+    'in:inbox',
+    'in:sent',
+    'category:primary',
+    'category:social',
+    'category:promotions',
+    'category:updates',
+    'category:forums',
+    'is:starred',
+    'is:unread',
+    'is:important',
+  ])
+  return terms.length > 0 && terms.every((term) => supported.has(term))
+}
+
+function matchesKnownQuery(messages: { labelIds?: string[] }[], query: string): boolean {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const categoryLabels: Record<string, string> = {
+    'category:primary': 'CATEGORY_PERSONAL',
+    'category:social': 'CATEGORY_SOCIAL',
+    'category:promotions': 'CATEGORY_PROMOTIONS',
+    'category:updates': 'CATEGORY_UPDATES',
+    'category:forums': 'CATEGORY_FORUMS',
+  }
+  return messages.some(({ labelIds = [] }) => {
+    const labels = new Set(labelIds)
+    return terms.every((term) => {
+      if (term === 'in:inbox') return labels.has('INBOX')
+      if (term === 'in:sent') return labels.has('SENT')
+      if (term === 'is:starred') return labels.has('STARRED')
+      if (term === 'is:unread') return labels.has('UNREAD')
+      if (term === 'is:important') return labels.has('IMPORTANT')
+      return labels.has(categoryLabels[term]!)
+    })
+  })
+}
+
+function assertLoadedMetadataComplete(outcomes: Pick<ThreadMetadataOutcome, 'kind'>[]): void {
+  if (outcomes.some(({ kind }) => kind === 'unreadable'))
+    throw new Error('Gmail returned incomplete mail metadata')
 }
 
 /** The cached list with the deltas applied: departures removed, patches

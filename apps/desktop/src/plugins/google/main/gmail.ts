@@ -26,7 +26,7 @@ import {
   type GoogleApi,
 } from './api'
 import { cleanMailText } from './mail-text'
-import { fetchLabelNames } from './labels'
+import { fetchLabelNames, fetchLabelNamesStrict } from './labels'
 import {
   calendarMimeMethod,
   CalendarScanError,
@@ -524,6 +524,7 @@ export function fetchThreadMetadata(
   api: GoogleApi,
   ids: Iterable<string>,
   requireLabelsFor?: ReadonlySet<string>,
+  options: { failOnTransient?: boolean } = {},
 ): Promise<ThreadMetadata[]> {
   return mapPooled([...ids], 5, async (id) => {
     if (!isGmailMessageId(id)) return { kind: 'unreadable', id } as const
@@ -566,8 +567,10 @@ export function fetchThreadMetadata(
         (error instanceof GoogleApiError &&
           error.code === 'unknown' &&
           (error.status === 408 || error.status >= 500))
-      )
+      ) {
+        if (options.failOnTransient) throw error
         return { kind: 'unreadable', id } as const
+      }
       throw error
     }
   })
@@ -579,10 +582,12 @@ export async function summarizeThreadMetadata(
   api: GoogleApi,
   rows: ThreadMetadata[],
   knownAddresses?: string[],
+  options: { strictLabels?: boolean } = {},
 ): Promise<MailThreadSummary[]> {
   const readable = rows.filter((row) => row.kind === 'readable')
   if (readable.length === 0) return []
-  return projectThreadRows(api, readable, await fetchLabelNames(api), knownAddresses)
+  const names = options.strictLabels ? await fetchLabelNamesStrict(api) : await fetchLabelNames(api)
+  return projectThreadRows(api, readable, names, knownAddresses)
 }
 
 async function projectThreadRows(

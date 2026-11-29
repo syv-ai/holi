@@ -22,7 +22,7 @@ interface RawLabel {
 }
 
 /** id → user-visible name; rejects provider failures for authoritative reads. */
-async function fetchLabelNamesStrict(api: GoogleApi): Promise<Map<string, string>> {
+export async function fetchLabelNamesStrict(api: GoogleApi): Promise<Map<string, string>> {
   const page = await api.get<{ labels?: RawLabel[] }>(LABELS_URL)
   return new Map(
     (page.labels ?? []).flatMap((label) =>
