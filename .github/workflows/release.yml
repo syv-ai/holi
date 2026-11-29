@@ -6,6 +6,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Run the isolated signed PR 729 connection upgrade test
+        type: choice
+        required: true
+        default: normal
+        options: [normal, connection-test]
+      reviewed_sha:
+        description: Exact reviewed PR 729 head SHA (required for connection-test)
+        type: string
+        required: false
 
 concurrency:
   # Serialize reruns of the same commit, but never discard a later push while
@@ -37,7 +48,7 @@ jobs:
   build-mac:
     needs: version
     # workflow_dispatch can run on any branch; only main publishes.
-    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main'
+    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -76,7 +87,7 @@ jobs:
 
   build-linux:
     needs: version
-    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main'
+    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -102,7 +113,7 @@ jobs:
   build-prerelease-mac:
     # Every main commit gets an isolated prerelease version and feed. Re-runs
     # reuse the run number, tag and release, replacing the same release assets.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: macos-latest
     permissions:
       contents: write
@@ -183,7 +194,7 @@ jobs:
     # Until they are up, a Linux dev client's check finds no dev-linux.yml and
     # tries again on the next one.
     needs: build-prerelease-mac
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -223,7 +234,7 @@ jobs:
     # itself; a Windows dev client then finds no dev.yml for that build and
     # tries again on the next one.
     needs: build-prerelease-mac
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -276,6 +287,7 @@ jobs:
     needs: [version, build-mac, build-linux]
     # Two commits with the same bumped version can build concurrently. Only
     # one may create the stable tag; a later run observes it and stops.
+    if: inputs.mode != 'connection-test'
     concurrency:
       group: stable-${{ needs.version.outputs.tag }}
       cancel-in-progress: false
@@ -311,3 +323,108 @@ jobs:
             --generate-notes \
             "${NOTES_ARGS[@]}" \
             artifacts/*
+
+  connection-test-candidate:
+    name: PR 729 signed current-fix upgrade test
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'connection-test' && github.repository == 'syv-ai/holi'
+    runs-on: macos-15
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - name: Validate the exact reviewed live PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]]
+          [[ "$GITHUB_REF" == 'refs/heads/fix/565-upgrade-connection-restoration' ]]
+          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
+          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.reviewed_sha }}
+          persist-credentials: false
+
+      - name: Recheck checkout and live PR head before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
+          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
+          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
+
+      - uses: ./.github/actions/setup
+
+      - name: Calculate isolated candidate version
+        id: candidate
+        run: |
+          set -euo pipefail
+          read -r NEXT_PATCH < <(node -e 'const [major, minor, patch] = require("./apps/desktop/package.json").version.split(".").map(Number); console.log(`${major}.${minor}.${patch + 1}`)')
+          VERSION="${NEXT_PATCH}-dev.${GITHUB_RUN_NUMBER}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "bundle_short_version=$NEXT_PATCH" >> "$GITHUB_OUTPUT"
+          echo "bundle_version=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Package, sign and notarize without publishing
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --mac --arm64 --publish never --config.extraMetadata.version="${{ steps.candidate.outputs.version }}" --config.mac.bundleShortVersion="${{ steps.candidate.outputs.bundle_short_version }}" --config.mac.bundleVersion="${{ steps.candidate.outputs.bundle_version }}" --config.publish.channel=dev
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Verify candidate and write strict manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          VERSION: ${{ steps.candidate.outputs.version }}
+          BUNDLE_VERSION: ${{ steps.candidate.outputs.bundle_version }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
+          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
+          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
+          APP=apps/desktop/release/mac-arm64/Holi.app
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=4 "$APP" 2>&1 | grep -F 'TeamIdentifier=2DD8ZKZ975'
+          spctl --assess --type execute --verbose=2 "$APP"
+          xcrun stapler validate "$APP"
+          mkdir -p candidate
+          ZIP="Holi-${VERSION}-mac-arm64.zip"
+          cp "apps/desktop/release/$ZIP" candidate/
+          cp apps/desktop/release/dev-mac.yml candidate/
+          ZIP_SHA="$(shasum -a 256 "candidate/$ZIP" | awk '{print $1}')"
+          export ZIP_SHA
+          node --input-type=module -e 'import { writeFile } from "node:fs/promises"; import { candidateManifest } from "./apps/desktop/scripts/connection-upgrade-candidate.mjs"; const manifest = candidateManifest({ sourceSha: process.env.REVIEWED_SHA, version: process.env.VERSION, bundleVersion: Number(process.env.BUNDLE_VERSION), zipName: `Holi-${process.env.VERSION}-mac-arm64.zip`, sha256: process.env.ZIP_SHA }); await writeFile("candidate/candidate-manifest.json", JSON.stringify(manifest, null, 2) + "\n");'
+          node --input-type=module -e 'import { validateCandidateArtifact } from "./apps/desktop/scripts/connection-upgrade-candidate.mjs"; await validateCandidateArtifact("candidate", process.env.REVIEWED_SHA)'
+
+      - name: Upload short-lived signed candidate
+        uses: actions/upload-artifact@v6
+        with:
+          name: holi-pr729-current-fix-${{ inputs.reviewed_sha }}
+          path: candidate/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Run native connection upgrade against current fix
+        env:
+          HOLI_CONNECTION_TEST_MODE: 'true'
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/run-connection-upgrade.mjs --candidate-dir candidate --reviewed-sha '${{ inputs.reviewed_sha }}'
+
+      - name: Upload connection upgrade evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: connection-upgrade-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/holi-565-evidence/
+          retention-days: 7
+          if-no-files-found: warn

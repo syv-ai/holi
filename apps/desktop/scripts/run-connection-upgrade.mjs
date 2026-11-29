@@ -22,6 +22,7 @@ import { build } from 'vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { createUpgradeProviders } from './connection-upgrade-provider.mjs'
+import { validateCandidateArtifact } from './connection-upgrade-candidate.mjs'
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 import { observeFirstTargetConnections } from './upgrade-first-target.mjs'
 import { cleanupUpgradeFixture } from './upgrade-cleanup.mjs'
@@ -37,6 +38,9 @@ const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const oldTag = 'v0.8.1-dev.275'
 const newTag = 'v0.8.1-dev.276'
 const team = '2DD8ZKZ975'
+let candidateTarget
+let candidateArtifactDirectory
+let reviewedCandidateSha
 const owned = createOwnedProcesses()
 const abort = new AbortController()
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => abort.abort())
@@ -148,22 +152,14 @@ async function attach(child) {
 }
 
 async function prepareSignedArtifacts() {
-  await checkpoint('download-signed-artifact')
+  await checkpoint(candidateTarget ? 'verify-current-fix-candidate' : 'download-signed-artifact')
   const old = JSON.parse(
     (await command('gh', ['release', 'view', oldTag, '--repo', 'syv-ai/holi', '--json', 'assets']))
-      .stdout,
-  )
-  const next = JSON.parse(
-    (await command('gh', ['release', 'view', newTag, '--repo', 'syv-ai/holi', '--json', 'assets']))
       .stdout,
   )
   assert(
     old.assets.some((a) => a.name === 'Holi-0.8.1-dev.275-mac-arm64.zip'),
     'old signed ZIP unavailable',
-  )
-  assert(
-    next.assets.some((a) => a.name === 'Holi-0.8.1-dev.276-mac-arm64.zip'),
-    'target signed ZIP unavailable',
   )
   await command(
     'gh',
@@ -185,30 +181,53 @@ async function prepareSignedArtifacts() {
     ['-x', '-k', join(root, 'Holi-0.8.1-dev.275-mac-arm64.zip'), join(root, 'installed')],
     { timeout: 120_000 },
   )
-  await command(
-    'gh',
-    [
-      'release',
-      'download',
-      newTag,
-      '--repo',
-      'syv-ai/holi',
-      '--pattern',
-      'Holi-0.8.1-dev.276-mac-arm64.zip',
-      '--pattern',
-      'dev-mac.yml',
-      '--dir',
-      root,
-    ],
-    { timeout: 180_000 },
-  )
+  if (candidateTarget) {
+    await copyFile(candidateTarget.zipPath, join(root, candidateTarget.zipName))
+    await copyFile(candidateTarget.feedPath, join(root, 'dev-mac.yml'))
+  } else {
+    const next = JSON.parse(
+      (
+        await command('gh', [
+          'release',
+          'view',
+          newTag,
+          '--repo',
+          'syv-ai/holi',
+          '--json',
+          'assets',
+        ])
+      ).stdout,
+    )
+    assert(
+      next.assets.some((a) => a.name === 'Holi-0.8.1-dev.276-mac-arm64.zip'),
+      'target signed ZIP unavailable',
+    )
+    await command(
+      'gh',
+      [
+        'release',
+        'download',
+        newTag,
+        '--repo',
+        'syv-ai/holi',
+        '--pattern',
+        'Holi-0.8.1-dev.276-mac-arm64.zip',
+        '--pattern',
+        'dev-mac.yml',
+        '--dir',
+        root,
+      ],
+      { timeout: 180_000 },
+    )
+  }
+  const targetZip = candidateTarget?.zipName ?? 'Holi-0.8.1-dev.276-mac-arm64.zip'
   providers = await createUpgradeProviders(root)
   const feedSockets = new Set()
   feed = createServer((request, response) => {
     const name = new URL(request.url, 'http://127.0.0.1').pathname
     const files = {
       '/dev-mac.yml': 'dev-mac.yml',
-      '/Holi-0.8.1-dev.276-mac-arm64.zip': 'Holi-0.8.1-dev.276-mac-arm64.zip',
+      [`/${targetZip}`]: targetZip,
     }
     if (request.method !== 'GET' || !files[name]) {
       response.writeHead(404)
@@ -247,7 +266,15 @@ async function prepareSignedArtifacts() {
   await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', artifact])
   const signature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', artifact])
   assert(signature.stderr.includes(`TeamIdentifier=${team}`), 'unexpected signing team')
-  receipt.artifact = { oldTag, targetTag: newTag, team, signatureVerified: true }
+  receipt.artifact = candidateTarget
+    ? {
+        sourceSha: candidateTarget.sourceSha,
+        version: candidateTarget.version,
+        bundleVersion: candidateTarget.bundleVersion,
+        team,
+        signatureVerified: true,
+      }
+    : { oldTag, targetTag: newTag, team, signatureVerified: true }
   const bundle = join(root, 'producer')
   await build({
     configFile: false,
@@ -376,7 +403,24 @@ async function observeBeforeUpgrade() {
 }
 
 async function main() {
-  assert(process.argv.length === 2, 'no local options or overrides are supported')
+  if (
+    process.argv.length === 6 &&
+    process.argv[2] === '--candidate-dir' &&
+    process.argv[4] === '--reviewed-sha'
+  ) {
+    assert(
+      process.env.HOLI_CONNECTION_TEST_MODE === 'true',
+      'candidate artifacts require explicit manual test mode',
+    )
+    assert(
+      process.argv[3] === 'candidate',
+      'candidate artifacts must use the workflow candidate directory',
+    )
+    candidateArtifactDirectory = process.argv[3]
+    reviewedCandidateSha = process.argv[5]
+  } else {
+    assert(process.argv.length === 2, 'no local options or overrides are supported')
+  }
   assert(
     process.env.GITHUB_ACTIONS === 'true' &&
       process.env.RUNNER_ENVIRONMENT === 'github-hosted' &&
@@ -408,6 +452,14 @@ async function main() {
   assert(process.env.RUNNER_TEMP, 'RUNNER_TEMP is required')
   evidence = join(process.env.RUNNER_TEMP, 'holi-565-evidence')
   await mkdir(evidence, { mode: 0o700 })
+  if (candidateArtifactDirectory) {
+    candidateTarget = await validateCandidateArtifact(
+      candidateArtifactDirectory,
+      reviewedCandidateSha,
+    )
+    receipt.candidate = { sourceSha: candidateTarget.sourceSha, version: candidateTarget.version }
+    await checkpoint('verified-current-fix-candidate')
+  }
   root = await realpath(await mkdtemp(join(tmpdir(), 'holi-565-native-')))
   const scratch = join(root, 'installer-guard')
   await mkdir(scratch, { mode: 0o700 })
@@ -556,7 +608,10 @@ async function main() {
       join(artifact, 'Contents', 'Info.plist'),
     ])
   ).stdout.trim()
-  assert(installedBuild === '276', 'installed version is not the pinned target')
+  assert(
+    installedBuild === String(candidateTarget?.bundleVersion ?? 276),
+    'installed version is not the verified target',
+  )
   await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', artifact])
   const afterSignature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', artifact])
   assert(afterSignature.stderr.includes(`TeamIdentifier=${team}`), 'updated app identity changed')
