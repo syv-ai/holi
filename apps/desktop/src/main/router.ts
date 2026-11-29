@@ -6,6 +6,7 @@
  * with no server, a check running on the machine of the person it restricts is
  * theatre. GitHub decides what leaves, at push time (docs/features/auth.md).
  */
+import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
@@ -31,6 +32,7 @@ import {
   MEMORY_DIR,
   MEMORY_INDEX,
   isHiddenPath,
+  isSecretPath,
   SCRATCHPAD_PATH,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
@@ -42,8 +44,10 @@ import { createCapabilityRegistry } from './capabilities/registry'
 import { noCoreServices, type UiReport } from './capabilities/services'
 import { buildLinkGraph, scanBackrefs, scanBackrefsMany, scanLinks } from './vault/backrefs'
 import { fileHistory, type FileHistory } from './vault/file-facts'
-import { createSubscriptions } from './vault/subscriptions'
+import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
+import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
 import { subscriptionChanges } from './vault/subscription-changes'
+import { createSubscriptionReceipts } from './vault/subscription-receipts'
 import { fileCards, type FileCard } from './vault/file-cards'
 import { copyNotes } from './vault/copy'
 import { importFiles } from './vault/import-files'
@@ -65,6 +69,8 @@ import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
 import { createMdxDiagnostics } from './mdx-diagnostics'
+import type { MdxConsentStore } from './mdx-consent'
+import type { fetchMdxExternalData } from './mdx-external-data'
 import type { MdxResources } from './mdx-resources'
 import type { ActiveVault, SyncInfo, SyncState, VaultHost } from './vault/active-vault'
 import type { ActivityEntry, ActivityLog } from './activity/log'
@@ -108,9 +114,35 @@ import { repoName, type VaultRegistry } from './vault/registry'
 import type { UpdateStatus } from './updates/state'
 import type { Updater } from './updates/updater'
 import { isReleaseVersion, type ReleaseNotesAnswer } from './updates/release-notes'
+import { execFileSync } from 'node:child_process'
 
 /** The longest answer to "What is this vault for?", as the onboarding field caps it. */
 const PURPOSE_MAX = 300
+
+function repositoryHead(root: string): string | null {
+  try {
+    const head = execFileSync(
+      'git',
+      ['--no-replace-objects', 'rev-parse', '--verify', 'HEAD^{commit}'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 250,
+        maxBuffer: 65536,
+        env: {
+          ...process.env,
+          GIT_NO_REPLACE_OBJECTS: '1',
+          GIT_NO_LAZY_FETCH: '1',
+          GIT_TERMINAL_PROMPT: '0',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    ).trim()
+    return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(head) ? head : null
+  } catch {
+    return null
+  }
+}
 
 const t = initTRPC.create()
 
@@ -150,8 +182,12 @@ export interface RouterDeps {
   session: GitHubSession
   /** The one machine-local MDX trust store, composed by main. */
   mdxTrust?: MdxTrustStore
-  /** Main invalidates view leases when its window is destroyed. */
-  onMdxDiagnosticsInvalidate?: (invalidate: () => void) => void
+  mdxConsent?: MdxConsentStore
+  mdxExternalFetch?: typeof fetchMdxExternalData
+  onMdxResourcesChanged?: (remote: string) => void
+  mdxApplicationReady?: () => boolean
+  /** Main invalidates view leases and trust contexts when its document retires. */
+  onMdxDiagnosticsInvalidate?: (invalidate: (retireDocument?: boolean) => void) => void
   /** Main permanently closes view leases when the app quits. */
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
@@ -443,7 +479,7 @@ export function createRouter(deps: RouterDeps) {
       registry: createCapabilityRegistry(),
       rootFor: async (remote) =>
         (await deps.registry.list()).find((e) => e.remote === remote)?.path ?? null,
-      active: () => deps.host.active(),
+      get: (remote) => deps.host.get(remote),
       core: noCoreServices,
       pluginEnabled: async () => true,
       claims: (root) => deps.plugins.scanClaimsFor(root),
@@ -454,6 +490,11 @@ export function createRouter(deps: RouterDeps) {
     deps.userData === undefined
       ? null
       : createSubscriptions(join(deps.userData, 'subscriptions.json'))
+  const seenRevisions =
+    deps.userData === undefined
+      ? null
+      : createSeenRevisions(join(deps.userData, 'subscription-seen.json'))
+  const subscriptionReceipts = createSubscriptionReceipts()
 
   /**
    * A write must be visible to the very next read.
@@ -474,10 +515,8 @@ export function createRouter(deps: RouterDeps) {
     const result = await opts.next()
     if (opts.type !== 'mutation') return result
     const raw = (await opts.getRawInput()) as { remote?: unknown } | null
-    const active = deps.host.active()
-    // Only the live vault has a cache to go stale; a write to any other vault is
-    // read straight off disk by `vaults.snapshot` anyway.
-    if (active !== null && active.remote === raw?.remote) {
+    const active = typeof raw?.remote === 'string' ? deps.host.get(raw.remote) : null
+    if (active !== null) {
       await active.refresh().catch((err) => console.error('[router] post-write rescan:', err))
     }
     return result
@@ -510,44 +549,49 @@ export function createRouter(deps: RouterDeps) {
   ): Promise<VaultSnapshot> {
     const finishTransition = beginMdxTrustTransition()
     try {
-      const active = await deps.host.open(remote, async (coldStart) => {
-        if (!coldStart) return
-        const { repo, outcome } = await ensureClone({
-          root: deps.vaultRoot,
-          remote,
-          url: url ?? cloneUrlFor(remote),
-          deps: { token: () => deps.session.token() },
-        })
-        // Validate before any preparation or seed side effects. A rejected clone
-        // is never entered into the registry.
-        if (opts.requireVault && !(await isVaultClone(repo.root))) {
-          if (outcome.kind === 'cloned') await rm(repo.root, { recursive: true, force: true })
-          throw new Error(
-            `${remote} is not a Holi vault. Create a new vault instead of adopting this repo.`,
-          )
-        }
-        await (deps.prepareClone ?? prepareManagedClone)(repo.root)
-        await deps.seed(repo.root)
-        // A new vault's README, beside the seed so it lands in the first commit.
-        // Not a once-seed file: it is written from this vault's own answer. Never
-        // over one that is already there (`wx`).
-        if (opts.readme !== undefined) {
-          await writeFile(join(repo.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
-            (err: NodeJS.ErrnoException) => {
-              if (err.code !== 'EEXIST') throw err
-            },
-          )
-        }
-        await deps.registry.add({
-          remote,
-          path: repo.root,
-          name: repoName(remote),
-          lastOpenedAt: now(),
-        })
-      })
-      deps.plugins.setDisplayed(remote)
-      await deps.plugins.reconcile(active, 'open')
-      deps.opened?.(remote)
+      const active = await deps.host.open(
+        remote,
+        async (coldStart) => {
+          if (!coldStart) return
+          const { repo, outcome } = await ensureClone({
+            root: deps.vaultRoot,
+            remote,
+            url: url ?? cloneUrlFor(remote),
+            deps: { token: () => deps.session.token() },
+          })
+          // Validate before any preparation or seed side effects. A rejected clone
+          // is never entered into the registry.
+          if (opts.requireVault && !(await isVaultClone(repo.root))) {
+            if (outcome.kind === 'cloned') await rm(repo.root, { recursive: true, force: true })
+            throw new Error(
+              `${remote} is not a Holi vault. Create a new vault instead of adopting this repo.`,
+            )
+          }
+          await (deps.prepareClone ?? prepareManagedClone)(repo.root)
+          await deps.seed(repo.root)
+          // A new vault's README, beside the seed so it lands in the first commit.
+          // Not a once-seed file: it is written from this vault's own answer. Never
+          // over one that is already there (`wx`).
+          if (opts.readme !== undefined) {
+            await writeFile(join(repo.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
+              (err: NodeJS.ErrnoException) => {
+                if (err.code !== 'EEXIST') throw err
+              },
+            )
+          }
+          await deps.registry.add({
+            remote,
+            path: repo.root,
+            name: repoName(remote),
+            lastOpenedAt: now(),
+          })
+        },
+        async (runtime) => {
+          deps.plugins.setDisplayed(remote)
+          await deps.plugins.reconcile(runtime, 'open')
+          deps.opened?.(remote)
+        },
+      )
       return await active.snapshot()
     } finally {
       finishTransition()
@@ -568,8 +612,8 @@ export function createRouter(deps: RouterDeps) {
    * one — a second walk could only disagree with what the renderer already has —
    * and a fresh scan otherwise. */
   async function snapshotFor(remote: string): Promise<VaultSnapshot> {
-    const active = deps.host.active()
-    if (active?.remote === remote) return active.snapshot()
+    const active = deps.host.get(remote)
+    if (active !== null) return active.snapshot()
     const root = await rootFor(remote)
     return scanVault(root, await deps.plugins.scanClaimsFor(root))
   }
@@ -665,8 +709,8 @@ export function createRouter(deps: RouterDeps) {
    * than being committed from here, where its pre-commit hook has no endpoint.
    */
   async function settleVault(remote: string): Promise<{ ahead: number; dirty: boolean }> {
-    const active = deps.host.active()
-    if (active?.remote === remote) {
+    const active = deps.host.get(remote)
+    if (active !== null) {
       await active.commitNow()
       await active.pushNow()
       const { ahead, dirty } = await active.repo.status()
@@ -712,9 +756,7 @@ export function createRouter(deps: RouterDeps) {
     const finishTransition = beginMdxTrustTransition()
     try {
       const root = await rootFor(remote)
-      await deps.host.close(remote)
-      await deps.trashItem(root)
-      await deps.registry.remove(remote)
+      await deps.host.remove(remote, () => deps.trashItem(root))
       await deps.plugins.syncBackground()
     } finally {
       finishTransition()
@@ -860,31 +902,38 @@ export function createRouter(deps: RouterDeps) {
         // Opening is what starts the watcher and the sync loop — the snapshot
         // is a by-product, and comes from the vault that is now live rather
         // than from a second read that could already disagree with it.
-        const root = await rootFor(input.remote)
-        /**
-         * Seed on **open**, not only on clone, for what an open may still
-         * do: create a missing once-file and merge `.claude/settings.json`.
-         * Skills and hooks are written only at creation.
-         *
-         * Before `host.open`, for `addVault`'s reason: nothing can be committed
-         * ahead of the `.gitignore`.
-         */
-        if (deps.host.get(input.remote) === null) {
-          await deps.host.prepare(input.remote, (coldStart) =>
-            coldStart ? (deps.prepareClone ?? prepareManagedClone)(root) : Promise.resolve(),
-          )
+        try {
+          const root = await rootFor(input.remote)
+          /**
+           * Seed on **open**, not only on clone, for what an open may still
+           * do: create a missing once-file and merge `.claude/settings.json`.
+           * Skills and hooks are written only at creation.
+           *
+           * Before `host.open`, for `addVault`'s reason: nothing can be committed
+           * ahead of the `.gitignore`.
+           */
+          await deps.host.prepare(input.remote, async (coldStart) => {
+            if (coldStart) await (deps.prepareClone ?? prepareManagedClone)(root)
+            await deps.seed(root)
+          })
+          await deps.registry.touch(input.remote, now())
+          if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
+          const active = await deps.host.open(input.remote, undefined, async (runtime) => {
+            if (revision !== vaultOpenRevision) return
+            deps.plugins.setDisplayed(input.remote)
+            await deps.plugins.reconcile(runtime, 'open')
+            if (revision === vaultOpenRevision) deps.opened?.(input.remote)
+          })
+          if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
+          if (revision === vaultOpenRevision) completedVaultOpenRevision = revision
+          return active.snapshot()
+        } catch (error) {
+          // A failed open still settles this activation attempt. Leaving its
+          // revision permanently incomplete would fence reads from the still-
+          // active vault until another successful open.
+          if (revision === vaultOpenRevision) completedVaultOpenRevision = revision
+          throw error
         }
-        await deps.seed(root)
-        await deps.registry.touch(input.remote, now())
-        if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
-        const active = await deps.host.open(input.remote)
-        if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
-        deps.plugins.setDisplayed(input.remote)
-        await deps.plugins.reconcile(active, 'open')
-        if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
-        deps.opened?.(input.remote)
-        if (revision === vaultOpenRevision) completedVaultOpenRevision = revision
-        return active.snapshot()
       }),
 
     add: t.procedure
@@ -917,7 +966,7 @@ export function createRouter(deps: RouterDeps) {
         // a "vault" that exists only locally is not one anybody can be invited
         // to. A brand-new repo should not wait out the coalesce timer to become
         // shareable, so kick the push explicitly.
-        const active = deps.host.active()
+        const active = deps.host.get(repo.remote)
         if (active !== null) {
           await active.commitNow()
           await active.pushNow()
@@ -941,7 +990,7 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }) => {
         const finishTransition = beginMdxTrustTransition()
         try {
-          await deps.registry.remove(input.remote)
+          await deps.host.remove(input.remote)
           await deps.plugins.syncBackground()
         } finally {
           finishTransition()
@@ -1194,6 +1243,7 @@ export function createRouter(deps: RouterDeps) {
     requestedRemote: string,
   ): boolean {
     return (
+      deps.mdxApplicationReady?.() !== false &&
       deps.session.generation === context.accountGeneration &&
       String(deps.session.viewer?.accountId) === context.accountId &&
       context.remote === canonicalGitHubRemote(requestedRemote) &&
@@ -1211,13 +1261,28 @@ export function createRouter(deps: RouterDeps) {
     },
     authorize: (identity, remote) =>
       trustContextCurrent(identity as typeof trustContext & {}, remote),
-    root: rootFor,
+    root: async (remote, identity) => {
+      const active = identity.active as ActiveVault
+      const [registeredRoot, activeRoot] = await Promise.all([
+        rootFor(remote).then(realpath),
+        realpath(active.root),
+      ])
+      if (registeredRoot !== activeRoot) throw new Error('MDX vault root changed')
+      return activeRoot
+    },
+    rootCurrent: (identity, root) => realpathSync((identity.active as ActiveVault).root) === root,
+    external: deps.mdxConsent && {
+      consent: deps.mdxConsent,
+      fetch: deps.mdxExternalFetch,
+      changed: deps.onMdxResourcesChanged,
+    },
     trusted: (identity) =>
       deps.mdxTrust?.status({ accountId: identity.accountId, remote: identity.remote }) ??
       Promise.resolve(false),
     createResourceOwner: (isCurrent) => deps.mdxCompiler!.createOwner(isCurrent),
     retireResourceOwner: (owner) => deps.mdxCompiler!.retireOwner(owner),
-    compile: (owner, source, signal) => deps.mdxCompiler!.compile(owner, source, signal),
+    inspect: (owner, source, signal, format, settings) =>
+      deps.mdxCompiler!.inspect(owner, source, signal, format, settings),
   })
   function beginMdxTrustTransition(): () => void {
     mdxTrustTransition += 1
@@ -1234,12 +1299,17 @@ export function createRouter(deps: RouterDeps) {
   }
 
   deps.session.onGenerationChange(() => mdxDiagnostics.invalidate())
-  deps.onMdxDiagnosticsInvalidate?.(() => mdxDiagnostics.invalidate())
+  deps.onMdxDiagnosticsInvalidate?.((retireDocument = true) => {
+    mdxTrustTransitionEpoch++
+    if (retireDocument) trustContext = null
+    mdxDiagnostics.invalidate()
+    deps.mdxCompiler?.invalidate()
+  })
   deps.onMdxDiagnosticsClose?.(() => mdxDiagnostics.close())
 
   const mdxTrust = t.router({
     status: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
-      if (mdxTrustTransition > 0)
+      if (mdxTrustTransition > 0 || deps.mdxApplicationReady?.() === false)
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Vault context changed' })
       const viewer = deps.session.viewer
       if (
@@ -1264,6 +1334,7 @@ export function createRouter(deps: RouterDeps) {
       const current = () =>
         mdxTrustTransition === 0 &&
         mdxTrustTransitionEpoch === transitionEpoch &&
+        deps.mdxApplicationReady?.() !== false &&
         deps.session.generation === accountGeneration &&
         deps.session.viewer?.accountId === viewer.accountId &&
         deps.host.active() === active &&
@@ -1335,9 +1406,51 @@ export function createRouter(deps: RouterDeps) {
         return { lease: value.lease, generation: value.generation as number, source: value.source }
       })
       .mutation(({ input }) => mdxDiagnostics.compile(input)),
+    compileModules: t.procedure
+      .input((raw: unknown) => {
+        const value = raw as { lease?: unknown; generation?: unknown; source?: unknown }
+        if (
+          typeof value?.lease !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(value.lease) ||
+          typeof value.source !== 'string' ||
+          value.source.length > 256 * 1024 ||
+          !Number.isSafeInteger(value.generation) ||
+          (value.generation as number) <= 0
+        )
+          throw new Error('invalid MDX module compilation')
+        return { lease: value.lease, generation: value.generation as number, source: value.source }
+      })
+      .mutation(({ input }) => mdxDiagnostics.compileModules(input)),
+    acquireArtifact: t.procedure
+      .input((raw: unknown) => {
+        const value = raw as { lease?: unknown; generation?: unknown; id?: unknown }
+        if (
+          typeof value?.lease !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(value.lease) ||
+          typeof value.id !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(value.id) ||
+          !Number.isSafeInteger(value.generation) ||
+          (value.generation as number) <= 0
+        )
+          throw new Error('invalid MDX artifact acquisition')
+        return { lease: value.lease, generation: value.generation as number, id: value.id }
+      })
+      .query(({ input }) => mdxDiagnostics.acquireArtifact(input)),
     releaseDiagnosticsLease: t.procedure
       .input(fields({ lease: 'string' }))
       .mutation(({ input }) => mdxDiagnostics.release(input)),
+    externalResources: t.procedure
+      .input(fields({ lease: 'string' }))
+      .query(({ input }) => mdxDiagnostics.externalResources(input)),
+    approveExternalResource: t.procedure
+      .input(fields({ lease: 'string', requestId: 'string' }))
+      .mutation(({ input }) => mdxDiagnostics.approveExternalResource(input)),
+    rejectExternalResource: t.procedure
+      .input(fields({ lease: 'string', requestId: 'string' }))
+      .mutation(({ input }) => mdxDiagnostics.rejectExternalResource(input)),
+    revokeExternalResource: t.procedure
+      .input(fields({ lease: 'string', grantId: 'string' }))
+      .mutation(({ input }) => mdxDiagnostics.revokeExternalResource(input)),
   })
 
   async function mutateTrust(
@@ -1389,6 +1502,15 @@ export function createRouter(deps: RouterDeps) {
   }
 
   const notes = t.router({
+    directories: t.procedure.input(pathsInput).query(async ({ input }) => {
+      const directories: string[] = []
+      for (const path of input.paths) {
+        const abs = await onDisk(input.remote, path)
+        if ((await stat(abs)).isDirectory()) directories.push(path)
+      }
+      return directories
+    }),
+
     read: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(async ({ input }): Promise<string> => {
@@ -1524,18 +1646,21 @@ export function createRouter(deps: RouterDeps) {
       .query(async ({ input }) => scanLinks(await rootFor(input.remote), safe(input.path))),
 
     // The vault's notes and the links between them, for the graph view. Hidden
-    // files only when the tree shows them; memory always, and never its
+    // files only when the tree shows them; memory when enabled, and never its
     // generated index, which links every memory and would only draw a hub.
     graph: t.procedure
       .input(fields({ remote: 'string', hidden: 'boolean' }))
-      .query(async ({ input }) =>
-        buildLinkGraph(
-          await rootFor(input.remote),
+      .query(async ({ input }) => {
+        const root = await rootFor(input.remote)
+        const memoryEnabled = (await readVaultSettings(root)).agentMemory
+        return buildLinkGraph(
+          root,
           (p) =>
             p !== MEMORY_INDEX &&
+            (memoryEnabled || !p.startsWith(`${MEMORY_DIR}/`)) &&
             (input.hidden || !isHiddenPath(p) || p.startsWith(`${MEMORY_DIR}/`)),
-        ),
-      ),
+        )
+      }),
 
     // Move the file AND rewrite every inbound [[link]] in one pass. The
     // move-half alone silently breaks links, so the two are one procedure. The
@@ -1945,6 +2070,48 @@ export function createRouter(deps: RouterDeps) {
         return { before, after }
       }),
 
+    /** Compare exact immutable revisions without substituting HEAD or a parent. */
+    compareRevisions: t.procedure
+      .input(fields({ remote: 'string', path: 'string', before: 'string', after: 'string' }))
+      .query(
+        async ({
+          input,
+        }): Promise<RevisionComparison | { kind: 'unavailable'; reason: 'stale' }> => {
+          if (
+            !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(input.before) ||
+            !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(input.after)
+          ) {
+            throw new TRPCError({ code: 'BAD_REQUEST', message: 'Invalid commit object id' })
+          }
+          const active = activeOrThrow()
+          if (active.remote !== input.remote) throw new TRPCError({ code: 'PRECONDITION_FAILED' })
+          const rel = safe(input.path)
+          if (isSecretPath(rel))
+            throw new TRPCError({ code: 'BAD_REQUEST', message: 'Secret paths cannot be compared' })
+          const accountGeneration = deps.session.generation
+          const accountId = String(deps.session.viewer?.accountId)
+          const openRevision = vaultOpenRevision
+          const transitionEpoch = mdxTrustTransitionEpoch
+          const root = active.repo.root
+          if (mdxTrustTransition > 0 || completedVaultOpenRevision !== openRevision)
+            return { kind: 'unavailable', reason: 'stale' }
+          const result = await compareRevisions(root, rel, input.before, input.after)
+          if (
+            mdxTrustTransition > 0 ||
+            mdxTrustTransitionEpoch !== transitionEpoch ||
+            deps.session.generation !== accountGeneration ||
+            String(deps.session.viewer?.accountId) !== accountId ||
+            deps.host.active() !== active ||
+            active.remote !== input.remote ||
+            active.repo.root !== root ||
+            vaultOpenRevision !== openRevision ||
+            completedVaultOpenRevision !== openRevision
+          )
+            return { kind: 'unavailable', reason: 'stale' }
+          return result
+        },
+      ),
+
     /** Restore writes the old content as a **new commit**, never a rewrite of
      *  history (docs/features/history.md). Lands as an autosave `Update`
      *  commit. */
@@ -2067,16 +2234,14 @@ export function createRouter(deps: RouterDeps) {
         // turned off stops now, not at the vault's next open.
         if ('plugins' in committed.patch || 'plugins' in local.patch) {
           deps.plugins.invalidate(input.remote)
-          if (deps.host.active()?.remote === input.remote) {
-            const active = deps.host.active()
-            if (active !== null) await deps.plugins.reconcile(active, 'settings')
+          const active = deps.host.get(input.remote)
+          if (active !== null) {
+            await deps.plugins.reconcile(active, 'settings')
           } else {
             await deps.seed(root)
           }
-          // Which files are claimed follows the plugins, so the open vault's
-          // snapshot is scanned again now rather than at its next change.
-          const active = deps.host.active()
-          if (active?.remote === input.remote) {
+          // Refresh the addressed runtime's claims, even while another vault is displayed.
+          if (active !== null) {
             await active.refresh().catch((err) => console.error('[router] rescan:', err))
           }
         }
@@ -2300,8 +2465,8 @@ export function createRouter(deps: RouterDeps) {
     create: t.procedure
       .input((raw: unknown) => ({ ...fields({ remote: 'string' })(raw), ...sizeOf(raw) }))
       .mutation(({ input }): TerminalOpened => {
-        const active = deps.host.active()
-        if (active === null || active.remote !== input.remote) {
+        const active = deps.host.get(input.remote)
+        if (active === null) {
           return { ok: false, message: 'That vault is not open.' }
         }
         return terminalsOrThrow().create({
@@ -2398,6 +2563,110 @@ export function createRouter(deps: RouterDeps) {
           if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string'))
             throw new TRPCError({ code: 'BAD_REQUEST', message: 'Invalid subscription paths.' })
           return subscriptions.list(remote, root, paths)
+        }),
+      readForDisplay: t.procedure
+        .input(fields({ remote: 'string', path: 'string' }))
+        .query(async ({ input }) => {
+          if (subscriptions === null)
+            throw new TRPCError({
+              code: 'INTERNAL_SERVER_ERROR',
+              message: 'Subscriptions are unavailable.',
+            })
+          const active = activeOrThrow()
+          if (active.remote !== input.remote)
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: 'The vault changed; retry in the active vault.',
+            })
+          const accountId = deps.session.viewer?.accountId ?? null
+          const accountGeneration = deps.session.generation
+          const openRevision = vaultOpenRevision
+          const scopeSnapshot = subscriptions.coveringScopeNow(active.remote, input.path)
+          const scope = scopeSnapshot?.scope ?? null
+          return subscriptionReceipts.capture({
+            repo: active.repo,
+            root: active.root,
+            remote: active.remote,
+            path: input.path,
+            scope,
+            valid: () =>
+              deps.host.active() === active &&
+              vaultOpenRevision === openRevision &&
+              completedVaultOpenRevision === openRevision &&
+              accountId !== null &&
+              (deps.session.viewer?.accountId ?? null) === accountId &&
+              deps.session.generation === accountGeneration &&
+              scopeSnapshot?.isCurrent() === true,
+          })
+        }),
+      acknowledgeDisplay: t.procedure
+        .input(fields({ remote: 'string', path: 'string', receipt: 'string' }))
+        .mutation(async ({ input }) => {
+          if (subscriptions === null || seenRevisions === null)
+            throw new TRPCError({
+              code: 'INTERNAL_SERVER_ERROR',
+              message: 'Subscriptions are unavailable.',
+            })
+          const active = activeOrThrow()
+          if (active.remote !== input.remote)
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: 'The vault changed; retry in the active vault.',
+            })
+          const accountId = deps.session.viewer?.accountId ?? null
+          const accountGeneration = deps.session.generation
+          const scope = subscriptions.coveringScopeNow(active.remote, input.path)?.scope ?? null
+          if (scope === null)
+            throw new TRPCError({
+              code: 'NOT_FOUND',
+              message: 'This path is not explicitly subscribed.',
+            })
+          const consumed = subscriptionReceipts.consume(input.receipt, {
+            remote: active.remote,
+            root: active.root,
+            path: input.path,
+            scope: JSON.stringify(scope),
+          })
+          if (consumed === null)
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: 'The display receipt is invalid or expired.',
+            })
+          const nowActive = deps.host.active()
+          if (
+            nowActive !== active ||
+            (deps.session.viewer?.accountId ?? null) !== accountId ||
+            deps.session.generation !== accountGeneration ||
+            JSON.stringify(subscriptions.coveringScopeNow(active.remote, input.path)?.scope) !==
+              JSON.stringify(scope)
+          )
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message: 'The vault, account, or subscription changed; retry in the active vault.',
+            })
+          let proofHead: string | null = null
+          return seenRevisions.acknowledge(
+            active.remote,
+            input.path,
+            consumed.revision,
+            async (ancestor, descendant) => {
+              return active.repo.isAncestor(ancestor, descendant)
+            },
+            {
+              stillOwned: async () => {
+                if (!consumed.valid()) return false
+                const head = await active.repo.historicalHead()
+                if (head.kind !== 'commit') return false
+                const validatedHead = repositoryHead(active.root)
+                if (validatedHead === null || validatedHead !== head.sha) return false
+                if (!(await active.repo.isAncestor(consumed.revision, validatedHead))) return false
+                proofHead = validatedHead
+                return consumed.valid() && repositoryHead(active.root) === validatedHead
+              },
+              publishOwned: () =>
+                proofHead !== null && consumed.valid() && repositoryHead(active.root) === proofHead,
+            },
+          )
         }),
       changes: t.procedure
         .input(fields({ remote: 'string', path: 'string' }))

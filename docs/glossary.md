@@ -6,7 +6,8 @@ Canonical terms. When a word is ambiguous, this file wins. Definitions only.
 
 A GitHub repository, cloned locally, holding markdown documents, tasks and agent config. Its
 identity is its remote (`owner/repo`); there is no vault id. A **personal vault** has one
-collaborator, a **shared vault** several.
+collaborator, a **shared vault** several. Each usable managed vault remains active in Holi
+regardless of which one the UI currently displays.
 
 ### Managed vault root
 
@@ -92,9 +93,11 @@ reconcile.
 
 ### Wiki-link
 
-`[[folder/note.md]]`, optionally `[[path|Label]]`. The only link grammar inside the vault, for notes
-and tasks alike (a **Holi link** points in from outside). Renaming a file rewrites inbound links. See
-[wiki-links](features/wiki-links.md).
+`[[folder/note.md]]`, optionally `[[path|Label]]`. A vault-relative link for
+notes and tasks, tracked for inbound references and rewritten on rename or move.
+Ordinary Markdown links also navigate inside the editor, but are not wiki-links
+and do not receive that tracking or rewriting. A **Holi link** points in from
+outside. See [wiki-links](features/wiki-links.md) and [editor](features/editor.md).
 
 ### Holi link
 

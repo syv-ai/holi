@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
-import { test } from 'vitest'
+import { test, afterAll } from 'vitest'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { runVaultFormatCorpus } from '@holi/shared/vault-format'
 import {
   moveCrashCases,
   runCommand,
+  whileCommandPending,
   validateMoveCheckpoint,
   moveCheckpointState,
   validateMoveCheckpointState,
@@ -17,16 +22,18 @@ import { stagingDirectory } from '../app/storage-staging'
 
 const runId = '11111111-1111-1111-1111-111111111111'
 const corpus = runVaultFormatCorpus((text) => new TextEncoder().encode(text))
+const fixture = mkdtempSync(join(tmpdir(), 'holi-719-host-'))
+afterAll(() => rmSync(fixture, { recursive: true, force: true }))
 const context = {
   runId,
   launchedAt: 100,
   now: 200,
   osVersion: '26.2',
-  storageRoot: '/sandbox/Documents',
-  library: '/sandbox/Library',
+  storageRoot: join(fixture, 'Documents'),
+  library: join(fixture, 'Library'),
 }
 const rawNames = ['Café.md', 'Cafe\u0301.md'].map((name, index) => ({
-  root: `/sandbox/Documents/holi-raw-${runId}-${index}`,
+  root: `${context.storageRoot}/holi-raw-${runId}-${index}`,
   name,
   names: [name],
   aliasRejected: true,
@@ -41,6 +48,7 @@ const report = {
   nativeFilenameSpellings: true,
   runId,
   platform: 'ios',
+  foundationModels: 'available',
   osVersion: '26.2',
   startedAt: 110,
   finishedAt: 120,
@@ -73,6 +81,13 @@ const report = {
     helpersDisabled: true,
     remoteConstrained: true,
     unsafeConfigRejected: true,
+    queuedFetchDuringSave: true,
+    queuedFetchFinalBytes: true,
+    conflictingMoveFetchRejected: true,
+    conflictingMoveBytesPreserved: true,
+    conflictingMoveJournalPreserved: true,
+    conflictingMoveRoot: join(context.storageRoot, `holi-git-move-recovery-${runId}`),
+    conflictingMoveJournalName: 'move-30000000-0000-4000-8000-000000000719.json',
   },
   storage: {
     schemaVersion: 3,
@@ -91,16 +106,16 @@ const report = {
     symlinkRejected: true,
     finalBytes: 'winner A',
   },
-  storageRoot: `/sandbox/Documents/holi-storage-check-${runId}`,
+  storageRoot: `${context.storageRoot}/holi-storage-check-${runId}`,
   prefixNamespace: (() => {
-    const prefix = `/sandbox/Documents/holi-prefix-${runId}-`
+    const prefix = `${context.storageRoot}/holi-prefix-${runId}-`
     const rootA = `${prefix}${'a'.repeat((32 - (Buffer.byteLength(prefix) % 32)) % 32)}`
     const rootB = `${rootA}x`
     return {
       rootA,
       rootB,
-      privateA: stagingDirectory('/sandbox/Library', rootA),
-      privateB: stagingDirectory('/sandbox/Library', rootB),
+      privateA: stagingDirectory(context.library, rootA),
+      privateB: stagingDirectory(context.library, rootB),
       bytesA: 'root A saved',
       bytesB: 'root B bytes',
       malformedReadRejected: true,
@@ -112,10 +127,84 @@ const report = {
   })(),
 }
 
+const contentionRoot = join(context.storageRoot, `holi-git-${runId}-operation-gate`)
+mkdirSync(contentionRoot, { recursive: true })
+writeFileSync(join(contentionRoot, 'gate.md'), 'after')
+const recoveryRoot = report.git.conflictingMoveRoot
+const journalPath = join(
+  stagingDirectory(context.library, recoveryRoot),
+  report.git.conflictingMoveJournalName,
+)
+mkdirSync(recoveryRoot, { recursive: true })
+mkdirSync(stagingDirectory(context.library, recoveryRoot), { recursive: true })
+writeFileSync(join(recoveryRoot, 'from.md'), 'newer user bytes')
+const expectedJournal = JSON.stringify({
+  schema: 2,
+  root: recoveryRoot,
+  operationId: '30000000-0000-4000-8000-000000000719',
+  from: 'from.md',
+  to: 'to.md',
+  changes: [
+    { path: 'from.md', before: [...Buffer.from('original bytes')], after: null },
+    { path: 'to.md', before: null, after: [...Buffer.from('original bytes')] },
+  ],
+})
+writeFileSync(journalPath, expectedJournal)
+
+test('host rejects journal tampering and overwritten destination despite reported success', () => {
+  for (const mutate of [
+    (value) => {
+      value.schema = 1
+    },
+    (value) => {
+      value.operationId = runId
+    },
+    (value) => {
+      value.changes[0].before[0] ^= 1
+    },
+  ]) {
+    const changed = JSON.parse(expectedJournal)
+    mutate(changed)
+    writeFileSync(journalPath, JSON.stringify(changed))
+    try {
+      assert.throws(() => validateReport(report, context))
+    } finally {
+      writeFileSync(journalPath, expectedJournal)
+    }
+  }
+  writeFileSync(join(recoveryRoot, 'to.md'), 'overwritten')
+  try {
+    assert.throws(() => validateReport(report, context))
+  } finally {
+    rmSync(join(recoveryRoot, 'to.md'))
+  }
+  rmSync(journalPath)
+  try {
+    assert.throws(() => validateReport(report, context))
+  } finally {
+    writeFileSync(journalPath, expectedJournal)
+  }
+})
+
 test('host accepts only fresh complete native evidence for every bundled case', () => {
   assert.ok(corpus.total > 0)
   assert.equal(corpus.failed, 0)
   validateReport(report, context)
+})
+
+test('host requires valid foundation model evidence but accepts SDK unavailability reasons', () => {
+  for (const evidence of [undefined, 'not-a-native-reason']) {
+    const candidate = { ...report, foundationModels: evidence }
+    if (evidence === undefined) delete candidate.foundationModels
+    assert.throws(() => validateReport(candidate, context))
+  }
+  for (const foundationModels of [
+    'device-not-eligible',
+    'apple-intelligence-not-enabled',
+    'model-not-ready',
+    'unknown',
+  ])
+    validateReport({ ...report, foundationModels }, context)
 })
 
 for (const [name, mutate] of [
@@ -340,8 +429,16 @@ for (const [name, mutate] of [
 
 test('host rejects absent, incomplete or nonportable shared graph evidence', () => {
   const graph = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     resources: [
+      '@lezer/common',
+      '@lezer/highlight',
+      '@lezer/markdown',
+      'entities/decode',
+      'entities/decode-codepoint',
+      'entities/decode-data-html',
+      'entities/decode-data-xml',
+      'markdown-move-links.ts',
       'mobile-path-safety.ts',
       'path-safety.ts',
       'vault-format.ts',
@@ -349,6 +446,26 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
       'wiki-links.ts',
     ],
     edges: [
+      { from: 'markdown-move-links.ts', request: 'entities/decode', to: 'entities/decode' },
+      {
+        from: 'entities/decode',
+        request: './decode-codepoint.js',
+        to: 'entities/decode-codepoint',
+      },
+      {
+        from: 'entities/decode',
+        request: './generated/decode-data-html.js',
+        to: 'entities/decode-data-html',
+      },
+      {
+        from: 'entities/decode',
+        request: './generated/decode-data-xml.js',
+        to: 'entities/decode-data-xml',
+      },
+      { from: 'markdown-move-links.ts', request: '@lezer/markdown', to: '@lezer/markdown' },
+      { from: '@lezer/markdown', request: '@lezer/common', to: '@lezer/common' },
+      { from: '@lezer/markdown', request: '@lezer/highlight', to: '@lezer/highlight' },
+      { from: '@lezer/highlight', request: '@lezer/common', to: '@lezer/common' },
       { from: 'mobile-path-safety.ts', request: './path-safety', to: 'path-safety.ts' },
       { from: 'vault-format.ts', request: './path-safety', to: 'path-safety.ts' },
       { from: 'vault-format.ts', request: './vault-format.v1.json', to: 'vault-format.v1.json' },
@@ -356,13 +473,103 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
   }
   validateSharedGraph(graph)
   for (const patch of [
-    { schemaVersion: 2 },
+    { schemaVersion: 1 },
     { resources: [] },
     { edges: [] },
     { resources: [...graph.resources, 'path-safety-node.ts'] },
     { edges: [...graph.edges, { from: 'vault-format.ts', request: 'node:fs', to: 'polyfill.js' }] },
   ])
     assert.throws(() => validateSharedGraph({ ...graph, ...patch }))
+})
+
+test('pending-command observation skips completed commands and drains started diagnostics', async () => {
+  let observed = false
+  assert.equal(
+    await whileCommandPending(
+      Promise.resolve('done'),
+      () => {
+        observed = true
+      },
+      20,
+    ),
+    'done',
+  )
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(observed, false)
+
+  let finishCommand
+  let finishObservation
+  const command = new Promise((resolve) => {
+    finishCommand = resolve
+  })
+  const drained = new Promise((resolve) => {
+    finishObservation = resolve
+  })
+  let started
+  const result = whileCommandPending(
+    command,
+    () => {
+      started = true
+      return drained
+    },
+    1,
+  )
+  while (!started) await new Promise((resolve) => setTimeout(resolve, 1))
+  finishCommand('launched')
+  let settled = false
+  result.then(() => {
+    settled = true
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false)
+  finishObservation()
+  assert.equal(await result, 'launched')
+})
+
+test('pending-command settlement aborts and drains owned diagnostic processes', async () => {
+  let finishCommand
+  let observationStarted
+  const started = new Promise((resolve) => {
+    observationStarted = resolve
+  })
+  const command = new Promise((resolve) => {
+    finishCommand = resolve
+  })
+  const result = whileCommandPending(
+    command,
+    (signal) => {
+      observationStarted()
+      return runCommand(
+        process.execPath,
+        ['-e', 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000)'],
+        { signal },
+      )
+    },
+    1,
+  )
+  await started
+  finishCommand('original result')
+  assert.equal(await result, 'original result')
+})
+
+test('pending-command observation preserves command failure when diagnostics fail', async () => {
+  const failure = new Error('launch failed')
+  let rejectCommand
+  let started
+  const command = new Promise((_, reject) => {
+    rejectCommand = reject
+  })
+  const result = whileCommandPending(
+    command,
+    async () => {
+      started = true
+      throw new Error('diagnostic failed')
+    },
+    1,
+  )
+  while (!started) await new Promise((resolve) => setTimeout(resolve, 1))
+  rejectCommand(failure)
+  await assert.rejects(result, (error) => error === failure)
 })
 
 test('native move crash matrix covers every durable event and rejects forged checkpoint evidence', () => {
@@ -408,6 +615,8 @@ test('native move crash matrix covers every durable event and rejects forged che
     readyAt: 120,
     operationId: '22222222-2222-4222-8222-222222222222',
   }
+  const fixture = mkdtempSync(join(tmpdir(), 'holi-719-host-'))
+  afterAll(() => rmSync(fixture, { recursive: true, force: true }))
   const context = {
     runId,
     caseInfo,
@@ -453,6 +662,64 @@ test('host command failures and timeouts cannot pass', async () => {
   )
 })
 
+test.skipIf(process.platform === 'win32')(
+  'does not confirm build drainage while an escaped worker still holds the pipes',
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'holi770-drain-'))
+    const lease = join(root, 'worker-lease')
+    const stopped = join(root, 'worker-stopped')
+    const abort = new AbortController()
+    let ready = false
+    try {
+      writeFileSync(lease, '')
+      const worker = `
+        const { existsSync, writeFileSync } = require('node:fs');
+        if (!existsSync(${JSON.stringify(lease)})) process.exit(0);
+        const timer = setInterval(() => {
+          if (!existsSync(${JSON.stringify(lease)})) {
+            clearInterval(timer);
+            writeFileSync(${JSON.stringify(stopped)}, '');
+          }
+        }, 20);
+        setTimeout(() => process.exit(0), 5000).unref();
+        console.log('escaped worker ready');
+      `
+      const leader = `
+        require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(worker)}], {
+          detached: true, stdio: ['ignore', 'inherit', 'inherit'],
+        }).unref();
+        setInterval(() => {}, 1000);
+      `
+      await assert.rejects(
+        runCommand(process.execPath, ['-e', leader], {
+          signal: abort.signal,
+          timeout: 2000,
+          killGrace: 200,
+          drainProcessGroup: true,
+          onOutput(data) {
+            if (data.toString().includes('escaped worker ready')) {
+              ready = true
+              abort.abort()
+            }
+          },
+        }),
+        (error) => ready && error.drainUnconfirmed === true,
+      )
+    } finally {
+      abort.abort()
+      rmSync(lease, { force: true })
+      try {
+        if (ready) {
+          for (let i = 0; i < 50 && !existsSync(stopped); i++) await sleep(20)
+          assert.ok(existsSync(stopped), 'escaped worker did not acknowledge lease release')
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  },
+)
+
 test('native move checkpoint states reject interchangeable pre/post evidence', () => {
   const operationId = '22222222-2222-4222-8222-222222222222'
   const root = '/sandbox/Documents/holi-move-run'
@@ -464,7 +731,7 @@ test('native move checkpoint states reject interchangeable pre/post evidence', (
       ]),
     )
   const journal = {
-    schema: 2,
+    schema: 3,
     root,
     operationId,
     from: 'from.md',

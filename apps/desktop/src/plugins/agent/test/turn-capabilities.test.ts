@@ -31,6 +31,7 @@ afterAll(cleanupFixtures)
 async function rig(remote = REMOTE) {
   const root = await makeClone(await makeRemote())
   const table = agentCapabilities({
+    presentationLease: () => () => true,
     sessions: {} as never,
     own: {} as never,
     jobs: {} as never,
@@ -132,7 +133,7 @@ describe('agent.turnFiles', () => {
       registry,
       rootFor: async (remote) =>
         remote === remoteA ? first.root : remote === remoteB ? second.root : null,
-      active: () => ({
+      get: () => ({
         remote: remoteB,
         root: second.root,
         snapshot: () => ({}) as never,

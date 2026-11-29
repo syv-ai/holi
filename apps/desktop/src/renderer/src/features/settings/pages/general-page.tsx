@@ -1,6 +1,7 @@
 /** General: what the vault is and where it lives, its agents and its repo's size. */
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
+  VAULT_SETTING_DESCRIPTORS,
   formatRepoSize,
   REPO_SIZE_LIMIT_KB,
   repoUsagePercent,
@@ -15,6 +16,8 @@ import { claudeFirstRunAtom } from '@/state/claude-first-run'
 import { useRepoSize } from '@/state/repo-usage'
 import { activeRemoteAtom, retrySyncAtom, syncStateAtom, vaultsAtom } from '@/state/vaults'
 import { ExternalLinkIcon, FolderOpenIcon, ShieldCheckIcon } from 'lucide-react'
+import { Switch } from '@/components/ui/switch'
+import { useVaultSettings } from '../use-vault-settings'
 import { SettingsGroup, SettingsFieldRow, SettingsRowsLoading } from '../settings-kit'
 import { AgentsCard } from './agents-card'
 import { openExternal } from '@/lib/open-external'
@@ -72,6 +75,7 @@ export function GeneralPage() {
   const retrySync = useSetAtom(retrySyncAtom)
   const agent = useAgentService()
   const firstRun = useSetAtom(claudeFirstRunAtom)
+  const { resolved, write } = useVaultSettings()
 
   if (entry === undefined) {
     return (
@@ -145,6 +149,32 @@ export function GeneralPage() {
         </SettingsFieldRow>
       </SettingsGroup>
       <AgentsCard />
+      <SettingsGroup
+        title="Vault tools"
+        description="Optional agent features available in this vault. Each can be turned off independently."
+      >
+        {resolved === null ? (
+          <SettingsRowsLoading rows={3} label="Reading the settings" />
+        ) : (
+          (['agentInbox', 'agentHistory', 'agentMemory'] as const).map((key) => {
+            const descriptor = VAULT_SETTING_DESCRIPTORS.find((row) => row.key === key)!
+            return (
+              <SettingsFieldRow
+                key={key}
+                title={descriptor.label}
+                description={descriptor.explanation}
+                htmlFor={`settings-${key}`}
+              >
+                <Switch
+                  id={`settings-${key}`}
+                  checked={resolved[key]}
+                  onCheckedChange={(on) => void write(key, on)}
+                />
+              </SettingsFieldRow>
+            )
+          })
+        )}
+      </SettingsGroup>
     </>
   )
 }

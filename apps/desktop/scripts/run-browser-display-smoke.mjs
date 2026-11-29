@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { constants, rmSync } from 'node:fs'
+import { constants, readdirSync, rmSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
@@ -34,9 +34,16 @@ const evidence = resolve(
 const fixture = join(desktop, 'scripts/browser-display-fixture')
 const appHintsOnly = process.env.HOLI_509_APP_HINTS_ONLY === '1'
 const appHintVideo = appHintsOnly && process.env.HOLI_509_RECORD_VIDEO === '1'
+const childVimAcceptance = process.env.HOLI_671_CHILD_VIM === '1'
 const hintsAcceptance = process.env.HOLI_524_HINTS === '1'
 const toolbarAcceptance = !appHintsOnly && (process.env.HOLI_553_UI === '1' || hintsAcceptance)
 const recordingPath = join(evidence, 'interaction.mp4')
+await mkdir(evidence, { recursive: true })
+assert.equal(
+  readdirSync(evidence).length,
+  0,
+  `native smoke evidence directory must be fresh: ${evidence}`,
+)
 const root = await mkdtemp(join(tmpdir(), 'holi-523-smoke-'))
 process.once('exit', () => rmSync(root, { recursive: true, force: true }))
 const ownedAppName = `HoliSmoke-app-hints-${process.pid}-${randomUUID()}.app`
@@ -45,7 +52,6 @@ let child
 let closed
 let log = ''
 try {
-  await mkdir(evidence, { recursive: true })
   if (appHintVideo) {
     for (const executable of ['ffmpeg', 'ffprobe'])
       execFileSync(executable, ['-version'], { timeout: 10_000, stdio: 'pipe' })
@@ -293,6 +299,13 @@ try {
         [
           'apps/desktop/src/plugins/browser/main/page-script.js',
           'apps/desktop/src/plugins/browser/main/pages.ts',
+          'apps/desktop/src/plugins/browser/main/child-frame-vim.ts',
+          'apps/desktop/src/plugins/browser/main/frame-addressing.ts',
+          'apps/desktop/src/plugins/browser/main/frame-context-runtime.ts',
+          'apps/desktop/src/plugins/browser/main/frame-context-metadata.ts',
+          'apps/desktop/src/plugins/browser/main/frame-context-native-probes.ts',
+          'apps/desktop/src/plugins/browser/main/frame-context-session-owner.ts',
+          'apps/desktop/src/plugins/browser/main/frame-context-cancellation.ts',
           'apps/desktop/src/plugins/browser/main/capabilities.ts',
           'apps/desktop/src/plugins/browser/renderer/browser-hints.ts',
           'apps/desktop/src/renderer/src/features/shell/host-hint-layer.tsx',
@@ -310,11 +323,15 @@ try {
       .digest('hex'),
   }
   delete env.ELECTRON_RUN_AS_NODE
-  const launch = spawn(launchBinary, [root], {
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
-  })
+  const launch = spawn(
+    launchBinary,
+    [...(childVimAcceptance ? ['--site-per-process'] : []), root],
+    {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    },
+  )
   child = launch
   child.stdout.on('data', (chunk) => {
     log += chunk
@@ -453,6 +470,8 @@ try {
     'production-app-frame-navigation-replacement-cannot-reach-hostbridge',
     'native-child-dom-removal-revokes-lease-and-suppresses-queued-bridge-reply',
     'root-renderer-reload-revokes-old-lease-and-fresh-frame-reads-own-note',
+    'integrated-stop-a-rejects-held-resource-capture-and-door-preserves-b-native-lease',
+    'integrated-restart-disable-reenable-a-preserves-b-app-door-and-native-origin',
     'native-svg-replacement-revokes-before-subsequent-capability-use-b',
     'revoked-app-lease-denied-b',
     'production-command-runner-result-a',
@@ -463,6 +482,24 @@ try {
     'foreign-window-app-request-denied-b',
   ])
     assert(result.checks.includes(check), `missing native check: ${check}`)
+  if (childVimAcceptance) {
+    for (const check of [
+      'native-child-vim-same-origin-frame-insert-report',
+      'native-child-vim-nested-oopif-and-duplicate-owner-isolation',
+      'native-child-vim-replacement-reset-and-preference-passthrough',
+      'native-child-vim-late-mode-result-cannot-outlive-disable',
+      'native-child-vim-held-normal-result-rejected-after-focus-aba',
+      'native-child-vim-stale-disable-rejected-after-enable',
+    ])
+      assert(result.checks.includes(check), `missing native child editing check: ${check}`)
+    const receipt = JSON.parse(await readFile(join(evidence, 'child-vim.json'), 'utf8'))
+    assert.equal(receipt.ok, true)
+    assert.equal(receipt.source, env.HOLI_553_SHA)
+    assert.equal(receipt.sourceHash, env.HOLI_553_SOURCE_HASH)
+    assert.equal(receipt.worktreeStatus, env.HOLI_553_STATUS)
+    for (const theme of ['light', 'dark'])
+      assert((await readFile(join(evidence, `child-vim-${theme}.png`))).length > 0)
+  }
   assert(
     result.checks.length >= (toolbarAcceptance ? 47 : 30),
     'native smoke produced too few assertions',
@@ -571,6 +608,7 @@ try {
       'vault-app-b.png',
       'app-frame-read-a.png',
       'app-frame-read-b.png',
+      'app-frame-b-after-a-teardown.png',
       'app-hints-light.png',
       'app-hints-dark.png',
     ],

@@ -1,4 +1,5 @@
 import { atom, type createStore } from 'jotai'
+import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 import { atomWithStorage } from 'jotai/utils'
 import { toast } from 'sonner'
 import { GITKEEP, type VaultEntry, type VaultSnapshot, emptyVaultSnapshot } from '@holi/shared'
@@ -13,7 +14,8 @@ import { tabPath } from './tab-descriptor'
 import { trpc } from '@/lib/trpc'
 // A cycle (`plugins` reads `activeRemoteAtom`), safe because neither module
 // reads the other's atoms until a store does.
-import { openDocumentAtom } from './open-document'
+import { openDocumentAtom, pendingHeadingAtom } from './open-document'
+import { revealInFilesAtom } from './reveal-in-files'
 // A cycle too (`document-runs` reads `activeRemoteAtom`), safe the same way.
 import { documentRunsAtom, documentUpgradesAtom, isRunLive } from './document-runs'
 import { settledRect } from '@/lib/settled-rect'
@@ -42,6 +44,7 @@ export const activeRemoteAtom = atom(
     if (get(activeRemoteValueAtom) === remote) return
     set(activeRemoteValueAtom, remote)
     set(activeRemoteRevisionAtom, (revision) => revision + 1)
+    set(advanceNavigationEpochAtom)
     set(openedRemoteAtom, null)
     set(documentRunsAtom, {})
   },
@@ -205,6 +208,12 @@ export const readyVaultAtom = atom((get) => {
   return remote !== null && get(openedRemoteAtom) === remote ? { remote } : null
 })
 
+/** Ephemeral ownership of navigation, including a return to the same vault. */
+export const vaultNavigationKeyAtom = atom(
+  (get) =>
+    `${get(activeRemoteRevisionAtom)}:${get(documentOpenIntentAtom)}:${get(navigationEpochAtom)}`,
+)
+
 // Return main to the unchanged renderer selection, never depart from it. No
 // buffers or tabs are touched: a failed departure flush must retain dirty text.
 // Consuming the expected request deduplicates recovery; a newer request,
@@ -244,26 +253,28 @@ export const openVaultAtom = atom(
   async (
     get,
     set,
-    target: string | { remote: string; documentIntentId?: number },
+    target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number },
   ): Promise<boolean> => {
     const remote = typeof target === 'string' ? target : target.remote
     const documentIntentId = typeof target === 'string' ? undefined : target.documentIntentId
+    const navigationEpoch = typeof target === 'string' ? undefined : target.navigationEpoch
     const request = get(openRequestAtom) + 1
     set(openRequestAtom, request)
     const selectionRevision = get(activeRemoteRevisionAtom)
     set(attemptedOpenRevisionAtom, selectionRevision)
 
     // A cross-vault open (`onOpen` below) arrives with the old vault's editors
-    // still mounted: what was typed goes into the vault it was typed in, before
-    // that one closes. A switch from the vault menu flushed already
-    // (`applyVaultSwitchAtom`), and this finds nothing left to write.
+    // still mounted: what was typed goes into the vault it was typed in before
+    // changing the display. A switch from the vault menu flushed already
+    // (`switchVaultAtom`), and this finds nothing left to write.
     await flushAllBuffers()
     // A newer selection or open request owns the main-process transition now.
     // Do not switch the renderer or clear per-vault state for a stale request.
     if (
       get(openRequestAtom) !== request ||
       get(activeRemoteRevisionAtom) !== selectionRevision ||
-      (documentIntentId !== undefined && get(documentOpenIntentAtom) !== documentIntentId)
+      (documentIntentId !== undefined && get(documentOpenIntentAtom) !== documentIntentId) ||
+      (navigationEpoch !== undefined && get(navigationEpochAtom) !== navigationEpoch)
     )
       return false
 
@@ -273,9 +284,17 @@ export const openVaultAtom = atom(
     if (
       get(openRequestAtom) !== request ||
       get(activeRemoteRevisionAtom) !== selectionRevision ||
-      (documentIntentId !== undefined && get(documentOpenIntentAtom) !== documentIntentId)
-    )
+      (documentIntentId !== undefined && get(documentOpenIntentAtom) !== documentIntentId) ||
+      (navigationEpoch !== undefined && get(navigationEpochAtom) !== navigationEpoch)
+    ) {
+      if (navigationEpoch !== undefined)
+        await set(restoreSelectedVaultAtom, {
+          request,
+          revision: selectionRevision,
+          documentIntentId: documentIntentId ?? get(documentOpenIntentAtom),
+        })
       return false
+    }
 
     // Publish the cross-vault document-open selection only after main has opened
     // it. This lets VaultHost observe openedRemote alongside activeRemote and
@@ -348,22 +367,51 @@ export function subscribeToVault(
   store: JotaiStore,
   plugins: readonly RendererPlugin[] = [],
 ): () => void {
-  const offSnapshot = window.holi.vault.onSnapshot((snapshot) => store.set(snapshotAtom, snapshot))
-  const offSync = window.holi.vault.onSyncState((state) => store.set(syncStateAtom, state))
-  const offHeldBack = window.holi.vault.onHeldBack((files) => store.set(heldBackAtom, files))
-  const offCommitted = window.holi.vault.onCommitted((paths) =>
-    store.set(historyEpochsAtom, (e) => bumpHistoryEpochs(e, paths)),
+  const presentationByRemote = new Map<
+    string,
+    { syncState?: SyncState; heldBack?: HeldBackFile[] }
+  >()
+  const applyPresentation = (remote: string | null) => {
+    if (!remote) return
+    const cached = presentationByRemote.get(remote)
+    if (cached?.syncState !== undefined) store.set(syncStateAtom, cached.syncState)
+    if (cached?.heldBack !== undefined) store.set(heldBackAtom, cached.heldBack)
+  }
+  const offSelection = store.sub(activeRemoteAtom, () =>
+    applyPresentation(store.get(activeRemoteAtom)),
   )
+  const offSnapshot = window.holi.vault.onSnapshot(({ remote, snapshot }) => {
+    if (store.get(activeRemoteAtom) === remote) store.set(snapshotAtom, snapshot)
+  })
+  const offSync = window.holi.vault.onSyncState(({ remote, state }) => {
+    const cached = presentationByRemote.get(remote) ?? {}
+    cached.syncState = state
+    presentationByRemote.set(remote, cached)
+    if (store.get(activeRemoteAtom) === remote) store.set(syncStateAtom, state)
+  })
+  const offHeldBack = window.holi.vault.onHeldBack(({ remote, files }) => {
+    const cached = presentationByRemote.get(remote) ?? {}
+    cached.heldBack = files
+    presentationByRemote.set(remote, cached)
+    if (store.get(activeRemoteAtom) === remote) store.set(heldBackAtom, files)
+  })
+  const offCommitted = window.holi.vault.onCommitted(({ remote, paths }) => {
+    if (store.get(activeRemoteAtom) === remote)
+      store.set(historyEpochsAtom, (e) => bumpHistoryEpochs(e, paths))
+  })
   // Main asks for a path in a tab: a clicked reminder's task, `holi docs open`,
   // a Holi link. Cross-vault, the switch runs here, not in main, so
   // `activeRemoteAtom` stays truthful; the path opens once the new vault's
   // snapshot is in (`openVaultAtom` sets it before this resolves). A link's
   // heading is where the document's view puts the caret.
-  const offReminder = window.holi.vault.onOpen(({ remote, path, heading }) => {
+  const offReminder = window.holi.vault.onOpen(({ remote, path, heading, kind }) => {
     const targetRemote = remote || store.get(activeRemoteAtom)
     if (!targetRemote) return
+    if (kind === 'directory') store.set(pendingHeadingAtom, null)
     const id = store.get(documentOpenIntentAtom) + 1
     store.set(documentOpenIntentAtom, id)
+    store.set(advanceNavigationEpochAtom)
+    const arrivalNavigationEpoch = store.get(navigationEpochAtom)
 
     const revision = store.get(activeRemoteRevisionAtom)
     const reportError = (error: unknown) =>
@@ -376,12 +424,23 @@ export function subscribeToVault(
         .catch(reportError)
 
     if (targetRemote !== store.get(activeRemoteAtom)) {
-      const pending = store.set(openVaultAtom, { remote: targetRemote, documentIntentId: id })
+      const pending = store.set(openVaultAtom, {
+        remote: targetRemote,
+        documentIntentId: id,
+        ...(kind === 'directory' ? { navigationEpoch: arrivalNavigationEpoch } : {}),
+      })
       const request = store.get(openRequestAtom)
       void pending
         .then((landed) => {
           if (landed && store.get(documentOpenIntentAtom) === id)
-            store.set(openDocumentAtom, path, heading)
+            kind === 'directory'
+              ? store.set(revealInFilesAtom, {
+                  path,
+                  directory: true,
+                  remote: targetRemote,
+                  navigation: store.get(vaultNavigationKeyAtom),
+                })
+              : store.set(openDocumentAtom, path, heading)
         })
         .catch((error: unknown) => {
           reportError(error)
@@ -390,7 +449,14 @@ export function subscribeToVault(
           return restoreSelection(request)
         })
     } else {
-      store.set(openDocumentAtom, path, heading)
+      kind === 'directory'
+        ? store.set(revealInFilesAtom, {
+            path,
+            directory: true,
+            remote: targetRemote,
+            navigation: store.get(vaultNavigationKeyAtom),
+          })
+        : store.set(openDocumentAtom, path, heading)
       // Main may be opening another vault, or the initial open may not yet
       // have landed. Recover now; stale completions never start another loop.
       if (store.get(openedRemoteAtom) !== targetRemote)
@@ -403,6 +469,7 @@ export function subscribeToVault(
     // arrival does. openVaultAtom owns request ordering and flush/recovery.
     const id = store.get(documentOpenIntentAtom) + 1
     store.set(documentOpenIntentAtom, id)
+    store.set(advanceNavigationEpochAtom)
     const revision = store.get(activeRemoteRevisionAtom)
     const navigate = async (): Promise<void> => {
       // A ready same-vault notification only needs to dispatch its event. Reopening
@@ -464,15 +531,23 @@ export function subscribeToVault(
       (err: unknown) => window.holi.vault.located({ id, error: (err as Error).message }),
     )
   })
-  const tables = plugins.flatMap((p) =>
-    p.events === undefined ? [] : [[p.info.id, p.events] as const],
-  )
-  const offEvents = tables.map(([id, handlers]) =>
-    window.holi.plugin.on(id, ({ remote, name, payload }) => {
-      if (Object.hasOwn(handlers, name)) handlers[name]!({ remote, payload }, store)
-    }),
-  )
+  const offEvents = plugins.flatMap((plugin) => {
+    if (plugin.events === undefined && plugin.backgroundEvents === undefined) return []
+    return [
+      window.holi.plugin.on(plugin.info.id, ({ remote, name, payload }) => {
+        const background = plugin.backgroundEvents
+        const handlers =
+          background !== undefined && Object.hasOwn(background, name)
+            ? background
+            : remote === store.get(activeRemoteAtom)
+              ? plugin.events
+              : undefined
+        if (handlers && Object.hasOwn(handlers, name)) handlers[name]!({ remote, payload }, store)
+      }),
+    ]
+  })
   return () => {
+    offSelection()
     offSnapshot()
     offSync()
     offHeldBack()
