@@ -54,6 +54,7 @@ export const googleMain: MainPlugin = {
         const markersBySub = new Map<string, ReturnType<typeof createMailMarkerStore>>()
         const mailAttention = createMailAttention({
           sessionFor: (remote) => accounts.sessionFor(remote),
+          grantFor: (session) => session,
           apiFor: (session) => {
             const sub = session.accountSub
             if (sub === null) throw new Error('that Google account is no longer connected')

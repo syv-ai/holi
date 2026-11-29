@@ -680,6 +680,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const overview = await deps.accounts.overview(ctx.remote).catch(() => null)
         return {
           account: session?.account ?? null,
+          currentSub: session?.accountSub ?? null,
           missingScopes: session?.missingScopes() ?? [],
           needsReconnect: overview?.state === 'needs-reconnect',
         }
@@ -741,7 +742,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: noParams,
       run: async (ctx) => ({
-        accounts: deps.accounts.list(),
+        accounts: deps.accounts.list(ctx.remote),
         current: (await deps.accounts.sessionFor(ctx.remote))?.accountSub ?? null,
       }),
     }),
@@ -779,8 +780,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.removeAccount': cap({
       doors: ['ui'],
       params: (raw) => ({ sub: stringParam(paramsObject(raw), 'sub') }),
-      run: async (_ctx, { sub }) => {
-        await deps.accounts.removeAccount(sub)
+      run: async (ctx, { sub }) => {
+        await deps.accounts.removeAccount(ctx.remote, sub)
         return ok
       },
     }),
@@ -790,7 +791,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.client': cap({
       doors: ['ui'],
       params: noParams,
-      run: async () => deps.accounts.client(),
+      run: async (ctx) => deps.accounts.client(ctx.remote),
     }),
 
     /**
@@ -807,9 +808,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           secret: (optionalStringParam(p, 'secret') ?? '').trim(),
         }
       },
-      run: async (_ctx, { id, secret }) => {
+      run: async (ctx, { id, secret }) => {
         if (id === '') {
-          await deps.accounts.setClient(null)
+          await deps.accounts.setClient(ctx.remote, null)
           return ok
         }
         if (!id.endsWith(CLIENT_ID_SUFFIX)) {
@@ -818,7 +819,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         if (secret === '') {
           throw new CapabilityError('BAD_REQUEST', 'a Desktop app client needs its secret')
         }
-        await deps.accounts.setClient({ id, secret })
+        await deps.accounts.setClient(ctx.remote, { id, secret })
         return ok
       },
     }),
