@@ -786,14 +786,15 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         readGitEvidence(root, args, opts, evidenceDeadline)
       let targetOid: string | null = null
       if (marker !== null) {
+        // `before` is the exact HEAD captured immediately before the merge.
+        // Re-reading it here adds a cold Git process to the same one-second
+        // evidence phase without adding an independent fact.
+        beforeHead = before
         const observations = await Promise.allSettled([
-          readGitEvidence(root, ['rev-parse', '--verify', 'HEAD'], opts, evidenceDeadline),
           boundedMergeEvidence(['rev-parse', '--verify', target]),
           boundedMergeEvidence(['reflog', 'show', '-n1', '--format=%H%x00%gs', 'HEAD']),
         ])
-        const [headResult, targetResult, reflogResult] = observations
-        if (headResult.status === 'fulfilled') beforeHead = headResult.value
-        else console.error('[git] merge HEAD evidence unavailable:', headResult.reason)
+        const [targetResult, reflogResult] = observations
         if (targetResult.status === 'fulfilled') targetOid = targetResult.value
         else console.error('[git] merge target evidence unavailable:', targetResult.reason)
         if (reflogResult.status === 'fulfilled') beforeReflog = reflogResult.value
