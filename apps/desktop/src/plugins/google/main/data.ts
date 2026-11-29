@@ -339,6 +339,7 @@ export function createGoogleData({
       const key = cacheKey(options)
       const signature = JSON.stringify([
         context?.bindingRevision,
+        context?.uiList,
         !!context?.freshPage,
         !!context?.refresh,
         options.pageToken,

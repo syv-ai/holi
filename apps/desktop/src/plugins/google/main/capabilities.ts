@@ -85,6 +85,7 @@ import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
 import { isMailMarker, validateBatch, validateThreadId, type MarkerValue } from './markers'
 import { normalizeMailMarkerPreferences, type MailMarkerPreferences } from '../shared/mail-markers'
 import type { MailAttentionSnapshot } from '../shared/types'
+import type { MailListContext } from './mail-list-types'
 
 /** Longest calendar window one call may ask for. */
 const MAX_AGENDA_DAYS = 92
@@ -212,6 +213,7 @@ function searchParams(raw: unknown): {
   needsReply?: boolean
   includeCc?: boolean
   includeAutomated?: boolean
+  uiList?: MailListContext
 } {
   const p = paramsObject(raw)
   const category = MAIL_CATEGORIES.find((c) => c === optionalStringParam(p, 'category'))
@@ -231,6 +233,9 @@ function searchParams(raw: unknown): {
     ...(flagParam(p, 'needs-reply') ? { needsReply: true } : {}),
     ...(flagParam(p, 'include-cc') ? { includeCc: true } : {}),
     ...(flagParam(p, 'include-automated') ? { includeAutomated: true } : {}),
+    ...(p.uiList !== null && typeof p.uiList === 'object'
+      ? { uiList: p.uiList as MailListContext }
+      : {}),
   }
 }
 
@@ -906,7 +911,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           "threads matching Gmail's search grammar (the inbox). --needs-reply is a factual shortlist, not a classification of obligation: it selects incoming mail after the latest sent message, so a new incoming message remains eligible after an older reply; a draft is not a sent reply. The facts replied, lastReplyAt, addressedAs and automated describe Gmail evidence, not semantics: replied means a sent message followed an incoming message, and lastReplyAt is the latest such sent message time. addressedAs is the latest incoming message's recipient classification (to, cc, neither or unknown), or null when there is no incoming message; known send-as aliases are matched and unknown recipients remain eligible. Direct To is the default only with --needs-reply; --include-cc opts into Cc-only and --include-automated opts into positively recognized automation only in that mode, and neither flag otherwise filters results. No recognized automation evidence is not proof a human wrote it; automationUnknown marks MIME evidence that was unavailable or truncated and remains eligible. Filters apply to one Gmail page. Use --json to receive nextPageToken and continue with --pageToken <token>; an empty filtered page may still have a token and is not exhausted until nextPageToken is null.",
       },
       params: searchParams,
-      run: async (ctx, { refresh, expectedAccountSub, ...options }) => {
+      run: async (ctx, { refresh, expectedAccountSub, uiList, ...options }) => {
         const ui = ctx.door === 'ui'
         const binding = ui ? await deps.accounts.bindingFor(ctx.remote) : undefined
         if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
@@ -931,6 +936,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
             return await data.threads(options, {
               freshPage: !ui,
               refresh: ui && refresh,
+              ...(ui && uiList ? { uiList } : {}),
               bindingRevision: binding?.revision,
               assertCurrent,
             })

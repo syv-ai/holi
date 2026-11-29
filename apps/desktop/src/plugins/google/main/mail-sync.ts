@@ -32,6 +32,7 @@ import {
   type ThreadMetadataOutcome,
 } from './gmail'
 import { isGmailMessageId } from './gmail-thread'
+import type { MailListContext } from './mail-list-types'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
@@ -48,6 +49,7 @@ export interface MailListRead {
   assertCurrent?: () => void
   /** Identical requests can share work within one live vault binding. */
   bindingRevision?: string
+  uiList?: MailListContext
 }
 
 /**
@@ -82,6 +84,7 @@ interface RawHistoryMessage {
 }
 
 interface RawHistoryRecord {
+  messages?: RawHistoryMessage[]
   messagesAdded?: { message?: RawHistoryMessage }[]
   messagesDeleted?: { message?: RawHistoryMessage }[]
   labelsAdded?: { message?: RawHistoryMessage; labelIds?: string[] }[]
@@ -116,6 +119,175 @@ export async function syncThreads(
   }
 }
 
+async function syncLoadedList(
+  api: GoogleApi,
+  _cache: GoogleCache,
+  options: ListThreadsOptions,
+  knownAddresses: string[] | undefined,
+  context: MailListRead,
+): Promise<MailPage> {
+  const { owner, request } = context.uiList!
+  if (!owner || request.loadedIds.length > 2000) throw new Error('invalid loaded mail list')
+  const identityKey =
+    knownAddresses === undefined
+      ? ''
+      : `|identity:${
+          [...knownAddresses]
+            .map((address) => address.trim().toLowerCase())
+            .sort()
+            .join(',') || 'unknown'
+        }`
+  const key = `${cacheKey(options)}${identityKey}`
+  const previous = request.cursor
+  const validCursor =
+    previous?.version === 1 &&
+    previous.owner === owner &&
+    previous.key === key &&
+    /^\d+$/.test(previous.historyId)
+  const paginating = options.pageToken !== undefined
+  if (paginating && (!validCursor || request.refresh))
+    throw new Error('mail continuation cursor does not match this list')
+
+  const loaded = new Set(request.loadedIds)
+  if (paginating) {
+    let pageToken: string | undefined = options.pageToken
+    const seen = new Set<string>()
+    let page: MailPage | undefined
+    for (let remaining = loaded.size + 1; remaining > 0; remaining--) {
+      page = await listThreads(api, { ...options, pageToken }, knownAddresses)
+      if (page.threads.some(({ id }) => !loaded.has(id)) || page.nextPageToken === null) break
+      if (seen.has(page.nextPageToken)) throw new Error('Gmail repeated a continuation page')
+      seen.add(page.nextPageToken)
+      pageToken = page.nextPageToken
+      if (remaining === 1) throw new Error('Gmail continuation exceeded loaded coverage')
+    }
+    const additions = (page?.threads ?? []).filter(({ id }) => !loaded.has(id))
+    const diskKey = `ui:${key}`
+    const cached = _cache.readThreads(diskKey) ?? []
+    _cache.writeThreads(diskKey, [
+      ...additions,
+      ...cached.filter(({ id }) => loaded.has(id) && !additions.some((row) => row.id === id)),
+    ])
+    return {
+      ...(page ?? { threads: [], nextPageToken: null, syncedAt: '' }),
+      threads: additions,
+      uiList: { mode: 'page', cursor: previous!, revalidatedIds: [], removedIds: [] },
+    }
+  }
+
+  // Capture a fresh mailbox cursor before listing. History that lands while
+  // Gmail is returning the page is therefore replayed on the next refresh.
+  const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
+  context.assertCurrent?.()
+  if (profile.historyId === undefined || !/^\d+$/.test(profile.historyId))
+    throw new Error('Gmail did not return a history cursor')
+  let mode: 'page' | 'delta' | 'coverage' = 'page'
+  const revalidate = new Set<string>()
+  if (request.refresh) {
+    mode = validCursor ? 'delta' : 'coverage'
+    if (validCursor) {
+      let token: string | undefined
+      const seen = new Set<string>()
+      try {
+        for (let pages = 0; ; pages++) {
+          if (pages === MAX_HISTORY_PAGES) throw new HistoryRecoveryRequired()
+          const history = await api.get<RawHistoryPage>(`${BASE}/history`, {
+            startHistoryId: previous!.historyId,
+            pageToken: token,
+          })
+          context.assertCurrent?.()
+          for (const record of history.history ?? []) {
+            const messages = [
+              ...(record.messages ?? []),
+              ...(record.messagesAdded ?? []).flatMap(({ message }) => (message ? [message] : [])),
+              ...(record.messagesDeleted ?? []).flatMap(({ message }) =>
+                message ? [message] : [],
+              ),
+              ...(record.labelsAdded ?? []).flatMap(({ message }) => (message ? [message] : [])),
+              ...(record.labelsRemoved ?? []).flatMap(({ message }) => (message ? [message] : [])),
+            ]
+            for (const message of messages)
+              if (message.threadId && loaded.has(message.threadId)) revalidate.add(message.threadId)
+          }
+          token = history.nextPageToken
+          if (token === undefined) break
+          if (seen.has(token)) throw new Error('Gmail repeated a history continuation')
+          seen.add(token)
+        }
+      } catch (error) {
+        if (
+          !(error instanceof GoogleApiError && error.status === 404) &&
+          !(error instanceof HistoryRecoveryRequired)
+        )
+          throw error
+        mode = 'coverage'
+      }
+    }
+    if (mode === 'coverage') for (const id of loaded) revalidate.add(id)
+  }
+
+  const page = await listThreads(api, options, knownAddresses)
+  context.assertCurrent?.()
+  const fresh = page.threads.filter(({ id }) => !loaded.has(id))
+  const outcomes = await fetchThreadMetadata(api, revalidate, revalidate)
+  context.assertCurrent?.()
+  const revalidated = await summarizeThreadMetadata(
+    api,
+    outcomes.filter((item) => item.kind === 'readable'),
+    knownAddresses,
+  )
+  const summaries = [...fresh, ...revalidated]
+  const exactMatches =
+    options.query === undefined || queryUsesKnownSummaryFilters(options.query)
+      ? null
+      : await findQueryMatches(
+          api,
+          options,
+          new Set(outcomes.filter(({ kind }) => kind === 'readable').map(({ id }) => id)),
+          () => context.assertCurrent?.(),
+        )
+  const admitted = new Map(
+    summaries
+      .filter(
+        (thread) =>
+          stillMatches(thread, options) && (exactMatches === null || exactMatches.has(thread.id)),
+      )
+      .map((thread) => [thread.id, thread]),
+  )
+  const removedIds = outcomes
+    .filter(
+      (item) =>
+        item.kind === 'not-found' ||
+        (item.kind === 'readable' && exactMatches !== null && !exactMatches.has(item.id)) ||
+        (item.kind === 'readable' && !admitted.has(item.id)),
+    )
+    .map(({ id }) => id)
+  const revalidatedIds = outcomes.filter(({ kind }) => kind !== 'unreadable').map(({ id }) => id)
+  const removed = new Set(removedIds)
+  const diskKey = `ui:${key}`
+  const cached = _cache.readThreads(diskKey) ?? []
+  const current = new Map(summaries.map((thread) => [thread.id, thread]))
+  _cache.writeThreads(
+    diskKey,
+    [
+      ...current.values(),
+      ...cached.filter(
+        (thread) => loaded.has(thread.id) && !removed.has(thread.id) && !current.has(thread.id),
+      ),
+    ].sort((a, b) => b.date.localeCompare(a.date)),
+  )
+  return {
+    ...page,
+    threads: summaries.filter(({ id }) => !removed.has(id)),
+    uiList: {
+      mode,
+      cursor: { version: 1, owner, key, historyId: profile.historyId },
+      removedIds,
+      revalidatedIds,
+    },
+  }
+}
+
 async function syncList(
   api: GoogleApi,
   cache: GoogleCache,
@@ -124,6 +296,8 @@ async function syncList(
   context?: MailListRead,
 ): Promise<MailPage> {
   const assertCurrent = context?.assertCurrent ?? (() => {})
+  if (context?.uiList !== undefined)
+    return syncLoadedList(api, cache, options, knownAddresses, context)
   // Recipient classification depends on the resolved account identities. Keep
   // summaries from an outage/previous identity from becoming authoritative once
   // send-as addresses recover or change.
@@ -491,7 +665,19 @@ function readHistory(records: RawHistoryRecord[], leftWhenRemoved: string): Chan
 function stillMatches(thread: MailThreadSummary, options: ListThreadsOptions): boolean {
   if (options.unread === true && !thread.unread) return false
   if (options.category !== undefined && thread.category !== options.category) return false
+  const terms = (options.query ?? '').toLowerCase().split(/\\s+/).filter(Boolean)
+  if (terms.includes('is:starred') && !thread.starred) return false
+  if (terms.includes('is:unread') && !thread.unread) return false
+  if (terms.includes('is:important') && !thread.important) return false
   return true
+}
+
+function queryUsesKnownSummaryFilters(query: string): boolean {
+  const terms = query.toLowerCase().split(/\\s+/).filter(Boolean)
+  return (
+    terms.length > 0 &&
+    terms.every((term) => ['is:starred', 'is:unread', 'is:important'].includes(term))
+  )
 }
 
 /** The cached list with the deltas applied: departures removed, patches
