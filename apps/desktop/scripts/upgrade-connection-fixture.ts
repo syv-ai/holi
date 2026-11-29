@@ -6,7 +6,6 @@ import { app, safeStorage } from 'electron'
 import { TokenStore } from '../src/main/github/token-store'
 import { VaultRegistry } from '../src/main/vault/registry'
 import { GoogleTokenStore } from '../src/plugins/google/main/token-store'
-import { createClientStore } from '../src/plugins/google/main/credentials'
 import { createGoogleAccountsManager } from '../src/plugins/google/main/electron'
 import { googleConnectionId } from '../src/plugins/google/main/connection-id'
 import { createVaultAccounts } from '../src/plugins/google/main/vault-accounts'
@@ -59,10 +58,25 @@ export async function seedConnections(
       scopes: [...GOOGLE_SCOPES],
     },
   })
-  await createClientStore(join(userData, 'google-client.enc'), safeStorage).write({
-    id: 'synthetic-test.apps.googleusercontent.com',
-    secret: 'synthetic-fixture-secret-never-valid',
-  })
+  // The installed v0.8.1-dev.275 reader accepts only envelope v1. Seed that
+  // exact historical format rather than asking today's writer (v2) to create
+  // data the installed app cannot read. Encryption remains native safeStorage.
+  const clientPath = join(userData, 'google-client.enc')
+  await writeFile(
+    clientPath,
+    JSON.stringify({
+      v: 1,
+      data: safeStorage
+        .encryptString(
+          JSON.stringify({
+            id: 'synthetic-test.apps.googleusercontent.com',
+            secret: 'synthetic-fixture-secret-never-valid',
+          }),
+        )
+        .toString('base64'),
+    }),
+    { mode: 0o600 },
+  )
   await createVaultAccounts(join(userData, 'google-vault-accounts.json')).link(remote, fixtureSub)
   await createSpeechKeyStore(join(userData, 'speech-key.enc'), safeStorage).write({
     key: fixtureSpeechKey,
