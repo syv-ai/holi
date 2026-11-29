@@ -7,9 +7,8 @@
  * Undo, a search escapes the place it was started from, and "unread only" is a
  * state that survives it. Nothing here touches main beyond those calls.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
-import { toast } from 'sonner'
 import { activeRemoteAtom } from '@/plugin-api'
 import { googleCap } from '../google-cap'
 import { useMailMarkers } from '../use-mail-markers'
@@ -25,8 +24,6 @@ type SearchPage = Awaited<ReturnType<typeof googleCap.search>>
 export type ThreadSummary = SearchPage['threads'][number]
 export type Thread = Awaited<ReturnType<typeof googleCap.thread>>
 export type DraftSummary = Awaited<ReturnType<typeof googleCap.drafts>>[number]
-export type MailCounts = NonNullable<Awaited<ReturnType<typeof googleCap.mailCounts>>>
-export type CategoryCounts = Awaited<ReturnType<typeof googleCap.categoryCounts>>
 export type MailCategory = NonNullable<
   NonNullable<Parameters<typeof googleCap.search>[1]>['category']
 >
@@ -80,11 +77,8 @@ export function useMail(account: string | null, visible = true) {
   const [submitted, setSubmitted] = useState('')
   const [drafts, setDrafts] = useState<DraftsState>({ kind: 'loading' })
   const [draftsGeneration, setDraftsGeneration] = useState(0)
-  const [counts, setCounts] = useState<MailCounts | null>(null)
-  const [categoryCounts, setCategoryCounts] = useState<CategoryCounts | null>(null)
   const [contacts, setContacts] = useState<MailAddress[]>([])
   const [sendAs, setSendAs] = useState<string[]>([])
-  const [writeError, setWriteError] = useState<string | null>(null)
   const threadReader = useMailThread()
   const openId = threadReader.id
   const reader: ReaderState =
@@ -96,10 +90,6 @@ export function useMail(account: string | null, visible = true) {
           ? { kind: 'error', id: openId, message: threadReader.error }
           : { kind: 'loading', id: openId }
   const [openSummary, setOpenSummary] = useState<ThreadSummary | null>(null)
-  /** Bumped by everything that replaces the list, so a refused write knows
-   *  whether its snapshot is still a valid undo. */
-  const listGeneration = useRef(0)
-
   const searching = submitted !== ''
   const showsDrafts = folder === 'drafts' && !searching
   /** What narrows the request. A search escapes the folder and the tab;
@@ -118,22 +108,29 @@ export function useMail(account: string | null, visible = true) {
     }
   }, [searching, submitted, unreadOnly, folder, category])
 
+  const mailList = useMailList({
+    remote,
+    account,
+    visible,
+    drafts: showsDrafts,
+    supported: !searching && !showsDrafts,
+    params,
+    watchNotFound: threadReader.watchNotFound,
+  })
   const {
     list,
-    setList,
     load,
     refresh: refreshList,
     loadMore,
     retryPartial,
     working,
-  } = useMailList(
-    call,
-    params,
-    visible && !showsDrafts,
-    listGeneration,
-    setWriteError,
-    threadReader.watchNotFound,
-  )
+    counts,
+    categoryCounts,
+    write,
+    writeError,
+    loadCategoryCounts,
+    reportError: setWriteError,
+  } = mailList
 
   useEffect(() => {
     if (!showsDrafts) return
@@ -154,24 +151,6 @@ export function useMail(account: string | null, visible = true) {
     }
   }, [call, showsDrafts, draftsGeneration])
 
-  /** Exact counts from Gmail's bookkeeping; a failure only loses the number. */
-  const loadCounts = useCallback(() => {
-    void call((r) => googleCap.mailCounts(r))
-      .then(setCounts)
-      .catch(() => setCounts(null))
-  }, [call])
-  useEffect(() => {
-    if (!visible) return
-    loadCounts()
-  }, [visible, loadCounts])
-
-  /** Unread per Gmail tab: five requests, so only once the tab menu opens. */
-  const loadCategoryCounts = useCallback(() => {
-    void call((r) => googleCap.categoryCounts(r))
-      .then(setCategoryCounts)
-      .catch(() => setCategoryCounts(null))
-  }, [call])
-
   // The address book and the send-as aliases, once per vault. Both fail
   // quietly: completion still works off loaded senders, and an empty send-as
   // list only means a reply-all may copy the person on their own reply.
@@ -187,39 +166,6 @@ export function useMail(account: string | null, visible = true) {
   const refresh = () => {
     if (showsDrafts) setDraftsGeneration((n) => n + 1)
     else refreshList()
-    loadCounts()
-    if (categoryCounts !== null) loadCategoryCounts()
-  }
-
-  /**
-   * A write, painted at once and undone if Google refuses. Optimism lives
-   * here and nowhere below: main updates its cache only once Google agreed.
-   * Resolves true once it has.
-   */
-  const write = async (
-    mutate: () => Promise<unknown>,
-    next: (threads: ThreadSummary[]) => ThreadSummary[],
-  ): Promise<boolean> => {
-    const snapshot = list.kind === 'ready' ? list.threads : null
-    const at = ++listGeneration.current
-    setWriteError(null)
-    setList((previous) =>
-      previous.kind === 'ready' ? { ...previous, threads: next(previous.threads) } : previous,
-    )
-    try {
-      await mutate()
-      return true
-    } catch (err: unknown) {
-      if (listGeneration.current === at && snapshot !== null) {
-        setList((previous) =>
-          previous.kind === 'ready' ? { ...previous, threads: snapshot } : previous,
-        )
-      } else {
-        load()
-      }
-      setWriteError(explainWriteFailure(err))
-      return false
-    }
   }
 
   const setRead = (id: string, read: boolean) =>
@@ -254,20 +200,9 @@ export function useMail(account: string | null, visible = true) {
       ),
     )
     const moved = ids.filter((_, index) => done[index])
-    if (moved.length === 0) return
-    const subject = moved.length === 1 ? 'Thread' : `${moved.length} threads`
-    toast(kind === 'archive' ? `${subject} archived` : `${subject} moved to Trash`, {
-      duration: Infinity,
-      closeButton: true,
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
-          void Promise.all(moved.map((id) => call((r) => inverse(r, { id }))))
-            .catch((err: unknown) => setWriteError(explainWriteFailure(err)))
-            .finally(load)
-        },
-      },
+    mailList.offerRemovalUndo(kind, moved, (id) => {
+      const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
+      return call((r) => inverse(r, { id }))
     })
   }
 
@@ -294,19 +229,10 @@ export function useMail(account: string | null, visible = true) {
     activeThreadId: openId,
     reconcile: (id) => markers.invalidate([id]),
     onFailure: (cause) => setWriteError(explainWriteFailure(cause)),
-    onChange: (id, state) => {
-      listGeneration.current++
-      setList((previous) =>
-        previous.kind === 'ready'
-          ? {
-              ...previous,
-              threads: previous.threads.map((thread) =>
-                thread.id === id ? { ...thread, starred: state.starred } : thread,
-              ),
-            }
-          : previous,
-      )
-    },
+    enabled: mailList.enabled,
+    scope: mailList.scope,
+    runMutation: (mutate) => mailList.write(mutate),
+    onChange: (id, state) => mailList.markerChanged(id, state.starred),
   })
 
   const setFolder = (next: MailFolder) => {
