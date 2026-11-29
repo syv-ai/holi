@@ -56,6 +56,13 @@ jobs:
       - name: Check fixture types
         run: pnpm --filter @holi/desktop exec tsc --noEmit --project scripts/tsconfig.upgrade-connections.json
 
+      - name: Compile first-target observer
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
+          xcrun --show-sdk-version
+          xcrun swiftc -parse-as-library apps/desktop/scripts/upgrade-first-target.swift -o "$RUNNER_TEMP/holi-565-first-target-check"
+
       - name: Run isolated connection upgrade
         timeout-minutes: 20
         env:

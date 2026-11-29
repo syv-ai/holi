@@ -377,6 +377,13 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      - name: Compile first-target observer before signing
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
+          xcrun --show-sdk-version
+          xcrun swiftc -parse-as-library apps/desktop/scripts/upgrade-first-target.swift -o "$RUNNER_TEMP/holi-565-first-target-check"
+
       - name: Calculate isolated candidate version
         id: candidate
         run: |
