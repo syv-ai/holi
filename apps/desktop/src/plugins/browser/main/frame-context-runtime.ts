@@ -629,35 +629,37 @@ export function createFrameAddressingRuntime(
     // The caller must verify its target hit/nonce before invoking this method.
     contents.focus()
     if (!currentGuard() || !isCurrentAddress(address)) return false
-    await send('Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x,
-      y,
-      button: 'left',
-      clickCount: 1,
-    })
+    const state = states.get(address)
+    if (!state) return false
+    const input = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', x: number, y: number) =>
+      owner.sendInput(
+        'Input.dispatchMouseEvent',
+        { type, x, y, button: 'left', clickCount: 1 },
+        state.ownerContextSession,
+      )
+    let pressMayBeDown = false
     let released = false
     try {
       if (!currentGuard() || !isCurrentAddress(address)) return false
-      await send('Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x,
-        y,
-        button: 'left',
-        clickCount: 1,
-      })
+      // Set before dispatch: Chromium may deliver the press even if its command
+      // acknowledgement rejects or cancellation wins the acknowledgement race.
+      pressMayBeDown = true
+      await input('mousePressed', x, y)
+      if (!currentGuard() || !isCurrentAddress(address)) return false
+      await input('mouseReleased', x, y)
       released = true
       return true
     } finally {
-      // Always release a dispatched button, including when the guard cancels.
-      if (!released)
-        await send('Input.dispatchMouseEvent', {
-          type: 'mouseReleased',
-          x,
-          y,
-          button: 'left',
-          clickCount: 1,
-        })
+      if (pressMayBeDown && !released) {
+        // This path runs after cancellation or an uncertain input acknowledgement.
+        // The press may have reached Chromium, so never release over the target.
+        // Move the held pointer outside the viewport before draining the button.
+        try {
+          await input('mouseMoved', -1, -1)
+        } finally {
+          await input('mouseReleased', -1, -1)
+        }
+      }
     }
   }
   async function verifyOwner(address: FrameAddress, selector: string): Promise<boolean> {

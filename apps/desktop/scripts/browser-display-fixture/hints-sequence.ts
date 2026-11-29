@@ -1115,12 +1115,18 @@
     for (const theme of ['light', 'dark'] as const) {
       await setActualTheme(theme)
       labels = await requestDirect()
+      assert(labels.some((target: any) => target.label === 'Child cross-a'))
+      await crossA.executeJavaScript(
+        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+      )
+      const painted = await page.capturePage()
+      assert(!painted.isEmpty())
       const image = await page.capturePage()
       assert(!image.isEmpty())
       writeFileSync(join(evidence, `child-hints-${theme}.png`), image.toPNG())
       await pageNativePress('Escape')
     }
-    // Hold the real capability after selecting a child target, then cancel it.
+    // Cancel while the capability is held, before any native pointer input.
     labels = await requestDirect()
     const delayed = labels.find((target: any) => target.label === 'Child cross-a')!
     let release!: () => void
@@ -1151,6 +1157,76 @@
     await wait(150)
     assert.equal(await crossA.executeJavaScript('qaClicks.length'), before)
     hintMark('direct-child-delayed-selection-cancelled-before-native-input')
+
+    const childClicks = () =>
+      crossA.executeJavaScript('qaClicks.filter(event=>event.id==="action")')
+    const clickChild = async () => {
+      labels = await requestDirect()
+      const chosen = labels.find((target: any) => target.label === 'Child cross-a')!
+      const before = (await childClicks()).length
+      await pressLabel(chosen.key)
+      await until(async () => (await childClicks()).length === before + 1, 'fresh child click')
+      const events = await childClicks()
+      assert(events.at(-1).trusted, 'subsequent child activation must remain native')
+    }
+    const debuggerClient = page.debugger
+    const originalSendCommand = debuggerClient.sendCommand.bind(debuggerClient)
+    const exercisePendingPress = async (failure: 'cancel' | 'reject') => {
+      labels = await requestDirect()
+      const chosen = labels.find((target: any) => target.label === 'Child cross-a')!
+      const before = (await childClicks()).length
+      let release!: () => void
+      let entered!: () => void
+      const pressEntered = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      let released!: () => void
+      const drainAcknowledged = new Promise<void>((resolve) => {
+        released = resolve
+      })
+      debuggerClient.sendCommand = async (method, params, sessionId) => {
+        const result = await originalSendCommand(method, params, sessionId)
+        if (method === 'Input.dispatchMouseEvent' && (params as any)?.type === 'mousePressed') {
+          entered()
+          if (failure === 'cancel') await new Promise<void>((resolve) => (release = resolve))
+          else throw new Error('fixture rejected delivered press acknowledgement')
+        }
+        if (method === 'Input.dispatchMouseEvent' && (params as any)?.type === 'mouseReleased')
+          released()
+        return result
+      }
+      try {
+        await pressLabel(chosen.key)
+        await pressEntered
+        if (failure === 'cancel') {
+          const activation = hintUiCalls
+            .filter((call) => call.name === 'browser.hints-activate')
+            .at(-1)!
+          const owner = activation.params.owner
+          const cleared = await ui(
+            `holi.trpc(${JSON.stringify({ path: 'cap.run', input: { remote: 'A', name: 'browser.hints-clear', paramsJson: JSON.stringify({ tab: owner.tab, nonce: owner.nonce, attachment: owner.attachment, request: owner.request }) } })})`,
+          )
+          assert.equal(cleared.ok, true, 'exact selected child request must clear')
+          await until(async () => (await hostHintCount()) === 0, 'child cancellation clears labels')
+          release()
+        }
+        await drainAcknowledged
+        assert.equal(
+          (await childClicks()).length,
+          before,
+          `delivered child press ${failure} does not activate retired target`,
+        )
+      } finally {
+        release?.()
+        debuggerClient.sendCommand = originalSendCommand
+      }
+      await clickChild()
+      assert.equal((await childClicks()).length, before + 1)
+    }
+    await exercisePendingPress('cancel')
+    hintMark('direct-child-cancel-after-delivered-press-drains-without-activation')
+    await exercisePendingPress('reject')
+    hintMark('direct-child-rejected-press-ack-drains-and-next-click-works')
   }
 
   await stopHintRecording()
