@@ -229,6 +229,56 @@ describe('sessionFor', () => {
   })
 })
 
+describe('refresh persistence', () => {
+  it('persists narrowed scopes without dropping the grant client metadata', async () => {
+    const authClient = { id: 'grant-client', secret: 'grant-secret' }
+    await store.write({
+      'sub-1': auth({
+        expiresAt: NOW - 1,
+        scopes: [...GOOGLE_SCOPES],
+        client: authClient,
+        issuingClients: { [VAULT]: authClient },
+        legacyVaults: [VAULT],
+      }),
+    })
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
+    const accounts = await createGoogleAccounts({
+      store,
+      vaults,
+      listen: async () => ({
+        port: 1,
+        waitForRedirect: () => new Promise(() => {}),
+        close: () => {},
+      }),
+      openBrowser: async () => {},
+      clients: memoryClients({ id: 'client-1' }),
+      fetch: (async (url: string | URL, init: RequestInit) => {
+        if (String(url) !== 'https://oauth2.googleapis.com/token')
+          throw new Error('Unexpected request in the offline refresh fixture')
+        expect(init.method).toBe('POST')
+        return Response.json({
+          access_token: 'refreshed-access',
+          expires_in: 3600,
+          scope: 'openid email',
+        })
+      }) as typeof globalThis.fetch,
+      now: () => NOW,
+    })
+    const session = (await accounts.sessionFor(VAULT))!
+    await session.getAccessToken()
+
+    expect((await store.read())['sub-1']).toMatchObject({
+      accessToken: 'refreshed-access',
+      scopes: ['openid', 'email'],
+      client: authClient,
+      issuingClients: { [VAULT]: authClient },
+      legacyVaults: [VAULT],
+    })
+    expect(session.missingScopes()).toContain(GOOGLE_SCOPES[0])
+  })
+})
+
 describe('list', () => {
   it('names only this vault connection and leaves an unlinked vault empty', async () => {
     const accounts = await manager(
