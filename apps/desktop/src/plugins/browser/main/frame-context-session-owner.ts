@@ -57,6 +57,18 @@ export function createFrameContextSessionOwner(
       throw error
     }
   }
+  const sendInput = async (method: string, params: object, sessionId?: string) => {
+    if (disposed || !owns || !client.isAttached())
+      throw new Error('frame input owner is no longer available')
+    if (sessionId && !attached.has(sessionId))
+      throw new Error('frame input session is no longer available')
+    // Input acknowledgements can fail after Chromium has delivered the event. Keep
+    // this narrow path from terminalizing the debugger owner so the caller can
+    // drain a possibly pressed button through this same attachment.
+    return sessionId === undefined
+      ? client.sendCommand(method, params)
+      : client.sendCommand(method, params, sessionId)
+  }
   const fail = (reason: string) => {
     if (terminal) return
     terminal = true
@@ -184,6 +196,7 @@ export function createFrameContextSessionOwner(
     ensureReady,
     assertAvailable,
     send,
+    sendInput,
     fail,
     dispose,
     get epoch() {
