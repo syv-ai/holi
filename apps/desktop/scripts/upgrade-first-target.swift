@@ -623,6 +623,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     var speechCaptureAttempted = false
     var speechCaptureSucceeded = false
     var partialScreenshots = ["first-target-google-connected.png"]
+    let remainingBudgetAfterGoogleMs = max(0, min(20000, Int((providerDeadline.timeIntervalSinceNow * 1000).rounded(.down))))
     func providerFailure(_ reason: String) async -> Never {
       var diagnosticImages = partialScreenshots
       guard identity(r, bundle: bundle)?.start == id.start else {
@@ -631,13 +632,12 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       let captured = await captureEvidence(
         window, bounds: bounds, pid: r.pid, directory: directory,
         filename: "first-target-ui-unasserted.png", expectedWindowID: target.windowID)
-      guard captured else { reject("assertion-failed", reason) }
       guard identity(r, bundle: bundle)?.start == id.start,
         CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
-        unlink(directory + "/first-target-ui-unasserted.png")
+        if captured { unlink(directory + "/first-target-ui-unasserted.png") }
         reject("ownership-refused", "process-changed")
       }
-      diagnosticImages.append("first-target-ui-unasserted.png")
+      if captured { diagnosticImages.append("first-target-ui-unasserted.png") }
       emit(["outcome": "assertion-failed", "reason": reason, "pid": r.pid,
         "startMicros": id.start, "signatureVerified": true, "windowId": target.windowID,
         "googleConnectionsPanelAsserted": false, "githubAccountAsserted": false,
@@ -645,7 +645,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         "navigationStats": stats.json,
         "partialDiagnostics": [
           "failureStage": reason,
-          "remainingBudgetMs": max(0, min(20000, Int((providerDeadline.timeIntervalSinceNow * 1000).rounded(.down)))),
+          "remainingBudgetMs": remainingBudgetAfterGoogleMs,
           "githubHeadingSeen": githubHeadingSeen,
           "githubExpectedUserSeen": githubExpectedUserSeen,
           "githubProfileSeen": githubProfileSeen,

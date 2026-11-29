@@ -128,7 +128,7 @@ function validProviderDiagnostics(value, reason) {
     Array.isArray(value.screenshots) &&
     value.screenshots.length >= 1 &&
     value.screenshots.length <= 4 &&
-    value.screenshots.includes(failureScreenshot) &&
+    value.screenshots.includes(providerScreenshots[0]) &&
     new Set(value.screenshots).size === value.screenshots.length &&
     value.screenshots.every((name) => [...providerScreenshots, failureScreenshot].includes(name))
   )

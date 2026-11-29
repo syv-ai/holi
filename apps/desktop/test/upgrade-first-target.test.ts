@@ -29,6 +29,7 @@ type Scenario =
   | 'malformed-provider-diagnostics'
   | 'unbound-provider-diagnostics'
   | 'fakepath-provider-diagnostics'
+  | 'failure-frame-unavailable'
 
 // Callback protocol fixtures do not exercise native signing, AX label matching,
 // secure-field exclusion, snapshot completeness, deadlines, or real capture.
@@ -224,7 +225,8 @@ async function fixture(scenario: Scenario) {
       scenario === 'speech-service-failed' ||
       scenario === 'malformed-provider-diagnostics' ||
       scenario === 'unbound-provider-diagnostics' ||
-      scenario === 'fakepath-provider-diagnostics'
+      scenario === 'fakepath-provider-diagnostics' ||
+      scenario === 'failure-frame-unavailable'
     ) {
       const failureImage = Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
@@ -233,9 +235,10 @@ async function fixture(scenario: Scenario) {
       await writeFile(join(evidenceDirectory, 'first-target-google-connected.png'), failureImage, {
         mode: 0o600,
       })
-      await writeFile(join(evidenceDirectory, 'first-target-ui-unasserted.png'), failureImage, {
-        mode: 0o600,
-      })
+      if (scenario !== 'failure-frame-unavailable')
+        await writeFile(join(evidenceDirectory, 'first-target-ui-unasserted.png'), failureImage, {
+          mode: 0o600,
+        })
       const reason =
         scenario === 'github-navigation-failed'
           ? 'github-account-navigation-unavailable'
@@ -253,7 +256,10 @@ async function fixture(scenario: Scenario) {
         speechAsserted: false,
         speechCaptureAttempted: false,
         speechCaptureSucceeded: false,
-        screenshots: ['first-target-google-connected.png', 'first-target-ui-unasserted.png'],
+        screenshots:
+          scenario === 'failure-frame-unavailable'
+            ? ['first-target-google-connected.png']
+            : ['first-target-google-connected.png', 'first-target-ui-unasserted.png'],
       }
       if (scenario === 'malformed-provider-diagnostics') partialDiagnostics.extra = token
       if (scenario === 'fakepath-provider-diagnostics')
@@ -507,6 +513,7 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
   it.each([
     ['github-navigation-failed', 'github-account-navigation-unavailable'],
     ['speech-service-failed', 'speech-service-not-configured'],
+    ['failure-frame-unavailable', 'speech-service-not-configured'],
   ] as const)(
     '%s retains bound partial evidence without accepting providers',
     async (scenario, reason) => {
@@ -523,7 +530,10 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
           partialDiagnostics: {
             failureStage: reason,
             remainingBudgetMs: 12000,
-            screenshots: ['first-target-google-connected.png', 'first-target-ui-unasserted.png'],
+            screenshots:
+              scenario === 'failure-frame-unavailable'
+                ? ['first-target-google-connected.png']
+                : ['first-target-google-connected.png', 'first-target-ui-unasserted.png'],
           },
         })
         expect(result.screenshot).toBeNull()
