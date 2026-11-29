@@ -6,6 +6,8 @@ import { SidebarMenu, SidebarProvider } from '@/components/ui/sidebar'
 import { SidebarAppItem, useSidebarApps } from '@/features/sidebar/sidebar-apps'
 import { installedPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
+import { vaultWorkflow } from '@/test/vault-workflow'
+import { emptyVaultSnapshot } from '@holi/shared'
 // This integration test installs the real Google contribution; production core stays plugin-free.
 // eslint-disable-next-line no-restricted-imports
 import { googleRenderer } from '../../../../../plugins/google/renderer/index'
@@ -19,6 +21,7 @@ const mailAttention = vi.fn()
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
     cap: {
       run: {
         mutate: async ({ name, remote }: { name: string; remote: string }) => {
@@ -93,6 +96,7 @@ test('the registered Mail sidebar shows only a fresh unread count before Mail op
   mailAttention.mockReturnValueOnce(bootstrap.promise)
   const store = createStore()
   store.set(activeRemoteAtom, 'owner/vault')
+  await vaultWorkflow(store).open('owner/vault')
   store.set(installedPluginsAtom, [googleRenderer])
   const stop = googleRenderer.vault!('owner/vault', store)
   const handler = googleRenderer.events![MAIL_ATTENTION_EVENT]!
@@ -144,6 +148,7 @@ test('a stale A bootstrap cannot replace the current A after a vault A-B-A lifec
     .mockReturnValueOnce(secondA.promise)
   const store = createStore()
   store.set(activeRemoteAtom, 'owner/a')
+  await vaultWorkflow(store).open('owner/a')
   store.set(installedPluginsAtom, [googleRenderer])
 
   const stopFirstA = googleRenderer.vault!('owner/a', store)
