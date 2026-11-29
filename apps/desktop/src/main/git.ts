@@ -782,40 +782,23 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)
       let evidenceDeadline = Date.now() + 1000
-      if (marker !== null) {
-        try {
-          beforeHead = await readGitEvidence(
-            root,
-            ['rev-parse', '--verify', 'HEAD'],
-            opts,
-            evidenceDeadline,
-          )
-        } catch (error) {
-          console.error('[git] merge HEAD evidence unavailable:', error)
-        }
-      }
       const boundedMergeEvidence = (args: string[]) =>
         readGitEvidence(root, args, opts, evidenceDeadline)
       let targetOid: string | null = null
       if (marker !== null) {
-        try {
-          targetOid = await boundedMergeEvidence(['rev-parse', '--verify', target])
-        } catch (error) {
-          console.error('[git] merge target evidence unavailable:', error)
-        }
-      }
-      if (marker !== null) {
-        try {
-          beforeReflog = await boundedMergeEvidence([
-            'reflog',
-            'show',
-            '-n1',
-            '--format=%H%x00%gs',
-            'HEAD',
-          ])
-        } catch (error) {
-          console.error('[git] merge reflog anchor unavailable:', error)
-        }
+        // `before` is the exact HEAD captured immediately before the merge.
+        // Re-reading it here adds a cold Git process to the same one-second
+        // evidence phase without adding an independent fact.
+        beforeHead = before
+        const observations = await Promise.allSettled([
+          boundedMergeEvidence(['rev-parse', '--verify', target]),
+          boundedMergeEvidence(['reflog', 'show', '-n1', '--format=%H%x00%gs', 'HEAD']),
+        ])
+        const [targetResult, reflogResult] = observations
+        if (targetResult.status === 'fulfilled') targetOid = targetResult.value
+        else console.error('[git] merge target evidence unavailable:', targetResult.reason)
+        if (reflogResult.status === 'fulfilled') beforeReflog = reflogResult.value
+        else console.error('[git] merge reflog anchor unavailable:', reflogResult.reason)
       }
       const incoming = await runGit(root, ['rev-list', '--count', `HEAD..${target}`], opts)
       if (incoming === '0') return { kind: 'up-to-date' }
@@ -891,26 +874,36 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         try {
           evidenceDeadline = Date.now() + 1000
           const evidence = boundedMergeEvidence
-          try {
-            await evidence(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])
+          const [mergeHeadResult, currentHead, reflog, rawResult, typeResult] =
+            await Promise.allSettled([
+              evidence(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']),
+              evidence(['rev-parse', '--verify', 'HEAD']),
+              evidence(['reflog', 'show', '-n2', '--format=%H%x00%gs', 'HEAD']),
+              evidence(['cat-file', '-p', after]),
+              evidence(['cat-file', '-t', after]),
+            ])
+          if (mergeHeadResult.status === 'fulfilled')
             throw new Error('Merge state remains active after settlement')
-          } catch (error) {
-            if (!(error instanceof GitEvidenceCommandError && error.code === 1)) throw error
-          }
-          if ((await evidence(['rev-parse', '--verify', 'HEAD'])) !== after)
+          if (
+            !(mergeHeadResult.reason instanceof GitEvidenceCommandError) ||
+            mergeHeadResult.reason.code !== 1
+          )
+            throw mergeHeadResult.reason
+          if (currentHead.status === 'rejected') throw currentHead.reason
+          if (currentHead.value !== after)
             throw new Error('HEAD changed during merge evidence collection')
-          const entries = (await evidence(['reflog', 'show', '-n2', '--format=%H%x00%gs', 'HEAD']))
-            .split('\n')
-            .filter(Boolean)
+          if (reflog.status === 'rejected') throw reflog.reason
+          const entries = reflog.value.split('\n').filter(Boolean)
           if (entries.length !== 2 || entries[1] !== beforeReflog)
             throw new Error('Ambiguous merge reflog interval')
           const [oid, action] = entries[0]!.split('\0')
           if (oid !== after || !action?.startsWith(`${marker}:`))
             throw new Error('Missing merge invocation marker')
-          const raw = await evidence(['cat-file', '-p', oid])
-          const parents = rawCommitParents(raw)
+          if (rawResult.status === 'rejected') throw rawResult.reason
+          if (typeResult.status === 'rejected') throw typeResult.reason
+          const parents = rawCommitParents(rawResult.value)
           if (
-            (await evidence(['cat-file', '-t', oid])) !== 'commit' ||
+            typeResult.value !== 'commit' ||
             parents.length !== 2 ||
             targetOid === null ||
             parents[0] !== beforeHead ||
