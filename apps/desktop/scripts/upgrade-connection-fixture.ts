@@ -8,6 +8,7 @@ import { VaultRegistry } from '../src/main/vault/registry'
 import { GoogleTokenStore } from '../src/plugins/google/main/token-store'
 import { createClientStore } from '../src/plugins/google/main/credentials'
 import { createGoogleAccountsManager } from '../src/plugins/google/main/electron'
+import { googleConnectionId } from '../src/plugins/google/main/connection-id'
 import { createVaultAccounts } from '../src/plugins/google/main/vault-accounts'
 import { GOOGLE_SCOPES } from '../src/plugins/google/main/session'
 import { createSpeechKeyStore } from '../src/plugins/transcribe/main/speech-key'
@@ -106,17 +107,22 @@ export async function inspectConnections(userData: string, remote: string) {
   const github = await new TokenStore(join(userData, 'github-auth.enc'), safeStorage).read()
   const google = await createGoogleAccountsManager(userData)
   const overview = await google.overview(remote)
+  const expectedConnection = googleConnectionId(
+    remote,
+    'synthetic-test.apps.googleusercontent.com',
+    fixtureSub,
+  )
   const client = await createClientStore(join(userData, 'google-client.enc'), safeStorage).read()
   const speech = await createSpeechKeyStore(join(userData, 'speech-key.enc'), safeStorage).read()
   return {
     github: github?.token === fixtureToken && github.accountId === 565,
-    google: overview.state === 'connected' && overview.account?.sub === fixtureSub,
+    google: overview.state === 'connected' && overview.account?.sub === expectedConnection,
     client:
       client?.id === 'synthetic-test.apps.googleusercontent.com' &&
       overview.client.source === 'own',
     vaultBinding:
       (await createVaultAccounts(join(userData, 'google-vault-accounts.json')).subFor(remote)) ===
-      fixtureSub,
+      expectedConnection,
     speech: speech?.key === fixtureSpeechKey && speech.service === null,
   }
 }
