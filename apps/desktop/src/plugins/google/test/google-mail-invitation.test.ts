@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createCapabilityRegistry, type Door } from '../../../main/capabilities/registry'
 import { noCoreServices } from '../../../main/capabilities/services'
 import { createGoogleAccounts } from '../main/accounts'
+import { googleConnectionId } from '../main/connection-id'
 import { GoogleApi } from '../main/api'
 import { openGoogleCache, type GoogleCache } from '../main/cache'
 import {
@@ -50,6 +51,8 @@ const person = 'me@example.com'
 const organizer = 'organizer@example.net'
 const guest = 'guest@example.org'
 const remote = 'owner/vault'
+const fixtureClientId = 'original.apps.googleusercontent.com'
+const connection = (owner: string, sub: string) => googleConnectionId(owner, fixtureClientId, sub)
 const thread = { threadId: 'thread', expectedAccountSub: 'receiver' }
 const uid = 'conference-series-1234567890-long-folded-uid'
 const identity = { messageId: 'update', uid, sequence: 3, recurrenceId: null }
@@ -344,12 +347,13 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
   }
   const store = new GoogleTokenStore(join(userData, 'tokens.enc'), storage)
   const clients = createClientStore(join(userData, 'client.enc'), storage)
-  await clients.write({ id: 'original.apps.googleusercontent.com' })
+  await clients.write({ id: fixtureClientId })
   await store.write({
     receiver: account('receiver'),
     other: { ...account('other'), email: secondMailbox?.email ?? person },
   })
   const vaults = createVaultAccounts(join(userData, 'vault-links.json'))
+  await vaults.link(vault, connection(vault, sub))
   const accounts = await createGoogleAccounts({
     vaults,
     store,
@@ -363,7 +367,6 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
       throw new Error('Consent is not part of this fixture')
     },
   })
-  await accounts.link(vault, sub)
 
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const url = new URL(input)
@@ -1433,8 +1436,8 @@ it('rejects an old binding after the real vault mapping switches A → B → A d
   await expect(validate(before!.bindingRevision)).resolves.toBeUndefined()
   state.refreshOnQuery = true
   state.onRefresh = async () => {
-    await accounts.link(remote, 'other')
-    await accounts.link(remote, 'receiver')
+    await accounts.link(remote, connection(remote, 'other'))
+    await accounts.link(remote, connection(remote, 'receiver'))
   }
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
@@ -1466,7 +1469,7 @@ it('keeps invitation authorization when only the future-connect client changes',
 it('cannot reopen or answer a Mail invitation while its OAuth grant is being revoked', async () => {
   const { state, accounts, read, respond, restart } = await rig()
   state.events.set('primary', [event()])
-  await accounts.link('owner/second-vault', 'receiver')
+  await accounts.link('owner/second-vault', connection('owner/second-vault', 'receiver'))
   expect(await read()).toMatchObject({ canRespond: true })
   const old = await accounts.bindingFor(remote)
   expect(old?.isCurrent()).toBe(true)
@@ -1480,7 +1483,7 @@ it('cannot reopen or answer a Mail invitation while its OAuth grant is being rev
     return release
   }
   const previousClient = await accounts.client(remote)
-  const change = accounts.removeAccount(remote, 'receiver')
+  const change = accounts.removeAccount(remote, connection(remote, 'receiver'))
   try {
     await revoking
     expect(old?.isCurrent()).toBe(false)

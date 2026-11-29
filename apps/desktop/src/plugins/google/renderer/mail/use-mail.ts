@@ -61,7 +61,7 @@ export function replyTarget(thread: Thread, sendAs: readonly string[]): ThreadMe
  * `account` is the Google account the vault reads from (its `sub`): a switch
  * of account re-asks everything, as a switch of vault does.
  */
-export function useMail(account: string | null, _visible?: boolean) {
+export function useMail(account: string | null, visible = true) {
   const remote = useAtomValue(activeRemoteAtom)
   /** One of Google's calls, for the open vault; refused with none open. */
   const call = useCallback(
@@ -129,7 +129,7 @@ export function useMail(account: string | null, _visible?: boolean) {
   } = useMailList(
     call,
     params,
-    !showsDrafts,
+    visible && !showsDrafts,
     listGeneration,
     setWriteError,
     threadReader.watchNotFound,
@@ -160,7 +160,10 @@ export function useMail(account: string | null, _visible?: boolean) {
       .then(setCounts)
       .catch(() => setCounts(null))
   }, [call])
-  useEffect(loadCounts, [loadCounts])
+  useEffect(() => {
+    if (!visible) return
+    loadCounts()
+  }, [visible, loadCounts])
 
   /** Unread per Gmail tab: five requests, so only once the tab menu opens. */
   const loadCategoryCounts = useCallback(() => {

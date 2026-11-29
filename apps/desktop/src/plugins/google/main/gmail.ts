@@ -51,6 +51,7 @@ import {
   type RawThread,
 } from './gmail-thread'
 import { mapPooled } from './map-pooled'
+import type { MailListResult } from './mail-list-types'
 import { buildRfc822, toBase64Url, type MailPart, type OutgoingMail } from './mime'
 
 /** Gmail's own inbox tabs. `primary` is what Gmail calls `CATEGORY_PERSONAL`
@@ -324,6 +325,7 @@ export interface ListThreadsOptions {
 export type MailboxName = 'inbox' | 'sent'
 
 export interface MailPage {
+  uiList?: MailListResult
   /** No list was published: the caller must explicitly request a new baseline. */
   historyRecoveryRequired?: true
   threads: MailThreadSummary[]

@@ -47,7 +47,13 @@ export function useMailList(
   watchNotFound: () => (ids: readonly string[]) => void,
 ) {
   const [list, setList] = useState<ListState>({ kind: 'loading' })
+  const [documentVisible, setDocumentVisible] = useState(
+    () => typeof document === 'undefined' || !document.hidden,
+  )
+  const activeEnabled = enabled && documentVisible
   const [working, setWorking] = useState<'more' | 'retry' | null>(null)
+  const currentList = useRef(list)
+  currentList.current = list
   const request = useRef(0)
   const paging = useRef(false)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
@@ -63,8 +69,8 @@ export function useMailList(
   const { currentSub, loading, readError } = useGoogleAccount()
   const account = !loading && !readError ? currentSub : null
   const source = useMemo(
-    () => ({ call, params, enabled, scopeIsCurrent, currentSub }),
-    [call, params, enabled, scopeIsCurrent, currentSub],
+    () => ({ call, params, enabled: activeEnabled, scopeIsCurrent, currentSub }),
+    [call, params, activeEnabled, scopeIsCurrent, currentSub],
   )
   const recovery = useRef<object | null>(null)
   const resetting = useRef<object | null>(null)
@@ -81,7 +87,7 @@ export function useMailList(
   const read = useCallback(
     (mode: 'load' | 'refresh' | 'retry' | 'more', token?: string) => {
       if (
-        !enabled ||
+        !activeEnabled ||
         liveSource.current !== source ||
         !scopeIsCurrent() ||
         resetting.current === source
@@ -101,7 +107,7 @@ export function useMailList(
         request.current === at && liveSource.current === source && scopeIsCurrent()
       paging.current = more || retry
       setWorking(more ? 'more' : retry ? 'retry' : null)
-      if (!more && !retry) {
+      if (force || (mode === 'load' && currentList.current.kind !== 'ready')) {
         generation.current++
         setList((previous) => ({ kind: 'loading', held: heldPage(previous, source) }))
       }
@@ -113,11 +119,23 @@ export function useMailList(
       const settle = force ? store.set(mailContinuityAtom, 'reset') : undefined
       let published = false
       const reportNotFound = watchNotFound()
-      const options = force
-        ? { ...params, refresh: true, expectedAccountSub: account! }
-        : more
-          ? { ...params, pageToken: token }
-          : params
+      const displayed = currentList.current
+      const loadedIds = displayed.kind === 'ready' ? displayed.threads.map(({ id }) => id) : []
+      const cursor = displayed.kind === 'ready' ? displayed.uiList?.cursor : undefined
+      const uiList = {
+        owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
+        request: {
+          loadedIds,
+          ...(cursor === undefined ? {} : { cursor }),
+          ...(force || mode === 'refresh' ? { refresh: true } : {}),
+        },
+      }
+      const options = {
+        ...params,
+        uiList,
+        ...(force ? { refresh: true, expectedAccountSub: account! } : {}),
+        ...(more ? { pageToken: token } : {}),
+      }
       void call((remote) => googleCap.search(remote, options))
         .then((page) => {
           published = !page.historyRecoveryRequired
@@ -150,18 +168,16 @@ export function useMailList(
           if (force && !page.unreadableThreadIds?.length) recovery.current = null
           if (more || retry) generation.current++
           setList((previous) => {
-            if (!more) return { ...page, kind: 'ready', source }
-            if (previous.kind !== 'ready' || previous.source !== source) return previous
-            const replaced = new Set([
-              ...page.threads.map(({ id }) => id),
-              ...(page.unreadableThreadIds ?? []),
-              ...(page.notFoundThreadIds ?? []),
-            ])
+            const held =
+              more || mode === 'refresh' || force ? heldPage(previous, source) : undefined
+            const rows = new Map((held?.threads ?? []).map((thread) => [thread.id, thread]))
+            for (const id of page.uiList?.removedIds ?? []) rows.delete(id)
+            for (const thread of page.threads) rows.set(thread.id, thread)
             return {
               ...page,
               kind: 'ready',
               source,
-              threads: [...previous.threads.filter(({ id }) => !replaced.has(id)), ...page.threads],
+              threads: [...rows.values()],
             }
           })
         })
@@ -181,10 +197,35 @@ export function useMailList(
           setWorking(null)
         })
     },
-    [enabled, source, scopeIsCurrent, generation, store, watchNotFound, params, call, onPageError],
+    [
+      activeEnabled,
+      source,
+      scopeIsCurrent,
+      generation,
+      store,
+      watchNotFound,
+      params,
+      call,
+      onPageError,
+      remoteRevision,
+      accountRevision,
+    ],
   )
 
   const load = useCallback(() => read('load'), [read])
+  useEffect(() => {
+    const visibilityChanged = () => setDocumentVisible(!document.hidden)
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => document.removeEventListener('visibilitychange', visibilityChanged)
+  }, [])
+  useEffect(() => {
+    if (!activeEnabled) return
+    const timer = window.setInterval(() => {
+      if (currentList.current.kind === 'ready' && !currentList.current.unreadableThreadIds?.length)
+        read('refresh')
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [activeEnabled, read])
   useLayoutEffect(
     () => () => {
       request.current++
@@ -192,7 +233,13 @@ export function useMailList(
     },
     [load],
   )
-  useEffect(load, [load])
+  useEffect(() => {
+    if (!activeEnabled) return
+    const previous = currentList.current
+    if (previous.kind === 'ready' && (previous.source as typeof source).currentSub === currentSub)
+      read('refresh')
+    else load()
+  }, [activeEnabled, source, currentSub, read, load])
 
   return {
     list,
