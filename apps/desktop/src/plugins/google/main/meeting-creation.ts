@@ -27,6 +27,7 @@ export interface MeetingInput {
   end: string
   allDay: boolean
   location: string
+  description?: string
   guests: string[]
   meet: boolean
 }
@@ -119,6 +120,9 @@ export function meetingParams(raw: unknown): MeetingInput {
     end,
     allDay,
     location: (optionalStringParam(p, 'location') ?? '').trim(),
+    ...(p.description === undefined
+      ? {}
+      : { description: optionalStringParam(p, 'description') ?? '' }),
     guests: guests.sort(),
     meet: p.meet as boolean,
   }
@@ -134,6 +138,7 @@ function bodyOf(op: MeetingOperation) {
     start: endpoint(i.start),
     end: endpoint(i.end),
     ...(i.location ? { location: i.location } : {}),
+    ...(i.description ? { description: i.description } : {}),
     ...(i.guests.length ? { attendees: i.guests.map((email) => ({ email })) } : {}),
     extendedProperties: { private: { holiMeeting: op.fingerprint } },
     ...(i.meet
@@ -153,6 +158,7 @@ interface CreatedEvent {
   id?: string
   summary?: string
   location?: string
+  description?: string
   status?: string
   start?: { date?: string; dateTime?: string }
   end?: { date?: string; dateTime?: string }
@@ -180,6 +186,7 @@ function accept(op: MeetingOperation, event: CreatedEvent | null): boolean {
   if (
     event.summary !== i.title ||
     (event.location ?? '') !== i.location ||
+    (event.description ?? '') !== (i.description ?? '') ||
     !sameTime(event.start?.date ?? event.start?.dateTime, i.start) ||
     !sameTime(event.end?.date ?? event.end?.dateTime, i.end)
   )
@@ -238,28 +245,37 @@ export function createMeetingCreation(deps: {
   accounts: GoogleAccountsManager
   fetch?: typeof globalThis.fetch
 }) {
-  const pathFor = (remote: string, sub: string) =>
-    join(deps.userData, 'google-meetings', `${hash(JSON.stringify([remote, sub]))}.json`)
+  const pathFor = (remote: string, sub: string) => {
+    const legacy = deps.accounts.legacyConnection(remote)
+    const receiptOwner = legacy?.connectionId === sub ? legacy.accountSub : sub
+    return join(
+      deps.userData,
+      'google-meetings',
+      `${hash(JSON.stringify([remote, receiptOwner]))}.json`,
+    )
+  }
   const assertBound = async (remote: string, sub: string) => {
     const current = await deps.accounts.sessionFor(remote)
-    if (!current || current.accountSub !== sub)
+    const legacy = deps.accounts.legacyConnection(remote)
+    if (
+      !current ||
+      (current.accountSub !== sub &&
+        !(legacy?.accountSub === sub && current.accountSub === legacy.connectionId))
+    )
       throw new CapabilityError(
         'UNAUTHORIZED',
         'The Google account changed. Reopen the meeting in the original account.',
       )
+    return current
   }
   const boundApi = async (remote: string, sub: string): Promise<GoogleApi> => {
-    await assertBound(remote, sub)
-    const session = await deps.accounts.sessionFor(remote)
-    if (!session || session.accountSub !== sub)
-      throw new CapabilityError(
-        'UNAUTHORIZED',
-        'The Google account changed. Reopen the meeting in the original account.',
-      )
+    const session = await assertBound(remote, sub)
     return new GoogleApi({
       fetch: async (input, init) => {
         // Last async account check before handing the authenticated request to transport.
         await assertBound(remote, sub)
+        if (session.accountSub === null)
+          throw new CapabilityError('UNAUTHORIZED', 'The Google connection changed.')
         return (deps.fetch ?? globalThis.fetch)(input, init)
       },
       accessToken: async () => {

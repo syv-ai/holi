@@ -24,6 +24,7 @@ import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { closeTab as closeShellTab, entryIds, selectEntry } from '@/state/shell-workspace'
 import { parseTabKey, SETTINGS_KEY, tabKey } from '@/state/tab-descriptor'
 import { EditorPage } from '../pages/editor-page'
+import { GeneralPage } from '../pages/general-page'
 import { activeRemoteAtom, openedRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 
 const write = vi.fn(async (_input: unknown) => ({
@@ -239,6 +240,43 @@ test('the machine-wide Vim switch works while vault settings load and never writ
   expect(write).not.toHaveBeenCalled()
   expect(await screen.findByRole('switch', { name: 'Keep a daily note' })).toBeInTheDocument()
   expect(write).not.toHaveBeenCalled()
+})
+
+test('General exposes independent vault-tool switches that persist only their own setting', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'mara/notes')
+  store.set(openedRemoteAtom, 'mara/notes')
+  store.set(vaultsAtom, [
+    {
+      remote: 'mara/notes',
+      path: '/vaults/mara/notes',
+      name: 'notes',
+      lastOpenedAt: '2026-10-23T10:00:00.000Z',
+    },
+  ] as never)
+  store.set(vaultSettingsAtom, { remote: 'mara/notes', settings: SETTINGS })
+  render(
+    <Provider store={store}>
+      <GeneralPage />
+    </Provider>,
+  )
+
+  for (const [label, key] of [
+    ['Inbox', 'agentInbox'],
+    ['History', 'agentHistory'],
+    ['Memory', 'agentMemory'],
+  ] as const) {
+    fireEvent.click(screen.getByRole('switch', { name: label }))
+    await waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith({
+        remote: 'mara/notes',
+        committedJson: JSON.stringify({ [key]: false }),
+      }),
+    )
+  }
+  expect(screen.getByRole('switch', { name: 'Inbox' })).toBeEnabled()
+  expect(screen.getByRole('switch', { name: 'History' })).toBeEnabled()
+  expect(screen.getByRole('switch', { name: 'Memory' })).toBeEnabled()
 })
 
 test('⌘, opens Settings as a tab, its nav in place of the files', async () => {

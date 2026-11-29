@@ -123,6 +123,7 @@ export class GoogleApi {
     const full = query.size > 0 ? `${url}?${query.toString()}` : url
 
     const token = await this.#accessToken(options?.signal)
+    this.#deps.beforeRequest?.()
     if (validate) await untilGoogleAbort(options?.signal, validate)
     const signal = requestSignal(options?.signal)
     const res = await untilGoogleAbort(signal, () => {
@@ -133,8 +134,15 @@ export class GoogleApi {
       })
     })
 
-    if (!res.ok) throw await classify(res, signal)
-    return (await untilGoogleAbort(signal, () => res.json())) as T
+    this.#deps.beforeRequest?.()
+    if (!res.ok) {
+      const error = await classify(res, signal)
+      this.#deps.beforeRequest?.()
+      throw error
+    }
+    const value = (await untilGoogleAbort(signal, () => res.json())) as T
+    this.#deps.beforeRequest?.()
+    return value
   }
 
   async #accessToken(signal?: AbortSignal): Promise<string> {
@@ -162,6 +170,7 @@ export class GoogleApi {
     options?: RequestOptions,
   ) {
     const token = await this.#accessToken(options?.signal)
+    this.#deps.beforeRequest?.()
     if (validate) await untilGoogleAbort(options?.signal, validate)
     options?.signal?.throwIfAborted()
     const init: RequestInit = {
@@ -193,6 +202,10 @@ export class GoogleApi {
     // A 403 here is most often `insufficientPermissions` (a grant older than
     // GOOGLE_SCOPES), which `classify` maps to `scope` so the UI can offer the
     // reconnect that fixes it. See `GoogleSession.missingScopes`.
+    // A read can be discarded if the account changed while it was in flight.
+    // Once a write is acknowledged, do not turn it into a refusal: callers may
+    // need that receipt before granting guests access.
+    if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
     if (!res.ok) {
       const error = await classify(res, signal)
       if (isWrite && (res.status === 408 || res.status >= 500)) {
@@ -284,6 +297,7 @@ export class GoogleApi {
   ): Promise<unknown> {
     const { res, signal } = await this.#send(method, url, body, validate, options)
     const text = await untilGoogleAbort(signal, () => res.text()).catch(() => '')
+    if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
     if (text === '') return null
     try {
       return JSON.parse(text) as unknown
