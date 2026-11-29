@@ -105,6 +105,8 @@ async function rig(options: { delayClientRead?: boolean } = {}) {
     )
   return {
     accounts,
+    tokenStore,
+    vaults,
     run,
     opened,
     fetch,
@@ -136,6 +138,35 @@ it('keeps consent and its completion scoped to the initiating vault', async () =
     current: null,
   })
   expect(r.opened).toHaveLength(1)
+})
+
+it('does not publish consent cancelled during the final encrypted write', async () => {
+  const r = await rig()
+  const originalWrite = r.tokenStore.write.bind(r.tokenStore)
+  let finalWriteStarted!: () => void
+  let releaseFinalWrite!: () => void
+  const started = new Promise<void>((resolve) => (finalWriteStarted = resolve))
+  const gate = new Promise<void>((resolve) => (releaseFinalWrite = resolve))
+  vi.spyOn(r.tokenStore, 'write').mockImplementation(async (accounts) => {
+    if (Object.values(accounts).some((auth) => auth.pendingConsent !== true)) {
+      finalWriteStarted()
+      await gate
+    }
+    await originalWrite(accounts)
+  })
+  const flow = await r.accounts.connect('owner/a')
+  const outcome = flow.wait()
+  const url = r.auth()!
+  r.redirect({ code: 'synthetic-code', state: url.searchParams.get('state')! })
+  await started
+  r.accounts.cancelConnect('owner/a')
+  releaseFinalWrite()
+
+  await expect(outcome).resolves.toMatchObject({ kind: 'cancelled' })
+  expect(r.accounts.list('owner/a')).toEqual([])
+  expect(await r.accounts.sessionFor('owner/a')).toBeNull()
+  expect(await r.vaults.subFor('owner/a')).toBeNull()
+  expect(await r.tokenStore.read()).toEqual({})
 })
 
 it('cancels a connect while its vault client is still being read', async () => {
