@@ -672,9 +672,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     }
     while Date() < providerDeadline && !githubAsserted {
       let account = nodes(window, pid: r.pid, deadline: providerDeadline)
-      let heading = account.content.indices.first {
-        account.content[$0].role == "AXHeading" && account.content[$0].name == "GitHub account"
-      }
       if account.complete {
         let previousGithubDiagnostics = (
           githubFragmentedUserSeen,
@@ -691,11 +688,10 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         githubClosestGroupFragmentMatch = false
         githubAncestorFragmentMatch = false
         githubBlockingDialogSeen = account.content.contains(where: isDialog)
-        githubHeadingSeen = account.content.contains { $0.role == "AXHeading" && $0.name == "GitHub account" }
-        let completeNames = account.content.map(\.name)
-        githubExpectedUserSeen = completeNames.contains("@holi-upgrade-fixture")
-        githubProfileSeen = completeNames.contains("Profile")
-        githubSignoutSeen = completeNames.contains("Sign out")
+        let headings = account.content.indices.filter {
+          account.content[$0].role == "AXHeading" && account.content[$0].name == "GitHub account"
+        }
+        githubHeadingSeen = !headings.isEmpty
 
         // The account page can expose @login as adjacent static-text siblings.
         // Prove that exact adjacency in this complete snapshot; don't concatenate
@@ -720,6 +716,9 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         let exactIdentity = Set(account.content.indices.filter {
           account.content[$0].name == "@holi-upgrade-fixture"
         }).union(fragmentedIdentity)
+        githubExpectedUserSeen = !exactIdentity.isEmpty
+        githubProfileSeen = account.content.contains { $0.name == "Profile" }
+        githubSignoutSeen = account.content.contains { $0.name == "Sign out" }
         var facts = [Int](repeating: 0, count: account.content.count)
         for index in account.content.indices.reversed() {
           let node = account.content[index]
@@ -729,38 +728,53 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
           if node.name == "Sign out" && node.role == kAXButtonRole { facts[index] |= 8 }
           if let parent = node.parent { facts[parent] |= facts[index] }
         }
-        if let heading {
-          var parent = account.content[heading].parent
+        if headings.count == 1 {
+          var parent = account.content[headings[0]].parent
           var group: Int?
-          var ancestorMatch = false
+          var accountScope: Int?
           while let current = parent {
             let node = account.content[current]
-            if [kAXGroupRole, "AXWebArea"].contains(node.role), facts[current] & 15 == 15 {
-              ancestorMatch = true
+            if [kAXGroupRole, "AXWebArea"].contains(node.role) {
+              if facts[current] & 15 == 15 {
+                githubAncestorFragmentMatch = true
+                if accountScope == nil { accountScope = current }
+              }
             }
             if node.role == kAXGroupRole && group == nil { group = current }
             parent = node.parent
           }
-          githubAncestorFragmentMatch = ancestorMatch
           if let group {
-            let values = facts[group]
-            githubClosestGroupFragmentMatch = values & 14 == 14
-            let descendants = account.content.indices.filter { index in
-              var parent = account.content[index].parent
-              while let current = parent {
-                if current == group { return true }
-                parent = account.content[current].parent
+            githubClosestGroupFragmentMatch = facts[group] & 14 == 14
+          }
+          if let accountScope {
+            // Count the exact evidence in the selected heading ancestor so duplicate
+            // identities or controls cannot be combined into a passing account.
+            var identityCount = 0
+            var profileCount = 0
+            var signoutCount = 0
+            for index in account.content.indices {
+              var ancestor = index
+              while let next = account.content[ancestor].parent {
+                if next == accountScope {
+                  let node = account.content[index]
+                  if exactIdentity.contains(index) { identityCount += 1 }
+                  if node.name == "Profile" && node.role == kAXButtonRole { profileCount += 1 }
+                  if node.name == "Sign out" && node.role == kAXButtonRole { signoutCount += 1 }
+                  break
+                }
+                ancestor = next
               }
-              return false
             }
-            let names = descendants.map { account.content[$0].name }
-            // Preserve the original acceptance rule; these new facts are diagnostic only.
-            githubScopedMatch = account.complete && names.contains("@holi-upgrade-fixture")
-              && names.contains("Profile") && names.contains("Sign out")
-            githubAsserted = githubScopedMatch
+            githubScopedMatch = identityCount == 1 && profileCount == 1 && signoutCount == 1
           }
         }
-        if !account.complete {
+        // Lazy AX reads and the deadline can invalidate the snapshot while facts are
+        // being assembled. Only these still-current complete facts may assert success.
+        let currentComplete = account.complete
+        let currentNoDialog = !githubBlockingDialogSeen
+        if currentComplete && currentNoDialog {
+          githubAsserted = githubScopedMatch
+        } else {
           githubFragmentedUserSeen = previousGithubDiagnostics.0
           githubClosestGroupFragmentMatch = previousGithubDiagnostics.1
           githubAncestorFragmentMatch = previousGithubDiagnostics.2
@@ -770,6 +784,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
           githubProfileSeen = previousGithubDiagnostics.6
           githubSignoutSeen = previousGithubDiagnostics.7
           githubScopedMatch = previousGithubDiagnostics.8
+          githubAsserted = false
         }
       }
       if !githubAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
