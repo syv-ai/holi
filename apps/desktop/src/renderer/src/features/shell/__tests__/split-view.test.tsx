@@ -13,7 +13,16 @@ import { Input } from '@/components/ui/input'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import type { AgentsMode, RendererPlugin } from '@/state/plugin-types'
 import { tabKey } from '@/state/tab-descriptor'
-import { closeTab, selectEntry, separate, openInSplit } from '@/state/shell-workspace'
+import {
+  closeTab,
+  selectEntry,
+  separate,
+  openInSplit,
+  emptyWorkspace,
+  setSticky,
+  setShares,
+  type ShellWorkspace,
+} from '@/state/shell-workspace'
 import {
   VAULT_SETTING_DEFAULTS,
   emptyVaultSnapshot,
@@ -38,6 +47,7 @@ import { tabDragAtom } from '@/features/shell/use-tab-drag'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { agentsSelectionAtom } from '@/state/agents-slots'
 import {
+  activeRemoteRevisionValueAtom,
   activeRemoteAtom,
   historyEpochsAtom,
   openedRemoteAtom,
@@ -139,9 +149,14 @@ vi.mock('motion-panels/react', () => ({
   Separator: () => <div role="separator" />,
 }))
 
-function mount(initial = ['A.md', 'B.md'], files: { path: string; updatedAt: string }[] = []) {
+function mount(
+  initial = ['A.md', 'B.md'],
+  files: { path: string; updatedAt: string }[] = [],
+  workspace?: ShellWorkspace,
+) {
   const store = createStore()
   store.set(activeRemoteAtom, 'mara/notes')
+  store.set(openedRemoteAtom, 'mara/notes')
   store.set(vaultsAtom, [
     {
       remote: 'mara/notes',
@@ -153,6 +168,7 @@ function mount(initial = ['A.md', 'B.md'], files: { path: string; updatedAt: str
   store.set(snapshotAtom, { ...emptyVaultSnapshot(), files })
   store.set(vaultSettingsAtom, { remote: 'mara/notes', settings: SETTINGS })
   store.set(shellWorkspaceAtom, (ws) => {
+    if (workspace !== undefined) return workspace
     const opened = initial
       .slice(1)
       .reduce((next, key) => openTab(next, key), openTab(ws, initial[0]!))
@@ -220,6 +236,9 @@ test('scratchpad actions wait for the active vault to finish opening', async () 
   await userEvent.type(screen.getByRole('combobox'), '>scratchpad')
   expect(screen.queryByRole('option', { name: /scratchpad/i })).not.toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
+  expect(screen.getByRole('combobox')).toHaveValue('')
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
   // Once B's open completes, the palette action appears and opens the normal
   // document tab. Repeating the shortcut selects that same tab.
@@ -976,6 +995,17 @@ test('the same surface id in another vault gets a fresh instance', async () => {
   fireEvent.change(first, { target: { value: 'vault A only' } })
   act(() => f.store.set(activeRemoteAtom, 'mara/other'))
   f.show('one')
+  expect(first.isConnected).toBe(false)
+  expect(screen.queryByRole('textbox', { name: 'State one' })).toBeNull()
+  expect(f.acquired).toHaveBeenCalledTimes(1)
+  // The destination's open and settings complete separately. Neither an
+  // early tab request nor the old vault's settings may bypass readiness.
+  act(() => {
+    f.store.set(snapshotAtom, emptyVaultSnapshot())
+    f.store.set(openedRemoteAtom, 'mara/other')
+  })
+  expect(screen.queryByRole('textbox', { name: 'State one' })).toBeNull()
+  act(() => f.store.set(vaultSettingsAtom, { remote: 'mara/other', settings: SETTINGS }))
   const second = await screen.findByRole('textbox', { name: 'State one' })
   expect(second).not.toBe(first)
   expect(second).toHaveValue('initial')
@@ -1105,7 +1135,12 @@ test('a view not open yet, dragged from the sidebar, opens in the gap', async ()
   layOut()
   const dataTransfer = transfer()
   dataTransfer.setData('application/x-holi-tab', 'C.md')
-  store.set(tabDragAtom, { key: 'C.md', vault: 'mara/notes', wasOpen: false })
+  store.set(tabDragAtom, {
+    key: 'C.md',
+    vault: 'mara/notes',
+    vaultRevision: store.get(activeRemoteRevisionValueAtom),
+    wasOpen: false,
+  })
   const target = await catcher()
   fireEvent(target, at(createEvent.dragOver(target, { dataTransfer }), 50))
   await waitFor(() => expect(target.dataset.dropSlot).toBe('insert:0'))
@@ -1382,6 +1417,15 @@ test('session retention: the same session id in a different vault gets a fresh i
   f.away()
   act(() => f.store.set(activeRemoteAtom, 'mara/other'))
   f.show('one')
+  expect(first.isConnected).toBe(false)
+  expect(screen.queryByRole('textbox', { name: 'Session agent:one' })).toBeNull()
+  expect(f.acquired).toHaveBeenCalledTimes(1)
+  act(() => {
+    f.store.set(snapshotAtom, emptyVaultSnapshot())
+    f.store.set(openedRemoteAtom, 'mara/other')
+  })
+  expect(screen.queryByRole('textbox', { name: 'Session agent:one' })).toBeNull()
+  act(() => f.store.set(vaultSettingsAtom, { remote: 'mara/other', settings: SETTINGS }))
   const second = await screen.findByRole('textbox', { name: 'Session agent:one' })
   expect(second).not.toBe(first)
   expect(second.dataset.instance).not.toBe(first.dataset.instance)
@@ -1447,3 +1491,57 @@ test.each(['no policy', 'opted out', 'utility', 'home'] as const)(
     expect(f.acquired).toHaveBeenCalledTimes(2)
   },
 )
+
+test('ordinary keyboard closes and close-all keep sticky entries while closing normal ones', async () => {
+  const store = mount()
+  act(() => store.set(shellWorkspaceAtom, (ws) => setSticky(ws, 'B.md', true)))
+  fireEvent.keyDown(window, { key: 'w', ctrlKey: true })
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(['B.md', 'A.md'])
+  fireEvent.keyDown(window, { key: 'w', ctrlKey: true, altKey: true })
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).toEqual(['B.md']))
+  expect(screen.queryByRole('button', { name: 'Close B' })).toBeNull()
+})
+
+test('an existing split keeps its own restored widths instead of the new-split width preference', () => {
+  const split = openInSplit(openTab(emptyWorkspace(), 'A.md'), 'B.md')
+  const workspace = setShares(split, split.active!, [0.3, 0.7])
+  localStorage.setItem('holi.panes.mara/notes.2', JSON.stringify([0.8, 0.2]))
+  try {
+    const store = mount([], [], workspace)
+    expect(activeSplit(store.get(shellWorkspaceAtom))?.shares).toEqual([0.3, 0.7])
+  } finally {
+    localStorage.removeItem('holi.panes.mara/notes.2')
+  }
+})
+
+test('a restored surface waits for the vault and plugin settings before mounting', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'restore/vault')
+  store.set(snapshotAtom, emptyVaultSnapshot())
+  store.set(
+    shellWorkspaceAtom,
+    openTab(emptyWorkspace(), tabKey({ kind: 'surface', surface: 'restored' })),
+  )
+  store.set(coreContributionAtom, {
+    rail: [],
+    claims: [],
+    surfaces: [
+      {
+        kind: 'restored',
+        label: 'Restored',
+        icon: () => null,
+        render: () => <Input aria-label="Restored content" />,
+      },
+    ],
+  })
+  render(
+    <Provider store={store}>
+      <AppShell onAddVault={() => {}} />
+    </Provider>,
+  )
+  expect(screen.queryByRole('textbox', { name: 'Restored content' })).toBeNull()
+  act(() => store.set(openedRemoteAtom, 'restore/vault'))
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Restored content' })).toBeInTheDocument(),
+  )
+})

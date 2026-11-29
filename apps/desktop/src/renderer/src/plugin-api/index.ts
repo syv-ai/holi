@@ -70,6 +70,7 @@ export {
   vaultsAtom,
 } from '@/state/vaults'
 export { openDocumentAtom, openDocumentRequestAtom } from '@/state/open-document'
+export { /** @public */ openVaultAtom } from '@/state/vaults'
 export { openTabAtom } from '@/state/shell-tabs'
 // A sidebar row drags as the tab it opens (docs/features/tabs-panes.md, Drag targets).
 export { useTabDrag } from '@/features/shell/use-tab-drag'
@@ -140,11 +141,13 @@ export { useVimField } from '@/hooks/use-vim-field'
 /** @public Mode presentation for native fields attached through the plugin seam. */
 export { VimFieldMode } from '@/composites/vim-field-mode'
 export { matchHotkey } from '@/lib/hotkey'
+export { createTerminalHintAdapter } from '@/lib/terminal-hints'
 export { requestHostHints } from '@/lib/host-hints'
 export type { AsyncHostHintAdapter } from '@/lib/host-hints'
 export { registerAsyncHostHintAdapter } from '@/lib/host-hints'
 export {
   /** @public Hint-adapter integration tests exercise the shared coordinator. */ activateHostHint,
+  /** @public Hint-adapter integration tests exercise the shared coordinator. */ captureHostHintAdapters,
   /** @public Hint-adapter integration tests exercise the shared coordinator. */ discoverHostHintTargets,
   /** @public Hint-adapter integration tests exercise the shared coordinator. */ hostHintsUnchanged,
   hostHintElementEligible,

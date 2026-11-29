@@ -407,6 +407,8 @@ export interface SidebarApp {
   keepMounted?: boolean
   /** Listed only while true (an account it needs is connected). */
   visible?: Atom<boolean>
+  /** A current unread count for its sidebar badge; null hides it. */
+  unreadAtom?: Atom<number | null>
 }
 
 /**
@@ -426,6 +428,8 @@ export interface ArcadeCastMember {
 
 /** @public */
 export interface AgentsMode {
+  /** Navigation shown before the vault's Files section. */
+  navigation?: ComponentType
   sidebar: ComponentType
   /** The mode's main view for one tab: `selection` is what the tab shows
    *  (null for the mode's home), so two tabs can show two sessions. */
@@ -606,6 +610,8 @@ export interface RendererPlugin {
   /** Handlers for the plugin's events, by name. Subscribed at boot for every
    *  installed plugin. */
   events?: Readonly<Record<string, PluginEventHandler>>
+  /** Handlers for events that must reach this plugin regardless of the selected vault. */
+  backgroundEvents?: Readonly<Record<string, PluginEventHandler>>
   /** Its path claims, or an atom of them for a plugin whose claims follow
    *  what main tells it (the community plugins' files). */
   claims?: readonly PathClaim[] | Atom<readonly PathClaim[]>
@@ -637,6 +643,8 @@ export interface RendererPlugin {
   drawers?: readonly ComponentType[]
   /** Its items in the status bar (`StatusItem`). */
   statusItems?: readonly StatusItem[]
+  /** Optional content in the shell's brand position, shown while visible is true. */
+  titleBarItem?: { visible: Atom<boolean>; Component: ComponentType }
   /**
    * Why leaving the open vault (switching, or adding one) costs something
    * now, as a sentence, or null when it costs nothing. Core asks before
