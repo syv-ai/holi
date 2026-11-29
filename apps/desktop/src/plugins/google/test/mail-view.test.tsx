@@ -7,7 +7,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFailed, test, vi } from 'vitest'
 import { MailView, matchPeople, mentionAt, replaceMention } from '../renderer/mail-view'
 import { resetMailImagesForTests } from '../renderer/mail-images'
 import { resetMailFramesForTests } from '../renderer/mail-frames'
@@ -53,7 +53,9 @@ const google: Record<string, (params: unknown) => unknown> = {
       sub: mailAccountSub,
       email: mailAccountSub === 'mail-view-account' ? 'ada@syv.ai' : 'ada@home.test',
     },
+    currentSub: mailAccountSub,
     missingScopes: [],
+    needsReconnect: false,
   }),
   allAccounts: () => ({
     accounts: [
@@ -62,7 +64,23 @@ const google: Record<string, (params: unknown) => unknown> = {
     ],
     current: mailAccountSub,
   }),
-  search: (p) => threadMock(p),
+  search: async (p) => {
+    const answer = await threadMock(p)
+    const request = (p as { uiList?: { loadedIds: string[]; refresh?: boolean } }).uiList
+    if (!request || answer.uiList) return answer
+    return {
+      ...answer,
+      uiList: {
+        mode: request.refresh ? 'coverage' : 'page',
+        revalidatedIds: request.refresh ? request.loadedIds : [],
+        removedIds: request.refresh
+          ? request.loadedIds.filter(
+              (id) => !answer.threads.some((thread: { id: string }) => thread.id === id),
+            )
+          : [],
+      },
+    }
+  },
   thread: (p) => readMock(p),
   mailCounts: () => countsMock(),
   contacts: () => contactsMock(),
@@ -104,10 +122,16 @@ vi.mock('@/plugin-api', async (original) => {
   }
 })
 
-vi.mock('sonner', async (original) => ({
-  ...(await original<typeof import('sonner')>()),
-  toast: (...args: unknown[]) => toastMock(...args),
-}))
+vi.mock('sonner', async (original) => {
+  const sonner = await original<typeof import('sonner')>()
+  return {
+    ...sonner,
+    toast: Object.assign((...args: Parameters<typeof sonner.toast>) => {
+      toastMock(...args)
+      return sonner.toast(...args)
+    }, sonner.toast),
+  }
+})
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
@@ -168,8 +192,18 @@ function summary(overrides: Record<string, unknown> = {}) {
 }
 
 /** Gmail answers a page at a time; `nextPageToken` is null at the end. */
-function page(threads: unknown[], nextPageToken: string | null = null) {
-  return { threads, nextPageToken, syncedAt: new Date().toISOString() }
+function page(threads: unknown[], nextPageToken: string | null = null, removedIds: string[] = []) {
+  return {
+    threads,
+    nextPageToken,
+    syncedAt: new Date().toISOString(),
+    uiList: {
+      mode: removedIds.length ? 'delta' : 'page',
+      cursor: { version: 1, owner: mailAccountSub, key: 'inbox', historyId: '100' },
+      removedIds,
+      revalidatedIds: removedIds,
+    },
+  }
 }
 
 /** One thread in the list, one message in it: every case opens the same row. */
@@ -1730,8 +1764,7 @@ test('Escape clears a selection', async () => {
 })
 
 test('forgets a selected thread that is no longer in the list', async () => {
-  // The list is replaced wholesale by every refresh and optimistic write, so an
-  // id can outlive the row it names.
+  // An explicit departure removes a row, unlike an omitted delta summary.
   threeThreads()
   const user = userEvent.setup()
   render(<MailView />)
@@ -1742,7 +1775,7 @@ test('forgets a selected thread that is no longer in the list', async () => {
   expect(await screen.findByText('2 selected')).toBeInTheDocument()
 
   // t1 goes away underneath the selection.
-  threadMock.mockResolvedValue(page([summary({ id: 't2', subject: 'Two' })]))
+  threadMock.mockResolvedValue(page([summary({ id: 't2', subject: 'Two' })], null, ['t1', 't3']))
   await user.click(screen.getByRole('button', { name: 'Clear selection' }))
   await user.click(await screen.findByRole('button', { name: 'Refresh mail' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: /One/ })).toBeNull())
@@ -1962,7 +1995,7 @@ test('compose sits on the toolbar row, in line with refresh', async () => {
  * something else has replaced the list would discard the other change, so the
  * recovery is to re-read.
  */
-test('a failed write does not roll back a refresh that landed while it was in flight', async () => {
+test('a failed write settles before a queued refresh reconciles the list', async () => {
   const user = userEvent.setup()
   threadMock.mockResolvedValue(page([summary({ unread: true })]))
   // Never settles until we say so, so "in flight" is a real moment.
@@ -1973,14 +2006,14 @@ test('a failed write does not roll back a refresh that landed while it was in fl
   await user.click(await screen.findByRole('button', { name: /Q2 budget/ }))
   await waitFor(() => expect(setReadMock).toHaveBeenCalled())
 
-  // A refresh lands with different mail entirely.
+  // A manual refresh waits for the pending optimistic write to settle.
   threadMock.mockResolvedValue(page([{ ...summary(), id: 't9', subject: 'Newer thing' }]))
   await user.click(screen.getByRole('button', { name: 'Refresh mail' }))
-  await screen.findByRole('button', { name: /Newer thing/ })
+  expect(screen.queryByRole('button', { name: /Newer thing/ })).toBeNull()
 
   refuse(new Error('this Google permission was not granted'))
 
-  // The stale snapshot must not come back.
+  // The queued refresh reconciles after the failed optimistic write rolls back.
   expect(await screen.findByText(/Reconnect Google in settings/)).toBeInTheDocument()
   await waitFor(() =>
     expect(screen.getByRole('button', { name: /Newer thing/ })).toBeInTheDocument(),
@@ -2618,6 +2651,14 @@ test('renders account markers in the list and reader from one batched read', asy
 
 test('keeps account rows, messages, and annotations isolated across A-B-A switches and late reads', async () => {
   const user = userEvent.setup()
+  const started = performance.now()
+  let phase = 'initial A list'
+  onTestFailed(() => {
+    console.error('[mail-account-switch-failure]', {
+      phase,
+      elapsedMs: performance.now() - started,
+    })
+  })
   let finishLateSearch: ((value: ReturnType<typeof page>) => void) | undefined
   let finishLateRead: ((value: unknown) => void) | undefined
   let delayNextSearch = false
@@ -2669,11 +2710,13 @@ test('keeps account rows, messages, and annotations isolated across A-B-A switch
   const accountARow = await screen.findByRole('button', { name: /Account A mail/ })
   await waitFor(() => expect(mailMarkersMock).toHaveBeenCalled())
   expect(within(accountARow).getByLabelText('Red star')).toBeInTheDocument()
+  phase = 'initial A reader request'
   await user.click(accountARow)
   await waitFor(() => expect(readMock).toHaveBeenCalledTimes(1))
 
+  phase = 'switch to B and show its reader'
   mailAccountSub = 'account-b'
-  act(() => getDefaultStore().set(refreshGoogleAtom))
+  await act(async () => getDefaultStore().set(refreshGoogleAtom))
   const accountBRow = await screen.findByRole('button', { name: /Account B mail/ })
   expect(screen.queryByRole('button', { name: /Account A mail/ })).toBeNull()
   await waitFor(() =>
@@ -2683,30 +2726,37 @@ test('keeps account rows, messages, and annotations isolated across A-B-A switch
   expect(await screen.findByText('Message from account-b')).toBeInTheDocument()
 
   // Returning to A remounts its reader/list state, even though Gmail reuses t1.
+  phase = 'return to A and reset reader/list'
   mailAccountSub = 'mail-view-account'
-  act(() => getDefaultStore().set(refreshGoogleAtom))
+  await act(async () => getDefaultStore().set(refreshGoogleAtom))
   const returnedARow = await screen.findByRole('button', { name: /Account A mail/ })
   await waitFor(() => expect(within(returnedARow).getByLabelText('Red star')).toBeInTheDocument())
   expect(screen.queryByText('Message from account-b')).toBeNull()
 
   // An in-flight list search from A cannot overwrite B's rows.
+  phase = 'start deferred A list'
   delayNextSearch = true
   await user.click(screen.getByRole('button', { name: 'Refresh mail' }))
   await waitFor(() => expect(finishLateSearch).toBeDefined())
+  phase = 'switch to B during deferred A list'
   mailAccountSub = 'account-b'
-  act(() => getDefaultStore().set(refreshGoogleAtom))
+  await act(async () => getDefaultStore().set(refreshGoogleAtom))
   await screen.findByRole('button', { name: /Account B mail/ })
+  phase = 'settle stale A list in B'
   await act(async () => finishLateSearch?.(page([summary({ subject: 'Stale A search' })])))
   expect(screen.queryByRole('button', { name: /Stale A search/ })).toBeNull()
 
   // A deferred read from the prior A mount must not leak into B.
+  phase = 'request A reader after remount'
   mailAccountSub = 'mail-view-account'
-  act(() => getDefaultStore().set(refreshGoogleAtom))
+  await act(async () => getDefaultStore().set(refreshGoogleAtom))
   await user.click(await screen.findByRole('button', { name: /Account A mail/ }))
   await waitFor(() => expect(finishLateRead).toBeDefined())
+  phase = 'switch to B before stale A reader settles'
   mailAccountSub = 'account-b'
-  act(() => getDefaultStore().set(refreshGoogleAtom))
+  await act(async () => getDefaultStore().set(refreshGoogleAtom))
   await screen.findByRole('button', { name: /Account B mail/ })
+  phase = 'settle stale A reader in B'
   await act(async () =>
     finishLateRead?.({
       id: 't1',
@@ -2729,6 +2779,7 @@ test('keeps account rows, messages, and annotations isolated across A-B-A switch
   )
   expect(screen.queryByText('Stale message from mail-view-account')).toBeNull()
   expect(screen.queryByLabelText('Red star')).toBeNull()
+  phase = 'complete'
 })
 
 test('invalidates markers across an A-B-A vault switch before accepting the latest identical-id read', async () => {

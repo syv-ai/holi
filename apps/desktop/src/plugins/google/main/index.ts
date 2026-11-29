@@ -18,7 +18,8 @@ import { openGoogleCache } from './cache'
 import type { CalendarOverrides } from './calendar'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
 import { createGoogleData, type GoogleData } from './data'
-import { createMailMarkerStore } from './markers'
+import { createMailAttention, MAIL_ATTENTION_EVENT, type MailAttention } from './mail-attention'
+import { createMailMarkerStore, migrateMailMarkers } from './markers'
 import { googleSeed } from './seed'
 import { createMeetingCreation } from './meeting-creation'
 import type { GoogleSession } from './session'
@@ -27,6 +28,7 @@ import { startGoogleTriggers } from './triggers'
 type GoogleOwner = {
   accounts: Awaited<ReturnType<typeof import('./electron').createGoogleAccountsManager>>
   dataForSession: (session: GoogleSession) => GoogleData
+  mailAttention: MailAttention
 }
 
 // Google credentials and mail cache belong to this Electron process, not to a
@@ -47,6 +49,15 @@ export const googleMain: MainPlugin = {
         const accounts = await createGoogleAccountsManager(ctx.userData)
         const bySub = new Map<string, { data: GoogleData; session: GoogleSession }>()
         const markersBySub = new Map<string, ReturnType<typeof createMailMarkerStore>>()
+        const mailAttention = createMailAttention<GoogleSession>({
+          grantFor: (session) => session.grantIdentity,
+          sessionFor: (remote) => accounts.sessionFor(remote),
+          apiFor: (session) => {
+            const sub = session.accountSub
+            if (sub === null) throw new Error('that Google account is no longer connected')
+            return accountApi(sub, (accountSub) => accounts.sessionForSub(accountSub))()
+          },
+        })
         const dataForSession = (session: GoogleSession): GoogleData => {
           const sub = session.accountSub
           if (sub === null || accounts.sessionForSub(sub) !== session)
@@ -105,14 +116,23 @@ export const googleMain: MainPlugin = {
             // Also erase accounts that never opened a data handle this process.
             const retired = openGoogleCache(join(ctx.userData, `google-cache-${sub}.db`))
             retired.retire()
+            if (reason === 'expired') {
+              void mailAttention
+                .refresh({ drain: false })
+                .catch((error) => console.warn(`[google mail attention] refresh: ${String(error)}`))
+            } else {
+              await mailAttention.refresh()
+            }
           }
         })
-        return { accounts, dataForSession }
+        return { accounts, dataForSession, mailAttention }
       })()
       owners.set(ctx.userData, ownerPromise)
       void ownerPromise.catch(() => owners.delete(ctx.userData))
     }
-    const { accounts, dataForSession } = await ownerPromise
+    const { accounts, dataForSession, mailAttention } = await ownerPromise
+    const legacy = accounts.legacyConnection(ctx.remote)
+    if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
 
     /**
      * Keep a removed account's cache off the disk. On `onChange` rather than
@@ -130,17 +150,28 @@ export const googleMain: MainPlugin = {
       const { pluginValues } = await readVaultSettings(root)
       return {
         calendars: pluginSettingValue(pluginValues, GOOGLE_INFO, 'calendars') as CalendarOverrides,
+        mailNotifications:
+          pluginSettingValue(pluginValues, GOOGLE_INFO, 'mailNotifications') === true,
         imageSenders: pluginSettingValue(pluginValues, GOOGLE_INFO, 'imageSenders') as string[],
         imagesFromAllSenders:
           pluginSettingValue(pluginValues, GOOGLE_INFO, 'imagesFromAllSenders') === true,
       }
     }
 
+    const attention = await mailAttention.subscribe({
+      remote: ctx.remote,
+      signal: ctx.activationSignal,
+      notifications: async () => (await readSettings(ctx.root)).mailNotifications,
+      changed: (snapshot) => ctx.emit(ctx.remote, MAIL_ATTENTION_EVENT, snapshot),
+      notify: (notice) => ctx.notify(notice),
+    })
+
     const capabilities = googleCapabilities({
       accounts,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       dataFor,
       dataForSession,
+      mailAttention: attention,
       settings: {
         read: readSettings,
         write: async (root, values) => {
@@ -159,11 +190,12 @@ export const googleMain: MainPlugin = {
     })
 
     let stopped = false
-    return () => {
+    return async () => {
       if (stopped) return
       stopped = true
       stopTriggers()
       disposeGoogleCapabilities(capabilities)
+      await attention.stop()
     }
   },
 }
