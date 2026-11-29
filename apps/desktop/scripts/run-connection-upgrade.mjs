@@ -4,7 +4,16 @@ import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, mkdtemp, realpath, statfs, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  statfs,
+  writeFile,
+} from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -277,8 +286,21 @@ async function observeBeforeUpgrade() {
     const overview = await accounts(seeded.path)
     return overview?.state === 'connected' && overview
   })
+  const clientEnvelope = await readFile(join(profile, 'google-client.enc'), 'utf8')
+    .then((text) => JSON.parse(text))
+    .catch(() => null)
+  receipt.before = {
+    googleConnected: false,
+    clientSource: before.client.source,
+    clientDiagnostic: {
+      source: before.client.source,
+      ownClientSelected: before.client.source === 'own',
+      envelopeVersion:
+        clientEnvelope && Number.isSafeInteger(clientEnvelope.v) ? clientEnvelope.v : null,
+    },
+  }
   assert(before.client.source === 'own', 'stored OAuth client not selected')
-  receipt.before = { googleConnected: true, clientSource: before.client.source }
+  receipt.before.googleConnected = true
   await wait('signed-in-window', () =>
     renderer('document.body.innerText.includes("holi-upgrade-fixture")'),
   )
