@@ -111,9 +111,9 @@ describe('ConnectionsSection', () => {
   it('names only attachment and sharing features when the Drive grant is missing', async () => {
     status.mockResolvedValue({
       account: ADA,
+      currentSub: ADA.sub,
       missingScopes: ['https://www.googleapis.com/auth/drive'],
     })
-    accounts.mockResolvedValue({ accounts: [ADA], current: ADA.sub })
     render()
     expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeEnabled()
     const warning = screen.getByRole('alert')
