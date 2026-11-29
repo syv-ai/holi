@@ -102,6 +102,92 @@ async function fixture(scenario: Scenario = 'ready') {
 }
 
 describe('before-panel observation', () => {
+  it('waits for the observed fixture open before one ordinary Google Retry and connected UI', async () => {
+    const receipt: { before: Record<string, unknown> } = { before: {} }
+    const opened = { event: 'vaults.open', result: 'success', startOrder: 1, completionOrder: 2 }
+    let calls = 0
+    let retries = 0
+    let waits = 0
+    await waitForBeforePanel({
+      receipt,
+      evidenceDirectory: tmpdir(),
+      requests: () => (calls++ === 0 ? [] : [opened]),
+      probe: async () =>
+        retries === 0
+          ? { connected: false, retryableGoogleReadFailure: true }
+          : { connected: true },
+      retryGoogle: async () => {
+        retries++
+        return true
+      },
+      execute: async () => null,
+      wait: async (_phase: string, condition: () => Promise<unknown>) => {
+        waits++
+        for (let i = 0; i < 3; i++) if (await condition()) return
+        throw new Error('panel deadline reached')
+      },
+    })
+    expect(waits).toBe(1)
+    expect(retries).toBe(1)
+    expect(receipt.before.manualGoogleRetryUsed).toBe(true)
+    expect(receipt.before.uiProbe).toMatchObject({ connected: true })
+  })
+
+  it.each([
+    { name: 'already ready', connected: true, retryable: false, open: true, action: true },
+    {
+      name: 'fixture open not complete',
+      connected: false,
+      retryable: true,
+      open: false,
+      action: true,
+    },
+    {
+      name: 'unsafe or ambiguous UI',
+      connected: false,
+      retryable: false,
+      open: true,
+      action: true,
+    },
+    {
+      name: 'retry does not restore connection',
+      connected: false,
+      retryable: true,
+      open: true,
+      action: false,
+    },
+  ])('does not turn $name into acceptance', async ({ connected, retryable, open, action }) => {
+    const failure = new Error('panel deadline reached')
+    const receipt: { before: Record<string, unknown>; timedOut?: { phase: string } } = {
+      before: {},
+    }
+    let retries = 0
+    await expect(
+      waitForBeforePanel({
+        receipt,
+        evidenceDirectory: tmpdir(),
+        requests: () =>
+          open
+            ? [{ event: 'vaults.open', result: 'success', startOrder: 1, completionOrder: 2 }]
+            : [{ event: 'vaults.open', result: 'pending', startOrder: 1 }],
+        probe: async () => ({ connected, retryableGoogleReadFailure: retryable }),
+        retryGoogle: async () => {
+          retries++
+          return action
+        },
+        execute: async () => null,
+        wait: async (_phase: string, condition: () => Promise<unknown>) => {
+          await condition()
+          receipt.timedOut = { phase: 'visible-google-connections' }
+          throw failure
+        },
+      }),
+    ).rejects.toBe(failure)
+    expect(retries).toBe(connected || !retryable || !open ? 0 : 1)
+    expect(receipt.before.manualGoogleRetryUsed).not.toBe(true)
+    expect(receipt.timedOut?.phase).toBe('visible-google-connections')
+  })
+
   it('accepts explicit connection evidence without creating a failure image', async () => {
     const app = await fixture()
     try {
