@@ -146,6 +146,8 @@ async function installReadyUpdate() {
     if (!page || page.inert || page.getAttribute('aria-hidden') === 'true') return null;
     const buttons = [...page.querySelectorAll('button')].filter(button => visible(button) && !button.disabled && button.textContent.trim() === 'Restart to update');
     if (buttons.length !== 1) return null;
+    const statusLabel = buttons[0].closest('[data-slot="field"]')?.querySelector('[data-slot="field-label"]');
+    if (!statusLabel || !visible(statusLabel) || !statusLabel.textContent.trim().split(' ').includes(updateVersion)) return null;
     buttons[0].click(); return 'updates-page';
   })()`)
 }

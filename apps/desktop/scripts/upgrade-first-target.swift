@@ -680,7 +680,12 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
           githubFragmentedUserSeen,
           githubClosestGroupFragmentMatch,
           githubAncestorFragmentMatch,
-          githubBlockingDialogSeen
+          githubBlockingDialogSeen,
+          githubHeadingSeen,
+          githubExpectedUserSeen,
+          githubProfileSeen,
+          githubSignoutSeen,
+          githubScopedMatch
         )
         githubFragmentedUserSeen = false
         githubClosestGroupFragmentMatch = false
@@ -733,7 +738,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
             if [kAXGroupRole, "AXWebArea"].contains(node.role), facts[current] & 15 == 15 {
               ancestorMatch = true
             }
-            if node.role == kAXGroupRole { group = current; break }
+            if node.role == kAXGroupRole && group == nil { group = current }
             parent = node.parent
           }
           githubAncestorFragmentMatch = ancestorMatch
@@ -760,6 +765,11 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
           githubClosestGroupFragmentMatch = previousGithubDiagnostics.1
           githubAncestorFragmentMatch = previousGithubDiagnostics.2
           githubBlockingDialogSeen = previousGithubDiagnostics.3
+          githubHeadingSeen = previousGithubDiagnostics.4
+          githubExpectedUserSeen = previousGithubDiagnostics.5
+          githubProfileSeen = previousGithubDiagnostics.6
+          githubSignoutSeen = previousGithubDiagnostics.7
+          githubScopedMatch = previousGithubDiagnostics.8
         }
       }
       if !githubAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
