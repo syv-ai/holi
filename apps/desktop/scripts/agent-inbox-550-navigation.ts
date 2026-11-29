@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, BrowserWindow, type WebContents } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 
 /** Drives only the fixture's real, visible Inbox controls, never renderer state. */
 export async function startInboxNavigation(contents: WebContents, root: string): Promise<void> {
@@ -35,7 +35,6 @@ export async function startInboxNavigation(contents: WebContents, root: string):
     const window = BrowserWindow.fromWebContents(contents)
     if (!window) throw new Error('Fixture window unavailable')
     window.show()
-    app.focus({ steal: true })
     window.focus()
     const focusDeadline = Date.now() + 5000
     while (!window.isFocused()) {

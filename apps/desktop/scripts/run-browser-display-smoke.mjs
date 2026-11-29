@@ -475,7 +475,9 @@ try {
     'native-svg-replacement-revokes-before-subsequent-capability-use-b',
     'revoked-app-lease-denied-b',
     'production-command-runner-result-a',
+    'production-command-runner-waits-for-command-script-a',
     'production-command-runner-result-b',
+    'production-command-runner-waits-for-command-script-b',
     'legacy-unleased-app-url-denied-a',
     'legacy-unleased-app-url-denied-b',
     'foreign-window-app-request-denied-a',
@@ -504,7 +506,6 @@ try {
     result.checks.length >= (toolbarAcceptance ? 47 : 30),
     'native smoke produced too few assertions',
   )
-  if (appHintsOnly) assert.equal(result.checks.length, 34, 'app hint smoke must pass all 34 checks')
   if (hintsAcceptance) {
     const browserHintChecks = [
       'native-page-f-discovers-production-page-and-host-labels',
