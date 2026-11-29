@@ -196,7 +196,7 @@ describe('connection ownership during raw requests', () => {
     })
     const api = new GoogleApi({
       accessToken: async () => 'fixture-token',
-      beforeRequest: () => {
+      assertRequest: () => {
         if (!current) throw changed
       },
       fetch: async () => {
@@ -238,7 +238,7 @@ describe('connection ownership during raw requests', () => {
       )
       const api = new GoogleApi({
         accessToken: async () => 'fixture-token',
-        beforeRequest: () => {
+        assertRequest: () => {
           if (!current) throw changed
         },
         fetch: async () => new Response(stream, { status }),
@@ -276,7 +276,7 @@ describe('connection ownership during raw requests', () => {
       const transport = vi.fn(async () => Response.json({ id: 'should-not-be-sent' }))
       const api = new GoogleApi({
         accessToken: async () => 'fixture-token',
-        beforeRequest: () => {
+        assertRequest: () => {
           if (!current) throw changed
         },
         fetch: transport,

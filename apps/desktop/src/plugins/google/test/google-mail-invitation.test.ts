@@ -53,7 +53,7 @@ const guest = 'guest@example.org'
 const remote = 'owner/vault'
 const fixtureClientId = 'original.apps.googleusercontent.com'
 const connection = (owner: string, sub: string) => googleConnectionId(owner, fixtureClientId, sub)
-const thread = { threadId: 'thread', expectedAccountSub: 'receiver' }
+const thread = { threadId: 'thread', expectedAccountSub: connection(remote, 'receiver') }
 const uid = 'conference-series-1234567890-long-folded-uid'
 const identity = { messageId: 'update', uid, sequence: 3, recurrenceId: null }
 const start = '2024-07-18T15:00:00.000Z'
@@ -232,7 +232,7 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
   const sub = secondMailbox ? 'other' : 'receiver'
   const mailbox = secondMailbox?.email ?? person
   const vault = secondMailbox ? 'owner/second' : remote
-  const request = { ...thread, expectedAccountSub: sub }
+  const request = { ...thread, expectedAccountSub: connection(vault, sub) }
   let now = 0
   const state = {
     messages: [
@@ -833,7 +833,7 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
       },
     }
   }
-  return { userData, state, accounts, restart: service, ...service() }
+  return { userData, state, accounts, vaults, restart: service, ...service() }
 }
 
 afterEach(async () => {
@@ -1318,7 +1318,9 @@ it('will not answer on behalf of an organizer, a different attendee or an ambigu
 
 it('refuses other accounts, non-UI doors, and an update arriving before dispatch', async () => {
   const { state, read, respond, call } = await rig()
-  await expect(read({ ...thread, expectedAccountSub: 'other' })).rejects.toMatchObject({
+  await expect(
+    read({ ...thread, expectedAccountSub: connection(remote, 'other') }),
+  ).rejects.toMatchObject({
     code: 'FORBIDDEN',
   })
   await expect(
@@ -1426,7 +1428,7 @@ it.each(['calendar copy', 'sent answer'])(
 )
 
 it('rejects an old binding after the real vault mapping switches A → B → A during refresh', async () => {
-  const { state, accounts, read, respond, call } = await rig()
+  const { state, vaults, read, respond, call } = await rig()
   const before = await read()
   const validate = (expectedBindingRevision: string) =>
     call('validateMailInvitationBinding', {
@@ -1436,8 +1438,8 @@ it('rejects an old binding after the real vault mapping switches A → B → A d
   await expect(validate(before!.bindingRevision)).resolves.toBeUndefined()
   state.refreshOnQuery = true
   state.onRefresh = async () => {
-    await accounts.link(remote, connection(remote, 'other'))
-    await accounts.link(remote, connection(remote, 'receiver'))
+    await vaults.link(remote, connection(remote, 'other'))
+    await vaults.link(remote, connection(remote, 'receiver'))
   }
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
   await expect(respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })
@@ -1469,7 +1471,6 @@ it('keeps invitation authorization when only the future-connect client changes',
 it('cannot reopen or answer a Mail invitation while its OAuth grant is being revoked', async () => {
   const { state, accounts, read, respond, restart } = await rig()
   state.events.set('primary', [event()])
-  await accounts.link('owner/second-vault', connection('owner/second-vault', 'receiver'))
   expect(await read()).toMatchObject({ canRespond: true })
   const old = await accounts.bindingFor(remote)
   expect(old?.isCurrent()).toBe(true)
@@ -1501,8 +1502,8 @@ it('cannot reopen or answer a Mail invitation while its OAuth grant is being rev
     await change
   }
   expect(await accounts.client(remote)).toEqual(previousClient)
-  expect(accounts.list(remote).map(({ sub }) => sub)).toEqual(['other'])
-  expect(accounts.sessionForSub('other')).not.toBeNull()
+  expect(accounts.list(remote)).toEqual([])
+  expect(accounts.sessionForSub('other')).toBeNull()
   for (const vault of [remote, 'owner/second-vault']) {
     await expect(accounts.bindingFor(vault)).resolves.toBeNull()
     expect(await accounts.overview(vault)).toMatchObject({ state: 'not-connected' })
@@ -3622,7 +3623,7 @@ it('reclaims inactive prepared reservations and treats an explicit PATCH 404 as 
       attempts: [
         {
           id: 'abandoned-before-dispatch',
-          accountSub: 'receiver',
+          accountSub: connection(remote, 'receiver'),
           threadId: 'thread',
           revision,
           answer: 'accepted',
@@ -5179,7 +5180,7 @@ it('does not treat an older journal anchor as complete Calendar material', async
       attempts: [],
       parentAnchors: [
         {
-          accountSub: 'receiver',
+          accountSub: connection(remote, 'receiver'),
           mailbox: person,
           organizer,
           parent: '<update@example.net>',
@@ -5484,7 +5485,7 @@ it('remembers the identity of an RSVP-ineligible Calendar copy until exact delet
 
 function calendarLocator(id: string, eventUid: string) {
   return {
-    accountSub: 'receiver',
+    accountSub: connection(remote, 'receiver'),
     uid: eventUid,
     recurrenceId: null as string | null,
     organizer,
@@ -5571,7 +5572,7 @@ it('isolates Calendar locator exhaustion by invitation and authenticated mailbox
     eventUid: string,
     recurrenceId: string | null,
     host: string,
-    accountSub = 'receiver',
+    accountSub = connection(remote, 'receiver'),
     email = person,
   ) =>
     store.lookupCalendarEvidence(

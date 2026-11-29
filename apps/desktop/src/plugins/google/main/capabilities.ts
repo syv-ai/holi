@@ -550,6 +550,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   /** The connect in progress. One per process: a second supersedes the first
    *  rather than leaving a listener holding a port. */
   let connectFlow: LoopbackFlow | null = null
+  let connectRemote: string | null = null
   let disposed = false
   let connectGeneration = 0
 
@@ -703,12 +704,22 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const generation = ++connectGeneration
         connectFlow?.cancel()
         connectFlow = null
-        const flow = await deps.accounts.connect(ctx.remote)
+        connectRemote = ctx.remote
+        let flow: LoopbackFlow
+        try {
+          flow = await deps.accounts.connect(ctx.remote)
+        } catch (error) {
+          if (generation !== connectGeneration) {
+            throw new CapabilityError('UNAVAILABLE', 'Google consent was cancelled')
+          }
+          throw error
+        }
         if (disposed || generation !== connectGeneration) {
           flow.cancel()
-          throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+          throw new CapabilityError('UNAVAILABLE', 'Google consent was cancelled')
         }
         connectFlow = flow
+        connectRemote = ctx.remote
         return { authUrl: flow.authUrl }
       },
     }),
@@ -720,10 +731,13 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: noParams,
       run: async (ctx) => {
-        const flow = connectFlow
+        const flow = connectRemote === ctx.remote ? connectFlow : null
         if (flow === null) throw new CapabilityError('BAD_REQUEST', 'no Google connect in progress')
         const result = await flow.wait()
-        if (connectFlow === flow) connectFlow = null
+        if (connectFlow === flow) {
+          connectFlow = null
+          connectRemote = null
+        }
         if (result.kind !== 'granted') return { kind: result.kind }
         const session = await deps.accounts.sessionFor(ctx.remote)
         if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
@@ -734,9 +748,14 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.cancelConnect': cap({
       doors: ['ui'],
       params: noParams,
-      run: async () => {
-        connectFlow?.cancel()
-        connectFlow = null
+      run: async (ctx) => {
+        if (connectRemote === ctx.remote) {
+          connectGeneration++
+          connectFlow?.cancel()
+          connectFlow = null
+          connectRemote = null
+        }
+        deps.accounts.cancelConnect(ctx.remote)
         return ok
       },
     }),
@@ -1593,7 +1612,17 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         )
       },
       run: async (ctx, call) => {
-        const api = apiOf(ctx.remote)
+        const binding = await deps.accounts.bindingFor(ctx.remote)
+        if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+        const assertBinding = () => {
+          if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+          if (!binding.isCurrent())
+            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the request')
+        }
+        const api = new GoogleApi({
+          accessToken: () => binding.session.getAccessToken(),
+          assertRequest: assertBinding,
+        })
         if (call.source === 'calendar') {
           const calendars = await google(async () =>
             resolveCalendars(api, await overrides(ctx.root)),
@@ -1607,6 +1636,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           )
         }
         const answer = await google(() => api.request(call.method, call.url, call.body))
+        assertBinding()
         return fenceAnswer(answer ?? { ok: true }, call.source)
       },
     }),
