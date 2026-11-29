@@ -42,9 +42,10 @@ describe('managed working copy transport', () => {
       fetch: async (_root, _identity, credential) => {
         calls.push({ method: 'fetch', credential })
       },
-      integrate: async () => {
-        calls.push({ method: 'integrate' })
-      },
+      integrate: async () => ({
+        code: 'unsupported',
+        message: 'Fast-forward integration is not available in this native Git build',
+      }),
       publish: async (_root, _identity, credential) => {
         calls.push({ method: 'publish', credential })
       },
@@ -64,6 +65,15 @@ describe('managed working copy transport', () => {
       { method: 'fetch', credential: 'short-lived-token' },
       { method: 'publish', credential: 'short-lived-token' },
     ])
+  })
+
+  it('retains the fetch-and-integrate operation while refusing unsupported native integration', async () => {
+    const { native, calls } = transport()
+    const copy = createManagedWorkingCopy(native, vault, 'token')
+    await expect(copy.fetchAndIntegrate()).rejects.toMatchObject({
+      refusal: { code: 'unsupported' },
+    })
+    expect(calls.map(({ method }) => method)).toEqual(['fetch'])
   })
 
   it('rejects a durable checkout rebound to another branch and propagates native refusal', async () => {

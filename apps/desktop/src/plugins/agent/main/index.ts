@@ -53,6 +53,7 @@ import { mentionNotice } from './inbox/mentions'
 import { watchNeedsYou } from './inbox/needs-you'
 import { INBOX_FILE, parseInbox } from './inbox/rules'
 import { sweepAgentMemory, SWEEP_EVERY_MS } from './memory/sweep'
+import { reconcileMemoryOverviewHook } from './memory/overview-hook'
 import type { SessionSummary } from './claude/listing'
 import { createAgentProbeOwner } from './probe-owner'
 import { hasBackground } from './provider'
@@ -144,7 +145,32 @@ export const agentMain: MainPlugin = {
         throw new Error(`agent activation for ${ctx.remote} was cancelled`)
     }
     try {
+      let memorySync = Promise.resolve()
+      let memoryQueued = false
+      const syncMemory = (): Promise<void> => {
+        if (memoryQueued) return memorySync
+        memoryQueued = true
+        memorySync = memorySync
+          .then(async () => {
+            memoryQueued = false
+            if (ctx.activationSignal.aborted) return
+            const enabled = (await readVaultSettings(ctx.root)).agentMemory
+            if (ctx.activationSignal.aborted) return
+            await reconcileMemoryOverviewHook(
+              ctx.root,
+              enabled,
+              () => !ctx.activationSignal.aborted,
+            )
+          })
+          .catch((error: unknown) => console.error('[agent] memory overview:', error))
+        return memorySync
+      }
+      await syncMemory()
       assertActive()
+      const unmemory = ctx.onSnapshot(() => {
+        void syncMemory()
+      })
+      activationOwners.push(unmemory, () => memorySync)
       const providers = (): ReturnType<typeof harnesses.providers> => harnesses.providers()
       const claude = providers().find(hasBackground)!
       // `holi-signal`, the hook command a harness a person added reports
@@ -155,10 +181,11 @@ export const agentMain: MainPlugin = {
       assertActive()
       const terminals = createAgentTerminals({
         activationSignal: ctx.activationSignal,
-        emit(remote, name, payload) {
-          if (!ctx.activationSignal.aborted) ctx.emit(remote, name, payload)
+        emit(remote, name, payload, deliveryGuard) {
+          if (!ctx.activationSignal.aborted) ctx.emit(remote, name, payload, deliveryGuard)
         },
       })
+      const displayedLease = (): (() => boolean) => ctx.presentationLease()
       if (ownership) {
         const open = terminals.open
         terminals.open = (args) =>
@@ -186,8 +213,14 @@ export const agentMain: MainPlugin = {
       let ownPast: SessionSummary[] = []
       let jobRows: SessionSummary[] = []
       const pushHistory = (): void => {
-        if (ctx.activationSignal.aborted) return
-        ctx.emit(ctx.remote, 'history', [...backgroundPast, ...ownPast])
+        void trackOwned(
+          (async () => {
+            if (ctx.activationSignal.aborted || !(await readVaultSettings(ctx.root)).agentHistory)
+              return
+            if (!ctx.activationSignal.aborted)
+              ctx.emit(ctx.remote, 'history', [...backgroundPast, ...ownPast])
+          })(),
+        ).catch((error: unknown) => console.error('[agent] history:', error))
       }
       const pushSessions = (): void => {
         if (ctx.activationSignal.aborted) return
@@ -325,6 +358,7 @@ export const agentMain: MainPlugin = {
       // vault's inbox, and a banner while Holi is out of sight.
       const inbox = createInbox({
         store: jsonFileStore(join(ctx.root, INBOX_FILE), parseInbox),
+        enabled: async () => (await readVaultSettings(ctx.root)).agentInbox,
         notify: (notice) => {
           if (!ctx.activationSignal.aborted) return ctx.notify(notice)
           return false
@@ -344,12 +378,14 @@ export const agentMain: MainPlugin = {
           fenced,
           providers,
           terminals,
+          presentationLease: displayedLease,
           liveRemote,
           commitNow: () => ctx.commitNow(),
           trackMutation,
           captureFinalization: () => ctx.captureFinalization(),
           pi,
           defaultProvider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+          agentHistoryEnabled: async () => (await readVaultSettings(ctx.root)).agentHistory,
         }),
         ...inboxCapabilities({ inbox, liveRemote, trackMutation }),
         ...harnessCapabilities({
@@ -391,23 +427,43 @@ export const agentMain: MainPlugin = {
       activationOwners.push(() => unmention())
       // Keystrokes and resizes, in the order they were typed. The host drops
       // any about a vault that is not the open one.
-      ctx.on('pty-write', (_remote, payload) => {
-        if (ctx.activationSignal.aborted) return
-        const p = payload as { id?: unknown; data?: unknown }
-        if (typeof p?.id === 'string' && typeof p.data === 'string') terminals.write(p.id, p.data)
-      })
-      ctx.on('pty-resize', (_remote, payload) => {
-        if (ctx.activationSignal.aborted) return
-        const p = payload as { id?: unknown; cols?: unknown; rows?: unknown }
-        if (typeof p?.id === 'string' && typeof p.cols === 'number' && typeof p.rows === 'number') {
-          terminals.resize(p.id, p.cols, p.rows)
-        }
-      })
-      ctx.on('pty-appearance', (_remote, payload) => {
-        if (ctx.activationSignal.aborted) return
-        const p = payload as { id?: unknown; appearance?: unknown }
-        if (typeof p?.id === 'string') terminals.setAppearance(p.id, p.appearance)
-      })
+      ctx.on(
+        'pty-write',
+        (_remote, payload) => {
+          const lease = displayedLease()
+          if (ctx.activationSignal.aborted || !lease()) return
+          const p = payload as { id?: unknown; data?: unknown }
+          if (typeof p?.id === 'string' && typeof p.data === 'string')
+            terminals.write(p.id, p.data, lease)
+        },
+        () => ctx.presentationLease(),
+      )
+      ctx.on(
+        'pty-resize',
+        (_remote, payload) => {
+          const lease = displayedLease()
+          if (ctx.activationSignal.aborted || !lease()) return
+          const p = payload as { id?: unknown; cols?: unknown; rows?: unknown }
+          if (
+            typeof p?.id === 'string' &&
+            typeof p.cols === 'number' &&
+            typeof p.rows === 'number'
+          ) {
+            terminals.resize(p.id, p.cols, p.rows, lease)
+          }
+        },
+        () => ctx.presentationLease(),
+      )
+      ctx.on(
+        'pty-appearance',
+        (_remote, payload) => {
+          const lease = displayedLease()
+          if (ctx.activationSignal.aborted || !lease()) return
+          const p = payload as { id?: unknown; appearance?: unknown }
+          if (typeof p?.id === 'string') terminals.setAppearance(p.id, p.appearance, lease)
+        },
+        () => ctx.presentationLease(),
+      )
       // Each provider's hooks, by the session id they carry: a session Holi
       // runs, or a background job. The built-in ones are fixed, so their
       // routes are served once.
@@ -516,6 +572,7 @@ export const agentMain: MainPlugin = {
       // opened; the ones Holi runs end with it.
       return async () => {
         clearInterval(sweepTimer)
+        unmemory()
         unsignal()
         unreport()
         unmention()
@@ -527,6 +584,7 @@ export const agentMain: MainPlugin = {
           probes.stop,
           stopNeedsYou,
           () => sweeping,
+          () => memorySync,
           // Invalidation already revoked native PTY admission and started drain.
           // Join uncertain starts before waiting for fenced staging to finish.
           () => terminals.joinFailedStarts(),
