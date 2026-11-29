@@ -376,13 +376,14 @@ func pressVisible(_ window: AXUIElement, pid: pid_t, names: Set<String>, roles: 
   return press(control.element, snapshot: snapshot)
 }
 
-func captureEvidence(_ window: AXUIElement, bounds: CGRect, pid: pid_t, directory: String, filename: String) async -> Bool {
+func captureEvidence(_ window: AXUIElement, bounds: CGRect, pid: pid_t, directory: String, filename: String, expectedWindowID: CGWindowID? = nil) async -> Bool {
   do {
     let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     let title = text(window, kAXTitleAttribute)
-    let captureWindows = shareable.windows.filter {
-      $0.owningApplication?.processID == pid && matches($0.frame, bounds)
-        && (title.isEmpty || $0.title == title)
+    let captureWindows = shareable.windows.filter { candidate in
+      candidate.owningApplication?.processID == pid && matches(candidate.frame, bounds)
+        && (title.isEmpty || candidate.title == title)
+        && (expectedWindowID.map { candidate.windowID == $0 } ?? true)
     }
     guard captureWindows.count == 1 else { return false }
     let configuration = SCStreamConfiguration()
@@ -610,14 +611,68 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     // Continue from the same owned window and observe each public provider surface in
     // its own complete AX epoch. Never infer either state from backend/storage.
     let providerDeadline = deadline
-    guard pressVisible(window, pid: r.pid, names: ["GitHub"], roles: [kAXButtonRole, kAXRadioButtonRole]) else {
-      reject("assertion-failed", "github-account-navigation-unavailable")
-    }
     var githubAsserted = false
+    var githubHeadingSeen = false
+    var githubExpectedUserSeen = false
+    var githubProfileSeen = false
+    var githubSignoutSeen = false
+    var githubScopedMatch = false
+    var githubCaptureAttempted = false
+    var githubCaptureSucceeded = false
+    var speechAsserted = false
+    var speechCaptureAttempted = false
+    var speechCaptureSucceeded = false
+    var partialScreenshots = ["first-target-google-connected.png"]
+    func providerFailure(_ reason: String) async -> Never {
+      var diagnosticImages = partialScreenshots
+      guard identity(r, bundle: bundle)?.start == id.start else {
+        reject("ownership-refused", "process-changed")
+      }
+      let captured = await captureEvidence(
+        window, bounds: bounds, pid: r.pid, directory: directory,
+        filename: "first-target-ui-unasserted.png", expectedWindowID: target.windowID)
+      guard captured else { reject("assertion-failed", reason) }
+      guard identity(r, bundle: bundle)?.start == id.start,
+        CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
+        unlink(directory + "/first-target-ui-unasserted.png")
+        reject("ownership-refused", "process-changed")
+      }
+      diagnosticImages.append("first-target-ui-unasserted.png")
+      emit(["outcome": "assertion-failed", "reason": reason, "pid": r.pid,
+        "startMicros": id.start, "signatureVerified": true, "windowId": target.windowID,
+        "googleConnectionsPanelAsserted": false, "githubAccountAsserted": false,
+        "speechServiceConfiguredAsserted": false, "permissions": permissions,
+        "navigationStats": stats.json,
+        "partialDiagnostics": [
+          "failureStage": reason,
+          "remainingBudgetMs": max(0, min(20000, Int((providerDeadline.timeIntervalSinceNow * 1000).rounded(.down)))),
+          "githubHeadingSeen": githubHeadingSeen,
+          "githubExpectedUserSeen": githubExpectedUserSeen,
+          "githubProfileSeen": githubProfileSeen,
+          "githubSignoutSeen": githubSignoutSeen,
+          "githubScopedMatch": githubScopedMatch,
+          "githubCaptureAttempted": githubCaptureAttempted,
+          "githubCaptureSucceeded": githubCaptureSucceeded,
+          "speechAsserted": speechAsserted,
+          "speechCaptureAttempted": speechCaptureAttempted,
+          "speechCaptureSucceeded": speechCaptureSucceeded,
+          "screenshots": diagnosticImages
+        ]])
+    }
+    guard pressVisible(window, pid: r.pid, names: ["GitHub"], roles: [kAXButtonRole, kAXRadioButtonRole]) else {
+      await providerFailure("github-account-navigation-unavailable")
+    }
     while Date() < providerDeadline && !githubAsserted {
       let account = nodes(window, pid: r.pid, deadline: providerDeadline)
       let heading = account.content.indices.first {
         account.content[$0].role == "AXHeading" && account.content[$0].name == "GitHub account"
+      }
+      if account.complete {
+        githubHeadingSeen = account.content.contains { $0.role == "AXHeading" && $0.name == "GitHub account" }
+        let completeNames = account.content.map(\.name)
+        githubExpectedUserSeen = completeNames.contains("@holi-upgrade-fixture")
+        githubProfileSeen = completeNames.contains("Profile")
+        githubSignoutSeen = completeNames.contains("Sign out")
       }
       if let heading {
         var parent = account.content[heading].parent
@@ -636,17 +691,23 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
             return false
           }
           let values = descendants.map { account.content[$0].name }
-          githubAsserted = account.complete && values.contains("@holi-upgrade-fixture") && values.contains("Profile") && values.contains("Sign out")
+          githubScopedMatch = account.complete && values.contains("@holi-upgrade-fixture") && values.contains("Profile") && values.contains("Sign out")
+          githubAsserted = githubScopedMatch
         }
       }
       if !githubAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
     }
-    guard githubAsserted, identity(r, bundle: bundle)?.start == id.start,
-      await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-github-account.png") else {
-      reject("assertion-failed", "github-account-not-visible")
+    guard githubAsserted, identity(r, bundle: bundle)?.start == id.start else {
+      await providerFailure("github-account-not-visible")
     }
+    githubCaptureAttempted = true
+    githubCaptureSucceeded = await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-github-account.png", expectedWindowID: target.windowID)
+    guard githubCaptureSucceeded, identity(r, bundle: bundle)?.start == id.start else {
+      await providerFailure("github-account-not-visible")
+    }
+    partialScreenshots.append("first-target-github-account.png")
     guard pressVisible(window, pid: r.pid, names: ["Back"], roles: [kAXButtonRole]) else {
-      reject("assertion-failed", "settings-back-navigation-unavailable")
+      await providerFailure("settings-back-navigation-unavailable")
     }
     var meetingsAvailable = false
     while Date() < providerDeadline && !meetingsAvailable {
@@ -656,17 +717,16 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       }
       if !meetingsAvailable { try? await Task.sleep(nanoseconds: 150_000_000) }
     }
-    guard meetingsAvailable else { reject("assertion-failed", "meetings-navigation-unavailable") }
+    guard meetingsAvailable else { await providerFailure("meetings-navigation-unavailable") }
     guard pressVisible(window, pid: r.pid, names: ["Meetings"], roles: [kAXButtonRole], deadline: providerDeadline) else {
-      reject("assertion-failed", "meetings-navigation-unavailable")
+      await providerFailure("meetings-navigation-unavailable")
     }
     guard pressVisible(window, pid: r.pid, names: ["Profiles and speech service"], roles: [kAXButtonRole]) else {
-      reject("assertion-failed", "speech-menu-unavailable")
+      await providerFailure("speech-menu-unavailable")
     }
     guard pressVisible(window, pid: r.pid, names: ["Speech service…"], roles: [kAXMenuItemRole], deadline: providerDeadline) else {
-      reject("assertion-failed", "speech-service-menu-item-unavailable")
+      await providerFailure("speech-service-menu-item-unavailable")
     }
-    var speechAsserted = false
     while Date() < providerDeadline && !speechAsserted {
       let speech = nodes(window, pid: r.pid, deadline: providerDeadline)
       let dialogs = speech.content.indices.filter { isDialog(speech.content[$0]) }
@@ -690,10 +750,15 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       speechAsserted = speech.complete && dialogs.count == 1 && heading && configured && removeButton
       if !speechAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
     }
-    guard speechAsserted, identity(r, bundle: bundle)?.start == id.start,
-      await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-speech-service.png") else {
-      reject("assertion-failed", "speech-service-not-configured")
+    guard speechAsserted, identity(r, bundle: bundle)?.start == id.start else {
+      await providerFailure("speech-service-not-configured")
     }
+    speechCaptureAttempted = true
+    speechCaptureSucceeded = await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-speech-service.png", expectedWindowID: target.windowID)
+    guard speechCaptureSucceeded, identity(r, bundle: bundle)?.start == id.start else {
+      await providerFailure("speech-service-not-configured")
+    }
+    partialScreenshots.append("first-target-speech-service.png")
     emit(["outcome": "observed", "pid": r.pid, "startMicros": id.start, "signatureVerified": true,
       "windowId": target.windowID, "googleConnectionsPanelAsserted": true,
       "githubAccountAsserted": githubAsserted, "speechServiceConfiguredAsserted": speechAsserted,

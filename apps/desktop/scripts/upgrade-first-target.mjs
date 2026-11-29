@@ -17,6 +17,13 @@ const nativeReasons = new Set([
   'blocking-modal',
   'connections-panel-not-asserted',
   'connections-panel-changed',
+  'github-account-navigation-unavailable',
+  'github-account-not-visible',
+  'settings-back-navigation-unavailable',
+  'meetings-navigation-unavailable',
+  'speech-menu-unavailable',
+  'speech-service-menu-item-unavailable',
+  'speech-service-not-configured',
   'ambiguous-capture-window',
   'image-encoding',
   'image-output',
@@ -74,6 +81,56 @@ function validNavigationStats(stats) {
     codes.every(
       (key) => Number.isInteger(stats[key]) && stats[key] >= -32768 && stats[key] <= 32767,
     )
+  )
+}
+
+const providerScreenshots = [
+  'first-target-google-connected.png',
+  'first-target-github-account.png',
+  'first-target-speech-service.png',
+]
+const failureScreenshot = 'first-target-ui-unasserted.png'
+const providerFailureReasons = new Set([
+  'github-account-navigation-unavailable',
+  'github-account-not-visible',
+  'settings-back-navigation-unavailable',
+  'meetings-navigation-unavailable',
+  'speech-menu-unavailable',
+  'speech-service-menu-item-unavailable',
+  'speech-service-not-configured',
+])
+
+function validProviderDiagnostics(value, reason) {
+  const booleans = [
+    'githubHeadingSeen',
+    'githubExpectedUserSeen',
+    'githubProfileSeen',
+    'githubSignoutSeen',
+    'githubScopedMatch',
+    'githubCaptureAttempted',
+    'githubCaptureSucceeded',
+    'speechAsserted',
+    'speechCaptureAttempted',
+    'speechCaptureSucceeded',
+  ]
+  return (
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) =>
+      ['failureStage', 'remainingBudgetMs', ...booleans, 'screenshots'].includes(key),
+    ) &&
+    value.failureStage === reason &&
+    Number.isSafeInteger(value.remainingBudgetMs) &&
+    value.remainingBudgetMs >= 0 &&
+    value.remainingBudgetMs <= 20_000 &&
+    booleans.every((key) => typeof value[key] === 'boolean') &&
+    Array.isArray(value.screenshots) &&
+    value.screenshots.length >= 1 &&
+    value.screenshots.length <= 4 &&
+    value.screenshots.includes(failureScreenshot) &&
+    new Set(value.screenshots).size === value.screenshots.length &&
+    value.screenshots.every((name) => [...providerScreenshots, failureScreenshot].includes(name))
   )
 }
 
@@ -302,6 +359,82 @@ export async function observeFirstTargetConnections({
       )
       result.backendBoundToTarget = true
       if (
+        observed.outcome === 'assertion-failed' &&
+        providerFailureReasons.has(observed.reason) &&
+        Object.keys(observed).every((key) =>
+          [
+            'outcome',
+            'reason',
+            'pid',
+            'startMicros',
+            'signatureVerified',
+            'windowId',
+            'googleConnectionsPanelAsserted',
+            'githubAccountAsserted',
+            'speechServiceConfiguredAsserted',
+            'permissions',
+            'navigationStats',
+            'partialDiagnostics',
+          ].includes(key),
+        ) &&
+        observed.googleConnectionsPanelAsserted === false &&
+        observed.githubAccountAsserted === false &&
+        observed.speechServiceConfiguredAsserted === false &&
+        observed.pid === pid &&
+        observed.startMicros === identity.startMicros &&
+        observed.signatureVerified === true &&
+        Number.isSafeInteger(observed.windowId) &&
+        observed.windowId > 0 &&
+        Object.keys(observed.permissions ?? {}).length === 2 &&
+        Object.keys(observed.permissions ?? {}).every((key) =>
+          ['screenCapture', 'accessibility'].includes(key),
+        ) &&
+        observed.permissions?.screenCapture === true &&
+        observed.permissions?.accessibility === true &&
+        validNavigationStats(observed.navigationStats) &&
+        validProviderDiagnostics(observed.partialDiagnostics, observed.reason) &&
+        (await sameIdentity()) &&
+        (await listenerState(endpoint)) === 'owned'
+      ) {
+        const validatedImages = []
+        try {
+          for (const name of observed.partialDiagnostics.screenshots) {
+            const image = await open(
+              join(evidence, name),
+              constants.O_RDONLY | constants.O_NOFOLLOW,
+            )
+            try {
+              const info = await image.stat()
+              const header = Buffer.alloc(8)
+              if (
+                !info.isFile() ||
+                info.uid !== process.getuid() ||
+                (info.mode & 0o077) !== 0 ||
+                info.size < 8 ||
+                info.size > 20_000_000 ||
+                !(await image.read(header, 0, 8, 0)).bytesRead ||
+                !header.equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+              )
+                throw new Error('invalid diagnostic image')
+            } finally {
+              await image.close()
+            }
+            validatedImages.push(name)
+          }
+        } catch {
+          validatedImages.length = 0
+        }
+        if (validatedImages.length === observed.partialDiagnostics.screenshots.length) {
+          result.partialDiagnostics = {
+            ...observed.partialDiagnostics,
+            screenshots: validatedImages,
+          }
+          result.windowId = observed.windowId
+          result.permissions = { screenCapture: true, accessibility: true }
+          result.navigationStats = observed.navigationStats
+        }
+      }
+      if (
         observed.outcome === 'observation-unavailable' &&
         observed.reason === 'connections-panel-not-asserted' &&
         observed.pid === pid &&
@@ -314,15 +447,8 @@ export async function observeFirstTargetConnections({
         if (!(await sameIdentity()) || (await listenerState(endpoint)) !== 'owned')
           return failed('ownership-refused', 'process-changed')
         result.navigationStats = observed.navigationStats
+        result.permissions = { screenCapture: true, accessibility: true }
       }
-      if (
-        typeof observed.permissions?.screenCapture === 'boolean' &&
-        typeof observed.permissions?.accessibility === 'boolean'
-      )
-        result.permissions = {
-          screenCapture: observed.permissions.screenCapture,
-          accessibility: observed.permissions.accessibility,
-        }
       return result
     }
     if (

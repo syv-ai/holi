@@ -24,6 +24,11 @@ type Scenario =
   | 'missing-github-observation'
   | 'wrong-speech-observation'
   | 'provider-ownership-changed'
+  | 'github-navigation-failed'
+  | 'speech-service-failed'
+  | 'malformed-provider-diagnostics'
+  | 'unbound-provider-diagnostics'
+  | 'fakepath-provider-diagnostics'
 
 // Callback protocol fixtures do not exercise native signing, AX label matching,
 // secure-field exclusion, snapshot completeness, deadlines, or real capture.
@@ -211,6 +216,63 @@ async function fixture(scenario: Scenario) {
           permissions: { screenCapture: true, accessibility: true },
           navigationStats,
           unrelated: token,
+        }),
+      }
+    }
+    if (
+      scenario === 'github-navigation-failed' ||
+      scenario === 'speech-service-failed' ||
+      scenario === 'malformed-provider-diagnostics' ||
+      scenario === 'unbound-provider-diagnostics' ||
+      scenario === 'fakepath-provider-diagnostics'
+    ) {
+      const failureImage = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
+        'base64',
+      )
+      await writeFile(join(evidenceDirectory, 'first-target-google-connected.png'), failureImage, {
+        mode: 0o600,
+      })
+      await writeFile(join(evidenceDirectory, 'first-target-ui-unasserted.png'), failureImage, {
+        mode: 0o600,
+      })
+      const reason =
+        scenario === 'github-navigation-failed'
+          ? 'github-account-navigation-unavailable'
+          : 'speech-service-not-configured'
+      const partialDiagnostics: Record<string, unknown> = {
+        failureStage: reason,
+        remainingBudgetMs: 12000,
+        githubHeadingSeen: false,
+        githubExpectedUserSeen: false,
+        githubProfileSeen: false,
+        githubSignoutSeen: false,
+        githubScopedMatch: false,
+        githubCaptureAttempted: false,
+        githubCaptureSucceeded: false,
+        speechAsserted: false,
+        speechCaptureAttempted: false,
+        speechCaptureSucceeded: false,
+        screenshots: ['first-target-google-connected.png', 'first-target-ui-unasserted.png'],
+      }
+      if (scenario === 'malformed-provider-diagnostics') partialDiagnostics.extra = token
+      if (scenario === 'fakepath-provider-diagnostics')
+        partialDiagnostics.screenshots = ['../outside.png']
+      observationReturned = true
+      return {
+        output: JSON.stringify({
+          outcome: 'assertion-failed',
+          reason,
+          pid: scenario === 'unbound-provider-diagnostics' ? pid + 1 : pid,
+          startMicros,
+          signatureVerified: true,
+          windowId: 7,
+          googleConnectionsPanelAsserted: false,
+          githubAccountAsserted: false,
+          speechServiceConfiguredAsserted: false,
+          permissions: { screenCapture: true, accessibility: true },
+          navigationStats,
+          partialDiagnostics,
         }),
       }
     }
@@ -441,6 +503,55 @@ describe.skipIf(process.platform === 'win32')('first-target connection observati
       }
     },
   )
+
+  it.each([
+    ['github-navigation-failed', 'github-account-navigation-unavailable'],
+    ['speech-service-failed', 'speech-service-not-configured'],
+  ] as const)(
+    '%s retains bound partial evidence without accepting providers',
+    async (scenario, reason) => {
+      const app = await fixture(scenario)
+      try {
+        const result = await app.observe()
+        expect(result).toMatchObject({
+          outcome: 'assertion-failed',
+          reason,
+          backendBoundToTarget: true,
+          googleConnectionsPanelAsserted: false,
+          githubAccountAsserted: false,
+          speechServiceConfiguredAsserted: false,
+          partialDiagnostics: {
+            failureStage: reason,
+            remainingBudgetMs: 12000,
+            screenshots: ['first-target-google-connected.png', 'first-target-ui-unasserted.png'],
+          },
+        })
+        expect(result.screenshot).toBeNull()
+        expect(JSON.stringify(result)).not.toContain(app.token)
+      } finally {
+        await app.close()
+      }
+    },
+  )
+
+  it.each([
+    'malformed-provider-diagnostics',
+    'unbound-provider-diagnostics',
+    'fakepath-provider-diagnostics',
+  ] as const)('rejects %s as untrusted partial evidence', async (scenario) => {
+    const app = await fixture(scenario)
+    try {
+      const result = await app.observe()
+      expect(result).toMatchObject({
+        outcome: 'assertion-failed',
+        googleConnectionsPanelAsserted: false,
+        screenshot: null,
+      })
+      expect(result).not.toHaveProperty('partialDiagnostics')
+    } finally {
+      await app.close()
+    }
+  })
 
   it.each([
     'malformed-native',
