@@ -1451,7 +1451,7 @@ it('keeps invitation authorization when only the future-connect client changes',
   const before = await read()
   expect(before).toMatchObject({ canRespond: true })
 
-  await accounts.setClient({ id: 'replacement.apps.googleusercontent.com' })
+  await accounts.setClient(remote, { id: 'replacement.apps.googleusercontent.com' })
 
   expect(await read()).toMatchObject({
     canRespond: true,
@@ -1479,8 +1479,8 @@ it('cannot reopen or answer a Mail invitation while its OAuth grant is being rev
     start()
     return release
   }
-  const previousClient = accounts.client()
-  const change = accounts.removeAccount('receiver')
+  const previousClient = await accounts.client(remote)
+  const change = accounts.removeAccount(remote, 'receiver')
   try {
     await revoking
     expect(old?.isCurrent()).toBe(false)
@@ -1497,8 +1497,8 @@ it('cannot reopen or answer a Mail invitation while its OAuth grant is being rev
     finish()
     await change
   }
-  expect(accounts.client()).toEqual(previousClient)
-  expect(accounts.list().map(({ sub }) => sub)).toEqual(['other'])
+  expect(await accounts.client(remote)).toEqual(previousClient)
+  expect(accounts.list(remote).map(({ sub }) => sub)).toEqual(['other'])
   expect(accounts.sessionForSub('other')).not.toBeNull()
   for (const vault of [remote, 'owner/second-vault']) {
     await expect(accounts.bindingFor(vault)).resolves.toBeNull()

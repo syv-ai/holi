@@ -61,7 +61,7 @@ export function replyTarget(thread: Thread, sendAs: readonly string[]): ThreadMe
  * `account` is the Google account the vault reads from (its `sub`): a switch
  * of account re-asks everything, as a switch of vault does.
  */
-export function useMail(account: string | null) {
+export function useMail(account: string | null, _visible?: boolean) {
   const remote = useAtomValue(activeRemoteAtom)
   /** One of Google's calls, for the open vault; refused with none open. */
   const call = useCallback(
