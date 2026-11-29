@@ -9,12 +9,18 @@
 import { atom, createStore } from 'jotai'
 import { flushAllBuffers, registerBuffer } from '@/lib/buffer-registry'
 import { toast } from 'sonner'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { VaultSnapshot } from '@holi/shared'
 import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
-import { openDocumentRequestAtom, pendingHeadingAtom } from '@/state/open-document'
+import {
+  openDocumentAtom,
+  openDocumentRequestAtom,
+  pendingHeadingAtom,
+} from '@/state/open-document'
+import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
 import { documentRunsAtom } from '@/state/document-runs'
+import type { RendererPlugin } from '@/plugin-api'
 import {
   activeRemoteAtom,
   addVaultAtom,
@@ -25,6 +31,9 @@ import {
   openedRemoteAtom,
   selectedVaultOpenAttemptedAtom,
   snapshotAtom,
+  syncStateAtom,
+  heldBackAtom,
+  historyEpochsAtom,
   subscribeToVault,
   vaultsAtom,
 } from '@/state/vaults'
@@ -94,6 +103,209 @@ function observeReady() {
 }
 
 describe('vaults', () => {
+  it('routes a directory arrival to its vault browser without issuing a document open', async () => {
+    holi = installFakeHoli((op) =>
+      op.path === 'vaults.open' ? snapshot('folder/note.md') : undefined,
+    )
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+    holi.pushOpen({ remote: 'syv-ai/beta', path: 'folder', kind: 'directory', heading: 'ignored' })
+    await vi.waitFor(() =>
+      expect(store.get(revealInFilesRequestAtom)).toMatchObject({
+        remote: 'syv-ai/beta',
+        path: 'folder',
+        directory: true,
+      }),
+    )
+    expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta')
+    expect(store.get(openDocumentRequestAtom)).toBeNull()
+    expect(store.get(pendingHeadingAtom)).toBeNull()
+  })
+
+  it.each(['tab', 'document'] as const)(
+    'restores the selected vault when local %s navigation supersedes a directory open',
+    async (navigation) => {
+      const { opens, physicalRemote } = controlledOpens(2)
+      const store = createStore()
+      store.set(activeRemoteAtom, 'syv-ai/alpha')
+      store.set(openedRemoteAtom, 'syv-ai/alpha')
+      store.set(snapshotAtom, snapshot('alpha.md'))
+      store.set(openTabAtom, { kind: 'doc', path: 'alpha.md' })
+      unsubscribe = subscribeToVault(store)
+      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'folder', kind: 'directory' })
+      await opens[0]!.entered.promise
+      if (navigation === 'tab') store.set(openTabAtom, { kind: 'settings' })
+      else store.set(openDocumentAtom, 'alpha.md', 'current-heading')
+      const workspace = JSON.stringify(store.get(shellWorkspaceAtom))
+      opens[0]!.response.resolve(snapshot('beta.md'))
+      expect(await opens[1]!.entered.promise).toBe('syv-ai/alpha')
+      opens[1]!.response.resolve(snapshot('alpha.md'))
+      await vi.waitFor(() => expect(store.get(openedRemoteAtom)).toBe('syv-ai/alpha'))
+      expect(physicalRemote()).toBe('syv-ai/alpha')
+      expect(store.get(activeRemoteAtom)).toBe('syv-ai/alpha')
+      expect(store.get(snapshotAtom)).toEqual(snapshot('alpha.md'))
+      expect(JSON.stringify(store.get(shellWorkspaceAtom))).toBe(workspace)
+      expect(store.get(revealInFilesRequestAtom)).toBeNull()
+      if (navigation === 'document') {
+        expect(store.get(openDocumentRequestAtom)).toMatchObject({ path: 'alpha.md' })
+        expect(store.get(pendingHeadingAtom)).toEqual({
+          path: 'alpha.md',
+          heading: 'current-heading',
+        })
+      }
+    },
+  )
+
+  it('a newer same-vault directory intent supersedes a delayed other-vault file', async () => {
+    const { opens } = controlledOpens(2)
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale.md' })
+    await opens[0]!.entered.promise
+    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'folder', kind: 'directory' })
+    expect(store.get(revealInFilesRequestAtom)).toMatchObject({
+      remote: 'syv-ai/alpha',
+      path: 'folder',
+    })
+    opens[0]!.response.resolve(snapshot('stale.md'))
+    await opens[1]!.entered.promise
+    opens[1]!.response.resolve(snapshot('folder/note.md'))
+    await vi.waitFor(() => expect(store.get(openedRemoteAtom)).toBe('syv-ai/alpha'))
+    expect(store.get(openDocumentRequestAtom)).toBeNull()
+    expect(store.get(revealInFilesRequestAtom)).toMatchObject({
+      remote: 'syv-ai/alpha',
+      path: 'folder',
+    })
+  })
+
+  it('a refused buffer flush leaves directory navigation and the selected vault unchanged', async () => {
+    holi = installFakeHoli((op) =>
+      op.path === 'vaults.open' ? snapshot('existing.md') : undefined,
+    )
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    store.set(snapshotAtom, snapshot('existing.md'))
+    unsubscribe = subscribeToVault(store)
+    const failed = deferred<void>()
+    const unregister = registerBuffer(() => {
+      failed.resolve()
+      return Promise.reject(new Error('write failed'))
+    })
+    const error = vi.spyOn(toast, 'error')
+    try {
+      holi.pushOpen({ remote: 'syv-ai/beta', path: 'folder', kind: 'directory' })
+      await failed.promise
+      await vi.waitFor(() => expect(error).toHaveBeenCalled())
+      expect(store.get(activeRemoteAtom)).toBe('syv-ai/alpha')
+      expect(store.get(revealInFilesRequestAtom)).toBeNull()
+      expect(store.get(openDocumentRequestAtom)).toBeNull()
+      expect(
+        holi.calls.filter((call) => call.path === 'vaults.open').map((call) => call.input),
+      ).not.toContainEqual({ remote: 'syv-ai/beta' })
+      expect(store.get(snapshotAtom).docs.map((doc) => doc.path)).toEqual(['existing.md'])
+    } finally {
+      unregister()
+      error.mockRestore()
+    }
+  })
+
+  it('ignores background vault events without replacing the displayed presentation', () => {
+    holi = installFakeHoli()
+    const store = createStore()
+    const displayed = 'syv-ai/displayed'
+    const background = 'syv-ai/background'
+    const pluginRemote = atom<string | null>(null)
+    store.set(activeRemoteAtom, displayed)
+    unsubscribe = subscribeToVault(store, [
+      {
+        info: { id: 'proof', label: 'Proof', default: true },
+        events: {
+          update: (event, target) => target.set(pluginRemote, event.remote),
+        },
+      },
+    ])
+    holi.pushSnapshot(displayed, snapshot('displayed.md'))
+    holi.pushSyncState(displayed, { kind: 'offline', count: 1 })
+    holi.pushHeldBack(displayed, [{ path: 'b.bin', bytes: 100, limit: 50 }])
+    holi.pushCommitted(displayed, ['displayed.md'])
+    holi.pushPluginEvent('proof', { remote: displayed, name: 'update', payload: {} })
+    const history = store.get(historyEpochsAtom)
+    holi.pushSnapshot(background, snapshot('background.md'))
+    holi.pushSyncState(background, { kind: 'up-to-date' })
+    holi.pushHeldBack(background, [])
+    holi.pushCommitted(background, ['background.md'])
+    holi.pushPluginEvent('proof', { remote: background, name: 'update', payload: {} })
+    expect(store.get(snapshotAtom).docs.map((doc) => doc.path)).toEqual(['displayed.md'])
+    expect(store.get(syncStateAtom)).toEqual({ kind: 'offline', count: 1 })
+    expect(store.get(heldBackAtom).map((file) => file.path)).toEqual(['b.bin'])
+    expect(store.get(historyEpochsAtom)).toEqual(history)
+    expect(store.get(pluginRemote)).toBe(displayed)
+  })
+
+  it('routes declared background events across vaults while ordinary events stay selected', () => {
+    holi = installFakeHoli()
+    const store = createStore()
+    const displayed = 'syv-ai/displayed'
+    const owner = 'syv-ai/owner'
+    const ordinary = atom<string[]>([])
+    const background = atom<string[]>([])
+    const plugin: RendererPlugin = {
+      info: { id: 'proof', label: 'Proof', default: true },
+      events: {
+        update: ({ remote }, target) => target.set(ordinary, [...target.get(ordinary), remote]),
+      },
+      backgroundEvents: {
+        'stop-recording': ({ remote }, target) =>
+          target.set(background, [...target.get(background), remote]),
+      },
+    }
+    store.set(activeRemoteAtom, displayed)
+    unsubscribe = subscribeToVault(store, [plugin])
+
+    holi.pushPluginEvent('proof', { remote: owner, name: 'update', payload: {} })
+    holi.pushPluginEvent('proof', { remote: owner, name: 'stop-recording', payload: {} })
+    holi.pushPluginEvent('proof', { remote: displayed, name: 'update', payload: {} })
+
+    expect(store.get(ordinary)).toEqual([displayed])
+    expect(store.get(background)).toEqual([owner])
+  })
+
+  it('applies target sync and held-back events received before a cross-vault open resolves', async () => {
+    const response = deferred<VaultSnapshot>()
+    holi = installFakeHoli((op) => (op.path === 'vaults.open' ? response.promise : undefined))
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    store.set(syncStateAtom, { kind: 'offline', count: 2 })
+    store.set(heldBackAtom, [{ path: 'alpha.bin', bytes: 200, limit: 100 }])
+    unsubscribe = subscribeToVault(store)
+
+    const opening = store.set(openVaultAtom, 'syv-ai/beta')
+    await vi.waitFor(() =>
+      expect(holi?.calls).toContainEqual({
+        path: 'vaults.open',
+        input: { remote: 'syv-ai/beta' },
+      }),
+    )
+    holi.pushSyncState('syv-ai/beta', { kind: 'conflict', paths: ['main.md'] })
+    holi.pushHeldBack('syv-ai/beta', [{ path: 'beta.bin', bytes: 300, limit: 100 }])
+
+    expect(store.get(activeRemoteAtom)).toBe('syv-ai/alpha')
+    expect(store.get(syncStateAtom)).toEqual({ kind: 'offline', count: 2 })
+    expect(store.get(heldBackAtom).map((file) => file.path)).toEqual(['alpha.bin'])
+
+    response.resolve(snapshot('beta.md'))
+    await expect(opening).resolves.toBe(true)
+    expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta')
+    expect(store.get(syncStateAtom)).toEqual({ kind: 'conflict', paths: ['main.md'] })
+    expect(store.get(heldBackAtom).map((file) => file.path)).toEqual(['beta.bin'])
+  })
+
   it('dispatches ready same-vault notification without reopening the plugin vault', async () => {
     holi = installFakeHoli((op) => (op.path === 'vaults.open' ? snapshot() : undefined))
     const store = createStore()
@@ -261,12 +473,14 @@ describe('vaults', () => {
   it('replaces the snapshot wholesale, so a deleted note disappears', async () => {
     holi = installFakeHoli()
     const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/notes')
+    store.set(openedRemoteAtom, 'syv-ai/notes')
     unsubscribe = subscribeToVault(store)
 
-    holi.pushSnapshot(snapshot('a.md', 'b.md'))
+    holi.pushSnapshot('syv-ai/notes', snapshot('a.md', 'b.md'))
     expect(store.get(snapshotAtom).docs.map((d) => d.path)).toEqual(['a.md', 'b.md'])
 
-    holi.pushSnapshot(snapshot('a.md'))
+    holi.pushSnapshot('syv-ai/notes', snapshot('a.md'))
 
     // The assertion that matters. A reducer that merged frames would leave
     // `b.md` in the tree until the next vault switch.

@@ -1,9 +1,9 @@
 /**
  * The shell's tab strip and its split views as state (`shell-workspace.ts`
  * holds the rules), one workspace per vault: switching vaults shows that
- * vault's tabs, and coming back finds them as they were. Kept in memory, as
- * the shell's tabs always were; a restart opens on an empty strip
- * (docs/features/tabs-panes.md).
+ * vault's tabs, and coming back finds them as they were. Layouts and sticky
+ * view keys also survive restarts in this machine's localStorage; editor
+ * buffers and closed-tab history never go there.
  *
  * `openTabAtom` is the seam for everything that is not the shell: a plugin
  * asks for a tab by its descriptor (an agent session "to the side"), and the
@@ -11,19 +11,26 @@
  * comes forward.
  */
 import { atom } from 'jotai'
+import { atomWithLazy } from 'jotai/utils'
 
 import {
   emptyWorkspace,
   openInSplit,
   openTab,
   trackRecent,
+  focusedTab,
   type ShellWorkspace,
 } from './shell-workspace'
 import { openingBeside } from './alt-open'
 import { tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
+import { advanceNavigationEpochAtom } from './navigation'
 
-const workspacesAtom = atom<Record<string, ShellWorkspace>>({})
+import { readWorkspaces, writeWorkspace } from './workspace-storage'
+
+// Lazy per store, not per module: restoration precedes even the first write,
+// without an onMount effect that could overwrite a user's early open request.
+const workspacesAtom = atomWithLazy<Record<string, ShellWorkspace>>(readWorkspaces)
 const EMPTY = emptyWorkspace()
 
 type WorkspaceUpdate = ShellWorkspace | ((ws: ShellWorkspace) => ShellWorkspace)
@@ -45,6 +52,15 @@ export const updateWorkspaceAtom = atom(
     const next = trackRecent(typeof update === 'function' ? update(current) : update)
     if (next === current) return
     set(workspacesAtom, (all) => ({ ...all, [remote]: next }))
+    if (
+      remote === get(activeRemoteAtom) &&
+      (current.active !== next.active || focusedTab(current) !== focusedTab(next))
+    ) {
+      set(advanceNavigationEpochAtom)
+    }
+    // Synchronous and explicitly remote-addressed: no delayed save can land in
+    // the vault selected after this update (including an A→B→A switch).
+    writeWorkspace(remote, next)
   },
 )
 
@@ -60,8 +76,9 @@ export const shellWorkspaceAtom = atom(
  *  active split. */
 export const openTabAtom = atom(
   null,
-  (_get, set, tab: TabDescriptor, options?: { beside?: boolean }) => {
+  (get, set, tab: TabDescriptor, options?: { beside?: boolean }) => {
     const key = tabKey(tab)
+    if (focusedTab(get(shellWorkspaceAtom)) === key) set(advanceNavigationEpochAtom)
     // Read once, outside the update: reading spends the ⌥.
     const beside = options?.beside === true || openingBeside()
     set(shellWorkspaceAtom, (ws) => (beside ? openInSplit(ws, key) : openTab(ws, key)))

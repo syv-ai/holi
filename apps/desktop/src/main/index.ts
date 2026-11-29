@@ -26,14 +26,16 @@ import {
   shell,
   type Tray,
 } from 'electron'
-import { HOLI_LINK_SCHEME, holiLinkInArgv } from '@holi/shared'
+import { HOLI_LINK_SCHEME, MDX_RESOURCE_EVENTS, holiLinkInArgv } from '@holi/shared'
 import { openHoliLink as openCheckedHoliLink } from './holi-link-opener'
 import { requestFlush } from './flush'
 import { captureTab } from './tab-capture'
 import { isApplicationSender, unauthorizedApplicationSender } from './application-sender'
 import { vaultScheme } from './vault/asset-protocol'
 import { createSession } from './github/electron'
-import { createMdxTrustStore } from './mdx-trust'
+import { canonicalGitHubRemote, createMdxTrustStore } from './mdx-trust'
+import { createMdxConsentStore, withMdxConsentQuit } from './mdx-consent'
+import { trackMdxDocument } from './mdx-document-lifetime'
 import { createMdxResources } from './mdx-resources'
 import { createMembersCache } from './github/members-cache'
 import { installHoliCli } from './bridge/cli'
@@ -54,7 +56,7 @@ import { createAppFrameLeases } from './plugin-host/app-frame-leases'
 import { trackAppFrameDocuments } from './plugin-host/app-frame-navigation'
 import { appLeaseFromHost } from '../plugins/apps/shared/bundle'
 import { createNativeRequestWindows } from './plugin-host/native-request-windows'
-import type { PluginEventsDeps } from './plugin-host/events'
+import { pluginEvents, type PluginEventsDeps } from './plugin-host/events'
 import { frameSchemes, schemeEntries, serveScheme } from './plugin-host/schemes'
 import {
   changedBy,
@@ -80,10 +82,11 @@ import { guardNavigation } from './window-guard'
 import { createRouter } from './router'
 import { createCoreServices, createUiReports } from './capabilities/services'
 import { createVaultHost } from './vault/active-vault'
+import { startRegisteredVaults } from './vault/startup'
 import { createSubscriptions } from './vault/subscriptions'
 import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
-import { createSelectedRuntimeGate } from './vault/selected-runtime'
+import { createRuntimeGate } from './vault/runtime-gate'
 import { drainShutdown, settleVaultForQuit } from './shutdown'
 import { VaultRegistry, vaultRoot } from './vault/registry'
 import { scanVault } from './vault/vault-store'
@@ -96,6 +99,7 @@ import { createBridgeServer } from './bridge/server'
 import { createFrameOrigins } from './frame-origins'
 import { publishCliEndpoint, type CliEndpoint } from './bridge/cli-endpoint'
 import { createCliTargetResolver } from './bridge/cli-target'
+import { createVaultCliInstallations } from './bridge/vault-cli'
 
 // The plugins this build has: the one place main imports them.
 install(MAIN_PLUGINS)
@@ -111,7 +115,8 @@ const CORE_SEEDS = [coreSeed(MAIN_PLUGINS.map((p) => p.info))]
 // Declared before the launch check below, which starts `main()` synchronously:
 // a `let` still in its temporal dead zone would throw during startup.
 let mainWindow: BrowserWindow | null = null
-let invalidateMdxDiagnostics = (): void => {}
+let mdxDocumentReady = () => false
+let invalidateMdxDiagnostics = (_retireDocument?: boolean): void => {}
 let closeMdxDiagnostics = (): void => {}
 let appFrameLeases: ReturnType<typeof createAppFrameLeases> | null = null
 let mainEntryDocument: string | null = null
@@ -156,6 +161,7 @@ interface OpenRequest {
   remote: string
   path: string
   heading?: string
+  kind?: 'directory'
   /** False when the tab opens without the caret moving into it. */
   focus?: false
 }
@@ -250,12 +256,9 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     },
   })
   mainWindow = win
-  win.once('closed', () => invalidateMdxDiagnostics())
-  win.webContents.on('did-start-navigation', (event) => {
-    if (event.isMainFrame && !event.isSameDocument) invalidateMdxDiagnostics()
+  mdxDocumentReady = trackMdxDocument(win.webContents, (retireDocument) => {
+    if (mainWindow === win) invalidateMdxDiagnostics(retireDocument)
   })
-  win.webContents.on('render-process-gone', () => invalidateMdxDiagnostics())
-  win.webContents.once('destroyed', () => invalidateMdxDiagnostics())
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   // Pin authorization to the intended application document, never to a URL
   // supplied by an IPC sender.
@@ -280,7 +283,10 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
   }
   if (liquid) applyLiquidGlass(win)
   win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null
+    if (mainWindow !== win) return
+    mainWindow = null
+    mdxDocumentReady = () => false
+    invalidateMdxDiagnostics()
   })
   // The window's console joins main's in the Logs tab.
   win.webContents.on('console-message', (details) =>
@@ -352,6 +358,8 @@ async function main(): Promise<void> {
   const session = await createSession()
   // One app-owned handle; never construct a separate trust store per renderer request.
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
+  const mdxConsent = createMdxConsentStore(join(app.getPath('userData'), 'mdx-consent.json'))
+  let mdxShuttingDown = false
   const mdxCompiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
   session.onGenerationChange(() => mdxCompiler.invalidate())
   app.on('will-quit', () => {
@@ -425,6 +433,23 @@ async function main(): Promise<void> {
       listenForPluginMessages(channel, handler, authorizeApplicationSender),
     liveRemote: () => plugins.displayed(),
   }
+  const mdxEvents = pluginEvents(eventsDeps, MDX_RESOURCE_EVENTS)
+  const notifyMdxResourcesChanged = (remote: string) => {
+    if (!mdxDocumentReady() || mdxShuttingDown || !mainWindow || mainWindow.isDestroyed()) return
+    try {
+      const contents = mainWindow.webContents
+      if (
+        isApplicationSender(
+          { sender: contents, senderFrame: contents.mainFrame },
+          contents,
+          mainEntryDocument,
+        )
+      )
+        mdxEvents.emit(remote, 'changed', null)
+    } catch {
+      // The application document can disappear independently of a completed store write.
+    }
+  }
 
   // Every capability, from every door. Created ahead of the vault host so
   // the plugin host can register into it; `host` and `rootFor` are read
@@ -446,7 +471,7 @@ async function main(): Promise<void> {
     appFrames,
     // The bridge and the `holi` command exist before any vault can open.
     route: (path, route, remote) => bridge.route(path, route, remote),
-    binDir: () => binDir,
+    binDir: (remote) => vaultCli.forRemote(remote),
     githubToken: () => session.token(),
     frameOrigin: acquireFrameOrigin,
     // One plugin's main side calling another's, at the UI door its renderer
@@ -509,6 +534,7 @@ async function main(): Promise<void> {
       const entry = (await registry.list()).find((candidate) => candidate.remote === remote)
       if (!entry) throw new Error(`no such vault: ${remote}`)
       await prepareManagedClone(entry.path)
+      await plugins.seed(entry.path)
     },
     // A GETTER, not a string. Read lazily on every git operation, so a sign-out
     // takes effect on the next pull rather than the next restart.
@@ -530,7 +556,7 @@ async function main(): Promise<void> {
     onSnapshot: (remote, snapshot) => {
       const runtime = gate.capture(remote)
       if (runtime === null) return
-      send('vault:snapshot', snapshot)
+      send('vault:snapshot', { remote, snapshot })
       // Host startup snapshots arrive before the router has seeded and
       // reconciled plugins. The router's `opened` callback supplies the initial
       // snapshot after that sequence; later snapshots handle hand edits.
@@ -559,7 +585,7 @@ async function main(): Promise<void> {
         })
         .catch((err) => console.error('[plugins] snapshot reconcile failed:', err))
     },
-    onSyncState: (remote, state) => gate.run(remote, () => send('vault:sync', state)),
+    onSyncState: (remote, state) => gate.run(remote, () => send('vault:sync', { remote, state })),
     // Sync that keeps failing says so outside Holi too; inside, the activity
     // log's error line marks the Output (docs/features/vaults-sync.md).
     onSyncFailing: (remote, text) =>
@@ -585,8 +611,10 @@ async function main(): Promise<void> {
     },
     // The large-file gate's held-back set (empty clears the callout). Pushed
     // every commit tick and once at open, so a vault switch resets it.
-    onHeldBack: (remote, files) => gate.run(remote, () => send('vault:heldback', files)),
-    onCommitted: (remote, paths) => gate.run(remote, () => send('vault:committed', paths)),
+    onHeldBack: (remote, files) =>
+      gate.run(remote, () => send('vault:heldback', { remote, files })),
+    onCommitted: (remote, paths) =>
+      gate.run(remote, () => send('vault:committed', { remote, paths })),
     activity: activity.write,
     // A merge (a pull, or a reconcile landing) is the only way a teammate's
     // comment arrives, so it is where a mention of the person signed in is
@@ -616,8 +644,7 @@ async function main(): Promise<void> {
     },
   })
 
-  const gate = createSelectedRuntimeGate({
-    selected: () => host.active(),
+  const gate = createRuntimeGate({
     get: (remote) => host.get(remote),
   })
 
@@ -695,9 +722,11 @@ async function main(): Promise<void> {
    * resolves: its clone is on disk either way, and its git hook can fire.
    */
   const rootFor = async (remote: string): Promise<string | null> => {
-    const active = host.active()
-    if (active?.remote === remote) return active.root
-    return (await registry.list()).find((e) => e.remote === remote)?.path ?? null
+    return (
+      host.get(remote)?.root ??
+      (await registry.list()).find((e) => e.remote === remote)?.path ??
+      null
+    )
   }
 
   /**
@@ -718,9 +747,10 @@ async function main(): Promise<void> {
   const showPath = (
     remote: string,
     path: string,
-    { heading, focus = true }: { heading?: string; focus?: boolean } = {},
+    { heading, focus = true, kind }: { heading?: string; focus?: boolean; kind?: 'directory' } = {},
   ): BrowserWindow => {
     const request: OpenRequest = { remote, path }
+    if (kind !== undefined) request.kind = kind
     if (heading !== undefined) request.heading = heading
     if (!focus) request.focus = false
     let win = mainWindow
@@ -802,7 +832,7 @@ async function main(): Promise<void> {
    *  Holi has open (`requireOpen`), asked again here since a switch can land
    *  between the check and the show. */
   const showInActive = (remote: string, path: string, focus: boolean): BrowserWindow => {
-    if (host.active()?.remote !== remote) throw vaultNotOpen()
+    if (host.get(remote) === null) throw vaultNotOpen()
     return showPath(remote, path, { focus })
   }
   /** One screenshot at a time, open and capture together: a second one's tab
@@ -835,11 +865,11 @@ async function main(): Promise<void> {
    * the renderer, which only shows it.
    */
   const updateSkillsOnOpen = (remote: string): void => {
-    const vault = host.active()
-    if (vault === null || vault.remote !== remote) return
+    const vault = host.get(remote)
+    if (vault === null) return
     pluginReady.add(vault)
     plugins.snapshot(remote, vault.snapshot())
-    const stillOpen = (): boolean => host.active() === vault
+    const stillOpen = (): boolean => host.get(remote) === vault
     void updateOnOpen({
       root: vault.root,
       release: app.getVersion(),
@@ -909,9 +939,9 @@ async function main(): Promise<void> {
   const capabilityHost = createCapabilityHost({
     registry: capabilities,
     rootFor,
-    active: () => host.active(),
+    get: (remote) => host.get(remote),
     core: createCoreServices({
-      active: () => host.active(),
+      get: (remote) => host.get(remote),
       members,
       reports: uiReports,
     }),
@@ -962,15 +992,7 @@ async function main(): Promise<void> {
       }
       loggedUpdate = line
     },
-    beforeInstall: async () => {
-      if (quitting || confirmingQuit) return false
-      confirmingQuit = true
-      const go = await confirmQuit().catch(() => false)
-      const ready = go && (await teardown())
-      quitting = ready
-      confirmingQuit = false
-      return ready
-    },
+    beforeInstall: prepareQuit,
     // The vault, plugins and terminals are already stopped and `quitting` is
     // set, so staying open would leave a window with nothing behind it: say
     // why, then finish the exit. The next launch offers the update again.
@@ -1015,7 +1037,10 @@ async function main(): Promise<void> {
     registry,
     session,
     mdxTrust,
+    mdxConsent,
     mdxCompiler,
+    mdxApplicationReady: () => mdxDocumentReady() && !mdxShuttingDown,
+    onMdxResourcesChanged: notifyMdxResourcesChanged,
     onMdxDiagnosticsInvalidate: (invalidate) => {
       invalidateMdxDiagnostics = invalidate
     },
@@ -1053,10 +1078,10 @@ async function main(): Promise<void> {
   // The bridge: what runs inside a vault (the `holi` command, the agent's
   // hooks, git's hook and merge driver) reaching this Holi on loopback.
   const targetResolver = createCliTargetResolver(registry, async (remote, root) => {
-    const active = host.active()
-    if (active?.remote !== remote) return false
-    const path = await realpath(active.root).catch(() => null)
-    return host.active() === active && path === root
+    const runtime = host.get(remote)
+    if (runtime === null) return false
+    const path = await realpath(runtime.root).catch(() => null)
+    return host.get(remote) === runtime && path === root
   })
   let cliEndpoint: CliEndpoint | null = null
   const bridge = createBridgeServer({
@@ -1100,7 +1125,34 @@ async function main(): Promise<void> {
     await bridge.stop().catch(() => {})
     throw error
   }
+  const vaultCli = createVaultCliInstallations(app.getPath('userData'), bridge, process.execPath)
   const binDir = dirname(holiCliPath)
+
+  // Warm every existing managed clone only after bridge, CLI and login PATH are
+  // ready. Keep this serial and isolate failures so one broken clone cannot
+  // prevent the remaining registered vaults from starting.
+  const vaultStartup = loginPath
+    .then(async () => {
+      const entries = await registry.list()
+      await startRegisteredVaults(
+        entries,
+        async (remote) => {
+          const entry = entries.find((candidate) => candidate.remote === remote)
+          if (entry === undefined) return
+          await host.withRuntime(
+            remote,
+            async (coldStart) => {
+              if (coldStart) await prepareManagedClone(entry.path)
+              await plugins.seed(entry.path)
+            },
+            (runtime) => plugins.reconcile(runtime, 'open'),
+          )
+          updateSkillsOnOpen(remote)
+        },
+        (remote, error) => console.error(`[vault] startup failed for ${remote}:`, error),
+      )
+    })
+    .catch((error) => console.error('[vault] startup registry failed:', error))
 
   // Opened at login, Holi starts out of sight: the window loads (so the
   // vault opens) without showing, until the dock or the tray's Open Holi.
@@ -1185,22 +1237,26 @@ async function main(): Promise<void> {
   app.on('before-quit', (event) => {
     if (quitting) return
     event.preventDefault()
-    if (confirmingQuit) return
-    confirmingQuit = true
-    void confirmQuit()
-      .catch(() => false)
-      .then(async (go) => {
-        if (go) await teardownAndQuit()
-        confirmingQuit = false
-      })
+    void teardownAndQuit()
   })
 
-  async function teardownAndQuit(): Promise<void> {
-    if (!(await teardown())) {
-      quitting = false
-      return
+  async function prepareQuit(): Promise<boolean> {
+    if (quitting || confirmingQuit) return false
+    confirmingQuit = true
+    try {
+      quitting = (await confirmQuit()) && (await teardown())
+      return quitting
+    } catch (error) {
+      // In particular, the updater must never interpret a rejected preflight as approval.
+      console.error('[quit] preflight failed; quit cancelled:', error)
+      return false
+    } finally {
+      confirmingQuit = false
     }
-    quitting = true
+  }
+
+  async function teardownAndQuit(): Promise<void> {
+    if (!(await prepareQuit())) return
     // Only install a candidate downloaded from the selected channel. Squirrel
     // may have staged a different channel's candidate during its check.
     if (updater.installOnQuit()) return
@@ -1208,40 +1264,73 @@ async function main(): Promise<void> {
   }
 
   /** Everything a quit does before the process goes: by ⌘Q, the tray, or an
-   *  update's restart. Never throws. */
+   *  update's restart. */
   async function teardown(): Promise<boolean> {
-    const channel = createRendererFlushChannel(mainWindow, authorizeApplicationSender)
+    let channel: ReturnType<typeof createRendererFlushChannel> | undefined
     try {
-      // Ask before tearing down anything: a failed flush must leave the app
-      // usable so the person can correct the problem and retry quit.
-      const result = await requestFlush(channel)
-      if (result !== 'flushed') {
-        console.error(`[quit] buffer flush ${result}; quit cancelled so edits remain available`)
-        return false
-      }
-      // Stop the work across vaults and in the active vault only after dirty
-      // buffers are safe on disk. A failed drain keeps quit cancellable and
-      // leaves the updater and vault infrastructure available for a retry.
-      await drainShutdown({
-        stopBackground: () => plugins.stopBackground(),
-        stopPlugins: () => plugins.stopAll(),
-        closeTerminals: () => terminals.closeAll(),
-        disposeUpdater: () => updater.dispose(),
-        settleVault: () => settleVaultForQuit(host.active()),
-        closeVaults: () => host.closeAll(),
-        closeBridge: async () => {
-          const endpoint = cliEndpoint
-          await endpoint?.dispose()
-          cliEndpoint = null
-          await bridge.stop()
+      return await withMdxConsentQuit({
+        consent: mdxConsent,
+        pauseAdmission: () => {
+          mdxShuttingDown = true
+        },
+        resumeAdmission: () => {
+          mdxShuttingDown = false
+          const active = host.active()
+          if (active) notifyMdxResourcesChanged(canonicalGitHubRemote(active.remote))
+        },
+        async reportBlocked(error) {
+          console.error('[quit] unsaved MDX resource revocation; quit cancelled:', error)
+          openWindow()
+          const options: Electron.MessageBoxOptions = {
+            type: 'error',
+            buttons: ['OK'],
+            message: 'Holi stayed open because an MDX resource revocation could not be saved.',
+            detail:
+              'The resource is blocked for this run, but the saved permission may still allow it on restart. Check that Holi can write to its local data folder, then try quitting or restarting to update again. Holi will retry saving the revocation.',
+          }
+          if (mainWindow === null) await dialog.showMessageBox(options)
+          else await dialog.showMessageBox(mainWindow, options)
+        },
+        async proceed() {
+          // Retrying consent removals and flushing buffers can both veto quit
+          // before tearing down the compiler, plugins, vaults or updater.
+          channel = createRendererFlushChannel(mainWindow, authorizeApplicationSender)
+          const result = await requestFlush(channel)
+          if (result !== 'flushed') {
+            console.error(`[quit] buffer flush ${result}; quit cancelled so edits remain available`)
+            return false
+          }
+          invalidateMdxDiagnostics(false)
+          await drainShutdown({
+            stopBackground: async () => {
+              await vaultStartup
+              await plugins.stopBackground()
+            },
+            stopPlugins: () => plugins.stopAll(),
+            closeTerminals: () => terminals.closeAll(),
+            disposeUpdater: () => updater.dispose(),
+            settleVault: async () => {
+              for (const { remote } of await registry.list()) {
+                await settleVaultForQuit(host.get(remote))
+              }
+            },
+            closeVaults: () => host.closeAll(),
+            closeBridge: async () => {
+              await vaultCli.dispose()
+              const endpoint = cliEndpoint
+              await endpoint?.dispose()
+              cliEndpoint = null
+              await bridge.stop()
+            },
+          })
+          return true
         },
       })
     } catch (err) {
       console.error('[quit] teardown failed; quit cancelled so edits remain available:', err)
-      channel.cancel?.()
+      channel?.cancel?.()
       return false
     }
-    return true
   }
 }
 
