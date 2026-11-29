@@ -112,11 +112,14 @@ describe('before-panel observation', () => {
       <section data-slot="item"><span data-slot="item-title">Google</span>
         <p>Could not read the Google connection.</p><button>Retry</button>
       </section>
+      <section><button id="unrelated-retry">Retry</button></section>
     </main>`,
       { runScripts: 'outside-only' },
     )
     const { document } = dom.window
     let clicks = 0
+    let unrelatedClicks = 0
+    document.querySelector('#unrelated-retry')!.addEventListener('click', () => unrelatedClicks++)
     const retry = document.querySelector('button:not([aria-current])')!
     retry.addEventListener('click', () => {
       clicks++
@@ -142,11 +145,16 @@ describe('before-panel observation', () => {
       })
     const receipt: { before: Record<string, unknown> } = { before: {} }
     const opened = { event: 'vaults.open', result: 'success', startOrder: 1, completionOrder: 2 }
+    expect(await retryBeforeGooglePanel({ execute, windowId: 8 })).toBe(false)
+    expect(clicks).toBe(0)
     await waitForBeforePanel({
       receipt,
       evidenceDirectory: tmpdir(),
       requests: () => [opened],
       probe: async () => ({
+        retryableGoogleReadFailure: !document.querySelector(
+          'button[aria-label="Disconnect this vault"]',
+        ),
         connected: Boolean(
           document.querySelector('button[aria-label="Disconnect this vault"]') &&
           [...document.querySelectorAll('span')].some(
@@ -162,6 +170,7 @@ describe('before-panel observation', () => {
       },
     })
     expect(clicks).toBe(1)
+    expect(unrelatedClicks).toBe(0)
     expect(receipt.before.manualGoogleRetryUsed).toBe(true)
     expect(receipt.before.uiProbe).toMatchObject({ connected: true })
     dom.window.close()

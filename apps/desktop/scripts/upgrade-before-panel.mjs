@@ -54,7 +54,7 @@ export async function retryBeforeGooglePanel({ execute, windowId }) {
         if (dialog || heading.length !== 1 || navigation.length !== 1 || inert || !card || buttons.length !== 1 || buttons[0].disabled || !card.textContent.includes('Could not read the Google connection.')) return false;
         buttons[0].click();
         return true;
-      })()`)})();
+      })()`)});
     })()`)) === true
   )
 }
