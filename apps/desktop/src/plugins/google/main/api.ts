@@ -208,6 +208,7 @@ export class GoogleApi {
     if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
     if (!res.ok) {
       const error = await classify(res, signal)
+      if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
       if (isWrite && (res.status === 408 || res.status >= 500)) {
         throw new UncertainGoogleWriteError(error.code, error.status, error.message)
       }
