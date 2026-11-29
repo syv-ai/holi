@@ -8,14 +8,18 @@ import { spawnSync } from 'node:child_process'
 import https from 'node:https'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const generated = join(root, '.native-deps/libgit2-1.9.7')
+const sdkName = process.env.HOLI_IOS_SDK ?? 'iphonesimulator'
+if (!['iphonesimulator', 'iphoneos'].includes(sdkName))
+  throw new Error(`Unsupported iOS SDK: ${sdkName}`)
+const device = sdkName === 'iphoneos'
+const generated = join(root, `.native-deps/libgit2-1.9.7-${sdkName}`)
 const archive = join(generated, 'libgit2-1.9.7.tar.gz')
 const source = join(generated, 'source')
 const build = join(generated, 'build')
 const prefix = join(generated, 'install')
 const url = 'https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz'
 const sha256 = '1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7'
-const patchVersion = 'holi-isolated-config-open-v2'
+const patchVersion = 'holi-isolated-config-strict-redirect-v3'
 
 async function patchRepository(sourceRoot) {
   const repositoryPath = join(sourceRoot, 'src/libgit2/repository.c')
@@ -71,6 +75,24 @@ async function patchRepository(sourceRoot) {
   }
 }
 
+async function patchRedirects(sourceRoot) {
+  const path = join(sourceRoot, 'src/libgit2/transports/http.c')
+  const source = await readFile(path, 'utf8')
+  const anchor = 'if (allow_replay && git_http_response_is_redirect(response)) {'
+  if (source.split(anchor).length !== 2) throw new Error('Unexpected libgit2 redirect handler')
+  await writeFile(
+    path,
+    source.replace(
+      anchor,
+      `${anchor}
+		if (transport->owner->connect_opts.follow_redirects == GIT_REMOTE_REDIRECT_NONE) {
+			git_error_set(GIT_ERROR_HTTP, "redirects are disabled");
+			return -1;
+		}`,
+    ),
+  )
+}
+
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' })
   if (result.error) throw result.error
@@ -123,14 +145,15 @@ if ((await readFile(stamp, 'utf8').catch(() => null)) !== expectedStamp) {
   await mkdir(source, { recursive: true })
   run('tar', ['-xzf', archive, '--strip-components=1', '-C', source])
   await patchRepository(source)
+  await patchRedirects(source)
   await writeFile(stamp, expectedStamp)
 }
 await rm(build, { recursive: true, force: true })
 await rm(prefix, { recursive: true, force: true })
-const sdk = spawnSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path'], {
+const sdk = spawnSync('xcrun', ['--sdk', sdkName, '--show-sdk-path'], {
   encoding: 'utf8',
 })
-if (sdk.status !== 0) throw new Error(`Xcode iOS Simulator SDK unavailable: ${sdk.stderr}`)
+if (sdk.status !== 0) throw new Error(`Xcode ${sdkName} SDK unavailable: ${sdk.stderr}`)
 run('cmake', [
   '-S',
   source,
@@ -139,8 +162,7 @@ run('cmake', [
   '-G',
   'Unix Makefiles',
   '-DCMAKE_SYSTEM_NAME=iOS',
-  '-DCMAKE_OSX_SYSROOT=iphonesimulator',
-  '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64',
+  `-DCMAKE_OSX_ARCHITECTURES=${device ? 'arm64' : 'arm64;x86_64'}`,
   `-DCMAKE_OSX_SYSROOT=${sdk.stdout.trim()}`,
   '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0',
   '-DCMAKE_INSTALL_PREFIX=' + prefix,
@@ -156,7 +178,7 @@ run('cmake', [
 ])
 run('cmake', ['--build', build, '--config', 'Release', '--parallel'])
 run('cmake', ['--install', build, '--config', 'Release'])
-const destination = join(root, 'App_Resources/iOS/libgit2')
+const destination = join(root, 'App_Resources/iOS/libgit2', ...(device ? ['iphoneos'] : []))
 await mkdir(destination, { recursive: true })
 await copyFile(join(prefix, 'lib/libgit2.a'), join(destination, 'libgit2.a'))
 await cp(join(prefix, 'include'), join(destination, 'include'), { recursive: true })
@@ -165,4 +187,4 @@ await writeFile(
   join(destination, 'SOURCE.txt'),
   `libgit2 1.9.7\nSource: ${url}\nSHA-256: ${sha256}\n`,
 )
-console.log(`Built pinned libgit2 ${sha256} for iOS Simulator`)
+console.log(`Built pinned libgit2 ${sha256} for ${sdkName}`)
