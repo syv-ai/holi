@@ -361,6 +361,7 @@ async function observeBeforeUpgrade() {
   await evaluate(
     `(() => { const win = require('electron').BrowserWindow.getAllWindows()[0]; win.webContents.sendInputEvent({type:'keyDown', keyCode:',', modifiers:['meta']}); win.webContents.sendInputEvent({type:'keyUp', keyCode:',', modifiers:['meta']}); })()`,
   )
+  let beforeWindowId
   const connectedBefore = `(() => {
     const visible = (element) => { const style = getComputedStyle(element), rect = element.getBoundingClientRect(); return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0; };
     const heading = [...document.querySelectorAll('h1,h2,h3,[role=heading]')].some(e => visible(e) && e.textContent.trim() === 'Connections');
@@ -371,7 +372,11 @@ async function observeBeforeUpgrade() {
     const email = row && [...row.querySelectorAll('span')].some(e => visible(e) && e.textContent.trim() === 'holi-upgrade-fixture@example.invalid');
     const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(visible);
     const navigation = [...document.querySelectorAll('[aria-label="Settings"] button')].filter(e => e.textContent.trim() === 'Connections');
+    const googleCards = [...document.querySelectorAll('[data-slot="item"]')].filter(card => [...card.querySelectorAll('[data-slot="item-title"]')].some(e => visible(e) && e.textContent.trim() === 'Google'));
+    const retryButtons = googleCards.length === 1 ? [...googleCards[0].querySelectorAll('button')].filter(e => visible(e) && e.textContent.trim() === 'Retry' && !e.disabled) : [];
+    const retryableGoogleReadFailure = Boolean(heading && navigation.some(e => visible(e) && e.getAttribute('aria-current') === 'page') && !dialog && ![...document.querySelectorAll('[data-slot="settings-view"]')].some(e => e.inert || e.getAttribute('aria-hidden') === 'true') && googleCards.length === 1 && googleCards[0].textContent.includes('Could not read the Google connection.') && retryButtons.length === 1);
     return {
+      retryableGoogleReadFailure,
       connected: Boolean(heading && control && google && email && !dialog),
       headingVisible: Boolean(heading),
       disconnectEnabled: Boolean(control),
@@ -400,9 +405,37 @@ async function observeBeforeUpgrade() {
         receipt.before.updateDeferred = true
         return false
       }
+      const windowId = await evaluate(
+        `(() => { const windows = require('electron').BrowserWindow.getAllWindows(); return windows.length === 1 && !windows[0].isDestroyed() ? windows[0].id : null; })()`,
+      )
+      if (Number.isSafeInteger(windowId)) beforeWindowId ??= windowId
       return renderer(connectedBefore)
     },
     execute: (expression) => evaluate(expression),
+    requests: () => evaluate('globalThis.__holi565.uiRequests()'),
+    retryGoogle: async () => {
+      if (!Number.isSafeInteger(beforeWindowId)) return false
+      return (
+        (await evaluate(`(async () => {
+        const windows = require('electron').BrowserWindow.getAllWindows();
+        const win = windows.length === 1 ? windows[0] : null;
+        if (!win || win.isDestroyed() || win.id !== ${beforeWindowId}) return false;
+        return win.webContents.executeJavaScript(${JSON.stringify(`(() => {
+          const visible = (element) => { const style = getComputedStyle(element), rect = element.getBoundingClientRect(); return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0; };
+          const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(visible);
+          const heading = [...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(e => visible(e) && e.textContent.trim() === 'Connections');
+          const navigation = [...document.querySelectorAll('[aria-label="Settings"] button')].filter(e => visible(e) && e.textContent.trim() === 'Connections' && e.getAttribute('aria-current') === 'page');
+          const inert = [...document.querySelectorAll('[data-slot="settings-view"]')].some(e => e.inert || e.getAttribute('aria-hidden') === 'true');
+          const titles = [...document.querySelectorAll('[data-slot="item-title"]')].filter(e => visible(e) && e.textContent.trim() === 'Google');
+          const card = titles.length === 1 ? titles[0].closest('[data-slot="item"]') : null;
+          const buttons = card ? [...card.querySelectorAll('button')].filter(e => visible(e) && e.textContent.trim() === 'Retry') : [];
+          if (dialog || heading.length !== 1 || navigation.length !== 1 || inert || !card || buttons.length !== 1 || buttons[0].disabled || !card.textContent.includes('Could not read the Google connection.')) return false;
+          buttons[0].click();
+          return true;
+        })()`)})()
+      })()`)) === true
+      )
+    },
   })
   await renderer(
     'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',

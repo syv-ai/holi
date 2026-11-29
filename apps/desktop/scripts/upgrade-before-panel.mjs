@@ -12,6 +12,7 @@ const probeFields = [
   'connectionsNavigationPresent',
   'connectionsNavigationCurrent',
   'settingsInert',
+  'retryableGoogleReadFailure',
 ]
 
 const captureExpression = `(async () => {
@@ -34,7 +35,16 @@ const captureExpression = `(async () => {
 })()`
 
 // execute is bound to the already-owned producer's main inspector, never a renderer or global screen.
-export async function waitForBeforePanel({ probe, wait, execute, evidenceDirectory, receipt }) {
+export async function waitForBeforePanel({
+  probe,
+  wait,
+  execute,
+  evidenceDirectory,
+  receipt,
+  requests,
+  retryGoogle,
+}) {
+  let retryAttempted = false
   const snapshot = async () => {
     const value = await probe()
     const normalized = {}
@@ -42,7 +52,36 @@ export async function waitForBeforePanel({ probe, wait, execute, evidenceDirecto
       if (typeof value?.[key] === 'boolean') normalized[key] = value[key]
     }
     receipt.before.uiProbe = normalized
-    return normalized.connected === true
+    if (normalized.connected === true) return true
+
+    let matchingVaultOpen = false
+    try {
+      matchingVaultOpen =
+        (await requests?.()).some(
+          (record) =>
+            record.event === 'vaults.open' &&
+            record.result === 'success' &&
+            Number.isSafeInteger(record.startOrder) &&
+            Number.isSafeInteger(record.completionOrder) &&
+            record.completionOrder > record.startOrder,
+        ) === true
+    } catch {
+      // An unavailable observer is not evidence that the fixture vault opened.
+    }
+    if (
+      !retryAttempted &&
+      matchingVaultOpen &&
+      normalized.retryableGoogleReadFailure === true &&
+      typeof retryGoogle === 'function'
+    ) {
+      retryAttempted = true
+      try {
+        if ((await retryGoogle()) === true) receipt.before.manualGoogleRetryUsed = true
+      } catch {
+        // Keep observing under the original panel deadline; the timeout remains authoritative.
+      }
+    }
+    return false
   }
   try {
     await wait('visible-google-connections', snapshot)
