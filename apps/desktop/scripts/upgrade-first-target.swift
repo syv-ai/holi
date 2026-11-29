@@ -358,6 +358,47 @@ func connectedPanel(_ snapshot: WindowSnapshot, email: String, deadline: Date, s
   return connected && snapshot.complete
 }
 
+func uniqueControl(_ snapshot: WindowSnapshot, names: Set<String>, roles: Set<String>) -> ObservedNode? {
+  guard snapshot.complete else { return nil }
+  let matches = snapshot.content.filter { roles.contains($0.role) && names.contains($0.name) }
+  return matches.count == 1 ? matches[0] : nil
+}
+
+func pressVisible(_ window: AXUIElement, pid: pid_t, names: Set<String>, roles: Set<String>, deadline: Date = Date().addingTimeInterval(3)) -> Bool {
+  let snapshot = nodes(window, pid: pid, deadline: deadline)
+  guard let control = uniqueControl(snapshot, names: names, roles: roles) else { return false }
+  return press(control.element, snapshot: snapshot)
+}
+
+func captureEvidence(_ window: AXUIElement, bounds: CGRect, pid: pid_t, directory: String, filename: String) async -> Bool {
+  do {
+    let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    let title = text(window, kAXTitleAttribute)
+    let matches = shareable.windows.filter {
+      $0.owningApplication?.processID == pid && matches($0.frame, bounds)
+        && (title.isEmpty || $0.title == title)
+    }
+    guard matches.count == 1 else { return false }
+    let configuration = SCStreamConfiguration()
+    configuration.width = max(1, min(4096, Int(bounds.width * 2)))
+    configuration.height = max(1, min(4096, Int(bounds.height * 2)))
+    configuration.showsCursor = false
+    let image = try await SCScreenshotManager.captureImage(
+      contentFilter: SCContentFilter(desktopIndependentWindow: matches[0]), configuration: configuration)
+    let data = NSMutableData()
+    guard let writer = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return false }
+    CGImageDestinationAddImage(writer, image, nil)
+    guard CGImageDestinationFinalize(writer) else { return false }
+    let path = directory + "/" + filename
+    let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    guard descriptor >= 0 else { return false }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    try handle.write(contentsOf: data as Data)
+    try handle.close()
+    return true
+  } catch { return false }
+}
+
 func confirmExit(_ r: Request) -> Never {
   guard let expected = r.expectedStartMicros, expected >= r.notBeforeMicros else { reject("ownership-refused", "missing-start-identity") }
   var info = proc_bsdinfo()
@@ -560,10 +601,85 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       unlink(output)
       reject("ownership-refused", "process-changed")
     }
+    // Continue from the same owned window and observe each public provider surface in
+    // its own complete AX epoch. Never infer either state from backend/storage.
+    let providerDeadline = deadline
+    guard pressVisible(window, pid: r.pid, names: ["Account"], roles: [kAXButtonRole, kAXRadioButtonRole]) else {
+      reject("assertion-failed", "github-account-navigation-unavailable")
+    }
+    var githubAsserted = false
+    while Date() < providerDeadline && !githubAsserted {
+      let account = nodes(window, pid: r.pid, deadline: providerDeadline)
+      let heading = account.content.indices.first {
+        account.content[$0].role == "AXHeading" && account.content[$0].name == "GitHub account"
+      }
+      if let heading {
+        var parent = account.content[heading].parent
+        var group: Int?
+        while let current = parent {
+          if account.content[current].role == kAXGroupRole { group = current; break }
+          parent = account.content[current].parent
+        }
+        if let group {
+          let descendants = account.content.indices.filter { index in
+            var parent = account.content[index].parent
+            while let current = parent {
+              if current == group { return true }
+              parent = account.content[current].parent
+            }
+            return false
+          }
+          let values = descendants.map { account.content[$0].name }
+          githubAsserted = account.complete && values.contains("@holi-upgrade-fixture") && values.contains("Profile") && values.contains("Sign out")
+        }
+      }
+      if !githubAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
+    }
+    guard githubAsserted, identity(r, bundle: bundle)?.start == id.start,
+      await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-github-account.png") else {
+      reject("assertion-failed", "github-account-not-visible")
+    }
+    guard pressVisible(window, pid: r.pid, names: ["Meetings"], roles: [kAXButtonRole]) else {
+      reject("assertion-failed", "meetings-navigation-unavailable")
+    }
+    guard pressVisible(window, pid: r.pid, names: ["Profiles and speech service"], roles: [kAXButtonRole]) else {
+      reject("assertion-failed", "speech-menu-unavailable")
+    }
+    guard pressVisible(window, pid: r.pid, names: ["Speech service…"], roles: [kAXMenuItemRole], deadline: providerDeadline) else {
+      reject("assertion-failed", "speech-service-menu-item-unavailable")
+    }
+    var speechAsserted = false
+    while Date() < providerDeadline && !speechAsserted {
+      let speech = nodes(window, pid: r.pid, deadline: providerDeadline)
+      let dialogs = speech.content.indices.filter {
+        [kAXSheetRole, "AXDialog"].contains(speech.content[$0].role) || speech.content[$0].subrole == kAXDialogSubrole
+      }
+      func belongsToDialog(_ index: Int) -> Bool {
+        var parent = speech.content[index].parent
+        while let current = parent {
+          if dialogs.contains(current) { return true }
+          parent = speech.content[current].parent
+        }
+        return false
+      }
+      let heading = speech.content.indices.contains {
+        speech.content[$0].role == "AXHeading" && speech.content[$0].name == "Speech service" && belongsToDialog($0)
+      }
+      let configured = speech.content.indices.contains {
+        speech.content[$0].name == "A key is set on this Mac." && belongsToDialog($0)
+      }
+      speechAsserted = speech.complete && dialogs.count == 1 && heading && configured
+      if !speechAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
+    }
+    guard speechAsserted, identity(r, bundle: bundle)?.start == id.start,
+      await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-speech-service.png") else {
+      reject("assertion-failed", "speech-service-not-configured")
+    }
     emit(["outcome": "observed", "pid": r.pid, "startMicros": id.start, "signatureVerified": true,
       "windowId": target.windowID, "googleConnectionsPanelAsserted": true,
-      "screenshot": "first-target-google-connected.png", "permissions": permissions,
-      "navigationStats": stats.json])
+      "githubAccountAsserted": githubAsserted, "speechServiceConfiguredAsserted": speechAsserted,
+      "screenshot": "first-target-google-connected.png", "screenshots": ["first-target-google-connected.png", "first-target-github-account.png", "first-target-speech-service.png"],
+      "permissions": permissions, "navigationStats": stats.json])
   } catch {
     reject("observation-unavailable", "window-capture-failed")
   }

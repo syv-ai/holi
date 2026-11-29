@@ -639,10 +639,9 @@ async function main() {
     receipt.firstTargetObservation.outcome === 'observed',
     'first-target observation incomplete',
   )
-  await copyFile(
-    join(firstEvidence, receipt.firstTargetObservation.screenshot),
-    join(evidence, receipt.firstTargetObservation.screenshot),
-  )
+  for (const screenshot of receipt.firstTargetObservation.screenshots) {
+    await copyFile(join(firstEvidence, screenshot), join(evidence, screenshot))
+  }
   receipt.providerRequests = providers.stats.requests
   receipt.restored = { googleAccountStateStored: true, ownClientSelected: true }
   receipt.newProcessObserved = true
