@@ -270,13 +270,16 @@ export function useMailList({
         for (const id of [...(page.uiList?.removedIds ?? []), ...(page.notFoundThreadIds ?? [])])
           rows.delete(id)
         for (const thread of page.threads) rows.set(thread.id, thread)
+        const unreadable = new Set(page.unreadableThreadIds ?? [])
+        for (const id of unreadable) rows.delete(id)
         for (const id of [
-          ...(page.uiList?.revalidatedIds ?? []),
+          ...(page.uiList?.revalidatedIds ?? []).filter((id) => !unreadable.has(id)),
           ...(page.uiList?.removedIds ?? []),
           ...(page.notFoundThreadIds ?? []),
-          ...page.threads.map((thread) => thread.id),
+          ...page.threads.map((thread) => thread.id).filter((id) => !unreadable.has(id)),
         ])
           owner.restorationIds.delete(id)
+        for (const id of unreadable) owner.restorationIds.add(id)
         paint({
           ...page,
           kind: 'ready',
