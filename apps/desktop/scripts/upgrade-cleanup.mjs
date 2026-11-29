@@ -118,12 +118,21 @@ export async function cleanupUpgradeFixture({ resources, owned, command, runtime
       firstTargetDrained = true
     })
   }
+  if (!firstTargetPid && upgradeNotBeforeMicros) {
+    failures.push({ phase: 'first-target-anchor', type: 'Error', code: null, exitCode: null })
+  }
   report.firstTargetDrain = firstTargetPid
     ? {
-        outcome: firstTargetDrained ? 'acknowledged' : 'unacknowledged',
+        outcome: firstTargetDrained
+          ? 'acknowledged'
+          : firstTargetIdentity
+            ? 'unacknowledged'
+            : 'unanchored-refusal',
         acknowledged: firstTargetDrained,
       }
-    : { outcome: 'not-applicable', reason: 'no-target' }
+    : upgradeNotBeforeMicros
+      ? { outcome: 'unanchored', reason: 'no-anchor', acknowledged: false }
+      : { outcome: 'not-applicable', reason: 'no-target' }
   await attempt('stop-owned-groups', () => owned.stopAll())
   await attempt('confirm-process-drain', async () => {
     assert(!firstTargetPid || firstTargetDrained, 'first-target drainage not acknowledged')

@@ -31,6 +31,7 @@ import {
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 import { observeFirstTargetConnections } from './upgrade-first-target.mjs'
 import { cleanupUpgradeFixture } from './upgrade-cleanup.mjs'
+import { formatUpgradeFailure } from './upgrade-failure-diagnostics.mjs'
 import { createUpgradeInstaller, installerStatePath } from './upgrade-installer.mjs'
 import {
   waitForBeforePanel,
@@ -70,6 +71,7 @@ let feed
 const launchKeys = []
 const fixtureRemote = `fixture-upgrade-565/${randomUUID()}`
 let uiDiagnosticsActive = false
+let failureOperation = 'workflow'
 
 async function command(bin, args, options = {}) {
   const { cleanup = false, ...rest } = options
@@ -625,43 +627,16 @@ async function main() {
   inspector.close()
   inspector = null
   await checkpoint('native-shipit-replacement')
+  failureOperation = 'old-app-exit'
   await wait('old-app-exit', () => child.child.exitCode !== null, 120_000)
-  const installedBuild = (
-    await command('/usr/bin/plutil', [
-      '-extract',
-      'CFBundleVersion',
-      'raw',
-      '-o',
-      '-',
-      join(artifact, 'Contents', 'Info.plist'),
-    ])
-  ).stdout.trim()
-  await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', artifact])
-  const afterSignature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', artifact])
-  assert(afterSignature.stderr.includes(`TeamIdentifier=${team}`), 'updated app identity changed')
-  if (candidateTarget) {
-    const plist = join(artifact, 'Contents', 'Info.plist')
-    const readPlist = async (key) =>
-      (await command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim()
-    validateCandidateBundleMetadata(
-      {
-        signatureVerified: afterSignature.stderr.includes(`TeamIdentifier=${team}`),
-        teamIdentifier: afterSignature.stderr.match(/TeamIdentifier=([A-Z0-9]+)/)?.[1],
-        sourceSha: await readPlist('HoliUpgradeSourceSha'),
-        version: await readPlist('HoliUpgradeVersion'),
-        bundleVersion: installedBuild,
-      },
-      candidateTarget,
-    )
-  } else {
-    assert(installedBuild === '276', 'installed version is not the verified target')
-  }
+  failureOperation = 'new-process-discovery'
   const newPid = await wait(
     'new-process-launch',
     async () => (await ownAppPids()).find((pid) => pid !== child.child.pid),
     180_000,
   )
   firstTargetPid = newPid
+  failureOperation = 'native-identity'
   const firstIdentity = JSON.parse(
     (
       await owned.run(firstObserverBinary, [], {
@@ -689,7 +664,43 @@ async function main() {
   )
   firstTargetIdentity = firstIdentity
   receipt.firstTargetIdentity = firstIdentity
+  failureOperation = 'installed-build-read'
+  const installedBuild = (
+    await command('/usr/bin/plutil', [
+      '-extract',
+      'CFBundleVersion',
+      'raw',
+      '-o',
+      '-',
+      join(artifact, 'Contents', 'Info.plist'),
+    ])
+  ).stdout.trim()
+  failureOperation = 'codesign-verify'
+  await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', artifact])
+  failureOperation = 'codesign-team'
+  const afterSignature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', artifact])
+  assert(afterSignature.stderr.includes(`TeamIdentifier=${team}`), 'updated app identity changed')
+  if (candidateTarget) {
+    failureOperation = 'candidate-read'
+    const plist = join(artifact, 'Contents', 'Info.plist')
+    const readPlist = async (key) =>
+      (await command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim()
+    failureOperation = 'candidate-validate'
+    validateCandidateBundleMetadata(
+      {
+        signatureVerified: afterSignature.stderr.includes(`TeamIdentifier=${team}`),
+        teamIdentifier: afterSignature.stderr.match(/TeamIdentifier=([A-Z0-9]+)/)?.[1],
+        sourceSha: await readPlist('HoliUpgradeSourceSha'),
+        version: await readPlist('HoliUpgradeVersion'),
+        bundleVersion: installedBuild,
+      },
+      candidateTarget,
+    )
+  } else {
+    assert(installedBuild === '276', 'installed version is not the verified target')
+  }
   receipt.upgrade = { installedBuild, freshProcess: true, signatureVerified: true }
+  failureOperation = 'first-target-observation'
   const firstEvidence = join(root, 'first-target-evidence')
   await mkdir(firstEvidence, { mode: 0o700 })
   receipt.firstTargetObservation = await observeFirstTargetConnections({
@@ -809,11 +820,7 @@ try {
     }).catch(() => {})
   }
   if (evidence) {
-    receipt.error = {
-      type: error.name,
-      code: /^[A-Z_]+$/.test(error.code || '') ? error.code : null,
-      line: error.stack?.match(/run-connection-upgrade.mjs:(\d+):\d+/)?.[1],
-    }
+    receipt.error = formatUpgradeFailure(failureOperation, error)
     receipt.failure =
       error instanceof assert.AssertionError
         ? 'workflow assertion failed'
