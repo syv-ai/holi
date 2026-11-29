@@ -717,6 +717,20 @@ async function main() {
     email: 'holi-upgrade-fixture@example.invalid',
     signal: abort.signal,
   })
+  const providerDiagnosticScreenshots =
+    receipt.firstTargetObservation.partialDiagnostics?.screenshots
+  if (Array.isArray(providerDiagnosticScreenshots)) {
+    const allowed = new Set([
+      'first-target-google-connected.png',
+      'first-target-github-account.png',
+      'first-target-speech-service.png',
+      'first-target-ui-unasserted.png',
+    ])
+    for (const name of providerDiagnosticScreenshots) {
+      assert(allowed.has(name), 'unexpected provider diagnostic image')
+      await copyFile(join(firstEvidence, name), join(evidence, name))
+    }
+  }
   await checkpoint('first-target-observation')
   assert(
     receipt.firstTargetObservation.outcome === 'observed',
