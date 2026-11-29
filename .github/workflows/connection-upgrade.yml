@@ -1,4 +1,4 @@
-name: Connection upgrade restoration
+name: Historical connection upgrade fixture
 
 on:
   pull_request:
@@ -7,6 +7,8 @@ on:
       - apps/desktop/scripts/inspect-upgrade-connections.mjs
       - apps/desktop/scripts/upgrade-connection-fixture.ts
       - apps/desktop/scripts/run-connection-upgrade.mjs
+      - apps/desktop/scripts/connection-upgrade-candidate.mjs
+      - apps/desktop/test/connection-upgrade-candidate.test.mjs
       - apps/desktop/scripts/tsconfig.upgrade-connections.json
       - apps/desktop/scripts/connection-upgrade-provider.mjs
       - apps/desktop/scripts/upgrade-inspector.mjs
@@ -31,7 +33,7 @@ permissions:
 
 jobs:
   connection-upgrade:
-    name: Native connection upgrade restoration
+    name: Historical .275 to .276 regression (not current-fix acceptance)
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -64,6 +66,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: connection-upgrade-evidence
+          name: historical-connection-upgrade-evidence
           path: ${{ runner.temp }}/holi-565-evidence/
           if-no-files-found: error
