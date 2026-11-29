@@ -380,17 +380,17 @@ func captureEvidence(_ window: AXUIElement, bounds: CGRect, pid: pid_t, director
   do {
     let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     let title = text(window, kAXTitleAttribute)
-    let matches = shareable.windows.filter {
+    let captureWindows = shareable.windows.filter {
       $0.owningApplication?.processID == pid && matches($0.frame, bounds)
         && (title.isEmpty || $0.title == title)
     }
-    guard matches.count == 1 else { return false }
+    guard captureWindows.count == 1 else { return false }
     let configuration = SCStreamConfiguration()
     configuration.width = max(1, min(4096, Int(bounds.width * 2)))
     configuration.height = max(1, min(4096, Int(bounds.height * 2)))
     configuration.showsCursor = false
     let image = try await SCScreenshotManager.captureImage(
-      contentFilter: SCContentFilter(desktopIndependentWindow: matches[0]), configuration: configuration)
+      contentFilter: SCContentFilter(desktopIndependentWindow: captureWindows[0]), configuration: configuration)
     let data = NSMutableData()
     guard let writer = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return false }
     CGImageDestinationAddImage(writer, image, nil)
