@@ -16,18 +16,13 @@
  */
 import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
 import { unwrap } from 'jotai/utils'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/plugin-api'
 import { googleCap } from './google-cap'
 import type { GoogleAccount } from '../main/session'
 
 export type { GoogleAccount }
 
 /** An account connected on this machine, as the picker needs it. */
-interface ConnectedGoogleAccount {
-  sub: string
-  email: string
-}
-
 interface Connection {
   /** The vault this answer is for. */
   remote: string | null
@@ -42,9 +37,6 @@ interface Connection {
   /** Google refused this vault's grant, and it has neither connected again
    *  nor let go. */
   needsReconnect: boolean
-  /** Every account connected on this machine: an account can be connected
-   *  and used by no vault at all, which is what a fresh vault sees. */
-  accounts: ConnectedGoogleAccount[]
   /** The account the open vault uses, or null. */
   currentSub: string | null
 }
@@ -120,7 +112,6 @@ const connectionAtom = atom(
       account: null,
       missingScopes: [],
       needsReconnect: false,
-      accounts: [],
       currentSub: null,
     }
     if (remote === null) return { remote, connection: none, request, error: false }
@@ -134,10 +125,7 @@ const connectionAtom = atom(
     try {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const [status, connected] = await Promise.all([
-            googleCap.status(remote),
-            googleCap.allAccounts(remote),
-          ])
+          const status = await googleCap.status(remote)
           if (owner.signal.aborted || signal.aborted || get(lifecycleAtom) !== lifecycle) {
             return { remote, request, error: false }
           }
@@ -146,8 +134,7 @@ const connectionAtom = atom(
             account: status.account,
             missingScopes: status.missingScopes,
             needsReconnect: status.needsReconnect === true,
-            accounts: connected.accounts,
-            currentSub: connected.current,
+            currentSub: status.currentSub,
           }
           // Keep the cache in this Jotai store's shared request lifecycle, rather
           // than relying on a mounted React consumer to observe the result.
@@ -212,6 +199,65 @@ const currentConnectionReadAtom = atom((get): ConnectionRead | undefined => {
   return held !== undefined && held.remote === get(activeRemoteAtom) ? held : undefined
 })
 
+interface MailContinuity {
+  remoteRevision: number
+  accountRevision: number
+  account: string | null
+  epoch: object
+  pending: number
+  lost: boolean
+}
+
+const mailContinuityState = atom<MailContinuity | null>(null)
+
+/** One Mail-only epoch for the current vault link. Any list can lose
+ * continuity for a reader opened from any page, not just that list's rows. */
+export const mailContinuityAtom = atom(
+  (get) => {
+    const state = get(mailContinuityState)
+    return state &&
+      state.remoteRevision === get(activeRemoteRevisionValueAtom) &&
+      state.accountRevision === get(googleAccountRevisionAtom) &&
+      state.account === (get(currentConnectionReadAtom)?.connection?.currentSub ?? null)
+      ? state
+      : null
+  },
+  (get, set, action: 'lost' | 'reset') => {
+    const before = get(mailContinuityAtom)
+    if (action === 'lost' && (before?.lost || before?.pending)) return
+    const actor = {
+      remoteRevision: get(activeRemoteRevisionValueAtom),
+      accountRevision: get(googleAccountRevisionAtom),
+      account: get(currentConnectionReadAtom)?.connection?.currentSub ?? null,
+    }
+    set(mailContinuityState, {
+      ...actor,
+      epoch: {},
+      pending: action === 'reset' ? (before?.pending ?? 0) + 1 : 0,
+      lost: !before?.pending || before.lost,
+    })
+    if (action !== 'reset') return
+    let finished = false
+    return (published: boolean) => {
+      if (finished) return
+      finished = true
+      const current = get(mailContinuityAtom)
+      if (
+        current?.remoteRevision === actor.remoteRevision &&
+        current.accountRevision === actor.accountRevision &&
+        current.account === actor.account
+      ) {
+        // Older attempts cannot settle the newest epoch on their own.
+        set(mailContinuityState, {
+          ...current,
+          pending: current.pending - 1,
+          lost: current.lost && !published,
+        })
+      }
+    }
+  },
+)
+
 /** `undefined`: not asked yet. `null`: asked, nothing connected. */
 const googleAccountAtom = atom(
   (get): GoogleAccount | null | undefined => get(currentConnectionReadAtom)?.connection?.account,
@@ -231,8 +277,6 @@ export interface GoogleAccountState {
   readError: boolean
   missingScopes: string[]
   needsReconnect: boolean
-  /** Every account connected on this machine. */
-  accounts: ConnectedGoogleAccount[]
   /** The account the open vault uses, or null. */
   currentSub: string | null
   /** Re-read every part from main. */
@@ -259,7 +303,6 @@ export function useGoogleAccount(): GoogleAccountState {
     readError: result?.error ?? false,
     missingScopes: connection?.missingScopes ?? [],
     needsReconnect: connection?.needsReconnect ?? false,
-    accounts: connection?.accounts ?? [],
     currentSub: connection?.currentSub ?? null,
     refresh,
     refreshAndWait,

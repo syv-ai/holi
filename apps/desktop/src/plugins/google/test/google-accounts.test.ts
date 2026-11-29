@@ -3,9 +3,8 @@
  * turns a vault into a session.
  *
  * The properties worth protecting here are the ones a happy path hides: that two
- * vaults on one account share ONE session (so they share its single-flight
- * refresh latch), that unlinking a vault is not a disconnect, and that removing
- * an account takes every vault pointing at it down with it.
+ * explicitly linked vaults share physical refresh but keep fenced sessions,
+ * and that unlinking or removing one vault's connection cannot remove another's.
  */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -62,21 +61,31 @@ function auth(overrides: Partial<StoredGoogleAuth> = {}): StoredGoogleAuth {
 /** This machine's own client, held in memory. */
 function memoryClients(initial: GoogleClient | null): GoogleClientStore {
   let held = initial
+  const vaults = new Map<string, GoogleClient | null>()
   return {
     read: async () => held,
     write: async (client) => {
       held = client
     },
+    readVault: async (remote) => vaults.get(remote) ?? null,
+    hasVault: async (remote) => vaults.has(remote),
+    writeVault: async (remote, client) => {
+      vaults.set(remote, client)
+    },
   }
 }
 
-async function manager(seed: StoredGoogleAuth[] = [], fetchImpl?: typeof globalThis.fetch) {
-  if (seed.length > 0) {
-    await store.write(Object.fromEntries(seed.map((a) => [a.sub, a])))
-  }
+async function manager(
+  seed: StoredGoogleAuth[] = [],
+  fetchImpl?: typeof globalThis.fetch,
+  explicitLinks: Record<string, string> = {},
+) {
+  if (seed.length > 0) await store.write(Object.fromEntries(seed.map((a) => [a.sub, a])))
+  const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+  for (const [remote, sub] of Object.entries(explicitLinks)) await vaults.link(remote, sub)
   return createGoogleAccounts({
     store,
-    vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+    vaults,
     listen: async (): Promise<LoopbackServer> => ({
       port: 1,
       waitForRedirect: () => new Promise(() => {}),
@@ -84,20 +93,35 @@ async function manager(seed: StoredGoogleAuth[] = [], fetchImpl?: typeof globalT
     }),
     openBrowser: async () => {},
     clients: memoryClients({ id: 'client-1' }),
-    fetch: fetchImpl,
+    fetch:
+      fetchImpl ??
+      (async (url, init) => {
+        if (String(url) !== 'https://oauth2.googleapis.com/revoke' || init?.method !== 'POST')
+          throw new Error('Unexpected request in the offline account fixture')
+        return new Response('', { status: 200 })
+      }),
     now: () => NOW,
   })
 }
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
-  const promise = new Promise<T>((done) => (resolve = done))
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
 }
 
 /** Independently gated code exchanges and refresh, with real persistence. */
-async function controlledConsent(seed: StoredGoogleAuth[] = []) {
-  await store.write(Object.fromEntries(seed.map((row) => [row.sub, row])))
+async function controlledConsent(
+  seed: StoredGoogleAuth[] = [],
+  vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+  explicitLinks: Record<string, string> = {},
+) {
+  await store.write(Object.fromEntries(seed.map((row, index) => [`stored-${index}`, row])))
+  for (const [remote, sub] of Object.entries(explicitLinks)) await vaults.link(remote, sub)
   let now = NOW
   const states = new Map<string, string>()
   const exchanges: Array<{
@@ -110,7 +134,7 @@ async function controlledConsent(seed: StoredGoogleAuth[] = []) {
   const refreshReply = deferred<Response>()
   const accounts = await createGoogleAccounts({
     store,
-    vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+    vaults,
     clients: memoryClients(null),
     env: {},
     now: () => now,
@@ -174,26 +198,28 @@ describe('sessionFor', () => {
   })
 
   it('is null for a vault linked to an account that is no longer stored', async () => {
-    const accounts = await manager([auth()])
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.removeAccount('sub-1')
+    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1' })
+    await accounts.removeAccount(VAULT, (await accounts.sessionFor(VAULT))!.accountSub!)
     expect(await accounts.sessionFor(VAULT)).toBeNull()
   })
 
-  it('gives two vaults on one account the SAME session', async () => {
-    // Not an optimisation: `#refreshing` is a per-account single-flight latch,
-    // and two sessions over one account would race the rotating refresh token.
-    const accounts = await manager([auth()])
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-1')
+  it('gives two explicitly linked vaults fenced sessions backed by the same grant', async () => {
+    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1', [WORK]: 'sub-1' })
 
-    expect(await accounts.sessionFor(VAULT)).toBe(await accounts.sessionFor(WORK))
+    const mine = await accounts.sessionFor(VAULT)
+    const theirs = await accounts.sessionFor(WORK)
+    expect(mine).not.toBe(theirs)
+    expect(mine!.accountSub).not.toBe(theirs!.accountSub)
+    expect(mine!.getAccessToken).toBeDefined()
+    expect(theirs!.getAccessToken).toBeDefined()
   })
 
   it('gives two vaults on two accounts different sessions', async () => {
-    const accounts = await manager([auth(), auth({ sub: 'sub-2', email: 'work@syv.ai' })])
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-2')
+    const accounts = await manager(
+      [auth(), auth({ sub: 'sub-2', email: 'work@syv.ai' })],
+      undefined,
+      { [VAULT]: 'sub-1', [WORK]: 'sub-2' },
+    )
 
     const mine = await accounts.sessionFor(VAULT)
     const theirs = await accounts.sessionFor(WORK)
@@ -204,28 +230,32 @@ describe('sessionFor', () => {
 })
 
 describe('list', () => {
-  it('names every connected account', async () => {
-    const accounts = await manager([auth(), auth({ sub: 'sub-2', email: 'work@syv.ai' })])
-    expect(accounts.list()).toEqual([
-      { sub: 'sub-1', email: 'ada@syv.ai' },
-      { sub: 'sub-2', email: 'work@syv.ai' },
+  it('names only this vault connection and leaves an unlinked vault empty', async () => {
+    const accounts = await manager(
+      [auth(), auth({ sub: 'sub-2', email: 'work@syv.ai' })],
+      undefined,
+      { [VAULT]: 'sub-1' },
+    )
+    expect(accounts.list(VAULT)).toEqual([
+      { sub: (await accounts.sessionFor(VAULT))!.accountSub, email: 'ada@syv.ai' },
     ])
+    expect(accounts.list(WORK)).toEqual([])
   })
 })
 
 describe('overview', () => {
   it("names this vault's account, its state and a count of its other vaults, never their names", async () => {
-    const accounts = await manager([
-      auth({ scopes: [...GOOGLE_SCOPES] }),
-      auth({ sub: 'sub-2', email: 'work@syv.ai' }),
-    ])
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-1')
+    const accounts = await manager(
+      [auth({ scopes: [...GOOGLE_SCOPES] }), auth({ sub: 'sub-2', email: 'work@syv.ai' })],
+      undefined,
+      { [VAULT]: 'sub-1', [WORK]: 'sub-1' },
+    )
+    const session = await accounts.sessionFor(VAULT)
     const overview = await accounts.overview(VAULT)
     expect(overview).toMatchObject({
       remote: VAULT,
       state: 'connected',
-      account: { sub: 'sub-1', email: 'ada@syv.ai', missingScopes: [], otherVaults: 1 },
+      account: { sub: session!.accountSub, email: 'ada@syv.ai', missingScopes: [], otherVaults: 0 },
       client: { id: 'client-1', source: 'own' },
     })
     expect(JSON.stringify(overview)).not.toContain(WORK)
@@ -233,17 +263,15 @@ describe('overview', () => {
   })
 
   it('says which scopes a grant lacks', async () => {
-    const accounts = await manager([auth()])
-    await accounts.link(VAULT, 'sub-1')
+    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1' })
     const overview = await accounts.overview(VAULT)
     expect(overview.state).toBe('missing-scope')
     expect(overview.account?.missingScopes.length).toBeGreaterThan(0)
   })
 
   it('needs reconnecting when the linked account is gone, and is not connected when never linked', async () => {
-    const accounts = await manager([auth()])
-    expect(await accounts.overview(VAULT)).toMatchObject({ state: 'not-connected', account: null })
-    await accounts.link(VAULT, 'sub-1')
+    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1' })
+    expect(await accounts.overview(WORK)).toMatchObject({ state: 'not-connected', account: null })
     await store.write({})
     const gone = await manager()
     expect(await gone.overview(VAULT)).toMatchObject({ state: 'needs-reconnect', account: null })
@@ -259,17 +287,18 @@ describe('a grant Google refuses', () => {
   })) as unknown as typeof globalThis.fetch
 
   it('leaves the vault needing a reconnect until it links again or lets go', async () => {
-    const accounts = await manager([auth({ expiresAt: NOW - 1 })], refused)
-    await accounts.link(VAULT, 'sub-1')
+    const accounts = await manager([auth({ expiresAt: NOW - 1 })], refused, { [VAULT]: 'sub-1' })
+
     const changed = vi.fn()
     accounts.onChange(changed)
     const session = await accounts.sessionFor(VAULT)
+    const connectionId = session!.accountSub!
 
     await expect(session!.getAccessToken()).rejects.toThrow(/expired or been revoked/)
 
-    expect(changed).toHaveBeenCalledWith('sub-1', 'expired')
+    expect(changed).toHaveBeenCalledWith(connectionId, 'expired')
     expect(await accounts.sessionFor(VAULT)).toBeNull()
-    expect(accounts.list()).toEqual([])
+    expect(accounts.list(VAULT)).toEqual([])
     expect(await accounts.overview(VAULT)).toMatchObject({
       state: 'needs-reconnect',
       account: null,
@@ -280,15 +309,14 @@ describe('a grant Google refuses', () => {
     expect(await again.sessionFor(VAULT)).toBeNull()
     expect(await again.overview(VAULT)).toMatchObject({ state: 'needs-reconnect' })
 
-    await again.link(VAULT, 'sub-1')
-    expect((await again.overview(VAULT)).state).not.toBe('needs-reconnect')
+    await expect(again.link(VAULT, 'sub-1')).rejects.toThrow()
     await again.unlinkVault(VAULT)
     expect(await again.overview(VAULT)).toMatchObject({ state: 'not-connected' })
   })
 
   it('stops needing a reconnect when the vault lets go', async () => {
-    const accounts = await manager([auth({ expiresAt: NOW - 1 })], refused)
-    await accounts.link(VAULT, 'sub-1')
+    const accounts = await manager([auth({ expiresAt: NOW - 1 })], refused, { [VAULT]: 'sub-1' })
+
     await (await accounts.sessionFor(VAULT))!.getAccessToken().catch(() => undefined)
 
     await accounts.unlinkVault(VAULT)
@@ -297,11 +325,12 @@ describe('a grant Google refuses', () => {
   })
 
   it('stops needing a reconnect when an account already refused is removed', async () => {
-    const accounts = await manager([auth({ expiresAt: NOW - 1 })], refused)
-    await accounts.link(VAULT, 'sub-1')
-    await (await accounts.sessionFor(VAULT))!.getAccessToken().catch(() => undefined)
+    const accounts = await manager([auth({ expiresAt: NOW - 1 })], refused, { [VAULT]: 'sub-1' })
 
-    await accounts.removeAccount('sub-1')
+    const session = await accounts.sessionFor(VAULT)
+    await session!.getAccessToken().catch(() => undefined)
+
+    await accounts.unlinkVault(VAULT)
 
     expect(await accounts.overview(VAULT)).toMatchObject({ state: 'not-connected' })
   })
@@ -329,11 +358,11 @@ describe('a grant Google refuses', () => {
         text: async () => '{"error":"invalid_grant"}',
       }
     }) as unknown as typeof globalThis.fetch
-    const accounts = await manager([auth({ expiresAt: NOW - 1 })], dying)
-    await accounts.link(VAULT, 'sub-1')
+    const accounts = await manager([auth({ expiresAt: NOW - 1 })], dying, { [VAULT]: 'sub-1' })
+
     session = await accounts.sessionFor(VAULT)
 
-    await accounts.removeAccount('sub-1')
+    await accounts.removeAccount(VAULT, session!.accountSub!)
 
     expect(await accounts.overview(VAULT)).toMatchObject({ state: 'not-connected' })
   })
@@ -344,43 +373,46 @@ describe('link', () => {
     // A dangling mapping would resolve to null forever and look like a bug in
     // the connection rather than in the link.
     const accounts = await manager([auth()])
-    await expect(accounts.link(VAULT, 'sub-nope')).rejects.toThrow(/not connected/i)
+    await expect(accounts.link(VAULT, 'sub-nope')).rejects.toThrow()
+    expect(await accounts.sessionFor(VAULT)).toBeNull()
+    expect(accounts.list(VAULT)).toEqual([])
   })
 })
 
 describe('unlinkVault', () => {
   it('is not a disconnect: the account stays and other vaults keep working', async () => {
-    const accounts = await manager([auth()])
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-1')
+    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1', [WORK]: 'sub-1' })
 
     await accounts.unlinkVault(VAULT)
 
     expect(await accounts.sessionFor(VAULT)).toBeNull()
     expect(await accounts.sessionFor(WORK)).not.toBeNull()
-    expect(accounts.list()).toHaveLength(1)
+    expect(accounts.list(VAULT)).toEqual([])
+    expect(accounts.list(WORK)).toHaveLength(1)
     expect(await store.read()).not.toEqual({})
   })
 })
 
 describe('removeAccount', () => {
-  it('revokes at Google, drops the record, and unlinks every vault using it', async () => {
+  it('removes only this vault connection and preserves other owners', async () => {
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
     const accounts = await manager(
       [auth(), auth({ sub: 'sub-2', email: 'work@syv.ai' })],
       fetchImpl as unknown as typeof globalThis.fetch,
+      { [VAULT]: 'sub-1', [WORK]: 'sub-1', ['a/third']: 'sub-2' },
     )
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-1')
-    await accounts.link('a/third', 'sub-2')
 
-    await accounts.removeAccount('sub-1')
+    await accounts.removeAccount(VAULT, (await accounts.sessionFor(VAULT))!.accountSub!)
 
-    expect(fetchImpl).toHaveBeenCalled()
-    expect(accounts.list()).toEqual([{ sub: 'sub-2', email: 'work@syv.ai' }])
+    expect(fetchImpl).not.toHaveBeenCalled()
     expect(await accounts.sessionFor(VAULT)).toBeNull()
-    expect(await accounts.sessionFor(WORK)).toBeNull()
+    expect(await accounts.sessionFor(WORK)).not.toBeNull()
+    expect(Object.values(await store.read()).map((row) => row.sub)).toContain('sub-1')
     expect(await accounts.sessionFor('a/third')).not.toBeNull()
+
+    const remainingConnection = (await accounts.sessionFor(WORK))!.accountSub!
+    await accounts.removeAccount(WORK, remainingConnection)
+    expect(fetchImpl).toHaveBeenCalledOnce()
   })
 })
 
@@ -390,15 +422,16 @@ describe('onChange', () => {
     const accounts = await manager(
       [auth()],
       (async () => new Response('{}', { status: 200 })) as unknown as typeof globalThis.fetch,
+      { [VAULT]: 'sub-1' },
     )
     accounts.onChange((sub) => {
       seen.push(sub)
     })
 
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.removeAccount('sub-1')
+    const connectionId = (await accounts.sessionFor(VAULT))!.accountSub!
+    await accounts.removeAccount(VAULT, connectionId)
 
-    expect(seen).toContain('sub-1')
+    expect(seen).toContain(connectionId)
   })
 })
 
@@ -417,11 +450,14 @@ describe('the client credentials', () => {
   async function productionManager(
     exchange: { calls: Array<Record<string, string>> },
     clients: GoogleClientStore = memoryClients(null),
+    explicitLinks: Record<string, string> = {},
   ) {
     let state = ''
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    for (const [remote, sub] of Object.entries(explicitLinks)) await vaults.link(remote, sub)
     return createGoogleAccounts({
       store,
-      vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+      vaults,
       clients,
       // Not the shell's: a developer's HOLI_GOOGLE_CLIENT_ID must not decide it.
       env: {},
@@ -460,6 +496,7 @@ describe('the client credentials', () => {
     const accounts = await productionManager(exchange)
 
     const flow = await accounts.connect(VAULT)
+    await flow.wait()
 
     expect(new URL(flow.authUrl).searchParams.get('client_id')).toBe(GOOGLE_CLIENT_ID)
   })
@@ -478,11 +515,14 @@ describe('the client credentials', () => {
     const exchange = { calls: [] as Array<Record<string, string>> }
     const accounts = await productionManager(exchange)
 
-    await accounts.setClient({ id: 'own.apps.googleusercontent.com', secret: 'own-secret' })
+    await accounts.setClient(VAULT, { id: 'own.apps.googleusercontent.com', secret: 'own-secret' })
     const flow = await accounts.connect(VAULT)
     await flow.wait()
 
-    expect(accounts.client()).toEqual({ id: 'own.apps.googleusercontent.com', source: 'own' })
+    expect(await accounts.client(VAULT)).toEqual({
+      id: 'own.apps.googleusercontent.com',
+      source: 'own',
+    })
     expect(new URL(flow.authUrl).searchParams.get('client_id')).toBe(
       'own.apps.googleusercontent.com',
     )
@@ -495,44 +535,87 @@ describe('the client credentials', () => {
     const one = { id: 'one.apps.googleusercontent.com', secret: 'one-secret' }
     const two = { id: 'two.apps.googleusercontent.com', secret: 'two-secret' }
 
-    await Promise.all([accounts.setClient(one), accounts.setClient(two)])
+    await Promise.all([accounts.setClient(VAULT, one), accounts.setClient(VAULT, two)])
 
-    expect(accounts.client()).toEqual({ id: two.id, source: 'own' })
-    expect(await clients.read()).toEqual(two)
+    expect(await accounts.client(VAULT)).toEqual({ id: two.id, source: 'own' })
+    expect(await clients.readVault(VAULT)).toEqual(two)
   })
 
-  it('removes every account, revoking each, when the client changes', async () => {
-    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
-    const accounts = await manager(
-      [auth(), auth({ sub: 'sub-2', email: 'work@syv.ai' })],
-      fetchImpl as unknown as typeof globalThis.fetch,
-    )
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-2')
+  it('keeps replacement request order when the initial vault-client read is delayed', async () => {
+    const stored = memoryClients(null)
+    const readStarted = deferred<void>()
+    const releaseRead = deferred<void>()
+    let firstRead = true
+    const clients: GoogleClientStore = {
+      ...stored,
+      readVault: async (remote) => {
+        const snapshot = await stored.readVault(remote)
+        if (firstRead) {
+          firstRead = false
+          readStarted.resolve()
+          await releaseRead.promise
+        }
+        return snapshot
+      },
+    }
+    const accounts = await productionManager({ calls: [] }, clients)
+    const one = { id: 'one.apps.googleusercontent.com', secret: 'one-secret' }
+    const two = { id: 'two.apps.googleusercontent.com', secret: 'two-secret' }
+
+    const first = accounts.setClient(VAULT, one)
+    await readStarted.promise
+    const second = accounts.setClient(VAULT, two)
+    // Let a ready read finish while the initial read is still held.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    releaseRead.resolve()
+    await Promise.all([first, second])
+
+    expect(await accounts.client(VAULT)).toEqual({ id: two.id, source: 'own' })
+    expect(await stored.readVault(VAULT)).toEqual(two)
+  })
+
+  it('keeps accounts and vault sessions when the future-connect client changes', async () => {
+    await store.write({
+      'sub-1': auth(),
+      'sub-2': auth({ sub: 'sub-2', email: 'work@syv.ai' }),
+    })
+    const accounts = await productionManager({ calls: [] }, memoryClients(null), {
+      [VAULT]: 'sub-1',
+      [WORK]: 'sub-2',
+    })
+
+    const mine = await accounts.sessionFor(VAULT)
+    const work = await accounts.sessionFor(WORK)
     const changed: (string | null)[] = []
     accounts.onChange((sub) => {
       changed.push(sub)
     })
 
-    await accounts.setClient({ id: 'other.apps.googleusercontent.com', secret: 's' })
+    await accounts.setClient(VAULT, { id: 'other.apps.googleusercontent.com', secret: 's' })
 
-    expect(fetchImpl).toHaveBeenCalledTimes(2)
-    expect(accounts.list()).toEqual([])
-    expect(await accounts.sessionFor(VAULT)).toBeNull()
-    expect(await accounts.sessionFor(WORK)).toBeNull()
-    // Each one named, so its cache is deleted with it.
-    expect(changed).toEqual(['sub-1', 'sub-2'])
-    expect(await store.read()).toEqual({})
+    expect(accounts.list(VAULT)).toHaveLength(1)
+    expect(accounts.list(WORK)).toHaveLength(1)
+    expect(await accounts.sessionFor(VAULT)).toBe(mine)
+    expect(await accounts.sessionFor(WORK)).toBe(work)
+    expect(changed).toEqual([])
+    expect(
+      Object.values(await store.read()).map(({ sub, refreshToken }) => [sub, refreshToken]),
+    ).toEqual([
+      ['sub-1', 'rt-1'],
+      ['sub-2', 'rt-1'],
+    ])
   })
 
   it('keeps every account when the same client is saved again', async () => {
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
-    const accounts = await manager([auth()], fetchImpl as unknown as typeof globalThis.fetch)
+    const accounts = await manager([auth()], fetchImpl as unknown as typeof globalThis.fetch, {
+      [VAULT]: 'sub-1',
+    })
 
-    await accounts.setClient({ id: 'client-1' })
+    await accounts.setClient(VAULT, { id: 'client-1' })
 
     expect(fetchImpl).not.toHaveBeenCalled()
-    expect(accounts.list()).toHaveLength(1)
+    expect(accounts.list(VAULT)).toHaveLength(1)
   })
 })
 
@@ -579,7 +662,7 @@ describe('a grant that lands after it was let go', () => {
 
     const earlierPromise = accounts.connect(VAULT)
     await atFirstListen
-    accounts.cancelConnect()
+    accounts.cancelConnect(VAULT)
     const laterPromise = accounts.connect(WORK)
     await atSecondListen
     releaseSecond(server(2))
@@ -588,11 +671,14 @@ describe('a grant that lands after it was let go', () => {
     const earlier = await earlierPromise
 
     earlier.cancel()
+    await earlier.wait()
     expect(firstClosed).toBe(1)
     expect(secondClosed).toBe(0)
-    accounts.cancelConnect()
+    accounts.cancelConnect(VAULT)
+    expect(secondClosed).toBe(0)
+    accounts.cancelConnect(WORK)
+    expect(await later.wait()).toEqual({ kind: 'cancelled' })
     expect(secondClosed).toBe(1)
-    later.cancel()
   })
 
   const TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -654,12 +740,12 @@ describe('a grant that lands after it was let go', () => {
     const outcome = flow.wait()
     await rig.atGoogle
 
-    rig.accounts.cancelConnect()
+    rig.accounts.cancelConnect(VAULT)
     rig.release()
 
     expect(await outcome).toEqual({ kind: 'cancelled' })
     expect(rig.revoked).toEqual(['rt-new'])
-    expect(rig.accounts.list()).toEqual([])
+    expect(rig.accounts.list(VAULT)).toEqual([])
     expect(await rig.accounts.sessionFor(VAULT)).toBeNull()
   })
 
@@ -684,11 +770,15 @@ describe('a grant that lands after it was let go', () => {
     rig.release()
     await atWrite
 
-    await rig.accounts.setClient({ id: 'replacement.apps.googleusercontent.com', secret: 's' })
+    const switching = rig.accounts.setClient(VAULT, {
+      id: 'replacement.apps.googleusercontent.com',
+      secret: 's',
+    })
     releaseWrite()
+    await switching
 
     expect(await outcome).toEqual({ kind: 'cancelled' })
-    expect(rig.accounts.list()).toEqual([])
+    expect(rig.accounts.list(VAULT)).toEqual([])
     expect(await store.read()).toEqual({})
     expect(rig.revoked).toEqual(['rt-new'])
   })
@@ -699,32 +789,32 @@ describe('a grant that lands after it was let go', () => {
     const outcome = flow.wait()
     await rig.atGoogle
 
-    await rig.accounts.setClient({ id: 'own.apps.googleusercontent.com', secret: 's' })
+    await rig.accounts.setClient(VAULT, { id: 'own.apps.googleusercontent.com', secret: 's' })
     rig.release()
 
     expect(await outcome).toEqual({ kind: 'cancelled' })
     expect(rig.revoked).toEqual(['rt-new'])
-    expect(rig.accounts.list()).toEqual([])
+    expect(rig.accounts.list(VAULT)).toEqual([])
   })
 
-  it('does not accept consent for an account removed before it was stored', async () => {
+  it('does not accept consent cancelled before it was stored', async () => {
     const rig = await hangingExchange()
     const flow = await rig.accounts.connect(VAULT)
     const outcome = flow.wait()
     await rig.atGoogle
 
-    await rig.accounts.removeAccount('sub-9')
+    rig.accounts.cancelConnect(VAULT)
     rig.release()
 
     expect(await outcome).toEqual({ kind: 'cancelled' })
     expect(rig.revoked).toEqual(['rt-new'])
-    expect(rig.accounts.list()).toEqual([])
+    expect(rig.accounts.list(VAULT)).toEqual([])
     expect(await store.read()).toEqual({})
   })
 
   it('removes a first grant whose storage write already started, even while its row is absent', async () => {
-    const rig = await hangingExchange()
     const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    const rig = await controlledConsent([], vaults)
     const originalWrite = store.write.bind(store)
     const atWrite = deferred<void>()
     const releaseWrite = deferred<void>()
@@ -739,17 +829,18 @@ describe('a grant that lands after it was let go', () => {
     })
     const flow = await rig.accounts.connect(VAULT)
     const outcome = flow.wait()
-    await rig.atGoogle
-    rig.release()
+    await rig.exchanges[0]!.started.promise
+    rig.exchanges[0]!.reply.resolve(
+      auth({ sub: 'sub-9', accessToken: 'at-new', refreshToken: 'rt-new' }),
+    )
     await atWrite.promise
-    expect(rig.accounts.list()).toEqual([])
+    expect(rig.accounts.list(VAULT)).toEqual([])
 
-    const removal = rig.accounts.removeAccount('sub-9')
+    rig.accounts.cancelConnect(VAULT)
     releaseWrite.resolve()
 
-    await removal
     expect(await outcome).toEqual({ kind: 'cancelled' })
-    expect(rig.accounts.list()).toEqual([])
+    expect(rig.accounts.list(VAULT)).toEqual([])
     expect(await store.read()).toEqual({})
     expect(await vaults.all()).toEqual({})
     expect(rig.revoked).toEqual(['rt-new'])
@@ -758,9 +849,8 @@ describe('a grant that lands after it was let go', () => {
   it.each(['rt-1', 'rt-replacement'])(
     'never lends a reconnected grant (%s) to a retained session, even for a refresh',
     async (refreshToken) => {
-      const rig = await controlledConsent([auth()])
-      await rig.accounts.link(VAULT, 'sub-1')
-      const old = rig.accounts.sessionForSub('sub-1')!
+      const rig = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
+      const old = (await rig.accounts.sessionFor(VAULT))!
       const flow = await rig.accounts.connect(WORK)
       const outcome = flow.wait()
       await rig.exchanges[0]!.started.promise
@@ -771,10 +861,13 @@ describe('a grant that lands after it was let go', () => {
       await expect(old.getAccessToken()).rejects.toThrow(/expired or been revoked/)
       // A stale handle must not delete the replacement, either.
       await old.disconnect()
-      const current = rig.accounts.sessionForSub('sub-1')!
+      const current = (await rig.accounts.sessionFor(WORK))!
       expect(current).not.toBe(old)
-      expect(await rig.accounts.sessionFor(VAULT)).toBe(current)
+      const mine = (await rig.accounts.sessionFor(VAULT))!
+      expect(mine).not.toBe(current)
+      expect(mine.accountSub).not.toBe(current.accountSub)
       expect(await rig.accounts.sessionFor(WORK)).toBe(current)
+      await expect(mine.getAccessToken()).resolves.toBe('at-replacement')
       await expect(current.getAccessToken()).resolves.toBe('at-replacement')
       expect(rig.revoked).toEqual([])
 
@@ -792,8 +885,8 @@ describe('a grant that lands after it was let go', () => {
   )
 
   it('stops a retained multipage request before the next page after a same-token reconnect', async () => {
-    const rig = await controlledConsent([auth()])
-    const old = rig.accounts.sessionForSub('sub-1')!
+    const rig = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
+    const old = (await rig.accounts.sessionFor(VAULT))!
     const atPage = deferred<void>()
     const pageReply = deferred<Response>()
     const request = vi.fn(async () => {
@@ -823,8 +916,8 @@ describe('a grant that lands after it was let go', () => {
   })
 
   it('keeps the receipt of a send already accepted before its session was replaced', async () => {
-    const rig = await controlledConsent([auth()])
-    const old = rig.accounts.sessionForSub('sub-1')!
+    const rig = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
+    const old = (await rig.accounts.sessionFor(VAULT))!
     const atSend = deferred<void>()
     const receipt = deferred<Response>()
     const api = new GoogleApi({
@@ -849,9 +942,9 @@ describe('a grant that lands after it was let go', () => {
   })
 
   it.each(['stored', 'writing', 'queued'] as const)(
-    'does not revoke a newer same-token consent while it is %s',
+    'does not revoke newer account/client authorization while it is %s',
     async (stage) => {
-      const rig = await controlledConsent()
+      const rig = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
       const first = await rig.accounts.connect(VAULT)
       const stale = first.wait()
       await rig.exchanges[0]!.started.promise
@@ -889,7 +982,7 @@ describe('a grant that lands after it was let go', () => {
         rig.exchanges[0]!.reply.resolve(auth({ accessToken: 'at-stale' }))
         await new Promise<void>((resolve) => setImmediate(resolve))
       }
-      exchange.reply.resolve(auth({ accessToken: 'at-winner' }))
+      exchange.reply.resolve(auth({ accessToken: 'at-winner', refreshToken: 'rt-distinct-winner' }))
       if (stage === 'stored') await winner
       else if (stage === 'writing') await atWrite.promise
       else await new Promise<void>((resolve) => setImmediate(resolve))
@@ -900,16 +993,20 @@ describe('a grant that lands after it was let go', () => {
       expect((await winner).kind).toBe('granted')
       await blocker
       expect(rig.revoked).not.toContain('rt-1')
-      expect(await store.read()).toMatchObject({ 'sub-1': { accessToken: 'at-winner' } })
+      expect(Object.values(await store.read())).toContainEqual(
+        expect.objectContaining({ sub: 'sub-1', accessToken: 'at-winner' }),
+      )
       await expect((await rig.accounts.sessionFor(WORK))!.getAccessToken()).resolves.toBe(
         'at-winner',
       )
-      expect(await rig.accounts.sessionFor(VAULT)).toBeNull()
+      const retained = (await rig.accounts.sessionFor(VAULT))!
+      expect(retained).not.toBeNull()
+      expect(retained.accountSub).not.toBe((await rig.accounts.sessionFor(WORK))!.accountSub)
     },
   )
 
-  it('still revokes a superseded consent when its refresh token differs from the winner', async () => {
-    const rig = await controlledConsent()
+  it('preserves the winner authorization when superseded consent has a distinct token', async () => {
+    const rig = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
     const first = await rig.accounts.connect(VAULT)
     const stale = first.wait()
     await rig.exchanges[0]!.started.promise
@@ -921,7 +1018,7 @@ describe('a grant that lands after it was let go', () => {
     rig.exchanges[0]!.reply.resolve(auth({ refreshToken: 'rt-stale' }))
 
     expect(await stale).toEqual({ kind: 'cancelled' })
-    expect(rig.revoked).toEqual(['rt-stale'])
+    expect(rig.revoked).toEqual([])
     await expect((await rig.accounts.sessionFor(WORK))!.getAccessToken()).resolves.toBe('at-winner')
   })
 
@@ -930,10 +1027,12 @@ describe('a grant that lands after it was let go', () => {
     let releaseRefresh!: () => void
     let refreshStarted!: () => void
     const atRefresh = new Promise<void>((resolve) => (refreshStarted = resolve))
-    await store.write({ 'sub-1': auth({ expiresAt: NOW - 1 }) })
+    await store.write({ 'opaque-grant': auth({ expiresAt: NOW - 1 }) })
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
     const seeded = await createGoogleAccounts({
       store,
-      vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+      vaults,
       clients: memoryClients(null),
       env: {},
       listen: async () => ({
@@ -964,44 +1063,42 @@ describe('a grant that lands after it was let go', () => {
       }) as unknown as typeof globalThis.fetch,
       now: () => NOW,
     })
-    await seeded.link(VAULT, 'sub-1')
-    const refresh = seeded.sessionForSub('sub-1')!.getAccessToken()
+    const refresh = (await seeded.sessionFor(VAULT))!.getAccessToken()
     await atRefresh
     const reconnect = await seeded.connect(WORK)
     await reconnect.wait()
     releaseRefresh()
 
     await expect(refresh).rejects.toThrow(/expired or been revoked/)
-    expect(seeded.list()).toEqual([{ sub: 'sub-1', email: 'ada@syv.ai' }])
-    expect(await store.read()).toMatchObject({
-      'sub-1': { refreshToken: 'rt-1', accessToken: 'at-reconnected' },
-    })
+    const reconnectedId = (await seeded.sessionFor(VAULT))!.accountSub
+    expect(seeded.list(VAULT)).toEqual([{ sub: reconnectedId, email: 'ada@syv.ai' }])
+    expect(Object.values(await store.read())).toContainEqual(
+      expect.objectContaining({
+        sub: 'sub-1',
+        refreshToken: 'rt-1',
+        accessToken: 'at-reconnected',
+      }),
+    )
     expect(await seeded.sessionFor(VAULT)).not.toBeNull()
     expect(await seeded.sessionFor(WORK)).not.toBeNull()
   })
 
   it('keeps later account writes after an earlier queued store write fails', async () => {
     await store.write({
-      'sub-1': auth({ expiresAt: NOW - 1 }),
-      'sub-2': auth({
+      'opaque-one': auth({ expiresAt: NOW - 1 }),
+      'opaque-two': auth({
         sub: 'sub-2',
         email: 'work@syv.ai',
         refreshToken: 'rt-2',
         expiresAt: NOW - 1,
       }),
     })
-    const realWrite = store.write.bind(store)
-    let failOnce = true
-    vi.spyOn(store, 'write').mockImplementation(async (value) => {
-      if (failOnce) {
-        failOnce = false
-        throw new Error('synthetic disk failure')
-      }
-      await realWrite(value)
-    })
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
+    await vaults.link(WORK, 'sub-2')
     const accounts = await createGoogleAccounts({
       store,
-      vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+      vaults,
       clients: memoryClients(null),
       env: {},
       listen: async () => ({
@@ -1016,12 +1113,23 @@ describe('a grant that lands after it was let go', () => {
         })) as unknown as typeof globalThis.fetch,
       now: () => NOW,
     })
-    const first = accounts.sessionForSub('sub-1')!.getAccessToken()
-    const second = accounts.sessionForSub('sub-2')!.getAccessToken()
+    const realWrite = store.write.bind(store)
+    let failOnce = true
+    vi.spyOn(store, 'write').mockImplementation(async (value) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('synthetic disk failure')
+      }
+      await realWrite(value)
+    })
+    const first = (await accounts.sessionFor(VAULT))!.getAccessToken()
+    const second = (await accounts.sessionFor(WORK))!.getAccessToken()
 
     await expect(first).rejects.toThrow('synthetic disk failure')
     await expect(second).resolves.toBe('at-refreshed')
-    expect(await store.read()).toMatchObject({ 'sub-2': { accessToken: 'at-refreshed' } })
+    expect(Object.values(await store.read())).toContainEqual(
+      expect.objectContaining({ sub: 'sub-2', accessToken: 'at-refreshed' }),
+    )
   })
 
   it('preserves independent refreshes while links and unlinks run concurrently', async () => {
@@ -1050,23 +1158,28 @@ describe('a grant that lands after it was let go', () => {
         auth({ sub: 'sub-2', email: 'work@syv.ai', refreshToken: 'rt-2', expiresAt: NOW - 1 }),
       ],
       fetchImpl,
+      { [VAULT]: 'sub-1', [WORK]: 'sub-2' },
     )
-    await accounts.link(VAULT, 'sub-1')
-    await accounts.link(WORK, 'sub-2')
-    const one = accounts.sessionForSub('sub-1')!.getAccessToken()
-    const two = accounts.sessionForSub('sub-2')!.getAccessToken()
+
+    const retained = (await accounts.sessionFor(VAULT))!
+    const one = retained.getAccessToken()
+    const two = (await accounts.sessionFor(WORK))!.getAccessToken()
+    const detached = expect(two).rejects.toThrow()
     await Promise.all([atOne, atTwo])
-    const remapping = accounts.link(VAULT, 'sub-2')
+    const retaining = accounts.link(VAULT, retained.accountSub!)
     const unlinking = accounts.unlinkVault(WORK)
     releaseOne()
     releaseTwo()
 
-    await Promise.all([one, two, remapping, unlinking])
-    expect(await store.read()).toMatchObject({
-      'sub-1': { accessToken: 'at-rt-1' },
-      'sub-2': { accessToken: 'at-rt-2' },
-    })
-    expect(await accounts.sessionFor(VAULT)).toBe(accounts.sessionForSub('sub-2'))
+    await Promise.all([expect(one).resolves.toBe('at-rt-1'), detached, retaining, unlinking])
+    const persisted = Object.values(await store.read())
+    expect(persisted).toContainEqual(
+      expect.objectContaining({ sub: 'sub-1', email: 'ada@syv.ai', accessToken: 'at-rt-1' }),
+    )
+    expect(persisted).toContainEqual(
+      expect.objectContaining({ sub: 'sub-2', email: 'work@syv.ai', accessToken: 'at-rt-2' }),
+    )
+    expect(await accounts.sessionFor(VAULT)).toBe(retained)
     expect(await accounts.sessionFor(WORK)).toBeNull()
   })
 
@@ -1082,16 +1195,15 @@ describe('a grant that lands after it was let go', () => {
         status: 200,
       })
     }) as unknown as typeof globalThis.fetch
-    const accounts = await manager([auth({ expiresAt: NOW - 1 })], fetchImpl)
-    await accounts.link(VAULT, 'sub-1')
+    const accounts = await manager([auth({ expiresAt: NOW - 1 })], fetchImpl, { [VAULT]: 'sub-1' })
 
-    const token = accounts.sessionForSub('sub-1')!.getAccessToken()
+    const token = (await accounts.sessionFor(VAULT))!.getAccessToken()
     await atGoogle
-    await accounts.removeAccount('sub-1')
+    await accounts.removeAccount(VAULT, (await accounts.sessionFor(VAULT))!.accountSub!)
     release()
     await expect(token).rejects.toThrow(/expired or been revoked/)
 
-    expect(accounts.list()).toEqual([])
+    expect(accounts.list(VAULT)).toEqual([])
     expect(await store.read()).toEqual({})
     expect(await accounts.sessionFor(VAULT)).toBeNull()
   })
@@ -1124,5 +1236,409 @@ describe('resolveClient', () => {
       secret: GOOGLE_CLIENT_SECRET,
       source: 'shipped',
     })
+  })
+})
+
+describe('issuing clients survive future-connect defaults', () => {
+  const oldClient = { id: 'previous.apps.googleusercontent.com', secret: 'previous-secret' }
+  const newClient = { id: 'next.apps.googleusercontent.com', secret: 'next-secret' }
+  const start = (
+    clients: GoogleClientStore,
+    fetch: typeof globalThis.fetch,
+    env: NodeJS.ProcessEnv = {},
+    now = () => NOW,
+    vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+  ) =>
+    createGoogleAccounts({
+      store,
+      clients,
+      fetch,
+      env,
+      now,
+      vaults,
+      listen: async () => ({ port: 1, waitForRedirect: () => new Promise(() => {}), close() {} }),
+      openBrowser: async () => {},
+    })
+
+  it.each([undefined, 'previous-secret'])(
+    'refreshes migrated grants after restart without mixing clients (secret %s)',
+    async (secret) => {
+      await store.write({
+        'sub-1': auth({ expiresAt: NOW - 1 }),
+        'sub-2': auth({ sub: 'sub-2', refreshToken: 'rt-2', expiresAt: NOW - 1 }),
+      })
+      const clients = createClientStore(join(dir, 'client.enc'), storage)
+      const calls: URLSearchParams[] = []
+      const fetch = (async (_url, init) => {
+        calls.push(new URLSearchParams(String(init?.body)))
+        return Response.json({ access_token: 'refreshed', expires_in: 3600 })
+      }) as typeof globalThis.fetch
+      const env = {
+        HOLI_GOOGLE_CLIENT_ID: oldClient.id,
+        ...(secret === undefined ? {} : { HOLI_GOOGLE_CLIENT_SECRET: secret }),
+      }
+      const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+      await vaults.link(VAULT, 'sub-1')
+      await vaults.link(WORK, 'sub-2')
+      const accounts = await start(clients, fetch, env, () => NOW, vaults)
+      const held = await accounts.sessionFor(VAULT)
+      await accounts.setClient(VAULT, newClient)
+      expect(await accounts.sessionFor(VAULT)).toBe(held)
+      expect(accounts.list(VAULT)).toHaveLength(1)
+      expect(accounts.list(WORK)).toHaveLength(1)
+      expect((await accounts.overview(VAULT)).client).toEqual({
+        id: oldClient.id,
+        source: 'environment',
+      })
+      const restartedVaults = createVaultAccounts(join(dir, 'google-vault-accounts-restarted.json'))
+      await restartedVaults.link(VAULT, 'sub-1')
+      await restartedVaults.link(WORK, 'sub-2')
+      const restarted = await start(clients, fetch, {}, () => NOW, restartedVaults)
+      await (await restarted.sessionFor(VAULT))!.getAccessToken()
+      await (await restarted.sessionFor(WORK))!.getAccessToken()
+      expect(calls.map((c) => [c.get('client_id'), c.get('client_secret')])).toEqual([
+        [oldClient.id, secret ?? null],
+        [oldClient.id, secret ?? null],
+      ])
+      await restarted.setClient(VAULT, null)
+      expect(await restarted.sessionFor(WORK)).not.toBeNull()
+      expect((await restarted.overview(WORK)).client.id).toBe(oldClient.id)
+      expect(JSON.stringify(await restarted.overview(VAULT))).not.toContain('previous-secret')
+      expect(JSON.stringify(restarted.list(VAULT))).not.toContain('rt-1')
+    },
+  )
+
+  it('refuses a default change when legacy grants cannot be durably pinned, then retries', async () => {
+    await store.write({ 'sub-1': auth() })
+    const clients = createClientStore(join(dir, 'client.enc'), storage)
+    await clients.write(oldClient)
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
+    const accounts = await start(
+      clients,
+      async () => {
+        throw new Error('no network needed')
+      },
+      {},
+      () => NOW,
+      vaults,
+    )
+    const held = await accounts.sessionFor(VAULT)
+    vi.spyOn(store, 'write').mockRejectedValueOnce(new Error('synthetic disk refusal'))
+    await expect(accounts.setClient(VAULT, newClient)).rejects.toThrow('synthetic disk refusal')
+    expect(await clients.read()).toEqual(oldClient)
+    expect(await accounts.sessionFor(VAULT)).toBe(held)
+    expect(await held!.getAccessToken()).toBe('at-1')
+    await accounts.setClient(VAULT, newClient)
+    const restarted = await start(clients, async () => {
+      throw new Error('no network needed')
+    })
+    expect((await restarted.overview(VAULT)).client.id).toBe(oldClient.id)
+    expect(await (await restarted.sessionFor(VAULT))!.getAccessToken()).toBe('at-1')
+  })
+
+  it('keeps a rotated secret when an older refresh finishes, including after reconstruction', async () => {
+    await store.write({ 'sub-1': auth({ expiresAt: NOW - 1 }) })
+    const clients = createClientStore(join(dir, 'client.enc'), storage)
+    await clients.write(oldClient)
+    const entered = deferred<void>()
+    const reply = deferred<Response>()
+    const calls: URLSearchParams[] = []
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
+    const accounts = await start(
+      clients,
+      (async (_url, init) => {
+        calls.push(new URLSearchParams(String(init?.body)))
+        entered.resolve()
+        return reply.promise
+      }) as typeof globalThis.fetch,
+      {},
+      () => NOW,
+      vaults,
+    )
+    const held = (await accounts.sessionFor(VAULT))!
+    const token = held.getAccessToken()
+    await entered.promise
+    await accounts.setClient(VAULT, { ...oldClient, secret: 'rotated-secret' })
+    reply.resolve(Response.json({ access_token: 'refreshed', expires_in: 3600 }))
+    await expect(token).resolves.toBe('refreshed')
+    const restartedVaults = createVaultAccounts(join(dir, 'google-vault-accounts-restarted.json'))
+    await restartedVaults.link(VAULT, 'sub-1')
+    const restarted = await start(
+      clients,
+      (async (_url, init) => {
+        calls.push(new URLSearchParams(String(init?.body)))
+        return Response.json({ access_token: 'after-restart', expires_in: 3600 })
+      }) as typeof globalThis.fetch,
+      {},
+      () => NOW + 7_200_000,
+      restartedVaults,
+    )
+    await expect((await restarted.sessionFor(VAULT))!.getAccessToken()).resolves.toBe(
+      'after-restart',
+    )
+    expect(calls.map((c) => c.get('client_secret'))).toEqual(['previous-secret', 'rotated-secret'])
+    expect(await accounts.sessionFor(VAULT)).toBe(held)
+  })
+
+  it('allows native consent for a different client to coexist with the existing grant', async () => {
+    const fixture = await controlledConsent([auth()], undefined, { [WORK]: 'sub-1' })
+    const oldWork = await fixture.accounts.sessionFor(WORK)
+    await fixture.accounts.setClient(VAULT, newClient)
+    const flow = await fixture.accounts.connect(VAULT)
+    const result = flow.wait()
+    await fixture.exchanges[0]!.started.promise
+    fixture.exchanges[0]!.reply.resolve(
+      auth({ sub: 'sub-2', refreshToken: 'rt-new', accessToken: 'at-new' }),
+    )
+    expect((await result).kind).toBe('granted')
+
+    const mine = await fixture.accounts.sessionFor(VAULT)
+    const work = await fixture.accounts.sessionFor(WORK)
+    expect(mine).not.toBe(work)
+    expect(mine!.accountSub).not.toBe(oldWork!.accountSub)
+    await expect(work!.getAccessToken()).resolves.toBe('at-1')
+    expect(await fixture.accounts.sessionFor(WORK)).toBe(oldWork)
+    expect(fixture.revoked).toEqual([])
+  })
+
+  it('does not revoke existing authorization when a same-client re-consent is cancelled', async () => {
+    const fixture = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
+    const flow = await fixture.accounts.connect(VAULT)
+    const result = flow.wait()
+    await fixture.exchanges[0]!.started.promise
+    flow.cancel()
+    fixture.exchanges[0]!.reply.resolve(auth({ refreshToken: 'unused-same-client' }))
+    expect(await result).toEqual({ kind: 'cancelled' })
+    expect(fixture.revoked).toEqual([])
+    await expect((await fixture.accounts.sessionFor(VAULT))!.getAccessToken()).resolves.toBe('at-1')
+  })
+
+  it('keeps the grant after a client-authentication refusal and accepts corrected credentials', async () => {
+    await store.write({ 'sub-1': auth({ expiresAt: NOW - 1 }) })
+    const clients = memoryClients(oldClient)
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
+    const accounts = await start(
+      clients,
+      (async (_url, init) =>
+        new URLSearchParams(String(init?.body)).get('client_secret') === 'bad'
+          ? Response.json({ error: 'invalid_client' }, { status: 400 })
+          : Response.json({
+              access_token: 'recovered',
+              expires_in: 3600,
+            })) as typeof globalThis.fetch,
+      {},
+      () => NOW,
+      vaults,
+    )
+    await accounts.setClient(VAULT, { ...oldClient, secret: 'bad' })
+    const held = (await accounts.sessionFor(VAULT))!
+    await expect(held.getAccessToken()).rejects.toThrow(/400/)
+    expect(await accounts.sessionFor(VAULT)).toBe(held)
+    await accounts.setClient(VAULT, oldClient)
+    await expect(held.getAccessToken()).resolves.toBe('recovered')
+  })
+})
+
+describe('cancelled re-consent keeps existing ownership', () => {
+  it.each(['queued', 'writing', 'linking'] as const)(
+    'preserves live sessions and links when a default switch cancels %s consent',
+    async (stage) => {
+      const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+      const rig = await controlledConsent(
+        [
+          auth(),
+          ...(stage === 'queued'
+            ? [auth({ sub: 'sub-2', refreshToken: 'rt-2', expiresAt: NOW - 1 })]
+            : []),
+        ],
+        vaults,
+        { [VAULT]: 'sub-1', [WORK]: 'sub-2' },
+      )
+      const held = (await rig.accounts.sessionFor(VAULT))!
+      const entered = deferred<void>()
+      const release = deferred<void>()
+      let blocker: Promise<unknown> | undefined
+      if (stage === 'linking') {
+        const original = vaults.link.bind(vaults)
+        vi.spyOn(vaults, 'link').mockImplementationOnce(async (remote, sub) => {
+          const undo = await original(remote, sub)
+          entered.resolve()
+          await release.promise
+          return undo
+        })
+      } else {
+        const original = store.write.bind(store)
+        vi.spyOn(store, 'write').mockImplementationOnce(async (value) => {
+          entered.resolve()
+          await release.promise
+          await original(value)
+        })
+        if (stage === 'queued') {
+          blocker = rig.accounts.sessionFor(WORK).then((session) => session!.getAccessToken())
+          await rig.refreshStarted.promise
+          rig.refreshReply.resolve(
+            Response.json({ access_token: 'other-refreshed', expires_in: 3600 }),
+          )
+          await entered.promise
+        }
+      }
+      const flow = await rig.accounts.connect(VAULT)
+      const result = flow.wait()
+      await rig.exchanges[0]!.started.promise
+      rig.exchanges[0]!.reply.resolve(auth({ refreshToken: 'new-consent-token' }))
+      if (stage !== 'queued') await entered.promise
+      else await new Promise<void>((resolve) => setImmediate(resolve))
+      const switching = rig.accounts.setClient(VAULT, {
+        id: GOOGLE_CLIENT_ID,
+        secret: 'rotated-secret',
+      })
+      release.resolve()
+      await switching
+      await blocker
+      expect(await result).toEqual({ kind: 'cancelled' })
+      expect(await rig.accounts.sessionFor(VAULT)).toBe(held)
+      await expect(held.getAccessToken()).resolves.toBe('at-1')
+      expect(rig.revoked).toEqual([])
+      const calls: URLSearchParams[] = []
+      const restarted = await createGoogleAccounts({
+        store,
+        vaults,
+        clients: memoryClients({ id: GOOGLE_CLIENT_ID, secret: 'rotated-secret' }),
+        env: {},
+        listen: async () => {
+          throw new Error('no consent needed')
+        },
+        openBrowser: async () => {},
+        now: () => NOW + 7_200_000,
+        fetch: (async (_url, init) => {
+          calls.push(new URLSearchParams(String(init?.body)))
+          return Response.json({ access_token: 'after-restart', expires_in: 3600 })
+        }) as typeof globalThis.fetch,
+      })
+      await expect((await restarted.sessionFor(VAULT))!.getAccessToken()).resolves.toBe(
+        'after-restart',
+      )
+      expect(calls[0]!.get('client_secret')).toBe('rotated-secret')
+    },
+  )
+
+  it('restores reconnect state after a linked consent is cancelled and does not undo a newer link', async () => {
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'expired')
+    await vaults.expireAccount('expired')
+    const undo = await vaults.link(VAULT, 'replacement')
+    await undo()
+    expect(await vaults.subFor(VAULT)).toBeNull()
+    expect(await vaults.needsReconnect(VAULT)).toBe(true)
+    const staleUndo = await vaults.link(VAULT, 'older')
+    await vaults.link(VAULT, 'newer')
+    await staleUndo()
+    expect(await vaults.subFor(VAULT)).toBe('newer')
+    expect(await vaults.needsReconnect(VAULT)).toBe(false)
+  })
+})
+
+describe('unresolved consent and rejected rotation', () => {
+  it('waits for a newer exchange response before cleaning superseded authorization', async () => {
+    const rig = await controlledConsent()
+    const first = await rig.accounts.connect(VAULT)
+    const stale = first.wait()
+    await rig.exchanges[0]!.started.promise
+    const second = await rig.accounts.connect(WORK)
+    const winner = second.wait()
+    await rig.exchanges[1]!.started.promise
+    rig.exchanges[0]!.reply.resolve(auth({ refreshToken: 'superseded-token' }))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(rig.revoked).toEqual([])
+    rig.exchanges[1]!.reply.resolve(auth({ refreshToken: 'winner-token', accessToken: 'winner' }))
+    expect((await winner).kind).toBe('granted')
+    expect(await stale).toEqual({ kind: 'cancelled' })
+    expect(rig.revoked).toEqual([])
+    await expect((await rig.accounts.sessionFor(WORK))!.getAccessToken()).resolves.toBe('winner')
+  })
+
+  it('restores issuing credentials if saving a same-ID default fails, including after restart', async () => {
+    const previous = { id: 'old.apps.googleusercontent.com', secret: 'working-secret' }
+    const clients = createClientStore(join(dir, 'client.enc'), storage)
+    await clients.write(previous)
+    await store.write({ 'sub-1': auth({ expiresAt: NOW - 1 }) })
+    const calls: URLSearchParams[] = []
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-1')
+    const start = () =>
+      createGoogleAccounts({
+        store,
+        clients,
+        env: {},
+        now: () => NOW,
+        vaults,
+        listen: async () => {
+          throw new Error('no consent needed')
+        },
+        openBrowser: async () => {},
+        fetch: (async (_url, init) => {
+          const fields = new URLSearchParams(String(init?.body))
+          calls.push(fields)
+          return fields.get('client_secret') === previous.secret
+            ? Response.json({ access_token: 'usable', expires_in: 3600 })
+            : Response.json({ error: 'invalid_client' }, { status: 400 })
+        }) as typeof globalThis.fetch,
+      })
+    const accounts = await start()
+    const held = (await accounts.sessionFor(VAULT))!
+    vi.spyOn(clients, 'writeVault').mockRejectedValueOnce(new Error('default write refused'))
+    await expect(
+      accounts.setClient(VAULT, { ...previous, secret: 'incorrect-secret' }),
+    ).rejects.toThrow('default write refused')
+    expect(await clients.readVault(VAULT)).toEqual(previous)
+    const restarted = await start()
+    await expect((await restarted.sessionFor(VAULT))!.getAccessToken()).resolves.toBe('usable')
+    await expect(held.getAccessToken()).resolves.toBe('usable')
+    expect(calls.map((fields) => fields.get('client_secret'))).toEqual([
+      'working-secret',
+      'working-secret',
+    ])
+  })
+})
+
+describe('every completed consent releases its reservation', () => {
+  it('finishes older cleanup when the newer exchange fails', async () => {
+    const rig = await controlledConsent()
+    const first = await rig.accounts.connect(VAULT)
+    const stale = first.wait()
+    await rig.exchanges[0]!.started.promise
+    const second = await rig.accounts.connect(WORK)
+    const failed = expect(second.wait()).rejects.toThrow('synthetic exchange failure')
+    await rig.exchanges[1]!.started.promise
+    rig.exchanges[0]!.reply.resolve(auth({ refreshToken: 'unused-old' }))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    rig.exchanges[1]!.reply.reject(new Error('synthetic exchange failure'))
+    await failed
+    expect(await stale).toEqual({ kind: 'cancelled' })
+    expect(rig.revoked).toEqual(['unused-old'])
+    expect(rig.accounts.list(VAULT)).toEqual([])
+  })
+
+  it('finishes older cleanup when the newer account epoch is stale', async () => {
+    const rig = await controlledConsent([auth()], undefined, { [VAULT]: 'sub-1' })
+    const existing = (await rig.accounts.sessionFor(VAULT))!
+    const existingId = existing.accountSub!
+    const first = await rig.accounts.connect(VAULT)
+    const stale = first.wait()
+    await rig.exchanges[0]!.started.promise
+    const second = await rig.accounts.connect(WORK)
+    const discarded = second.wait()
+    await rig.exchanges[1]!.started.promise
+    rig.exchanges[0]!.reply.resolve(auth({ refreshToken: 'unused-old' }))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await rig.accounts.removeAccount(VAULT, existingId)
+    rig.exchanges[1]!.reply.resolve(auth({ refreshToken: 'unused-new' }))
+    expect(await discarded).toEqual({ kind: 'cancelled' })
+    expect(await stale).toEqual({ kind: 'cancelled' })
+    expect(rig.revoked.sort()).toEqual(['rt-1', 'unused-new', 'unused-old'])
+    expect(rig.accounts.list(VAULT)).toEqual([])
   })
 })

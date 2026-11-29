@@ -428,6 +428,8 @@ export interface ArcadeCastMember {
 
 /** @public */
 export interface AgentsMode {
+  /** Navigation shown before the vault's Files section. */
+  navigation?: ComponentType
   sidebar: ComponentType
   /** The mode's main view for one tab: `selection` is what the tab shows
    *  (null for the mode's home), so two tabs can show two sessions. */
@@ -641,6 +643,8 @@ export interface RendererPlugin {
   drawers?: readonly ComponentType[]
   /** Its items in the status bar (`StatusItem`). */
   statusItems?: readonly StatusItem[]
+  /** Optional content in the shell's brand position, shown while visible is true. */
+  titleBarItem?: { visible: Atom<boolean>; Component: ComponentType }
   /**
    * Why leaving the open vault (switching, or adding one) costs something
    * now, as a sentence, or null when it costs nothing. Core asks before

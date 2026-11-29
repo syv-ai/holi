@@ -12,7 +12,7 @@
  * action that does not fix it.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { GoogleApi, GoogleApiError } from '../main/api'
+import { GoogleApi, GoogleApiError, GoogleResourceDecodeError } from '../main/api'
 
 /** A `fetch` that records what it was handed and answers with `response`. */
 function fetchWith(response: Partial<Response> & { status?: number }) {
@@ -36,6 +36,24 @@ function apiWith(response: Parameters<typeof fetchWith>[0], token = 'at-1') {
 
 const MODIFY = 'https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/modify'
 const SEND = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
+
+it('distinguishes invalid JSON in a resource GET from a non-JSON HTTP refusal', async () => {
+  const resource = 'https://www.googleapis.com/calendar/v3/calendars/primary/events/id'
+  const get = (status: number) =>
+    new GoogleApi({
+      accessToken: async () => 'fixture-token',
+      fetch: async () => new Response('<html>not JSON</html>', { status }),
+    }).get(resource)
+
+  await expect(get(200)).rejects.toBeInstanceOf(GoogleResourceDecodeError)
+  for (const [status, code] of [
+    [401, 'reconnect'],
+    [403, 'unknown'],
+    [429, 'rate-limit'],
+  ] as const) {
+    await expect(get(status)).rejects.toMatchObject({ status, code })
+  }
+})
 
 describe('post', () => {
   it('sends a POST carrying the bearer token and a JSON body', async () => {
@@ -160,5 +178,145 @@ describe('postJson', () => {
 
     expect(error).toBeInstanceOf(GoogleApiError)
     expect((error as GoogleApiError).code).toBe('scope')
+  })
+})
+
+describe('connection ownership during raw requests', () => {
+  const READ = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/fixture-message'
+  it('refuses a raw GET whose connection changes during transport', async () => {
+    let current = true
+    const changed = new GoogleApiError('reconnect', 401, 'fixture connection changed')
+    let atTransport!: () => void
+    let release!: (response: Response) => void
+    const started = new Promise<void>((resolve) => {
+      atTransport = resolve
+    })
+    const response = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const api = new GoogleApi({
+      accessToken: async () => 'fixture-token',
+      assertRequest: () => {
+        if (!current) throw changed
+      },
+      fetch: async () => {
+        atTransport()
+        return response
+      },
+    })
+    const pending = api.request('get', READ)
+    await started
+    current = false
+    release(Response.json({ privateData: 'old connection' }))
+    await expect(pending).rejects.toBe(changed)
+  })
+
+  it.each([
+    ['raw', 200],
+    ['raw', 403],
+    ['get', 403],
+  ] as const)(
+    'refuses %s status %s when ownership changes while consuming its body',
+    async (entry, status) => {
+      let current = true
+      const changed = new GoogleApiError('reconnect', 401, 'fixture connection changed')
+      let atRead!: () => void
+      let body!: ReadableStreamDefaultController<Uint8Array>
+      const reading = new Promise<void>((resolve) => {
+        atRead = resolve
+      })
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            body = controller
+          },
+          pull() {
+            atRead()
+          },
+        },
+        { highWaterMark: 0 },
+      )
+      const api = new GoogleApi({
+        accessToken: async () => 'fixture-token',
+        assertRequest: () => {
+          if (!current) throw changed
+        },
+        fetch: async () => new Response(stream, { status }),
+      })
+      const pending = entry === 'raw' ? api.request('GET', READ) : api.get(READ)
+      await reading
+      current = false
+      body.enqueue(
+        new TextEncoder().encode(
+          JSON.stringify(
+            status === 200
+              ? { privateData: 'old connection' }
+              : { error: { message: 'old connection error' } },
+          ),
+        ),
+      )
+      body.close()
+      await expect(pending).rejects.toBe(changed)
+    },
+  )
+
+  it.each(['GET', 'POST'])(
+    'refuses %s before transport if ownership changes during async validation',
+    async (method) => {
+      let current = true
+      const changed = new GoogleApiError('reconnect', 401, 'fixture connection changed')
+      let atValidation!: () => void
+      let release!: () => void
+      const validating = new Promise<void>((resolve) => {
+        atValidation = resolve
+      })
+      const permitted = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const transport = vi.fn(async () => Response.json({ id: 'should-not-be-sent' }))
+      const api = new GoogleApi({
+        accessToken: async () => 'fixture-token',
+        assertRequest: () => {
+          if (!current) throw changed
+        },
+        fetch: transport,
+      })
+      const pending = api.request(method, method === 'GET' ? READ : SEND, undefined, async () => {
+        atValidation()
+        await permitted
+      })
+      await validating
+      current = false
+      release()
+      await expect(pending).rejects.toBe(changed)
+      expect(transport).not.toHaveBeenCalled()
+    },
+  )
+
+  it('preserves an accepted raw write receipt when its connection changes during transport', async () => {
+    let current = true
+    let atTransport!: () => void
+    let release!: (response: Response) => void
+    const started = new Promise<void>((resolve) => {
+      atTransport = resolve
+    })
+    const response = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const api = new GoogleApi({
+      accessToken: async () => 'fixture-token',
+      beforeRequest: () => {
+        if (!current) throw new Error('connection changed')
+      },
+      fetch: async () => {
+        atTransport()
+        return response
+      },
+    })
+    const pending = api.request('POST', SEND, { raw: 'synthetic mail' })
+    await started
+    current = false
+    release(Response.json({ id: 'accepted-receipt' }))
+    await expect(pending).resolves.toEqual({ id: 'accepted-receipt' })
   })
 })

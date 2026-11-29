@@ -18,8 +18,10 @@ import { openGoogleCache } from './cache'
 import type { CalendarOverrides } from './calendar'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
 import { createGoogleData, type GoogleData } from './data'
+import { createMailInvitationSession } from './mail-invitation-session'
+import { createMailInvitationStore } from './mail-invitation-store'
 import { createMailAttention, MAIL_ATTENTION_EVENT, type MailAttention } from './mail-attention'
-import { createMailMarkerStore } from './markers'
+import { createMailMarkerStore, migrateMailMarkers } from './markers'
 import { googleSeed } from './seed'
 import { createMeetingCreation } from './meeting-creation'
 import type { GoogleSession } from './session'
@@ -27,6 +29,7 @@ import { startGoogleTriggers } from './triggers'
 
 type GoogleOwner = {
   accounts: Awaited<ReturnType<typeof import('./electron').createGoogleAccountsManager>>
+  mailInvitations: ReturnType<typeof createMailInvitationSession>
   dataForSession: (session: GoogleSession) => GoogleData
   mailAttention: MailAttention
 }
@@ -51,6 +54,7 @@ export const googleMain: MainPlugin = {
         const markersBySub = new Map<string, ReturnType<typeof createMailMarkerStore>>()
         const mailAttention = createMailAttention({
           sessionFor: (remote) => accounts.sessionFor(remote),
+          grantFor: (session) => session.grantIdentity,
           apiFor: (session) => {
             const sub = session.accountSub
             if (sub === null) throw new Error('that Google account is no longer connected')
@@ -132,12 +136,19 @@ export const googleMain: MainPlugin = {
             }
           }
         })
-        return { accounts, dataForSession, mailAttention }
+        return {
+          accounts,
+          dataForSession,
+          mailAttention,
+          mailInvitations: createMailInvitationSession(createMailInvitationStore(ctx.userData)),
+        }
       })()
       owners.set(ctx.userData, ownerPromise)
       void ownerPromise.catch(() => owners.delete(ctx.userData))
     }
-    const { accounts, dataForSession, mailAttention } = await ownerPromise
+    const { accounts, dataForSession, mailInvitations, mailAttention } = await ownerPromise
+    const legacy = accounts.legacyConnection(ctx.remote)
+    if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
 
     /**
      * Keep a removed account's cache off the disk. On `onChange` rather than
@@ -173,6 +184,7 @@ export const googleMain: MainPlugin = {
 
     const capabilities = googleCapabilities({
       accounts,
+      mailInvitations,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       dataFor,
       dataForSession,
