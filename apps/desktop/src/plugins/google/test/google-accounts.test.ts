@@ -231,7 +231,7 @@ describe('sessionFor', () => {
 
 describe('refresh persistence', () => {
   it('persists narrowed scopes without dropping the grant client metadata', async () => {
-    const authClient = { id: 'grant-client', secret: 'grant-secret' }
+    const authClient = { id: 'grant-client', secret: 'grant-secret', source: 'own' as const }
     await store.write({
       'sub-1': auth({
         expiresAt: NOW - 1,
@@ -275,7 +275,7 @@ describe('refresh persistence', () => {
       issuingClients: { [VAULT]: authClient },
       legacyVaults: [VAULT],
     })
-    expect(session.missingScopes()).toContain(GOOGLE_SCOPES[0])
+    expect(session.missingScopes()).toContain('https://www.googleapis.com/auth/drive')
   })
 })
 
