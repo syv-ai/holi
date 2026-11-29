@@ -34,6 +34,7 @@ import { cleanupUpgradeFixture } from './upgrade-cleanup.mjs'
 import { createUpgradeInstaller, installerStatePath } from './upgrade-installer.mjs'
 import {
   waitForBeforePanel,
+  retryBeforeGooglePanel,
   observeUpgradeUiRequests,
   captureUpgradeUiRequests,
 } from './upgrade-before-panel.mjs'
@@ -413,29 +414,7 @@ async function observeBeforeUpgrade() {
     },
     execute: (expression) => evaluate(expression),
     requests: () => evaluate('globalThis.__holi565.uiRequests()'),
-    retryGoogle: async () => {
-      if (!Number.isSafeInteger(beforeWindowId)) return false
-      return (
-        (await evaluate(`(async () => {
-        const windows = require('electron').BrowserWindow.getAllWindows();
-        const win = windows.length === 1 ? windows[0] : null;
-        if (!win || win.isDestroyed() || win.id !== ${beforeWindowId}) return false;
-        return win.webContents.executeJavaScript(${JSON.stringify(`(() => {
-          const visible = (element) => { const style = getComputedStyle(element), rect = element.getBoundingClientRect(); return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0; };
-          const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(visible);
-          const heading = [...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(e => visible(e) && e.textContent.trim() === 'Connections');
-          const navigation = [...document.querySelectorAll('[aria-label="Settings"] button')].filter(e => visible(e) && e.textContent.trim() === 'Connections' && e.getAttribute('aria-current') === 'page');
-          const inert = [...document.querySelectorAll('[data-slot="settings-view"]')].some(e => e.inert || e.getAttribute('aria-hidden') === 'true');
-          const titles = [...document.querySelectorAll('[data-slot="item-title"]')].filter(e => visible(e) && e.textContent.trim() === 'Google');
-          const card = titles.length === 1 ? titles[0].closest('[data-slot="item"]') : null;
-          const buttons = card ? [...card.querySelectorAll('button')].filter(e => visible(e) && e.textContent.trim() === 'Retry') : [];
-          if (dialog || heading.length !== 1 || navigation.length !== 1 || inert || !card || buttons.length !== 1 || buttons[0].disabled || !card.textContent.includes('Could not read the Google connection.')) return false;
-          buttons[0].click();
-          return true;
-        })()`)})()
-      })()`)) === true
-      )
-    },
+    retryGoogle: () => retryBeforeGooglePanel({ execute: evaluate, windowId: beforeWindowId }),
   })
   await renderer(
     'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',

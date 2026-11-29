@@ -2,12 +2,14 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
+import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { createTRPCClient, TRPCClientError } from '@trpc/client'
 import { observable } from '@trpc/server/observable'
 import type { AppRouter } from '../src/main/router'
 import {
   waitForBeforePanel,
+  retryBeforeGooglePanel,
   captureUpgradeUiRequests,
   observeUpgradeUiRequests,
 } from '../scripts/upgrade-before-panel.mjs'
@@ -102,6 +104,69 @@ async function fixture(scenario: Scenario = 'ready') {
 }
 
 describe('before-panel observation', () => {
+  it('executes one real Google retry through the Electron promise contract and records restoration', async () => {
+    const dom = new JSDOM(
+      `<main data-slot="settings-view">
+      <h1>Connections</h1>
+      <nav aria-label="Settings"><button aria-current="page">Connections</button></nav>
+      <section data-slot="item"><span data-slot="item-title">Google</span>
+        <p>Could not read the Google connection.</p><button>Retry</button>
+      </section>
+    </main>`,
+      { runScripts: 'outside-only' },
+    )
+    const { document } = dom.window
+    let clicks = 0
+    const retry = document.querySelector('button:not([aria-current])')!
+    retry.addEventListener('click', () => {
+      clicks++
+      retry.closest('[data-slot="item"]')!.innerHTML =
+        '<span data-slot="item-title">Google</span><button aria-label="Disconnect this vault">Disconnect</button><span>holi-upgrade-fixture@example.invalid</span>'
+    })
+    for (const element of document.querySelectorAll('*')) {
+      element.getBoundingClientRect = () => ({ width: 100, height: 20 }) as DOMRect
+    }
+    const window = {
+      id: 7,
+      isDestroyed: () => false,
+      webContents: {
+        executeJavaScript: (source: string) => Promise.resolve(dom.window.eval(source)),
+      },
+    }
+    const execute = (source: string) =>
+      vm.runInNewContext(source, {
+        require: (name: string) => {
+          if (name !== 'electron') throw new Error('unexpected module')
+          return { BrowserWindow: { getAllWindows: () => [window] } }
+        },
+      })
+    const receipt: { before: Record<string, unknown> } = { before: {} }
+    const opened = { event: 'vaults.open', result: 'success', startOrder: 1, completionOrder: 2 }
+    await waitForBeforePanel({
+      receipt,
+      evidenceDirectory: tmpdir(),
+      requests: () => [opened],
+      probe: async () => ({
+        connected: Boolean(
+          document.querySelector('button[aria-label="Disconnect this vault"]') &&
+          [...document.querySelectorAll('span')].some(
+            (span) => span.textContent === 'holi-upgrade-fixture@example.invalid',
+          ),
+        ),
+      }),
+      retryGoogle: () => retryBeforeGooglePanel({ execute, windowId: 7 }),
+      execute: async () => null,
+      wait: async (_phase: string, condition: () => Promise<unknown>) => {
+        for (let i = 0; i < 3; i++) if (await condition()) return
+        throw new Error('panel deadline reached')
+      },
+    })
+    expect(clicks).toBe(1)
+    expect(receipt.before.manualGoogleRetryUsed).toBe(true)
+    expect(receipt.before.uiProbe).toMatchObject({ connected: true })
+    dom.window.close()
+  })
+
   it('waits for the observed fixture open before one ordinary Google Retry and connected UI', async () => {
     const receipt: { before: Record<string, unknown> } = { before: {} }
     const opened = { event: 'vaults.open', result: 'success', startOrder: 1, completionOrder: 2 }

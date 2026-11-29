@@ -35,6 +35,30 @@ const captureExpression = `(async () => {
 })()`
 
 // execute is bound to the already-owned producer's main inspector, never a renderer or global screen.
+export async function retryBeforeGooglePanel({ execute, windowId }) {
+  if (!Number.isSafeInteger(windowId) || windowId <= 0) return false
+  return (
+    (await execute(`(async () => {
+      const windows = require('electron').BrowserWindow.getAllWindows();
+      const win = windows.length === 1 ? windows[0] : null;
+      if (!win || win.isDestroyed() || win.id !== ${windowId}) return false;
+      return win.webContents.executeJavaScript(${JSON.stringify(`(() => {
+        const visible = (element) => { const style = getComputedStyle(element), rect = element.getBoundingClientRect(); return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0; };
+        const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(visible);
+        const heading = [...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(e => visible(e) && e.textContent.trim() === 'Connections');
+        const navigation = [...document.querySelectorAll('[aria-label="Settings"] button')].filter(e => visible(e) && e.textContent.trim() === 'Connections' && e.getAttribute('aria-current') === 'page');
+        const inert = [...document.querySelectorAll('[data-slot="settings-view"]')].some(e => e.inert || e.getAttribute('aria-hidden') === 'true');
+        const titles = [...document.querySelectorAll('[data-slot="item-title"]')].filter(e => visible(e) && e.textContent.trim() === 'Google');
+        const card = titles.length === 1 ? titles[0].closest('[data-slot="item"]') : null;
+        const buttons = card ? [...card.querySelectorAll('button')].filter(e => visible(e) && e.textContent.trim() === 'Retry') : [];
+        if (dialog || heading.length !== 1 || navigation.length !== 1 || inert || !card || buttons.length !== 1 || buttons[0].disabled || !card.textContent.includes('Could not read the Google connection.')) return false;
+        buttons[0].click();
+        return true;
+      })()`)})();
+    })()`)) === true
+  )
+}
+
 export async function waitForBeforePanel({
   probe,
   wait,
