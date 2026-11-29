@@ -10,6 +10,7 @@ import { createGoogleAccountsManager } from '../src/plugins/google/main/electron
 import { googleConnectionId } from '../src/plugins/google/main/connection-id'
 import { createVaultAccounts } from '../src/plugins/google/main/vault-accounts'
 import { GOOGLE_SCOPES } from '../src/plugins/google/main/session'
+import { createClientStore } from '../src/plugins/google/main/credentials'
 import { createSpeechKeyStore } from '../src/plugins/transcribe/main/speech-key'
 
 const exec = promisify(execFile)

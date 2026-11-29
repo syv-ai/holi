@@ -11,6 +11,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rm,
   statfs,
   writeFile,
 } from 'node:fs/promises'
@@ -22,7 +23,11 @@ import { build } from 'vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { createUpgradeProviders } from './connection-upgrade-provider.mjs'
-import { validateCandidateArtifact } from './connection-upgrade-candidate.mjs'
+import {
+  validateCandidateArtifact,
+  validateCandidateBundleMetadata,
+  validateCandidateDispatch,
+} from './connection-upgrade-candidate.mjs'
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 import { observeFirstTargetConnections } from './upgrade-first-target.mjs'
 import { cleanupUpgradeFixture } from './upgrade-cleanup.mjs'
@@ -149,6 +154,28 @@ const ownAppPids = () => ownRuntimePids(true)
 async function attach(child) {
   inspector = await connectUpgradeInspector(child, { signal: abort.signal })
   return inspector.frame
+}
+
+async function inspectCandidateArchive(zipPath) {
+  const extraction = await mkdtemp(join(tmpdir(), 'holi-candidate-inspect-'))
+  try {
+    await command('/usr/bin/ditto', ['-x', '-k', zipPath, extraction], { timeout: 120_000 })
+    const app = join(extraction, 'Holi.app')
+    await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
+    const signature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', app])
+    const plist = join(app, 'Contents', 'Info.plist')
+    const readPlist = async (key) =>
+      (await command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim()
+    return {
+      signatureVerified: signature.stderr.includes(`TeamIdentifier=${team}`),
+      teamIdentifier: signature.stderr.match(/TeamIdentifier=([A-Z0-9]+)/)?.[1],
+      sourceSha: await readPlist('HoliUpgradeSourceSha'),
+      version: await readPlist('HoliUpgradeVersion'),
+      bundleVersion: await readPlist('CFBundleVersion'),
+    }
+  } finally {
+    await rm(extraction, { recursive: true, force: true })
+  }
 }
 
 async function prepareSignedArtifacts() {
@@ -453,9 +480,31 @@ async function main() {
   evidence = join(process.env.RUNNER_TEMP, 'holi-565-evidence')
   await mkdir(evidence, { mode: 0o700 })
   if (candidateArtifactDirectory) {
+    const workflowRef = process.env.GITHUB_WORKFLOW_REF ?? ''
+    const workflowSha = process.env.GITHUB_WORKFLOW_SHA || process.env.GITHUB_SHA
+    const live = JSON.parse((await command('gh', ['api', 'repos/syv-ai/holi/pulls/729'])).stdout)
+    validateCandidateDispatch({
+      eventName: process.env.GITHUB_EVENT_NAME,
+      mode: 'connection-test',
+      repository: process.env.GITHUB_REPOSITORY,
+      workflow: workflowRef.split('@')[0],
+      workflowRef,
+      ref: process.env.GITHUB_REF,
+      workflowSha: process.env.GITHUB_SHA,
+      workflowDefinitionSha: workflowSha,
+      pullRequest: 729,
+      branch: live.head.ref,
+      liveHeadRepository: live.head.repo.full_name,
+      reviewedSha: reviewedCandidateSha,
+      sourceSha: (
+        await command('/usr/bin/git', ['rev-parse', 'HEAD'], { cwd: process.cwd() })
+      ).stdout.trim(),
+      liveHeadSha: live.head.sha,
+    })
     candidateTarget = await validateCandidateArtifact(
       candidateArtifactDirectory,
       reviewedCandidateSha,
+      inspectCandidateArchive,
     )
     receipt.candidate = { sourceSha: candidateTarget.sourceSha, version: candidateTarget.version }
     await checkpoint('verified-current-fix-candidate')
@@ -565,6 +614,36 @@ async function main() {
   inspector = null
   await checkpoint('native-shipit-replacement')
   await wait('old-app-exit', () => child.child.exitCode !== null, 120_000)
+  const installedBuild = (
+    await command('/usr/bin/plutil', [
+      '-extract',
+      'CFBundleVersion',
+      'raw',
+      '-o',
+      '-',
+      join(artifact, 'Contents', 'Info.plist'),
+    ])
+  ).stdout.trim()
+  await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', artifact])
+  const afterSignature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', artifact])
+  assert(afterSignature.stderr.includes(`TeamIdentifier=${team}`), 'updated app identity changed')
+  if (candidateTarget) {
+    const plist = join(artifact, 'Contents', 'Info.plist')
+    const readPlist = async (key) =>
+      (await command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim()
+    validateCandidateBundleMetadata(
+      {
+        signatureVerified: afterSignature.stderr.includes(`TeamIdentifier=${team}`),
+        teamIdentifier: afterSignature.stderr.match(/TeamIdentifier=([A-Z0-9]+)/)?.[1],
+        sourceSha: await readPlist('HoliUpgradeSourceSha'),
+        version: await readPlist('HoliUpgradeVersion'),
+        bundleVersion: installedBuild,
+      },
+      candidateTarget,
+    )
+  } else {
+    assert(installedBuild === '276', 'installed version is not the verified target')
+  }
   const newPid = await wait(
     'new-process-launch',
     async () => (await ownAppPids()).find((pid) => pid !== child.child.pid),
@@ -598,23 +677,6 @@ async function main() {
   )
   firstTargetIdentity = firstIdentity
   receipt.firstTargetIdentity = firstIdentity
-  const installedBuild = (
-    await command('/usr/bin/plutil', [
-      '-extract',
-      'CFBundleVersion',
-      'raw',
-      '-o',
-      '-',
-      join(artifact, 'Contents', 'Info.plist'),
-    ])
-  ).stdout.trim()
-  assert(
-    installedBuild === String(candidateTarget?.bundleVersion ?? 276),
-    'installed version is not the verified target',
-  )
-  await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', artifact])
-  const afterSignature = await command('/usr/bin/codesign', ['-dv', '--verbose=4', artifact])
-  assert(afterSignature.stderr.includes(`TeamIdentifier=${team}`), 'updated app identity changed')
   receipt.upgrade = { installedBuild, freshProcess: true, signatureVerified: true }
   const firstEvidence = join(root, 'first-target-evidence')
   await mkdir(firstEvidence, { mode: 0o700 })
