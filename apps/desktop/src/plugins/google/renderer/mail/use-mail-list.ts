@@ -1,290 +1,499 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue, useStore } from 'jotai'
 import { activeRemoteRevisionValueAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom, mailContinuityAtom, useGoogleAccount } from '../account'
+import { toast } from 'sonner'
 import { googleCap } from '../google-cap'
 import { codeOf, explainWriteFailure, isDisconnected, messageOf } from '../google-errors'
 
 type Page = Awaited<ReturnType<typeof googleCap.search>>
-type Search = NonNullable<Parameters<typeof googleCap.search>[1]>
-type Call = <T>(work: (remote: string) => Promise<T>) => Promise<T>
-
-type Ready = Page & { kind: 'ready'; source: object; recoveryError?: string }
-
-type ListState =
-  | Ready
-  | { kind: 'loading'; held?: Ready }
+type Summary = Page['threads'][number]
+type Params = NonNullable<Parameters<typeof googleCap.search>[1]>
+type Counts = Awaited<ReturnType<typeof googleCap.mailCounts>>
+type CategoryCounts = Awaited<ReturnType<typeof googleCap.categoryCounts>>
+type List =
+  | { kind: 'loading' }
+  | (Page & { kind: 'ready'; recoveryError?: string })
   | { kind: 'disconnected' }
   | { kind: 'error'; message: string }
 
-/** Only rows already displayed for this actor and query may survive a failed scan. */
-function heldPage(list: ListState, source: object): Ready | undefined {
-  const page = list.kind === 'ready' ? list : list.kind === 'loading' ? list.held : undefined
-  return page?.source === source ? page : undefined
-}
-
-function failure(error: unknown): ListState {
-  return isDisconnected(error)
-    ? { kind: 'disconnected' }
-    : { kind: 'error', message: messageOf(error, 'Could not load your mail.') }
-}
-
-/** Both readers use the same paged load and read-only partial-page recovery. */
-export function useMailList(
-  call: Call,
-  params: Search,
-  enabled: boolean,
-  generation: RefObject<number>,
-  onPageError: (message: string) => void,
-  watchNotFound: () => (ids: readonly string[]) => void,
-) {
-  const [list, setList] = useState<ListState>({ kind: 'loading' })
-  const [documentVisible, setDocumentVisible] = useState(
-    () => typeof document === 'undefined' || !document.hidden,
-  )
-  const activeEnabled = enabled && documentVisible
-  const [working, setWorking] = useState<'more' | 'retry' | null>(null)
-  const currentList = useRef(list)
-  currentList.current = list
-  const request = useRef(0)
-  const paging = useRef(false)
-  const flight = useRef<{
-    at: number
-    call: Call
-    remoteRevision: number
-    accountRevision: number
-  } | null>(null)
-  const queued = useRef<(() => void) | null>(null)
+/** Owns a mounted Mail list: incremental reads, continuation, counts and optimistic
+ * writes share one lifetime. Searches remain manual; hidden owners accept no results.
+ * Marker operations use the same write seam, retaining their own overlay/error UI. */
+export function useMailList({
+  remote,
+  account,
+  visible,
+  drafts,
+  supported,
+  params,
+  watchNotFound,
+}: {
+  remote: string | null
+  account: string | null
+  visible: boolean
+  drafts: boolean
+  supported: boolean
+  params: Params
+  watchNotFound: () => (ids: readonly string[]) => void
+}) {
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const store = useStore()
-  const scopeIsCurrent = useCallback(
+  const verified = useGoogleAccount()
+  const verifiedAccount = !verified.loading && !verified.readError ? verified.currentSub : null
+  const [documentVisible, setDocumentVisible] = useState(() => !document.hidden)
+  const enabled = visible && documentVisible
+  const activation = useMemo(
+    () => ({ categories: false }),
+    // Counts activation survives query changes, not changes of actor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [remote, account, remoteRevision, accountRevision],
+  )
+  const key = JSON.stringify([
+    remote,
+    account,
+    remoteRevision,
+    accountRevision,
+    drafts,
+    supported,
+    params,
+  ])
+  const owner = useMemo(
+    () => ({
+      key,
+      live: false,
+      visible: false,
+      revision: 0,
+      activity: 0,
+      request: 0,
+      countsRequest: 0,
+      categoryRequest: 0,
+      pendingRead: null as { replaceOnInvalidation: boolean } | null,
+      more: false,
+      recovery: false,
+      resetting: false,
+      writes: 0,
+      reconcile: false,
+      // Failed removals and Undo must revalidate IDs no longer in the displayed slice.
+      restorationIds: new Set<string>(),
+      undoToasts: new Set<string | number>(),
+      cursor: undefined as NonNullable<Page['uiList']>['cursor'] | undefined,
+      list: { kind: 'loading' } as List,
+    }),
+    [key],
+  )
+  const current = useRef(owner)
+  current.current = owner
+  const [listState, setListState] = useState<{ owner: typeof owner; value: List }>()
+  const [countsState, setCountsState] = useState<{ owner: typeof owner; value: Counts }>()
+  const [categoryState, setCategoryState] = useState<{
+    owner: typeof owner
+    value: CategoryCounts | null
+  }>()
+  const [working, setWorking] = useState<'more' | 'retry' | null>(null)
+  const [writeError, setWriteError] = useState<string | null>(null)
+  const active = useCallback(
     () =>
+      current.current === owner &&
+      owner.live &&
+      owner.visible &&
       store.get(activeRemoteRevisionValueAtom) === remoteRevision &&
       store.get(googleAccountRevisionAtom) === accountRevision,
-    [store, remoteRevision, accountRevision],
+    [owner, store, remoteRevision, accountRevision],
   )
-
-  const { currentSub, loading, readError } = useGoogleAccount()
-  const account = !loading && !readError ? currentSub : null
-  const source = useMemo(
-    () => ({ call, params, enabled: activeEnabled, scopeIsCurrent, currentSub }),
-    [call, params, activeEnabled, scopeIsCurrent, currentSub],
+  const paint = useCallback(
+    (value: List) => {
+      owner.list = value
+      setListState({ owner, value })
+    },
+    [owner],
   )
-  const recovery = useRef<object | null>(null)
-  const resetting = useRef<object | null>(null)
-  const verifiedAccount = useRef(account)
-  const liveSource = useRef<object | null>(source)
-  useLayoutEffect(() => {
-    verifiedAccount.current = account
-    liveSource.current = source
-    return () => {
-      liveSource.current = null
+  const loadCounts = useCallback(() => {
+    if (!active() || remote === null || account === null || owner.writes > 0) return
+    const revision = owner.revision
+    const at = ++owner.countsRequest
+    void googleCap
+      .mailCounts(remote)
+      .then((value) => {
+        if (active() && owner.revision === revision && owner.countsRequest === at)
+          setCountsState({ owner, value })
+      })
+      .catch(() => undefined)
+    if (activation.categories) {
+      const categoryAt = ++owner.categoryRequest
+      void googleCap
+        .categoryCounts(remote)
+        .then((value) => {
+          if (active() && owner.revision === revision && owner.categoryRequest === categoryAt)
+            setCategoryState({ owner, value })
+        })
+        .catch(() => undefined)
     }
-  }, [source, account])
-
+  }, [active, owner, remote, account, activation])
   const read = useCallback(
-    (mode: 'load' | 'refresh' | 'retry' | 'more', token?: string) => {
+    async (kind: 'initial' | 'manual' | 'poll' | 'more' | 'retry'): Promise<void> => {
+      if (!active() || owner.resetting) return
+      if (remote === null) {
+        paint({ kind: 'error', message: 'No vault is open.' })
+        return
+      }
+      if (account === null) {
+        paint({ kind: 'disconnected' })
+        return
+      }
       if (
-        !activeEnabled ||
-        liveSource.current !== source ||
-        !scopeIsCurrent() ||
-        resetting.current === source
+        kind === 'poll' &&
+        (!supported ||
+          drafts ||
+          owner.pendingRead !== null ||
+          owner.more ||
+          owner.writes > 0 ||
+          owner.recovery ||
+          (owner.list.kind === 'ready' && !!owner.list.unreadableThreadIds?.length))
       )
         return
-      const sameScope =
-        flight.current?.call === call &&
-        flight.current.remoteRevision === remoteRevision &&
-        flight.current.accountRevision === accountRevision
-      if (sameScope) {
-        request.current++
-        queued.current = () => read(mode, token)
+      if (owner.writes > 0) {
+        owner.reconcile = true
         return
       }
-      const more = mode === 'more'
-      const retry = mode === 'retry'
-      const force = retry || (mode === 'refresh' && recovery.current === source)
-      if (!force && !more && recovery.current === source) return
-      const account = verifiedAccount.current
-      if (force && account === null) {
-        setList({ kind: 'error', message: 'Could not verify your Google account. Try again.' })
+      if (
+        kind === 'more' &&
+        (owner.pendingRead !== null ||
+          owner.more ||
+          owner.list.kind !== 'ready' ||
+          owner.list.nextPageToken === null)
+      )
+        return
+      // Only the physical read that owns this slot may release it, even after a write.
+      if (owner.pendingRead !== null) {
+        if (kind === 'manual' || kind === 'initial') owner.reconcile = true
         return
       }
-      const at = ++request.current
-      flight.current = { at, call, remoteRevision, accountRevision }
-      const inScope = () =>
-        request.current === at && liveSource.current === source && scopeIsCurrent()
-      paging.current = true
-      setWorking(more ? 'more' : retry ? 'retry' : null)
-      if (force || mode === 'load') {
-        generation.current++
-        setList((previous) => ({ kind: 'loading', held: heldPage(previous, source) }))
+      if (drafts) {
+        loadCounts()
+        return
       }
+      const force = kind === 'retry' || (kind === 'manual' && owner.recovery)
+      if (owner.recovery && !force && kind !== 'more') return
+      if (force && verifiedAccount === null) {
+        setListState({
+          owner,
+          value: { kind: 'error', message: 'Could not verify your Google account. Try again.' },
+        })
+        return
+      }
+      const previous = owner.list
+      const append = kind === 'more'
+      const refresh = supported && previous.kind === 'ready' && !append
+      owner.countsRequest++
+      owner.categoryRequest++
+      const at = ++owner.request
+      const revision = owner.revision
+      const activity = owner.activity
+      const pendingRead = {
+        replaceOnInvalidation:
+          kind === 'initial' || kind === 'manual' || kind === 'retry' || previous.kind !== 'ready',
+      }
+      owner.pendingRead = pendingRead
+      owner.more = append
+      setWorking(append ? 'more' : kind === 'retry' ? 'retry' : null)
+      if (!append && kind !== 'poll' && kind !== 'retry')
+        setListState({ owner, value: { kind: 'loading' } })
+      const valid = () =>
+        active() &&
+        owner.request === at &&
+        owner.revision === revision &&
+        owner.activity === activity
       const before = store.get(mailContinuityAtom)?.epoch
       if (force) {
-        recovery.current = source
-        resetting.current = source
+        owner.recovery = true
+        owner.resetting = true
       }
       const settle = force ? store.set(mailContinuityAtom, 'reset') : undefined
       let published = false
       const reportNotFound = watchNotFound()
-      const displayed = currentList.current
-      const loadedIds = displayed.kind === 'ready' ? displayed.threads.map(({ id }) => id) : []
-      const cursor = displayed.kind === 'ready' ? displayed.uiList?.cursor : undefined
-      const uiList = {
-        owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
-        request: {
-          loadedIds,
-          ...(cursor === undefined ? {} : { cursor }),
-          ...(force || mode === 'refresh' ? { refresh: true } : {}),
-        },
-      }
-      const options = {
-        ...params,
-        uiList,
-        ...(force ? { refresh: true, expectedAccountSub: account! } : {}),
-        ...(more ? { pageToken: token } : {}),
-      }
-      void call((remote) => googleCap.search(remote, options))
-        .then((page) => {
-          published = !page.historyRecoveryRequired
-          if (!inScope()) return
-          // Exact absence can be known even when the history scan cannot publish a list.
-          if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
-          if (page.historyRecoveryRequired) {
-            recovery.current = source
-            if (more || retry) generation.current++
-            // A delta response from before a reset cannot retire that newer epoch.
-            if (store.get(mailContinuityAtom)?.epoch === before)
-              store.set(mailContinuityAtom, 'lost')
-            const missing = new Set(page.notFoundThreadIds)
-            const message =
-              'Gmail history could not be checked. Try again to reload this mail list.'
-            setList((previous) => {
-              const held = heldPage(previous, source)
-              return held === undefined
-                ? { kind: 'error', message }
-                : {
-                    ...held,
-                    threads: held.threads.filter(({ id }) => !missing.has(id)),
-                    nextPageToken: null,
-                    unreadableThreadIds: undefined,
-                    recoveryError: message,
-                  }
-            })
-            return
-          }
-          if (force && !page.unreadableThreadIds?.length) recovery.current = null
-          if (more || retry) generation.current++
-          setList((previous) => {
-            const held =
-              more || mode === 'refresh' || force ? heldPage(previous, source) : undefined
-            const rows = new Map((held?.threads ?? []).map((thread) => [thread.id, thread]))
-            for (const id of page.uiList?.removedIds ?? []) rows.delete(id)
-            for (const thread of page.threads) rows.set(thread.id, thread)
-            return {
-              ...page,
-              kind: 'ready',
-              source,
-              threads: [...rows.values()],
-            }
+      try {
+        const page = await googleCap.search(remote, {
+          ...params,
+          ...(force ? { refresh: true, expectedAccountSub: verifiedAccount! } : {}),
+          ...(append && previous.kind === 'ready' ? { pageToken: previous.nextPageToken! } : {}),
+          ...(supported
+            ? {
+                uiList: {
+                  owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
+                  request: {
+                    loadedIds: [
+                      ...new Set([
+                        ...(previous.kind === 'ready'
+                          ? previous.threads.map((thread) => thread.id)
+                          : []),
+                        ...owner.restorationIds,
+                      ]),
+                    ],
+                    ...(owner.cursor === undefined || owner.restorationIds.size > 0
+                      ? {}
+                      : { cursor: owner.cursor }),
+                    ...(refresh || force ? { refresh: true } : {}),
+                  },
+                },
+              }
+            : {}),
+        })
+        published = !page.historyRecoveryRequired
+        if (!valid()) return
+        if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
+        if (page.historyRecoveryRequired) {
+          owner.recovery = true
+          owner.cursor = undefined
+          if (store.get(mailContinuityAtom)?.epoch === before) store.set(mailContinuityAtom, 'lost')
+          const message = 'Gmail history could not be checked. Try again to reload this mail list.'
+          const missing = new Set(page.notFoundThreadIds)
+          paint(
+            previous.kind === 'ready'
+              ? {
+                  ...previous,
+                  threads: previous.threads.filter(({ id }) => !missing.has(id)),
+                  nextPageToken: null,
+                  unreadableThreadIds: undefined,
+                  recoveryError: message,
+                }
+              : { kind: 'error', message },
+          )
+          return
+        }
+        if (force && !page.unreadableThreadIds?.length) owner.recovery = false
+        if (!append) owner.cursor = page.uiList?.cursor
+        const retained =
+          (append || refresh || force) && previous.kind === 'ready' ? previous.threads : []
+        const rows = new Map(retained.map((thread) => [thread.id, thread]))
+        for (const id of [...(page.uiList?.removedIds ?? []), ...(page.notFoundThreadIds ?? [])])
+          rows.delete(id)
+        for (const thread of page.threads) rows.set(thread.id, thread)
+        for (const id of [
+          ...(page.uiList?.revalidatedIds ?? []),
+          ...(page.uiList?.removedIds ?? []),
+          ...(page.notFoundThreadIds ?? []),
+          ...page.threads.map((thread) => thread.id),
+        ])
+          owner.restorationIds.delete(id)
+        paint({
+          ...page,
+          kind: 'ready',
+          threads: [...rows.values()].sort(
+            (a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id),
+          ),
+          nextPageToken: page.nextPageToken,
+          syncedAt: page.syncedAt,
+        })
+        loadCounts()
+      } catch (cause) {
+        if (!valid()) return
+        if (append && !isDisconnected(cause) && codeOf(cause) !== 'FORBIDDEN')
+          setWriteError(explainWriteFailure(cause))
+        else if (kind === 'poll' && previous.kind === 'ready') paint(previous)
+        else
+          setListState({
+            owner,
+            value: isDisconnected(cause)
+              ? { kind: 'disconnected' }
+              : { kind: 'error', message: messageOf(cause, 'Could not load your mail.') },
           })
-        })
-        .catch((error: unknown) => {
-          if (!inScope()) return
-          if (!more || isDisconnected(error) || codeOf(error) === 'FORBIDDEN')
-            setList(failure(error))
-          else onPageError(explainWriteFailure(error))
-        })
-        .finally(() => {
-          if (resetting.current === source && force) resetting.current = null
-          // The snapshot can change continuity even if its list unmounted or
-          // changed its query while the request was in flight.
-          settle?.(published)
-          if (flight.current?.at === at) {
-            flight.current = null
-            paging.current = false
-            const next = queued.current
-            queued.current = null
-            if (next !== null) next()
+      } finally {
+        if (force) owner.resetting = false
+        settle?.(published)
+        if (owner.pendingRead === pendingRead) {
+          owner.pendingRead = null
+          owner.more = false
+          if (active()) setWorking(null)
+          if (active() && owner.reconcile && owner.writes === 0) {
+            owner.reconcile = false
+            void latestRead.current('manual')
           }
-          if (!inScope()) return
-          setWorking(null)
-        })
+        }
+      }
     },
     [
-      activeEnabled,
-      source,
-      scopeIsCurrent,
-      generation,
+      active,
+      remote,
+      account,
+      supported,
+      drafts,
+      owner,
+      params,
+      paint,
+      loadCounts,
       store,
       watchNotFound,
-      params,
-      call,
-      onPageError,
+      verifiedAccount,
       remoteRevision,
       accountRevision,
     ],
   )
-
-  const load = useCallback(() => read('load'), [read])
-  useEffect(() => {
-    const visibilityChanged = () => setDocumentVisible(!document.hidden)
-    document.addEventListener('visibilitychange', visibilityChanged)
-    return () => document.removeEventListener('visibilitychange', visibilityChanged)
-  }, [])
-  useEffect(() => {
-    if (!activeEnabled) return
-    const timer = window.setInterval(() => {
-      if (
-        (flight.current === null ||
-          flight.current.call !== call ||
-          flight.current.remoteRevision !== remoteRevision ||
-          flight.current.accountRevision !== accountRevision) &&
-        currentList.current.kind === 'ready' &&
-        !currentList.current.unreadableThreadIds?.length
-      )
-        read('refresh')
-    }, 30_000)
-    return () => window.clearInterval(timer)
-  }, [activeEnabled, read, call, remoteRevision, accountRevision])
-  useEffect(() => {
-    if (!activeEnabled) return
-    const previous = currentList.current
-    const previousSource = previous.kind === 'ready' ? (previous.source as typeof source) : null
-    if (
-      previousSource !== null &&
-      previousSource.currentSub === currentSub &&
-      previousSource.params === params
-    )
-      read('refresh')
-    else load()
+  const latestRead = useRef(read)
+  latestRead.current = read
+  useLayoutEffect(() => {
+    owner.live = true
     return () => {
-      if (flight.current !== null) queued.current = () => load()
+      owner.live = false
+      owner.restorationIds.clear()
+      owner.request++
     }
-  }, [activeEnabled, source, currentSub, read, load, accountRevision, call, remoteRevision, params])
+  }, [owner])
 
+  useEffect(() => {
+    const changed = () => setDocumentVisible(!document.hidden)
+    document.addEventListener('visibilitychange', changed)
+    return () => document.removeEventListener('visibilitychange', changed)
+  }, [])
+
+  useEffect(() => {
+    owner.visible = enabled
+    owner.activity++
+    if (enabled) {
+      setWorking(owner.more ? 'more' : null)
+      if (owner.list.kind === 'loading' || owner.reconcile) {
+        owner.reconcile = false
+        void latestRead.current(owner.list.kind === 'loading' ? 'initial' : 'manual')
+      }
+      loadCounts()
+    }
+    const timer = enabled
+      ? window.setInterval(() => {
+          if (account !== null) void latestRead.current('poll')
+        }, 30_000)
+      : undefined
+    return () => {
+      if (timer !== undefined) window.clearInterval(timer)
+      owner.visible = false
+      if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
+      owner.activity++
+      owner.countsRequest++
+      owner.categoryRequest++
+      for (const id of owner.undoToasts) toast.dismiss(id)
+      owner.undoToasts.clear()
+    }
+  }, [owner, enabled, account, loadCounts])
+
+  const invalidateRead = () => {
+    if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
+    return ++owner.revision
+  }
+
+  const write = async (
+    mutate: () => Promise<unknown>,
+    next: (threads: Summary[]) => Summary[] = (threads) => threads,
+    restorationIds: readonly string[] = [],
+  ): Promise<boolean> => {
+    if (!active()) return false
+    const snapshot = owner.list
+    const revision = invalidateRead()
+    owner.request++
+    owner.more = false
+    setWorking(null)
+    owner.writes++
+    setWriteError(null)
+    const updated = snapshot.kind === 'ready' ? next(snapshot.threads) : []
+    const updatedIds = new Set(updated.map((thread) => thread.id))
+    const removed =
+      snapshot.kind === 'ready'
+        ? snapshot.threads.filter((thread) => !updatedIds.has(thread.id)).map((thread) => thread.id)
+        : []
+    for (const id of restorationIds) owner.restorationIds.add(id)
+    if (restorationIds.length > 0) owner.reconcile = true
+    if (snapshot.kind === 'ready') paint({ ...snapshot, threads: updated })
+    try {
+      await mutate()
+      return active()
+    } catch (cause) {
+      if (current.current === owner && owner.live) {
+        if (removed.length > 0) {
+          for (const id of removed) owner.restorationIds.add(id)
+          owner.reconcile = true
+        } else if (owner.revision === revision) paint(snapshot)
+        else {
+          owner.cursor = undefined
+          owner.reconcile = true
+        }
+        setWriteError(explainWriteFailure(cause))
+      }
+      return false
+    } finally {
+      owner.writes--
+      if (active() && owner.writes === 0) {
+        loadCounts()
+        if (owner.reconcile && owner.pendingRead === null) {
+          owner.reconcile = false
+          void latestRead.current('manual')
+        }
+      }
+    }
+  }
   return {
-    list,
-    setList,
-    load,
-    refresh: () => read('refresh'),
-    loadMore: () => {
-      if (!paging.current && list.kind === 'ready' && list.nextPageToken !== null)
-        read('more', list.nextPageToken)
+    list: listState?.owner === owner ? listState.value : owner.list,
+    counts: countsState?.owner === owner ? countsState.value : null,
+    categoryCounts: categoryState?.owner === owner ? categoryState.value : null,
+    working,
+    writeError,
+    scope: key,
+    enabled,
+    reportError: (message: string | null) => setWriteError(message),
+    load: () => {
+      void read('manual')
+    },
+    refresh: () => {
+      void read('manual')
     },
     retryPartial: () => {
-      if (!paging.current && list.kind === 'ready' && list.unreadableThreadIds?.length)
-        read('retry')
+      if (
+        owner.pendingRead === null &&
+        owner.list.kind === 'ready' &&
+        owner.list.unreadableThreadIds?.length
+      )
+        void read('retry')
     },
-    working,
+    loadMore: () => {
+      void read('more')
+    },
+    loadCategoryCounts: () => {
+      activation.categories = true
+      loadCounts()
+    },
+    write,
+    offerRemovalUndo: (
+      kind: 'archive' | 'trash',
+      ids: readonly string[],
+      restore: (id: string) => Promise<unknown>,
+    ) => {
+      if (!active() || ids.length === 0) return
+      const subject = ids.length === 1 ? 'Thread' : `${ids.length} threads`
+      const id = toast(kind === 'archive' ? `${subject} archived` : `${subject} moved to Trash`, {
+        // This is the Undo toast lifetime, not an animation duration.
+        duration: Infinity,
+        closeButton: true,
+        onDismiss: (item) => {
+          owner.undoToasts.delete(item.id)
+        },
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            owner.undoToasts.delete(id)
+            void Promise.allSettled(ids.map((id) => write(() => restore(id), undefined, [id])))
+          },
+        },
+      })
+      owner.undoToasts.add(id)
+    },
+    markerChanged: (id: string, starred: boolean) => {
+      if (!active()) return
+      invalidateRead()
+      if (owner.list.kind === 'ready')
+        paint({
+          ...owner.list,
+          threads: owner.list.threads.map((thread) =>
+            thread.id === id ? { ...thread, starred } : thread,
+          ),
+        })
+    },
   }
 }

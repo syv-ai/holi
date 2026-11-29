@@ -50,7 +50,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   activeRemoteAtom,
@@ -126,12 +125,14 @@ interface MailCounts {
   total: number
 }
 
-export function MailView() {
+export function MailView({ visible = true }: { visible?: boolean }) {
   const { currentSub } = useGoogleAccount()
-  return <MailViewAccount key={currentSub ?? 'disconnected'} accountSub={currentSub} />
+  return (
+    <MailViewAccount key={currentSub ?? 'disconnected'} accountSub={currentSub} visible={visible} />
+  )
 }
 
-function MailViewAccount({ accountSub }: { accountSub: string | null }) {
+function MailViewAccount({ accountSub, visible }: { accountSub: string | null; visible: boolean }) {
   const [query, setQuery] = useState('')
   /** The query actually fetched, separate from the input so typing does not
    *  fire a request per keystroke against a rate-limited API. */
@@ -143,12 +144,9 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
   /** The thread's scroller. What actually moves when find steps to a match: the
    *  match itself is inside a frame that never scrolls. */
   const readerRef = useRef<HTMLDivElement>(null)
-  const [counts, setCounts] = useState<MailCounts | null>(null)
   /** The address book, fetched once and filtered locally, so completing from it
    *  does not cost a request per keystroke. */
   const [contacts, setContacts] = useState<MailAddress[]>([])
-  /** Why the last triage action did not stick. Cleared on the next attempt. */
-  const [writeError, setWriteError] = useState<string | null>(null)
   const threadReader = useMailThread()
   const {
     id: openId,
@@ -171,14 +169,6 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
    *  FROM. `null` before anything has been picked, when a shift-click can only
    *  mean "select this one". */
   const [anchor, setAnchor] = useState<string | null>(null)
-  /** Unread per Gmail tab. `null` until the picker is first opened: five
-   *  requests is too much for a dropdown nobody has touched. */
-  const [categoryCounts, setCategoryCounts] = useState<CategoryCounts | null>(null)
-  /**
-   * Bumped by everything that replaces the list, so a failed optimistic write
-   * knows whether its undo is still valid. See `write`.
-   */
-  const listGeneration = useRef(0)
   /** The inline composer's intent, or `null` when it is closed. */
   const [composing, setComposing] = useState<ComposeIntent | null>(null)
   const composerRef = useRef<MailComposerHandle | null>(null)
@@ -229,22 +219,29 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
     () => ({ query: submitted, category: filter, unread: unreadFilter, mailbox }),
     [submitted, filter, unreadFilter, mailbox],
   )
+  const mailList = useMailList({
+    remote,
+    account: accountSub,
+    visible,
+    drafts: showDrafts && !searching,
+    supported: !searching && !showDrafts,
+    params,
+    watchNotFound: threadReader.watchNotFound,
+  })
   const {
     list,
-    setList,
     load,
     refresh: refreshList,
     loadMore,
     retryPartial,
     working,
-  } = useMailList(
-    call,
-    params,
-    !showDrafts,
-    listGeneration,
-    setWriteError,
-    threadReader.watchNotFound,
-  )
+    counts,
+    categoryCounts,
+    write,
+    writeError,
+    loadCategoryCounts,
+    reportError: setWriteError,
+  } = mailList
 
   const markers = useMailMarkers({
     remote,
@@ -260,19 +257,10 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
     activeThreadId: openId,
     reconcile: (id) => markers.invalidate([id]),
     onFailure: (cause) => setWriteError(explainWriteFailure(cause)),
-    onChange: (id, state) => {
-      listGeneration.current++
-      setList((previous) =>
-        previous.kind === 'ready'
-          ? {
-              ...previous,
-              threads: previous.threads.map((thread) =>
-                thread.id === id ? { ...thread, starred: state.starred } : thread,
-              ),
-            }
-          : previous,
-      )
-    },
+    enabled: mailList.enabled,
+    scope: mailList.scope,
+    runMutation: (mutate) => mailList.write(mutate),
+    onChange: (id, state) => mailList.markerChanged(id, state.starred),
   })
   const openNote = useSetAtom(openDocumentAtom)
   const openSettingsSection = useSetAtom(openSettingsSectionAtom)
@@ -319,27 +307,6 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
     },
     [composeGate],
   )
-
-  /** The footer's numbers. One request, and a failure leaves the footer
-   *  numberless rather than the list broken. */
-  const loadCounts = useCallback(() => {
-    void call((r) => googleCap.mailCounts(r))
-      .then(setCounts)
-      .catch(() => setCounts(null))
-  }, [call])
-
-  useEffect(loadCounts, [loadCounts])
-
-  /**
-   * Unread per tab, **on demand**: five requests, not spent until the picker is
-   * first opened. Once opened, they refresh with everything else.
-   */
-  const loadCategoryCounts = useCallback(() => {
-    void call((r) => googleCap.categoryCounts(r))
-      .then(setCategoryCounts)
-      // The tabs still work with no numbers on them.
-      .catch(() => setCategoryCounts(null))
-  }, [call])
 
   /**
    * The address book, once per mount.
@@ -538,55 +505,6 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
     }, true)
   }
 
-  /**
-   * A write, painted immediately and undone if Google refuses.
-   *
-   * **Optimism belongs here and nowhere below.** A revert costs a re-render and
-   * nothing is persisted. `main` touches the cache only once Google has agreed,
-   * because a cached write Google refused is a divergence the `history.list`
-   * delta sync can never find.
-   *
-   * The whole previous list is the undo for a REFUSED write, rather than an
-   * inverse per operation: a removed row goes back at its index. The user's
-   * own Undo, after Google agreed, is the inverse capability (see
-   * `removeThreads`).
-   *
-   * Resolves `true` once Google has agreed.
-   */
-  const write = async (
-    mutate: () => Promise<unknown>,
-    next: (threads: ThreadSummary[]) => ThreadSummary[],
-  ): Promise<boolean> => {
-    if (list.kind !== 'ready') return false
-    const snapshot = list.threads
-    const at = ++listGeneration.current
-    setWriteError(null)
-    setList((previous) =>
-      previous.kind === 'ready' ? { ...previous, threads: next(previous.threads) } : previous,
-    )
-    try {
-      await mutate()
-      return true
-    } catch (err: unknown) {
-      /**
-       * The snapshot is only a valid undo while nothing else has touched the
-       * list. Otherwise (another write in flight, a refresh after an archive)
-       * restoring it would discard the other change, so re-read instead.
-       */
-      if (listGeneration.current === at) {
-        setList((previous) =>
-          previous.kind === 'ready' ? { ...previous, threads: snapshot } : previous,
-        )
-      } else {
-        load()
-      }
-      // A silent revert is indistinguishable from the click never registering
-      // (e.g. a grant missing `gmail.modify`), so always say why.
-      setWriteError(explainWriteFailure(err))
-      return false
-    }
-  }
-
   const setRead = (id: string, read: boolean) =>
     write(
       () => call((r) => googleCap['mark-read'](r, { id, unread: !read })),
@@ -640,20 +558,9 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
       ids.map((id) => removeThread(id, () => call((r) => googleCap[kind](r, { id })))),
     )
     const moved = ids.filter((_, index) => done[index])
-    if (moved.length === 0) return
-    const subject = moved.length === 1 ? 'Thread' : `${moved.length} threads`
-    toast(kind === 'archive' ? `${subject} archived` : `${subject} moved to Trash`, {
-      duration: Infinity,
-      closeButton: true,
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
-          void Promise.all(moved.map((id) => call((r) => inverse(r, { id }))))
-            .catch((err: unknown) => setWriteError(explainWriteFailure(err)))
-            .finally(load)
-        },
-      },
+    mailList.offerRemovalUndo(kind, moved, (id) => {
+      const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
+      return call((r) => inverse(r, { id }))
     })
   }
 
@@ -676,7 +583,7 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
   /**
    * Everything a thread can have done to it, passed to the row menu rather than
    * reimplemented there, so every action goes through `write`: the optimistic
-   * paint, the undo generation check, and `explainWriteFailure`.
+   * paint, authoritative reconciliation, and `explainWriteFailure`.
    */
   const threadActions: ThreadActions = {
     setRead,
@@ -878,10 +785,6 @@ function MailViewAccount({ accountSub }: { accountSub: string | null }) {
               onRefresh={() => {
                 markers.invalidate()
                 refreshList()
-                loadCounts()
-                // Only if already loaded: refresh must not be what first spends
-                // five requests on a dropdown.
-                if (categoryCounts !== null) loadCategoryCounts()
               }}
             />
           )}

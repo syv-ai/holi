@@ -740,8 +740,9 @@ test('concurrent flag refusal restores the refused row even when history only ch
     threads: [{ ...summary('a'), unread: true }, summary('b')],
     uiList: { ...checked.uiList, mode: 'coverage' as const },
   }
-  search.mockImplementation((_remote: string, params: { uiList?: { cursor?: unknown } }) =>
-    Promise.resolve(params.uiList?.cursor ? delta(['b'], ['a', 'b']) : coverage),
+  search.mockImplementation(
+    (_remote: string, params: { uiList?: { request: { cursor?: unknown } } }) =>
+      Promise.resolve(params.uiList?.request.cursor ? delta(['b'], ['a', 'b']) : coverage),
   )
   await act(async () => {
     refused.reject(new Error('Read change refused'))
