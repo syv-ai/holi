@@ -685,17 +685,15 @@ async function main() {
     const plist = join(artifact, 'Contents', 'Info.plist')
     const readPlist = async (key) =>
       (await command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim()
+    const installedMetadata = {
+      signatureVerified: afterSignature.stderr.includes(`TeamIdentifier=${team}`),
+      teamIdentifier: afterSignature.stderr.match(/TeamIdentifier=([A-Z0-9]+)/)?.[1],
+      sourceSha: await readPlist('HoliUpgradeSourceSha'),
+      version: await readPlist('HoliUpgradeVersion'),
+      bundleVersion: installedBuild,
+    }
     failureOperation = 'candidate-validate'
-    validateCandidateBundleMetadata(
-      {
-        signatureVerified: afterSignature.stderr.includes(`TeamIdentifier=${team}`),
-        teamIdentifier: afterSignature.stderr.match(/TeamIdentifier=([A-Z0-9]+)/)?.[1],
-        sourceSha: await readPlist('HoliUpgradeSourceSha'),
-        version: await readPlist('HoliUpgradeVersion'),
-        bundleVersion: installedBuild,
-      },
-      candidateTarget,
-    )
+    validateCandidateBundleMetadata(installedMetadata, candidateTarget)
   } else {
     assert(installedBuild === '276', 'installed version is not the verified target')
   }
