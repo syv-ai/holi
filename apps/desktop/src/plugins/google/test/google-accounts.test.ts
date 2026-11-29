@@ -24,6 +24,7 @@ import { GoogleTokenStore, type StoredGoogleAuth } from '../main/token-store'
 import type { LoopbackServer } from '../main/loopback-flow'
 import { GOOGLE_SCOPES } from '../main/session'
 import { GoogleApi } from '../main/api'
+import { googleConnectionId } from '../main/connection-id'
 
 const storage = {
   isEncryptionAvailable: () => true,
@@ -232,8 +233,9 @@ describe('sessionFor', () => {
 describe('refresh persistence', () => {
   it('persists narrowed scopes without dropping the grant client metadata', async () => {
     const authClient = { id: 'grant-client', secret: 'grant-secret', source: 'own' as const }
+    const grantId = googleConnectionId('$grant', authClient.id, 'sub-1')
     await store.write({
-      'sub-1': auth({
+      [grantId]: auth({
         expiresAt: NOW - 1,
         scopes: [...GOOGLE_SCOPES],
         client: authClient,
@@ -267,15 +269,31 @@ describe('refresh persistence', () => {
     })
     const session = (await accounts.sessionFor(VAULT))!
     await session.getAccessToken()
-
-    expect((await store.read())['sub-1']).toMatchObject({
-      accessToken: 'refreshed-access',
-      scopes: ['openid', 'email'],
-      client: authClient,
-      issuingClients: { [VAULT]: authClient },
-      legacyVaults: [VAULT],
-    })
     expect(session.missingScopes()).toContain('https://www.googleapis.com/auth/drive')
+
+    const reloaded = await createGoogleAccounts({
+      store,
+      vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+      listen: async () => ({
+        port: 1,
+        waitForRedirect: () => new Promise(() => {}),
+        close: () => {},
+      }),
+      openBrowser: async () => {},
+      clients: memoryClients({ id: 'client-1' }),
+      fetch: (async (url: string | URL, init: RequestInit) => {
+        if (String(url) !== 'https://oauth2.googleapis.com/token')
+          throw new Error('Unexpected request in the reloaded refresh fixture')
+        const body = new URLSearchParams(String(init.body))
+        expect(body.get('client_id')).toBe(authClient.id)
+        expect(body.get('client_secret')).toBe(authClient.secret)
+        return Response.json({ access_token: 'reloaded-access', expires_in: 3600 })
+      }) as typeof globalThis.fetch,
+      now: () => NOW + 3_660_001,
+    })
+    const reloadedSession = (await reloaded.sessionFor(VAULT))!
+    expect(reloadedSession.missingScopes()).toContain('https://www.googleapis.com/auth/drive')
+    await expect(reloadedSession.getAccessToken()).resolves.toBe('reloaded-access')
   })
 })
 

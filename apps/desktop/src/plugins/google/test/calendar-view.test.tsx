@@ -213,7 +213,9 @@ function render(ui: React.ReactElement) {
 
 beforeEach(() => {
   store = createStore()
-  statusMock.mockReset().mockResolvedValue({ account: { email: ME }, missingScopes: [] })
+  statusMock
+    .mockReset()
+    .mockResolvedValue({ account: { email: ME }, currentSub: '1', missingScopes: [] })
   allAccountsMock
     .mockReset()
     .mockResolvedValue({ accounts: [{ sub: '1', email: ME }], current: '1' })
@@ -805,6 +807,7 @@ describe('the calendar view', () => {
       const newAgenda = deferred<GoogleEvent[]>()
       agendaMock.mockClear().mockReturnValue(newAgenda.promise)
       allAccountsMock.mockResolvedValue({ accounts: [{ sub: '2', email: ME }], current: '2' })
+      statusMock.mockResolvedValue({ account: { email: ME }, currentSub: '2', missingScopes: [] })
       await act(async () => {
         if (changed === 'vault') store.set(activeRemoteAtom, nextRemote)
         else store.set(refreshGoogleAtom)
@@ -864,6 +867,11 @@ describe('the calendar view', () => {
     allAccountsMock.mockResolvedValue({
       accounts: [{ sub: mappedSub, email: ME }],
       current: mappedSub,
+    })
+    statusMock.mockResolvedValue({
+      account: { email: ME },
+      currentSub: mappedSub,
+      missingScopes: [],
     })
     await act(async () => cached.resolve())
     expect(screen.queryByText('Wrong cached workshop')).not.toBeInTheDocument()
@@ -1086,7 +1094,7 @@ describe('the calendar view', () => {
       sharing: [{ ...grant, status: 'already-accessible' }, refusal],
     } satisfies AttachEventFilesResult)
     finishConsentMock.mockImplementation(async () => {
-      statusMock.mockResolvedValue({ account: { email: ME }, missingScopes: [] })
+      statusMock.mockResolvedValue({ account: { email: ME }, currentSub: '1', missingScopes: [] })
       return { kind: 'granted' }
     })
     const shell = (settingsOpen: boolean) => (
@@ -1107,6 +1115,7 @@ describe('the calendar view', () => {
     expect(partial).toHaveTextContent(/at last check: guest access confirmed for 1/i)
     statusMock.mockResolvedValue({
       account: { email: ME },
+      currentSub: '1',
       missingScopes: ['https://www.googleapis.com/auth/drive'],
     })
     await user.click(within(partial).getByRole('button', { name: 'Open Connections' }))
