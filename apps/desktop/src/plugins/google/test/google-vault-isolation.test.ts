@@ -175,6 +175,62 @@ describe('Google vault isolation', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('allows fresh same-subject consent after Google definitively refuses revocation', async () => {
+    await clients.write(ownClient('machine'))
+    await tokenStore.write({ subject: grant })
+    await vaults.link('owner/one', grant.sub)
+    const transport = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith('/revoke'))
+        return Response.json({ error: 'invalid_token' }, { status: 400 })
+      const fields = new URLSearchParams(String(init?.body))
+      expect(fields.get('grant_type')).toBe('authorization_code')
+      return Response.json({
+        access_token: 'fresh-access',
+        refresh_token: 'fresh-refresh',
+        expires_in: 3600,
+        scope: grant.scopes.join(' '),
+        id_token: `header.${Buffer.from(JSON.stringify({ sub: grant.sub, email: grant.email })).toString('base64url')}.signature`,
+      })
+    })
+    const accounts = await manager({ fetch: transport })
+    await accounts.removeAccount('owner/one', accounts.list('owner/one')[0]!.sub)
+    expect(accounts.list('owner/one')).toEqual([])
+
+    const result = await (await accounts.connect('owner/one')).wait()
+    expect(result.kind).toBe('granted')
+    expect(accounts.list('owner/one')).toMatchObject([{ email: grant.email }])
+    expect(transport).toHaveBeenCalledTimes(2)
+  })
+
+  it('retires local access even when durable revocation fencing cannot be created', async () => {
+    await tokenStore.write({ subject: grant })
+    await vaults.link('owner/one', grant.sub)
+    vi.spyOn(tokenStore, 'beginRevocation').mockRejectedValueOnce(
+      new Error('revocation marker unavailable'),
+    )
+    const accounts = await createGoogleAccounts({
+      store: tokenStore,
+      vaults,
+      clients,
+      env: {},
+      listen: async () => ({
+        port: 1,
+        waitForRedirect: async () => ({ code: '', state: '' }),
+        close: () => {},
+      }),
+      openBrowser: async () => {},
+    })
+    await expect(
+      accounts.removeAccount('owner/one', accounts.list('owner/one')[0]!.sub),
+    ).rejects.toThrow('revocation marker unavailable')
+    expect(accounts.list('owner/one')).toEqual([])
+    expect(await tokenStore.read()).toEqual({})
+    tokenStore = new GoogleTokenStore(join(dir, 'tokens.enc'), syntheticSafeStorage)
+    vaults = createVaultAccounts(join(dir, 'vaults.json'))
+    const restarted = await manager()
+    expect(await restarted.sessionFor('owner/one')).toBeNull()
+  })
+
   it('keeps the newest vault client when an earlier read finishes late', async () => {
     await clients.writeVault('owner/one', ownClient('old'))
     let releaseOld!: (client: GoogleClient | null) => void

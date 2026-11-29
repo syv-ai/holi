@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { googleConnectionId } from './connection-id'
+import { VaultAccountLinkError } from './vault-accounts'
 /**
  * Who Holi is connected to at Google, and which vault uses whom.
  *
@@ -262,9 +263,7 @@ export async function createGoogleAccounts(
   >()
   const revokeUnusedGrant = async (
     refreshToken: string,
-    accountSub: string,
     subject: string,
-    clientId: string,
     owner: symbol,
   ): Promise<void> => {
     for (;;) {
@@ -272,7 +271,9 @@ export async function createGoogleAccounts(
       await serialize(async () => {
         // A later exchange may have issued tokens before its response arrived.
         // Re-check at admission, then wait outside the token-write hold.
-        if (connecting !== null && connecting.id !== owner && connecting.clientId === clientId) {
+        if (connecting !== null && connecting.id !== owner) {
+          // Google revocation is project-wide, so drain every other in-flight
+          // exchange, regardless of its OAuth client id.
           later = connecting.settled
           return
         }
@@ -281,14 +282,13 @@ export async function createGoogleAccounts(
         if (
           [...pendingGrants].some(
             ([sub, grant]) =>
-              (grant.refreshToken === refreshToken ||
-                (sub === accountSub && grant.clientId === clientId)) &&
+              (grant.refreshToken === refreshToken || grant.subject === subject) &&
               grant.epoch === accountEpoch(sub) &&
-              grant.owner === connecting?.id,
+              grant.owner !== owner,
           )
         )
           return
-        await revoke(refreshToken)
+        await revokeWithFence(refreshToken, subject)
       })
       if (later === undefined) return
       await later
@@ -533,7 +533,7 @@ export async function createGoogleAccounts(
           connecting?.id !== reservation.id ||
           (startingAccountEpochs.get(sub) ?? 0) !== accountEpoch(sub)
         if (stale() || revocationFences.has(subjectDigest(tokens.sub))) {
-          await revokeUnusedGrant(tokens.refreshToken, sub, tokens.sub, id, reservation.id)
+          await revokeUnusedGrant(tokens.refreshToken, tokens.sub, reservation.id)
           return { kind: 'cancelled' } as const
         }
         let accepted = false
@@ -548,9 +548,30 @@ export async function createGoogleAccounts(
         try {
           await serialize(async () => {
             if (stale()) return
-            const prior = accounts[sub]
+            const quarantined = Object.entries(accounts).filter(
+              ([, auth]) => auth.sub === tokens.sub && auth.pendingConsent === true,
+            )
+            const mappings = await deps.vaults.all()
+            const base = { ...accounts }
+            for (const [oldGrant, oldAuth] of quarantined) {
+              // Quarantined consent can have a different connection id when
+              // the replacement uses another OAuth client. Retire all its
+              // durable mappings before any replacement authorization publishes.
+              for (const [owner, selected] of Object.entries(mappings)) {
+                const oldClient = issuingClient(oldAuth, owner)
+                if (
+                  selected === oldAuth.sub ||
+                  selected === googleConnectionId(owner, oldClient.id, oldAuth.sub)
+                ) {
+                  await deps.vaults.unlinkVault(owner)
+                  connections.delete(owner)
+                }
+              }
+              delete base[oldGrant]
+            }
+            const prior = usable(accounts[sub]) ? accounts[sub] : undefined
             const next: GoogleAccounts = {
-              ...accounts,
+              ...base,
               [sub]: {
                 sub: tokens.sub,
                 legacyVaults: prior?.legacyVaults,
@@ -585,13 +606,27 @@ export async function createGoogleAccounts(
                 [sub]: { ...next[sub]!, pendingConsent: undefined },
               }
               await deps.store.write(published)
+              // Cancellation/removal can arrive while the final encrypted write
+              // is pending. Do not expose it unless the reservation still owns
+              // both the vault and grant epochs after persistence completes.
+              if (stale()) return
               accounts = published
               connections.set(remote, { grant: sub, id: connectionId })
               advanceAccountEpoch(sub)
               sessions.delete(sub)
               accepted = true
+            } catch (error) {
+              if (error instanceof VaultAccountLinkError && !error.rollbackProven) {
+                // The vault mapping may still authorize this staged row after
+                // restart. Keep the durable quarantine and suppress revocation.
+                accounts = next
+                advanceAccountEpoch(sub)
+                sessions.delete(sub)
+                uncertain = true
+              }
+              throw error
             } finally {
-              if (!accepted) {
+              if (!accepted && !uncertain) {
                 try {
                   await undoLink?.()
                   await deps.store.write(accounts)
@@ -612,7 +647,7 @@ export async function createGoogleAccounts(
         } finally {
           if (pendingGrants.get(sub)?.owner === reservation.id) pendingGrants.delete(sub)
           if (!accepted && !uncertain)
-            await revokeUnusedGrant(tokens.refreshToken, sub, tokens.sub, id, reservation.id)
+            await revokeUnusedGrant(tokens.refreshToken, tokens.sub, reservation.id)
           if (connecting?.id === reservation.id) connecting = null
         }
         if (!accepted) return { kind: 'cancelled' } as const
@@ -788,7 +823,15 @@ export async function createGoogleAccounts(
           body: new URLSearchParams({ token: refreshToken }).toString(),
           signal: AbortSignal.timeout(30_000),
         })
-        definitive = response.ok
+        if (response.ok) {
+          definitive = true
+        } else if (response.status === 400) {
+          const refusal: unknown = await response.json().catch(() => null)
+          definitive =
+            refusal !== null &&
+            typeof refusal === 'object' &&
+            (refusal as { error?: unknown }).error === 'invalid_token'
+        }
       } catch {
         // No response means Google may have accepted the request. Keep the
         // credential-free fence until a later explicit cleanup resolves it.
@@ -799,9 +842,8 @@ export async function createGoogleAccounts(
     return definitive
   }
 
-  async function revokeAccount(sub: string): Promise<void> {
-    const auth = accounts[sub]
-    if (auth === undefined) return
+  async function revokeAccount(auth: StoredGoogleAuth): Promise<void> {
+    const sub = googleConnectionId('$grant', grantClient(auth).id, auth.sub)
     // A Google subject may have grants issued by multiple clients. Removing
     // one vault must not revoke while any live or pending owner still uses it.
     const otherOwner =
@@ -810,21 +852,27 @@ export async function createGoogleAccounts(
       ) ||
       [...pendingGrants].some(([grant, pending]) => grant !== sub && pending.subject === auth.sub)
     if (otherOwner) return
-    const digest = subjectDigest(auth.sub)
+    await revokeWithFence(auth.refreshToken, auth.sub)
+  }
+
+  async function revokeWithFence(refreshToken: string, subject: string): Promise<void> {
+    const digest = subjectDigest(subject)
     const release = await deps.store.beginRevocation(digest)
     revocationFences.add(digest)
-    if (await revoke(auth.refreshToken)) {
+    if (await revoke(refreshToken)) {
       await release()
-      revocationFences.delete(digest)
+      revocationFences.clear()
+      for (const fence of await deps.store.readRevocationFences()) revocationFences.add(fence)
     }
   }
 
   async function removeAccount(sub: string): Promise<void> {
-    // Invalidate consent/refresh immediately, before any network wait. The
-    // marker remains if Google's outcome is unknown, fencing a later consent.
+    // Local authority and linked vault access are retired before marker I/O or
+    // network revocation can fail; retrying removal must remain possible.
     advanceAccountEpoch(sub)
-    await revokeAccount(sub)
+    const auth = accounts[sub]
     await dropAccount(sub)
+    if (auth !== undefined) await revokeAccount(auth)
   }
 
   async function dropAccount(sub: string): Promise<void> {

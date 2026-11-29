@@ -19,6 +19,17 @@ type VaultAccounts = Record<string, string>
 
 type VaultAccountBinding = { sub: string | null; revision: number }
 
+export class VaultAccountLinkError extends Error {
+  constructor(
+    message: string,
+    readonly rollbackProven: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+    this.name = 'VaultAccountLinkError'
+  }
+}
+
 export interface VaultAccountsStore {
   /** The account this vault uses, or null for one that has never connected. */
   subFor(remote: string): Promise<string | null>
@@ -128,19 +139,24 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
       await serial(async () => {
         previous = (await store.read())[remote]
         previousExpired = (await expired.read())[remote]
-        await publish((current) => ({ ...current, [remote]: sub }), remote)
         try {
+          await publish((current) => ({ ...current, [remote]: sub }), remote)
           await clearExpired((key) => key === remote)
         } catch (error) {
-          // Fail closed: do not advertise a link whose expired marker could
-          // not be cleared, and preserve the original failure if rollback fails.
+          // Fail closed and report whether the durable mapping was actually
+          // restored; callers must quarantine the grant if it was not.
           try {
             await publish((current) => restore(current, remote, previous), remote)
-          } catch {
-            // The mapping store itself is failing; callers must treat link as
-            // failed and never publish a connected session.
+          } catch (rollbackError) {
+            throw new VaultAccountLinkError(
+              'Google vault link failed and its rollback could not be proven',
+              false,
+              { cause: new AggregateError([error, rollbackError]) },
+            )
           }
-          throw error
+          throw new VaultAccountLinkError('Google vault link failed and was rolled back', true, {
+            cause: error,
+          })
         }
         owners.set(remote, owner)
       })
