@@ -84,7 +84,7 @@
   const requestPageHints = async (selector = 'body') => {
     page.focus()
     await pageEval(
-      `(() => { const target=document.querySelector(${JSON.stringify(selector)});target.tabIndex=-1;target.focus() })()`,
+      `(() => { const target=document.querySelector(${JSON.stringify(selector)});target.tabIndex=-1;target.focus({preventScroll:true}) })()`,
     )
     await captureFrame(page)
     await pageNativePress('Escape')
