@@ -629,17 +629,35 @@ export function createFrameAddressingRuntime(
     // The caller must verify its target hit/nonce before invoking this method.
     contents.focus()
     if (!currentGuard() || !isCurrentAddress(address)) return false
-    contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y,
+      button: 'left',
+      clickCount: 1,
+    })
     let released = false
     try {
       if (!currentGuard() || !isCurrentAddress(address)) return false
-      contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x,
+        y,
+        button: 'left',
+        clickCount: 1,
+      })
       released = true
       return true
     } finally {
       // Always release a dispatched button, including when the guard cancels.
       if (!released)
-        contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+        await send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        })
     }
   }
   async function verifyOwner(address: FrameAddress, selector: string): Promise<boolean> {
