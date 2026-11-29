@@ -52,15 +52,7 @@ let mailAccountSub = 'mail-view-account'
 const openVaultMock = vi.fn()
 const statusMock = vi.fn()
 const google: Record<string, (params: unknown) => unknown> = {
-  status: () => ({
-    account: {
-      sub: mailAccountSub,
-      email: mailAccountSub === 'mail-view-account' ? 'ada@syv.ai' : 'ada@home.test',
-    },
-    currentSub: mailAccountSub,
-    missingScopes: [],
-    needsReconnect: false,
-  }),
+  status: () => statusMock(),
   allAccounts: () => ({
     accounts: [
       { sub: 'mail-view-account', email: 'ada@syv.ai' },
