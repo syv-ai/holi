@@ -2426,15 +2426,19 @@ test('counts every match across the thread and steps through them', async () => 
   await user.type(await screen.findByRole('textbox', { name: /find in conversation/i }), 'budget')
 
   // Both messages, though `focusReader` left the whole thread COLLAPSED.
-  // Queried by role, not by text: "1/2" is also the position indicator.
-  expect(await screen.findByRole('status')).toHaveTextContent('1/2')
+  // Scope to the find UI's named live result, not the thread-position status.
+  expect(await screen.findByRole('status', { name: 'Match 1 of 2' })).toHaveTextContent('1/2')
 
   await user.keyboard('{Enter}')
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2/2'))
+  await waitFor(() =>
+    expect(screen.getByRole('status', { name: 'Match 2 of 2' })).toHaveTextContent('2/2'),
+  )
 
   // Wraps rather than stopping at the end.
   await user.keyboard('{Enter}')
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1/2'))
+  await waitFor(() =>
+    expect(screen.getByRole('status', { name: 'Match 1 of 2' })).toHaveTextContent('1/2'),
+  )
 })
 
 test('says so when nothing matches, rather than showing 0/0', async () => {
@@ -2458,7 +2462,9 @@ test('closing the find takes every mark with it', async () => {
   await focusReader(user)
   await user.keyboard('{Meta>}f{/Meta}')
   await user.type(await screen.findByRole('textbox', { name: /find in conversation/i }), 'budget')
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1/2'))
+  await waitFor(() =>
+    expect(screen.getByRole('status', { name: 'Match 1 of 2' })).toHaveTextContent('1/2'),
+  )
 
   await user.click(screen.getByRole('button', { name: 'Close find' }))
 
@@ -3047,6 +3053,9 @@ test('a normal reply replaces the open invitation with a fresh cancellation with
   })
 
   const user = userEvent.setup()
+  // This test's currentSub is account A even if an earlier test left the shared
+  // account read cached for B.
+  await getDefaultStore().set(refreshGoogleAtom)
   render(<MailView />)
   await user.click(await screen.findByRole('button', { name: /Q2 budget/ }))
   expect(await screen.findByText('Response: Accepted')).toBeVisible()

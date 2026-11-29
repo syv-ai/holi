@@ -18,6 +18,7 @@ import { resetMailImagesForTests } from '../renderer/mail-images'
 import { resetMailFramesForTests } from '../renderer/mail-frames'
 
 const searchMock = vi.fn()
+const statusMock = vi.fn()
 const threadMock = vi.fn()
 const draftsMock = vi.fn()
 const saveDraftMock = vi.fn()
@@ -60,13 +61,7 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 })
 
 const google: Record<string, (params: unknown, remote: string) => unknown> = {
-  status: () => ({
-    account:
-      accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
-    currentSub: accountSub || null,
-    missingScopes: [],
-    needsReconnect: false,
-  }),
+  status: (p) => statusMock(p),
   allAccounts: (_p, remote) => readAccountsMock(remote),
   connect: (_p, remote) => connectMock(remote),
   useAccount: (p) => useAccountMock(p),
@@ -235,6 +230,13 @@ const thread = {
 
 beforeEach(() => {
   searchMock.mockReset().mockResolvedValue(page([summary()]))
+  statusMock.mockReset().mockImplementation(() => ({
+    account:
+      accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
+    currentSub: accountSub || null,
+    missingScopes: [],
+    needsReconnect: false,
+  }))
   threadMock.mockReset().mockResolvedValue(thread)
   draftsMock.mockReset().mockResolvedValue([])
   saveDraftMock.mockReset().mockResolvedValue({ id: 'd-new' })
@@ -339,7 +341,7 @@ test('lists the inbox from Gmail with its sender, subject, tab and labels', asyn
   expect(within(row).getByText('Updates')).toBeInTheDocument()
   expect(within(row).getByText('Finance')).toBeInTheDocument()
   expect(within(row).getByRole('img', { name: 'Unread' })).toBeInTheDocument()
-  expect(searchMock).toHaveBeenCalledWith({})
+  expect(searchMock).toHaveBeenCalledWith(expect.objectContaining({ query: '' }))
 })
 
 test('readable mail metadata uses opaque semantic colors for rows, drafts, and attachments', async () => {
@@ -1164,7 +1166,7 @@ test.each([
 
     vi.useFakeTimers()
     try {
-      readAccountsMock.mockRejectedValue(new Error('Account information is temporarily unreadable'))
+      statusMock.mockRejectedValue(new Error('Account information is temporarily unreadable'))
       await act(async () => {
         getDefaultStore().set(refreshGoogleAtom)
         await vi.runAllTimersAsync()
@@ -1197,8 +1199,8 @@ test.each([
     const retry = getInvitation().getByRole('button', { name: 'Retry' })
     expect(retry).toBeEnabled()
 
-    let finishAccounts!: (result: Awaited<ReturnType<typeof googleCap.allAccounts>>) => void
-    readAccountsMock.mockImplementation(() => new Promise((resolve) => (finishAccounts = resolve)))
+    let finishStatus!: (result: Awaited<ReturnType<typeof googleCap.status>>) => void
+    statusMock.mockImplementation(() => new Promise((resolve) => (finishStatus = resolve)))
     const exact = deferred<typeof opened>()
     threadMock.mockImplementation(
       async ({ id, expectedAccountSub }: Parameters<typeof googleCap.thread>[1]) => {
@@ -1216,7 +1218,12 @@ test.each([
     await user.click(editor)
 
     await act(async () =>
-      finishAccounts({ accounts: [{ sub: 'a', email: 'ada@syv.ai' }], current: 'a' }),
+      finishStatus({
+        account: { email: 'ada@syv.ai' },
+        currentSub: 'a',
+        missingScopes: [],
+        needsReconnect: false,
+      }),
     )
     expect(await screen.findByRole('status', { name: 'Refreshing the thread' })).toBeVisible()
     expectUnverified()
@@ -1680,7 +1687,7 @@ test('keeps Google acceptance separate from a different response recorded after 
   expect(respondMock).toHaveBeenCalledTimes(1)
 })
 
-test('a response from a previous account opening cannot change the visible invite after A–B–A', async () => {
+test('a response from a previous vault opening cannot change the visible invite after A–B–A', async () => {
   searchMock.mockResolvedValue(page([summary({ hasInvite: true })]))
   invitationMock.mockResolvedValueOnce(invitations(invitation))
   invitationMock.mockImplementation(async (_remote, target) =>
@@ -1707,16 +1714,11 @@ test('a response from a previous account opening cannot change the visible invit
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
   await user.click(await screen.findByRole('button', { name: 'Decline' }))
   expect(screen.getByRole('button', { name: 'Maybe' })).toBeDisabled()
-  for (const [email, title] of [
-    ['ada@home.test', 'Another mailbox’s workshop'],
-    ['ada@syv.ai', 'Budget workshop'],
-  ] as const) {
-    await user.click(screen.getByRole('button', { name: /Google account/ }))
-    await user.click(await screen.findByRole('menuitem', { name: email }))
-    await screen.findByRole('button', { name: `Google account ${email}` })
-    await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
-    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument()
-  }
+  getDefaultStore().set(activeRemoteAtom, 'syv-ai/other-vault')
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Budget workshop' })).toBeNull())
+  getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  expect(await screen.findByRole('heading', { name: 'Budget workshop' })).toBeInTheDocument()
   await act(async () =>
     finish({
       outcome: 'sent',
@@ -1750,7 +1752,9 @@ test('the Unread tab asks Gmail for unread threads only', async () => {
 
   await user.click(screen.getByRole('tab', { name: 'Unread' }))
 
-  await waitFor(() => expect(searchMock).toHaveBeenLastCalledWith({ unread: true }))
+  await waitFor(() =>
+    expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ unread: true })),
+  )
 })
 
 test('search sends Gmail grammar on Enter and escapes the folder', async () => {
@@ -1760,10 +1764,14 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
 
   await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
   await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
-  await waitFor(() => expect(searchMock).toHaveBeenLastCalledWith({ mailbox: 'sent' }))
+  await waitFor(() =>
+    expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ mailbox: 'sent' })),
+  )
 
   await user.type(screen.getByRole('textbox', { name: 'Search mail' }), 'from:jane{Enter}')
-  await waitFor(() => expect(searchMock).toHaveBeenLastCalledWith({ query: 'from:jane' }))
+  await waitFor(() =>
+    expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'from:jane' })),
+  )
 })
 
 test('starred is one atomic navigation from Inbox and clears unread', async () => {
@@ -1775,7 +1783,9 @@ test('starred is one atomic navigation from Inbox and clears unread', async () =
 
   await user.click(screen.getByRole('tab', { name: 'Starred' }))
 
-  await waitFor(() => expect(searchMock).toHaveBeenLastCalledWith({ query: 'is:starred' }))
+  await waitFor(() =>
+    expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'is:starred' })),
+  )
   expect(screen.getByRole('tab', { name: 'Starred' })).toHaveAttribute('data-state', 'active')
 })
 
@@ -1881,7 +1891,7 @@ test('a failed load offers Try again, a disconnected one Connections', async () 
   expect(await screen.findByText('Google isn’t connected')).toBeInTheDocument()
 })
 
-test('the account menu does not reuse another vault’s Google account', async () => {
+test('the Google account menu opens connection management without switching machine accounts', async () => {
   const user = userEvent.setup()
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
@@ -1906,7 +1916,12 @@ test('compose opens the existing composer inline in the reader', async () => {
 test('a failed composition save blocks thread, folder, compose, and account navigation', async () => {
   const user = userEvent.setup()
   saveDraftMock.mockRejectedValue(new Error('offline'))
-  render(<MailShell />)
+  render(
+    <>
+      <MailShell />
+      <ConnectionsSection />
+    </>,
+  )
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
   const subject = await screen.findByRole('textbox', { name: 'Subject' })
@@ -1925,8 +1940,13 @@ test('a failed composition save blocks thread, folder, compose, and account navi
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
 
-  await user.click(screen.getByRole('button', { name: 'Google account ada@syv.ai' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'ada@home.test' }))
+  await user.click(screen.getByRole('button', { name: 'Disconnect this vault' }))
+  expect(
+    await screen.findByText(
+      /could not save your mail draft, so the Google account was not changed/i,
+    ),
+  ).toBeVisible()
+  expect(disconnectVaultMock).not.toHaveBeenCalled()
   expect(useAccountMock).not.toHaveBeenCalled()
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
 })
@@ -2366,7 +2386,7 @@ test('catch-up offers existing-session recovery and blocks another launch after 
   expect(agentStartMock).toHaveBeenCalledTimes(1)
 })
 
-test('catch-up admission survives Google account A-B-A while startup is pending', async () => {
+test('catch-up admission survives vault A-B-A while startup is pending', async () => {
   const user = userEvent.setup()
   let finish!: (value: { ok: false; message: string }) => void
   agentStartMock.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
@@ -2375,13 +2395,14 @@ test('catch-up admission survives Google account A-B-A while startup is pending'
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(1))
 
-  for (const email of ['ada@home.test', 'ada@syv.ai']) {
-    await user.click(screen.getByRole('button', { name: /Google account/ }))
-    await user.click(await screen.findByRole('menuitem', { name: email }))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Starting catch-up' })).toBeDisabled(),
-    )
-  }
+  getDefaultStore().set(activeRemoteAtom, 'syv-ai/other-vault')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Starting catch-up' })).toBeDisabled(),
+  )
+  getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Starting catch-up' })).toBeDisabled(),
+  )
   await user.click(screen.getByRole('button', { name: 'Starting catch-up' }))
   expect(agentStartMock).toHaveBeenCalledTimes(1)
   getDefaultStore().set(activeRemoteAtom, 'syv-ai/other')
@@ -2536,7 +2557,12 @@ test.each(['vault', 'account'] as const)(
       sessionId: 'owned-survivor',
       message: 'Cleanup unconfirmed',
     })
-    render(<MailShell />)
+    render(
+      <>
+        <MailShell />
+        {scope === 'account' && <ConnectionsSection />}
+      </>,
+    )
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Catch me up' }))
     await user.click(await screen.findByRole('button', { name: 'Stop surviving session' }))
@@ -2549,11 +2575,9 @@ test.each(['vault', 'account'] as const)(
       getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
       await screen.findByRole('button', { name: 'Confirming stop…' })
     } else {
-      for (const email of ['ada@home.test', 'ada@syv.ai']) {
-        await user.click(screen.getByRole('button', { name: /Google account/ }))
-        await user.click(await screen.findByRole('menuitem', { name: email }))
-        await screen.findByRole('button', { name: `Google account ${email}` })
-      }
+      await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
+      await screen.findByRole('button', { name: 'Connect' })
+      expect(screen.getByRole('button', { name: 'Confirming stop…' })).toBeDisabled()
     }
     finish({ ok: true })
     await screen.findByRole('button', { name: 'Stop surviving session' })
