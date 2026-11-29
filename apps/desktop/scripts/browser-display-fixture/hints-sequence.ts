@@ -1000,10 +1000,11 @@
       page.mainFrame.processId,
       'cross-origin fixture did not become an OOPIF',
     )
-    const labelsForChildren = async () => {
+    const labelsForChildren = async (previous: any) => {
       await until(() => {
         const snapshot = hintSnapshots.at(-1)
         return (
+          snapshot !== previous &&
           snapshot?.targets?.some((target: any) => target.label === 'Child cross-a') &&
           hintPresentations.some(
             (item) =>
@@ -1030,8 +1031,9 @@
         .filter((target: any) => target.key)
     }
     const requestDirect = async () => {
+      const previous = hintSnapshots.at(-1)
       await requestPageHints()
-      return labelsForChildren()
+      return labelsForChildren(previous)
     }
     let labels = await requestDirect()
     assert(
@@ -1106,8 +1108,9 @@
         ) === crossA,
       'OOPIF input mode readiness',
     )
+    const previousChildRequest = hintSnapshots.at(-1)
     await childPress('f')
-    labels = await labelsForChildren()
+    labels = await labelsForChildren(previousChildRequest)
     await childPress('Backspace')
     await childPress('Escape')
     await until(async () => (await hostHintCount()) === 0, 'child Escape retires shared labels')

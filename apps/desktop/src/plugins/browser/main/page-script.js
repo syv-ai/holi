@@ -706,7 +706,7 @@
   const onVimKey = (event) => {
     if (!event.isTrusted) return
     if (childEditing && !document.hasFocus()) return
-    if (!childEditing && onHintKey(event)) return
+    if (onHintKey(event)) return
     const target = event.target
     flushHostMutations()
     if (
