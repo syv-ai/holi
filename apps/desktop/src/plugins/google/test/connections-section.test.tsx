@@ -341,11 +341,11 @@ describe('ConnectionsSection', () => {
 
   it('keeps every account/client lifecycle change behind a successful draft flush', async () => {
     status.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+    await render()
     const unregister = registerBuffer(async () => {
       throw new Error('offline')
     })
     try {
-      await render()
       await userEvent.click(await screen.findByRole('button', { name: 'Connect' }))
       expect(await screen.findByRole('alert')).toBeInTheDocument()
       expect(connect).not.toHaveBeenCalled()
@@ -446,8 +446,7 @@ it('drops unsaved OAuth client fields when the active vault changes', async () =
   await user.click(screen.getByRole('button', { name: 'Change client…' }))
   await user.type(screen.getByLabelText('Client ID'), 'unsaved-vault-a.apps.googleusercontent.com')
   await user.type(screen.getByLabelText('Client secret'), 'synthetic-vault-a-secret')
-
-  act(() => store.set(activeRemoteAtom, 'syv-ai/second-vault'))
+  await vaultWorkflow(store).open('syv-ai/second-vault')
   await screen.findByText(/vault-b\.apps\.googleusercontent\.com/)
   expect(screen.queryByRole('dialog')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Change client…' }))

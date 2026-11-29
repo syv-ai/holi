@@ -251,14 +251,10 @@ export function useGoogleAccount(): GoogleAccountState {
     store.set(refreshGoogleAtom)
     await store.get(connectionAtom)
   }
-  const request = useAtomValue(googleAccountRevisionAtom)
   const connection = result?.connection
   return {
     account: connection?.account,
-    loading:
-      result === undefined ||
-      result.request !== request ||
-      (connection === undefined && !result.error),
+    loading: result === undefined || (connection === undefined && !result.error),
     readError: result?.error ?? false,
     missingScopes: connection?.missingScopes ?? [],
     needsReconnect: connection?.needsReconnect ?? false,
