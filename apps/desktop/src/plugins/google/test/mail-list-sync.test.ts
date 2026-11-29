@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { openGoogleCache, type GoogleCache } from '../main/cache'
 import { type ListThreadsOptions, type MailPage, type MailThreadSummary } from '../main/gmail'
-import type { MailListRequest } from '../main/mail-list-types'
+import type { MailListContext } from '../main/mail-list-types'
 import { syncThreads } from '../main/mail-sync'
 
 let dir: string
@@ -124,7 +124,7 @@ function gmail(query = 'in:inbox') {
 
 function sync(
   server: ReturnType<typeof gmail>,
-  request: MailListRequest,
+  request: MailListContext['request'],
   options: ListThreadsOptions = {},
 ) {
   return syncThreads(server.api, cache, options, undefined, {

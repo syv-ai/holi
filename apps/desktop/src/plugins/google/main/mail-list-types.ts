@@ -8,7 +8,7 @@ interface MailListCursor {
   historyId: string
 }
 
-export interface MailListRequest {
+interface MailListRequest {
   /** All rows held by the caller, including rows beyond the disk cache. */
   loadedIds: string[]
   cursor?: MailListCursor
