@@ -687,6 +687,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         githubFragmentedUserSeen = false
         githubClosestGroupFragmentMatch = false
         githubAncestorFragmentMatch = false
+        githubScopedMatch = false
         githubBlockingDialogSeen = account.content.contains(where: isDialog)
         let headings = account.content.indices.filter {
           account.content[$0].role == "AXHeading" && account.content[$0].name == "GitHub account"
@@ -772,9 +773,8 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         // being assembled. Only these still-current complete facts may assert success.
         let currentComplete = account.complete
         let currentNoDialog = !githubBlockingDialogSeen
-        if currentComplete && currentNoDialog {
-          githubAsserted = githubScopedMatch
-        } else {
+        githubAsserted = currentComplete && currentNoDialog && githubScopedMatch
+        if !currentComplete {
           githubFragmentedUserSeen = previousGithubDiagnostics.0
           githubClosestGroupFragmentMatch = previousGithubDiagnostics.1
           githubAncestorFragmentMatch = previousGithubDiagnostics.2
