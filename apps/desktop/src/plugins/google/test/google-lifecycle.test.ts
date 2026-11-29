@@ -42,13 +42,14 @@ let stop: (() => Promise<void>) | undefined
 let manager: GoogleAccountsManager
 let fetcher: ReturnType<typeof vi.fn<typeof fetch>>
 let listen: ReturnType<typeof vi.fn<() => Promise<LoopbackServer>>>
+let consentState: string
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'holi-google-lifecycle-'))
   fetcher = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input)
     const token = new Headers(init?.headers).get('Authorization') ?? ''
-    const identity = token.endsWith('two') ? 'two' : 'one'
+    const identity = token.endsWith('three') ? 'three' : token.endsWith('two') ? 'two' : 'one'
     if (url.includes('/token')) {
       const sub = new URLSearchParams(String(init?.body)).get('refresh_token')?.endsWith('two')
         ? 'two'
@@ -73,6 +74,7 @@ beforeEach(async () => {
     throw new Error(`unexpected synthetic Google request: ${url}`)
   })
   vi.stubGlobal('fetch', fetcher)
+  consentState = ''
   listen = vi.fn(async () => ({
     port: 1,
     waitForRedirect: () => new Promise(() => {}),
@@ -102,7 +104,9 @@ beforeEach(async () => {
     vaults,
     clients: createClientStore(join(dir, 'client.enc'), storage),
     listen,
-    openBrowser: async () => {},
+    openBrowser: async (url) => {
+      consentState = new URL(url).searchParams.get('state') ?? ''
+    },
     fetch: fetcher,
   })
   vi.mocked(createGoogleAccountsManager).mockReset().mockResolvedValue(manager)
@@ -318,11 +322,11 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
 
   it('never returns agenda rows for a stale account, from a live fetch or from cache', async () => {
     const r = await rig()
-    await r.enter(B)
-    const oldWindow = { ...WINDOW, expectedAccountSub: 'one' }
-    const newWindow = { ...WINDOW, expectedAccountSub: 'two' }
+    await Promise.all([r.enter(A), r.enter(B)])
+    const oldSub = (await manager.sessionFor(B))!.accountSub!
+    const oldWindow = { ...WINDOW, expectedAccountSub: oldSub }
     const oldAgenda = await r.call(B, 'agenda', oldWindow)
-    expect(oldAgenda).toEqual([expect.objectContaining({ title: 'one' })])
+    expect(oldAgenda).toEqual([expect.objectContaining({ title: 'two' })])
     await expect(r.call(B, 'agendaCached', oldWindow)).resolves.toEqual(oldAgenda)
 
     const original = fetcher.getMockImplementation()!
@@ -335,21 +339,45 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
       }
       return original(url, init)
     })
-    const pending = expect(r.call(B, 'agenda', oldWindow)).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-    })
+    const pending = expect(r.call(B, 'agenda', oldWindow)).rejects.toThrow(
+      /no longer connected|account changed/,
+    )
     await started.promise
     try {
-      await manager.link(B, 'two')
+      listen.mockImplementationOnce(async () => ({
+        port: 1,
+        waitForRedirect: async () => ({ code: 'replacement', state: consentState }),
+        close: vi.fn(),
+      }))
+      const originalFetch = fetcher.getMockImplementation()!
+      fetcher.mockImplementation(async (url, init) => {
+        if (String(url).includes('/token')) {
+          return Response.json({
+            access_token: 'access-three',
+            refresh_token: 'refresh-three',
+            expires_in: 3600,
+            scope: GOOGLE_SCOPES.join(' '),
+            id_token: `header.${Buffer.from(
+              JSON.stringify({ sub: 'three', email: 'three@example.test' }),
+            ).toString('base64url')}.signature`,
+          })
+        }
+        return originalFetch(url, init)
+      })
+      const replacement = await manager.connect(B)
+      await replacement.wait()
     } finally {
       gate.resolve()
       fetcher.mockImplementation(original)
     }
     await pending
+    const newWindow = { ...WINDOW, expectedAccountSub: (await manager.sessionFor(B))!.accountSub! }
+    expect(newWindow.expectedAccountSub).not.toBe(oldSub)
     const newAgenda = await r.call(B, 'agenda', newWindow)
-    expect(newAgenda).toEqual([expect.objectContaining({ title: 'two' })])
+    expect(newAgenda).toEqual([expect.objectContaining({ title: 'three' })])
     await expect(r.call(B, 'agendaCached', oldWindow)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(r.call(B, 'agendaCached', newWindow)).resolves.toEqual(newAgenda)
+    expect(await r.call(A, 'status')).toMatchObject({ account: { email: 'one@example.test' } })
   })
 
   it('drops a late agenda result after removal and does not recreate its cache', async () => {
