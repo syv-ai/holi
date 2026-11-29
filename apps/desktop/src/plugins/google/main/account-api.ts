@@ -8,7 +8,7 @@ export function accountApi(sub: string, sessionForSub: (sub: string) => GoogleSe
     if (session === null) throw new Error('that Google account is no longer connected')
     return new GoogleApi({
       accessToken: () => session.getAccessToken(),
-      beforeRequest: () => {
+      assertRequest: () => {
         if (sessionForSub(sub) !== session)
           throw new Error('that Google account is no longer connected')
       },

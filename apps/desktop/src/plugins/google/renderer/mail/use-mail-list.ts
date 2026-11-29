@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useAtomValue, useStore } from 'jotai'
+import { activeRemoteRevisionValueAtom } from '@/plugin-api'
+import { googleAccountRevisionAtom, mailContinuityAtom, useGoogleAccount } from '../account'
 import { toast } from 'sonner'
 import { googleCap } from '../google-cap'
-import { explainWriteFailure, isDisconnected, messageOf } from '../google-errors'
+import { codeOf, explainWriteFailure, isDisconnected, messageOf } from '../google-errors'
 
 type Page = Awaited<ReturnType<typeof googleCap.search>>
 type Summary = Page['threads'][number]
@@ -10,7 +13,7 @@ type Counts = Awaited<ReturnType<typeof googleCap.mailCounts>>
 type CategoryCounts = Awaited<ReturnType<typeof googleCap.categoryCounts>>
 type List =
   | { kind: 'loading' }
-  | { kind: 'ready'; threads: Summary[]; nextPageToken: string | null; syncedAt: string }
+  | (Page & { kind: 'ready'; recoveryError?: string })
   | { kind: 'disconnected' }
   | { kind: 'error'; message: string }
 
@@ -24,6 +27,7 @@ export function useMailList({
   drafts,
   supported,
   params,
+  watchNotFound,
 }: {
   remote: string | null
   account: string | null
@@ -31,9 +35,30 @@ export function useMailList({
   drafts: boolean
   supported: boolean
   params: Params
+  watchNotFound: () => (ids: readonly string[]) => void
 }) {
-  const activation = useMemo(() => ({ remote, account, categories: false }), [remote, account])
-  const key = JSON.stringify([remote, account, drafts, supported, params])
+  const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const accountRevision = useAtomValue(googleAccountRevisionAtom)
+  const store = useStore()
+  const verified = useGoogleAccount()
+  const verifiedAccount = !verified.loading && !verified.readError ? verified.currentSub : null
+  const [documentVisible, setDocumentVisible] = useState(() => !document.hidden)
+  const enabled = visible && documentVisible
+  const activation = useMemo(
+    () => ({ categories: false }),
+    // Counts activation survives query changes, not changes of actor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [remote, account, remoteRevision, accountRevision],
+  )
+  const key = JSON.stringify([
+    remote,
+    account,
+    remoteRevision,
+    accountRevision,
+    drafts,
+    supported,
+    params,
+  ])
   const owner = useMemo(
     () => ({
       key,
@@ -46,6 +71,8 @@ export function useMailList({
       categoryRequest: 0,
       pendingRead: null as { replaceOnInvalidation: boolean } | null,
       more: false,
+      recovery: false,
+      resetting: false,
       writes: 0,
       reconcile: false,
       // Failed removals and Undo must revalidate IDs no longer in the displayed slice.
@@ -64,11 +91,16 @@ export function useMailList({
     owner: typeof owner
     value: CategoryCounts | null
   }>()
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [working, setWorking] = useState<'more' | 'retry' | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
   const active = useCallback(
-    () => current.current === owner && owner.live && owner.visible,
-    [owner],
+    () =>
+      current.current === owner &&
+      owner.live &&
+      owner.visible &&
+      store.get(activeRemoteRevisionValueAtom) === remoteRevision &&
+      store.get(googleAccountRevisionAtom) === accountRevision,
+    [owner, store, remoteRevision, accountRevision],
   )
   const paint = useCallback(
     (value: List) => {
@@ -100,8 +132,8 @@ export function useMailList({
     }
   }, [active, owner, remote, account, activation])
   const read = useCallback(
-    async (kind: 'initial' | 'manual' | 'poll' | 'more'): Promise<void> => {
-      if (!active()) return
+    async (kind: 'initial' | 'manual' | 'poll' | 'more' | 'retry'): Promise<void> => {
+      if (!active() || owner.resetting) return
       if (remote === null) {
         paint({ kind: 'error', message: 'No vault is open.' })
         return
@@ -112,7 +144,13 @@ export function useMailList({
       }
       if (
         kind === 'poll' &&
-        (!supported || drafts || owner.pendingRead !== null || owner.more || owner.writes > 0)
+        (!supported ||
+          drafts ||
+          owner.pendingRead !== null ||
+          owner.more ||
+          owner.writes > 0 ||
+          owner.recovery ||
+          (owner.list.kind === 'ready' && !!owner.list.unreadableThreadIds?.length))
       )
         return
       if (owner.writes > 0) {
@@ -136,6 +174,15 @@ export function useMailList({
         loadCounts()
         return
       }
+      const force = kind === 'retry' || (kind === 'manual' && owner.recovery)
+      if (owner.recovery && !force && kind !== 'more') return
+      if (force && verifiedAccount === null) {
+        setListState({
+          owner,
+          value: { kind: 'error', message: 'Could not verify your Google account. Try again.' },
+        })
+        return
+      }
       const previous = owner.list
       const append = kind === 'more'
       const refresh = supported && previous.kind === 'ready' && !append
@@ -145,53 +192,96 @@ export function useMailList({
       const revision = owner.revision
       const activity = owner.activity
       const pendingRead = {
-        replaceOnInvalidation: kind === 'initial' || kind === 'manual' || previous.kind !== 'ready',
+        replaceOnInvalidation:
+          kind === 'initial' || kind === 'manual' || kind === 'retry' || previous.kind !== 'ready',
       }
       owner.pendingRead = pendingRead
       owner.more = append
-      setLoadingMore(append)
-      if (!append && kind !== 'poll') setListState({ owner, value: { kind: 'loading' } })
+      setWorking(append ? 'more' : kind === 'retry' ? 'retry' : null)
+      if (!append && kind !== 'poll' && kind !== 'retry')
+        setListState({ owner, value: { kind: 'loading' } })
       const valid = () =>
         active() &&
         owner.request === at &&
         owner.revision === revision &&
         owner.activity === activity
+      const before = store.get(mailContinuityAtom)?.epoch
+      if (force) {
+        owner.recovery = true
+        owner.resetting = true
+      }
+      const settle = force ? store.set(mailContinuityAtom, 'reset') : undefined
+      let published = false
+      const reportNotFound = watchNotFound()
       try {
         const page = await googleCap.search(remote, {
           ...params,
+          ...(force ? { refresh: true, expectedAccountSub: verifiedAccount! } : {}),
           ...(append && previous.kind === 'ready' ? { pageToken: previous.nextPageToken! } : {}),
           ...(supported
             ? {
                 uiList: {
-                  loadedIds: [
-                    ...new Set([
-                      ...(previous.kind === 'ready'
-                        ? previous.threads.map((thread) => thread.id)
-                        : []),
-                      ...owner.restorationIds,
-                    ]),
-                  ],
-                  ...(owner.cursor === undefined || owner.restorationIds.size > 0
-                    ? {}
-                    : { cursor: owner.cursor }),
-                  ...(refresh ? { refresh: true } : {}),
+                  owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
+                  request: {
+                    loadedIds: [
+                      ...new Set([
+                        ...(previous.kind === 'ready'
+                          ? previous.threads.map((thread) => thread.id)
+                          : []),
+                        ...owner.restorationIds,
+                      ]),
+                    ],
+                    ...(owner.cursor === undefined || owner.restorationIds.size > 0
+                      ? {}
+                      : { cursor: owner.cursor }),
+                    ...(refresh || force ? { refresh: true } : {}),
+                  },
                 },
               }
             : {}),
         })
+        published = !page.historyRecoveryRequired
         if (!valid()) return
+        if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
+        if (page.historyRecoveryRequired) {
+          owner.recovery = true
+          owner.cursor = undefined
+          if (store.get(mailContinuityAtom)?.epoch === before) store.set(mailContinuityAtom, 'lost')
+          const message = 'Gmail history could not be checked. Try again to reload this mail list.'
+          const missing = new Set(page.notFoundThreadIds)
+          paint(
+            previous.kind === 'ready'
+              ? {
+                  ...previous,
+                  threads: previous.threads.filter(({ id }) => !missing.has(id)),
+                  nextPageToken: null,
+                  unreadableThreadIds: undefined,
+                  recoveryError: message,
+                }
+              : { kind: 'error', message },
+          )
+          return
+        }
+        if (force && !page.unreadableThreadIds?.length) owner.recovery = false
         if (!append) owner.cursor = page.uiList?.cursor
-        const retained = (append || refresh) && previous.kind === 'ready' ? previous.threads : []
+        const retained =
+          (append || refresh || force) && previous.kind === 'ready' ? previous.threads : []
         const rows = new Map(retained.map((thread) => [thread.id, thread]))
-        for (const id of page.uiList?.removedIds ?? []) rows.delete(id)
+        for (const id of [...(page.uiList?.removedIds ?? []), ...(page.notFoundThreadIds ?? [])])
+          rows.delete(id)
         for (const thread of page.threads) rows.set(thread.id, thread)
+        const unreadable = new Set(page.unreadableThreadIds ?? [])
+        for (const id of unreadable) rows.delete(id)
         for (const id of [
-          ...(page.uiList?.revalidatedIds ?? []),
+          ...(page.uiList?.revalidatedIds ?? []).filter((id) => !unreadable.has(id)),
           ...(page.uiList?.removedIds ?? []),
-          ...page.threads.map((thread) => thread.id),
+          ...(page.notFoundThreadIds ?? []),
+          ...page.threads.map((thread) => thread.id).filter((id) => !unreadable.has(id)),
         ])
           owner.restorationIds.delete(id)
+        for (const id of unreadable) owner.restorationIds.add(id)
         paint({
+          ...page,
           kind: 'ready',
           threads: [...rows.values()].sort(
             (a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id),
@@ -202,7 +292,8 @@ export function useMailList({
         loadCounts()
       } catch (cause) {
         if (!valid()) return
-        if (append) setWriteError(explainWriteFailure(cause))
+        if (append && !isDisconnected(cause) && codeOf(cause) !== 'FORBIDDEN')
+          setWriteError(explainWriteFailure(cause))
         else if (kind === 'poll' && previous.kind === 'ready') paint(previous)
         else
           setListState({
@@ -212,10 +303,12 @@ export function useMailList({
               : { kind: 'error', message: messageOf(cause, 'Could not load your mail.') },
           })
       } finally {
+        if (force) owner.resetting = false
+        settle?.(published)
         if (owner.pendingRead === pendingRead) {
           owner.pendingRead = null
           owner.more = false
-          if (active()) setLoadingMore(false)
+          if (active()) setWorking(null)
           if (active() && owner.reconcile && owner.writes === 0) {
             owner.reconcile = false
             void latestRead.current('manual')
@@ -223,11 +316,26 @@ export function useMailList({
         }
       }
     },
-    [active, remote, account, supported, drafts, owner, params, paint, loadCounts],
+    [
+      active,
+      remote,
+      account,
+      supported,
+      drafts,
+      owner,
+      params,
+      paint,
+      loadCounts,
+      store,
+      watchNotFound,
+      verifiedAccount,
+      remoteRevision,
+      accountRevision,
+    ],
   )
   const latestRead = useRef(read)
   latestRead.current = read
-  useEffect(() => {
+  useLayoutEffect(() => {
     owner.live = true
     return () => {
       owner.live = false
@@ -237,17 +345,23 @@ export function useMailList({
   }, [owner])
 
   useEffect(() => {
-    owner.visible = visible
+    const changed = () => setDocumentVisible(!document.hidden)
+    document.addEventListener('visibilitychange', changed)
+    return () => document.removeEventListener('visibilitychange', changed)
+  }, [])
+
+  useEffect(() => {
+    owner.visible = enabled
     owner.activity++
-    if (visible) {
-      setLoadingMore(owner.more)
+    if (enabled) {
+      setWorking(owner.more ? 'more' : null)
       if (owner.list.kind === 'loading' || owner.reconcile) {
         owner.reconcile = false
         void latestRead.current(owner.list.kind === 'loading' ? 'initial' : 'manual')
       }
       loadCounts()
     }
-    const timer = visible
+    const timer = enabled
       ? window.setInterval(() => {
           if (account !== null) void latestRead.current('poll')
         }, 30_000)
@@ -262,7 +376,7 @@ export function useMailList({
       for (const id of owner.undoToasts) toast.dismiss(id)
       owner.undoToasts.clear()
     }
-  }, [owner, visible, account, loadCounts])
+  }, [owner, enabled, account, loadCounts])
 
   const invalidateRead = () => {
     if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
@@ -279,7 +393,7 @@ export function useMailList({
     const revision = invalidateRead()
     owner.request++
     owner.more = false
-    setLoadingMore(false)
+    setWorking(null)
     owner.writes++
     setWriteError(null)
     const updated = snapshot.kind === 'ready' ? next(snapshot.threads) : []
@@ -322,11 +436,24 @@ export function useMailList({
     list: listState?.owner === owner ? listState.value : owner.list,
     counts: countsState?.owner === owner ? countsState.value : null,
     categoryCounts: categoryState?.owner === owner ? categoryState.value : null,
-    loadingMore,
+    working,
     writeError,
+    scope: key,
+    enabled,
     reportError: (message: string | null) => setWriteError(message),
     load: () => {
       void read('manual')
+    },
+    refresh: () => {
+      void read('manual')
+    },
+    retryPartial: () => {
+      if (
+        owner.pendingRead === null &&
+        owner.list.kind === 'ready' &&
+        owner.list.unreadableThreadIds?.length
+      )
+        void read('retry')
     },
     loadMore: () => {
       void read('more')
@@ -344,6 +471,7 @@ export function useMailList({
       if (!active() || ids.length === 0) return
       const subject = ids.length === 1 ? 'Thread' : `${ids.length} threads`
       const id = toast(kind === 'archive' ? `${subject} archived` : `${subject} moved to Trash`, {
+        // This is the Undo toast lifetime, not an animation duration.
         duration: Infinity,
         closeButton: true,
         onDismiss: (item) => {
