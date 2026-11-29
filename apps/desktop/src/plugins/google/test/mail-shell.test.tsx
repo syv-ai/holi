@@ -40,7 +40,13 @@ const removeAccountMock = vi.fn()
 const setClientMock = vi.fn()
 let accountSub = 'a'
 let accountBinding = 1
-const toastMock = vi.fn()
+let toastSequence = 0
+const toastMock = Object.assign(
+  vi.fn((..._args: unknown[]) => `mail-undo-${++toastSequence}`),
+  {
+    dismiss: vi.fn(),
+  },
+)
 const openExternal = vi.fn()
 const { agentStartMock, agentStopMock, agentServiceMock, tasksAvailabilityMock } = vi.hoisted(
   () => ({
@@ -134,7 +140,9 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
 
 vi.mock('sonner', async (original) => ({
   ...(await original<typeof import('sonner')>()),
-  toast: (...args: unknown[]) => toastMock(...args),
+  toast: Object.assign((...args: unknown[]) => toastMock(...args), {
+    dismiss: (id?: string | number) => toastMock.dismiss(id),
+  }),
 }))
 
 vi.mock('@/lib/trpc', () => ({
@@ -279,7 +287,8 @@ beforeEach(() => {
   setClientMock.mockReset().mockResolvedValue({ ok: true })
   accountSub = 'a'
   accountBinding = 1
-  toastMock.mockReset()
+  toastMock.mockClear()
+  toastMock.dismiss.mockClear()
   openExternal.mockReset()
   validateBinding.mockReset().mockResolvedValue(undefined)
   agentStopMock.mockReset().mockResolvedValue({ ok: true })
@@ -341,13 +350,22 @@ test('lists the inbox from Gmail with its sender, subject, tab and labels', asyn
   expect(within(row).getByText('Updates')).toBeInTheDocument()
   expect(within(row).getByText('Finance')).toBeInTheDocument()
   expect(within(row).getByRole('img', { name: 'Unread' })).toBeInTheDocument()
-  expect(searchMock).toHaveBeenCalledWith(expect.objectContaining({ query: '' }))
+  expect(searchMock).toHaveBeenCalledWith(
+    expect.objectContaining({ uiList: expect.objectContaining({ owner: expect.any(String) }) }),
+  )
+  expect(searchMock.mock.calls[0]?.[0]).not.toHaveProperty('query')
 })
 
 test('readable mail metadata uses opaque semantic colors for rows, drafts, and attachments', async () => {
   searchMock.mockResolvedValue(
     page([
-      summary({ id: 'unread', unread: true, category: 'primary', labels: [] }),
+      summary({
+        id: 'unread',
+        subject: 'Q2 budget',
+        unread: true,
+        category: 'primary',
+        labels: [],
+      }),
       summary({
         id: 'read',
         unread: false,
@@ -373,8 +391,8 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   const list = await screen.findByRole('list', { name: 'Inbox' })
   const rows = within(list).getAllByRole('listitem')
   expect(rows).toHaveLength(2)
-  const unreadRow = rows[0]!
-  const readRow = rows[1]!
+  const unreadRow = rows.find((row) => within(row).queryByText('Q2 budget'))!
+  const readRow = rows.find((row) => within(row).queryByText('Filed report'))!
   for (const row of rows) {
     expect(
       [...row.querySelectorAll('*')].some((node) =>

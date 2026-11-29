@@ -25,7 +25,13 @@ const setStarredMock = vi.fn()
 const archiveMock = vi.fn()
 const trashMock = vi.fn()
 const untrashMock = vi.fn()
-const toastMock = vi.fn()
+let toastSequence = 0
+const toastMock = Object.assign(
+  vi.fn((..._args: unknown[]) => `mail-view-undo-${++toastSequence}`),
+  {
+    dismiss: vi.fn(),
+  },
+)
 const categoryCountsMock = vi.fn()
 const imageSendersMock = vi.fn()
 const setImagesFromAllSendersMock = vi.fn()
@@ -135,7 +141,9 @@ vi.mock('@/plugin-api', async (original) => {
 
 vi.mock('sonner', async (original) => ({
   ...(await original<typeof import('sonner')>()),
-  toast: (...args: unknown[]) => toastMock(...args),
+  toast: Object.assign((...args: unknown[]) => toastMock(...args), {
+    dismiss: (id?: string | number) => toastMock.dismiss(id),
+  }),
 }))
 
 vi.mock('@/lib/trpc', () => ({
@@ -274,6 +282,8 @@ async function frameOf(article: HTMLElement): Promise<Document> {
 
 beforeEach(() => {
   threadMock.mockReset()
+  toastMock.mockClear()
+  toastMock.dismiss.mockClear()
   mailAccountSub = 'mail-view-account'
   mailBindingRevision = 'view-binding-1'
   heldBindingValidation = undefined
@@ -2125,7 +2135,7 @@ test('a trash offers Undo, which puts the thread back through untrash', async ()
   await user.click(screen.getByRole('button', { name: 'Move this thread to trash' }))
 
   await waitFor(() => expect(toastMock).toHaveBeenCalled())
-  const [message, options] = toastMock.mock.calls.at(-1) as [
+  const [message, options] = toastMock.mock.calls.at(-1) as unknown as [
     string,
     { action: { label: string; onClick: () => void } },
   ]
@@ -2610,7 +2620,15 @@ test('forgets a selected thread that is no longer in the list', async () => {
   expect(await screen.findByText('2 selected')).toBeInTheDocument()
 
   // t1 goes away underneath the selection.
-  threadMock.mockResolvedValue(page([summary({ id: 't2', subject: 'Two' })]))
+  threadMock.mockResolvedValue({
+    ...page([summary({ id: 't2', subject: 'Two' })]),
+    uiList: {
+      mode: 'delta',
+      cursor: { version: 1, owner: 'test', key: 'inbox', historyId: '2' },
+      removedIds: ['t1'],
+      revalidatedIds: ['t2'],
+    },
+  })
   await user.click(screen.getByRole('button', { name: 'Clear selection' }))
   await user.click(await screen.findByRole('button', { name: 'Refresh mail' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: /One/ })).toBeNull())
@@ -2841,18 +2859,23 @@ test('a failed write does not roll back a refresh that landed while it was in fl
   await user.click(await screen.findByRole('button', { name: /Q2 budget/ }))
   await waitFor(() => expect(setReadMock).toHaveBeenCalled())
 
-  // A refresh lands with different mail entirely.
-  threadMock.mockResolvedValue(page([{ ...summary(), id: 't9', subject: 'Newer thing' }]))
+  // The list API supplies a newer authoritative result after the failed write settles.
+  threadMock.mockResolvedValue({
+    ...page([{ ...summary(), id: 't9', subject: 'Newer thing' }]),
+    uiList: {
+      mode: 'delta',
+      cursor: { version: 1, owner: 'test', key: 'inbox', historyId: '2' },
+      removedIds: ['t1'],
+      revalidatedIds: ['t9'],
+    },
+  })
   await user.click(screen.getByRole('button', { name: 'Refresh mail' }))
-  await screen.findByRole('button', { name: /Newer thing/ })
-
   refuse(new Error('this Google permission was not granted'))
 
-  // The stale snapshot must not come back.
+  // The stale snapshot must not come back, and the queued refresh must win.
   expect(await screen.findByText(/Reconnect Google in settings/)).toBeInTheDocument()
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: /Newer thing/ })).toBeInTheDocument(),
-  )
+  expect(await screen.findByRole('button', { name: /Newer thing/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Q2 budget/ })).not.toBeInTheDocument()
 })
 
 test('reads the refusal from the code, not from Google’s prose', async () => {
