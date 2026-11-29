@@ -211,16 +211,21 @@ export class GoogleApi {
 
     if (!res.ok) {
       const error = await classify(res)
-      if (
+      const uncertain =
         (reserveDispatch || this.#deps.assertRequest) &&
         (error.status === 408 ||
           error.status >= 500 ||
           (method !== 'PATCH' && this.#deps.assertRequest !== undefined && error.status === 404))
-      ) {
-        throw new GoogleWriteUncertainError(error)
+      try {
+        this.#deps.assertRequest?.()
+      } catch (ownershipError) {
+        if (uncertain) throw new GoogleWriteUncertainError(error)
+        throw ownershipError
       }
+      if (uncertain) throw new GoogleWriteUncertainError(error)
       throw error
     }
+    this.#deps.assertRequest?.()
     return res
   }
 
@@ -291,7 +296,9 @@ export class GoogleApi {
     )
     // The catch is the design, not defensiveness: past this line Google has
     // already done the thing.
-    return await res.json().catch(() => null)
+    const answer = await res.json().catch(() => null)
+    this.#deps.assertRequest?.()
+    return answer
   }
 
   /**
@@ -323,6 +330,7 @@ export class GoogleApi {
   ): Promise<unknown> {
     const res = await this.#write(method, url, body, validate)
     const text = await res.text().catch(() => '')
+    this.#deps.assertRequest?.()
     if (text === '') return null
     try {
       return JSON.parse(text) as unknown
