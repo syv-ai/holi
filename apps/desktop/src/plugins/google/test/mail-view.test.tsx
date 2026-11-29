@@ -58,6 +58,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
       sub: mailAccountSub,
       email: mailAccountSub === 'mail-view-account' ? 'ada@syv.ai' : 'ada@home.test',
     },
+    currentSub: mailAccountSub,
     missingScopes: [],
   }),
   allAccounts: () => ({

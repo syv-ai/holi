@@ -63,6 +63,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   status: () => ({
     account:
       accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
+    currentSub: accountSub || null,
     missingScopes: [],
     needsReconnect: false,
   }),
@@ -301,8 +302,7 @@ afterEach(() => {
   delete window.holi
 })
 
-test('retained mail saves before Settings changes the Google account and keeps the draft on failure', async () => {
-  let finishLink!: () => void
+test('retained mail saves before disconnecting this vault and keeps the draft on failure', async () => {
   const user = userEvent.setup()
   render(
     <>
@@ -316,31 +316,17 @@ test('retained mail saves before Settings changes the Google account and keeps t
   await user.type(editor, 'still here')
 
   saveDraftMock.mockRejectedValueOnce(new Error('offline'))
-  await user.click(await screen.findByRole('button', { name: 'Use in this vault' }))
+  await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(/draft.*not changed/i)
-  expect(useAccountMock).not.toHaveBeenCalled()
+  expect(disconnectVaultMock).not.toHaveBeenCalled()
   expect(editor).toHaveValue('still here')
+  expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeInTheDocument()
 
-  useAccountMock.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishLink = () => {
-          accountSub = 'b'
-          resolve({ ok: true })
-        }
-      }),
-  )
-  await user.click(screen.getByRole('button', { name: 'Use in this vault' }))
-  await waitFor(() => expect(saveDraftMock).toHaveBeenCalledTimes(2))
+  await user.click(screen.getByRole('button', { name: 'Disconnect this vault' }))
+  await waitFor(() => expect(disconnectVaultMock).toHaveBeenCalledTimes(1))
   expect(saveDraftMock.mock.calls.at(-1)![0]).toMatchObject({ mail: { subject: 'still here' } })
-  await waitFor(() => expect(editor).toBeDisabled())
-  finishLink()
-  await waitFor(() => expect(useAccountMock).toHaveBeenCalledTimes(1))
-  expect(accountSub).toBe('b')
-  expect(
-    await screen.findByRole('button', { name: 'Google account ada@home.test' }),
-  ).toBeInTheDocument()
-  expect(saveDraftMock.mock.calls.at(-1)![0]).toMatchObject({ mail: { subject: 'still here' } })
+  expect(await screen.findByRole('button', { name: 'Google account' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
 })
 
 test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
@@ -1895,15 +1881,15 @@ test('a failed load offers Try again, a disconnected one Connections', async () 
   expect(await screen.findByText('Google isn’t connected')).toBeInTheDocument()
 })
 
-test('the account menu switches the vault to another connected account', async () => {
+test('the account menu does not reuse another vault’s Google account', async () => {
   const user = userEvent.setup()
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
   await user.click(await screen.findByRole('button', { name: 'Google account ada@syv.ai' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'ada@home.test' }))
-
-  expect(useAccountMock).toHaveBeenCalledWith({ sub: 'b' })
+  expect(await screen.findByRole('menuitem', { name: 'Manage connections' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'ada@home.test' })).toBeNull()
+  expect(useAccountMock).not.toHaveBeenCalled()
 })
 
 test('compose opens the existing composer inline in the reader', async () => {
