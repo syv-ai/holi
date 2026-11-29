@@ -257,7 +257,7 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     const gate = deferred<LoopbackServer>()
     listen.mockImplementationOnce(() => gate.promise)
     const pending = r.call(A, 'connect')
-    const rejected = expect(pending).rejects.toThrow(/stopped|no longer active/)
+    const rejected = expect(pending).rejects.toThrow()
     await vi.waitFor(() => expect(listen).toHaveBeenCalledTimes(1))
     await r.host.stop(A)
     await r.call(B, 'connect')

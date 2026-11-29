@@ -48,7 +48,6 @@ import {
   SquarePen,
   Star,
   Trash2,
-  Video,
   X,
 } from 'lucide-react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -64,6 +63,7 @@ import {
   openExternal,
 } from '@/plugin-api'
 import { buildSummarizePrompt } from './summarize-prompt'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -98,6 +98,9 @@ import {
 import type { ComposeIntent } from './compose-intent'
 import { listStamp, messageStamp } from './mail-stamp'
 import type { MailAddress, MailAttachment as Attachment, ThreadMessage } from './mail-types'
+import { MailPartialAlert } from './mail/mail-partial-alert'
+import { useMailList } from './mail/use-mail-list'
+import { useMailThread } from './mail/use-mail-thread'
 import { googleCap } from './google-cap'
 import { explainWriteFailure } from './google-errors'
 import { TASKS_CREATE, tasksCreateCap } from './tasks-cap'
@@ -105,47 +108,9 @@ import { useGoogleAccount } from './account'
 import { useMailMarkers } from './use-mail-markers'
 import { useMailMarkerActions } from './use-mail-marker-actions'
 import { MailMarkerRetry, MailMarkerStatus } from './mail-marker-icon'
-import { useMailList } from './mail/use-mail-list'
+import { MailInvitation } from './mail/mail-invitation'
 
-interface ThreadSummary {
-  id: string
-  subject: string
-  from: MailAddress
-  date: string
-  snippet: string
-  unread: boolean
-  /** The last message is one the user sent: replied, waiting on them. */
-  answered: boolean
-  messageCount: number
-  webUrl: string
-  starred: boolean
-  important: boolean
-  /** An unsent draft sits in this thread. */
-  hasDraft: boolean
-  category: MailCategory | null
-  /** A calendar invite is attached somewhere in the thread. Resolved in main by
-   *  one scoped query, not by inflating the summary fetch. See `fetchInviteIds`. */
-  hasInvite: boolean
-  /** User label names, already resolved in main. */
-  labels: string[]
-  unsubscribeUrl: string | null
-}
-
-/**
- * The meeting a thread turned out to be about. Mirrors `ThreadMeeting` in
- * `main/google/invite.ts`.
- *
- * `conferenceUrl` is null for a meeting with no video call; the whole value
- * being null means there is no such meeting on the calendar.
- */
-interface ThreadMeeting {
-  eventId: string
-  title: string
-  start: string
-  end: string
-  conferenceUrl: string | null
-  htmlLink: string
-}
+type ThreadSummary = Awaited<ReturnType<typeof googleCap.search>>['threads'][number]
 
 interface Thread {
   id: string
@@ -160,7 +125,7 @@ interface MailCounts {
   total: number
 }
 
-export function MailView({ visible = true }: { visible?: boolean } = {}) {
+export function MailView({ visible = true }: { visible?: boolean }) {
   const { currentSub } = useGoogleAccount()
   return (
     <MailViewAccount key={currentSub ?? 'disconnected'} accountSub={currentSub} visible={visible} />
@@ -182,18 +147,14 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
   /** The address book, fetched once and filtered locally, so completing from it
    *  does not cost a request per keystroke. */
   const [contacts, setContacts] = useState<MailAddress[]>([])
-  const [open, setOpen] = useState<Thread | null>(null)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const threadReader = useMailThread()
+  const {
+    id: openId,
+    thread: open,
+    error: threadError,
+    refreshing: threadRefreshing,
+  } = threadReader
   const [openSummary, setOpenSummary] = useState<ThreadSummary | null>(null)
-  /**
-   * The meeting the open thread is about, once main has matched its invite to a
-   * calendar event. Null until then, and for every thread that is not a meeting.
-   *
-   * **Keyed by the thread it was asked about.** The answer can land after the
-   * reader has moved on; without the key the next thread would inherit the
-   * previous one's Join button.
-   */
-  const [meeting, setMeeting] = useState<(ThreadMeeting & { threadId: string }) | null>(null)
   /**
    * Where the list is pointed: a tab, Sent, or Drafts. One union so that
    * impossible places like "Drafts, filtered to Promotions" cannot be expressed.
@@ -208,7 +169,7 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
    *  FROM. `null` before anything has been picked, when a shift-click can only
    *  mean "select this one". */
   const [anchor, setAnchor] = useState<string | null>(null)
-  /** The inline composer's intent, or null when it is closed. */
+  /** The inline composer's intent, or `null` when it is closed. */
   const [composing, setComposing] = useState<ComposeIntent | null>(null)
   const composerRef = useRef<MailComposerHandle | null>(null)
   const composeGate = useRef(new ComposeSessionGate()).current
@@ -238,6 +199,69 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
       remote === null ? Promise.reject(new Error('No vault is open.')) : work(remote),
     [remote],
   )
+  const showDrafts = view.kind === 'drafts'
+  const searching = submitted !== ''
+
+  /**
+   * What actually narrows the request.
+   *
+   * **A search escapes the place it was started from**, tab and mailbox alike,
+   * as Gmail's own search does. ANDing either onto a query silently narrows it.
+   *
+   * `unread` is a *state*, not a place, so it survives a search. It is dropped
+   * for Sent and Drafts, where it does not apply.
+   */
+  const filter = searching || view.kind !== 'category' ? undefined : (view.category ?? undefined)
+  const mailbox = searching || view.kind !== 'sent' ? undefined : ('sent' as const)
+  const unreadFilter = view.kind === 'category' && unreadOnly ? true : undefined
+
+  const params = useMemo(
+    () => ({ query: submitted, category: filter, unread: unreadFilter, mailbox }),
+    [submitted, filter, unreadFilter, mailbox],
+  )
+  const mailList = useMailList({
+    remote,
+    account: accountSub,
+    visible,
+    drafts: showDrafts && !searching,
+    supported: !searching && !showDrafts,
+    params,
+    watchNotFound: threadReader.watchNotFound,
+  })
+  const {
+    list,
+    load,
+    refresh: refreshList,
+    loadMore,
+    retryPartial,
+    working,
+    counts,
+    categoryCounts,
+    write,
+    writeError,
+    loadCategoryCounts,
+    reportError: setWriteError,
+  } = mailList
+
+  const markers = useMailMarkers({
+    remote,
+    accountSub,
+    ids: [
+      ...(list.kind === 'ready' ? list.threads.map((thread) => thread.id) : []),
+      ...(openId === null ? [] : [openId]),
+    ],
+  })
+  const markerActions = useMailMarkerActions({
+    remote,
+    accountSub,
+    activeThreadId: openId,
+    reconcile: (id) => markers.invalidate([id]),
+    onFailure: (cause) => setWriteError(explainWriteFailure(cause)),
+    enabled: mailList.enabled,
+    scope: mailList.scope,
+    runMutation: (mutate) => mailList.write(mutate),
+    onChange: (id, state) => mailList.markerChanged(id, state.starred),
+  })
   const openNote = useSetAtom(openDocumentAtom)
   const openSettingsSection = useSetAtom(openSettingsSectionAtom)
   /** Where Google is connected: the Connections section of Settings. */
@@ -283,66 +307,6 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
     },
     [composeGate],
   )
-
-  const showDrafts = view.kind === 'drafts'
-  const searching = submitted !== ''
-
-  /**
-   * What actually narrows the request.
-   *
-   * **A search escapes the place it was started from**, tab and mailbox alike,
-   * as Gmail's own search does. ANDing either onto a query silently narrows it.
-   *
-   * `unread` is a *state*, not a place, so it survives a search. It is dropped
-   * for Sent and Drafts, where it does not apply.
-   */
-  const filter = searching || view.kind !== 'category' ? undefined : (view.category ?? undefined)
-  const mailbox = searching || view.kind !== 'sent' ? undefined : ('sent' as const)
-  const unreadFilter = view.kind === 'category' && unreadOnly ? true : undefined
-
-  const params = useMemo(
-    () => ({ query: submitted, category: filter, unread: unreadFilter, mailbox }),
-    [submitted, filter, unreadFilter, mailbox],
-  )
-  const mailList = useMailList({
-    remote,
-    account: accountSub,
-    visible,
-    drafts: showDrafts && !searching,
-    supported: !searching && !showDrafts,
-    params,
-  })
-  const {
-    list,
-    counts,
-    categoryCounts,
-    loadingMore,
-    writeError,
-    load,
-    loadMore,
-    write,
-    loadCategoryCounts,
-    reportError: setWriteError,
-  } = mailList
-  const markers = useMailMarkers({
-    remote,
-    accountSub,
-    ids: [
-      ...(list.kind === 'ready' ? list.threads.map((thread) => thread.id) : []),
-      ...(openId === null ? [] : [openId]),
-    ],
-  })
-  const markerActions = useMailMarkerActions({
-    scope: JSON.stringify([view, unreadOnly, submitted]),
-    enabled: visible,
-    remote,
-    accountSub,
-    activeThreadId: openId,
-    reconcile: (id) => markers.invalidate([id]),
-    onFailure: (cause) => setWriteError(explainWriteFailure(cause)),
-    runMutation: (mutate) => mailList.write(mutate),
-    onChange: (id, state) => mailList.markerChanged(id, state.starred),
-  })
 
   /**
    * The address book, once per mount.
@@ -500,15 +464,16 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
     setContinuing(undefined)
     setDraftsGeneration((generation) => generation + 1)
 
-    if (!sent || open === null || composing === null || composing.kind === 'new') return
-    const threadId = open.id
-    const originRemote = remoteRef.current
-    void call((r) => googleCap.thread(r, { id: threadId }))
-      .then((thread) => {
-        if (originRemote === store.get(activeRemoteAtom) && remoteRef.current === originRemote)
-          setOpen(thread)
-      })
-      .catch(() => undefined)
+    if (
+      !sent ||
+      open === null ||
+      composing === null ||
+      composing.kind === 'new' ||
+      composing.threadId !== open.id ||
+      !threadReader.actorIsCurrent()
+    )
+      return
+    threadReader.fetchThread(open.id, 'refresh')
     load()
   }
 
@@ -533,23 +498,8 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
       composerRef.current = null
       // A find bar left open would count matches in the previous thread.
       setFindOpen(false)
-      setOpenId(thread.id)
       setOpenSummary(thread)
-      setOpen(null)
-      setMeeting(null)
-      void call((r) => googleCap.thread(r, { id: thread.id }))
-        .then(setOpen)
-        .catch(() => setOpenId(null))
-      // Only for a thread the list already says holds an `.ics`, to avoid two
-      // requests per open. A failure is swallowed deliberately: the badge still
-      // says this is a meeting, and a convenience lookup does not merit a banner.
-      if (thread.hasInvite) {
-        void call((r) => googleCap.meeting(r, { id: thread.id }))
-          .then((found) => {
-            if (found !== null) setMeeting({ ...found, threadId: thread.id })
-          })
-          .catch(() => undefined)
-      }
+      threadReader.fetchThread(thread.id)
       // Only when there is something to change: the API is rate limited.
       if (thread.unread) void setRead(thread.id, true)
     }, true)
@@ -587,8 +537,7 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
       if (!left) return false
     }
     if (openId === id) {
-      setOpen(null)
-      setOpenId(null)
+      threadReader.closeThread()
       setOpenSummary(null)
     }
     return write(mutate, (threads) => threads.filter((t) => t.id !== id))
@@ -605,11 +554,10 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
    * reappear.
    */
   const removeThreads = async (ids: readonly string[], kind: 'archive' | 'trash') => {
-    const done = await Promise.allSettled(
+    const done = await Promise.all(
       ids.map((id) => removeThread(id, () => call((r) => googleCap[kind](r, { id })))),
     )
-    const moved = ids.filter((_, index) => done[index]?.status === 'fulfilled' && done[index].value)
-    if (moved.length === 0) return
+    const moved = ids.filter((_, index) => done[index])
     mailList.offerRemovalUndo(kind, moved, (id) => {
       const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
       return call((r) => inverse(r, { id }))
@@ -635,7 +583,7 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
   /**
    * Everything a thread can have done to it, passed to the row menu rather than
    * reimplemented there, so every action goes through `write`: the optimistic
-   * paint, the undo generation check, and `explainWriteFailure`.
+   * paint, authoritative reconciliation, and `explainWriteFailure`.
    */
   const threadActions: ThreadActions = {
     setRead,
@@ -730,6 +678,19 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
         ? { kind: 'error' as const }
         : { kind: 'ready' as const, marker: openIntent.marker }
   const renderedComposeIdentity = composeGate.current()?.identity
+  const threadFailure = openId !== null && threadError !== null && (
+    <Alert variant="destructive">
+      <AlertTitle>
+        {open === null ? 'Couldn’t open this thread' : 'Couldn’t refresh this thread'}
+      </AlertTitle>
+      <AlertDescription>
+        <p className="break-words">{threadError}</p>
+        <Button type="button" variant="outline" size="xs" onClick={threadReader.retry}>
+          Retry
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
 
   const closeRenderedComposer = (): void => {
     if (
@@ -823,7 +784,7 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
               }}
               onRefresh={() => {
                 markers.invalidate()
-                load()
+                refreshList()
               }}
             />
           )}
@@ -843,6 +804,16 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
             </div>
           )}
 
+          {!showDrafts &&
+            list.kind === 'ready' &&
+            (list.recoveryError !== undefined || !!list.unreadableThreadIds?.length) && (
+              <MailPartialAlert
+                busy={working !== null}
+                retrying={working === 'retry'}
+                recoveryError={list.recoveryError}
+                onRetry={list.recoveryError === undefined ? retryPartial : refreshList}
+              />
+            )}
           <div className="min-h-0 flex-1 overflow-y-auto">
             {showDrafts && <DraftsList reloadKey={draftsGeneration} onOpen={continueDraft} />}
             {!showDrafts && list.kind === 'loading' && (
@@ -861,23 +832,28 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
                 role="alert"
                 title="Couldn’t load your mail"
                 description={list.message}
-                action={{ label: 'Try again', onClick: load }}
+                action={{ label: 'Try again', onClick: refreshList }}
               />
             )}
             {/* Names the filter: an empty tab and an empty mailbox otherwise
                 look identical. */}
-            {!showDrafts && list.kind === 'ready' && list.threads.length === 0 && (
-              <EmptyState
-                icon={Inbox}
-                title={emptyMessage(view, filter, unreadOnly)}
-                description={emptyDetail(filter)}
-                action={
-                  unreadOnly && view.kind === 'category'
-                    ? { label: 'Show all mail', onClick: () => setUnreadOnly(false) }
-                    : undefined
-                }
-              />
-            )}
+            {!showDrafts &&
+              list.kind === 'ready' &&
+              list.recoveryError === undefined &&
+              list.threads.length === 0 &&
+              !list.unreadableThreadIds?.length &&
+              list.nextPageToken === null && (
+                <EmptyState
+                  icon={Inbox}
+                  title={emptyMessage(view, filter, unreadOnly)}
+                  description={emptyDetail(filter)}
+                  action={
+                    unreadOnly && view.kind === 'category'
+                      ? { label: 'Show all mail', onClick: () => setUnreadOnly(false) }
+                      : undefined
+                  }
+                />
+              )}
             {!showDrafts &&
               list.kind === 'ready' &&
               list.threads.map((thread) => {
@@ -927,10 +903,10 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
                   variant="secondary"
                   size="xs"
                   className="w-full"
-                  disabled={loadingMore}
+                  disabled={working !== null}
                   onClick={loadMore}
                 >
-                  {loadingMore ? 'Loading…' : 'Load more'}
+                  {working === 'more' ? 'Loading…' : 'Load more'}
                 </Button>
               </div>
             )}
@@ -980,7 +956,14 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
           ) : openId === null ? (
             <EmptyState icon={MailOpen} title="Pick a thread to read it" />
           ) : open === null ? (
-            <LoadingRows label="Loading the thread" lines={3} />
+            threadFailure ? (
+              <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3">
+                <h3 className="text-sm font-medium text-pretty break-words">{openRow?.subject}</h3>
+                {threadFailure}
+              </div>
+            ) : (
+              <LoadingRows label="Loading the thread" lines={3} />
+            )
           ) : (
             <>
               {/* The subject on its own row, wrapping: it is the one place a
@@ -1002,38 +985,6 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
                 )}
               </div>
               <PaneToolbar>
-                {/* First, as the only time-sensitive action. The link is NOT
-                    parsed out of the invite: main matched its `UID` to the
-                    calendar event, and this is that event's `conferenceUrl`,
-                    falling back to the event's page. */}
-                {meeting !== null && meeting.threadId === openId && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        aria-label={
-                          meeting.conferenceUrl !== null
-                            ? 'Join this meeting'
-                            : 'Open this meeting in Google Calendar'
-                        }
-                        onClick={() => openExternal(meeting.conferenceUrl ?? meeting.htmlLink)}
-                      >
-                        {meeting.conferenceUrl !== null ? (
-                          <Video className="size-3.5" />
-                        ) : (
-                          <CalendarDays className="size-3.5" />
-                        )}
-                        {meeting.conferenceUrl !== null ? 'Join' : 'Meeting'}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">
-                      {meeting.conferenceUrl !== null
-                        ? `Join ${meeting.title}`
-                        : `Open ${meeting.title} in Google Calendar`}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
                 {/* Reply, reply-all and forward all open the same inline
                     composer below. `replyTarget` rather than the last message:
                     replying to your own last reply addresses you. */}
@@ -1142,6 +1093,19 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
               )}
 
               <div ref={readerRef} className="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+                {threadRefreshing ? (
+                  <LoadingRows label="Refreshing the thread" rows={1} lines={3} />
+                ) : (
+                  threadFailure ||
+                  (open.id === openId && (
+                    <MailInvitation
+                      thread={open}
+                      hasInvite={openRow?.hasInvite === true}
+                      generation={threadReader.generation}
+                      isCurrentGeneration={threadReader.isCurrentGeneration}
+                    />
+                  ))
+                )}
                 {open.messages.map((message, index) => (
                   <MessageBlock
                     key={message.id}
