@@ -161,6 +161,12 @@ func text(_ element: AXUIElement, _ name: String) -> String {
   attribute(element, name) as? String ?? ""
 }
 
+func isDialog(_ node: ObservedNode) -> Bool {
+  [kAXSheetRole, "AXDialog"].contains(node.role)
+    || node.subrole == kAXDialogSubrole
+    || (node.role == kAXGroupRole && node.subrole == "AXApplicationDialog")
+}
+
 // One bounded AX traversal per observation iteration. Attribute values are cached only for this
 // snapshot; after a press the next iteration must observe a fresh tree. Every cold
 // role/subrole/label read shares the traversal deadline and can invalidate the tree;
@@ -334,7 +340,7 @@ func matches(_ left: CGRect, _ right: CGRect) -> Bool {
 func connectedPanel(_ snapshot: WindowSnapshot, email: String, deadline: Date, stats: NavigationStats? = nil) -> Bool {
   guard snapshot.complete, Date() < deadline else { return false }
   let content = snapshot.content
-  if content.contains(where: { Date() < deadline && ([kAXSheetRole, "AXDialog"].contains($0.role) || $0.subrole == kAXDialogSubrole) }) { return false }
+  if content.contains(where: { Date() < deadline && isDialog($0) }) { return false }
   let heading = content.contains(where: { Date() < deadline && $0.role == "AXHeading" && $0.name == "Connections" })
   if heading { stats?.connectionsHeadingSeen = true }
   guard heading else { return false }
@@ -499,7 +505,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         if snapshot.complete, let screenLabels { stats.lastCompleteScreenLabels = screenLabels }
       }
       let content = snapshot.content
-      if content.contains(where: { Date() < deadline && ([kAXSheetRole, "AXDialog"].contains($0.role) || $0.subrole == kAXDialogSubrole) }) {
+      if content.contains(where: { Date() < deadline && isDialog($0) }) {
         reject("observation-unavailable", "blocking-modal")
       }
       if connectedPanel(snapshot, email: email, deadline: deadline, stats: stats) {
@@ -604,7 +610,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     // Continue from the same owned window and observe each public provider surface in
     // its own complete AX epoch. Never infer either state from backend/storage.
     let providerDeadline = deadline
-    guard pressVisible(window, pid: r.pid, names: ["Account"], roles: [kAXButtonRole, kAXRadioButtonRole]) else {
+    guard pressVisible(window, pid: r.pid, names: ["GitHub"], roles: [kAXButtonRole, kAXRadioButtonRole]) else {
       reject("assertion-failed", "github-account-navigation-unavailable")
     }
     var githubAsserted = false
@@ -639,7 +645,19 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       await captureEvidence(window, bounds: bounds, pid: r.pid, directory: directory, filename: "first-target-github-account.png") else {
       reject("assertion-failed", "github-account-not-visible")
     }
-    guard pressVisible(window, pid: r.pid, names: ["Meetings"], roles: [kAXButtonRole]) else {
+    guard pressVisible(window, pid: r.pid, names: ["Back"], roles: [kAXButtonRole]) else {
+      reject("assertion-failed", "settings-back-navigation-unavailable")
+    }
+    var meetingsAvailable = false
+    while Date() < providerDeadline && !meetingsAvailable {
+      let restoredNavigation = nodes(window, pid: r.pid, deadline: providerDeadline)
+      meetingsAvailable = restoredNavigation.complete && restoredNavigation.content.contains {
+        $0.name == "Meetings" && $0.role == kAXButtonRole
+      }
+      if !meetingsAvailable { try? await Task.sleep(nanoseconds: 150_000_000) }
+    }
+    guard meetingsAvailable else { reject("assertion-failed", "meetings-navigation-unavailable") }
+    guard pressVisible(window, pid: r.pid, names: ["Meetings"], roles: [kAXButtonRole], deadline: providerDeadline) else {
       reject("assertion-failed", "meetings-navigation-unavailable")
     }
     guard pressVisible(window, pid: r.pid, names: ["Profiles and speech service"], roles: [kAXButtonRole]) else {
@@ -651,9 +669,7 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     var speechAsserted = false
     while Date() < providerDeadline && !speechAsserted {
       let speech = nodes(window, pid: r.pid, deadline: providerDeadline)
-      let dialogs = speech.content.indices.filter {
-        [kAXSheetRole, "AXDialog"].contains(speech.content[$0].role) || speech.content[$0].subrole == kAXDialogSubrole
-      }
+      let dialogs = speech.content.indices.filter { isDialog(speech.content[$0]) }
       func belongsToDialog(_ index: Int) -> Bool {
         var parent = speech.content[index].parent
         while let current = parent {
@@ -668,7 +684,10 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       let configured = speech.content.indices.contains {
         speech.content[$0].name == "A key is set on this Mac." && belongsToDialog($0)
       }
-      speechAsserted = speech.complete && dialogs.count == 1 && heading && configured
+      let removeButton = speech.content.indices.contains {
+        speech.content[$0].name == "Remove" && speech.content[$0].role == kAXButtonRole && belongsToDialog($0)
+      }
+      speechAsserted = speech.complete && dialogs.count == 1 && heading && configured && removeButton
       if !speechAsserted { try? await Task.sleep(nanoseconds: 150_000_000) }
     }
     guard speechAsserted, identity(r, bundle: bundle)?.start == id.start,

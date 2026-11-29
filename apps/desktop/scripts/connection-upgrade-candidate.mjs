@@ -28,18 +28,32 @@ export function validateCandidateDispatch(input) {
   if (input.repository !== CANDIDATE_REPOSITORY || input.pullRequest !== CANDIDATE_PR) {
     throw new Error('candidate route is restricted to Holi PR 729')
   }
-  if (input.branch !== CANDIDATE_BRANCH) throw new Error('unexpected candidate branch')
-  if (!/^[a-f0-9]{40}$/.test(input.reviewedSha ?? '') || input.reviewedSha !== input.sourceSha) {
-    throw new Error('reviewed SHA must equal the checked-out source SHA')
+  if (
+    input.workflow !== '.github/workflows/release.yml' ||
+    input.workflowRef !== `.github/workflows/release.yml@refs/heads/${CANDIDATE_BRANCH}` ||
+    input.ref !== `refs/heads/${CANDIDATE_BRANCH}`
+  )
+    throw new Error('candidate route requires the release workflow on the exact PR branch')
+  if (input.branch !== CANDIDATE_BRANCH || input.liveHeadRepository !== CANDIDATE_REPOSITORY) {
+    throw new Error('unexpected candidate branch or PR head repository')
   }
+  if (
+    !/^[a-f0-9]{40}$/.test(input.reviewedSha ?? '') ||
+    input.reviewedSha !== input.sourceSha ||
+    input.reviewedSha !== input.workflowSha ||
+    input.reviewedSha !== input.workflowDefinitionSha
+  )
+    throw new Error('reviewed SHA must equal the workflow and checked-out source SHA')
   if (input.liveHeadSha !== input.reviewedSha) throw new Error('PR 729 live head has changed')
   return input.reviewedSha
 }
 
 function numericVersion(value) {
-  const match = /^(\d+)\.(\d+)\.(\d+)-dev\.(\d+)$/.exec(value ?? '')
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-dev\.(0|[1-9]\d*)$/.exec(value ?? '')
   if (!match) throw new Error('candidate version must be a numeric dev prerelease')
-  return match.slice(1).map(Number)
+  const parts = match.slice(1).map(Number)
+  if (!parts.every(Number.isSafeInteger)) throw new Error('candidate version is out of range')
+  return parts
 }
 
 export async function sha256File(path) {
@@ -48,7 +62,20 @@ export async function sha256File(path) {
   return hash.digest('hex')
 }
 
-export async function validateCandidateArtifact(directory, expectedSha) {
+export function validateCandidateBundleMetadata(metadata, expected) {
+  if (
+    !metadata ||
+    metadata.signatureVerified !== true ||
+    metadata.teamIdentifier !== CANDIDATE_TEAM ||
+    metadata.sourceSha !== expected.sourceSha ||
+    metadata.version !== expected.version ||
+    metadata.bundleVersion !== String(expected.bundleVersion)
+  )
+    throw new Error('signed candidate metadata does not match the reviewed candidate')
+  return true
+}
+
+export async function validateCandidateArtifact(directory, expectedSha, inspectArchive) {
   const root = resolve(directory)
   const rootStat = await lstat(root)
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink())
@@ -122,6 +149,14 @@ export async function validateCandidateArtifact(directory, expectedSha) {
     throw new Error('candidate ZIP must be a regular file')
   if ((await sha256File(zipPath)) !== manifest.sha256)
     throw new Error('candidate ZIP checksum mismatch')
+  if (typeof inspectArchive !== 'function')
+    throw new Error('signed candidate archive inspection is required')
+  const embedded = await inspectArchive(zipPath)
+  try {
+    validateCandidateBundleMetadata(embedded, manifest)
+  } catch {
+    throw new Error('signed candidate archive metadata does not match the manifest')
+  }
   const feedPath = join(root, 'dev-mac.yml')
   const feedStat = await lstat(feedPath)
   if (!feedStat.isFile() || feedStat.isSymbolicLink())
@@ -136,6 +171,8 @@ export async function validateCandidateArtifact(directory, expectedSha) {
 }
 
 export function candidateManifest({ sourceSha, version, bundleVersion, zipName, sha256 }) {
+  if (!/^[a-f0-9]{40}$/.test(sourceSha ?? '')) throw new Error('invalid candidate source SHA')
+  numericVersion(version)
   return {
     format: 1,
     repository: CANDIDATE_REPOSITORY,
