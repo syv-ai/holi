@@ -52,11 +52,7 @@ export async function startInboxNavigation(contents: WebContents, root: string):
       await wait(100)
     }
     await click(
-      "[...document.querySelectorAll('[role=tab]')].filter(e => e.textContent.trim() === 'Agents')",
-      'Agents sidebar mode',
-    )
-    await click(
-      "[...document.querySelectorAll('[data-agents-sidebar] button')].filter(e => [...e.querySelectorAll('span')].some(s => s.textContent.trim() === 'Inbox'))",
+      "[...document.querySelectorAll('[data-agents-navigation] button')].filter(e => [...e.querySelectorAll('span')].some(s => s.textContent.trim() === 'Inbox'))",
       'Inbox navigation',
     )
     await click(
