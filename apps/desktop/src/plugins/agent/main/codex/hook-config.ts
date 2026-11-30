@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises'
+import { lstat, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { vaultRelPath } from '@holi/shared'
 import { exactPath, exactPathSync } from '@holi/shared/path-safety-node'
@@ -29,9 +29,10 @@ const SESSION_START_WINDOWS_COMMAND = `powershell.exe -NoLogo -NoProfile -NonInt
 
 /** Merge the vault-local native SessionStart hook without touching personal Codex config. */
 export async function reconcileCodexSessionStart(
-  root: string,
+  vaultRoot: string,
   command: string = SESSION_START_COMMAND,
 ): Promise<void> {
+  const root = await realpath(vaultRoot)
   const rel = CONFIG_REL
   const initialPath = await exactPath(root, rel)
   if (initialPath === null) throw new Error('Codex hooks config path is not owned by vault')

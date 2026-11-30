@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
@@ -43,6 +43,19 @@ describe('vault-local Codex SessionStart hook reconciliation', () => {
         command: expect.any(String),
         commandWindows: expect.any(String),
       })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('uses one config for original and canonical vault root spellings', async () => {
+    const root = await vault()
+    try {
+      await reconcileCodexSessionStart(root)
+      const path = join(root, '.codex/hooks.json')
+      const installed = await readFile(path, 'utf8')
+      await reconcileCodexSessionStart(await realpath(root))
+      expect(await readFile(path, 'utf8')).toBe(installed)
     } finally {
       await rm(root, { recursive: true, force: true })
     }
