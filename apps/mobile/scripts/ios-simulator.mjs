@@ -27,6 +27,7 @@ import {
 } from './host-checks.mjs'
 import { captureStorageEvidence, readBoundedJson } from './storage-evidence.mjs'
 import { bootSimulator, cleanupSimulator } from './simulator-boot.mjs'
+import { createPhaseReceipts, phaseOutcomeForError } from './ios-phase-receipts.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
 import { createWorkingCopyFixture, verifyWorkingCopyUnchanged } from './working-copy-fixture.mjs'
@@ -51,6 +52,7 @@ const artifacts = process.env.HOLI_IOS_ARTIFACTS
   : await mkdtemp('/tmp/holi-265-ios-')
 await mkdir(artifacts, { recursive: true })
 const runId = randomUUID()
+const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
 const controller = new AbortController()
@@ -66,6 +68,7 @@ let gitFixture
 const appPids = []
 const cleanupFailures = []
 try {
+  await phaseReceipts.start('toolchain-setup')
   const xcode = await command('xcodebuild', ['-version'])
   const runtimes = JSON.parse(await simctl('list', 'runtimes', '--json')).runtimes
   const requested = process.env.HOLI_IOS_RUNTIME
@@ -98,7 +101,10 @@ try {
     ),
   )
 
+  await phaseReceipts.finish()
+
   // Force a fresh unsigned build. Never touch desktop/out or use Electron.
+  await phaseReceipts.start('native-build')
   await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
   await command('pnpm', ['run', 'build:ios'], {
     timeout: 600_000,
@@ -134,8 +140,12 @@ try {
   assert.match(binaryInfo, /minos 26\.0(?:\s|$)/)
   await writeFile(join(artifacts, 'binary-build.txt'), binaryInfo)
   await cp(app, join(artifacts, 'mobile.app'), { recursive: true, force: true })
+  await phaseReceipts.finish()
 
+  await phaseReceipts.start('install-fixture-setup')
   if (!workingCopyOnly) gitFixture = await createGitFixture(artifacts, runId)
+  await phaseReceipts.finish()
+  await phaseReceipts.start('simulator-boot')
   simulator = await simctl('create', `holi-265-${runId}`, deviceType, runtime.identifier)
   assert.match(simulator, /^[A-F0-9-]{36}$/)
   await writeFile(join(artifacts, 'simulator-id.txt'), simulator)
@@ -147,6 +157,8 @@ try {
     signal: controller.signal,
     metadata: { xcode, runtime: runtime.identifier, deviceType },
   })
+  await phaseReceipts.finish()
+  await phaseReceipts.start('install-fixture-setup')
   if (gitFixture) {
     const certificateSha256 = createHash('sha256')
       .update(await readFile(gitFixture.cert))
@@ -218,6 +230,8 @@ try {
   const documents = await realpath(join(canonicalContainer, 'Documents'))
   const installedApp = await realpath(await simctl('get_app_container', simulator, bundleId, 'app'))
   const installedBinary = join(installedApp, await plist('CFBundleExecutable'))
+  await phaseReceipts.finish()
+  await phaseReceipts.start('app-verification')
   let activeProcess
   let lastLaunchedPid
   const drainProcess = async (processInfo) => {
@@ -347,7 +361,9 @@ try {
       }
       await sleep(100, undefined, { signal: controller.signal })
     }
-    throw new Error(`Timed out waiting for owned evidence: ${path}`)
+    throw Object.assign(new Error(`Timed out waiting for owned evidence: ${path}`), {
+      timedOut: true,
+    })
   }
   const normalProcess = await launchPhase(workingCopyOnly ? 'working-copy' : 'normal')
   const report = await waitJson(reportPath, normalProcess)
@@ -857,7 +873,10 @@ try {
       `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, ${managed.integrationInterruptionCases} native integration interruptions, 10 storage faults, ${moveEvidence.length} move crash cases, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
     )
   }
+  await phaseReceipts.finish()
 } catch (error) {
+  const outcome = phaseOutcomeForError(error, controller.signal.aborted)
+  await phaseReceipts.failActive(outcome).catch(() => {})
   await writeFile(
     join(artifacts, 'failure.json'),
     JSON.stringify({ error: String(error), appPids }, null, 2),
@@ -922,6 +941,11 @@ try {
   throw error
 } finally {
   // Never enumerate/delete other devices. Even an interrupted run cleans its own device.
+  try {
+    await phaseReceipts.start('cleanup')
+  } catch (error) {
+    cleanupFailures.push(`Phase receipt cleanup: ${String(error)}`)
+  }
   if (gitFixture) {
     try {
       await gitFixture.close()
@@ -931,11 +955,16 @@ try {
   }
   if (simulator) {
     cleanupFailures.push(...(await cleanupSimulator({ simulator, artifacts })))
-    if (cleanupFailures.length)
-      console.error(`Simulator cleanup failed: ${cleanupFailures.join('\n')}`)
   }
   process.removeListener('SIGINT', interrupt)
   process.removeListener('SIGTERM', interrupt)
+  try {
+    await phaseReceipts.finish({ outcome: cleanupFailures.length ? 'failed' : 'completed' })
+  } catch (error) {
+    cleanupFailures.push(`Phase receipt cleanup: ${String(error)}`)
+  }
+  if (cleanupFailures.length)
+    console.error(`Simulator cleanup failed: ${cleanupFailures.join('\n')}`)
 }
 if (cleanupFailures.length) throw new Error('Simulator cleanup did not complete')
 
