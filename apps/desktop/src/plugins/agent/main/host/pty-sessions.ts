@@ -941,7 +941,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         // A process can exit before start() returns. Its onExit has already
         // queued the closed row; do not remove that newer history entry.
         const open = sessions.get(id)
-        if (result.ok && open !== undefined && !open.draining) {
+        if (result.ok && open !== undefined && !open.draining && past.provider !== 'codex') {
           await bounded(
             changePast((rows) => rows.filter((p) => p.id !== id)),
             'PTY history persistence',

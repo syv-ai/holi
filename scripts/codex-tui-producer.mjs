@@ -24,8 +24,54 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
     throw new Error('Native worker identity mismatch')
   const scenarios = Array.isArray(proof.scenarios) ? proof.scenarios : []
   const contexts = scenarios.flatMap((scenario) =>
-    Array.isArray(scenario.contexts) ? scenario.contexts : [],
+    Array.isArray(scenario?.contexts) ? scenario.contexts : [],
   )
+  const protocolShape =
+    Array.isArray(proof.scenarios) &&
+    proof.scenarios.length <= names.length &&
+    proof.scenarios.every(
+      (scenario) =>
+        scenario !== null &&
+        typeof scenario === 'object' &&
+        !Array.isArray(scenario) &&
+        Array.isArray(scenario.contexts) &&
+        scenario.contexts.length <= 2 &&
+        scenario.contexts.every(
+          (context) =>
+            context !== null &&
+            typeof context === 'object' &&
+            !Array.isArray(context) &&
+            Number.isSafeInteger(context.requestCount) &&
+            context.requestCount > 0 &&
+            context.requestCount <= 10_000 &&
+            Array.isArray(context.native) &&
+            context.native.length <= 2 &&
+            context.native.every(
+              (entry) =>
+                entry !== null &&
+                typeof entry === 'object' &&
+                !Array.isArray(entry) &&
+                Array.isArray(entry.argv) &&
+                entry.argv.length <= 64 &&
+                Array.isArray(entry.inputs) &&
+                entry.inputs.length <= 32 &&
+                entry.inputs.every(
+                  (input) =>
+                    input !== null && typeof input === 'object' && typeof input.hex === 'string',
+                ),
+            ) &&
+            Array.isArray(context.consumed) &&
+            context.consumed.length <= 100 &&
+            context.consumed.every(
+              (event) => event !== null && typeof event === 'object' && !Array.isArray(event),
+            ) &&
+            Array.isArray(context.changes) &&
+            context.changes.length <= 100 &&
+            context.changes.every((rows) => Array.isArray(rows) && rows.length <= 100) &&
+            Array.isArray(context.received) &&
+            context.received.length <= 100,
+        ),
+    )
   const native = contexts.flatMap((context) =>
     Array.isArray(context.native) ? context.native : [],
   )
@@ -50,6 +96,7 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
     )
   const complete =
     settled &&
+    protocolShape &&
     proof.classification === 'pass' &&
     scenarios.length === names.length &&
     names.every(
@@ -74,11 +121,6 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
         )
       )
     }) &&
-    scenarios.every((scenario) =>
-      scenario.contexts.every(
-        (context) => Array.isArray(context.requests) && context.requests.length > 0,
-      ),
-    ) &&
     scenarios[0].contexts[0].consumed?.some(
       (event) =>
         event.kind === 'turn' &&

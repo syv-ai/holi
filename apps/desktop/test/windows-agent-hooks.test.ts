@@ -8,6 +8,7 @@ import { installNodeFallback } from '../src/main/bridge/node-fallback'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { installSignalCommand, registerSignalRoute } from '../src/plugins/agent/main/harness/signal'
 import { notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
+import { SESSION_START_COMMAND } from '../src/plugins/agent/main/codex/hook-config'
 import { installHoliCli } from '../src/main/bridge/cli'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
 import { bridgeLines, writeVaultEnv } from './helpers/bridge-env'
@@ -109,32 +110,71 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
     }
   })
 
-  it('executes notifyOverride unchanged and reaches the production Codex route', async () => {
+  it('executes native SessionStart and notify hooks through production ownership routes', async () => {
     const x = await setup()
-    const turns: unknown[] = []
-    const conversations: unknown[] = []
+    const starts: unknown[] = []
+    const completions: unknown[] = []
     registerCodexRoutes(x.server, {
-      onConversation: (_remote, session, conversation) =>
-        conversations.push({ session, conversation }),
-      onTurn: (_remote, session, started, detail) => turns.push({ session, started, detail }),
+      onSessionStart: (_remote, session, generation, conversationId) =>
+        starts.push({ session, generation, conversationId }),
+      onTurnComplete: (_remote, session, generation, about) =>
+        completions.push({ session, generation, about }),
+      onTurn: () => {
+        throw new Error('Codex completion must use native ownership admission')
+      },
     })
     try {
+      await mkdir(join(x.root, '.holi'), { recursive: true })
+      await writeFile(join(x.root, '.holi/vault'), 'owner/repo')
+      const env = {
+        ...x.env,
+        HOLI_AGENT_SESSION: 'p123456789abc',
+        HOLI_AGENT_GENERATION: 'a'.repeat(32),
+        HOLI_AGENT_VAULT_ROOT: x.root,
+      }
+      const sessionStart = JSON.stringify({
+        hook_event_name: 'SessionStart',
+        session_id: '123e4567-e89b-42d3-a456-426614174000',
+        source: 'startup',
+      })
+      const invokeSessionStart = `printf '%s' '${sessionStart}' | ${SESSION_START_COMMAND}`
+      await exec(x.shell, ['-c', invokeSessionStart], {
+        cwd: x.root,
+        env,
+        timeout: 10000,
+      })
+      await exec(x.shell, ['-c', invokeSessionStart], {
+        cwd: x.root,
+        env: { ...env, HOLI_AGENT_GENERATION: 'invalid' },
+        timeout: 10000,
+      })
       const override = notifyOverride().slice('notify='.length)
       const argv = JSON.parse(override) as string[]
       const payload = JSON.stringify({
+        type: 'agent-turn-complete',
         'input-messages': ['hello'],
         'thread-id': '123e4567-e89b-42d3-a456-426614174000',
       })
       await exec(argv[0]!, [...argv.slice(1), payload], {
         cwd: x.root,
-        env: { ...x.env, HOLI_AGENT_SESSION: 'p123456789abc' },
+        env,
         timeout: 10000,
       })
-      expect(turns).toEqual([{ session: 'p123456789abc', started: false, detail: null }])
-      expect(conversations).toEqual([
+      expect(starts).toEqual([
         {
           session: 'p123456789abc',
-          conversation: { name: 'hello', conversationId: '123e4567-e89b-42d3-a456-426614174000' },
+          generation: 'a'.repeat(32),
+          conversationId: '123e4567-e89b-42d3-a456-426614174000',
+        },
+      ])
+      expect(completions).toEqual([
+        {
+          session: 'p123456789abc',
+          generation: 'a'.repeat(32),
+          about: {
+            name: 'hello',
+            conversationId: '123e4567-e89b-42d3-a456-426614174000',
+          },
         },
       ])
     } finally {
