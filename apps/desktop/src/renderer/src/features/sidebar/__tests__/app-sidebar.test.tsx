@@ -56,7 +56,7 @@ function renderSidebar(collapsed = false) {
 
 test('Sessions follows Files before plugin notices and Files forwards Search', async () => {
   const { container, onOpenSearch } = renderSidebar()
-  const labels = within(container).getAllByText(/Files|Sessions|Community notice/)
+  const labels = within(container).getAllByText(/^(Files|Sessions|Community notice)$/)
   expect(labels.map((label) => label.textContent)).toEqual([
     'Files',
     'Sessions',

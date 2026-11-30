@@ -135,7 +135,7 @@ test('an approved Holi stays out of Meetings Send, including a stale selected ta
   show([], done, { kind: 'holi', id: 'existing' })
   await userEvent.click(
     within(screen.getByRole('region', { name: 'Tasks' })).getByRole('button', {
-      name: /^Export to CSV/,
+      name: /Export to CSV/,
     }),
   )
   const panel = await screen.findByRole('dialog', { name: 'Export to CSV' })
