@@ -520,7 +520,7 @@ BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
 }
 static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal, NSDictionary *c,
                             NSMutableDictionary *progress, NSMutableDictionary *files,
-                            NSMutableDictionary *dirs, NSError **error) {
+                            NSMutableDictionary *dirs, HoliGitIntegrationFilesObserver observer, NSError **error) {
   NSString *path = c[@"path"], *scratch = [c[@"newArtifact"] stringByAppendingString:@".publish"];
   NSMutableDictionary *w = [files[path] mutableCopy];
   if (!HGISourceStatus(journal, c, w, error) || [w[@"scratchConsumed"] boolValue])
@@ -559,6 +559,7 @@ static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal, NSDictionary *c,
                ? YES
                : HGIFail(error, EPERM, @"Ready publication source was changed");
   }
+  if (observer) observer(@"scratch-claimed", path);
   // Only an unready, durably claimed single-link inode may be reconstructed.
   BOOL ok = [journal validateFence:error] &&
             fstatat(journal.transactionFD, scratch.fileSystemRepresentation, &named,
@@ -722,7 +723,7 @@ BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal, NSArray<NSDict
     NSMutableDictionary *w = [files[path] mutableCopy];
     if ([w[@"scratchConsumed"] boolValue])
       continue; // preflight verified the exact installed inode and image
-    if (c[@"new"] != NSNull.null && !HGIWriteScratch(journal, c, progress, files, dirs, error))
+    if (c[@"new"] != NSNull.null && !HGIWriteScratch(journal, c, progress, files, dirs, observer, error))
       return NO;
     w = [files[path] mutableCopy];
     if (c[@"old"] != NSNull.null && ![w[@"displaced"] boolValue]) {
@@ -831,6 +832,7 @@ BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal, NSArray<NSDict
     close(parent);
     if (!durable || ![image isEqual:c[@"new"]] || !HGIMatches(dest, w[@"scratchIdentity"]))
       return HGIFail(error, EPERM, @"Published inode changed; no rollback attempted");
+    if (observer) observer(@"new-consumed", path);
     w[@"publishedIdentity"] = HGIIdentity(dest);
     w[@"scratchConsumed"] = @YES;
     files[path] = w;
@@ -927,6 +929,8 @@ BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **er
         if (unlinkat(journal.transactionFD, name.fileSystemRepresentation, 0) ||
             fsync(journal.transactionFD))
           return HGIFail(error, errno, @"Artifact cleanup incomplete");
+        if (journal.checkpoint)
+          journal.checkpoint(old ? @"file-old-cleaned" : @"file-scratch-cleaned", path);
       } else if (errno != ENOENT || ![w[intentKey] boolValue])
         return HGIFail(error, EPERM, @"Cleanup artifact missing without durable intent");
       w[doneKey] = @YES;

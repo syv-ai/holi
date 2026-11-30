@@ -19,8 +19,9 @@ export async function createManagedGitFixture(parent) {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_TERMINAL_PROMPT: '0',
   }
-  const git = async (cwd, ...args) =>
-    (await exec('git', ['-C', cwd, ...args], { env })).stdout.trim()
+  const gitBytes = async (cwd, ...args) =>
+    (await exec('git', ['-C', cwd, ...args], { env, encoding: 'buffer', timeout: 15000 })).stdout
+  const git = async (cwd, ...args) => (await gitBytes(cwd, ...args)).toString().trim()
   const cert = join(root, 'cert.pem'),
     key = join(root, 'key.pem')
   await exec(
@@ -42,7 +43,7 @@ export async function createManagedGitFixture(parent) {
       '-addext',
       'subjectAltName=IP:127.0.0.1',
     ],
-    { env },
+    { env, timeout: 15000 },
   )
   const seed = join(root, 'seed'),
     bare = join(root, 'repos/fixture/vault.git')
@@ -101,7 +102,7 @@ export async function createManagedGitFixture(parent) {
   )
   await git(seed, 'update-ref', 'refs/heads/blocked/collision', collision)
   protectedBranches.push('blocked/collision')
-  await exec('git', ['clone', '--bare', seed, bare], { env })
+  await exec('git', ['clone', '--bare', seed, bare], { env, timeout: 15000 })
   await git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main')
   await git(bare, 'config', 'http.receivepack', 'true')
   const password = randomBytes(24).toString('hex'),
@@ -221,7 +222,34 @@ export async function createManagedGitFixture(parent) {
     socket.on('close', () => sockets.delete(socket))
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const origin = `https://127.0.0.1:${server.address().port}`
+  const port = server.address().port
+  const origin = `https://127.0.0.1:${port}`
+  let available = true
+  const offline = async () => {
+    if (!available) return
+    // Close the actual listener, not merely an HTTP refusal route. A recovery
+    // that accidentally fetches now has no fixture service to fall back on.
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()))
+      server.closeAllConnections()
+    })
+    available = false
+    const deadline = Date.now() + 5000
+    while (children.size && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    if (children.size) throw new Error('Fixture backend did not drain before offline recovery')
+  }
+  const online = async () => {
+    if (available) return
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, '127.0.0.1', () => {
+        server.removeListener('error', reject)
+        resolve()
+      })
+    })
+    available = true
+  }
   return {
     root,
     seed,
@@ -229,6 +257,41 @@ export async function createManagedGitFixture(parent) {
     cert,
     env,
     git,
+    gitBytes,
+    offline,
+    online,
+    get available() {
+      return available
+    },
+    // This repository is the independent second client. Only it authors and
+    // pushes incoming history; the managed iOS clone is never host-integrated.
+    async integrationHistory() {
+      const branch = 'review/interruption'
+      await git(seed, 'checkout', '-B', branch, selectedHead)
+      await mkdir(join(seed, 'flip-dir/deep'), { recursive: true })
+      await writeFile(join(seed, 'flip-dir/deep/old.md'), 'nested old bytes\n')
+      await writeFile(join(seed, 'flip-file'), 'ancestor old bytes\n')
+      await git(seed, 'add', '.')
+      await git(seed, 'commit', '-m', 'interruption baseline')
+      const base = await git(seed, 'rev-parse', 'HEAD')
+      await rm(join(seed, 'flip-dir'), { recursive: true })
+      await writeFile(join(seed, 'flip-dir'), 'nested directory became file\n')
+      await rm(join(seed, 'flip-file'))
+      await mkdir(join(seed, 'flip-file/deep'), { recursive: true })
+      await writeFile(join(seed, 'flip-file/deep/new.md'), 'ancestor became nested file\n')
+      await writeFile(join(seed, 'selected.md'), 'interrupted incoming text\n')
+      await writeFile(join(seed, 'assets/binary.bin'), Buffer.from([255, 0, 19, 128, 10]))
+      await chmod(join(seed, 'run.sh'), 0o644)
+      await rm(join(seed, 'main.md'))
+      await git(seed, 'add', '-A')
+      await git(seed, 'commit', '-m', 'independent peer incoming changes')
+      const tip = await git(seed, 'rev-parse', 'HEAD')
+      // Install objects in the disposable server, then leave its selected ref
+      // at base until each managed client has acquired its own clone.
+      await git(seed, 'push', bare, `HEAD:refs/heads/${branch}`)
+      await git(bare, 'update-ref', `refs/heads/${branch}`, base)
+      return { branch, base, tip }
+    },
     username,
     password,
     selectedHead,
@@ -255,7 +318,7 @@ export async function createManagedGitFixture(parent) {
       }
       for (const socket of sockets) socket.destroy()
       await Promise.all(
-        [server, collector].map(
+        [...(available ? [server] : []), collector].map(
           (item) =>
             new Promise((resolve, reject) =>
               item.close((error) => (error ? reject(error) : resolve())),
