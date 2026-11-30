@@ -29,9 +29,11 @@ static NSDictionary *HGIIdentity(struct stat s) {
 }
 static BOOL HGIMatches(struct stat s, id identity) {
   return [identity isKindOfClass:NSDictionary.class] &&
-    (unsigned long long)s.st_dev == [identity[@"dev"] unsignedLongLongValue] &&
-    s.st_ino == [identity[@"ino"] unsignedLongLongValue] &&
-    (s.st_mode & S_IFMT) == [identity[@"type"] unsignedIntValue];
+    [identity[@"dev"] isKindOfClass:NSNumber.class] && [identity[@"ino"] isKindOfClass:NSNumber.class] &&
+    [identity[@"type"] isKindOfClass:NSNumber.class] &&
+    HNGUnsignedMatches(identity[@"dev"], (unsigned long long)s.st_dev) &&
+    HNGUnsignedMatches(identity[@"ino"], s.st_ino) &&
+    HNGUnsignedMatches(identity[@"type"], s.st_mode & S_IFMT);
 }
 static BOOL HGIString(id value) {
   return [value isKindOfClass:NSString.class] && [value length] > 0 && [value length] <= 4096 &&
@@ -40,7 +42,8 @@ static BOOL HGIString(id value) {
 static BOOL HGIInode(id value, unsigned int type) {
   return [value isKindOfClass:NSDictionary.class] && [value[@"dev"] isKindOfClass:NSNumber.class] &&
     [value[@"ino"] isKindOfClass:NSNumber.class] && [value[@"type"] isKindOfClass:NSNumber.class] &&
-    [value[@"type"] unsignedIntValue] == type;
+    HNGParseUnsigned(value[@"dev"], ULLONG_MAX, NULL) && HNGParseUnsigned(value[@"ino"], ULLONG_MAX, NULL) &&
+    HNGUnsignedMatches(value[@"type"], type);
 }
 static BOOL HGIName(id name) {
   if (![name isKindOfClass:NSString.class] || ![name length] || [name isEqual:@"."] || [name isEqual:@".."] || [name containsString:@"/"]) return NO;
@@ -262,12 +265,14 @@ static BOOL HGIArtifactRecords(NSDictionary *manifest) {
   id records = manifest[@"artifacts"]; if (![records isKindOfClass:NSArray.class]) return NO;
   NSMutableSet *names = [NSMutableSet set]; NSUInteger total = 0;
   for (id record in records) {
+    unsigned long long size;
     if (![record isKindOfClass:NSDictionary.class] || !HGIName(record[@"name"]) ||
         [@[@"manifest.json",@"lease"] containsObject:record[@"name"]] || [names containsObject:record[@"name"]] ||
-        !HGIString(record[@"dev"]) || !HGIString(record[@"ino"]) || ![record[@"size"] isKindOfClass:NSNumber.class] ||
-        [record[@"size"] longLongValue] < 0 || [record[@"size"] unsignedLongLongValue] > HGIMetadataLimit ||
+        ![record[@"dev"] isKindOfClass:NSString.class] || !HNGParseUnsigned(record[@"dev"], ULLONG_MAX, NULL) ||
+        ![record[@"ino"] isKindOfClass:NSString.class] || !HNGParseUnsigned(record[@"ino"], ULLONG_MAX, NULL) ||
+        ![record[@"size"] isKindOfClass:NSNumber.class] || !HNGParseUnsigned(record[@"size"], HGIMetadataLimit, &size) ||
         ![record[@"sha256"] isKindOfClass:NSString.class] || [record[@"sha256"] length] != 64) return NO;
-    [names addObject:record[@"name"]]; total += [record[@"size"] unsignedLongLongValue];
+    [names addObject:record[@"name"]]; total += (NSUInteger)size;
   }
   return total <= 128 * 1024 * 1024;
 }
@@ -308,8 +313,8 @@ static NSArray *HGITransactions(NSString *root, NSError **error) {
       HGIString(m[@"rootDev"]) && HGIString(m[@"rootIno"]) && HGIString(m[@"gitDev"]) && HGIString(m[@"gitIno"]) &&
       HGIString(m[@"nativeId"]) && HGIString(m[@"remote"]) && HGIString(m[@"branch"]) &&
       [m[@"uuid"] isEqual:[name substringFromIndex:4]] && rr >= 0 && gg >= 0 && fstat(rr,&rs) == 0 && fstat(gg,&gs) == 0 &&
-      (unsigned long long)rs.st_dev == [m[@"rootDev"] unsignedLongLongValue] && rs.st_ino == [m[@"rootIno"] unsignedLongLongValue] &&
-      (unsigned long long)gs.st_dev == [m[@"gitDev"] unsignedLongLongValue] && gs.st_ino == [m[@"gitIno"] unsignedLongLongValue];
+      HNGUnsignedMatches(m[@"rootDev"], (unsigned long long)rs.st_dev) && HNGUnsignedMatches(m[@"rootIno"], rs.st_ino) &&
+      HNGUnsignedMatches(m[@"gitDev"], (unsigned long long)gs.st_dev) && HNGUnsignedMatches(m[@"gitIno"], gs.st_ino);
     for (NSString *key in @[@"remote",@"branch",@"nativeId"]) bound = bound && [identity[key] isEqual:m[key]];
     if (gg >= 0) close(gg); if (rr >= 0) close(rr);
     if (!bound || !HGIDurablePlan(m[@"plan"],m) || !HGIProgressForPlan(m) || !HGIArtifactRecords(m) ||
@@ -854,7 +859,11 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   if (!journal) { HGIWrapFailure(error,nil); return nil; }
   NSDictionary *created = [journal readState:error], *guard = plan[@"rootGuard"];
   BOOL sameRoot = created && [guard[@"root"] isEqual:created[@"root"]];
-  for (NSString *key in @[@"rootDev",@"rootIno",@"gitDev",@"gitIno"]) sameRoot = sameRoot && [guard[key] unsignedLongLongValue] == [created[key] unsignedLongLongValue];
+  for (NSString *key in @[@"rootDev",@"rootIno",@"gitDev",@"gitIno"]) {
+    unsigned long long planned;
+    sameRoot = sameRoot && [guard[key] isKindOfClass:NSNumber.class] && HNGParseUnsigned(guard[key], ULLONG_MAX, &planned) &&
+      [created[key] isKindOfClass:NSString.class] && HNGUnsignedMatches(created[key], planned);
+  }
   if (!sameRoot) { NSString *path = journal.transactionPath; [journal close]; HGIWrapFailure(error,path); return nil; }
   HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
   NSMutableDictionary *staging = [prepared mutableCopy]; staging[@"coordinatorImages"] = images; staging[@"metadataIdentities"] = identities; staging[@"capturedDirectories"] = capturedDirectories;

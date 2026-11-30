@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import {
   writeFile,
   readFile,
@@ -15,10 +16,201 @@ import {
   lstat,
   rename,
   readlink,
+  open,
 } from 'node:fs/promises'
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+
+/** Preserve the primary failure even when evidence or cleanup is unavailable. */
+export async function preserveManagedIOSFailure({
+  error,
+  artifacts,
+  documents,
+  runId,
+  active,
+  outcomes,
+  interruptions,
+  deaths,
+  roots,
+  http,
+  stop,
+}) {
+  const failures = []
+  const attempt = async (name, action) => {
+    try {
+      await action()
+    } catch (secondary) {
+      failures.push({ name, error: String(secondary) })
+    }
+  }
+  // This must precede app shutdown, HTTP capture and any filesystem traversal.
+  await attempt('primary', () =>
+    writeFile(
+      join(artifacts, 'managed-failure.json'),
+      JSON.stringify(
+        {
+          runId,
+          error: { name: error?.name, message: String(error), stack: error?.stack },
+          active,
+          roots,
+          lastOutcome: outcomes.at(-1),
+          interruptions,
+          deaths,
+        },
+        null,
+        2,
+      ),
+    ),
+  )
+  await attempt('stop', stop)
+  await attempt('http', () =>
+    writeFile(join(artifacts, 'managed-http.json'), JSON.stringify(http, null, 2)),
+  )
+  const evidence = { runId, entries: [], failures }
+  const output = join(artifacts, 'managed-failure-evidence')
+  let bytes = 0
+  let entries = 0
+  const maximumBytes = 32 * 1024 * 1024
+  // No working content is read. Only this run's reports/checkpoints, bounded Git
+  // publication metadata and known private journal names can supply bytes.
+  const gitContent =
+    /^(?:index|HEAD|config|packed-refs|holi-managed\.json|(?:refs|logs)\/.+|holi-integration\/txn-[a-f0-9-]{36}\/(?:manifest\.(?:json|tmp)|lease|(?:new|old|metadata-old|lock)-\d+|(?:target|publish|displaced)-(?:index|ref|branch-log|head-log)))$/
+  const protectedName = (name) => /(?:^\.env(?:\.|$)|^\.secrets(?:\.|$)|\.local\.)/i.test(name)
+  const snapshot = async (path, destination, content, depth = 0) => {
+    if (++entries > 4096 || depth > 32) {
+      evidence.entries.push({ path, omitted: 'entry/depth limit' })
+      return
+    }
+    const info = await lstat(path, { bigint: true })
+    const record = {
+      path,
+      dev: String(info.dev),
+      ino: String(info.ino),
+      size: String(info.size),
+      mode: Number(info.mode),
+      links: String(info.nlink),
+    }
+    evidence.entries.push(record)
+    if (info.isSymbolicLink() || protectedName(basename(path)) || !(info.mode & 0o400n)) {
+      record.omitted = 'protected, unreadable or symbolic entry; metadata only'
+      return
+    }
+    if (info.isDirectory()) {
+      if ((await realpath(path)) !== path) throw new Error('Evidence directory alias')
+      for (const name of (await readdir(path)).sort()) {
+        if (entries >= 4096) {
+          record.omitted = 'entry limit'
+          break
+        }
+        await attempt(`snapshot:${join(path, name)}`, () =>
+          snapshot(join(path, name), join(destination, name), content, depth + 1),
+        )
+      }
+      return
+    }
+    if (!info.isFile() || info.nlink !== 1n || !content(path)) {
+      record.omitted = 'non-owned content or non-regular/single-link entry; metadata only'
+      return
+    }
+    if (info.size > 16n * 1024n * 1024n || info.size > BigInt(maximumBytes - bytes)) {
+      record.omitted = 'byte limit'
+      return
+    }
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+    )
+    try {
+      const opened = await handle.stat({ bigint: true })
+      if (
+        !opened.isFile() ||
+        opened.dev !== info.dev ||
+        opened.ino !== info.ino ||
+        opened.nlink !== 1n ||
+        opened.size !== info.size ||
+        !(opened.mode & 0o400n)
+      )
+        throw new Error('Evidence inode changed')
+      const data = Buffer.alloc(Number(info.size))
+      let offset = 0
+      while (offset < data.length) {
+        const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
+        if (!bytesRead) throw new Error('Evidence truncated')
+        offset += bytesRead
+      }
+      const after = await handle.stat({ bigint: true })
+      const named = await lstat(path, { bigint: true })
+      if (
+        after.size !== opened.size ||
+        after.mtimeNs !== opened.mtimeNs ||
+        after.ctimeNs !== opened.ctimeNs ||
+        named.dev !== after.dev ||
+        named.ino !== after.ino
+      )
+        throw new Error('Evidence changed while reading')
+      await mkdir(dirname(destination), { recursive: true })
+      await writeFile(destination, data, { flag: 'wx', mode: 0o600 })
+      bytes += data.length
+      record.saved = destination
+    } finally {
+      await handle.close()
+    }
+  }
+  for (const [i, root] of roots.entries()) {
+    await attempt(`root:${root}`, () =>
+      snapshot(root, join(output, 'roots', String(i)), (path) => {
+        const relative = path.slice(root.length + 1)
+        return relative.startsWith('.git/') && gitContent.test(relative.slice(5))
+      }),
+    )
+  }
+  const names = ['vault-format-report.json']
+  if (active) names.push(`managed-checkpoint-${runId}-${active.caseId}.json`)
+  for (const name of names) {
+    await attempt(`report:${name}`, async () => {
+      const path = join(documents, name)
+      // Reports belong to the current process/run, not a previous app launch.
+      if ((await realpath(documents)) !== documents) throw new Error('Documents alias')
+      const info = await lstat(path)
+      if (
+        !info.isFile() ||
+        info.isSymbolicLink() ||
+        info.nlink !== 1 ||
+        info.size > 262144 ||
+        !(info.mode & 0o400)
+      )
+        throw new Error('Unsafe report')
+      const handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+      )
+      let report
+      try {
+        const opened = await handle.stat()
+        if (opened.dev !== info.dev || opened.ino !== info.ino || opened.size !== info.size)
+          throw new Error('Report changed')
+        const data = Buffer.alloc(info.size)
+        const { bytesRead } = await handle.read(data, 0, data.length, 0)
+        if (bytesRead !== data.length) throw new Error('Report truncated')
+        report = JSON.parse(data.toString('utf8'))
+      } finally {
+        await handle.close()
+      }
+      if (
+        report.runId !== runId ||
+        (active && (report.managedGit?.caseId ?? report.caseId) !== active.caseId)
+      )
+        throw new Error('Uncorrelated report')
+      await snapshot(path, join(output, name), () => true)
+    })
+  }
+  await attempt('inventory', () =>
+    writeFile(join(artifacts, 'managed-failure-inventory.json'), JSON.stringify(evidence, null, 2)),
+  )
+  // Last-resort visibility if even the artifact directory has become unwritable.
+  if (failures.length) console.error('Managed evidence omissions:', JSON.stringify(failures))
+}
 
 /** Real app requests, with independent host Git/filesystem assertions. */
 export async function runManagedIOSScenarios({
@@ -37,6 +229,10 @@ export async function runManagedIOSScenarios({
   const outcomes = []
   const interruptions = []
   const deaths = []
+  const ownedRoots = new Set()
+  const cleanupFailures = []
+  let primaryFailure = false
+  let proof
   let active,
     ordinal = 0
   const simctl = (...args) => command('xcrun', ['simctl', ...args])
@@ -108,7 +304,7 @@ export async function runManagedIOSScenarios({
     })
     const pid = Number(output.match(/: (\d+)$/)?.[1])
     assert.ok(Number.isSafeInteger(pid) && pid > 0)
-    active = { pid, caseId, action, launchedAt: Date.now() }
+    active = { pid, caseId, action, target, launchedAt: Date.now() }
     if (options.holdAt) {
       const marker = await wait(
         join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
@@ -177,11 +373,11 @@ export async function runManagedIOSScenarios({
     }
     throw new Error('Owned interrupted app death was not observed')
   }
-  const targetFor = (name, branch = 'review/mobile') => ({
-    remote: 'fixture/vault',
-    root: join(documents, `managed-${runId}-${name}`),
-    branch,
-  })
+  const targetFor = (name, branch = 'review/mobile') => {
+    const root = join(documents, `managed-${runId}-${name}`)
+    ownedRoots.add(root)
+    return { remote: 'fixture/vault', root, branch }
+  }
   const refs = async () => fixture.git(fixture.bare, 'show-ref', '--heads')
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
@@ -1000,7 +1196,7 @@ export async function runManagedIOSScenarios({
     }
     assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
     assert.equal(fixture.backendFailures, 0)
-    const proof = {
+    proof = {
       runId,
       cases: outcomes.length,
       integrationInterruptionCases: interruptions.length,
@@ -1017,32 +1213,38 @@ export async function runManagedIOSScenarios({
       ownedCleanup: false,
     }
     await writeFile(join(artifacts, 'managed-proof.json'), JSON.stringify(proof, null, 2))
-    return proof
   } catch (error) {
-    await writeFile(
-      join(artifacts, 'managed-http.json'),
-      JSON.stringify(
-        { requests: fixture.requests, backendFailures: fixture.backendFailures },
-        null,
-        2,
-      ),
-    )
-    await cp(documents, join(artifacts, 'managed-failure-documents'), {
-      recursive: true,
-      dereference: false,
-      force: false,
-      errorOnExist: true,
-    })
+    primaryFailure = true
+    try {
+      await preserveManagedIOSFailure({
+        error,
+        artifacts,
+        documents,
+        runId,
+        active,
+        outcomes,
+        interruptions,
+        deaths,
+        roots: [...ownedRoots],
+        http: { requests: fixture.requests, backendFailures: fixture.backendFailures },
+        stop,
+      })
+    } catch (secondary) {
+      console.error('Managed failure capture failed:', secondary)
+    }
     throw error
   } finally {
-    try {
-      await stop()
-    } finally {
+    for (const cleanup of [stop, () => fixture.close(), () => rm(requestPath, { force: true })]) {
       try {
-        await fixture.close()
-      } finally {
-        await rm(requestPath, { force: true })
+        await cleanup()
+      } catch (error) {
+        cleanupFailures.push(error)
       }
     }
+    if (primaryFailure && cleanupFailures.length)
+      console.error('Managed cleanup failures after primary error:', cleanupFailures)
   }
+  if (cleanupFailures.length)
+    throw new AggregateError(cleanupFailures, 'Managed scenario cleanup failed')
+  return proof
 }

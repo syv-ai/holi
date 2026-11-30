@@ -1057,8 +1057,8 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   // the target images built below, not to these captured publication guards.
   if (rc == 0 && (![metadataPath isEqual:[root stringByAppendingPathComponent:@".git"]] ||
       lstat(metadataPath.fileSystemRepresentation, &metadataStat) || !S_ISDIR(metadataStat.st_mode) ||
-      (unsigned long long)metadataStat.st_dev != [fresh[@"rootGuard"][@"gitDev"] unsignedLongLongValue] ||
-      (unsigned long long)metadataStat.st_ino != [fresh[@"rootGuard"][@"gitIno"] unsignedLongLongValue] ||
+      !HNGUnsignedMatches(fresh[@"rootGuard"][@"gitDev"], (unsigned long long)metadataStat.st_dev) ||
+      !HNGUnsignedMatches(fresh[@"rootGuard"][@"gitIno"], (unsigned long long)metadataStat.st_ino) ||
       ![fresh[@"rootGuard"] isEqual:[self integrationRootGuard:root error:error]])) rc = GIT_EMODIFIED;
   for (NSString *name in @[@"index", @"HEAD", @"config", @"packed-refs", localRef, trackingRef]) {
     if (rc != 0) break;

@@ -1,5 +1,6 @@
 #import "HoliGitIntegrationJournal.h"
 #import "HoliManagedIdentity.h"
+#import "HoliGitSafety.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <errno.h>
 #import <dirent.h>
@@ -28,19 +29,7 @@ static BOOL HGIString(id s) {
   return bytes && strlen(bytes) == [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
 }
 static BOOL HGIUnsignedString(id value) {
-  if (!HGIString(value) ||
-      [value
-          rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"]
-                                      invertedSet]]
-              .location != NSNotFound)
-    return NO;
-  errno = 0;
-  char *end = NULL;
-  strtoull([value UTF8String], &end, 10);
-  return errno != ERANGE && end && !*end;
-}
-static unsigned long long HGIUnsigned(NSString *value) {
-  return strtoull(value.UTF8String, NULL, 10);
+  return [value isKindOfClass:NSString.class] && HNGParseUnsigned(value, ULLONG_MAX, NULL);
 }
 static BOOL HGIUUID(id s) {
   return HGIString(s) && [s length] == 36 && [[NSUUID alloc] initWithUUIDString:s] != nil;
@@ -64,9 +53,9 @@ static NSDictionary *HGIIdentity(struct stat st) {
 static BOOL HGIMatches(struct stat st, id w) {
   return [w isKindOfClass:NSDictionary.class] && [w[@"dev"] isKindOfClass:NSNumber.class] &&
          [w[@"ino"] isKindOfClass:NSNumber.class] && [w[@"type"] isKindOfClass:NSNumber.class] &&
-         st.st_dev == [w[@"dev"] unsignedLongLongValue] &&
-         st.st_ino == [w[@"ino"] unsignedLongLongValue] &&
-         (st.st_mode & S_IFMT) == [w[@"type"] unsignedLongLongValue];
+         HNGUnsignedMatches(w[@"dev"], (unsigned long long)st.st_dev) &&
+         HNGUnsignedMatches(w[@"ino"], st.st_ino) &&
+         HNGUnsignedMatches(w[@"type"], st.st_mode & S_IFMT);
 }
 static BOOL HGISame(struct stat a, struct stat b) { return HGIMatches(a, HGIIdentity(b)); }
 static BOOL HGIUnchanged(struct stat a, struct stat b) {
@@ -287,8 +276,7 @@ static BOOL HGIReserved(NSString *name) {
     if (![record isKindOfClass:NSDictionary.class] || !HGIName(record[@"name"]) ||
         HGIReserved(record[@"name"]) || !HGIUnsignedString(record[@"dev"]) ||
         !HGIUnsignedString(record[@"ino"]) || ![record[@"size"] isKindOfClass:NSNumber.class] ||
-        [record[@"size"] longLongValue] < 0 ||
-        [record[@"size"] unsignedLongLongValue] > HGIArtifactLimit ||
+        !HNGParseUnsigned(record[@"size"], HGIArtifactLimit, NULL) ||
         ![record[@"sha256"] isKindOfClass:NSString.class] || [record[@"sha256"] length] != 64 ||
         [names containsObject:[record[@"name"] lowercaseString]])
       return HGIFail(error, EINVAL, @"Invalid artifact ownership");
@@ -308,7 +296,10 @@ static BOOL HGIReserved(NSString *name) {
     if (![identity isKindOfClass:NSDictionary.class] ||
         ![identity[@"dev"] isKindOfClass:NSNumber.class] ||
         ![identity[@"ino"] isKindOfClass:NSNumber.class] ||
-        ![identity[@"type"] isKindOfClass:NSNumber.class])
+        ![identity[@"type"] isKindOfClass:NSNumber.class] ||
+        !HNGParseUnsigned(identity[@"dev"], ULLONG_MAX, NULL) ||
+        !HNGParseUnsigned(identity[@"ino"], ULLONG_MAX, NULL) ||
+        !HNGParseUnsigned(identity[@"type"], S_IFMT, NULL))
       return HGIFail(error, EINVAL, @"Missing immutable journal owner");
   }
   return YES;
@@ -415,10 +406,10 @@ static BOOL HGIReserved(NSString *name) {
   BOOL bound = [expected isEqual:path] && _rootFD >= 0 && _gitFD >= 0 && _baseFD >= 0 &&
                fstat(_rootFD, &_rootIdentity) == 0 && fstat(_gitFD, &_gitIdentity) == 0 &&
                fstat(_baseFD, &_baseIdentity) == 0 &&
-               _rootIdentity.st_dev == HGIUnsigned(_manifest[@"rootDev"]) &&
-               _rootIdentity.st_ino == HGIUnsigned(_manifest[@"rootIno"]) &&
-               _gitIdentity.st_dev == HGIUnsigned(_manifest[@"gitDev"]) &&
-               _gitIdentity.st_ino == HGIUnsigned(_manifest[@"gitIno"]) &&
+               HNGUnsignedMatches(_manifest[@"rootDev"], (unsigned long long)_rootIdentity.st_dev) &&
+               HNGUnsignedMatches(_manifest[@"rootIno"], (unsigned long long)_rootIdentity.st_ino) &&
+               HNGUnsignedMatches(_manifest[@"gitDev"], (unsigned long long)_gitIdentity.st_dev) &&
+               HNGUnsignedMatches(_manifest[@"gitIno"], (unsigned long long)_gitIdentity.st_ino) &&
                HGIMatches(_baseIdentity, o[@"base"]) &&
                HGIMatches(_directoryIdentity, o[@"transaction"]) &&
                HGIMatches(_leaseIdentity, o[@"lease"]);
@@ -671,7 +662,7 @@ static BOOL HGIReserved(NSString *name) {
   NSString *digest = HGIDigest(data), *phase = _manifest[@"artifactProgress"][name];
   if (record) {
     if (![record[@"sha256"] isEqual:digest] ||
-        [record[@"size"] unsignedLongLongValue] != data.length)
+        !HNGUnsignedMatches(record[@"size"], data.length))
       return HGIFail(error, EPERM, @"Immutable artifact image cannot change");
     if ([phase isEqual:@"ready"])
       return [self readArtifactNamed:name error:error] != nil;
@@ -696,7 +687,7 @@ static BOOL HGIReserved(NSString *name) {
   struct stat st, named;
   if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
       (record &&
-       (st.st_dev != HGIUnsigned(record[@"dev"]) || st.st_ino != HGIUnsigned(record[@"ino"])))) {
+       (!HNGUnsignedMatches(record[@"dev"], (unsigned long long)st.st_dev) || !HNGUnsignedMatches(record[@"ino"], (unsigned long long)st.st_ino)))) {
     if (fd >= 0)
       close(fd);
     return HGIFail(error, EPERM, @"Unclaimed, replaced or linked artifact retained");
@@ -757,9 +748,9 @@ static BOOL HGIReserved(NSString *name) {
                   O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   struct stat before, after, named;
   if (fd < 0 || fstat(fd, &before) || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
-      before.st_dev != HGIUnsigned(record[@"dev"]) ||
-      before.st_ino != HGIUnsigned(record[@"ino"]) ||
-      before.st_size != [record[@"size"] longLongValue]) {
+      !HNGUnsignedMatches(record[@"dev"], (unsigned long long)before.st_dev) ||
+      !HNGUnsignedMatches(record[@"ino"], (unsigned long long)before.st_ino) ||
+      before.st_size < 0 || !HNGUnsignedMatches(record[@"size"], (unsigned long long)before.st_size)) {
     if (fd >= 0)
       close(fd);
     HGIFail(error, EPERM, @"Artifact ownership changed");
@@ -812,8 +803,8 @@ static BOOL HGIReserved(NSString *name) {
       continue;
     }
     if (exists) {
-      if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_dev != HGIUnsigned(record[@"dev"]) ||
-          st.st_ino != HGIUnsigned(record[@"ino"]))
+      if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || !HNGUnsignedMatches(record[@"dev"], (unsigned long long)st.st_dev) ||
+          !HNGUnsignedMatches(record[@"ino"], (unsigned long long)st.st_ino))
         return HGIFail(error, EPERM, @"Unknown or linked artifact retained during cleanup");
       if (![phase isEqual:@"cleanup"]) {
         NSMutableDictionary *m = [_manifest mutableCopy],
@@ -834,8 +825,8 @@ static BOOL HGIReserved(NSString *name) {
         return NO;
       if (![self validateFence:error] ||
           fstatat(_directoryFD, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) ||
-          !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_dev != HGIUnsigned(record[@"dev"]) ||
-          st.st_ino != HGIUnsigned(record[@"ino"]) || !HGIUnchanged(verified, st))
+          !S_ISREG(st.st_mode) || st.st_nlink != 1 || !HNGUnsignedMatches(record[@"dev"], (unsigned long long)st.st_dev) ||
+          !HNGUnsignedMatches(record[@"ino"], (unsigned long long)st.st_ino) || !HGIUnchanged(verified, st))
         return HGIFail(error, EPERM, @"Artifact changed at cleanup unlink");
       if (unlinkat(_directoryFD, name.fileSystemRepresentation, 0) || fsync(_directoryFD))
         return HGIFail(error, errno, @"Artifact cleanup not durable");
