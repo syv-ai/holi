@@ -1,30 +1,161 @@
 #import "HoliGitIntegrationJournal.h"
-#import <sys/stat.h>
 #import "HoliManagedIdentity.h"
-#import <sys/file.h>
-#import <fcntl.h>
-#import <unistd.h>
-#import <errno.h>
-#import <string.h>
-#import <CoreFoundation/CoreFoundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <string.h>
+#import <sys/file.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
-static NSString *const HGIError = @"HoliGitIntegrationJournal";
+static const NSUInteger HGIManifestLimit = 8 * 1024 * 1024;
+static const NSUInteger HGIArtifactLimit = 16 * 1024 * 1024;
 static BOOL HGIFail(NSError **error, int code, NSString *message) {
-  if (error) *error = [NSError errorWithDomain:HGIError code:code userInfo:@{NSLocalizedDescriptionKey:message}];
+  if (error)
+    *error = [NSError errorWithDomain:@"HoliGitIntegrationJournal"
+                                 code:code
+                             userInfo:@{NSLocalizedDescriptionKey : message}];
+  errno = code;
   return NO;
 }
-static BOOL HGIString(id s) { return [s isKindOfClass:NSString.class] && [s length] > 0 && [s length] <= 4096 && ![s containsString:@"\0"]; }
-static BOOL HGIUUID(id s) { return HGIString(s) && [s length] == 36 && [[NSUUID alloc] initWithUUIDString:s] != nil; }
-static BOOL HGIName(NSString *s) { return HGIString(s) && ![s isEqual:@"."] && ![s isEqual:@".."] && [s rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"] invertedSet]].location == NSNotFound; }
-static BOOL HGISame(struct stat a, struct stat b) { return a.st_dev == b.st_dev && a.st_ino == b.st_ino && (a.st_mode & S_IFMT) == (b.st_mode & S_IFMT); }
+static BOOL HGIString(id s) {
+  if (![s isKindOfClass:NSString.class] || ![s length] || [s length] > 4096)
+    return NO;
+  const char *bytes = [s UTF8String];
+  return bytes && strlen(bytes) == [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+}
+static BOOL HGIUnsignedString(id value) {
+  if (!HGIString(value) ||
+      [value
+          rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"]
+                                      invertedSet]]
+              .location != NSNotFound)
+    return NO;
+  errno = 0;
+  char *end = NULL;
+  strtoull([value UTF8String], &end, 10);
+  return errno != ERANGE && end && !*end;
+}
+static unsigned long long HGIUnsigned(NSString *value) {
+  return strtoull(value.UTF8String, NULL, 10);
+}
+static BOOL HGIUUID(id s) {
+  return HGIString(s) && [s length] == 36 && [[NSUUID alloc] initWithUUIDString:s] != nil;
+}
+static BOOL HGIName(id s) {
+  return HGIString(s) && [s length] <= NAME_MAX && ![s isEqual:@"."] && ![s isEqual:@".."] &&
+         [s rangeOfCharacterFromSet:
+                 [[NSCharacterSet
+                     characterSetWithCharactersInString:
+                         @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"]
+                     invertedSet]]
+                 .location == NSNotFound;
+}
+static NSDictionary *HGIIdentity(struct stat st) {
+  return @{
+    @"dev" : @((unsigned long long)st.st_dev),
+    @"ino" : @((unsigned long long)st.st_ino),
+    @"type" : @((unsigned long long)(st.st_mode & S_IFMT))
+  };
+}
+static BOOL HGIMatches(struct stat st, id w) {
+  return [w isKindOfClass:NSDictionary.class] && [w[@"dev"] isKindOfClass:NSNumber.class] &&
+         [w[@"ino"] isKindOfClass:NSNumber.class] && [w[@"type"] isKindOfClass:NSNumber.class] &&
+         st.st_dev == [w[@"dev"] unsignedLongLongValue] &&
+         st.st_ino == [w[@"ino"] unsignedLongLongValue] &&
+         (st.st_mode & S_IFMT) == [w[@"type"] unsignedLongLongValue];
+}
+static BOOL HGISame(struct stat a, struct stat b) { return HGIMatches(a, HGIIdentity(b)); }
+static BOOL HGIUnchanged(struct stat a, struct stat b) {
+  return HGISame(a, b) && a.st_nlink == 1 && b.st_nlink == 1 && a.st_size == b.st_size &&
+         a.st_mode == b.st_mode && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
+         a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
+         a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec &&
+         a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec;
+}
 static int HGINoFollowPath(NSString *path) {
-  if (![path isAbsolutePath]) return -1;
-  int fd=open("/",O_RDONLY|O_DIRECTORY|O_CLOEXEC); if(fd<0)return -1;
-  for(NSString *part in [path pathComponents]) { if([part isEqual:@"/"])continue; int next=openat(fd,part.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC); int saved=errno; close(fd); if(next<0){errno=saved;return -1;} fd=next; }
+  if (![path isKindOfClass:NSString.class] || ![path isAbsolutePath]) {
+    errno = EINVAL;
+    return -1;
+  }
+  int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0)
+    return -1;
+  for (NSString *part in path.pathComponents) {
+    if ([part isEqual:@"/"])
+      continue;
+    if ([part isEqual:@"."] || [part isEqual:@".."]) {
+      close(fd);
+      errno = EINVAL;
+      return -1;
+    }
+    int next =
+        openat(fd, part.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int saved = errno;
+    close(fd);
+    if (next < 0) {
+      errno = saved;
+      return -1;
+    }
+    fd = next;
+  }
   return fd;
 }
-static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; size_t n=data.length; while(n){ssize_t k=write(fd,p,n); if(k<0&&errno==EINTR)continue; if(k<=0)return NO; p+=k;n-=k;} return fsync(fd)==0; }
+// Bootstrap has no manifest yet. Fence each retained level before creating
+// the next name; any interruption before ownership is recorded stays ambiguous.
+static BOOL HGIBootstrapFence(NSString *root, int rootFD, int gitFD, int baseFD, NSString *name,
+                              int txnFD, int leaseFD, NSError **error) {
+  int r = HGINoFollowPath(root),
+      g = r >= 0 ? openat(r, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+  struct stat held, named;
+  BOOL ok = r >= 0 && g >= 0 && fstat(rootFD, &held) == 0 && fstat(r, &named) == 0 &&
+            HGISame(held, named) && fstat(gitFD, &held) == 0 && fstat(g, &named) == 0 &&
+            HGISame(held, named);
+  if (ok && baseFD >= 0)
+    ok = fstat(baseFD, &held) == 0 &&
+         fstatat(g, "holi-integration", &named, AT_SYMLINK_NOFOLLOW) == 0 && HGISame(held, named);
+  if (ok && txnFD >= 0)
+    ok = fstat(txnFD, &held) == 0 &&
+         fstatat(baseFD, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+         HGISame(held, named);
+  if (ok && leaseFD >= 0)
+    ok = fstat(leaseFD, &held) == 0 && fstatat(txnFD, "lease", &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+         HGISame(held, named) && S_ISREG(named.st_mode) && named.st_nlink == 1;
+  if (g >= 0)
+    close(g);
+  if (r >= 0)
+    close(r);
+  return ok ? YES
+            : HGIFail(error, EPERM, @"Bootstrap namespace changed; partial evidence retained");
+}
+static BOOL HGIWriteAll(int fd, NSData *data) {
+  const uint8_t *p = data.bytes;
+  NSUInteger left = data.length;
+  while (left) {
+    ssize_t n = write(fd, p, left);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return NO;
+    p += n;
+    left -= (NSUInteger)n;
+  }
+  return fsync(fd) == 0;
+}
+static NSString *HGIDigest(NSData *data) {
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+  NSMutableString *hex = [NSMutableString string];
+  for (NSUInteger i = 0; i < sizeof(digest); i++)
+    [hex appendFormat:@"%02x", digest[i]];
+  return hex;
+}
+static BOOL HGIReserved(NSString *name) {
+  return [@[ @"manifest.json", @"manifest.tmp", @"lease" ] containsObject:name.lowercaseString] ||
+         [name.lowercaseString hasSuffix:@".publish"] || [name hasPrefix:@".journal-"];
+}
 
 @interface HoliGitIntegrationJournal ()
 @property(nonatomic) int directoryFD;
@@ -32,10 +163,10 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
 @property(nonatomic) int rootFD;
 @property(nonatomic) int gitFD;
 @property(nonatomic) int baseFD;
+@property(nonatomic) int leaseFD;
 @property(nonatomic) struct stat rootIdentity;
 @property(nonatomic) struct stat gitIdentity;
 @property(nonatomic) struct stat baseIdentity;
-@property(nonatomic) int leaseFD;
 @property(nonatomic) struct stat directoryIdentity;
 @property(nonatomic) struct stat leaseIdentity;
 @property(nonatomic) NSString *transactionPath;
@@ -43,130 +174,683 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
 @property(nonatomic) NSDictionary *manifest;
 @end
 @implementation HoliGitIntegrationJournal
-- (int)rootFD { return _rootFD; }
-- (int)gitFD { return _gitFD; }
-- (int)transactionFD { return _directoryFD; }
-- (void)close { if (_leaseFD >= 0) { flock(_leaseFD, LOCK_UN); close(_leaseFD); _leaseFD=-1; } if (_directoryFD>=0) { close(_directoryFD); _directoryFD=-1; } if (_baseFD>=0) { close(_baseFD); _baseFD=-1; } if (_parentFD>=0) { close(_parentFD); _parentFD=-1; } if (_gitFD>=0) { close(_gitFD); _gitFD=-1; } if (_rootFD>=0) { close(_rootFD); _rootFD=-1; } }
-- (BOOL)validateFence:(NSError **)error { return [self validateNames:error]; }
-- (BOOL)validateNames:(NSError **)error {
-  struct stat held, named, lease, namedLease;
-  BOOL ok=_directoryFD>=0&&_parentFD>=0&&_leaseFD>=0&&_rootFD>=0&&_gitFD>=0&&_baseFD>=0&&fstat(_directoryFD,&held)==0&&fstatat(_parentFD,_transactionPath.lastPathComponent.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)==0&&HGISame(held,named)&&HGISame(held,_directoryIdentity)&&fstat(_leaseFD,&lease)==0&&fstatat(_directoryFD,"lease",&namedLease,AT_SYMLINK_NOFOLLOW)==0&&HGISame(lease,namedLease)&&HGISame(lease,_leaseIdentity)&&S_ISREG(namedLease.st_mode)&&namedLease.st_nlink==1;
-  struct stat namedRoot,namedGit,namedBase,heldRoot,heldGit,heldBase;
-  NSString *root=_manifest[@"root"];
-  int currentRoot=HGINoFollowPath(root),currentGit=currentRoot>=0?openat(currentRoot,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1,currentBase=currentGit>=0?openat(currentGit,"holi-integration",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1;
-  ok=ok&&currentRoot>=0&&currentGit>=0&&currentBase>=0&&fstat(_rootFD,&heldRoot)==0&&fstat(_gitFD,&heldGit)==0&&fstat(_baseFD,&heldBase)==0&&fstat(currentRoot,&namedRoot)==0&&fstat(currentGit,&namedGit)==0&&fstat(currentBase,&namedBase)==0&&HGISame(heldRoot,namedRoot)&&HGISame(heldRoot,_rootIdentity)&&HGISame(heldGit,namedGit)&&HGISame(heldGit,_gitIdentity)&&HGISame(heldBase,namedBase)&&HGISame(heldBase,_baseIdentity);
-  if(currentBase>=0)close(currentBase);if(currentGit>=0)close(currentGit);if(currentRoot>=0)close(currentRoot);
-  return ok?YES:HGIFail(error,EPERM,@"Journal namespace changed; evidence retained");
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _directoryFD = -1;
+    _parentFD = -1;
+    _rootFD = -1;
+    _gitFD = -1;
+    _baseFD = -1;
+    _leaseFD = -1;
+  }
+  return self;
 }
-- (void)dealloc { [self close]; }
+- (int)rootFD {
+  return _rootFD;
+}
+- (int)gitFD {
+  return _gitFD;
+}
+- (int)transactionFD {
+  return _directoryFD;
+}
+- (void)close {
+  if (_leaseFD >= 0) {
+    flock(_leaseFD, LOCK_UN);
+    close(_leaseFD);
+    _leaseFD = -1;
+  }
+  if (_directoryFD >= 0) {
+    close(_directoryFD);
+    _directoryFD = -1;
+  }
+  if (_parentFD >= 0) {
+    close(_parentFD);
+    _parentFD = -1;
+  }
+  if (_baseFD >= 0) {
+    close(_baseFD);
+    _baseFD = -1;
+  }
+  if (_gitFD >= 0) {
+    close(_gitFD);
+    _gitFD = -1;
+  }
+  if (_rootFD >= 0) {
+    close(_rootFD);
+    _rootFD = -1;
+  }
+}
+- (void)dealloc {
+  [self close];
+}
+- (BOOL)validateFence:(NSError **)error {
+  struct stat root, git, base, txn, lease, held, named;
+  int r = HGINoFollowPath(_manifest[@"root"]),
+      g = r >= 0 ? openat(r, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1,
+      b = g >= 0 ? openat(g, "holi-integration", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                 : -1;
+  BOOL ok = r >= 0 && g >= 0 && b >= 0 && _rootFD >= 0 && _gitFD >= 0 && _baseFD >= 0 &&
+            _directoryFD >= 0 && _leaseFD >= 0 && fstat(r, &root) == 0 && fstat(g, &git) == 0 &&
+            fstat(b, &base) == 0 && HGISame(root, _rootIdentity) && HGISame(git, _gitIdentity) &&
+            HGISame(base, _baseIdentity);
+  ok = ok && fstat(_rootFD, &held) == 0 && HGISame(root, held) && fstat(_gitFD, &held) == 0 &&
+       HGISame(git, held) && fstat(_baseFD, &held) == 0 && HGISame(base, held) &&
+       fstat(_parentFD, &held) == 0 && HGISame(base, held);
+  ok = ok && fstat(_directoryFD, &txn) == 0 && HGISame(txn, _directoryIdentity) &&
+       fstatat(b, _transactionPath.lastPathComponent.fileSystemRepresentation, &named,
+               AT_SYMLINK_NOFOLLOW) == 0 &&
+       HGISame(txn, named);
+  ok = ok && fstat(_leaseFD, &lease) == 0 && HGISame(lease, _leaseIdentity) &&
+       fstatat(_directoryFD, "lease", &named, AT_SYMLINK_NOFOLLOW) == 0 && HGISame(lease, named) &&
+       S_ISREG(named.st_mode) && named.st_nlink == 1;
+  if (b >= 0)
+    close(b);
+  if (g >= 0)
+    close(g);
+  if (r >= 0)
+    close(r);
+  NSDictionary *identity =
+      ok ? [[HoliManagedIdentity new] readIdentityAtRoot:_manifest[@"root"] error:error] : nil;
+  ok = ok && [identity[@"nativeId"] isEqual:_manifest[@"nativeId"]] &&
+       [identity[@"remote"] isEqual:_manifest[@"remote"]] &&
+       [identity[@"branch"] isEqual:_manifest[@"branch"]];
+  return ok ? YES : HGIFail(error, EPERM, @"Journal namespace changed; evidence retained");
+}
+- (BOOL)validManifest:(NSDictionary *)m error:(NSError **)error {
+  if (![m isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:m])
+    return HGIFail(error, EINVAL, @"Journal must contain JSON data");
+  if ((m[@"progress"] && ![m[@"progress"] isKindOfClass:NSDictionary.class]) ||
+      (m[@"finalized"] && ![m[@"finalized"] isKindOfClass:NSNumber.class]))
+    return HGIFail(error, EINVAL, @"Invalid journal phase");
+  if (![m isKindOfClass:NSDictionary.class] || ![m[@"version"] isEqual:@1] ||
+      !HGIUUID(m[@"uuid"]) || ![m[@"uuid"] isEqual:_uuid] || !HGIString(m[@"root"]) ||
+      !HGIString(m[@"remote"]) || !HGIString(m[@"branch"]) || !HGIUnsignedString(m[@"rootDev"]) ||
+      !HGIUnsignedString(m[@"rootIno"]) || !HGIUnsignedString(m[@"gitDev"]) ||
+      !HGIUnsignedString(m[@"gitIno"]) || !HGIUUID(m[@"nativeId"]) ||
+      ![m[@"artifacts"] isKindOfClass:NSArray.class] ||
+      ![m[@"artifactProgress"] isKindOfClass:NSDictionary.class] ||
+      ![m[@"plan"] isKindOfClass:NSDictionary.class] ||
+      ![m[@"owners"] isKindOfClass:NSDictionary.class])
+    return HGIFail(error, EINVAL, @"Invalid journal manifest");
+  if ([NSJSONSerialization dataWithJSONObject:m[@"plan"] options:0 error:error].length > 32768 ||
+      (m[@"progress"] &&
+       [NSJSONSerialization dataWithJSONObject:m[@"progress"] options:0 error:error].length >
+           4 * 1024 * 1024))
+    return HGIFail(error, EFBIG, @"Journal plan or progress exceeds recovery bounds");
+  if ([m[@"artifacts"] count] > 1000)
+    return HGIFail(error, EFBIG, @"Artifact count exceeds recovery budget");
+  NSMutableSet *names = [NSMutableSet set];
+  for (id record in m[@"artifacts"]) {
+    if (![record isKindOfClass:NSDictionary.class] || !HGIName(record[@"name"]) ||
+        HGIReserved(record[@"name"]) || !HGIUnsignedString(record[@"dev"]) ||
+        !HGIUnsignedString(record[@"ino"]) || ![record[@"size"] isKindOfClass:NSNumber.class] ||
+        [record[@"size"] longLongValue] < 0 ||
+        [record[@"size"] unsignedLongLongValue] > HGIArtifactLimit ||
+        ![record[@"sha256"] isKindOfClass:NSString.class] || [record[@"sha256"] length] != 64 ||
+        [names containsObject:[record[@"name"] lowercaseString]])
+      return HGIFail(error, EINVAL, @"Invalid artifact ownership");
+    [names addObject:[record[@"name"] lowercaseString]];
+    if (![@[ @"writing", @"ready", @"cleanup", @"cleaned" ]
+            containsObject:m[@"artifactProgress"][record[@"name"]]])
+      return HGIFail(error, EINVAL, @"Invalid artifact phase");
+  }
+  if (![m[@"artifactCleanup"] isKindOfClass:NSDictionary.class])
+    return HGIFail(error, EINVAL, @"Invalid artifact cleanup witnesses");
+  for (id value in [m[@"artifactCleanup"] allValues])
+    if (![value isKindOfClass:NSNumber.class])
+      return HGIFail(error, EINVAL, @"Invalid artifact cleanup phase");
+  NSDictionary *owners = m[@"owners"];
+  for (NSString *key in @[ @"base", @"transaction", @"lease", @"manifestA", @"manifestB" ]) {
+    id identity = owners[key];
+    if (![identity isKindOfClass:NSDictionary.class] ||
+        ![identity[@"dev"] isKindOfClass:NSNumber.class] ||
+        ![identity[@"ino"] isKindOfClass:NSNumber.class] ||
+        ![identity[@"type"] isKindOfClass:NSNumber.class])
+      return HGIFail(error, EINVAL, @"Missing immutable journal owner");
+  }
+  return YES;
+}
 - (BOOL)loadManifest:(NSError **)error {
-  int fd=openat(_directoryFD,"manifest.json",O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
-  if(fd<0)return HGIFail(error,errno,@"Manifest unavailable"); struct stat a,b;
-  BOOL ok=fstat(fd,&a)==0&&S_ISREG(a.st_mode)&&a.st_nlink==1&&a.st_size>=2&&a.st_size<=65536;
-  NSMutableData *d=[NSMutableData data]; uint8_t buf[4096];
-  while(ok){ssize_t n=read(fd,buf,sizeof(buf));if(n<0&&errno==EINTR)continue;if(n<0){ok=NO;break;}if(!n)break;if(d.length+(NSUInteger)n>65536){ok=NO;break;}[d appendBytes:buf length:n];}
-  ok=ok&&fstat(fd,&b)==0&&HGISame(a,b)&&d.length==(NSUInteger)a.st_size; close(fd);
-  NSDictionary *m=ok?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
-  if(![m isKindOfClass:NSDictionary.class]||![m[@"version"] isEqual:@1]||!HGIUUID(m[@"uuid"])||![m[@"uuid"] isEqual:_uuid]||!HGIString(m[@"root"])||!HGIString(m[@"remote"])||!HGIString(m[@"branch"])||!HGIString(m[@"rootDev"])||!HGIString(m[@"rootIno"])||!HGIString(m[@"gitDev"])||!HGIString(m[@"gitIno"])||!HGIUUID(m[@"nativeId"])||![m[@"artifacts"] isKindOfClass:NSArray.class]||![m[@"plan"] isKindOfClass:NSDictionary.class])return HGIFail(error,EINVAL,@"Invalid journal manifest");
-  for(id record in m[@"artifacts"])if(![record isKindOfClass:NSDictionary.class]||!HGIName(record[@"name"])||![record[@"dev"] isKindOfClass:NSString.class]||![record[@"ino"] isKindOfClass:NSString.class]||![record[@"size"] isKindOfClass:NSNumber.class]||![record[@"sha256"] isKindOfClass:NSString.class])return HGIFail(error,EINVAL,@"Invalid artifact ownership");
-  _manifest=m;
-  NSString *root=m[@"root"], *expected=[[[root stringByAppendingPathComponent:@".git"] stringByAppendingPathComponent:@"holi-integration"] stringByAppendingPathComponent:[@"txn-" stringByAppendingString:_uuid]];
-  char canonical[PATH_MAX]; if(!realpath(root.fileSystemRepresentation,canonical)||![expected isEqual:_transactionPath])return HGIFail(error,EPERM,@"Journal path is not bound to its root");
-  int rfd=HGINoFollowPath(root), gfd=rfd>=0?openat(rfd,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; struct stat rs,gs;
-  int bfd=gfd>=0?openat(gfd,"holi-integration",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; struct stat bs;
-  BOOL bound=rfd>=0&&gfd>=0&&bfd>=0&&fstat(rfd,&rs)==0&&fstat(gfd,&gs)==0&&fstat(bfd,&bs)==0&&rs.st_dev==[m[@"rootDev"] unsignedLongLongValue]&&rs.st_ino==[m[@"rootIno"] unsignedLongLongValue]&&gs.st_dev==[m[@"gitDev"] unsignedLongLongValue]&&gs.st_ino==[m[@"gitIno"] unsignedLongLongValue]&&(_baseFD<0||HGISame(bs,_baseIdentity));
-  NSDictionary *identity=bound?[[HoliManagedIdentity new] readIdentityAtRoot:root error:nil]:nil; bound=bound&&[identity[@"remote"] isEqual:m[@"remote"]]&&[identity[@"branch"] isEqual:m[@"branch"]]&&[identity[@"nativeId"] isEqual:m[@"nativeId"]]; if(bfd>=0)close(bfd);if(gfd>=0)close(gfd);if(rfd>=0)close(rfd); if(!bound)return HGIFail(error,EPERM,@"Managed checkout identity changed"); return YES;
+  int fd = openat(_directoryFD, "manifest.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  struct stat a, b, named;
+  if (fd < 0)
+    return HGIFail(error, errno, @"Manifest unavailable; partial bootstrap retained");
+  BOOL ok = fstat(fd, &a) == 0 && S_ISREG(a.st_mode) && a.st_nlink == 1 && a.st_size >= 2 &&
+            a.st_size <= HGIManifestLimit;
+  NSMutableData *data = [NSMutableData data];
+  uint8_t buf[4096];
+  while (ok) {
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0) {
+      ok = NO;
+      break;
+    }
+    if (!n)
+      break;
+    if (data.length + (NSUInteger)n > HGIManifestLimit) {
+      ok = NO;
+      break;
+    }
+    [data appendBytes:buf length:(NSUInteger)n];
+  }
+  ok = ok && fstat(fd, &b) == 0 && HGIUnchanged(a, b) && data.length == (NSUInteger)b.st_size &&
+       a.st_size == b.st_size &&
+       fstatat(_directoryFD, "manifest.json", &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+       HGISame(b, named) && named.st_nlink == 1;
+  close(fd);
+  NSDictionary *m = ok ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  if (![self validManifest:m error:error])
+    return NO;
+  NSDictionary *owners = m[@"owners"];
+  if (!HGIMatches(a, owners[@"manifestA"]) && !HGIMatches(a, owners[@"manifestB"]))
+    return HGIFail(error, EPERM, @"Manifest inode is not owned");
+  struct stat inactive;
+  id inactiveOwner =
+      HGIMatches(a, owners[@"manifestA"]) ? owners[@"manifestB"] : owners[@"manifestA"];
+  if (fstatat(_directoryFD, "manifest.tmp", &inactive, AT_SYMLINK_NOFOLLOW) ||
+      !S_ISREG(inactive.st_mode) || inactive.st_nlink != 1 ||
+      !HGIMatches(inactive, inactiveOwner) || HGISame(a, inactive))
+    return HGIFail(error, EPERM, @"Inactive manifest owner changed; retained");
+  // Once opened, every immutable field must remain identical on every reload.
+  if (_manifest)
+    for (NSString *key in @[
+           @"version", @"uuid", @"root", @"rootDev", @"rootIno", @"gitDev", @"gitIno", @"nativeId",
+           @"remote", @"branch", @"plan", @"owners", @"artifacts"
+         ])
+      if (![_manifest[key] isEqual:m[key]])
+        return HGIFail(error, EPERM, @"Immutable journal identity changed");
+  _manifest = m;
+  return YES;
 }
 - (instancetype)initPath:(NSString *)path error:(NSError **)error {
-  if(!HGIString(path)||![path isAbsolutePath]||![path isEqual:path.stringByStandardizingPath]){HGIFail(error,EINVAL,@"Invalid transaction path");return nil;}
-  int parent=HGINoFollowPath(path.stringByDeletingLastPathComponent); int dir=HGINoFollowPath(path); if(dir<0||parent<0){if(dir>=0)close(dir);if(parent>=0)close(parent);HGIFail(error,errno,@"Cannot open transaction");return nil;}
-  struct stat ds,named; if(fstat(dir,&ds)||ds.st_nlink<1||fstatat(parent,path.lastPathComponent.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)||!HGISame(ds,named)){close(parent);close(dir);HGIFail(error,EINVAL,@"Invalid transaction directory");return nil;}
-  int lease=openat(dir,"lease",O_RDWR|O_NOFOLLOW|O_CLOEXEC); struct stat ls;
-  if(lease<0||fstat(lease,&ls)||!S_ISREG(ls.st_mode)||ls.st_nlink!=1||flock(lease,LOCK_EX|LOCK_NB)){if(lease>=0)close(lease);close(parent);close(dir);HGIFail(error,EBUSY,@"Journal lease unavailable");return nil;}
-  self=[super init]; if(self){_directoryFD=dir;_parentFD=parent;_leaseFD=lease;_rootFD=-1;_gitFD=-1;_baseFD=-1;_directoryIdentity=ds;_leaseIdentity=ls;_transactionPath=path;_uuid=[path.lastPathComponent hasPrefix:@"txn-"]?[path.lastPathComponent substringFromIndex:4]:@""; if(![self loadManifest:error]){[self close];return nil;} _rootFD=HGINoFollowPath(_manifest[@"root"]); _gitFD=_rootFD>=0?openat(_rootFD,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; _baseFD=_gitFD>=0?openat(_gitFD,"holi-integration",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; if(_rootFD<0||_gitFD<0||_baseFD<0||fstat(_rootFD,&_rootIdentity)||fstat(_gitFD,&_gitIdentity)||fstat(_baseFD,&_baseIdentity)||_rootIdentity.st_dev!=[_manifest[@"rootDev"] unsignedLongLongValue]||_rootIdentity.st_ino!=[_manifest[@"rootIno"] unsignedLongLongValue]||_gitIdentity.st_dev!=[_manifest[@"gitDev"] unsignedLongLongValue]||_gitIdentity.st_ino!=[_manifest[@"gitIno"] unsignedLongLongValue]||!HGISame(_baseIdentity,ds)){[self close];HGIFail(error,EPERM,@"Journal fence identity mismatch");return nil;}} else {close(parent);close(dir);close(lease);} return self;
+  if (!HGIString(path) || ![path isAbsolutePath] || [path.pathComponents containsObject:@".."] ||
+      [path.pathComponents containsObject:@"."]) {
+    HGIFail(error, EINVAL, @"Invalid transaction path");
+    return nil;
+  }
+  self = [self init];
+  if (!self)
+    return nil;
+  _transactionPath = [path copy];
+  _uuid = [path.lastPathComponent hasPrefix:@"txn-"] ? [path.lastPathComponent substringFromIndex:4]
+                                                     : @"";
+  _parentFD = HGINoFollowPath(path.stringByDeletingLastPathComponent);
+  _directoryFD = HGINoFollowPath(path);
+  struct stat named;
+  if (_parentFD < 0 || _directoryFD < 0 || fstat(_directoryFD, &_directoryIdentity) ||
+      fstatat(_parentFD, path.lastPathComponent.fileSystemRepresentation, &named,
+              AT_SYMLINK_NOFOLLOW) ||
+      !HGISame(named, _directoryIdentity)) {
+    [self close];
+    HGIFail(error, EPERM, @"Invalid transaction directory");
+    return nil;
+  }
+  _leaseFD = openat(_directoryFD, "lease", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (_leaseFD < 0 || fstat(_leaseFD, &_leaseIdentity) || !S_ISREG(_leaseIdentity.st_mode) ||
+      _leaseIdentity.st_nlink != 1 || flock(_leaseFD, LOCK_EX | LOCK_NB)) {
+    [self close];
+    HGIFail(error, EBUSY, @"Journal lease unavailable");
+    return nil;
+  }
+  if (![self loadManifest:error]) {
+    [self close];
+    return nil;
+  }
+  NSString *root = _manifest[@"root"],
+           *expected = [[[root stringByAppendingPathComponent:@".git"]
+               stringByAppendingPathComponent:@"holi-integration"]
+               stringByAppendingPathComponent:[@"txn-" stringByAppendingString:_uuid]];
+  _rootFD = HGINoFollowPath(root);
+  _gitFD =
+      _rootFD >= 0 ? openat(_rootFD, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+  _baseFD = _gitFD >= 0 ? openat(_gitFD, "holi-integration",
+                                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                        : -1;
+  NSDictionary *o = _manifest[@"owners"];
+  BOOL bound = [expected isEqual:path] && _rootFD >= 0 && _gitFD >= 0 && _baseFD >= 0 &&
+               fstat(_rootFD, &_rootIdentity) == 0 && fstat(_gitFD, &_gitIdentity) == 0 &&
+               fstat(_baseFD, &_baseIdentity) == 0 &&
+               _rootIdentity.st_dev == HGIUnsigned(_manifest[@"rootDev"]) &&
+               _rootIdentity.st_ino == HGIUnsigned(_manifest[@"rootIno"]) &&
+               _gitIdentity.st_dev == HGIUnsigned(_manifest[@"gitDev"]) &&
+               _gitIdentity.st_ino == HGIUnsigned(_manifest[@"gitIno"]) &&
+               HGIMatches(_baseIdentity, o[@"base"]) &&
+               HGIMatches(_directoryIdentity, o[@"transaction"]) &&
+               HGIMatches(_leaseIdentity, o[@"lease"]);
+  NSDictionary *identity =
+      bound ? [[HoliManagedIdentity new] readIdentityAtRoot:root error:error] : nil;
+  bound = bound && [identity[@"remote"] isEqual:_manifest[@"remote"]] &&
+          [identity[@"branch"] isEqual:_manifest[@"branch"]] &&
+          [identity[@"nativeId"] isEqual:_manifest[@"nativeId"]];
+  if (!bound || ![self validateFence:error]) {
+    [self close];
+    HGIFail(error, EPERM, @"Managed checkout or journal owner changed");
+    return nil;
+  }
+  return self;
 }
-- (instancetype)init { self=[super init]; if(self){_directoryFD=-1;_parentFD=-1;_leaseFD=-1;_rootFD=-1;_gitFD=-1;_baseFD=-1;}return self; }
-- (instancetype)createAtRoot:(NSString *)root remote:(NSString *)remote branch:(NSString *)branch nativeId:(NSString *)nativeId plan:(NSData *)plan error:(NSError **)error {
-  char resolved[PATH_MAX]; if(!HGIString(root)||!realpath(root.fileSystemRepresentation,resolved)||!HGIString(remote)||!HGIString(branch)|| (!HGIUUID(nativeId))||plan.length>32768){HGIFail(error,EINVAL,@"Invalid integration identity or plan");return nil;}
-  NSDictionary *p=[NSJSONSerialization JSONObjectWithData:plan options:0 error:error]; if(![p isKindOfClass:NSDictionary.class]){HGIFail(error,EINVAL,@"Plan must be a JSON object");return nil;}
-  NSString *r=[NSString stringWithUTF8String:resolved],*git=[r stringByAppendingPathComponent:@".git"]; struct stat rs,gs;
-  int rfd=HGINoFollowPath(r),gfd=rfd>=0?openat(rfd,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; if(rfd<0||gfd<0||fstat(rfd,&rs)||fstat(gfd,&gs)||!S_ISDIR(gs.st_mode)){HGIFail(error,errno?:EINVAL,@"Invalid root or git directory");return nil;}
-  NSString *base=[git stringByAppendingPathComponent:@"holi-integration"];  BOOL madeBase=mkdir(base.fileSystemRepresentation,0700)==0; if(!madeBase&&errno!=EEXIST){int saved=errno;close(rfd);close(gfd);HGIFail(error,saved,@"Cannot create journal directory");return nil;} if(madeBase&&fsync(gfd)){int saved=errno;close(rfd);close(gfd);HGIFail(error,saved,@"Cannot persist journal directory");return nil;} close(rfd); close(gfd);
-  int bfd=open(base.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC); if(bfd<0){HGIFail(error,errno,@"Unsafe journal directory");return nil;}
-  NSString *uuid=NSUUID.UUID.UUIDString.lowercaseString,*name=[@"txn-" stringByAppendingString:uuid],*path=[base stringByAppendingPathComponent:name];
-  if(mkdirat(bfd,name.fileSystemRepresentation,0700)){close(bfd);HGIFail(error,errno,@"Cannot reserve transaction");return nil;}
-  if(fsync(bfd)){close(bfd);HGIFail(error,errno,@"Cannot persist transaction reservation");return nil;} int d=openat(bfd,name.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC); if(d<0){HGIFail(error,errno,@"Cannot open transaction");return nil;}
-  int l=openat(d,"lease",O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600); if(l<0||flock(l,LOCK_EX|LOCK_NB)){if(l>=0)close(l);close(d);HGIFail(error,errno,@"Cannot own transaction lease");return nil;}
-  NSMutableDictionary *m=[@{@"version":@1,@"uuid":uuid,@"root":r,@"rootDev":[NSString stringWithFormat:@"%llu",(unsigned long long)rs.st_dev],@"rootIno":[NSString stringWithFormat:@"%llu",(unsigned long long)rs.st_ino],@"gitDev":[NSString stringWithFormat:@"%llu",(unsigned long long)gs.st_dev],@"gitIno":[NSString stringWithFormat:@"%llu",(unsigned long long)gs.st_ino],@"remote":remote,@"branch":branch,@"artifacts":@[],@"plan":p} mutableCopy]; m[@"nativeId"]=nativeId;
-  NSData *bytes=[NSJSONSerialization dataWithJSONObject:m options:NSJSONWritingSortedKeys error:error]; int f=openat(d,"manifest.json",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600); BOOL ok=f>=0&&HGIWriteAll(f,bytes); if(f>=0)close(f); ok=ok&&fsync(d)==0;
-  if(ok)ok=fsync(bfd)==0; close(l);close(d);close(bfd); if(!ok){HGIFail(error,errno?:EIO,@"Cannot durably create manifest");return nil;} return [self initPath:path error:error];
+- (instancetype)createAtRoot:(NSString *)root
+                      remote:(NSString *)remote
+                      branch:(NSString *)branch
+                    nativeId:(NSString *)nativeId
+                        plan:(NSData *)plan
+                       error:(NSError **)error {
+  char resolved[PATH_MAX];
+  if (!HGIString(root) || !realpath(root.fileSystemRepresentation, resolved) ||
+      !HGIString(remote) || !HGIString(branch) || !HGIUUID(nativeId) ||
+      ![plan isKindOfClass:NSData.class] || plan.length > 32768) {
+    HGIFail(error, EINVAL, @"Invalid integration identity or plan");
+    return nil;
+  }
+  NSDictionary *p = [NSJSONSerialization JSONObjectWithData:plan options:0 error:error];
+  if (![p isKindOfClass:NSDictionary.class]) {
+    HGIFail(error, EINVAL, @"Plan must be a bounded JSON object");
+    return nil;
+  }
+  NSString *r = [NSString stringWithUTF8String:resolved];
+  NSDictionary *identity = [[HoliManagedIdentity new] readIdentityAtRoot:r error:error];
+  if (![identity[@"remote"] isEqual:remote] || ![identity[@"branch"] isEqual:branch] ||
+      ![identity[@"nativeId"] isEqual:nativeId]) {
+    HGIFail(error, EPERM, @"Managed checkout identity mismatch");
+    return nil;
+  }
+  int rfd = HGINoFollowPath(r),
+      gfd = rfd >= 0 ? openat(rfd, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+  struct stat rs, gs, bs, ds, ls, ma, mb;
+  if (rfd < 0 || gfd < 0 || fstat(rfd, &rs) || fstat(gfd, &gs)) {
+    if (rfd >= 0)
+      close(rfd);
+    if (gfd >= 0)
+      close(gfd);
+    HGIFail(error, EPERM, @"Invalid root or git directory");
+    return nil;
+  }
+  if (!HGIBootstrapFence(r, rfd, gfd, -1, nil, -1, -1, error)) {
+    close(rfd);
+    close(gfd);
+    return nil;
+  }
+  BOOL made = mkdirat(gfd, "holi-integration", 0700) == 0;
+  int saved = errno;
+  if ((!made && saved != EEXIST) || (made && fsync(gfd))) {
+    close(rfd);
+    close(gfd);
+    HGIFail(error, saved, @"Cannot persist journal base");
+    return nil;
+  }
+  int bfd = openat(gfd, "holi-integration", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (bfd < 0 || fstat(bfd, &bs)) {
+    if (bfd >= 0)
+      close(bfd);
+    close(rfd);
+    close(gfd);
+    HGIFail(error, EPERM, @"Unsafe journal base");
+    return nil;
+  }
+  NSString *uuid = NSUUID.UUID.UUIDString.lowercaseString,
+           *name = [@"txn-" stringByAppendingString:uuid],
+           *path = [[[r stringByAppendingPathComponent:@".git"]
+               stringByAppendingPathComponent:@"holi-integration"]
+               stringByAppendingPathComponent:name];
+  int d = -1, l = -1, a = -1, b = -1;
+  BOOL ok = HGIBootstrapFence(r, rfd, gfd, bfd, nil, -1, -1, error) &&
+            mkdirat(bfd, name.fileSystemRepresentation, 0700) == 0 && fsync(bfd) == 0;
+  if (ok) {
+    d = openat(bfd, name.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    ok = d >= 0 && fstat(d, &ds) == 0;
+  }
+  if (ok)
+    ok = HGIBootstrapFence(r, rfd, gfd, bfd, name, d, -1, error);
+  if (ok) {
+    l = openat(d, "lease", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    ok = l >= 0 && fstat(l, &ls) == 0 && flock(l, LOCK_EX | LOCK_NB) == 0 && fsync(l) == 0;
+  }
+  // Two preclaimed manifest inodes rotate atomically. A partial inactive write
+  // is reconstructible; no unrecorded random temporary files accumulate.
+  if (ok)
+    ok = HGIBootstrapFence(r, rfd, gfd, bfd, name, d, l, error);
+  if (ok) {
+    a = openat(d, "manifest.json", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    b = HGIBootstrapFence(r, rfd, gfd, bfd, name, d, l, error)
+            ? openat(d, "manifest.tmp", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)
+            : -1;
+    ok = a >= 0 && b >= 0 && fstat(a, &ma) == 0 && fstat(b, &mb) == 0 && fsync(b) == 0;
+  }
+  NSMutableDictionary *m = nil;
+  if (ok) {
+    m = [@{
+      @"version" : @1,
+      @"uuid" : uuid,
+      @"root" : r,
+      @"rootDev" : [NSString stringWithFormat:@"%llu", (unsigned long long)rs.st_dev],
+      @"rootIno" : [NSString stringWithFormat:@"%llu", (unsigned long long)rs.st_ino],
+      @"gitDev" : [NSString stringWithFormat:@"%llu", (unsigned long long)gs.st_dev],
+      @"gitIno" : [NSString stringWithFormat:@"%llu", (unsigned long long)gs.st_ino],
+      @"nativeId" : nativeId,
+      @"remote" : remote,
+      @"branch" : branch,
+      @"plan" : p,
+      @"artifacts" : @[],
+      @"artifactProgress" : @{},
+      @"artifactCleanup" : @{},
+      @"owners" : @{
+        @"base" : HGIIdentity(bs),
+        @"transaction" : HGIIdentity(ds),
+        @"lease" : HGIIdentity(ls),
+        @"manifestA" : HGIIdentity(ma),
+        @"manifestB" : HGIIdentity(mb)
+      }
+    } mutableCopy];
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:m
+                                                    options:NSJSONWritingSortedKeys
+                                                      error:error];
+    struct stat namedA, namedB;
+    ok = bytes && bytes.length <= HGIManifestLimit &&
+         HGIBootstrapFence(r, rfd, gfd, bfd, name, d, l, error) &&
+         fstatat(d, "manifest.json", &namedA, AT_SYMLINK_NOFOLLOW) == 0 &&
+         fstatat(d, "manifest.tmp", &namedB, AT_SYMLINK_NOFOLLOW) == 0 &&
+         HGIUnchanged(ma, namedA) && HGIUnchanged(mb, namedB) && HGIWriteAll(a, bytes) &&
+         fsync(d) == 0 && fsync(bfd) == 0;
+  }
+  if (a >= 0)
+    close(a);
+  if (b >= 0)
+    close(b);
+  if (l >= 0)
+    close(l);
+  if (d >= 0)
+    close(d);
+  close(bfd);
+  close(gfd);
+  close(rfd);
+  if (!ok) {
+    HGIFail(error, errno ?: EIO, @"Partial transaction bootstrap retained, not adopted");
+    return nil;
+  }
+  return [self initPath:path error:error];
 }
-- (instancetype)openAtPath:(NSString *)path error:(NSError **)error { return [self initPath:path error:error]; }
-- (NSDictionary *)readState:(NSError **)error { return [self validateNames:error]&&[self loadManifest:error]?_manifest:nil; }
+- (instancetype)openAtPath:(NSString *)path error:(NSError **)error {
+  return [self initPath:path error:error];
+}
+- (NSDictionary *)readState:(NSError **)error {
+  return [self validateFence:error] && [self loadManifest:error] ? _manifest : nil;
+}
 - (BOOL)publish:(NSDictionary *)manifest error:(NSError **)error {
-  if(![self validateNames:error]||![self loadManifest:error])return NO;
-  NSData *bytes=[NSJSONSerialization dataWithJSONObject:manifest options:NSJSONWritingSortedKeys error:error];
-  if(!bytes||bytes.length>65536)return HGIFail(error,EFBIG,@"Journal state exceeds bound");
-  NSString *tmp=[@".journal-" stringByAppendingString:NSUUID.UUID.UUIDString.lowercaseString];
-  int fd=openat(_directoryFD,tmp.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-  if(fd<0)return HGIFail(error,errno,@"Cannot reserve journal publication");
-  BOOL ok=HGIWriteAll(fd,bytes); int saved=errno; if(close(fd)&&ok){ok=NO;saved=errno;}
-  if(ok)ok=renameat(_directoryFD,tmp.fileSystemRepresentation,_directoryFD,"manifest.json")==0;
-  if(ok)ok=fsync(_directoryFD)==0; if(!ok)return HGIFail(error,saved?:errno?:EIO,@"Journal publication failed; evidence retained");
-  _manifest=manifest; return YES;
+  if (![self validateFence:error] || ![self loadManifest:error] ||
+      ![self validManifest:manifest error:error])
+    return NO;
+  NSData *bytes = [NSJSONSerialization dataWithJSONObject:manifest
+                                                  options:NSJSONWritingSortedKeys
+                                                    error:error];
+  if (!bytes || bytes.length > HGIManifestLimit)
+    return HGIFail(error, EFBIG, @"Journal state exceeds recovery bound");
+  struct stat active, st, named;
+  NSDictionary *owners = _manifest[@"owners"];
+  if (fstatat(_directoryFD, "manifest.json", &active, AT_SYMLINK_NOFOLLOW) ||
+      !S_ISREG(active.st_mode) || active.st_nlink != 1 ||
+      (!HGIMatches(active, owners[@"manifestA"]) && !HGIMatches(active, owners[@"manifestB"])))
+    return HGIFail(error, EPERM, @"Manifest changed before publication");
+  id expected =
+      HGIMatches(active, owners[@"manifestA"]) ? owners[@"manifestB"] : owners[@"manifestA"];
+  int fd = openat(_directoryFD, "manifest.tmp", O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+      !HGIMatches(st, expected)) {
+    if (fd >= 0)
+      close(fd);
+    return HGIFail(error, EPERM, @"Inactive manifest is missing, replaced or linked; retained");
+  }
+  BOOL ok = [self validateFence:error] &&
+            fstatat(_directoryFD, "manifest.tmp", &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+            HGISame(st, named) && named.st_nlink == 1 && ftruncate(fd, 0) == 0 &&
+            HGIWriteAll(fd, bytes);
+  close(fd);
+  if (!ok)
+    return HGIFail(error, errno ?: EIO,
+                   @"Inactive manifest write incomplete; active state retained");
+  if (![self validateFence:error] ||
+      fstatat(_directoryFD, "manifest.tmp", &named, AT_SYMLINK_NOFOLLOW) || !HGISame(st, named) ||
+      named.st_nlink != 1 || fstatat(_directoryFD, "manifest.json", &named, AT_SYMLINK_NOFOLLOW) ||
+      !HGIUnchanged(active, named))
+    return HGIFail(error, EPERM, @"Manifest publication names changed");
+  if (renameatx_np(_directoryFD, "manifest.tmp", _directoryFD, "manifest.json", RENAME_SWAP) ||
+      fsync(_directoryFD))
+    return HGIFail(error, errno,
+                   @"Manifest swap is not durable; reopen to determine committed state");
+  _manifest = [manifest copy];
+  return YES;
 }
 - (BOOL)replaceState:(NSDictionary *)state error:(NSError **)error {
-  if(![state isKindOfClass:NSDictionary.class]||![state[@"uuid"] isEqual:_uuid]||![state[@"version"] isEqual:@1]||![state[@"root"] isEqual:_manifest[@"root"]]||![state[@"rootDev"] isEqual:_manifest[@"rootDev"]]||![state[@"rootIno"] isEqual:_manifest[@"rootIno"]]||![state[@"nativeId"] isEqual:_manifest[@"nativeId"]]||![state[@"gitDev"] isEqual:_manifest[@"gitDev"]]||![state[@"gitIno"] isEqual:_manifest[@"gitIno"]]||![state[@"remote"] isEqual:_manifest[@"remote"]]||![state[@"branch"] isEqual:_manifest[@"branch"]]||![state[@"artifacts"] isEqual:_manifest[@"artifacts"]]||![state[@"plan"] isEqual:_manifest[@"plan"]])return HGIFail(error,EINVAL,@"State ownership mismatch");
+  if (![self readState:error] || ![state isKindOfClass:NSDictionary.class])
+    return NO;
+  for (NSString *key in @[
+         @"uuid", @"version", @"root", @"rootDev", @"rootIno", @"gitDev", @"gitIno", @"nativeId",
+         @"remote", @"branch", @"plan", @"owners", @"artifacts", @"artifactProgress",
+         @"artifactCleanup", @"finalized"
+       ]) {
+    id old = _manifest[key], value = state[key];
+    if (old != value && ![old isEqual:value])
+      return HGIFail(error, EINVAL, @"State ownership mismatch");
+  }
   return [self publish:state error:error];
 }
 - (BOOL)replaceProgress:(NSDictionary *)progress error:(NSError **)error {
-  if (![progress isKindOfClass:NSDictionary.class]) return HGIFail(error,EINVAL,@"Progress must be a dictionary");
-  NSMutableDictionary *state=[_manifest mutableCopy]; state[@"progress"]=[progress copy];
-  return [self replaceState:state error:error];
+  if (![progress isKindOfClass:NSDictionary.class] ||
+      ![NSJSONSerialization isValidJSONObject:progress] || ![self readState:error])
+    return HGIFail(error, EINVAL, @"Progress must be a dictionary on an owned journal");
+  NSData *bytes = [NSJSONSerialization dataWithJSONObject:progress options:0 error:error];
+  if (!bytes || bytes.length > 4 * 1024 * 1024)
+    return HGIFail(error, EFBIG, @"Progress exceeds the reserved recovery budget");
+  NSMutableDictionary *state = [_manifest mutableCopy];
+  state[@"progress"] = [progress copy];
+  return [self publish:state error:error];
+}
+- (NSDictionary *)artifactRecord:(NSString *)name {
+  for (NSDictionary *record in _manifest[@"artifacts"])
+    if ([record[@"name"] isEqual:name])
+      return record;
+  return nil;
+}
+- (BOOL)setArtifactPhase:(NSString *)phase name:(NSString *)name error:(NSError **)error {
+  NSMutableDictionary *m = [_manifest mutableCopy], *phases = [m[@"artifactProgress"] mutableCopy];
+  phases[name] = phase;
+  m[@"artifactProgress"] = phases;
+  return [self publish:m error:error];
 }
 - (BOOL)writeArtifact:(NSData *)data named:(NSString *)name error:(NSError **)error {
-  if(![self validateNames:error]||![self loadManifest:error])return NO;
-  if(!HGIName(name)||[name isEqual:@"manifest.json"]||[name isEqual:@"lease"]||[[_manifest[@"artifacts"] valueForKey:@"name"] containsObject:name]||data.length>16*1024*1024)return HGIFail(error,EINVAL,@"Invalid artifact");
-  int f=openat(_directoryFD,name.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600); if(f<0)return HGIFail(error,errno,@"Artifact already exists or is unsafe");
-  struct stat created; BOOL ok=fstat(f,&created)==0&&S_ISREG(created.st_mode)&&created.st_nlink==1&&HGIWriteAll(f,data); int saved=errno; if(close(f)&&ok){ok=NO;saved=errno;}
-  if(!ok)return HGIFail(error,saved?:EIO,@"Artifact durability failed; evidence retained");
-  unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest); NSMutableString *hex=[NSMutableString string]; for(NSUInteger i=0;i<sizeof(digest);i++) [hex appendFormat:@"%02x",digest[i]]; NSMutableDictionary *m=[_manifest mutableCopy]; m[@"artifacts"]=[_manifest[@"artifacts"] arrayByAddingObject:@{@"name":name,@"dev":[NSString stringWithFormat:@"%llu",(unsigned long long)created.st_dev],@"ino":[NSString stringWithFormat:@"%llu",(unsigned long long)created.st_ino],@"size":@(data.length),@"sha256":hex}]; return [self publish:m error:error];
-}
-- (BOOL)cleanupRecordedArtifacts:(NSError **)error {
-  if(![self validateFence:error]||![self loadManifest:error])return NO;
-  if (!_manifest[@"cleanupIntent"]) { NSMutableDictionary *intent=[_manifest mutableCopy]; intent[@"cleanupIntent"]=@YES; if(![self publish:intent error:error])return NO; }
-  while ([(NSArray *)_manifest[@"artifacts"] count]) {
-    NSDictionary *record=_manifest[@"artifacts"][0]; NSString *name=record[@"name"];
-    if (![self validateFence:error]) return NO;
-    struct stat st;
-    if (fstatat(_directoryFD,name.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW)==0) {
-      NSData *bytes=[self readArtifactNamed:name error:error];
-      if (!bytes || ![self validateFence:error] || fstatat(_directoryFD,name.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_dev!=[record[@"dev"] unsignedLongLongValue] || st.st_ino!=[record[@"ino"] unsignedLongLongValue] || st.st_size!=[record[@"size"] unsignedLongLongValue]) return HGIFail(error,EPERM,@"Recorded artifact changed; evidence retained");
-      if (unlinkat(_directoryFD,name.fileSystemRepresentation,0)) return HGIFail(error,errno,@"Artifact cleanup incomplete");
-      if (fsync(_directoryFD)) return HGIFail(error,errno,@"Artifact cleanup not durable");
-    } else if (errno!=ENOENT) return HGIFail(error,errno,@"Cannot inspect artifact cleanup");
-    NSMutableDictionary *m=[_manifest mutableCopy]; NSMutableArray *remaining=[m[@"artifacts"] mutableCopy]; [remaining removeObjectAtIndex:0]; m[@"artifacts"]=remaining;
-    if (![self publish:m error:error]) return NO;
+  if (![self readState:error])
+    return NO;
+  if (!HGIName(name) || HGIReserved(name) || ![data isKindOfClass:NSData.class] ||
+      data.length > HGIArtifactLimit || [_manifest[@"finalized"] boolValue])
+    return HGIFail(error, EINVAL, @"Invalid artifact or finalized journal");
+  NSDictionary *record = [self artifactRecord:name];
+  NSString *digest = HGIDigest(data), *phase = _manifest[@"artifactProgress"][name];
+  if (record) {
+    if (![record[@"sha256"] isEqual:digest] ||
+        [record[@"size"] unsignedLongLongValue] != data.length)
+      return HGIFail(error, EPERM, @"Immutable artifact image cannot change");
+    if ([phase isEqual:@"ready"])
+      return [self readArtifactNamed:name error:error] != nil;
+    if (![phase isEqual:@"writing"])
+      return HGIFail(error, EPERM, @"Cleaned artifact cannot be recreated");
+  } else {
+    if ([_manifest[@"artifacts"] count] >= 1000)
+      return HGIFail(error, EFBIG, @"Artifact budget exhausted");
+    for (NSDictionary *other in _manifest[@"artifacts"])
+      if ([other[@"name"] caseInsensitiveCompare:name] == NSOrderedSame)
+        return HGIFail(error, EINVAL, @"Aliased artifact name");
+    // Check the manifest's maximum record size before reserving even scratch.
+    if ([NSJSONSerialization dataWithJSONObject:_manifest options:0 error:error].length + 1024 >
+        HGIManifestLimit)
+      return HGIFail(error, EFBIG, @"Artifact record exceeds journal budget");
   }
-  NSMutableDictionary *done=[_manifest mutableCopy]; [done removeObjectForKey:@"cleanupIntent"]; return [self publish:done error:error];
+  if (![self validateFence:error])
+    return NO;
+  int fd = openat(
+      _directoryFD, name.fileSystemRepresentation,
+      O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (record ? 0 : (O_CREAT | O_EXCL)), 0600);
+  struct stat st, named;
+  if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+      (record &&
+       (st.st_dev != HGIUnsigned(record[@"dev"]) || st.st_ino != HGIUnsigned(record[@"ino"])))) {
+    if (fd >= 0)
+      close(fd);
+    return HGIFail(error, EPERM, @"Unclaimed, replaced or linked artifact retained");
+  }
+  if (!record) {
+    record = @{
+      @"name" : name,
+      @"dev" : [NSString stringWithFormat:@"%llu", (unsigned long long)st.st_dev],
+      @"ino" : [NSString stringWithFormat:@"%llu", (unsigned long long)st.st_ino],
+      @"size" : @(data.length),
+      @"sha256" : digest
+    };
+    NSMutableDictionary *m = [_manifest mutableCopy],
+                        *phases = [m[@"artifactProgress"] mutableCopy];
+    m[@"artifacts"] = [m[@"artifacts"] arrayByAddingObject:record];
+    phases[name] = @"writing";
+    m[@"artifactProgress"] = phases;
+    if (fsync(_directoryFD) || ![self publish:m error:error]) {
+      close(fd);
+      return NO;
+    }
+  }
+  BOOL ok =
+      [self validateFence:error] &&
+      fstatat(_directoryFD, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+      HGISame(st, named) && named.st_nlink == 1 && ftruncate(fd, 0) == 0 && HGIWriteAll(fd, data);
+  close(fd);
+  if (!ok)
+    return HGIFail(error, errno ?: EIO, @"Owned artifact write incomplete; retry the same image");
+  if (![self validateFence:error] ||
+      fstatat(_directoryFD, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) ||
+      !HGISame(st, named) || named.st_nlink != 1)
+    return HGIFail(error, EPERM, @"Artifact changed before readiness");
+  if (![self readRecordedArtifact:record error:error])
+    return NO;
+  return [self setArtifactPhase:@"ready" name:name error:error];
 }
 - (NSData *)readArtifactNamed:(NSString *)name error:(NSError **)error {
-  if(![self validateNames:error]||![self loadManifest:error])return nil;
-  NSDictionary *record=nil; for(NSDictionary *candidate in _manifest[@"artifacts"]) if([candidate[@"name"] isEqual:name]) { record=candidate; break; }
-  if(!record||!HGIName(name)) { HGIFail(error,ENOENT,@"Artifact is not recorded"); return nil; }
-  int fd=openat(_directoryFD,name.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK); struct stat before,after;
-  if(fd<0||fstat(fd,&before)||!S_ISREG(before.st_mode)||before.st_nlink!=1||before.st_dev!=[record[@"dev"] unsignedLongLongValue]||before.st_ino!=[record[@"ino"] unsignedLongLongValue]||before.st_size!=[record[@"size"] unsignedLongLongValue]) { if(fd>=0)close(fd); HGIFail(error,EPERM,@"Artifact ownership changed"); return nil; }
-  NSMutableData *data=[NSMutableData dataWithCapacity:(NSUInteger)before.st_size]; uint8_t buf[4096]; ssize_t n; while((n=read(fd,buf,sizeof(buf)))>0)[data appendBytes:buf length:(NSUInteger)n]; BOOL ok=n==0&&fstat(fd,&after)==0&&HGISame(before,after)&&after.st_size==before.st_size; close(fd);
-  unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest); NSMutableString *hex=[NSMutableString string]; for(NSUInteger i=0;i<sizeof(digest);i++)[hex appendFormat:@"%02x",digest[i]];
-  if(!ok||![hex isEqual:record[@"sha256"]]) { HGIFail(error,EPERM,@"Artifact content changed"); return nil; } return data;
+  if (![self readState:error])
+    return nil;
+  NSDictionary *record = HGIName(name) ? [self artifactRecord:name] : nil;
+  if (!record || ![_manifest[@"artifactProgress"][name] isEqual:@"ready"]) {
+    HGIFail(error, ENOENT, @"Artifact is not ready");
+    return nil;
+  }
+  return [self readRecordedArtifact:record error:error];
+}
+- (NSData *)readRecordedArtifact:(NSDictionary *)record error:(NSError **)error {
+  if (![self validateFence:error])
+    return nil;
+  NSString *name = record[@"name"];
+  int fd = openat(_directoryFD, name.fileSystemRepresentation,
+                  O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  struct stat before, after, named;
+  if (fd < 0 || fstat(fd, &before) || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
+      before.st_dev != HGIUnsigned(record[@"dev"]) ||
+      before.st_ino != HGIUnsigned(record[@"ino"]) ||
+      before.st_size != [record[@"size"] longLongValue]) {
+    if (fd >= 0)
+      close(fd);
+    HGIFail(error, EPERM, @"Artifact ownership changed");
+    return nil;
+  }
+  NSMutableData *data = [NSMutableData data];
+  uint8_t buf[65536];
+  BOOL ok = YES;
+  while (ok) {
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0) {
+      ok = NO;
+      break;
+    }
+    if (!n)
+      break;
+    if (data.length + (NSUInteger)n > HGIArtifactLimit) {
+      ok = NO;
+      break;
+    }
+    [data appendBytes:buf length:(NSUInteger)n];
+  }
+  ok = ok && fstat(fd, &after) == 0 && HGIUnchanged(before, after) &&
+       data.length == (NSUInteger)before.st_size &&
+       fstatat(_directoryFD, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+       HGISame(after, named) && named.st_nlink == 1;
+  close(fd);
+  if (!ok || ![HGIDigest(data) isEqual:record[@"sha256"]]) {
+    HGIFail(error, EPERM, @"Artifact content changed");
+    return nil;
+  }
+  return data;
+}
+- (BOOL)cleanupRecordedArtifacts:(NSError **)error {
+  if (![self readState:error])
+    return NO;
+  // Keep immutable owner records after unlink. Only the per-artifact phase
+  // advances, so an absent entry is authorized by that entry's durable intent.
+  NSArray *records = [_manifest[@"artifacts"] copy];
+  for (NSDictionary *record in records) {
+    NSString *name = record[@"name"], *phase = _manifest[@"artifactProgress"][name];
+    struct stat st;
+    BOOL exists =
+        fstatat(_directoryFD, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) == 0;
+    if ([phase isEqual:@"cleaned"]) {
+      if (exists || errno != ENOENT)
+        return HGIFail(error, EPERM, @"Cleaned artifact reappeared; retained");
+      continue;
+    }
+    if (exists) {
+      if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_dev != HGIUnsigned(record[@"dev"]) ||
+          st.st_ino != HGIUnsigned(record[@"ino"]))
+        return HGIFail(error, EPERM, @"Unknown or linked artifact retained during cleanup");
+      if (![phase isEqual:@"cleanup"]) {
+        NSMutableDictionary *m = [_manifest mutableCopy],
+                            *phases = [m[@"artifactProgress"] mutableCopy],
+                            *cleanup = [m[@"artifactCleanup"] mutableCopy];
+        cleanup[name] = @([phase isEqual:@"ready"]);
+        phases[name] = @"cleanup";
+        m[@"artifactProgress"] = phases;
+        m[@"artifactCleanup"] = cleanup;
+        if (![self publish:m error:error])
+          return NO;
+      }
+      struct stat verified;
+      if (fstatat(_directoryFD, name.fileSystemRepresentation, &verified, AT_SYMLINK_NOFOLLOW))
+        return HGIFail(error, errno, @"Cannot verify artifact cleanup snapshot");
+      if ([_manifest[@"artifactCleanup"][name] boolValue] && ![self readRecordedArtifact:record
+                                                                                   error:error])
+        return NO;
+      if (![self validateFence:error] ||
+          fstatat(_directoryFD, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) ||
+          !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_dev != HGIUnsigned(record[@"dev"]) ||
+          st.st_ino != HGIUnsigned(record[@"ino"]) || !HGIUnchanged(verified, st))
+        return HGIFail(error, EPERM, @"Artifact changed at cleanup unlink");
+      if (unlinkat(_directoryFD, name.fileSystemRepresentation, 0) || fsync(_directoryFD))
+        return HGIFail(error, errno, @"Artifact cleanup not durable");
+    } else if (errno != ENOENT || ![phase isEqual:@"cleanup"])
+      return HGIFail(error, EPERM, @"Artifact missing without its cleanup intent");
+    if (![self setArtifactPhase:@"cleaned" name:name error:error])
+      return NO;
+  }
+  return [self validateFence:error];
 }
 - (BOOL)finalizeCompleted:(NSError **)error {
-  if(![self validateNames:error]) return NO;
-  // Persist the completion marker before reclaiming anything. A relaunch can
-  // recognize this state and continue cleanup if power is lost below.
-  NSMutableDictionary *completed = [_manifest mutableCopy];
-  completed[@"finalized"] = @YES;
-  if (![self publish:completed error:error]) return NO;
+  if (![self readState:error])
+    return NO;
+  if (![_manifest[@"finalized"] boolValue]) {
+    NSMutableDictionary *done = [_manifest mutableCopy];
+    done[@"finalized"] = @YES;
+    if (![self publish:done error:error])
+      return NO;
+  }
+  // Retain the two bounded manifest slots and lease as completion evidence.
+  // Repeated finalization can resume after every artifact unlink or phase write.
   return [self cleanupRecordedArtifacts:error];
 }
 @end

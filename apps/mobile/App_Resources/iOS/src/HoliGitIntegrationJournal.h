@@ -20,11 +20,18 @@ NS_ASSUME_NONNULL_BEGIN
                                  plan:(NSData *)plan
                                 error:(NSError **)error;
 - (nullable instancetype)openAtPath:(NSString *)path error:(NSError **)error;
+/// The immutable artifacts list retains ownership records after cleanup;
+/// artifactProgress maps each name to writing, ready, cleanup or cleaned.
+/// Unowned or incomplete bootstrap metadata is retained and refused on open.
 - (nullable NSDictionary *)readState:(NSError **)error;
 - (BOOL)replaceState:(NSDictionary *)state error:(NSError **)error;
+/// Retrying the same image reconstructs only its recorded, unready inode.
+/// Ready images are immutable; unknown, replaced and linked entries are refused.
 - (BOOL)writeArtifact:(NSData *)data named:(NSString *)name error:(NSError **)error;
 - (BOOL)cleanupRecordedArtifacts:(NSError **)error;
 - (nullable NSData *)readArtifactNamed:(NSString *)name error:(NSError **)error;
+/// Idempotently reclaims immutable artifacts, retaining the lease and two
+/// preclaimed manifest slots as bounded completion evidence.
 - (BOOL)finalizeCompleted:(NSError **)error;
 - (void)close;
 @end
