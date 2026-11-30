@@ -3,7 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, vi } from 'vitest'
-import { NOTIFICATIONS_OVERRIDE, SESSION_ENV } from '../../main/codex'
+import { GENERATION_ENV, NOTIFICATIONS_OVERRIDE, SESSION_ENV } from '../../main/codex'
 import type { PosixLaunch } from '../../../../main/posix-launch-lease'
 import {
   groupMembers,
@@ -314,6 +314,8 @@ function newRun(
       String(plan.code),
     ],
     prepared: undefined as PosixLaunch | undefined,
+    sessionId: undefined as string | undefined,
+    generation: undefined as string | undefined,
     nativeDrain: undefined as (() => Promise<void>) | undefined,
     child: undefined as ChildProcess | undefined,
     ptyOutput: undefined as ReturnType<typeof leasedPty> | undefined,
@@ -522,6 +524,7 @@ export function drainProcesses(ledger: Awaited<ReturnType<typeof posixFixtureLed
         if (plan.kind !== 'job') {
           expect(args).toContain(NOTIFICATIONS_OVERRIDE)
           expect(env[SESSION_ENV]).toBe('p676767676767')
+          expect(env[GENERATION_ENV]).toMatch(/^[0-9a-f]{32}$/)
         }
         if (plan.kind === 'pty') {
           expect(args).not.toContain('--sandbox')
@@ -541,6 +544,8 @@ export function drainProcesses(ledger: Awaited<ReturnType<typeof posixFixtureLed
       }
       expect(ownershipPath).toEqual(expect.stringContaining(`${ledger.root}/agent-ownership/`))
       const run = newRun(plan, ledger.root, runs.length, cwd, env.CODEX_HOME ?? '', ownershipPath!)
+      run.sessionId = env[SESSION_ENV]
+      run.generation = env[GENERATION_ENV]
       runs.push(run)
       return run
     },
