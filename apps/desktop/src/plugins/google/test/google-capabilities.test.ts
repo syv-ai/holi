@@ -228,6 +228,16 @@ function attachmentRig({
         await waitForAccount?.()
         return linked && requestedRemote === remote ? session : null
       },
+      bindingFor: async (requestedRemote) => {
+        await waitForAccount?.()
+        return linked && requestedRemote === remote
+          ? {
+              session,
+              revision: 'binding-1',
+              isCurrent: () => linked && requestedRemote === remote,
+            }
+          : null
+      },
     },
   })
   return {
