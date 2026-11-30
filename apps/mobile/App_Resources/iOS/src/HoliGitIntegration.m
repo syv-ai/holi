@@ -315,21 +315,11 @@ static NSArray *HGITransactions(NSString *root, NSError **error) {
     if (!bound || !HGIDurablePlan(m[@"plan"],m) || !HGIProgressForPlan(m) || !HGIArtifactRecords(m) ||
         (m[@"finalized"] && ![m[@"finalized"] isKindOfClass:NSNumber.class])) ok = NO;
     if (ok && [m[@"finalized"] boolValue]) {
-      // The durable tombstone is the finalization contract. Unknown remnants
-      // (including interrupted, unrecorded creations) are never silently ignored.
-      BOOL completed = [m[@"progress"][@"coordinator"][@"phase"] isEqual:@"complete"];
-      int copy = dup(d); DIR *contents = copy >= 0 ? fdopendir(copy) : NULL;
-      if (!contents) { if (copy >= 0) close(copy); ok = NO; }
-      else {
-        struct dirent *child;
-        while (YES) {
-          errno = 0; child = readdir(contents); if (!child) { if (errno) ok = NO; break; }
-          NSString *n = [NSString stringWithUTF8String:child->d_name];
-          if (!n || ![@[@".",@"..",@"manifest.json",@"lease"] containsObject:n]) completed = NO;
-        }
-        closedir(contents);
-      }
-      if (!completed || [m[@"artifacts"] count]) [result addObject:@{@"path":path,@"manifest":m}];
+      // Journal owns the rotating slots and immutable artifact evidence. A
+      // tombstone alone cannot hide uncleaned, replaced or unknown remnants.
+      BOOL completed = [m[@"progress"][@"coordinator"][@"phase"] isEqual:@"complete"] &&
+        [HoliGitIntegrationJournal hasFinalizedOwnershipInDirectory:d base:b manifest:m error:nil];
+      if (!completed) [result addObject:@{@"path":path,@"manifest":m}];
     } else if (ok) [result addObject:@{@"path":path,@"manifest":m}];
     if (ok && (fstatat(b,entry->d_name,&namedDirectory,AT_SYMLINK_NOFOLLOW) || !HGIMatches(namedDirectory,HGIIdentity(heldDirectory)))) ok = NO;
     if (d >= 0) close(d); if (!ok) break;
@@ -354,6 +344,7 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
 @property(nonatomic, strong) HoliGitIntegrationJournal *journal;
 @property(nonatomic, copy) HoliGitIntegrationCheckpoint checkpoint;
 - (BOOL)stage:(NSDictionary *)prepared error:(NSError **)error;
+- (BOOL)abandonPreparation:(NSError **)error;
 - (BOOL)resume:(NSError **)error;
 @end
 
@@ -867,7 +858,22 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   if (!sameRoot) { NSString *path = journal.transactionPath; [journal close]; HGIWrapFailure(error,path); return nil; }
   HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
   NSMutableDictionary *staging = [prepared mutableCopy]; staging[@"coordinatorImages"] = images; staging[@"metadataIdentities"] = identities; staging[@"capturedDirectories"] = capturedDirectories;
-  BOOL ok = [transaction stage:staging error:error] && [transaction resume:error];
+  BOOL staged = [transaction stage:staging error:error];
+  if (!staged) {
+    // Staging has exposed no locks or working files. Reclaim only witnessed
+    // private preparation, preserving the original refusal if cleanup succeeds.
+    NSError *refusal = error ? *error : nil, *cleanupError = nil;
+    NSDictionary *state = [journal readState:&cleanupError];
+    NSString *phase = state[@"progress"][@"coordinator"][@"phase"];
+    if (state && (!phase || [phase isEqual:@"preparing"]) &&
+        [transaction abandonPreparation:&cleanupError]) {
+      [journal close];
+      if (error) *error = refusal;
+      return nil;
+    }
+    if (error && cleanupError) *error = cleanupError;
+  }
+  BOOL ok = staged && [transaction resume:error];
   NSString *transactionPath = journal.transactionPath; [journal close];
   if (!ok) { HGIWrapFailure(error,transactionPath); return nil; }
   pending = HGITransactions(root,error);

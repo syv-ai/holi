@@ -232,6 +232,28 @@ export async function runManagedIOSScenarios({
     refused(await request('reject-behind', 'publish', target))
     assert.equal(await refs(), beforeRejection)
 
+    // Acquire the old directory image before the peer replaces its ancestor.
+    // A protected sibling must refuse the whole transition, not just rmdir
+    // after the tracked descendant has already been displaced.
+    const structuralTarget = targetFor('nested-structural-obstruction')
+    passed(await request('nested-structural-clone', 'acquire', structuralTarget))
+    const privatePath = join(structuralTarget.root, 'nested/structural/private.local.md')
+    await writeFile(privatePath, 'protected untracked sibling must survive\n', { mode: 0o600 })
+    const privateBefore = await readFile(privatePath)
+    const privateMode = (await stat(privatePath)).mode & 0o777
+    const structuralHead = await fixture.git(structuralTarget.root, 'rev-parse', 'HEAD')
+    const structuralHeadBytes = await readFile(join(structuralTarget.root, '.git/HEAD'))
+    const structuralIndex = await readFile(join(structuralTarget.root, '.git/index'))
+    const structuralFiles = new Map()
+    for (const path of (await fixture.git(structuralTarget.root, 'ls-files', '-z'))
+      .split('\0')
+      .filter(Boolean)) {
+      structuralFiles.set(path, {
+        bytes: await readFile(join(structuralTarget.root, path)),
+        mode: (await stat(join(structuralTarget.root, path))).mode & 0o777,
+      })
+    }
+
     await rm(join(fixture.seed, 'nested'), { recursive: true })
     await writeFile(join(fixture.seed, 'nested'), 'replace directory with file\n')
     await rm(join(fixture.seed, 'replace-me'))
@@ -246,6 +268,49 @@ export async function runManagedIOSScenarios({
     await fixture.git(fixture.seed, 'commit', '-m', 'integrate incoming changes')
     await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
     const integratedHead = await fixture.git(fixture.seed, 'rev-parse', 'HEAD')
+    refused(await request('integrate-nested-structural-obstruction', 'integrate', structuralTarget))
+    const assertStructuralPreserved = async () => {
+      assert.equal(await fixture.git(structuralTarget.root, 'rev-parse', 'HEAD'), structuralHead)
+      assert.deepEqual(
+        await readFile(join(structuralTarget.root, '.git/HEAD')),
+        structuralHeadBytes,
+      )
+      assert.deepEqual(await readFile(join(structuralTarget.root, '.git/index')), structuralIndex)
+      for (const [path, before] of structuralFiles) {
+        assert.deepEqual(await readFile(join(structuralTarget.root, path)), before.bytes)
+        assert.equal((await stat(join(structuralTarget.root, path))).mode & 0o777, before.mode)
+      }
+      assert.deepEqual(await readFile(privatePath), privateBefore)
+      assert.equal((await stat(privatePath)).mode & 0o777, privateMode)
+    }
+    await assertStructuralPreserved()
+    // A refused, unexposed preparation must not permanently block public reads
+    // or offline recovery. Retrying after removing the obstruction must work.
+    await fixture.offline()
+    const structuralTraffic = fixture.requests.length
+    try {
+      passed(await request('nested-refusal-readable', 'readonly-status', structuralTarget))
+      passed(await request('nested-refusal-recovery', 'offline-storage-recovery', structuralTarget))
+      passed(
+        await request(
+          'nested-refusal-recovery-repeat',
+          'offline-storage-recovery',
+          structuralTarget,
+        ),
+      )
+      await assertStructuralPreserved()
+      assert.equal(fixture.requests.length, structuralTraffic)
+    } finally {
+      await fixture.online()
+    }
+    await rm(privatePath)
+    passed(await request('integrate-nested-after-obstruction', 'integrate', structuralTarget))
+    assert.equal(await fixture.git(structuralTarget.root, 'rev-parse', 'HEAD'), integratedHead)
+    assert.equal(
+      await readFile(join(structuralTarget.root, 'nested'), 'utf8'),
+      'replace directory with file\n',
+    )
+    passed(await request('nested-completed-readable', 'readonly-status', structuralTarget))
     passed(await request('integrate-incoming', 'integrate', target))
     assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
     assert.equal(await fixture.git(target.root, 'symbolic-ref', 'HEAD'), 'refs/heads/review/mobile')

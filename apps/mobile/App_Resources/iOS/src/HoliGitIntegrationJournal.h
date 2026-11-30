@@ -36,6 +36,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// Idempotently reclaims immutable artifacts, retaining the lease and two
 /// preclaimed manifest slots as bounded completion evidence.
 - (BOOL)finalizeCompleted:(NSError **)error;
+/// Read-only completion evidence: both owned manifest slots and namespace
+/// identities must match; every recorded artifact must be cleaned and absent,
+/// and no unknown entries may remain. Does not acquire a lease or replay.
++ (BOOL)hasFinalizedOwnershipInDirectory:(int)directoryFD
+                                  base:(int)baseFD
+                              manifest:(NSDictionary *)manifest
+                                 error:(NSError **)error;
 - (void)close;
 @end
 
