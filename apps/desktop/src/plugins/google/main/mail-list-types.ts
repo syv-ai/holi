@@ -1,5 +1,5 @@
 /** Browser-safe, serializable contracts for the UI's loaded mail list. */
-export interface MailListCursor {
+interface MailListCursor {
   version: 1
   /** Account/list lifetime supplied by the adapter, never just a folder name. */
   owner: string
@@ -8,7 +8,7 @@ export interface MailListCursor {
   historyId: string
 }
 
-export interface MailListRequest {
+interface MailListRequest {
   /** All rows held by the caller, including rows beyond the disk cache. */
   loadedIds: string[]
   cursor?: MailListCursor
@@ -22,11 +22,9 @@ export interface MailListContext {
 }
 
 export interface MailListResult {
-  /** page: append; delta/coverage: upsert summaries and apply explicit removals.
-   * Missing rows in the response are NOT departures. */
+  /** Missing rows are not departures; only explicit removals are authoritative. */
   mode: 'page' | 'delta' | 'coverage'
   cursor: MailListCursor
   removedIds: string[]
-  /** Loaded IDs authoritatively checked. Coverage checks every supplied ID. */
   revalidatedIds: string[]
 }

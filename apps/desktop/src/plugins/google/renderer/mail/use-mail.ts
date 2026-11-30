@@ -17,6 +17,7 @@ import { explainWriteFailure, messageOf } from '../google-errors'
 import type { MailAddress, ThreadMessage } from '../mail-types'
 import type { MailFolder } from './data'
 import { useMailList } from './use-mail-list'
+import { useMailThread } from './use-mail-thread'
 
 /** Gmail's own shapes, as the capabilities return them. */
 type SearchPage = Awaited<ReturnType<typeof googleCap.search>>
@@ -26,7 +27,6 @@ export type DraftSummary = Awaited<ReturnType<typeof googleCap.drafts>>[number]
 export type MailCategory = NonNullable<
   NonNullable<Parameters<typeof googleCap.search>[1]>['category']
 >
-export type ThreadMeeting = NonNullable<Awaited<ReturnType<typeof googleCap.meeting>>>
 export type { MailAddress }
 
 export type DraftsState =
@@ -34,7 +34,7 @@ export type DraftsState =
   | { kind: 'ready'; drafts: DraftSummary[] }
   | { kind: 'error'; message: string }
 
-export type ReaderState =
+type ReaderState =
   | { kind: 'idle' }
   | { kind: 'loading'; id: string }
   | { kind: 'ready'; thread: Thread }
@@ -58,7 +58,7 @@ export function replyTarget(thread: Thread, sendAs: readonly string[]): ThreadMe
  * `account` is the Google account the vault reads from (its `sub`): a switch
  * of account re-asks everything, as a switch of vault does.
  */
-export function useMail(account: string | null, enabled = true) {
+export function useMail(account: string | null, visible = true) {
   const remote = useAtomValue(activeRemoteAtom)
   /** One of Google's calls, for the open vault; refused with none open. */
   const call = useCallback(
@@ -79,11 +79,17 @@ export function useMail(account: string | null, enabled = true) {
   const [draftsGeneration, setDraftsGeneration] = useState(0)
   const [contacts, setContacts] = useState<MailAddress[]>([])
   const [sendAs, setSendAs] = useState<string[]>([])
-  const [reader, setReader] = useState<ReaderState>({ kind: 'idle' })
+  const threadReader = useMailThread()
+  const openId = threadReader.id
+  const reader: ReaderState =
+    openId === null
+      ? { kind: 'idle' }
+      : threadReader.thread !== null
+        ? { kind: 'ready', thread: threadReader.thread }
+        : threadReader.error !== null
+          ? { kind: 'error', id: openId, message: threadReader.error }
+          : { kind: 'loading', id: openId }
   const [openSummary, setOpenSummary] = useState<ThreadSummary | null>(null)
-  /** Keyed by the thread it was asked about, so a late answer never gives the
-   *  next thread the previous one's Join button. */
-  const [meeting, setMeeting] = useState<(ThreadMeeting & { threadId: string }) | null>(null)
   const searching = submitted !== ''
   const showsDrafts = folder === 'drafts' && !searching
   /** What narrows the request. A search escapes the folder and the tab;
@@ -105,18 +111,21 @@ export function useMail(account: string | null, enabled = true) {
   const mailList = useMailList({
     remote,
     account,
-    visible: enabled,
+    visible,
     drafts: showsDrafts,
     supported: !searching && !showsDrafts,
     params,
+    watchNotFound: threadReader.watchNotFound,
   })
   const {
     list,
-    loadingMore,
+    load,
+    refresh: refreshList,
+    loadMore,
+    retryPartial,
+    working,
     counts,
     categoryCounts,
-    load,
-    loadMore,
     write,
     writeError,
     loadCategoryCounts,
@@ -156,7 +165,7 @@ export function useMail(account: string | null, enabled = true) {
 
   const refresh = () => {
     if (showsDrafts) setDraftsGeneration((n) => n + 1)
-    load()
+    else refreshList()
   }
 
   const setRead = (id: string, read: boolean) =>
@@ -171,13 +180,9 @@ export function useMail(account: string | null, enabled = true) {
       (threads) => threads.map((t) => (t.id === id ? { ...t, starred } : t)),
     )
 
-  const openId =
-    reader.kind === 'idle' ? null : reader.kind === 'ready' ? reader.thread.id : reader.id
-
   const closeThread = () => {
-    setReader({ kind: 'idle' })
+    threadReader.closeThread()
     setOpenSummary(null)
-    setMeeting(null)
   }
 
   /**
@@ -186,7 +191,7 @@ export function useMail(account: string | null, enabled = true) {
    */
   const removeThreads = async (ids: readonly string[], kind: 'archive' | 'trash') => {
     if (openId !== null && ids.includes(openId)) closeThread()
-    const done = await Promise.allSettled(
+    const done = await Promise.all(
       ids.map((id) =>
         write(
           () => call((r) => googleCap[kind](r, { id })),
@@ -194,56 +199,19 @@ export function useMail(account: string | null, enabled = true) {
         ),
       ),
     )
-    const moved = ids.filter((_, index) => done[index]?.status === 'fulfilled' && done[index].value)
-    if (moved.length === 0) return
+    const moved = ids.filter((_, index) => done[index])
     mailList.offerRemovalUndo(kind, moved, (id) => {
       const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
       return call((r) => inverse(r, { id }))
     })
   }
 
-  const fetchThread = (id: string) => {
-    setReader({ kind: 'loading', id })
-    void call((r) => googleCap.thread(r, { id }))
-      .then((thread) =>
-        setReader((current) =>
-          current.kind === 'loading' && current.id === id ? { kind: 'ready', thread } : current,
-        ),
-      )
-      .catch((err: unknown) =>
-        setReader((current) =>
-          current.kind === 'loading' && current.id === id
-            ? {
-                kind: 'error',
-                id,
-                message: messageOf(err, 'Could not load this thread.'),
-              }
-            : current,
-        ),
-      )
-  }
-
   /** Open a thread, keeping its row: flags such as the unsubscribe link come
    *  from the list and are not refetched. */
   const openThread = (thread: ThreadSummary) => {
     setOpenSummary(thread)
-    setMeeting(null)
-    fetchThread(thread.id)
-    // Only for a thread the list says holds an invite: a second request per
-    // open otherwise. A failure is swallowed; the row already says "meeting".
-    if (thread.hasInvite) {
-      void call((r) => googleCap.meeting(r, { id: thread.id }))
-        .then((found) => {
-          if (found !== null) setMeeting({ ...found, threadId: thread.id })
-        })
-        .catch(() => undefined)
-    }
+    threadReader.fetchThread(thread.id)
     if (thread.unread) void setRead(thread.id, true)
-  }
-
-  /** Re-read the open thread, after a send or a failed load. */
-  const reloadThread = () => {
-    if (openId !== null) fetchThread(openId)
   }
 
   const threads = useMemo(() => (list.kind === 'ready' ? list.threads : []), [list])
@@ -256,13 +224,13 @@ export function useMail(account: string | null, enabled = true) {
     ids: [...threads.map((thread) => thread.id), ...(openId === null ? [] : [openId])],
   })
   const markerActions = useMailMarkerActions({
-    scope: JSON.stringify([folder, category, unreadOnly, submitted]),
-    enabled,
     remote,
     accountSub: account,
     activeThreadId: openId,
     reconcile: (id) => markers.invalidate([id]),
     onFailure: (cause) => setWriteError(explainWriteFailure(cause)),
+    enabled: mailList.enabled,
+    scope: mailList.scope,
     runMutation: (mutate) => mailList.write(mutate),
     onChange: (id, state) => mailList.markerChanged(id, state.starred),
   })
@@ -289,8 +257,9 @@ export function useMail(account: string | null, enabled = true) {
     threads,
     drafts,
     reloadDrafts: () => setDraftsGeneration((n) => n + 1),
-    loadingMore,
+    listWorking: working,
     loadMore,
+    retryPartial,
     counts,
     categoryCounts,
     loadCategoryCounts,
@@ -302,11 +271,15 @@ export function useMail(account: string | null, enabled = true) {
     reader,
     openId,
     openRow,
-    meeting: meeting !== null && meeting.threadId === openId ? meeting : null,
+    threadGeneration: threadReader.generation,
+    isCurrentThreadGeneration: threadReader.isCurrentGeneration,
+    threadRefreshing: threadReader.refreshing,
+    threadError: threadReader.error,
     openThread,
     closeThread,
-    reloadThread,
+    reloadThread: threadReader.retry,
     load,
+    refreshList,
     refresh: () => {
       refresh()
       markers.invalidate()
