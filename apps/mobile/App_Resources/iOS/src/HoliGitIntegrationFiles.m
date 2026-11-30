@@ -60,7 +60,21 @@ static BOOL HGIInspect(HoliGitIntegrationJournal *journal,NSDictionary *change,N
   if(!HGIFence(journal,error))return NO;NSString *leaf=nil;int parent=HGIParent(journal.rootFD,change[@"path"],NO,&leaf,error);
   if(parent<0){if(errno==ENOENT||errno==ENOTDIR){*stateOut=NSNull.null;*parentOut=-1;*leafOut=leaf;return YES;}return NO;}
   struct stat st;id current=HGIFileState(parent,leaf,&st,error);
-  if(!current){if(error&&*error&&(*error).code==EISDIR){close(parent);return HGIFail(error,EBUSY,@"Directory replacement requires a witnessed directory transition");}close(parent);return NO;}
+  if(!current){
+    if(error&&*error&&(*error).code==EISDIR){
+      // Directory-to-file transitions are authorized only when this exact
+      // directory was witnessed during preflight. It is removed later with
+      // rmdir (never recursively), after tracked descendants have gone.
+      if(!witness||!HGIIdentityMatches(st,witness[@"oldDirectoryIdentity"])){
+        if(fstatat(parent,leaf.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(st.st_mode)||!witness[@"oldDirectoryIdentity"]){close(parent);return HGIFail(error,EBUSY,@"Unwitnessed directory blocks publication");}
+        NSMutableDictionary *updated=[witness mutableCopy];updated[@"oldDirectoryIdentity"]=HGIIdentity(st);
+        NSDictionary *progress=HGIProgress(journal,error);NSMutableDictionary *files=[progress[@"files"] mutableCopy]?:[NSMutableDictionary dictionary];files[change[@"path"]]=updated;
+        if(!progress||!HGIStore(journal,progress,files,error)){close(parent);return NO;}
+      }
+      *leafOut=leaf;*parentOut=parent;*stateOut=NSNull.null;if(identityOut)*identityOut=st;return YES;
+    }
+    close(parent);return NO;
+  }
   *leafOut=leaf;*parentOut=parent;*stateOut=current;if(current!=NSNull.null&&identityOut)*identityOut=st;return YES;
 }
 BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,NSArray<NSDictionary *> *changes,NSError **error){
@@ -110,6 +124,13 @@ BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal,NSArray<NSDicti
   NSArray *ordered=[changes sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){BOOL ad=a[@"new"]==NSNull.null,bd=b[@"new"]==NSNull.null;if(ad!=bd)return ad?NSOrderedAscending:NSOrderedDescending;return [a[@"path"] compare:b[@"path"]];}];
   for(NSDictionary *c in ordered){NSString *path=c[@"path"];NSMutableDictionary *w=[files[path] mutableCopy]?:[NSMutableDictionary dictionary];if(observer)observer(@"entry-start",path);
     NSString *leaf=nil;int parent=-1;id current=nil;struct stat st;if(!HGIInspect(journal,c,w,&leaf,&parent,&current,&st,error))return NO;
+    if(current==NSNull.null&&w[@"oldDirectoryIdentity"]&&c[@"new"]!=NSNull.null){
+      struct stat directory;
+      if(parent<0||fstatat(parent,leaf.fileSystemRepresentation,&directory,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(directory.st_mode)||!HGIIdentityMatches(directory,w[@"oldDirectoryIdentity"])) {if(parent>=0)close(parent);return HGIFail(error,EBUSY,@"Original directory identity changed");}
+      if(!HGIFence(journal,error)||unlinkat(parent,leaf.fileSystemRepresentation,AT_REMOVEDIR)){int e=errno;close(parent);return HGIFail(error,e, e==ENOTEMPTY?@"Untracked contents prevent directory replacement":@"Cannot remove empty original directory");}
+      if(fsync(parent)){int e=errno;close(parent);return HGIFail(error,e,@"Directory removal is not durable");}
+      close(parent);parent=-1;current=NSNull.null;
+    }
     if(current!=NSNull.null&&[current isEqual:c[@"old"]]){
       if(!w[@"oldIdentity"]||!HGIIdentityMatches(st,w[@"oldIdentity"])) {if(parent>=0)close(parent);return HGIFail(error,EBUSY,@"Old entry identity changed");}
       if(!HGIFence(journal,error)||fstatat(parent,leaf.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW)||!HGIIdentityMatches(st,w[@"oldIdentity"])) {close(parent);return HGIFail(error,EPERM,@"Old entry changed before displacement");}
@@ -130,11 +151,31 @@ BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal,NSArray<NSDicti
   return HGIFence(journal,error);
 }
 BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal,NSError **error){
-  if(!journal||!HGIFence(journal,error))return NO;NSDictionary *progress=HGIProgress(journal,error);if(!progress)return NO;NSDictionary *files=progress[@"files"];
-  for(NSString *path in files){NSDictionary *w=files[path];if(![w[@"displaced"] boolValue])continue;NSString *slot=nil;NSDictionary *state=nil; // slot is found by the immutable plan's change record below
-    (void)slot;(void)state;
+  if(!journal||!HGIFence(journal,error))return NO;
+  NSDictionary *state=[journal readState:error];if(!state)return NO;
+  NSDictionary *progress=[state[@"progress"] isKindOfClass:NSDictionary.class]?state[@"progress"]:@{};
+  NSDictionary *files=[progress[@"files"] isKindOfClass:NSDictionary.class]?progress[@"files"]:@{};
+  id changes=state[@"plan"][@"changes"];
+  if(![changes isKindOfClass:NSArray.class])return HGIFail(error,EINVAL,@"Integration cleanup plan is unavailable");
+  NSMutableDictionary *mutableProgress=[progress mutableCopy];
+  NSMutableDictionary *cleanup=[progress[@"fileCleanup"] isKindOfClass:NSDictionary.class]?[progress[@"fileCleanup"] mutableCopy]:[NSMutableDictionary dictionary];
+  for(NSDictionary *change in changes){
+    NSString *path=change[@"path"],*slot=change[@"oldSlot"];
+    if(!HGIPath(path)||!HGIName(slot))return HGIFail(error,EINVAL,@"Invalid cleanup plan entry");
+    NSDictionary *w=files[path];if(![w[@"displaced"] boolValue])continue;
+    id expected=cleanup[path]?:w[@"oldIdentity"];
+    if(![expected isKindOfClass:NSDictionary.class])return HGIFail(error,EPERM,@"Displaced entry has no durable identity");
+    if(!cleanup[path]){cleanup[path]=expected;mutableProgress[@"fileCleanup"]=[cleanup copy];if(!HGIStore(journal,mutableProgress,files,error))return NO;}
+    if(!HGIFence(journal,error))return NO;
+    struct stat entry;
+    if(fstatat(journal.transactionFD,slot.fileSystemRepresentation,&entry,AT_SYMLINK_NOFOLLOW)==0){
+      if(!HGIIdentityMatches(entry,expected)||entry.st_nlink!=1)return HGIFail(error,EPERM,@"Displaced entry was replaced or linked; retained");
+      if(!S_ISREG(entry.st_mode)&&!S_ISDIR(entry.st_mode))return HGIFail(error,EPERM,@"Unsafe displaced entry retained");
+      if(!HGIFence(journal,error)||unlinkat(journal.transactionFD,slot.fileSystemRepresentation,S_ISDIR(entry.st_mode)?AT_REMOVEDIR:0))return HGIFail(error,errno, @"Displaced entry cleanup incomplete");
+      if(fsync(journal.transactionFD))return HGIFail(error,errno,@"Displaced entry cleanup is not durable");
+    }else if(errno!=ENOENT)return HGIFail(error,errno,@"Cannot inspect displaced entry cleanup");
+    [cleanup removeObjectForKey:path];mutableProgress[@"fileCleanup"]=[cleanup copy];if(!HGIStore(journal,mutableProgress,files,error))return NO;
   }
-  // Old slots are deliberately retained unless the current journal plan ties them
-  // to an inode witness. Artifact reclamation belongs to Journal cleanup.
-  return YES;
+  // Immutable publication artifacts are exclusively owned by Journal.
+  return HGIFence(journal,error);
 }
