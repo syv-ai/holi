@@ -14,6 +14,7 @@ const remote = 'fixture/backspace'
 const fileContents = new Map([
   ['backspace.txt', 'plain text'],
   ['backspace.ts', 'const value = "word";'],
+  ['backspace-note.md', 'Existing note'],
 ])
 const requests: TrpcOpWire[] = []
 const missing: string[] = []
@@ -219,10 +220,13 @@ function answer(op: TrpcOpWire): unknown {
     case 'vaults.snapshot':
       return {
         ...emptyVaultSnapshot(),
-        files: [...fileContents.keys()].map((path) => ({
-          path,
-          updatedAt: '2026-01-01T00:00:00.000Z',
-        })),
+        files: [...fileContents.keys()]
+          .filter((path) => !path.endsWith('.md'))
+          .map((path) => ({
+            path,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          })),
+        docs: [{ path: 'backspace-note.md', kind: 'note', updatedAt: '2026-01-01T00:00:00.000Z' }],
       }
     case 'settings.read':
       return settings
@@ -237,6 +241,7 @@ function answer(op: TrpcOpWire): unknown {
       }
     case 'ui.report':
       return null
+    case 'comments.list':
     case 'subscriptions.list':
     case 'history.list':
     case 'github.fileContributors':
