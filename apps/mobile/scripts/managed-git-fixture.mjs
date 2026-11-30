@@ -110,7 +110,8 @@ export async function createManagedGitFixture(parent) {
   const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
   const tls = { cert: await readFile(cert), key: await readFile(key) }
   const requests = [],
-    sockets = new Set(),
+    listenerSockets = new Set(),
+    collectorSockets = new Set(),
     children = new Set()
   let collectorRequests = 0,
     backendFailures = 0
@@ -122,8 +123,8 @@ export async function createManagedGitFixture(parent) {
   })
   collector.on('connection', (socket) => {
     collectorConnections++
-    sockets.add(socket)
-    socket.on('close', () => sockets.delete(socket))
+    collectorSockets.add(socket)
+    socket.on('close', () => collectorSockets.delete(socket))
   })
   await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve))
   const server = createServer(tls, (request, response) => {
@@ -218,8 +219,8 @@ export async function createManagedGitFixture(parent) {
     request.pipe(child.stdin)
   })
   server.on('connection', (socket) => {
-    sockets.add(socket)
-    socket.on('close', () => sockets.delete(socket))
+    listenerSockets.add(socket)
+    socket.on('close', () => listenerSockets.delete(socket))
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = server.address().port
@@ -229,10 +230,12 @@ export async function createManagedGitFixture(parent) {
     if (!available) return
     // Close the actual listener, not merely an HTTP refusal route. A recovery
     // that accidentally fetches now has no fixture service to fall back on.
-    await new Promise((resolve, reject) => {
+    const listenerClosed = new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()))
-      server.closeAllConnections()
     })
+    server.closeAllConnections()
+    for (const socket of listenerSockets) socket.destroy()
+    await listenerClosed
     available = false
     const deadline = Date.now() + 5000
     while (children.size && Date.now() < deadline)
@@ -316,7 +319,7 @@ export async function createManagedGitFixture(parent) {
           if (error.code !== 'ESRCH') throw error
         }
       }
-      for (const socket of sockets) socket.destroy()
+      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
       await Promise.all(
         [...(available ? [server] : []), collector].map(
           (item) =>
