@@ -4,6 +4,7 @@ import { createWorkingCopy } from './working-copy'
 import { nativeWorkingCopy } from './native-working-copy.ios'
 import { createVaultStorage } from './vault-storage'
 import { nativeFiles } from './native-files.ios'
+import { withVaultOperation } from './operation-gate'
 
 /** Executes a run-correlated request from the disposable Simulator controller. */
 export async function runManagedGitCheck(runId: string) {
@@ -96,6 +97,7 @@ export async function runManagedGitCheck(runId: string) {
       return { ...context, ok: true, status }
     }
     if (request.action === 'offline-storage-recovery') {
+      await withVaultOperation(nativeFiles, request.target.root, async () => undefined)
       const paths = await createVaultStorage(nativeFiles, request.target).list()
       return { ...context, ok: true, paths }
     }
