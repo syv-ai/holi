@@ -91,10 +91,11 @@ test('phase receipts preserve timeout and interruption outcomes without error de
 
   await receipts.start('native-build')
   now = 240
-  await receipts.finish({ outcome: 'timed-out', error: 'private command and secret' })
+  const timeoutError = Object.assign(new Error('private command and secret'), { timedOut: true })
+  await receipts.failActive(phaseOutcomeForError(timeoutError))
   await receipts.start('simulator-boot')
   now = 250
-  await receipts.finish({ outcome: 'interrupted' })
+  await receipts.failActive(phaseOutcomeForError(timeoutError, true))
   await receipts.start('app-verification')
   now = 260
   await receipts.finish({ outcome: 'failed' })
