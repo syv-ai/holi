@@ -45,7 +45,7 @@ const settings = {
 function capability(name: string, params: Record<string, unknown>): unknown {
   switch (name) {
     case 'google.status':
-      return { account, missingScopes: [], needsReconnect: false }
+      return { account, currentSub: account.sub, missingScopes: [], needsReconnect: false }
     case 'google.allAccounts':
       return { accounts: [account], current: account.sub }
     case 'google.search':
