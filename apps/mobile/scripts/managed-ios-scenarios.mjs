@@ -232,6 +232,81 @@ export async function runManagedIOSScenarios({
       'refs/heads/main',
     )
     assert.equal(unrelatedAfterIntegration, unrelatedBefore)
+    // Exercise integration refusals through the same run-correlated public request
+    // used by the successful scenarios above. Keep a separate managed clone so the
+    // later publish acceptance continues from its original clean checkout.
+    const refusalTarget = targetFor('integration-refusals')
+    passed(await request('integration-refusal-clone', 'acquire', refusalTarget))
+    const refusalIndex = join(refusalTarget.root, '.git/index')
+    const refusalAdvance = async (message) => {
+      await writeFile(join(fixture.seed, 'selected.md'), `${message} remote bytes\n`)
+      await writeFile(join(fixture.seed, 'integration-incoming.md'), 'incoming obstruction\\n')
+      await fixture.git(fixture.seed, 'add', '.')
+      await fixture.git(fixture.seed, 'commit', '-m', message)
+      await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+    }
+    const assertIntegrationRefusedWithoutMutation = async (name) => {
+      const beforeHead = await fixture.git(refusalTarget.root, 'rev-parse', 'HEAD')
+      const beforeIndex = await readFile(refusalIndex)
+      const beforeSelected = await readFile(join(refusalTarget.root, 'selected.md'))
+      const beforeMode = (await stat(join(refusalTarget.root, 'run.sh'))).mode & 0o777
+      const incomingPath = join(refusalTarget.root, 'integration-incoming.md')
+      const beforeIncoming = await readFile(incomingPath).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      const result = await request(name, 'integrate', refusalTarget)
+      refused(result)
+      assert.equal(await fixture.git(refusalTarget.root, 'rev-parse', 'HEAD'), beforeHead)
+      assert.deepEqual(await readFile(refusalIndex), beforeIndex)
+      assert.deepEqual(await readFile(join(refusalTarget.root, 'selected.md')), beforeSelected)
+      assert.equal((await stat(join(refusalTarget.root, 'run.sh'))).mode & 0o777, beforeMode)
+      const afterIncoming = await readFile(incomingPath).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      assert.deepEqual(afterIncoming, beforeIncoming)
+    }
+    await refusalAdvance('tracked refusal')
+    await writeFile(join(refusalTarget.root, 'selected.md'), 'local modified bytes\n')
+    await assertIntegrationRefusedWithoutMutation('integrate-modified-tracked')
+    await rm(join(refusalTarget.root, 'selected.md'))
+    await fixture.git(refusalTarget.root, 'checkout', '--', 'selected.md')
+    await writeFile(join(refusalTarget.root, 'staged-sentinel.md'), 'staged bytes\n')
+    await fixture.git(refusalTarget.root, 'add', 'staged-sentinel.md')
+    await assertIntegrationRefusedWithoutMutation('integrate-staged-change')
+    await fixture.git(refusalTarget.root, 'reset', '--', 'staged-sentinel.md')
+    await rm(join(refusalTarget.root, 'staged-sentinel.md'))
+    await fixture.git(refusalTarget.root, 'checkout', '--', 'selected.md')
+    await writeFile(join(refusalTarget.root, 'integration-incoming.md'), 'untracked sentinel\\n')
+    const obstruction = await readFile(join(refusalTarget.root, 'integration-incoming.md'))
+    await assertIntegrationRefusedWithoutMutation('integrate-untracked-obstruction')
+    assert.deepEqual(
+      await readFile(join(refusalTarget.root, 'integration-incoming.md')),
+      obstruction,
+    )
+    await rm(join(refusalTarget.root, 'integration-incoming.md'))
+    const refusalBase = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile')
+    const rejectRemoteTree = async (name, files) => {
+      for (const [path, bytes] of files) {
+        await mkdir(dirname(join(fixture.seed, path)), { recursive: true })
+        await writeFile(join(fixture.seed, path), bytes)
+      }
+      await fixture.git(fixture.seed, 'add', '.')
+      await fixture.git(fixture.seed, 'commit', `-m`, name)
+      await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+      await assertIntegrationRefusedWithoutMutation(name)
+      await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', refusalBase)
+      await fixture.git(fixture.seed, 'reset', '--hard', refusalBase)
+    }
+    await rejectRemoteTree('integrate-protected-tree', [['.env', 'protected remote bytes\\n']])
+    await rejectRemoteTree('integrate-filesystem-aliases', [
+      ['Alias.md', 'case alias\\n'],
+      ['alias.md', 'case alias\\n'],
+      ['Café.md', 'unicode alias\\n'],
+      ['Cafe\\u0301.md', 'unicode alias\\n'],
+    ])
+
     await fixture.git(target.root, 'config', 'user.name', 'Holi fixture')
     await fixture.git(target.root, 'config', 'user.email', 'fixture@example.invalid')
     await writeFile(join(target.root, 'client.md'), 'client update\n')
