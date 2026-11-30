@@ -129,10 +129,12 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
   if(!ok||![hex isEqual:record[@"sha256"]]) { HGIFail(error,EPERM,@"Artifact content changed"); return nil; } return data;
 }
 - (BOOL)finalizeCompleted:(NSError **)error {
-  if(![self cleanupRecordedArtifacts:error]) return NO;
-  if(unlinkat(_directoryFD,"manifest.json",0)||unlinkat(_directoryFD,"lease",0)||fsync(_directoryFD)) return HGIFail(error,errno,@"Cannot remove completed journal files");
-  [self close];
-  /* Keep the empty transaction directory: removing it by a path could target a replacement inode. */
-  return YES;
+  if(![self validateNames:error]) return NO;
+  // Persist the completion marker before reclaiming anything. A relaunch can
+  // recognize this state and continue cleanup if power is lost below.
+  NSMutableDictionary *completed = [_manifest mutableCopy];
+  completed[@"finalized"] = @YES;
+  if (![self publish:completed error:error]) return NO;
+  return [self cleanupRecordedArtifacts:error];
 }
 @end
