@@ -129,9 +129,13 @@ async function checkAppendBackspace(vim, { route, selector, label, initial, inpu
       false,
     )
   }
-  const mode = await page.evaluate(
-    `document.querySelector('[data-testid="vim-mode"]')?.innerText ?? document.querySelector('[aria-label="Vim insert mode"]')?.getAttribute('aria-label') ?? 'NORMAL'`,
-  )
+  const mode = !vim
+    ? 'disabled'
+    : await page.evaluate(
+        input
+          ? `document.querySelector('[aria-label="Vim insert mode"]')?.getAttribute('aria-label')`
+          : `document.querySelector('[data-testid="vim-mode"]')?.innerText`,
+      )
   await page.evaluate('window.__backspaceProof.events.length = 0')
   if (input) {
     await page.evaluate(
@@ -256,6 +260,180 @@ async function checkFileBackspace(vim, path, initial) {
     initial,
     appended: `${initial}x`,
     after: await value(),
+  })
+  await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
+}
+
+async function modifiedSlash() {
+  const mac = process.platform === 'darwin'
+  const modifier = mac
+    ? { key: 'Meta', code: 'MetaLeft', windowsVirtualKeyCode: 91, nativeVirtualKeyCode: 55 }
+    : { key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, nativeVirtualKeyCode: 17 }
+  const modifiers = mac ? 4 : 2
+  await page.call('Input.dispatchKeyEvent', { type: 'keyDown', ...modifier })
+  await page.call('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: '/',
+    code: 'Slash',
+    windowsVirtualKeyCode: 191,
+    nativeVirtualKeyCode: 44,
+    modifiers,
+  })
+  await page.call('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: '/',
+    code: 'Slash',
+    windowsVirtualKeyCode: 191,
+    nativeVirtualKeyCode: 44,
+    modifiers,
+  })
+  await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...modifier })
+}
+
+async function checkShortcutsDialogFromSubject(vim) {
+  const selector = 'input[aria-label="Subject"]'
+  const active = () =>
+    page.evaluate(
+      'document.activeElement===document.querySelector(' + JSON.stringify(selector) + ')',
+    )
+  const value = () =>
+    page.evaluate('document.querySelector(' + JSON.stringify(selector) + ').value')
+  const modeBadge = () =>
+    page.evaluate(`!!document.querySelector('[aria-label="Vim insert mode"]')`)
+  const initialMode = vim ? 'INSERT' : null
+  assert.equal(await active(), true, 'shortcuts open from the focused Subject field')
+  await key('End', 'End', 35)
+  assert.equal(await value(), 'ab', 'place the Subject caret without changing content')
+  await modifiedSlash()
+  const dialog = '[role="dialog"]:has(input[placeholder="Search shortcuts"])'
+  const search = `${dialog} input[placeholder="Search shortcuts"]`
+  await waitFor(
+    () => page.evaluate(`!!document.querySelector(${JSON.stringify(search)})`),
+    'Keyboard shortcuts dialog opened by the platform help shortcut',
+  )
+  const searchActive = () =>
+    page.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(search)})`)
+  const searchValue = () => page.evaluate(`document.querySelector(${JSON.stringify(search)}).value`)
+  const nativeBadge = (mode) =>
+    page.evaluate(
+      `!!document.querySelector(${JSON.stringify(`${dialog} [aria-label="Vim ${mode} mode"]`)})`,
+    )
+  await waitFor(searchActive, 'dialog focuses its real native search field')
+  assert.equal(await searchValue(), '', 'shortcut search starts empty')
+  const dialogShot = await page.call('Page.captureScreenshot', { format: 'png' })
+  await writeFile(
+    join(evidence, `shortcuts-search-vim-${vim}.png`),
+    Buffer.from(dialogShot.data, 'base64'),
+  )
+  for (const ch of 'abc')
+    await key(ch, `Key${ch.toUpperCase()}`, ch.toUpperCase().charCodeAt(0), ch)
+  assert.equal(await searchValue(), 'abc', 'trusted typing reaches shortcut search')
+  await key('Backspace', 'Backspace', 8)
+  await waitFor(async () => (await searchValue()) === 'ab', 'native shortcut search deletion')
+  assert.equal(await searchActive(), true, 'native deletion keeps search focus')
+  if (vim) assert.equal(await nativeBadge('insert'), true, 'search reports Vim INSERT')
+  cases.push({
+    vim,
+    route: 'Mail → Subject → Keyboard shortcuts native search',
+    before: 'abc',
+    after: await searchValue(),
+    focused: await searchActive(),
+  })
+
+  if (vim) {
+    await key('Escape', 'Escape', 27)
+    assert.equal(
+      await page.evaluate(`!!document.querySelector(${JSON.stringify(dialog)})`),
+      true,
+      'normal-mode Escape does not close the dialog',
+    )
+    assert.equal(await searchValue(), 'ab', 'normal-mode Escape preserves search text')
+    assert.equal(await searchActive(), true, 'normal-mode Escape keeps search focus')
+    assert.equal(await nativeBadge('normal'), true, 'search reports Vim NORMAL')
+    await key('Backspace', 'Backspace', 8)
+    assert.equal(await searchValue(), 'ab', 'normal-mode Backspace preserves nonempty search')
+    assert.equal(await searchActive(), true, 'normal-mode Backspace keeps search focus')
+
+    await key('f', 'KeyF', 70, 'f')
+    await waitFor(
+      () =>
+        page.evaluate(`!!document.querySelector('[data-host-hints][aria-label="Vim host hints"]')`),
+      'normal-mode f opens native host hints',
+    )
+    assert.equal(await searchValue(), 'ab', 'opening host hints preserves search text')
+    assert.equal(await searchActive(), true, 'host hints leave search focused')
+    assert.equal(await nativeBadge('normal'), true, 'host hints preserve Vim NORMAL')
+    const hintsShot = await page.call('Page.captureScreenshot', { format: 'png' })
+    await writeFile(
+      join(evidence, 'shortcuts-host-hints-vim-true.png'),
+      Buffer.from(hintsShot.data, 'base64'),
+    )
+    await key('Escape', 'Escape', 27)
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('[data-host-hints]')`),
+      'Escape cancels native host hints',
+    )
+    assert.equal(await page.evaluate(`!!document.querySelector(${JSON.stringify(dialog)})`), true)
+    assert.equal(await searchValue(), 'ab', 'canceling host hints preserves search text')
+    assert.equal(await searchActive(), true, 'canceling host hints keeps search focus')
+    assert.equal(await nativeBadge('normal'), true, 'canceling host hints leaves Vim NORMAL')
+    await key('i', 'KeyI', 73, 'i')
+    await waitFor(() => nativeBadge('insert'), 'search returns to Vim INSERT')
+    await page.evaluate(
+      `(() => { const input=document.querySelector(${JSON.stringify(search)}); input.setSelectionRange(input.value.length,input.value.length); })()`,
+    )
+    await key('x', 'KeyX', 88, 'x')
+    assert.equal(await searchValue(), 'abx', 'INSERT edits the native search field')
+    await key('Backspace', 'Backspace', 8)
+    await waitFor(async () => (await searchValue()) === 'ab', 'search edit restores prior value')
+    cases.push({
+      vim,
+      route: 'Mail → Subject → Keyboard shortcuts host hints',
+      before: 'ab',
+      hint: 'f',
+      afterCancel: await searchValue(),
+      afterInsertBackspace: await searchValue(),
+      focused: await searchActive(),
+    })
+  } else {
+    await key('f', 'KeyF', 70, 'f')
+    assert.equal(await page.evaluate(`!!document.querySelector('[data-host-hints]')`), false)
+    assert.equal(await searchValue(), 'abf', 'with Vim off, f is ordinary search input')
+    await key('Backspace', 'Backspace', 8)
+    await waitFor(async () => (await searchValue()) === 'ab', 'ordinary f deletion')
+    cases.push({
+      vim,
+      route: 'Mail → Subject → Keyboard shortcuts ordinary search input',
+      before: 'ab',
+      after: await searchValue(),
+      focused: await searchActive(),
+    })
+  }
+
+  const close = `${dialog} [data-slot="dialog-close"]`
+  await click(`document.querySelector(${JSON.stringify(close)})`)
+  await waitFor(
+    () => page.evaluate(`!document.querySelector(${JSON.stringify(dialog)})`),
+    'close the real Keyboard shortcuts dialog',
+  )
+  assert.equal(await active(), true, 'dialog restores focus to the same Subject field node')
+  assert.equal(await value(), 'ab', 'focus return preserves the Subject field')
+  if (vim) assert.equal(await modeBadge(), true, 'Subject Vim INSERT survives dialog visit')
+  else assert.equal(await modeBadge(), false, 'Vim remains disabled after dialog visit')
+  await key('End', 'End', 35)
+  await key('x', 'KeyX', 88, 'x')
+  assert.equal(await value(), 'abx', 'Subject field accepts input after focus return')
+  await key('Backspace', 'Backspace', 8)
+  await waitFor(async () => (await value()) === 'ab', 'Subject field focus-return restoration')
+  assert.equal(await active(), true, 'Subject field retains focus after focus-return deletion')
+  cases.push({
+    vim,
+    route: 'Mail → Subject → Keyboard shortcuts close → Subject field',
+    initial: 'ab',
+    appended: 'abx',
+    after: await value(),
+    focusRestored: await active(),
+    mode: initialMode,
   })
   await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
 }
@@ -480,7 +658,7 @@ try {
         preload: 'src/preload/index.ts',
         menu: 'src/main/menu.ts',
         data: 'synthetic main-side IPC fixtures',
-        fields: ['Subject', 'To', 'Cc', 'Bcc', 'Message body'],
+        fields: ['Subject', 'To', 'Cc', 'Bcc', 'Message body', 'Keyboard shortcuts search'],
         fileCases: [
           'Files → backspace.txt',
           'Files → backspace.ts',
@@ -492,11 +670,7 @@ try {
           'Mail → Inbox → open received thread → inline reply',
         ],
         vim: [false, true],
-        remaining: [
-          'native inputs outside the composer',
-          'shell dialogs and hint-open/cancel/focus-return transitions',
-          'physical-keyboard/OS routing',
-        ],
+        remaining: ['physical-keyboard/OS routing'],
         hashes,
       },
       null,
@@ -701,6 +875,7 @@ try {
     assert.equal(saved.mail.body, '')
     assert.equal(saved.mail.html, '')
     saves.push({ vim, trigger: 'idle', ...saved })
+    await checkShortcutsDialogFromSubject(vim)
     await key('x', 'KeyX', 88, 'x')
     assert.equal(
       await page.evaluate(`document.querySelector('input[aria-label="Subject"]').value`),
@@ -1022,12 +1197,8 @@ await writeFile(
       status: failure ? 'failed' : trustedBackspaceNoop ? 'observed' : 'incomplete',
       cases: cases.length,
       scope:
-        'rich note append/Backspace restoration; Mail new, resumed-draft and inline-reply routes, native fields, Markdown bodies including quote-prefix structural deletion, chips, selection and Vim modes; Vim off/on; draft saves',
-      remaining: [
-        'native fields outside the composer',
-        'enclosing-dialog and hint-open/cancel/focus-return transitions',
-        'physical-keyboard/OS routing',
-      ],
+        'rich note and plain text/TypeScript file append/Backspace restoration; Keyboard shortcuts native search, Vim host hints open/cancel, dialog focus return; Mail new, resumed-draft and inline-reply routes, native fields, Markdown bodies including quote-prefix structural deletion, chips, selection and Vim modes; Vim off/on; draft saves',
+      remaining: ['physical-keyboard/OS routing'],
       input: 'trusted CDP',
       issueReproduced: trustedBackspaceNoop ? true : null,
       classification: trustedBackspaceNoop
