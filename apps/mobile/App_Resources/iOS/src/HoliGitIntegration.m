@@ -97,8 +97,12 @@ static id HGIRead(int parent, NSString *name, NSDictionary **identity, NSError *
   }
   ok = ok && fstat(fd,&after) == 0 && HGIMatches(after,HGIIdentity(before)) &&
     after.st_nlink == 1 && after.st_size == before.st_size && data.length == (NSUInteger)before.st_size &&
+    after.st_mode == before.st_mode && after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec && after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec &&
     after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec && after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec &&
-    fstatat(parent,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW) == 0 && HGIMatches(named,HGIIdentity(after));
+    fstatat(parent,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW) == 0 && HGIMatches(named,HGIIdentity(after)) &&
+    named.st_nlink == 1 && named.st_size == after.st_size && named.st_mode == after.st_mode &&
+    named.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec && named.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec &&
+    named.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec && named.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec;
   close(fd);
   if (!ok) { HGIFailure(error,@"Metadata changed while reading"); return nil; }
   if (identity) *identity = HGIIdentity(after);
@@ -262,21 +266,38 @@ static BOOL HGIProgressForPlan(NSDictionary *manifest) {
   return preparing || [publications isEqual:[NSSet setWithArray:[c[@"publications"] allKeys]]];
 }
 static BOOL HGIArtifactRecords(NSDictionary *manifest) {
-  id records = manifest[@"artifacts"]; if (![records isKindOfClass:NSArray.class]) return NO;
+  id records = manifest[@"artifacts"];
+  if (![records isKindOfClass:NSArray.class] || [records count] > 1000 ||
+      ![manifest[@"artifactProgress"] isKindOfClass:NSDictionary.class] ||
+      ![manifest[@"artifactCleanup"] isKindOfClass:NSDictionary.class] ||
+      ![manifest[@"owners"] isKindOfClass:NSDictionary.class]) return NO;
+  for (id value in [manifest[@"artifactCleanup"] allValues]) if (![value isKindOfClass:NSNumber.class]) return NO;
   NSMutableSet *names = [NSMutableSet set]; NSUInteger total = 0;
   for (id record in records) {
     unsigned long long size;
     if (![record isKindOfClass:NSDictionary.class] || !HGIName(record[@"name"]) ||
-        [@[@"manifest.json",@"lease"] containsObject:record[@"name"]] || [names containsObject:record[@"name"]] ||
+        [@[@"manifest.json",@"manifest.tmp",@"lease"] containsObject:[record[@"name"] lowercaseString]] ||
+        [names containsObject:[record[@"name"] lowercaseString]] ||
+        ![@[@"writing",@"ready",@"cleanup",@"cleaned"] containsObject:manifest[@"artifactProgress"][record[@"name"]]] ||
         ![record[@"dev"] isKindOfClass:NSString.class] || !HNGParseUnsigned(record[@"dev"], ULLONG_MAX, NULL) ||
         ![record[@"ino"] isKindOfClass:NSString.class] || !HNGParseUnsigned(record[@"ino"], ULLONG_MAX, NULL) ||
         ![record[@"size"] isKindOfClass:NSNumber.class] || !HNGParseUnsigned(record[@"size"], HGIMetadataLimit, &size) ||
         ![record[@"sha256"] isKindOfClass:NSString.class] || [record[@"sha256"] length] != 64) return NO;
-    [names addObject:record[@"name"]]; total += (NSUInteger)size;
+    [names addObject:[record[@"name"] lowercaseString]]; total += (NSUInteger)size;
   }
   return total <= 128 * 1024 * 1024;
 }
 
+static BOOL HGIDirectoryGeneration(struct stat a, struct stat b) {
+  return HGIMatches(a,HGIIdentity(b)) && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
+    a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec && a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec &&
+    a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec;
+}
+static BOOL HGIReclamationPlan(NSDictionary *m) {
+  return [m isKindOfClass:NSDictionary.class] && HGIDurablePlan(m[@"plan"],m) &&
+    HGIProgressForPlan(m) && HGIArtifactRecords(m) && [m[@"finalized"] isEqual:@YES] &&
+    [m[@"progress"][@"coordinator"][@"phase"] isEqual:@"complete"];
+}
 // Enumeration is deliberately independent of the mutable journal adapter: no
 // lease acquisition, mkdir, replay, artifact read, or working-content access.
 static NSArray *HGITransactions(NSString *root, NSError **error) {
@@ -288,12 +309,18 @@ static NSArray *HGITransactions(NSString *root, NSError **error) {
   BOOL gitFenced = g >= 0 && fstat(g,&gitFence) == 0; close(r);
   if (g < 0) { if (saved == ENOENT) return @[]; HGIFailure(error,@"Unsafe Git namespace"); return nil; }
   if (!gitFenced) { close(g); HGIFailure(error,@"Cannot fence Git namespace"); return nil; }
+  NSError *proofError = nil;
+  NSDictionary *proof = [HoliGitIntegrationJournal reclamationManifestAtRoot:root error:&proofError];
+  if (proofError || (proof && !HGIReclamationPlan(proof))) {
+    close(g); HGIFailure(error,@"Malformed or rebound reclamation proof"); return nil;
+  }
   int b = openat(g,"holi-integration",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); saved = errno; close(g);
-  if (b < 0) { if (saved == ENOENT) return @[]; HGIFailure(error,@"Unsafe transaction namespace"); return nil; }
+  if (b < 0) { if (saved == ENOENT && !proof) return @[]; HGIFailure(error,@"Unsafe or missing proof transaction namespace"); return nil; }
   if (fstat(b,&baseFence)) { close(b); HGIFailure(error,@"Cannot fence transaction namespace"); return nil; }
   int scan = dup(b); DIR *dir = scan >= 0 ? fdopendir(scan) : NULL;
   if (!dir) { if (scan >= 0) close(scan); close(b); HGIFailure(error,@"Cannot enumerate transactions"); return nil; }
   NSMutableArray *result = [NSMutableArray array]; struct dirent *entry; BOOL ok = YES; NSUInteger count = 0;
+  if (proof) [result addObject:@{@"path":[[root stringByAppendingPathComponent:@".git"] stringByAppendingPathComponent:@"holi-integration-reclaim.json"],@"manifest":proof,@"reclamation":@YES}];
   while (YES) {
     errno = 0; entry = readdir(dir); if (!entry) { if (errno) ok = NO; break; }
     NSString *name = [NSString stringWithUTF8String:entry->d_name];
@@ -301,6 +328,13 @@ static NSArray *HGITransactions(NSString *root, NSError **error) {
     if (++count > 4096 || ![name hasPrefix:@"txn-"] || ![[NSUUID alloc] initWithUUIDString:[name substringFromIndex:4]]) { ok = NO; break; }
     int d = openat(b,entry->d_name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat heldDirectory, namedDirectory, lease, manifestStat;
+    if (proof && [name isEqual:[@"txn-" stringByAppendingString:proof[@"uuid"]]]) {
+      ok = d >= 0 && fstat(d,&heldDirectory) == 0 && HGIMatches(heldDirectory,proof[@"owners"][@"transaction"]) &&
+        fstatat(b,entry->d_name,&namedDirectory,AT_SYMLINK_NOFOLLOW) == 0 && HGIDirectoryGeneration(heldDirectory,namedDirectory);
+      if (d >= 0) close(d);
+      if (!ok) break;
+      continue;
+    }
     BOOL directoryBound = d >= 0 && fstat(d,&heldDirectory) == 0 && fstatat(b,entry->d_name,&namedDirectory,AT_SYMLINK_NOFOLLOW) == 0 &&
       HGIMatches(namedDirectory,HGIIdentity(heldDirectory)) && fstatat(d,"lease",&lease,AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(lease.st_mode) && lease.st_nlink == 1 &&
       fstatat(d,"manifest.json",&manifestStat,AT_SYMLINK_NOFOLLOW) == 0 && manifestStat.st_size >= 2 && manifestStat.st_size <= 65536;
@@ -317,14 +351,33 @@ static NSArray *HGITransactions(NSString *root, NSError **error) {
       HNGUnsignedMatches(m[@"gitDev"], (unsigned long long)gs.st_dev) && HNGUnsignedMatches(m[@"gitIno"], gs.st_ino);
     for (NSString *key in @[@"remote",@"branch",@"nativeId"]) bound = bound && [identity[key] isEqual:m[key]];
     if (gg >= 0) close(gg); if (rr >= 0) close(rr);
-    if (!bound || !HGIDurablePlan(m[@"plan"],m) || !HGIProgressForPlan(m) || !HGIArtifactRecords(m) ||
+    if (!bound || ![HGIJSON(m,nil) isEqual:bytes] || !HGIDurablePlan(m[@"plan"],m) || !HGIProgressForPlan(m) || !HGIArtifactRecords(m) ||
         (m[@"finalized"] && ![m[@"finalized"] isKindOfClass:NSNumber.class])) ok = NO;
+    // Unfinished records must also retain their normal ownership layout before
+    // any other record is compacted. A transferred proof is the sole exception.
+    if (ok) {
+      NSDictionary *o = m[@"owners"];
+      struct stat inactive;
+      BOOL activeA = HGIMatches(manifestStat,o[@"manifestA"]), activeB = HGIMatches(manifestStat,o[@"manifestB"]);
+      ok = HGIInode(o[@"base"],S_IFDIR) && HGIInode(o[@"transaction"],S_IFDIR) &&
+        HGIInode(o[@"lease"],S_IFREG) && HGIInode(o[@"manifestA"],S_IFREG) && HGIInode(o[@"manifestB"],S_IFREG) &&
+        HGIMatches(baseFence,o[@"base"]) && HGIMatches(heldDirectory,o[@"transaction"]) && HGIMatches(lease,o[@"lease"]) &&
+        activeA != activeB && fstatat(d,"manifest.tmp",&inactive,AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(inactive.st_mode) &&
+        inactive.st_nlink == 1 && HGIMatches(inactive,activeA ? o[@"manifestB"] : o[@"manifestA"]);
+    }
     if (ok && [m[@"finalized"] boolValue]) {
       // Journal owns the rotating slots and immutable artifact evidence. A
       // tombstone alone cannot hide uncleaned, replaced or unknown remnants.
       BOOL completed = [m[@"progress"][@"coordinator"][@"phase"] isEqual:@"complete"] &&
         [HoliGitIntegrationJournal hasFinalizedOwnershipInDirectory:d base:b manifest:m error:nil];
-      if (!completed) [result addObject:@{@"path":path,@"manifest":m}];
+      if (completed) [result addObject:@{@"path":path,@"manifest":m,@"finalized":@YES}];
+      else {
+        BOOL allCleaned = YES;
+        for (NSDictionary *artifact in m[@"artifacts"])
+          allCleaned = allCleaned && [m[@"artifactProgress"][artifact[@"name"]] isEqual:@"cleaned"];
+        if (allCleaned) ok = NO;
+        else [result addObject:@{@"path":path,@"manifest":m}];
+      }
     } else if (ok) [result addObject:@{@"path":path,@"manifest":m}];
     if (ok && (fstatat(b,entry->d_name,&namedDirectory,AT_SYMLINK_NOFOLLOW) || !HGIMatches(namedDirectory,HGIIdentity(heldDirectory)))) ok = NO;
     if (d >= 0) close(d); if (!ok) break;
@@ -333,16 +386,20 @@ static NSArray *HGITransactions(NSString *root, NSError **error) {
   int currentBase = currentGit >= 0 ? openat(currentGit,"holi-integration",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
   struct stat cr, cg, cb;
   ok = ok && currentRoot >= 0 && currentGit >= 0 && currentBase >= 0 && fstat(currentRoot,&cr) == 0 && fstat(currentGit,&cg) == 0 && fstat(currentBase,&cb) == 0 &&
-    HGIMatches(cr,HGIIdentity(rootFence)) && HGIMatches(cg,HGIIdentity(gitFence)) && HGIMatches(cb,HGIIdentity(baseFence));
+    HGIMatches(cr,HGIIdentity(rootFence)) && HGIDirectoryGeneration(cg,gitFence) && HGIDirectoryGeneration(cb,baseFence);
   if (currentBase >= 0) close(currentBase); if (currentGit >= 0) close(currentGit); if (currentRoot >= 0) close(currentRoot);
   closedir(dir); close(b);
+  proofError = nil;
+  NSDictionary *finalProof = [HoliGitIntegrationJournal reclamationManifestAtRoot:root error:&proofError];
+  ok = ok && !proofError && (proof == finalProof || [proof isEqual:finalProof]);
   if (!ok) { HGIFailure(error,@"Malformed, rebound or incomplete transaction namespace"); return nil; }
   return [result sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"path"] compare:b[@"path"]]; }];
 }
 BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
   NSArray *transactions = HGITransactions(root,error);
   if (!transactions) { HGIWrapFailure(error,nil); return NO; }
-  return transactions.count > 0;
+  for (NSDictionary *record in transactions) if (![record[@"finalized"] boolValue]) return YES;
+  return NO;
 }
 
 @interface HGITransaction : NSObject
@@ -730,11 +787,45 @@ static BOOL HGIWrapFailure(NSError **error, NSString *transaction) {
     @"recoveryNeeded":@YES,@"transactionPath":transaction ?: @"",NSUnderlyingErrorKey:underlying ?: HNGPathError(EIO,@"Integration incomplete")}];
   return NO;
 }
+static NSArray *HGIUnfinished(NSArray *inventory) {
+  NSMutableArray *unfinished = [NSMutableArray array];
+  for (NSDictionary *record in inventory)
+    if (![record[@"finalized"] boolValue] && ![record[@"reclamation"] boolValue]) [unfinished addObject:record];
+  return unfinished;
+}
+static BOOL HGICompactCompleted(NSString *root, NSArray *inventory, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  // Validate the whole namespace before any mutation, and serialize the fixed
+  // slot's existing intent before transferring any legacy completed directory.
+  if (![HoliGitIntegrationJournal resumeReclamationAtRoot:root checkpoint:checkpoint error:error]) return NO;
+  for (NSDictionary *record in inventory) {
+    if (![record[@"finalized"] boolValue]) continue;
+    HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] error:error];
+    if (!journal) return NO;
+    journal.checkpoint = checkpoint;
+    NSDictionary *state = [journal readState:error];
+    BOOL ok = [state isEqual:record[@"manifest"]] && [journal finalizeCompleted:error];
+    [journal close];
+    if (!ok) return HGIFailure(error,@"Completed transaction changed during reclamation");
+  }
+  NSArray *remaining = HGITransactions(root,error);
+  if (!remaining) return NO;
+  for (NSDictionary *record in remaining)
+    if ([record[@"finalized"] boolValue] || [record[@"reclamation"] boolValue])
+      return HGIFailure(error,@"New completed evidence appeared during reclamation");
+  return YES;
+}
 BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
-  NSArray *transactions = HGITransactions(root,error); if (!transactions) return HGIWrapFailure(error,nil);
+  NSArray *inventory = HGITransactions(root,error); if (!inventory) return HGIWrapFailure(error,nil);
+  NSArray *transactions = HGIUnfinished(inventory);
   // More than one unfinished transaction is not ordered by a timestamp/UUID.
   // Refuse competing histories rather than guess which one owns this checkout.
   if (transactions.count > 1) { HGIFailure(error,@"Multiple unfinished transactions need inspection"); return HGIWrapFailure(error,nil); }
+  if (!HGICompactCompleted(root,inventory,checkpoint,error)) return HGIWrapFailure(error,nil);
+  // Re-inventory after compaction; no stale unfinished plan is adopted.
+  NSArray *fresh = HGITransactions(root,error);
+  if (!fresh || ![HGIUnfinished(fresh) isEqual:transactions]) {
+    HGIFailure(error,@"Unfinished evidence changed during reclamation"); return HGIWrapFailure(error,nil);
+  }
   for (NSDictionary *record in transactions) {
     NSDictionary *plan = record[@"manifest"][@"plan"];
     if (![plan[@"version"] isEqual:@1] || !HGIAuthorize(plan[@"authorization"],authorize,error)) return HGIWrapFailure(error,record[@"path"]);
@@ -754,11 +845,17 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
 }
 
 NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSString *identityJSON, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
-  NSArray *pending = HGITransactions(root,error); if (!pending) { HGIWrapFailure(error,nil); return nil; }
-  if (pending.count) { HGIFailure(error,@"Recover the unfinished integration before planning another"); HGIWrapFailure(error,pending[0][@"path"]); return nil; }
   NSData *json = [identityJSON isKindOfClass:NSString.class] ? [identityJSON dataUsingEncoding:NSUTF8StringEncoding] : nil;
   NSDictionary *expected = json && json.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:json options:0 error:error] : nil;
-  NSDictionary *identity = [native managedIdentity:root error:error];
+  // Read the managed identity without a snapshot: obsolete journal evidence
+  // must not exhaust snapshot budgets before it can be reclaimed.
+  NSDictionary *identity = [[HoliManagedIdentity new] readIdentityAtRoot:root error:error];
+  if (!identity || !HGIExpectedIdentity(expected,identity)) { HGIFailure(error,@"Expected managed identity changed"); return nil; }
+  NSArray *pending = HGITransactions(root,error); if (!pending) { HGIWrapFailure(error,nil); return nil; }
+  NSArray *unfinished = HGIUnfinished(pending);
+  if (unfinished.count) { HGIFailure(error,@"Recover the unfinished integration before planning another"); HGIWrapFailure(error,unfinished[0][@"path"]); return nil; }
+  if (!HGICompactCompleted(root,pending,checkpoint,error)) { HGIWrapFailure(error,nil); return nil; }
+  identity = [native managedIdentity:root error:error];
   if (!identity || !HGIExpectedIdentity(expected,identity)) { HGIFailure(error,@"Expected managed identity changed"); return nil; }
   NSDictionary *plan = [native integrationPlan:root identity:identity[@"remote"] error:error]; if (!plan) return nil;
   if (!HGIExpectedIdentity(expected,plan[@"identity"])) { HGIFailure(error,@"Managed identity changed while planning"); return nil; }
