@@ -37,6 +37,48 @@ function apiWith(response: Parameters<typeof fetchWith>[0], token = 'at-1') {
 const MODIFY = 'https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/modify'
 const SEND = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
 
+it('validates a raw GET after token acquisition and before dispatch', async () => {
+  let refreshed!: (value: string) => void
+  const token = new Promise<string>((resolve) => {
+    refreshed = resolve
+  })
+  const refusal = new Error('request no longer authorized')
+  let allowed = true
+  const { fetch, calls } = fetchWith({ text: async () => '{"files":[]}' })
+  const api = new GoogleApi({ accessToken: () => token, fetch })
+  const read = api.request(
+    'GET',
+    'https://www.googleapis.com/drive/v3/files',
+    undefined,
+    async () => {
+      if (!allowed) throw refusal
+    },
+  )
+  allowed = false
+  refreshed('refreshed-token')
+  await expect(read).rejects.toBe(refusal)
+  expect(calls).toEqual([])
+})
+
+it('cancels a request while waiting for the shared access token', async () => {
+  const controller = new AbortController()
+  const pendingToken = new Promise<string>(() => {})
+  const fetch = vi.fn()
+  const api = new GoogleApi({ accessToken: () => pendingToken, fetch })
+  const pending = api.request(
+    'GET',
+    'https://www.googleapis.com/drive/v3/files',
+    undefined,
+    undefined,
+    {
+      signal: controller.signal,
+    },
+  )
+  controller.abort(new Error('caller cancelled'))
+  await expect(pending).rejects.toThrow('caller cancelled')
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('distinguishes invalid JSON in a resource GET from a non-JSON HTTP refusal', async () => {
   const resource = 'https://www.googleapis.com/calendar/v3/calendars/primary/events/id'
   const get = (status: number) =>
