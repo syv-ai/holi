@@ -207,12 +207,33 @@ export function activationHttp(h: ReturnType<typeof activationHosts>) {
         new URLSearchParams(argv.map((word) => ['argv', word])).toString(),
       )
     },
-    hook(remote: Remote, session: string, thread = '12345678-1234-4234-8234-123456789abc') {
+    sessionStart(remote: Remote, session: string, generation: string, thread: string) {
+      return request(
+        remote,
+        '/codex/session-start',
+        JSON.stringify({
+          hook_event_name: 'SessionStart',
+          source: 'startup',
+          session_id: thread,
+        }),
+        { session, generation },
+      )
+    },
+    hook(
+      remote: Remote,
+      session: string,
+      generation: string,
+      thread = '12345678-1234-4234-8234-123456789abc',
+    ) {
       return request(
         remote,
         '/codex/turn-end',
-        JSON.stringify({ type: 'agent-turn-complete', 'thread-id': thread }),
-        { session },
+        JSON.stringify({
+          type: 'agent-turn-complete',
+          'thread-id': thread,
+          'input-messages': ['fixture first ask'],
+        }),
+        { session, generation },
       )
     },
   }

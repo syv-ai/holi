@@ -89,14 +89,15 @@ posix.each(cells)(
       const notReopened = pending(reopening)
       expect((await f.cli(f.A, 'agent', 'sessions')).status).not.toBe(200)
       // An installed hook acknowledges until deregistration, but has no activation authority.
-      expect((await f.hook(f.A, a.sessionId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).status).toBe(
-        204,
-      )
+      expect(
+        (await f.hook(f.A, a.sessionId, a.generation!, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'))
+          .status,
+      ).toBe(204)
       expect((await f.cli(f.B, 'agent', 'sessions')).text).toContain(b.name)
       await f.work(f.B, b, 'a-draining', 21)
       notExitedB()
       if (kind === 'pty') {
-        expect((await f.hook(f.B, b.sessionId)).status).toBe(204)
+        expect((await f.hook(f.B, b.sessionId, b.generation!)).status).toBe(204)
         expect((await f.rows(f.B)).find((row) => row.id === b.sessionId)?.conversationId).toBe(
           '12345678-1234-4234-8234-123456789abc',
         )
@@ -216,7 +217,7 @@ posix.each(cells)(
       expect(b.release.hit).toBe(false)
       await missing(join(f.roots[f.B], 'output.md'))
       if (kind === 'fenced') {
-        expect((await f.hook(f.B, b.sessionId)).status).toBe(204)
+        expect((await f.hook(f.B, b.sessionId, b.generation!)).status).toBe(204)
         await missing(join(f.roots[f.B], 'output.md'))
         expect(f.publications).not.toContainEqual(
           expect.objectContaining({ remote: f.B, name: 'turn-end' }),

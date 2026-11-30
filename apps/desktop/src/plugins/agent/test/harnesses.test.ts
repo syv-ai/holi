@@ -565,20 +565,39 @@ describe("a preset's environment in Codex's jobs", () => {
     const state = await mkdtemp(join(tmpdir(), 'holi-codex-state-'))
     try {
       await writeFile(join(person, 'auth.json'), '{}')
-      const preset = { ...PRESETS[1]!, env: { MY_KEY: 'k', CODEX_HOME: person } }
+      const preset = {
+        ...PRESETS[1]!,
+        env: {
+          MY_KEY: 'k',
+          CODEX_HOME: person,
+          HOLI_AGENT_SESSION: 'preset-session',
+          HOLI_AGENT_GENERATION: 'preset-generation',
+          HOLI_AGENT_VAULT_ROOT: '/preset/vault',
+        },
+      }
       const codex = withPreset(
         codexProvider({ resolveBin: () => '/bin/codex', env: () => preset.env }),
         () => preset,
       )
-      const ordinary = codex.terminal(TARGET)
+      const ordinary = codex.terminal(TARGET, {
+        session: 'p0123456789ab',
+        generation: '0123456789abcdef0123456789abcdef',
+      })
       expect(ordinary?.env.CODEX_HOME).toBe(person)
       expect(ordinary?.env.MY_KEY).toBe('k')
+      expect(ordinary?.env.HOLI_AGENT_SESSION).toBe('p0123456789ab')
+      expect(ordinary?.env.HOLI_AGENT_GENERATION).toBe('0123456789abcdef0123456789abcdef')
+      expect(ordinary?.env.HOLI_AGENT_VAULT_ROOT).toBe(TARGET.root)
       const fenced = codex.terminal(TARGET, { fence: { dir: state, state } })
       expect(fenced?.env.CODEX_HOME).toBe(join(state, 'codex-home'))
       expect(fenced?.env.MY_KEY).toBe('k')
       const run = { cwd: state, root: state, prompt: 'Go', state }
-      expect(codex.capabilities.jobs?.command(run)?.env.MY_KEY).toBe('k')
-      expect(codex.capabilities.jobs?.command(run)?.env.CODEX_HOME).toBe(join(state, 'codex-home'))
+      const jobEnv = codex.capabilities.jobs?.command(run)?.env
+      expect(jobEnv?.MY_KEY).toBe('k')
+      expect(jobEnv?.CODEX_HOME).toBe(join(state, 'codex-home'))
+      expect(jobEnv?.HOLI_AGENT_SESSION).toBeUndefined()
+      expect(jobEnv?.HOLI_AGENT_GENERATION).toBeUndefined()
+      expect(jobEnv?.HOLI_AGENT_VAULT_ROOT).toBeUndefined()
     } finally {
       await rm(person, { recursive: true, force: true })
       await rm(state, { recursive: true, force: true })

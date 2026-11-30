@@ -79,7 +79,7 @@ it.each(families)(
       await missing(join(f.roots[f.A], 'output.md'))
       await expect(f.stop(f.A)).rejects.toBe(failure)
       await expect(f.enter(f.A)).rejects.toBe(failure)
-      expect((await f.hook(f.A, a.sessionId)).status).toBe(404)
+      expect((await f.hook(f.A, a.sessionId, a.generation!)).status).toBe(404)
       await f.work(f.B, b, 'a-failed', 41)
       if (kind === 'pi') {
         expect(f.syncHeld(f.A)).toBe(true)
@@ -89,8 +89,8 @@ it.each(families)(
         )
       }
       if (kind === 'pty') {
-        const thread = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-        expect((await f.hook(f.B, b.sessionId, thread)).status).toBe(204)
+        const thread = '12345678-1234-4234-8234-123456789abc'
+        expect((await f.hook(f.B, b.sessionId, b.generation!, thread)).status).toBe(204)
         expect((await f.rows(f.B)).find((row) => row.id === b.sessionId)?.conversationId).toBe(
           thread,
         )
@@ -209,7 +209,7 @@ it('joins admitted job recovery when agent activation fails during hook setup', 
     expect(nested(sticky)).toEqual(expect.arrayContaining([cause, cleanupError]))
     f.expectedFailures.set(f.A, sticky)
     expect((await f.cli(f.A, 'agent', 'sessions')).status).not.toBe(200)
-    expect((await f.hook(f.A, b.sessionId)).status).toBe(404)
+    expect((await f.hook(f.A, b.sessionId, b.generation!)).status).toBe(404)
     await expect(f.enter(f.A)).rejects.toBe(sticky)
     await expect(f.stop(f.A)).rejects.toBe(sticky)
     await missing(jobs)

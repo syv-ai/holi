@@ -1,19 +1,17 @@
 /**
- * Codex as a provider (`../provider.ts`): the core, and turn ends from its
- * `notify` hook. No supervisor, so Holi runs each session in a PTY of its own
- * (`../host/pty-sessions.ts`); no status report, so no context meter.
+ * Codex as a provider (`../provider.ts`): the core, and lifecycle callbacks
+ * from native SessionStart and `notify` hooks. No supervisor, so Holi runs
+ * each session in a PTY of its own (`../host/pty-sessions.ts`); no status
+ * report, so no context meter.
  *
  * **Nothing of the machine's Codex is touched.** Its sign-in and config stay
  * in `~/.codex`, which the person set up; Holi adds its hook for the one run
- * with `-c notify=…`, a command-line override that outranks the config file
- * and is written nowhere. It reads the vault's `AGENTS.md` itself.
+ * with a vault-local, untrusted native SessionStart hook and a per-run
+ * `-c notify=…` override. It reads the vault's `AGENTS.md` itself.
  *
- * The hook is one inline shell command, like Claude Code's status line: Codex
- * runs it at each turn's end with the turn's JSON as its last argument, and it
- * posts that to the bridge, found through the vault's `bridge.local.env` and
- * keyed by Holi's id for the session (`HOLI_AGENT_SESSION`, which the PTY's
- * environment carries to Codex and on to its hook). The turn's start comes
- * from the terminal (`../host/pty-signals.ts`).
+ * Codex's native SessionStart hook forwards stdin unchanged; its inline notify
+ * hook sends completed-turn JSON. Both locate bridge credentials from the
+ * host-provided vault root and carry the PTY session id and generation.
  *
  * **Interactive sessions** also get `tui.notifications` for approvals, which
  * Codex prints as OSC 9 desktop notifications: the terminal
@@ -46,9 +44,10 @@
  * No `electron` import: this loads under plain Node in the tests.
  */
 import { dirname } from 'node:path'
-import { isRunnable, resolveBin, shellReadBridgeEnv } from '../../../../main/plugin-api'
+import { isRunnable, resolveBin } from '../../../../main/plugin-api'
 import { buildAgentEnv } from '../claude/cli'
 import { personCodexHome, prepareCodexHome, releaseCodexHome } from './home'
+import { reconcileCodexSessionStart } from './hook-config'
 import { CONVERSATION_ID, PTY_SESSION_ID } from '../host/pty-sessions'
 import {
   hasJobs,
@@ -65,6 +64,9 @@ import {
  * @public exported for its test
  */
 export const SESSION_ENV = 'HOLI_AGENT_SESSION'
+export const GENERATION_ENV = 'HOLI_AGENT_GENERATION'
+export const VAULT_ROOT_ENV = 'HOLI_AGENT_VAULT_ROOT'
+const GENERATION_ID = /^[0-9a-f]{32}$/
 
 /** The text for a machine without the binary: Windows gets its install command,
  *  and every other OS the text it has always had.
@@ -92,8 +94,13 @@ export function resolveCodexBin(env: NodeJS.ProcessEnv = process.env): string | 
 export const NOTIFY_SCRIPT = [
   `case "\${${SESSION_ENV}:-}" in p*) ;; *) exit 0 ;; esac`,
   `case "$${SESSION_ENV}" in *[!0-9a-fp]*) exit 0 ;; esac`,
-  ...shellReadBridgeEnv(['HOLI_BRIDGE_PORT', 'HOLI_BRIDGE_TOKEN']),
-  `if [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; then printf '%s' "$1" | curl -s -m 2 -o /dev/null -H 'content-type: application/json' --data-binary @- "http://127.0.0.1:$HOLI_BRIDGE_PORT/codex/turn-end?t=$HOLI_BRIDGE_TOKEN&session=$${SESSION_ENV}" >/dev/null 2>&1; fi`,
+  `holi_dir="\${${VAULT_ROOT_ENV}:-}"`,
+  '[ -n "$holi_dir" ] && [ -f "$holi_dir/.holi/vault" ] || exit 0',
+  'holi_env="$holi_dir/.holi/state/bridge.local.env"',
+  'HOLI_BRIDGE_PORT=$(grep \'^HOLI_BRIDGE_PORT=\' "$holi_env" 2>/dev/null | head -n 1 | cut -d= -f2-)',
+  'HOLI_BRIDGE_TOKEN=$(grep \'^HOLI_BRIDGE_TOKEN=\' "$holi_env" 2>/dev/null | head -n 1 | cut -d= -f2-)',
+  'case "$HOLI_BRIDGE_PORT$HOLI_BRIDGE_TOKEN" in *[!0-9a-f]*) exit 0 ;; esac',
+  `if [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; then printf '%s' "$1" | curl -s -m 2 -o /dev/null -H 'content-type: application/json' --data-binary @- "http://127.0.0.1:$HOLI_BRIDGE_PORT/codex/turn-end?t=$HOLI_BRIDGE_TOKEN&session=$${SESSION_ENV}&generation=$${GENERATION_ENV}" >/dev/null 2>&1; fi`,
   'true',
 ].join('; ')
 
@@ -117,15 +124,32 @@ export function readTurn(body: string): { name?: string; conversationId?: string
   }
   if (parsed === null || typeof parsed !== 'object') return {}
   const r = parsed as Record<string, unknown>
+  if (r.type !== 'agent-turn-complete') return {}
   const inputs = r['input-messages']
-  const first = Array.isArray(inputs) ? inputs.find((m) => typeof m === 'string') : undefined
+  const first = Array.isArray(inputs) && typeof inputs[0] === 'string' ? inputs[0] : undefined
   const thread = r['thread-id']
+  if (typeof thread !== 'string' || !CONVERSATION_ID.test(thread)) return {}
   return {
     ...(typeof first === 'string' && first.trim() !== '' ? { name: first } : {}),
-    ...(typeof thread === 'string' && CONVERSATION_ID.test(thread)
-      ? { conversationId: thread }
-      : {}),
+    conversationId: thread,
   }
+}
+
+const SESSION_START_SOURCES = new Set(['startup', 'resume', 'clear', 'compact', 'fork'])
+
+function readSessionStart(body: string): string | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const event = parsed as Record<string, unknown>
+  if (event.hook_event_name !== 'SessionStart') return null
+  if (typeof event.session_id !== 'string' || !CONVERSATION_ID.test(event.session_id)) return null
+  if (typeof event.source !== 'string' || !SESSION_START_SOURCES.has(event.source)) return null
+  return event.session_id
 }
 
 /**
@@ -133,17 +157,37 @@ export function readTurn(body: string): { name?: string; conversationId?: string
  * @public exported for its test
  */
 export function registerCodexRoutes(server: RouteServer, deps: TurnRouteDeps): () => void {
-  return server.route('/codex/turn-end', {
+  const removeSessionStart = server.route('/codex/session-start', {
     body: 'text',
     handle(remote, query, body) {
       const session = query.get('session') ?? ''
-      if (PTY_SESSION_ID.test(session)) {
-        deps.onConversation?.(remote, session, readTurn(body))
-        deps.onTurn(remote, session, false, null)
+      const generation = query.get('generation') ?? ''
+      const conversationId = readSessionStart(body)
+      if (PTY_SESSION_ID.test(session) && GENERATION_ID.test(generation) && conversationId) {
+        deps.onSessionStart?.(remote, session, generation, conversationId)
       }
       return { status: 204 }
     },
   })
+  const removeTurnEnd = server.route('/codex/turn-end', {
+    body: 'text',
+    handle(remote, query, body) {
+      const session = query.get('session') ?? ''
+      const generation = query.get('generation') ?? ''
+      const about = readTurn(body)
+      if (PTY_SESSION_ID.test(session) && GENERATION_ID.test(generation) && about.conversationId) {
+        deps.onTurnComplete?.(remote, session, generation, {
+          conversationId: about.conversationId,
+          ...(about.name === undefined ? {} : { name: about.name }),
+        })
+      }
+      return { status: 204 }
+    },
+  })
+  return () => {
+    removeTurnEnd()
+    removeSessionStart()
+  }
 }
 
 /** The `-c` override that turns on the TUI's desktop notification for an
@@ -318,14 +362,21 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
     label: 'Codex',
     notInstalled: NOT_INSTALLED,
     installed: () => bin() !== null,
-    // Codex keeps its own home; Holi has nothing to provision in it.
-    configure: async () => ({ dir: personCodexHome(person()) }),
+    // Reconcile only the vault-local native hook; never mutate the person's Codex home.
+    configure: async ({ root }) => {
+      await reconcileCodexSessionStart(root)
+      return { dir: personCodexHome(person()) }
+    },
     terminal(target, opts = {}) {
       const path = bin()
       if (path === null) return null
       const env = buildAgentEnv(base, { binDir: target.binDir })
       delete env[SESSION_ENV]
+      delete env[GENERATION_ENV]
+      delete env[VAULT_ROOT_ENV]
       if (opts.session !== undefined) env[SESSION_ENV] = opts.session
+      if (opts.generation !== undefined) env[GENERATION_ENV] = opts.generation
+      env[VAULT_ROOT_ENV] = target.root
       // A fenced session runs on a Codex folder of its own, without the
       // person's MCP servers.
       // Nor any project's own: the folder it runs in, the folder that holds
@@ -378,6 +429,8 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
           const preset = deps.env?.() ?? {}
           const env = buildAgentEnv({ ...base, ...preset })
           delete env[SESSION_ENV]
+          delete env[GENERATION_ENV]
+          delete env[VAULT_ROOT_ENV]
           // Nor any project's own: where it runs, the folder that holds it
           // and the vault are untrusted (`home.ts` says why).
           env.CODEX_HOME = prepareCodexHome(

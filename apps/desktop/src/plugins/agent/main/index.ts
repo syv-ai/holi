@@ -474,7 +474,7 @@ export const agentMain: MainPlugin = {
               (async () => {
                 if (ctx.activationSignal.aborted || remote !== ctx.remote) return null
                 if (PTY_SESSION_ID.test(id)) {
-                  ptySessions.noteTurn(id, active)
+                  if (p.id !== 'codex') ptySessions.noteTurn(id, active)
                   return null
                 }
                 // The settle commit's tree, for the Stop hook to save as where the
@@ -493,8 +493,16 @@ export const agentMain: MainPlugin = {
           onStatus: (remote, id, status) => {
             if (!ctx.activationSignal.aborted) sessions.noteStatus(remote, id, status)
           },
+          onSessionStart: (remote, id, generation, conversationId) => {
+            if (ctx.activationSignal.aborted || remote !== ctx.remote) return
+            ptySessions.bindConversation(p.id, id, generation, conversationId)
+          },
+          onTurnComplete: (remote, id, generation, about) => {
+            if (ctx.activationSignal.aborted || remote !== ctx.remote) return
+            ptySessions.completeTurn(p.id, id, generation, about)
+          },
           onConversation: (remote, id, about) => {
-            if (!ctx.activationSignal.aborted && remote === ctx.remote)
+            if (!ctx.activationSignal.aborted && remote === ctx.remote && p.id !== 'codex')
               ptySessions.noteConversation(id, about)
           },
           // Where a background session takes messages: its inbox socket, kept

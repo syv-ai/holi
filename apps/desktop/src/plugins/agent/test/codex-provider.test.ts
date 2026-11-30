@@ -8,6 +8,8 @@ import {
   readTurn,
   registerCodexRoutes,
   SESSION_ENV,
+  GENERATION_ENV,
+  VAULT_ROOT_ENV,
 } from '../main/codex'
 import type { BridgeRoute } from '../../../main/plugin-api'
 import { delimiter } from 'node:path'
@@ -18,13 +20,18 @@ const SIGNAL = new AbortController().signal
 describe('the Codex provider', () => {
   const codex = codexProvider({ resolveBin: () => '/usr/local/bin/codex' })
 
-  it('runs Codex with its hook, its notifications on, and the session named to it', () => {
-    const cmd = codex.terminal(TARGET, { session: 'p0123456789ab' })
+  it('runs Codex with its hook, notifications, and host-owned session identity', () => {
+    const cmd = codex.terminal(TARGET, {
+      session: 'p0123456789ab',
+      generation: '0123456789abcdef0123456789abcdef',
+    })
     expect(cmd?.bin).toBe('/usr/local/bin/codex')
     // An approval prompt prints OSC 9, which the terminal reads as needs-you.
     expect(cmd?.args).toEqual(['-c', notifyOverride(), '-c', NOTIFICATIONS_OVERRIDE])
     expect(NOTIFICATIONS_OVERRIDE).toBe('tui.notifications=["approval-requested"]')
     expect(cmd?.env[SESSION_ENV]).toBe('p0123456789ab')
+    expect(cmd?.env[GENERATION_ENV]).toBe('0123456789abcdef0123456789abcdef')
+    expect(cmd?.env[VAULT_ROOT_ENV]).toBe(TARGET.root)
     expect(cmd?.env.PATH?.startsWith(`/holi/bin${delimiter}`)).toBe(true)
   })
 
@@ -76,9 +83,7 @@ describe('the Codex turn report', () => {
       name: 'Review the release',
       conversationId: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51',
     })
-    expect(readTurn(JSON.stringify({ ...notifyFixture, 'thread-id': 'not-a-uuid' }))).toEqual({
-      name: 'Review the release',
-    })
+    expect(readTurn(JSON.stringify({ ...notifyFixture, 'thread-id': 'not-a-uuid' }))).toEqual({})
     expect(
       readTurn(JSON.stringify({ ...notifyFixture, 'input-messages': ['Changed ask'] })),
     ).toEqual({
@@ -103,22 +108,56 @@ describe('the Codex turn report', () => {
     expect(readTurn(JSON.stringify({ 'thread-id': '--yolo' }))).toEqual({})
   })
 
-  it('ends the turn of the session it names, and only a Holi id', async () => {
+  it('routes only generation-bound session starts and completed turns', async () => {
     const routes = new Map<string, BridgeRoute>()
-    const turns: string[] = []
-    const named: unknown[] = []
-    registerCodexRoutes(
-      { route: (path, route) => (routes.set(path, route), () => {}) },
+    const starts: unknown[] = []
+    const completed: unknown[] = []
+    const dispose = registerCodexRoutes(
+      { route: (path, route) => (routes.set(path, route), () => routes.delete(path)) },
       {
-        onTurn: (remote, id, active) => void turns.push(`${remote}:${id}:${active}`),
-        onConversation: (_remote, _id, about) => named.push(about),
+        onTurn: () => {
+          throw new Error('Codex completion must use native ownership admission')
+        },
+        onSessionStart: (...args) => void starts.push(args),
+        onTurnComplete: (...args) => void completed.push(args),
       },
     )
-    const route = routes.get('/codex/turn-end')!
-    const body = JSON.stringify({ 'input-messages': ['Plan'] })
-    await route.handle('syv/vault', new URLSearchParams({ session: 'p0123456789ab' }), body, SIGNAL)
-    await route.handle('syv/vault', new URLSearchParams({ session: 'deadbeef' }), body, SIGNAL)
-    expect(turns).toEqual(['syv/vault:p0123456789ab:false'])
-    expect(named).toEqual([{ name: 'Plan' }])
+    const generation = '0123456789abcdef0123456789abcdef'
+    const id = 'p0123456789ab'
+    const conversationId = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51'
+    await routes.get('/codex/session-start')!.handle(
+      'syv/vault',
+      new URLSearchParams({ session: id, generation }),
+      JSON.stringify({
+        hook_event_name: 'SessionStart',
+        session_id: conversationId,
+        source: 'resume',
+      }),
+      SIGNAL,
+    )
+    await routes.get('/codex/session-start')!.handle(
+      'syv/vault',
+      new URLSearchParams({ session: id }),
+      JSON.stringify({
+        hook_event_name: 'SessionStart',
+        session_id: conversationId,
+        source: 'resume',
+      }),
+      SIGNAL,
+    )
+    await routes.get('/codex/turn-end')!.handle(
+      'syv/vault',
+      new URLSearchParams({ session: id, generation }),
+      JSON.stringify({
+        type: 'agent-turn-complete',
+        'thread-id': conversationId,
+        'input-messages': ['Plan'],
+      }),
+      SIGNAL,
+    )
+    expect(starts).toEqual([['syv/vault', id, generation, conversationId]])
+    expect(completed).toEqual([['syv/vault', id, generation, { conversationId, name: 'Plan' }]])
+    dispose()
+    expect(routes.size).toBe(0)
   })
 })

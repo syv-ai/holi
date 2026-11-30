@@ -173,6 +173,108 @@ describe('sessions Holi runs', () => {
     ])
   })
 
+  it('accepts completion only for the bound conversation and launch generation', async () => {
+    const t = setup()
+    const res = await t.sessions.start('codex', { prompt: 'Review changes' }, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const generation = t.asked[0]?.generation
+    if (generation === undefined) throw new Error('Terminal launch identity was not supplied')
+    const selected = '123e4567-e89b-42d3-a456-426614174000'
+    const auxiliary = '123e4567-e89b-42d3-b456-426614174001'
+
+    expect(t.sessions.bindConversation('codex', res.sessionId, generation, selected)).toBe(true)
+    expect(
+      t.sessions.completeTurn('codex', res.sessionId, generation, {
+        conversationId: auxiliary,
+        name: 'Wrong thread',
+      }),
+    ).toBe(false)
+    expect(t.sessions.sessions()[0]).toMatchObject({
+      name: 'Review changes',
+      conversationId: selected,
+      state: 'working',
+    })
+    expect(
+      t.sessions.completeTurn('codex', res.sessionId, generation, {
+        conversationId: selected,
+        name: 'Native session title',
+      }),
+    ).toBe(true)
+    expect(t.sessions.sessions()[0]).toMatchObject({
+      name: 'Review changes',
+      conversationId: selected,
+      state: 'idle',
+    })
+    expect(t.edges).toContain(`end:${res.sessionId}`)
+  })
+
+  it('rejects stale native ownership across generation reuse and early drain', async () => {
+    const t = setup()
+    const sessionId = 'p0123456789ab'
+    const first = await t.sessions.start('codex', { sessionId }, () => true)
+    if (!first.ok) throw new Error(first.message)
+    const firstGeneration = t.asked[0]?.generation
+    if (firstGeneration === undefined) throw new Error('First launch generation was not supplied')
+    const conversationId = '123e4567-e89b-42d3-a456-426614174000'
+
+    expect(
+      t.sessions.bindConversation('codex', sessionId, `${firstGeneration}0`, conversationId),
+    ).toBe(false)
+    expect(t.sessions.bindConversation('codex', sessionId, firstGeneration, conversationId)).toBe(
+      true,
+    )
+    await t.sessions.stop(sessionId)
+
+    const reused = await t.sessions.start('codex', { sessionId }, () => true)
+    if (!reused.ok) throw new Error(reused.message)
+    const reusedGeneration = t.asked[1]?.generation
+    if (reusedGeneration === undefined) throw new Error('Reused launch generation was not supplied')
+    expect(reusedGeneration).not.toBe(firstGeneration)
+    expect(t.sessions.bindConversation('codex', sessionId, firstGeneration, conversationId)).toBe(
+      false,
+    )
+    expect(t.sessions.completeTurn('codex', sessionId, firstGeneration, { conversationId })).toBe(
+      false,
+    )
+    expect(t.sessions.bindConversation('codex', sessionId, reusedGeneration, conversationId)).toBe(
+      true,
+    )
+    await t.sessions.stop(sessionId)
+    expect(t.sessions.bindConversation('codex', sessionId, reusedGeneration, conversationId)).toBe(
+      false,
+    )
+    expect(t.sessions.completeTurn('codex', sessionId, reusedGeneration, { conversationId })).toBe(
+      false,
+    )
+    expect(t.sessions.sessions()).toEqual([])
+  })
+
+  it('uses native conversation ids for Codex resume and picker sessions without rollouts', async () => {
+    const t = setup()
+    const resumeId = '123e4567-e89b-42d3-a456-426614174000'
+    const nativeId = '123e4567-e89b-42d3-b456-426614174001'
+    const resumed = await t.sessions.start('codex', { resume: resumeId }, () => true)
+    if (!resumed.ok) throw new Error(resumed.message)
+    expect(t.asked[0]?.resume).toBe(resumeId)
+    expect(t.asked[0]?.conversation).toBeUndefined()
+    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    const resumedGeneration = t.asked[0]?.generation
+    if (resumedGeneration === undefined) throw new Error('Resume generation was not supplied')
+    expect(
+      t.sessions.bindConversation('codex', resumed.sessionId, resumedGeneration, nativeId),
+    ).toBe(true)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(nativeId)
+    await t.sessions.stop(resumed.sessionId)
+
+    const picker = await t.sessions.start('codex', { resume: 'pick' }, () => true)
+    if (!picker.ok) throw new Error(picker.message)
+    expect(t.asked[1]?.resume).toBe('pick')
+    expect(t.asked[1]?.conversation).toBeUndefined()
+    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    await t.sessions.stop(picker.sessionId)
+    expect(t.sessions.sessions()).toEqual([])
+  })
+
   it('is working from a first prompt, and through the vault bracket', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', { prompt: 'Tidy the inbox\nplease' }, () => true)
@@ -261,6 +363,16 @@ describe('sessions Holi runs', () => {
       () => true,
     )
     if (!started.ok) throw new Error(started.message)
+    const generation = t.asked[0]?.generation
+    if (!generation) throw new Error('Codex generation missing')
+    expect(
+      t.sessions.bindConversation(
+        'codex',
+        started.sessionId,
+        generation,
+        '123e4567-e89b-42d3-a456-426614174000',
+      ),
+    ).toBe(true)
     const term = t.opened[0]!
     await term.onExit?.('Last title')
     expect(rows).toEqual([expect.objectContaining({ id: started.sessionId, name: 'Last title' })])
@@ -288,6 +400,11 @@ describe('sessions Holi runs', () => {
     const conversationId = '123e4567-e89b-42d3-a456-426614174000'
     const started = await t.sessions.start('codex', { resume: conversationId }, () => true)
     if (!started.ok) throw new Error(started.message)
+    const generation = t.asked[0]?.generation
+    if (!generation) throw new Error('Codex generation missing')
+    expect(
+      t.sessions.bindConversation('codex', started.sessionId, generation, conversationId),
+    ).toBe(true)
     await expect(finishExit(t.opened[0])).rejects.toBe(cause)
     await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
     await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
@@ -360,6 +477,49 @@ describe('sessions Holi runs', () => {
     expect(result).toMatchObject({ ok: true, sessionId: started.sessionId })
     expect(reopened.asked[0]).toMatchObject({ session: started.sessionId, resume: conversationId })
     expect(reopened.sessions.sessions()[0]?.id).toBe(started.sessionId)
+  })
+
+  it('preserves Codex history until a reopened session binds its native conversation', async () => {
+    let history: import('../main/claude/listing').SessionSummary[] = []
+    const store = {
+      read: async () => history,
+      write: async (rows: typeof history) => {
+        history = rows
+      },
+    }
+    const first = setup('codex', store)
+    const started = await first.sessions.start('codex', {}, () => true)
+    if (!started.ok) throw new Error(started.message)
+    const originalId = '123e4567-e89b-42d3-a456-426614174000'
+    const firstGeneration = first.asked[0]?.generation
+    if (!firstGeneration) throw new Error('Codex generation missing')
+    expect(
+      first.sessions.bindConversation('codex', started.sessionId, firstGeneration, originalId),
+    ).toBe(true)
+    await first.sessions.stop(started.sessionId)
+
+    const reopened = setup('codex', store)
+    const opening = reopened.sessions.reopen(started.sessionId, {}, () => true)
+    await vi.waitFor(() => expect(reopened.opened).toHaveLength(1))
+    expect(await opening).toMatchObject({ ok: true })
+    await reopened.sessions.stop(started.sessionId)
+    expect(await reopened.sessions.past()).toEqual([
+      expect.objectContaining({ id: started.sessionId, conversationId: originalId }),
+    ])
+
+    const bound = setup('codex', store)
+    const reopenedBound = await bound.sessions.reopen(started.sessionId, {}, () => true)
+    expect(reopenedBound).toMatchObject({ ok: true })
+    const generation = bound.asked[0]?.generation
+    if (!generation) throw new Error('Codex generation missing')
+    const actualId = '223e4567-e89b-42d3-a456-426614174000'
+    expect(bound.sessions.bindConversation('codex', started.sessionId, generation, actualId)).toBe(
+      true,
+    )
+    await bound.sessions.stop(started.sessionId)
+    expect(await bound.sessions.past()).toEqual([
+      expect.objectContaining({ id: started.sessionId, conversationId: actualId }),
+    ])
   })
 
   it('keeps a quickly exited reopened conversation in History', async () => {

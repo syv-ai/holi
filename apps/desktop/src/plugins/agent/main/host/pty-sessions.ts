@@ -173,6 +173,20 @@ export interface PtySessions {
   /** Put text in a session's input, unsent. */
   send(id: string, text: string, lease: PresentationLease): OpenResult
   stop(id: string): Promise<ActionResult>
+  /** Bind a provider-reported native conversation to this exact live launch. */
+  bindConversation(
+    provider: ProviderId,
+    id: string,
+    generation: string,
+    conversationId: string,
+  ): boolean
+  /** Admit a completed turn only for the currently bound native conversation. */
+  completeTurn(
+    provider: ProviderId,
+    id: string,
+    generation: string,
+    about: { conversationId: string; name?: string },
+  ): boolean
   /** A turn edge from the provider's hook. */
   noteTurn(id: string, active: boolean): void
   /** What the session's hook said about it. */
@@ -199,6 +213,7 @@ interface Session {
   startedAt: number
   terminalId: string
   conversationId?: string
+  ownership: { generation: string; revoked: boolean; boundConversationId?: string }
   /** The terminal that signs its provider in (`login`). */
   signIn: boolean
   persistConversation: boolean
@@ -304,10 +319,12 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   const configured = new Map<ProviderId, Promise<{ dir: string } | null>>()
   let left = deps.activationSignal?.aborted === true
   const starting = new Set<Promise<StartResult>>()
+  const ownershipRecords = new Set<{ generation: string; revoked: boolean }>()
   deps.activationSignal?.addEventListener(
     'abort',
     () => {
       left = true
+      for (const record of ownershipRecords) record.revoked = true
       for (const s of sessions.values()) fenceAdmission(s)
     },
     { once: true },
@@ -369,8 +386,23 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     lastPushed = encoded
   }
 
+  function liveOwnedSession(provider: ProviderId, id: string, generation: string): Session | null {
+    const s = sessions.get(id)
+    if (
+      left ||
+      s === undefined ||
+      s.draining ||
+      s.provider !== provider ||
+      s.ownership.revoked ||
+      s.ownership.generation !== generation
+    )
+      return null
+    return s
+  }
+
   function fenceAdmission(s: Session): void {
     if (s.draining) return
+    s.ownership.revoked = true
     s.draining = true
     s.forgetTurn = s.signals.inTurn || (protectTurns && s.turnCopies > 0)
     if (s.forgetTurn && protectTurns) s.forgetWithProof = deps.protectPtyTurn?.(s.id)
@@ -410,6 +442,8 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   }
 
   function retire(s: Session): void {
+    s.ownership.revoked = true
+    ownershipRecords.delete(s.ownership)
     sessions.delete(s.id)
     presentSettled(push)
     presentSettled(pushPast)
@@ -502,13 +536,17 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     const id = sessionId ?? `p${randomBytes(6).toString('hex')}`
     if (sessions.has(id) || finishedFences.has(id))
       return { ok: false, message: 'That session is already open.' }
+    const ownershipRecord = { generation: randomBytes(16).toString('hex'), revoked: false }
+    ownershipRecords.add(ownershipRecord)
     const owner: Finalization = { pending: new Set(), failures: new Set() }
     const conversationId =
-      resume !== undefined && resume !== 'pick'
-        ? resume
-        : provider.namesConversation === true && (fork !== undefined || resume === undefined)
-          ? randomUUID()
-          : undefined
+      provider.id === 'codex' && resume !== undefined
+        ? undefined
+        : resume !== undefined && resume !== 'pick'
+          ? resume
+          : provider.namesConversation === true && (fork !== undefined || resume === undefined)
+            ? randomUUID()
+            : undefined
     const target = {
       root: deps.vault.root,
       configDir: config.dir,
@@ -580,6 +618,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     try {
       command = provider.terminal(target, {
         session: id,
+        generation: ownershipRecord.generation,
         ...(signIn ? { login: true } : {}),
         ...(fence === undefined ? {} : { fence: { dir: fence.dir, state: fence.state } }),
         ...(prompt === undefined ? {} : { prompt }),
@@ -588,19 +627,35 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         ...(conversationId === undefined ? {} : { conversation: conversationId }),
       })
     } catch (err) {
+      ownershipRecord.revoked = true
+      ownershipRecords.delete(ownershipRecord)
       signals.dispose()
       return { ok: false, message: (err as Error).message }
     }
-    const notice = await firstSpawnNotice(provider, config.dir)
+    let notice: string | undefined
+    try {
+      notice = await firstSpawnNotice(provider, config.dir)
+    } catch (err) {
+      ownershipRecord.revoked = true
+      ownershipRecords.delete(ownershipRecord)
+      signals.dispose()
+      return { ok: false, message: (err as Error).message }
+    }
     if (left || !lease()) {
+      ownershipRecord.revoked = true
+      ownershipRecords.delete(ownershipRecord)
       signals.dispose()
       return { ok: false, message: 'That vault has been left.' }
     }
     if (sessions.has(id) || finishedFences.has(id)) {
+      ownershipRecord.revoked = true
+      ownershipRecords.delete(ownershipRecord)
       signals.dispose()
       return { ok: false, message: 'That session is already open.' }
     }
     if (fence?.canLaunch?.() === false) {
+      ownershipRecord.revoked = true
+      ownershipRecords.delete(ownershipRecord)
       signals.dispose()
       return { ok: false, message: 'Fenced launch admission closed.' }
     }
@@ -615,173 +670,183 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       s.forgetTurn = false
       forget()
     }
-    const opened = deps.terminals.open({
-      lease,
-      remote: deps.vault.remote,
-      cwd: fence?.dir ?? deps.vault.root,
-      command,
-      notInstalled: provider.notInstalled,
-      attach: id,
-      retainOnExit: keepTranscript,
-      ...(cols === undefined ? {} : { cols }),
-      ...(rows === undefined ? {} : { rows }),
-      ...(notice === undefined ? {} : { notice }),
-      ...(onStartupCleanup === undefined ? {} : { onStartupCleanup }),
-      onDraining: (physical) => {
-        const s = session
-        if (s === null) return
-        fenceAdmission(s)
-        if (fence === undefined && s.forgetWithProof && physical) {
-          // Output or its callbacks can still fail. The process receipt alone
-          // permits forgetting, never recording a successful turn.
-          void trackFinalizer(
-            owner,
-            physical.then(
-              () => forgetWithProof(s),
-              () => {},
-            ),
-          )
-        }
-      },
-      onInput: (data) => {
-        // A sign-in's turns are Claude Code's own: nothing typed is read.
-        if (signIn) return
-        const s = session
-        if (s === null || s.draining) return
-        // Anything typed answers what was asked, and the turn goes on.
-        if (s.attention) {
-          s.attention = false
-          s.signals.begin()
-          push()
-        }
-        s.signals.input(data)
-      },
-      onOutput: (data) => {
-        if (!signIn) session?.signals.output(data)
-      },
-      onExitAbandoned: () => {
-        const s = session
-        if (fence === undefined || s === null || !s.forgetWithProof) return
-        // No final copy started (lost output), or all caller work finished and
-        // only durable retirement failed. A timed-out copy may still roll back.
-        if (!finalCopyActive) {
-          void joinFinalizers(owner)
-            .then(() => forgetWithProof(s))
-            .catch((error: unknown) => log(`abandoned fenced turn: ${String(error)}`))
-        }
-      },
-      onExit: (lastTitle, signal, nonAdmission) => {
-        const s = session
-        if (s === null || sessions.get(id) !== s) return
-        if (s.exitWork !== undefined) return s.exitWork
-        fenceAdmission(s)
-        const forgetLegacy = () => {
-          if (!s.forgetTurn || s.forgetWithProof) return
-          s.forgetTurn = false
-          runBracket(owner, id, 'forget')
-        }
-        const finish = async () => {
-          if (nonAdmission) {
-            keepTranscript = false
-            s.persistConversation = false
-            forgetLegacy()
-            await joinFinalizers(owner)
-            assertFinalized(owner)
-            signal?.throwIfAborted()
-            await fence?.retire?.(signal)
-            signal?.throwIfAborted()
-            return
+    let opened: ReturnType<typeof deps.terminals.open>
+    try {
+      opened = deps.terminals.open({
+        lease,
+        remote: deps.vault.remote,
+        cwd: fence?.dir ?? deps.vault.root,
+        command,
+        notInstalled: provider.notInstalled,
+        attach: id,
+        retainOnExit: keepTranscript,
+        ...(cols === undefined ? {} : { cols }),
+        ...(rows === undefined ? {} : { rows }),
+        ...(notice === undefined ? {} : { notice }),
+        ...(onStartupCleanup === undefined ? {} : { onStartupCleanup }),
+        onDraining: (physical) => {
+          ownershipRecord.revoked = true
+          const s = session
+          if (s === null) return
+          fenceAdmission(s)
+          if (fence === undefined && s.forgetWithProof && physical) {
+            // Output or its callbacks can still fail. The process receipt alone
+            // permits forgetting, never recording a successful turn.
+            void trackFinalizer(
+              owner,
+              physical.then(
+                () => forgetWithProof(s),
+                () => {},
+              ),
+            )
           }
-          if (fence === undefined) {
-            forgetLegacy()
-            if (keepTranscript) piTitle = lastTitle
-            await joinFinalizers(owner)
-            assertFinalized(owner)
-            signal?.throwIfAborted()
-            if (!keepTranscript) await saveClosed(s, lastTitle)
-            signal?.throwIfAborted()
-            return
+        },
+        onInput: (data) => {
+          // A sign-in's turns are Claude Code's own: nothing typed is read.
+          if (signIn) return
+          const s = session
+          if (s === null || s.draining) return
+          // Anything typed answers what was asked, and the turn goes on.
+          if (s.attention) {
+            s.attention = false
+            s.signals.begin()
+            push()
           }
-
-          s.copying = true
-          push()
-          let copy: FenceCopy
-          try {
-            // Already admitted turn copies keep their original owner. A new
-            // final copy is admitted only at this physical + output edge.
-            if (owner.pending.size > 0) await joinFinalizers(owner)
-            signal?.throwIfAborted()
-            finalCopyActive = true
-            copy = await fence.exited(signal)
-            signal?.throwIfAborted()
-            finalCopyActive = false
-            forgetLegacy()
-            await joinFinalizers(owner)
-            assertFinalized(owner)
-            signal?.throwIfAborted()
-            await fence.retire?.(signal)
-          } catch (error) {
-            signal?.throwIfAborted()
-            forgetLegacy()
-            await joinFinalizers(owner)
-            signal?.throwIfAborted()
-            // The copy and provider work joined; forget without recording success.
-            finalCopyActive = false
-            presentSettled(() => forgetWithProof(s))
-            finishedFences.set(id, { row: fenceRow({ error: String(error) }) })
-            // Presentation cannot replace the original finalization failure.
-            try {
-              push()
-            } catch (presentationError) {
-              throw new AggregateError([error, presentationError], 'PTY finalization failed.', {
-                cause: error,
-              })
+          s.signals.input(data)
+        },
+        onOutput: (data) => {
+          if (!signIn) session?.signals.output(data)
+        },
+        onExitAbandoned: () => {
+          const s = session
+          if (fence === undefined || s === null || !s.forgetWithProof) return
+          // No final copy started (lost output), or all caller work finished and
+          // only durable retirement failed. A timed-out copy may still roll back.
+          if (!finalCopyActive) {
+            void joinFinalizers(owner)
+              .then(() => forgetWithProof(s))
+              .catch((error: unknown) => log(`abandoned fenced turn: ${String(error)}`))
+          }
+        },
+        onExit: (lastTitle, signal, nonAdmission) => {
+          const s = session
+          if (s === null || sessions.get(id) !== s) return
+          if (s.exitWork !== undefined) return s.exitWork
+          fenceAdmission(s)
+          const forgetLegacy = () => {
+            if (!s.forgetTurn || s.forgetWithProof) return
+            s.forgetTurn = false
+            runBracket(owner, id, 'forget')
+          }
+          const finish = async () => {
+            if (nonAdmission) {
+              keepTranscript = false
+              s.persistConversation = false
+              forgetLegacy()
+              await joinFinalizers(owner)
+              assertFinalized(owner)
+              signal?.throwIfAborted()
+              await fence?.retire?.(signal)
+              signal?.throwIfAborted()
+              return
             }
-            throw error
+            if (fence === undefined) {
+              forgetLegacy()
+              if (keepTranscript) piTitle = lastTitle
+              await joinFinalizers(owner)
+              assertFinalized(owner)
+              signal?.throwIfAborted()
+              if (!keepTranscript) await saveClosed(s, lastTitle)
+              signal?.throwIfAborted()
+              return
+            }
+
+            s.copying = true
+            push()
+            let copy: FenceCopy
+            try {
+              // Already admitted turn copies keep their original owner. A new
+              // final copy is admitted only at this physical + output edge.
+              if (owner.pending.size > 0) await joinFinalizers(owner)
+              signal?.throwIfAborted()
+              finalCopyActive = true
+              copy = await fence.exited(signal)
+              signal?.throwIfAborted()
+              finalCopyActive = false
+              forgetLegacy()
+              await joinFinalizers(owner)
+              assertFinalized(owner)
+              signal?.throwIfAborted()
+              await fence.retire?.(signal)
+            } catch (error) {
+              signal?.throwIfAborted()
+              forgetLegacy()
+              await joinFinalizers(owner)
+              signal?.throwIfAborted()
+              // The copy and provider work joined; forget without recording success.
+              finalCopyActive = false
+              presentSettled(() => forgetWithProof(s))
+              finishedFences.set(id, { row: fenceRow({ error: String(error) }) })
+              // Presentation cannot replace the original finalization failure.
+              try {
+                push()
+              } catch (presentationError) {
+                throw new AggregateError([error, presentationError], 'PTY finalization failed.', {
+                  cause: error,
+                })
+              }
+              throw error
+            }
+            signal?.throwIfAborted()
+            finalRow = fenceRow(copy)
           }
-          signal?.throwIfAborted()
-          finalRow = fenceRow(copy)
-        }
-        const fenceRow = (copy: FenceCopy): SessionSummary => ({
-          id,
-          provider: s.provider,
-          name: nameFor(s, lastTitle),
-          state: 'idle',
-          startedAt: s.startedAt,
-          closed: true,
-          outcome: copy.error === undefined ? 'completed' : 'failed',
-          ...(copy.error === undefined ? {} : { error: copy.error }),
-          ...(copy.leftOut === undefined ? {} : { message: copy.leftOut }),
-        })
-        const work = finish()
-        s.exitWork = work
-        void work.catch(() => {})
-        return work
-      },
-      onRetired: () => {
-        const s = session
-        if (s === null || sessions.get(id) !== s) return
-        if (fence !== undefined) presentSettled(() => forgetWithProof(s))
-        if (keepTranscript) {
-          if (s.name === null && piTitle !== undefined) s.name = nameOf(piTitle)
-          s.attention = false
-          presentSettled(push)
-          return
-        }
-        if (finalRow !== undefined) {
-          const timer =
-            finalRow.error === undefined && finalRow.message === undefined
-              ? setTimeout(() => {
-                  finishedFences.delete(id)
-                  push()
-                }, FENCED_RESULT_MS)
-              : undefined
-          finishedFences.set(id, { row: finalRow, timer })
-        }
-        retire(s)
-      },
-    })
+          const fenceRow = (copy: FenceCopy): SessionSummary => ({
+            id,
+            provider: s.provider,
+            name: nameFor(s, lastTitle),
+            state: 'idle',
+            startedAt: s.startedAt,
+            closed: true,
+            outcome: copy.error === undefined ? 'completed' : 'failed',
+            ...(copy.error === undefined ? {} : { error: copy.error }),
+            ...(copy.leftOut === undefined ? {} : { message: copy.leftOut }),
+          })
+          const work = finish()
+          s.exitWork = work
+          void work.catch(() => {})
+          return work
+        },
+        onRetired: () => {
+          const s = session
+          if (s === null || sessions.get(id) !== s) return
+          if (fence !== undefined) presentSettled(() => forgetWithProof(s))
+          if (keepTranscript) {
+            if (s.name === null && piTitle !== undefined) s.name = nameOf(piTitle)
+            s.attention = false
+            presentSettled(push)
+            return
+          }
+          if (finalRow !== undefined) {
+            const timer =
+              finalRow.error === undefined && finalRow.message === undefined
+                ? setTimeout(() => {
+                    finishedFences.delete(id)
+                    push()
+                  }, FENCED_RESULT_MS)
+                : undefined
+            finishedFences.set(id, { row: finalRow, timer })
+          }
+          retire(s)
+        },
+      })
+    } catch (err) {
+      ownershipRecord.revoked = true
+      ownershipRecords.delete(ownershipRecord)
+      signals.dispose()
+      return { ok: false, message: (err as Error).message }
+    }
     if (!opened.ok) {
+      ownershipRecord.revoked = true
       signals.dispose()
       return opened
     }
@@ -795,15 +860,17 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       startedAt: Date.now(),
       terminalId: opened.id,
       ...(conversationId === undefined ? {} : { conversationId }),
+      ownership: ownershipRecord,
       signIn,
       // A fenced session's conversation ran in a scratch folder: reopened
       // from history it would run on the vault itself, unfenced.
-      persistConversation: resume !== 'pick' && fence === undefined,
+      persistConversation: fence === undefined,
       attention: false,
       signals,
       turnCopies: 0,
     }
     sessions.set(id, session)
+    if (left || !lease() || ownershipRecord.revoked) fenceAdmission(session)
     // A session started on a prompt is in its first turn already.
     if (left || !lease()) fenceAdmission(session)
     else if (prompt !== undefined && prompt.trim() !== '') signals.begin()
@@ -874,7 +941,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         // A process can exit before start() returns. Its onExit has already
         // queued the closed row; do not remove that newer history entry.
         const open = sessions.get(id)
-        if (result.ok && open !== undefined && !open.draining) {
+        if (result.ok && open !== undefined && !open.draining && past.provider !== 'codex') {
           await bounded(
             changePast((rows) => rows.filter((p) => p.id !== id)),
             'PTY history persistence',
@@ -963,6 +1030,31 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       return { ok: true }
     },
 
+    bindConversation(providerId, id, generation, conversationId) {
+      const s = liveOwnedSession(providerId, id, generation)
+      if (s === null || !CONVERSATION_ID.test(conversationId)) return false
+      s.ownership.boundConversationId = conversationId
+      s.conversationId = conversationId
+      push()
+      return true
+    },
+
+    completeTurn(providerId, id, generation, about) {
+      const s = liveOwnedSession(providerId, id, generation)
+      if (
+        s === null ||
+        !CONVERSATION_ID.test(about.conversationId) ||
+        s.ownership.boundConversationId !== about.conversationId
+      )
+        return false
+      if (s.name === null && about.name !== undefined) s.name = nameOf(about.name)
+      s.conversationId = about.conversationId
+      s.attention = false
+      s.signals.end()
+      push()
+      return true
+    },
+
     noteTurn(id, active) {
       const s = sessions.get(id)
       if (s === undefined || s.draining) return
@@ -977,7 +1069,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
 
     noteConversation(id, about) {
       const s = sessions.get(id)
-      if (s === undefined) return
+      if (s === undefined || s.draining) return
       if (s.name === null && about.name !== undefined) s.name = nameOf(about.name)
       if (about.conversationId !== undefined && CONVERSATION_ID.test(about.conversationId))
         s.conversationId = about.conversationId
