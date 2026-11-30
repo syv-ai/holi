@@ -173,6 +173,41 @@ describe('sessions Holi runs', () => {
     ])
   })
 
+  it('accepts completion only for the bound conversation and launch generation', async () => {
+    const t = setup()
+    const res = await t.sessions.start('codex', { prompt: 'Review changes' }, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const generation = t.asked[0]?.generation
+    if (generation === undefined) throw new Error('Terminal launch identity was not supplied')
+    const selected = '123e4567-e89b-42d3-a456-426614174000'
+    const auxiliary = '123e4567-e89b-42d3-b456-426614174001'
+
+    expect(t.sessions.bindConversation('codex', res.sessionId, generation, selected)).toBe(true)
+    expect(
+      t.sessions.completeTurn('codex', res.sessionId, generation, {
+        conversationId: auxiliary,
+        name: 'Wrong thread',
+      }),
+    ).toBe(false)
+    expect(t.sessions.sessions()[0]).toMatchObject({
+      name: 'Review changes',
+      conversationId: selected,
+      state: 'working',
+    })
+    expect(
+      t.sessions.completeTurn('codex', res.sessionId, generation, {
+        conversationId: selected,
+        name: 'Native session title',
+      }),
+    ).toBe(true)
+    expect(t.sessions.sessions()[0]).toMatchObject({
+      name: 'Review changes',
+      conversationId: selected,
+      state: 'idle',
+    })
+    expect(t.edges).toContain(`end:${res.sessionId}`)
+  })
+
   it('is working from a first prompt, and through the vault bracket', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', { prompt: 'Tidy the inbox\nplease' }, () => true)
