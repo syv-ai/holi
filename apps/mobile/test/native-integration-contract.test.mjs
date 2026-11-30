@@ -420,7 +420,11 @@ test.skipIf(!enabled)(
     const { root, old } = await fixture('malformed')
     invoke(root, 'interrupt', 86)
     const path = await manifestPath(root)
-    const original = JSON.parse(await readFile(path, 'utf8'))
+    const originalBytes = await readFile(path, 'utf8')
+    const original = JSON.parse(originalBytes)
+    // Corrupt only the selected token in the real native record. Re-encoding
+    // the whole document with JSON.stringify also changes Foundation's slash
+    // escaping, masking witness validation with an unrelated encoding refusal.
     const variants = [
       ['rootIno', '18446744073709551616'],
       ['rootDev', '00'],
@@ -431,15 +435,17 @@ test.skipIf(!enabled)(
       ['rootIno', '１'],
       ['rootIno', true],
       ['rootIno', '9007199254740993'],
-    ].map(([key, value]) => ({ ...original, [key]: value }))
+    ].map(([key, value]) =>
+      originalBytes.replace(
+        `"${key}":${JSON.stringify(original[key])}`,
+        `"${key}":${JSON.stringify(value)}`,
+      ),
+    )
     for (const size of [true, -1, 0.5, 16777217, '1']) {
-      variants.push({
-        ...original,
-        artifacts: original.artifacts.map((record, i) => (i === 0 ? { ...record, size } : record)),
-      })
+      variants.push(originalBytes.replace(/"size":\d+/, `"size":${JSON.stringify(size)}`))
     }
     for (const manifest of variants) {
-      await writeFile(path, JSON.stringify(manifest))
+      await writeFile(path, manifest)
       const before = await readFile(path)
       const result = invoke(root, 'pending')
       assert.equal(result.result, false)
@@ -448,7 +454,7 @@ test.skipIf(!enabled)(
       assert.equal(git(root, 'rev-parse', 'HEAD'), old)
       assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'old\n')
     }
-    await writeFile(path, JSON.stringify(original))
+    await writeFile(path, originalBytes)
     assert.deepEqual(invoke(root, 'pending'), { error: null, result: true })
   },
 )
