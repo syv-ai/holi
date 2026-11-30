@@ -315,6 +315,7 @@ export async function createGoogleAccounts(
                   accessToken: auth.accessToken,
                   expiresAt: auth.expiresAt,
                   refreshToken: auth.refreshToken,
+                  scopes: auth.scopes,
                 },
               },
         )
