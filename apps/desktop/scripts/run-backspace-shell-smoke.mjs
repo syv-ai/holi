@@ -260,6 +260,53 @@ async function checkFileBackspace(vim, path, initial) {
   await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
 }
 
+async function checkRichNoteBackspace(vim) {
+  const path = 'backspace-note.md'
+  await waitFor(
+    () => page.evaluate(`!!document.querySelector('[role="treeitem"][aria-label="${path}"]')`),
+    'Files note tree item',
+  )
+  await click(`document.querySelector('[role="treeitem"][aria-label="${path}"]')`)
+  await click(
+    `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='backspace-note' && node.getBoundingClientRect().width>0)`,
+  )
+  const selector = '.tiptap[contenteditable="true"]'
+  await waitFor(
+    () => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`),
+    'rich note editor',
+  )
+  await click(`document.querySelector(${JSON.stringify(selector)})`)
+  const active = () =>
+    page.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(selector)})`)
+  const value = () => page.evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`)
+  const modeBadge = () =>
+    page.evaluate(
+      `!![...document.querySelectorAll('*')].find(node => node.getBoundingClientRect().width>0 && typeof node.innerText==='string' && /^Vim insert$/i.test(node.innerText.trim()))`,
+    )
+  assert.equal(await active(), true, 'rich note content must receive focus')
+  assert.equal(await value(), 'Existing note', 'rich note starts with its rendered text')
+  if (vim) {
+    await key('i', 'KeyI', 73, 'i')
+    await waitFor(modeBadge, 'visible rich-header Vim INSERT badge')
+  } else {
+    assert.equal(await modeBadge(), false, 'rich header has no Vim badge when disabled')
+  }
+  await key('End', 'End', 35)
+  await key('x', 'KeyX', 88, 'x')
+  assert.equal(await value(), 'Existing notex', 'append-X reaches the rich note')
+  await key('Backspace', 'Backspace', 8)
+  await waitFor(async () => (await value()) === 'Existing note', 'rich note exact restoration')
+  assert.equal(await active(), true, 'rich note keeps focus after Backspace')
+  cases.push({
+    vim,
+    route: 'Files → backspace-note.md → rich note',
+    initial: 'Existing note',
+    appended: 'Existing notex',
+    after: await value(),
+  })
+  await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
+}
+
 async function checkMessage(vim) {
   const selector = '.cm-content[aria-label="Message"]'
   await click(`document.querySelector(${JSON.stringify(selector)})`)
@@ -277,11 +324,33 @@ async function checkMessage(vim) {
       'Vim insert mode in the mail body',
     )
   }
+  const value = () =>
+    page.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`)
+  await page.evaluate('window.__backspaceProof.events.length = 0')
+  await key('>', 'Period', 190, '>')
+  await key(' ', 'Space', 32, ' ')
+  assert.equal(await value(), '> ', 'Markdown quote prefix renders in the source editor')
+  assert.equal(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Message')
+  if (vim)
+    assert.equal(
+      await page.evaluate(`document.querySelector('[data-testid="vim-mode"]')?.innerText`),
+      'INSERT',
+      'quote-prefix Backspace starts in Vim insert mode',
+    )
+  await key('Backspace', 'Backspace', 8)
+  await waitFor(async () => (await value()) === '', 'Markdown quote-prefix Backspace clears prefix')
+  assert.equal(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Message')
+  cases.push({
+    vim,
+    route: 'Mail → Compose new email → Markdown quote-prefix structural deletion',
+    label: 'Message',
+    before: '> ',
+    after: await value(),
+  })
+  await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
   await page.evaluate('window.__backspaceProof.events.length = 0')
   for (const ch of 'abc')
     await key(ch, `Key${ch.toUpperCase()}`, ch.toUpperCase().charCodeAt(0), ch)
-  const value = () =>
-    page.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`)
   const before = await value()
   assert.equal(before, 'abc', 'Message must be an actual focused CodeMirror document')
   await key('Backspace', 'Backspace', 8)
@@ -412,7 +481,11 @@ try {
         menu: 'src/main/menu.ts',
         data: 'synthetic main-side IPC fixtures',
         fields: ['Subject', 'To', 'Cc', 'Bcc', 'Message body'],
-        fileCases: ['Files → backspace.txt', 'Files → backspace.ts'],
+        fileCases: [
+          'Files → backspace.txt',
+          'Files → backspace.ts',
+          'Files → backspace-note.md rich note',
+        ],
         routes: [
           'Mail → Compose new email → Cc/Bcc and markdown body',
           'Mail → Drafts → continue existing draft',
@@ -420,8 +493,6 @@ try {
         ],
         vim: [false, true],
         remaining: [
-          'rich notes',
-          'Markdown source and structural deletion',
           'native inputs outside the composer',
           'shell dialogs and hint-open/cancel/focus-return transitions',
           'physical-keyboard/OS routing',
@@ -588,6 +659,7 @@ try {
       'connected shell Mail route',
     )
     assert.equal(await page.evaluate(`localStorage.getItem('holi:vimCodeEditing')`), String(vim))
+    await checkRichNoteBackspace(vim)
     for (const [path, initial] of [
       ['backspace.txt', 'plain text'],
       ['backspace.ts', 'const value = "word";'],
@@ -950,9 +1022,8 @@ await writeFile(
       status: failure ? 'failed' : trustedBackspaceNoop ? 'observed' : 'incomplete',
       cases: cases.length,
       scope:
-        'new, resumed-draft and inline-reply Mail routes plus native fields, markdown bodies, chips, selection and Vim mode behavior; Vim off/on; draft saves',
+        'rich note append/Backspace restoration; Mail new, resumed-draft and inline-reply routes, native fields, Markdown bodies including quote-prefix structural deletion, chips, selection and Vim modes; Vim off/on; draft saves',
       remaining: [
-        'rich notes, Markdown-source and structural deletion',
         'native fields outside the composer',
         'enclosing-dialog and hint-open/cancel/focus-return transitions',
         'physical-keyboard/OS routing',
