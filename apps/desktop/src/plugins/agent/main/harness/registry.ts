@@ -11,7 +11,7 @@
  */
 import type { JsonFileStore } from '../../../../main/plugin-api'
 import { bindAgentBinEnv, buildAgentEnv } from '../claude/cli'
-import { SESSION_ENV } from '../codex'
+import { GENERATION_ENV, SESSION_ENV, VAULT_ROOT_ENV } from '../codex'
 import type { AgentProvider, TerminalOpts } from '../provider'
 import {
   harnessArgs,
@@ -102,6 +102,14 @@ export function withPreset<P extends AgentProvider>(base: P, current: () => Harn
           {
             ...command.env,
             ...h.env,
+            // The session identity belongs to the host, never to a preset.
+            ...(base.id === 'codex'
+              ? {
+                  [SESSION_ENV]: command.env[SESSION_ENV],
+                  [GENERATION_ENV]: command.env[GENERATION_ENV],
+                  [VAULT_ROOT_ENV]: command.env[VAULT_ROOT_ENV],
+                }
+              : {}),
             // A fenced Codex run has its own prepared home; the preset's
             // CODEX_HOME was used as the source, not the run's destination.
             ...(base.id === 'codex' && opts?.fence !== undefined
