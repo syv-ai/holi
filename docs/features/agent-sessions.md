@@ -391,16 +391,18 @@ its own sessions.
 **Where you meet it.** ⌘J and the nav menu's agent item focus a terminal showing the list, or
 open one. Which terminal shows it is read from its title, since `←` and Enter move a terminal
 between the list and a session. An agent tab's **Open overview** always opens a new one. The agent
-item is green while any session is live. The sidebar's **Agents** mode ([sidebar](sidebar.md)) is the agent's. At
-the top, **Inbox**: what needs you, the
-sessions waiting on a permission prompt or a question and what other plugins add there (a Holi's
-report that asked for you); empty, it says what lands there and offers a new session. It is a row
-of its own and never the home: a tab with nothing selected says no session is open there, and
-offers one.
-Under it **History**, **Memory** (what the agents remember, [agent-memory](agent-memory.md)), then the places plugins add (Automations), then their sections
-([Holis](holis.md)), then **Sessions** with its **+** (⌘N). Automations and Holis are not
-finished, so for now each is a locked row marked **In progress** (`AUTOMATIONS_READY`,
-`HOLIS_READY` in their `info.ts`), and ⌘K leaves them out.
+item is green while any session is live.
+
+The shared [sidebar](sidebar.md) keeps **Sessions** below Files. Its heading has
+icon-only **Inbox**, **History**, **Memory** ([agent-memory](agent-memory.md)) and **+**
+(⌘N) controls, with tooltips and accessible names. Each optional control respects its
+vault setting; the heading wraps when space is short. Inbox shows a positive count of
+what needs you: sessions waiting on a permission prompt or question, and what ready
+plugins add there. Empty, it explains what lands there and offers a new session. Inbox
+is never the home: a tab with nothing selected says no session is open and offers one.
+Automations and [Holis](holis.md) are unfinished, so their visible entry points are
+hidden, not locked placeholders (`AUTOMATIONS_READY`, `HOLIS_READY`). Their plugin
+registrations, backend work and historical session contributions remain available.
 
 **Sessions are the open ones, as tabs are open documents; History is every one.** The rows are
 the agent's live sessions, of every provider; the background sessions the listing still has but
