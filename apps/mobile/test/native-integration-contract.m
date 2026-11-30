@@ -2,16 +2,60 @@
 #import "HoliNativeGit.h"
 #import "HoliManagedIdentity.h"
 #import <unistd.h>
+#import <signal.h>
+
+static volatile sig_atomic_t released = 0;
+static void releaseCheckpoint(int signalNumber) { (void)signalNumber; released = 1; }
 
 // Run only against the runner's disposable, offline repositories. All integration
 // and recovery work crosses the same exported interface as the iOS adapter.
 int main(int argc, char **argv) {
   @autoreleasepool {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     NSString *root = [NSString stringWithUTF8String:argv[1]];
     NSString *action = [NSString stringWithUTF8String:argv[2]];
     NSString *endpoint = @"https://127.0.0.1:1/fixture/vault.git";
     NSError *error = nil;
+    NSDictionary *options = nil, *observer = nil;
+    if (argc == 4) {
+      NSData *config = [[NSString stringWithUTF8String:argv[3]] dataUsingEncoding:NSUTF8StringEncoding];
+      options = [NSJSONSerialization JSONObjectWithData:config options:0 error:&error];
+      if (![options isKindOfClass:NSDictionary.class] ||
+          (options[@"identity"] && ![options[@"identity"] isKindOfClass:NSDictionary.class])) return 2;
+      if (options[@"phase"]) {
+        observer = options;
+        if (![observer[@"phase"] isKindOfClass:NSString.class] ||
+            (observer[@"path"] && ![observer[@"path"] isKindOfClass:NSString.class]) ||
+            ![observer[@"occurrence"] isKindOfClass:NSNumber.class] ||
+            [observer[@"occurrence"] integerValue] < 1 ||
+            ![@[@"interrupt", @"hold"] containsObject:observer[@"mode"]]) return 2;
+      }
+    }
+    struct sigaction releaseAction = {0};
+    releaseAction.sa_handler = releaseCheckpoint;
+    sigemptyset(&releaseAction.sa_mask);
+    if (sigaction(SIGUSR1, &releaseAction, NULL)) return 2;
+    __block NSUInteger occurrences = 0;
+    HoliGitIntegrationCheckpoint checkpoint = ^(NSString *phase, NSString *path) {
+      // Preserve the original staged interruption used by the recovery contract.
+      if ([action isEqual:@"interrupt"] && [phase isEqual:@"staged"]) _exit(86);
+      if (!observer || ![phase isEqual:observer[@"phase"]] ||
+          (observer[@"path"] && ![path isEqual:observer[@"path"]])) return;
+      if (++occurrences != [observer[@"occurrence"] unsignedIntegerValue]) return;
+      NSDictionary *event = @{@"phase":phase, @"path":path, @"occurrence":@(occurrences)};
+      NSData *bytes = [NSJSONSerialization dataWithJSONObject:event options:NSJSONWritingSortedKeys error:nil];
+      puts([[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding].UTF8String);
+      fflush(stdout);
+      if ([observer[@"mode"] isEqual:@"interrupt"]) _exit(86);
+      // Block with the real native leases held. The runner can release this owner
+      // or kill it and await exit before starting a cold recovery process.
+      sigset_t blocked, previous;
+      sigemptyset(&blocked);
+      sigaddset(&blocked, SIGUSR1);
+      sigprocmask(SIG_BLOCK, &blocked, &previous);
+      while (!released) sigsuspend(&previous);
+      sigprocmask(SIG_SETMASK, &previous, NULL);
+    };
     HoliNativeGit *native = [[HoliNativeGit alloc] initWithOwner:@"fixture"
       repositoryName:@"vault" endpoint:endpoint error:&error];
     if (!native) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
@@ -23,32 +67,33 @@ int main(int argc, char **argv) {
       if ([action isEqual:@"pending"]) {
         result = @([native integrationRecoveryPending:root error:&error]);
       } else if ([action isEqual:@"recover"]) {
-        result = @([native recoverIntegration:root authorize:authorize checkpoint:nil error:&error]);
+        result = @([native recoverIntegration:root authorize:authorize checkpoint:checkpoint error:&error]);
       } else {
-        HoliManagedIdentity *store = [HoliManagedIdentity new];
-        NSDictionary *identity = [store readIdentityAtRoot:root error:&error];
-        if (!identity) {
-          error = nil;
-          identity = [store createIdentityAtRoot:root remote:@"fixture/vault"
-            branch:@"main" endpoint:endpoint error:&error];
+        NSDictionary *expected = options[@"identity"];
+        if (!expected) {
+          HoliManagedIdentity *store = [HoliManagedIdentity new];
+          NSDictionary *identity = [store readIdentityAtRoot:root error:&error];
+          if (!identity) {
+            error = nil;
+            identity = [store createIdentityAtRoot:root remote:@"fixture/vault"
+              branch:@"main" endpoint:endpoint error:&error];
+          }
+          if (!identity) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
+          expected = @{
+            @"remote":identity[@"remote"], @"branch":identity[@"branch"], @"nativeId":identity[@"nativeId"]
+          };
         }
-        if (!identity) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
-        NSDictionary *expected = @{
-          @"remote":identity[@"remote"], @"branch":identity[@"branch"], @"nativeId":identity[@"nativeId"]
-        };
         NSData *bytes = [NSJSONSerialization dataWithJSONObject:expected options:0 error:&error];
         NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-        if (![native managedIdentity:root error:&error]) {
-          fprintf(stderr, "managedIdentity: %s\n", error.description.UTF8String);
-          return 2;
-        }
-        if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {
+        // Do not open a Snapshot before integrateManaged: it owns recovery/GC
+        // before Snapshot acquisition, including on dirty or rebound roots.
+        if ([action isEqual:@"identity"]) {
+          result = [native managedIdentity:root error:&error];
+        } else if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {
           result = [native committedEntries:root history:[action isEqual:@"committed-history"] error:&error];
         } else {
           result = [native integrateManaged:root identity:json authorize:authorize
-            checkpoint:^(NSString *phase, NSString *path) {
-              if ([action isEqual:@"interrupt"] && [phase isEqual:@"staged"]) _exit(86);
-            } error:&error];
+            checkpoint:checkpoint error:&error];
         }
       }
       NSDictionary *output = @{
