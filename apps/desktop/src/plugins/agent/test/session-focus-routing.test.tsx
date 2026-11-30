@@ -4,6 +4,7 @@ import { createStore, Provider, useAtomValue } from 'jotai'
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import type { CapabilityContext } from '../../../main/plugin-api'
 import { agentCapabilities } from '../main/host/capabilities'
 import type { PtyProcess } from '../main/host/pty'
@@ -171,7 +172,9 @@ async function setup() {
     },
   )
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>{children}</Provider>
+    <Provider store={store}>
+      <TooltipProvider>{children}</TooltipProvider>
+    </Provider>
   )
   const service = renderHook(
     () => {

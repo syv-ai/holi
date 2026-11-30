@@ -285,15 +285,17 @@ gather the material) and to ask before sending anything, not to build software. 
 becomes `building`, and the UI shows its run from the agent's sessions: **Sent**, **Running**,
 **Needs you** or **Done**, with **Open session**.
 
-**Sending to a Holi.** Beside Send, a picker lists the vault's agent and its Holis, while the Holis
-plugin offers `holis.send` (`useHasCapability`); without it Send goes to the agent alone. A Holi takes
+**Sending to a Holi.** Beside Send, a picker lists the vault's agent and its Holis only
+when shared `HOLIS_READY` metadata marks the feature ready and the plugin offers
+`holis.send` (`useHasCapability`). Otherwise Send goes to the agent alone. A Holi takes
 work as a document, so main writes how the person wants it done into the task and calls
 `holis.send` with the task's path; the Holi's own soul, rules, model and approval apply, and the
 task records the session that answers. A Holi this machine has not approved, or approved before it
 changed, is listed but cannot be picked: approving is the Holis view's, a UI door of its own. A Holi
 whose `accepts` globs leave out the meeting's folder refuses the task, and the panel says so. The
-picker shows Holis even while `HOLIS_READY` keeps them out of the Agents sidebar and the Agent menu:
-a plugin cannot read another's flag, and the capability is the seam. The pick is remembered.
+pick is remembered. When the picker is unavailable, a saved Holi choice is kept but
+sending falls back to the agent; hiding an unfinished entry point does not erase the
+choice or disable the backend capability.
 
 **Corrections.** A caption's words open for editing at a click: Enter saves, Escape puts it back,
 and a corrected line is marked `edited` (`meeting.segment.edit`, at most 2000 characters). Main

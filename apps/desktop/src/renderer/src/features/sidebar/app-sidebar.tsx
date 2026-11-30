@@ -6,33 +6,31 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { enabledPluginsAtom, runningPluginsAtom } from '@/state/plugins'
+import { runningPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
-import { taskDueAttentionAtom } from '@/state/tasks'
 import type { Move } from '@/lib/tree-actions'
-import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
-import { DocumentsNav, useAppsOn } from './documents-nav'
+import { SidebarApps } from './sidebar-apps'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
-import { SidebarAppItem, useSidebarApps } from './sidebar-apps'
-import { AppWindowIcon, PanelLeftIcon, PlusIcon, SearchIcon, SquareKanbanIcon } from 'lucide-react'
+import { PlusIcon, PanelLeftIcon, SearchIcon } from 'lucide-react'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { useGlobalPanelLayout } from '@/state/preferences'
 
 export function AppSidebar({
   activeId,
   collapsed = false,
   onOpen,
   onMoved,
+  onOpenSearch,
   onNewDocument,
   onAddVault,
   onToggle,
-  onOpenSearch,
   activeApp,
   onOpenApp,
 }: {
@@ -42,85 +40,25 @@ export function AppSidebar({
   collapsed?: boolean
   onOpen: (id: string) => void
   onMoved: (moves: Move[]) => void
+  onOpenSearch: () => void
   onNewDocument: () => void
   onAddVault: () => void
   onToggle: () => void
-  onOpenSearch: () => void
-  /** The app holding the window (Mail, Calendar), or null for the files. */
   activeApp: string | null
   onOpenApp: (id: string) => void
 }) {
-  const apps = useSidebarApps()
   const remote = useAtomValue(activeRemoteAtom)
-  const appsOn = useAppsOn()
-  const taskAttention = useAtomValue(taskDueAttentionAtom)
-  const tasksOn = useAtomValue(enabledPluginsAtom).has('tasks')
-  const boardLabel = taskAttention?.due
-    ? `Board, ${taskAttention.overdue} overdue, ${taskAttention.dueToday} due today, ${taskAttention.open} open tasks`
-    : `Board${taskAttention?.open ? `, ${taskAttention.open} open tasks` : ''}`
   const { isMobile } = useSidebar()
   const running = useAtomValue(runningPluginsAtom)
   const agentsMode = running.find((plugin) => plugin.agentsMode)?.agentsMode
+  const layout = useGlobalPanelLayout('sidebar-files-sessions')
 
   if (collapsed) {
-    // Same SidebarMenuButton as the expanded nav, so hover, active and the
-    // label transition are the component's, not a second implementation.
     return (
       <Sidebar collapsible="none" className="h-full w-full overflow-hidden">
         <SidebarContent className="overflow-hidden">
-          <div className="px-2 pt-2">
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip="Search"
-                  onClick={onOpenSearch}
-                  aria-label="Search"
-                  variant="fill"
-                  size="rail"
-                >
-                  <SearchIcon aria-hidden="true" />
-                  <span>Search</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              {tasksOn ? (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    tooltip={{ children: boardLabel, hidden: false }}
-                    isActive={activeId === BOARD_KEY}
-                    onClick={() => onOpen(BOARD_KEY)}
-                    aria-current={activeId === BOARD_KEY ? 'page' : undefined}
-                    aria-label={boardLabel}
-                    variant="fill"
-                    size="rail"
-                  >
-                    <SquareKanbanIcon aria-hidden="true" />
-                    <span>Board</span>
-                  </SidebarMenuButton>
-                  {taskAttention?.due ? (
-                    <SidebarMenuBadge placement="rail" aria-hidden="true">
-                      {taskAttention.due}
-                    </SidebarMenuBadge>
-                  ) : null}
-                </SidebarMenuItem>
-              ) : null}
-
-              {appsOn ? (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    tooltip="Apps"
-                    isActive={activeId === APPS_KEY}
-                    onClick={() => onOpen(APPS_KEY)}
-                    aria-label="Apps"
-                    variant="fill"
-                    size="rail"
-                  >
-                    <AppWindowIcon aria-hidden="true" />
-                    <span>Apps</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ) : null}
-
+          <div className="px-1 pt-2">
+            <SidebarMenu className="mt-2">
               <SidebarMenuItem>
                 <SidebarMenuButton
                   tooltip="New document"
@@ -133,22 +71,28 @@ export function AppSidebar({
                   <span>New document</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip="Search"
+                  onClick={onOpenSearch}
+                  aria-label="Search"
+                  variant="fill"
+                  size="rail"
+                >
+                  <SearchIcon aria-hidden="true" />
+                  <span>Search</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </div>
         </SidebarContent>
-
         <SidebarFooter>
-          <SidebarMenu>
-            {apps.map((app) => (
-              <SidebarAppItem
-                key={app.id}
-                app={app}
-                collapsed
-                active={app.id === activeApp}
-                onSelect={onOpenApp}
-              />
-            ))}
-          </SidebarMenu>
+          <SidebarApps
+            activeId={activeId}
+            activeApp={activeApp}
+            onOpen={onOpen}
+            onOpenApp={onOpenApp}
+          />
           <AccountMenu collapsed />
         </SidebarFooter>
       </Sidebar>
@@ -157,7 +101,6 @@ export function AppSidebar({
 
   return (
     <Sidebar collapsible="none" className="h-full w-full">
-      {/* On desktop the title band carries these; the phone sheet has no band. */}
       {isMobile ? (
         <SidebarHeader>
           <div className="flex items-center gap-2 px-1 pt-1">
@@ -165,51 +108,65 @@ export function AppSidebar({
             <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">
               Holi
             </span>
-            <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={onOpenSearch}>
-              <SearchIcon aria-hidden="true" />
-            </Button>
             <Button variant="ghost" size="icon-sm" aria-label="Close sidebar" onClick={onToggle}>
               <PanelLeftIcon aria-hidden="true" />
             </Button>
           </div>
         </SidebarHeader>
       ) : null}
-
-      <SidebarContent className="overflow-hidden">
-        <div className="flex flex-col gap-3 px-2 py-3">
+      <SidebarContent className="min-h-0">
+        <div className="flex shrink-0 flex-col gap-3 px-2 py-3">
           <VaultSwitcher onAddVault={onAddVault} />
+          {agentsMode?.navigation ? <agentsMode.navigation /> : null}
         </div>
         <div key={remote} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col gap-2">
-            <DocumentsNav activeId={activeId} onOpenSearch={onOpenSearch} onOpen={onOpen} />
-            {agentsMode?.navigation ? <agentsMode.navigation /> : null}
-            <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
-            {agentsMode?.sidebar ? (
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                <agentsMode.sidebar />
-              </div>
-            ) : null}
-            {running.map(({ info, sidebarSection: Section }) =>
-              Section === undefined ? null : <Section key={info.id} />,
-            )}
-          </div>
+          {agentsMode?.sidebar ? (
+            <>
+              <ResizablePanelGroup
+                orientation="vertical"
+                id="sidebar-files-sessions"
+                defaultLayout={layout.defaultLayout ?? { files: 75, sessions: 25 }}
+                onLayoutChanged={layout.onLayoutChanged}
+                className="min-h-0 flex-1"
+              >
+                <ResizablePanel id="files" minSize={160} className="min-h-0">
+                  <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                    <FilesSection
+                      activeId={activeId}
+                      onOpen={onOpen}
+                      onMoved={onMoved}
+                      onOpenSearch={onOpenSearch}
+                    />
+                  </div>
+                </ResizablePanel>
+                <ResizableHandle variant="primary" />
+                <ResizablePanel id="sessions" minSize={96} className="min-h-0">
+                  <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                    <agentsMode.sidebar />
+                  </div>
+                </ResizablePanel>
+              </ResizablePanelGroup>
+              {running.map(({ info, sidebarSection: Section }) =>
+                Section === undefined ? null : <Section key={info.id} />,
+              )}
+            </>
+          ) : (
+            <FilesSection
+              activeId={activeId}
+              onOpen={onOpen}
+              onMoved={onMoved}
+              onOpenSearch={onOpenSearch}
+            />
+          )}
         </div>
       </SidebarContent>
-
       <SidebarFooter>
-        {/* Apps that take the window over (Mail, Calendar), above the profile. */}
-        <SidebarMenu>
-          {apps.map((app) => (
-            <SidebarAppItem
-              key={app.id}
-              app={app}
-              collapsed={false}
-              active={app.id === activeApp}
-              onSelect={onOpenApp}
-            />
-          ))}
-        </SidebarMenu>
-
+        <SidebarApps
+          activeId={activeId}
+          activeApp={activeApp}
+          onOpen={onOpen}
+          onOpenApp={onOpenApp}
+        />
         <AccountMenu />
       </SidebarFooter>
     </Sidebar>

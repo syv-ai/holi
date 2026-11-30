@@ -412,20 +412,16 @@ test(`${SEND_TO_AGENT} saves the task’s edits, then sends it with how it shoul
   await waitFor(() => expect(within(cardNamed('Export to CSV')).getByText('Sent')).toBeVisible())
 }, 15_000)
 
-test('with Holis, the picker sends to an approved one, and lists one not approved as not pickable', async () => {
+test('unfinished Holis stay hidden while a live meeting task sends to the agent', async () => {
   caps.add('holis.send')
   show()
   const card = await expand('Send the invite')
-  await waitFor(() => expect(calls('holis.list')).toHaveLength(1))
-  await userEvent.click(await within(card).findByRole('button', { name: 'Choose who it goes to' }))
-  expect(screen.getByRole('menuitemradio', { name: /Scout/ })).toHaveAttribute(
-    'aria-disabled',
-    'true',
-  )
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Proposal' }))
-  await userEvent.click(within(card).getByRole('button', { name: 'Send to Proposal' }))
+  expect(within(card).queryByRole('button', { name: 'Choose who it goes to' })).toBeNull()
+  expect(screen.queryByText('Proposal')).toBeNull()
+  expect(screen.queryByText('Scout')).toBeNull()
+  await userEvent.click(within(card).getByRole('button', { name: SEND_TO_AGENT }))
   expect(calls('meeting.build')).toEqual([
-    { meetingId: 'm1', cardId: 'invite', target: { kind: 'holi', id: 'proposal' } },
+    { meetingId: 'm1', cardId: 'invite', target: { kind: 'agent' } },
   ])
 }, 15_000)
 
