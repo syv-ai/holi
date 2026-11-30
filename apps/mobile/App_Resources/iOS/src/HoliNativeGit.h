@@ -30,6 +30,12 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 - (nullable NSDictionary<NSString *, id> *)managedIdentity:(NSString *)root error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSDictionary<NSString *, id> *)integrationPlan:(NSString *)root identity:(NSString *)identity error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSDictionary *)prepareIntegration:(NSString *)root plan:(NSDictionary *)plan authorizedPaths:(NSArray<NSString *> *)authorizedPaths error:(NSError *_Nullable __autoreleasing *)error;
+/// Metadata only, before blob access. history=NO returns HEAD's entries;
+/// history=YES returns trees [{treeOid, entries}] for every unpublished commit,
+/// or [] for an empty range. Authorize each tree independently, never their union.
+/// Both forms retain headTarget/baseTarget and managed identity for stale checks.
+/// The entire range shares 4096 commits, 32768 file entries and a 5s deadline
+/// (plus a 100000-entry traversal cap, including directories).
 - (nullable NSDictionary<NSString *, id> *)committedEntries:(NSString *)root history:(BOOL)history error:(NSError *_Nullable __autoreleasing *)error;
 - (BOOL)materializeManaged:(NSString *)root plan:(NSDictionary *)plan error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSString *)canonicalRoot:(NSString *)root error:(NSError *_Nullable __autoreleasing *)error;

@@ -132,8 +132,9 @@ static int HNGCountSelectedConfiguration(const git_config_entry *entry, void *pa
   return 0;
 }
 typedef struct {
-  NSMutableDictionary *paths;
+  NSMutableArray *paths;
   NSUInteger entries;
+  NSUInteger retainedEntries;
   CFAbsoluteTime deadline;
 } HNGTreePlan;
 typedef struct { NSMutableDictionary *entries; NSUInteger count; CFAbsoluteTime deadline; } HNGIntegrationEntries;
@@ -163,7 +164,8 @@ static int HNGPlanEntry(const char *prefix, const git_tree_entry *entry, void *p
   if (mode == GIT_FILEMODE_TREE) return 0;
   NSString *path = [directory stringByAppendingString:name];
   NSString *kind = (mode == GIT_FILEMODE_BLOB || mode == GIT_FILEMODE_BLOB_EXECUTABLE) ? @"file" : @"unsupported";
-  if (![plan->paths[path] isEqual:@"unsupported"]) plan->paths[path] = kind;
+  if (++plan->retainedEntries > 32768) return GIT_EUSER;
+  [plan->paths addObject:@{@"path":path, @"kind":kind}];
   return 0;
 }
 static int HNGVerifyPublication(git_repository *repo, git_remote *remote, NSString *branch, NSString *head, NSString *base) {
@@ -1152,7 +1154,10 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   int rc = git_reference_name_to_id(&head, repo, [[@"refs/heads/" stringByAppendingString:record[@"branch"]] UTF8String]);
   NSString *baseRef = [@"refs/remotes/origin/" stringByAppendingString:record[@"branch"]];
   if (rc == 0) rc = git_reference_name_to_id(&base, repo, baseRef.UTF8String);
-  HNGTreePlan paths = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
+  // Counters and deadline belong to the whole range, not to each tree. Only
+  // the current tree's metadata array is replaced between commits.
+  HNGTreePlan paths = { [NSMutableArray array], 0, 0, CFAbsoluteTimeGetCurrent() + 5.0 };
+  NSMutableArray *trees = [NSMutableArray array];
   git_revwalk *walk = NULL;
   if (rc == 0 && history) rc = git_revwalk_new(&walk, repo);
   if (rc == 0 && history) rc = git_revwalk_push(walk, &head);
@@ -1167,7 +1172,14 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
     git_tree *tree = NULL;
     rc = git_commit_lookup(&commit, repo, &oid);
     if (rc == 0) rc = git_commit_tree(&tree, commit);
+    paths.paths = [NSMutableArray array];
     if (rc == 0) rc = git_tree_walk(tree, GIT_TREEWALK_PRE, HNGPlanEntry, &paths);
+    if (rc == 0) {
+      [paths.paths sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"path"] compare:b[@"path"]];
+      }];
+      [trees addObject:@{@"treeOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_tree_id(tree))], @"entries":paths.paths}];
+    }
     git_tree_free(tree);
     git_commit_free(commit);
     if (!history) break;
@@ -1177,13 +1189,15 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   git_repository_free(repo);
   if (![snapshot closeWithError:error]) return nil;
   if (rc < 0) { HNGError(error, rc); return nil; }
-  NSMutableArray *entries = [NSMutableArray array];
-  for (NSString *path in [[paths.paths allKeys] sortedArrayUsingSelector:@selector(compare:)])
-    [entries addObject:@{@"path":path, @"kind":paths.paths[path]}];
   char headText[GIT_OID_HEXSZ + 1], baseText[GIT_OID_HEXSZ + 1];
   git_oid_tostr(headText, sizeof(headText), &head);
   git_oid_tostr(baseText, sizeof(baseText), &base);
-  return @{@"entries":entries, @"headTarget":[NSString stringWithUTF8String:headText], @"baseTarget":[NSString stringWithUTF8String:baseText], @"remote":record[@"remote"], @"branch":record[@"branch"], @"nativeId":record[@"nativeId"]};
+  NSMutableDictionary *plan = [@{@"headTarget":[NSString stringWithUTF8String:headText], @"baseTarget":[NSString stringWithUTF8String:baseText], @"remote":record[@"remote"], @"branch":record[@"branch"], @"nativeId":record[@"nativeId"]} mutableCopy];
+  // Acquisition remains a single-tree interface. Publication must never flatten
+  // different commits: a file may legitimately become a directory in history.
+  if (history) plan[@"trees"] = trees;
+  else plan[@"entries"] = trees.firstObject[@"entries"];
+  return plan;
 }
 - (BOOL)materializeManaged:(NSString *)root plan:(NSDictionary *)plan error:(NSError **)error {
   NSDictionary *record = nil;
