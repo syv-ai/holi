@@ -29,6 +29,12 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
 @interface HoliGitIntegrationJournal ()
 @property(nonatomic) int directoryFD;
 @property(nonatomic) int parentFD;
+@property(nonatomic) int rootFD;
+@property(nonatomic) int gitFD;
+@property(nonatomic) int baseFD;
+@property(nonatomic) struct stat rootIdentity;
+@property(nonatomic) struct stat gitIdentity;
+@property(nonatomic) struct stat baseIdentity;
 @property(nonatomic) int leaseFD;
 @property(nonatomic) struct stat directoryIdentity;
 @property(nonatomic) struct stat leaseIdentity;
@@ -37,10 +43,19 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
 @property(nonatomic) NSDictionary *manifest;
 @end
 @implementation HoliGitIntegrationJournal
-- (void)close { if (_leaseFD >= 0) { flock(_leaseFD, LOCK_UN); close(_leaseFD); _leaseFD=-1; } if (_directoryFD>=0) { close(_directoryFD); _directoryFD=-1; } if (_parentFD>=0) { close(_parentFD); _parentFD=-1; } }
+- (int)rootFD { return _rootFD; }
+- (int)gitFD { return _gitFD; }
+- (int)transactionFD { return _directoryFD; }
+- (void)close { if (_leaseFD >= 0) { flock(_leaseFD, LOCK_UN); close(_leaseFD); _leaseFD=-1; } if (_directoryFD>=0) { close(_directoryFD); _directoryFD=-1; } if (_baseFD>=0) { close(_baseFD); _baseFD=-1; } if (_parentFD>=0) { close(_parentFD); _parentFD=-1; } if (_gitFD>=0) { close(_gitFD); _gitFD=-1; } if (_rootFD>=0) { close(_rootFD); _rootFD=-1; } }
+- (BOOL)validateFence:(NSError **)error { return [self validateNames:error]; }
 - (BOOL)validateNames:(NSError **)error {
   struct stat held, named, lease, namedLease;
-  BOOL ok=_directoryFD>=0&&_parentFD>=0&&_leaseFD>=0&&fstat(_directoryFD,&held)==0&&fstatat(_parentFD,_transactionPath.lastPathComponent.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)==0&&HGISame(held,named)&&HGISame(held,_directoryIdentity)&&fstat(_leaseFD,&lease)==0&&fstatat(_directoryFD,"lease",&namedLease,AT_SYMLINK_NOFOLLOW)==0&&HGISame(lease,namedLease)&&HGISame(lease,_leaseIdentity)&&S_ISREG(namedLease.st_mode)&&namedLease.st_nlink==1;
+  BOOL ok=_directoryFD>=0&&_parentFD>=0&&_leaseFD>=0&&_rootFD>=0&&_gitFD>=0&&_baseFD>=0&&fstat(_directoryFD,&held)==0&&fstatat(_parentFD,_transactionPath.lastPathComponent.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)==0&&HGISame(held,named)&&HGISame(held,_directoryIdentity)&&fstat(_leaseFD,&lease)==0&&fstatat(_directoryFD,"lease",&namedLease,AT_SYMLINK_NOFOLLOW)==0&&HGISame(lease,namedLease)&&HGISame(lease,_leaseIdentity)&&S_ISREG(namedLease.st_mode)&&namedLease.st_nlink==1;
+  struct stat namedRoot,namedGit,namedBase,heldRoot,heldGit,heldBase;
+  NSString *root=_manifest[@"root"];
+  int currentRoot=HGINoFollowPath(root),currentGit=currentRoot>=0?openat(currentRoot,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1,currentBase=currentGit>=0?openat(currentGit,"holi-integration",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1;
+  ok=ok&&currentRoot>=0&&currentGit>=0&&currentBase>=0&&fstat(_rootFD,&heldRoot)==0&&fstat(_gitFD,&heldGit)==0&&fstat(_baseFD,&heldBase)==0&&fstat(currentRoot,&namedRoot)==0&&fstat(currentGit,&namedGit)==0&&fstat(currentBase,&namedBase)==0&&HGISame(heldRoot,namedRoot)&&HGISame(heldRoot,_rootIdentity)&&HGISame(heldGit,namedGit)&&HGISame(heldGit,_gitIdentity)&&HGISame(heldBase,namedBase)&&HGISame(heldBase,_baseIdentity);
+  if(currentBase>=0)close(currentBase);if(currentGit>=0)close(currentGit);if(currentRoot>=0)close(currentRoot);
   return ok?YES:HGIFail(error,EPERM,@"Journal namespace changed; evidence retained");
 }
 - (void)dealloc { [self close]; }
@@ -58,8 +73,9 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
   NSString *root=m[@"root"], *expected=[[[root stringByAppendingPathComponent:@".git"] stringByAppendingPathComponent:@"holi-integration"] stringByAppendingPathComponent:[@"txn-" stringByAppendingString:_uuid]];
   char canonical[PATH_MAX]; if(!realpath(root.fileSystemRepresentation,canonical)||![expected isEqual:_transactionPath])return HGIFail(error,EPERM,@"Journal path is not bound to its root");
   int rfd=HGINoFollowPath(root), gfd=rfd>=0?openat(rfd,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; struct stat rs,gs;
-  BOOL bound=rfd>=0&&gfd>=0&&fstat(rfd,&rs)==0&&fstat(gfd,&gs)==0&&rs.st_dev==[m[@"rootDev"] unsignedLongLongValue]&&rs.st_ino==[m[@"rootIno"] unsignedLongLongValue]&&gs.st_dev==[m[@"gitDev"] unsignedLongLongValue]&&gs.st_ino==[m[@"gitIno"] unsignedLongLongValue];
-  NSDictionary *identity=bound?[[HoliManagedIdentity new] readIdentityAtRoot:root error:nil]:nil; bound=bound&&[identity[@"remote"] isEqual:m[@"remote"]]&&[identity[@"branch"] isEqual:m[@"branch"]]&&[identity[@"nativeId"] isEqual:m[@"nativeId"]]; if(gfd>=0)close(gfd);if(rfd>=0)close(rfd); if(!bound)return HGIFail(error,EPERM,@"Managed checkout identity changed"); return YES;
+  int bfd=gfd>=0?openat(gfd,"holi-integration",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; struct stat bs;
+  BOOL bound=rfd>=0&&gfd>=0&&bfd>=0&&fstat(rfd,&rs)==0&&fstat(gfd,&gs)==0&&fstat(bfd,&bs)==0&&rs.st_dev==[m[@"rootDev"] unsignedLongLongValue]&&rs.st_ino==[m[@"rootIno"] unsignedLongLongValue]&&gs.st_dev==[m[@"gitDev"] unsignedLongLongValue]&&gs.st_ino==[m[@"gitIno"] unsignedLongLongValue]&&(_baseFD<0||HGISame(bs,_baseIdentity));
+  NSDictionary *identity=bound?[[HoliManagedIdentity new] readIdentityAtRoot:root error:nil]:nil; bound=bound&&[identity[@"remote"] isEqual:m[@"remote"]]&&[identity[@"branch"] isEqual:m[@"branch"]]&&[identity[@"nativeId"] isEqual:m[@"nativeId"]]; if(bfd>=0)close(bfd);if(gfd>=0)close(gfd);if(rfd>=0)close(rfd); if(!bound)return HGIFail(error,EPERM,@"Managed checkout identity changed"); return YES;
 }
 - (instancetype)initPath:(NSString *)path error:(NSError **)error {
   if(!HGIString(path)||![path isAbsolutePath]||![path isEqual:path.stringByStandardizingPath]){HGIFail(error,EINVAL,@"Invalid transaction path");return nil;}
@@ -67,9 +83,9 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
   struct stat ds,named; if(fstat(dir,&ds)||ds.st_nlink<1||fstatat(parent,path.lastPathComponent.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)||!HGISame(ds,named)){close(parent);close(dir);HGIFail(error,EINVAL,@"Invalid transaction directory");return nil;}
   int lease=openat(dir,"lease",O_RDWR|O_NOFOLLOW|O_CLOEXEC); struct stat ls;
   if(lease<0||fstat(lease,&ls)||!S_ISREG(ls.st_mode)||ls.st_nlink!=1||flock(lease,LOCK_EX|LOCK_NB)){if(lease>=0)close(lease);close(parent);close(dir);HGIFail(error,EBUSY,@"Journal lease unavailable");return nil;}
-  self=[super init]; if(self){_directoryFD=dir;_parentFD=parent;_leaseFD=lease;_directoryIdentity=ds;_leaseIdentity=ls;_transactionPath=path;_uuid=[path.lastPathComponent hasPrefix:@"txn-"]?[path.lastPathComponent substringFromIndex:4]:@""; if(![self loadManifest:error]){[self close];return nil;}} else {close(parent);close(dir);close(lease);} return self;
+  self=[super init]; if(self){_directoryFD=dir;_parentFD=parent;_leaseFD=lease;_rootFD=-1;_gitFD=-1;_baseFD=-1;_directoryIdentity=ds;_leaseIdentity=ls;_transactionPath=path;_uuid=[path.lastPathComponent hasPrefix:@"txn-"]?[path.lastPathComponent substringFromIndex:4]:@""; if(![self loadManifest:error]){[self close];return nil;} _rootFD=HGINoFollowPath(_manifest[@"root"]); _gitFD=_rootFD>=0?openat(_rootFD,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; _baseFD=_gitFD>=0?openat(_gitFD,"holi-integration",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1; if(_rootFD<0||_gitFD<0||_baseFD<0||fstat(_rootFD,&_rootIdentity)||fstat(_gitFD,&_gitIdentity)||fstat(_baseFD,&_baseIdentity)||_rootIdentity.st_dev!=[_manifest[@"rootDev"] unsignedLongLongValue]||_rootIdentity.st_ino!=[_manifest[@"rootIno"] unsignedLongLongValue]||_gitIdentity.st_dev!=[_manifest[@"gitDev"] unsignedLongLongValue]||_gitIdentity.st_ino!=[_manifest[@"gitIno"] unsignedLongLongValue]||!HGISame(_baseIdentity,ds)){[self close];HGIFail(error,EPERM,@"Journal fence identity mismatch");return nil;}} else {close(parent);close(dir);close(lease);} return self;
 }
-- (instancetype)init { self=[super init]; if(self){_directoryFD=-1;_parentFD=-1;_leaseFD=-1;}return self; }
+- (instancetype)init { self=[super init]; if(self){_directoryFD=-1;_parentFD=-1;_leaseFD=-1;_rootFD=-1;_gitFD=-1;_baseFD=-1;}return self; }
 - (instancetype)createAtRoot:(NSString *)root remote:(NSString *)remote branch:(NSString *)branch nativeId:(NSString *)nativeId plan:(NSData *)plan error:(NSError **)error {
   char resolved[PATH_MAX]; if(!HGIString(root)||!realpath(root.fileSystemRepresentation,resolved)||!HGIString(remote)||!HGIString(branch)|| (!HGIUUID(nativeId))||plan.length>32768){HGIFail(error,EINVAL,@"Invalid integration identity or plan");return nil;}
   NSDictionary *p=[NSJSONSerialization JSONObjectWithData:plan options:0 error:error]; if(![p isKindOfClass:NSDictionary.class]){HGIFail(error,EINVAL,@"Plan must be a JSON object");return nil;}
@@ -100,8 +116,13 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
   _manifest=manifest; return YES;
 }
 - (BOOL)replaceState:(NSDictionary *)state error:(NSError **)error {
-  if(![state isKindOfClass:NSDictionary.class]||![state[@"uuid"] isEqual:_uuid]||![state[@"version"] isEqual:@1]||![state[@"root"] isEqual:_manifest[@"root"]]||![state[@"gitDev"] isEqual:_manifest[@"gitDev"]]||![state[@"gitIno"] isEqual:_manifest[@"gitIno"]]||![state[@"remote"] isEqual:_manifest[@"remote"]]||![state[@"branch"] isEqual:_manifest[@"branch"]]||![state[@"artifacts"] isEqual:_manifest[@"artifacts"]]||![state[@"plan"] isEqual:_manifest[@"plan"]])return HGIFail(error,EINVAL,@"State ownership mismatch");
+  if(![state isKindOfClass:NSDictionary.class]||![state[@"uuid"] isEqual:_uuid]||![state[@"version"] isEqual:@1]||![state[@"root"] isEqual:_manifest[@"root"]]||![state[@"rootDev"] isEqual:_manifest[@"rootDev"]]||![state[@"rootIno"] isEqual:_manifest[@"rootIno"]]||![state[@"nativeId"] isEqual:_manifest[@"nativeId"]]||![state[@"gitDev"] isEqual:_manifest[@"gitDev"]]||![state[@"gitIno"] isEqual:_manifest[@"gitIno"]]||![state[@"remote"] isEqual:_manifest[@"remote"]]||![state[@"branch"] isEqual:_manifest[@"branch"]]||![state[@"artifacts"] isEqual:_manifest[@"artifacts"]]||![state[@"plan"] isEqual:_manifest[@"plan"]])return HGIFail(error,EINVAL,@"State ownership mismatch");
   return [self publish:state error:error];
+}
+- (BOOL)replaceProgress:(NSDictionary *)progress error:(NSError **)error {
+  if (![progress isKindOfClass:NSDictionary.class]) return HGIFail(error,EINVAL,@"Progress must be a dictionary");
+  NSMutableDictionary *state=[_manifest mutableCopy]; state[@"progress"]=[progress copy];
+  return [self replaceState:state error:error];
 }
 - (BOOL)writeArtifact:(NSData *)data named:(NSString *)name error:(NSError **)error {
   if(![self validateNames:error]||![self loadManifest:error])return NO;
@@ -112,11 +133,22 @@ static BOOL HGIWriteAll(int fd, NSData *data) { const uint8_t *p=data.bytes; siz
   unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest); NSMutableString *hex=[NSMutableString string]; for(NSUInteger i=0;i<sizeof(digest);i++) [hex appendFormat:@"%02x",digest[i]]; NSMutableDictionary *m=[_manifest mutableCopy]; m[@"artifacts"]=[_manifest[@"artifacts"] arrayByAddingObject:@{@"name":name,@"dev":[NSString stringWithFormat:@"%llu",(unsigned long long)created.st_dev],@"ino":[NSString stringWithFormat:@"%llu",(unsigned long long)created.st_ino],@"size":@(data.length),@"sha256":hex}]; return [self publish:m error:error];
 }
 - (BOOL)cleanupRecordedArtifacts:(NSError **)error {
-  if(![self validateNames:error]||![self loadManifest:error])return NO;
-  for(NSDictionary *record in _manifest[@"artifacts"]){struct stat s; NSString *name=record[@"name"]; NSData *bytes=[self readArtifactNamed:name error:error]; if(!bytes||fstatat(_directoryFD,name.fileSystemRepresentation,&s,AT_SYMLINK_NOFOLLOW)||!S_ISREG(s.st_mode)||s.st_nlink!=1||s.st_dev!=[record[@"dev"] unsignedLongLongValue]||s.st_ino!=[record[@"ino"] unsignedLongLongValue]||s.st_size!=[record[@"size"] unsignedLongLongValue])return HGIFail(error,EPERM,@"Recorded artifact changed; evidence retained");}
-  for(NSDictionary *record in _manifest[@"artifacts"])if(unlinkat(_directoryFD,[record[@"name"] fileSystemRepresentation],0))return HGIFail(error,errno,@"Artifact cleanup incomplete");
-  if(fsync(_directoryFD))return HGIFail(error,errno,@"Artifact cleanup not durable");
-  NSMutableDictionary *m=[_manifest mutableCopy];m[@"artifacts"]=@[];return [self publish:m error:error];
+  if(![self validateFence:error]||![self loadManifest:error])return NO;
+  if (!_manifest[@"cleanupIntent"]) { NSMutableDictionary *intent=[_manifest mutableCopy]; intent[@"cleanupIntent"]=@YES; if(![self publish:intent error:error])return NO; }
+  while ([(NSArray *)_manifest[@"artifacts"] count]) {
+    NSDictionary *record=_manifest[@"artifacts"][0]; NSString *name=record[@"name"];
+    if (![self validateFence:error]) return NO;
+    struct stat st;
+    if (fstatat(_directoryFD,name.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW)==0) {
+      NSData *bytes=[self readArtifactNamed:name error:error];
+      if (!bytes || ![self validateFence:error] || fstatat(_directoryFD,name.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_dev!=[record[@"dev"] unsignedLongLongValue] || st.st_ino!=[record[@"ino"] unsignedLongLongValue] || st.st_size!=[record[@"size"] unsignedLongLongValue]) return HGIFail(error,EPERM,@"Recorded artifact changed; evidence retained");
+      if (unlinkat(_directoryFD,name.fileSystemRepresentation,0)) return HGIFail(error,errno,@"Artifact cleanup incomplete");
+      if (fsync(_directoryFD)) return HGIFail(error,errno,@"Artifact cleanup not durable");
+    } else if (errno!=ENOENT) return HGIFail(error,errno,@"Cannot inspect artifact cleanup");
+    NSMutableDictionary *m=[_manifest mutableCopy]; NSMutableArray *remaining=[m[@"artifacts"] mutableCopy]; [remaining removeObjectAtIndex:0]; m[@"artifacts"]=remaining;
+    if (![self publish:m error:error]) return NO;
+  }
+  NSMutableDictionary *done=[_manifest mutableCopy]; [done removeObjectForKey:@"cleanupIntent"]; return [self publish:done error:error];
 }
 - (NSData *)readArtifactNamed:(NSString *)name error:(NSError **)error {
   if(![self validateNames:error]||![self loadManifest:error])return nil;
