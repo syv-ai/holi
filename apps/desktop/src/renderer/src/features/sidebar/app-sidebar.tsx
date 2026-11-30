@@ -56,13 +56,6 @@ export function AppSidebar({
       <Sidebar collapsible="none" className="h-full w-full overflow-hidden">
         <SidebarContent className="overflow-hidden">
           <div className="px-1 pt-2">
-            <SidebarApps
-              activeId={activeId}
-              activeApp={activeApp}
-              collapsed
-              onOpen={onOpen}
-              onOpenApp={onOpenApp}
-            />
             <SidebarMenu className="mt-2">
               <SidebarMenuItem>
                 <SidebarMenuButton
@@ -80,6 +73,13 @@ export function AppSidebar({
           </div>
         </SidebarContent>
         <SidebarFooter>
+          <SidebarApps
+            activeId={activeId}
+            activeApp={activeApp}
+            collapsed
+            onOpen={onOpen}
+            onOpenApp={onOpenApp}
+          />
           <AccountMenu collapsed />
         </SidebarFooter>
       </Sidebar>
