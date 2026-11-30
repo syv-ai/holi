@@ -145,8 +145,10 @@ static int HNGIntegrationEntry(const char *prefix, const git_tree_entry *entry, 
   if (mode != GIT_FILEMODE_BLOB && mode != GIT_FILEMODE_BLOB_EXECUTABLE) return GIT_EINVALIDSPEC;
   NSString *directory = prefix ? [NSString stringWithUTF8String:prefix] : nil;
   NSString *name = [NSString stringWithUTF8String:git_tree_entry_name(entry)];
-  if (!directory || !name || [name containsString:@".."] || [name containsString:@"/"]) return GIT_EINVALIDSPEC;
+  if (!directory || !name || [name containsString:@"/"]) return GIT_EINVALIDSPEC;
   NSString *path = [directory stringByAppendingString:name];
+  NSArray<NSString *> *parts = nil;
+  if (!HNGPathParts(path, &parts)) return GIT_EINVALIDSPEC;
   plan->entries[path] = @{ @"oid": [NSString stringWithUTF8String:git_oid_tostr_s(git_tree_entry_id(entry))], @"mode": @(mode) };
   return 0;
 }
@@ -1043,10 +1045,21 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSMutableDictionary *guards = [NSMutableDictionary dictionary];
   NSString *gitPath = [NSString stringWithUTF8String:git_repository_path(repo)];
   char privateRoot[PATH_MAX], metadataRoot[PATH_MAX];
-  if (!realpath(snapshot.path.fileSystemRepresentation, privateRoot) || !realpath(gitPath.fileSystemRepresentation, metadataRoot)) rc = GIT_EINVALIDSPEC;
+  struct stat privateStat, metadataStat;
+  if (rc == 0 && (!realpath(snapshot.path.fileSystemRepresentation, privateRoot) ||
+      !realpath(gitPath.fileSystemRepresentation, metadataRoot) ||
+      lstat(snapshot.path.fileSystemRepresentation, &privateStat) || !S_ISDIR(privateStat.st_mode) ||
+      privateStat.st_uid != geteuid() || (privateStat.st_mode & 0077))) rc = GIT_EINVALIDSPEC;
   NSString *privatePath = rc == 0 ? [NSString stringWithUTF8String:privateRoot] : nil;
   NSString *metadataPath = rc == 0 ? [NSString stringWithUTF8String:metadataRoot] : nil;
-  if (rc == 0 && ![metadataPath isEqual:privatePath] && ![metadataPath hasPrefix:[privatePath stringByAppendingString:@"/"]]) rc = GIT_EINVALIDSPEC;
+  // This handle reads live metadata with only its config backend isolated.
+  // Guard the real .git identity; containment in the snapshot applies only to
+  // the target images built below, not to these captured publication guards.
+  if (rc == 0 && (![metadataPath isEqual:[root stringByAppendingPathComponent:@".git"]] ||
+      lstat(metadataPath.fileSystemRepresentation, &metadataStat) || !S_ISDIR(metadataStat.st_mode) ||
+      (unsigned long long)metadataStat.st_dev != [fresh[@"rootGuard"][@"gitDev"] unsignedLongLongValue] ||
+      (unsigned long long)metadataStat.st_ino != [fresh[@"rootGuard"][@"gitIno"] unsignedLongLongValue] ||
+      ![fresh[@"rootGuard"] isEqual:[self integrationRootGuard:root error:error]])) rc = GIT_EMODIFIED;
   for (NSString *name in @[@"index", @"HEAD", @"config", @"packed-refs", localRef, trackingRef]) {
     if (rc != 0) break;
     NSString *path = [gitPath stringByAppendingPathComponent:name];
@@ -1086,21 +1099,32 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSData *newIndex = guards[@"index"] == NSNull.null ? nil : guards[@"index"];
   if (rc == 0 && advances) rc = git_commit_lookup(&target, repo, &expectedTarget);
   if (rc == 0 && advances) rc = git_commit_tree(&tree, target);
-  // Build the target index entirely in the private snapshot. Opening the
-  // repository's index here would write into the live checkout during prepare.
-  NSString *preparedIndexPath = [snapshot.path stringByAppendingPathComponent:@"integration-index"];
+  // Build the target index entirely in an owned private stage. libgit2 accepts
+  // an absent index, not a pre-created zero-byte file. Never open the live index
+  // for writing during prepare.
+  NSString *stagePath = [privatePath stringByAppendingPathComponent:@"integration-stage"];
+  NSString *preparedIndexPath = [stagePath stringByAppendingPathComponent:@"index"];
   if (rc == 0 && advances) {
-    int indexFD = open(preparedIndexPath.fileSystemRepresentation,
-                       O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (indexFD < 0) rc = GIT_ERROR;
-    else close(indexFD);
+    char stageRoot[PATH_MAX];
+    struct stat indexStat;
+    if (mkdir(stagePath.fileSystemRepresentation, 0700) ||
+        !realpath(stagePath.fileSystemRepresentation, stageRoot)) rc = GIT_ERROR;
+    else if (![[NSString stringWithUTF8String:stageRoot] isEqual:stagePath] ||
+             ![stagePath hasPrefix:[privatePath stringByAppendingString:@"/"]]) rc = GIT_EINVALIDSPEC;
+    else if (lstat(preparedIndexPath.fileSystemRepresentation, &indexStat) == 0 || errno != ENOENT) rc = GIT_EINVALIDSPEC;
   }
   if (rc == 0 && advances) rc = git_index_open(&index, preparedIndexPath.fileSystemRepresentation);
   if (rc == 0 && advances) rc = git_index_read_tree(index, tree);
   if (rc == 0 && advances) rc = git_index_write(index);
   if (rc == 0 && advances) {
-    newIndex = [NSData dataWithContentsOfFile:preparedIndexPath options:0 error:error];
-    if (!newIndex) rc = GIT_ERROR;
+    struct stat indexStat;
+    if (lstat(preparedIndexPath.fileSystemRepresentation, &indexStat) ||
+        !S_ISREG(indexStat.st_mode) || indexStat.st_nlink != 1 ||
+        indexStat.st_size < 0 || indexStat.st_size > 16 * 1024 * 1024) rc = GIT_EINVALIDSPEC;
+    else {
+      newIndex = [NSData dataWithContentsOfFile:preparedIndexPath options:0 error:error];
+      if (!newIndex || newIndex.length != (NSUInteger)indexStat.st_size) rc = GIT_ERROR;
+    }
   }
   NSDictionary *result = nil;
   if (rc == 0) result = @{@"plan":fresh,@"changes":changes,@"images":images,@"guardImages":guards,@"newIndex":newIndex ?: NSNull.null};
