@@ -1,181 +1,940 @@
 #import "HoliGitIntegrationFiles.h"
-#import <git2.h>
-#import <sys/stat.h>
-#import <fcntl.h>
-#import <unistd.h>
-#import <dirent.h>
 #import <errno.h>
-#import <string.h>
+#import <fcntl.h>
+#import <git2.h>
+#import <limits.h>
 #import <stdio.h>
+#import <string.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
 static BOOL HGIFail(NSError **error, int code, NSString *message) {
-  if (error) *error = [NSError errorWithDomain:@"HoliGitIntegrationFiles" code:code userInfo:@{NSLocalizedDescriptionKey:message}];
-  errno = code; return NO;
+  if (error)
+    *error = [NSError errorWithDomain:@"HoliGitIntegrationFiles"
+                                 code:code
+                             userInfo:@{NSLocalizedDescriptionKey : message}];
+  errno = code;
+  return NO;
 }
 static BOOL HGIName(id value) {
-  if (![value isKindOfClass:NSString.class] || ![value length] || [value isEqual:@"."] || [value isEqual:@".."] || [value containsString:@"/"]) return NO;
-  const char *bytes = [value UTF8String]; return bytes && strlen(bytes) == [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+  if (![value isKindOfClass:NSString.class] || ![value length] || [value isEqual:@"."] ||
+      [value isEqual:@".."] || [value containsString:@"/"])
+    return NO;
+  const char *bytes = [value UTF8String];
+  return bytes && strlen(bytes) <= NAME_MAX &&
+         strlen(bytes) == [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
 }
 static BOOL HGIPath(id value) {
-  if (![value isKindOfClass:NSString.class] || ![value length] || [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= PATH_MAX) return NO;
-  for (NSString *part in [value componentsSeparatedByString:@"/"]) if (!HGIName(part)) return NO; return YES;
+  if (![value isKindOfClass:NSString.class] || ![value length] ||
+      [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= PATH_MAX)
+    return NO;
+  NSArray *parts = [value componentsSeparatedByString:@"/"];
+  if (parts.count > 64)
+    return NO;
+  if ([parts.firstObject caseInsensitiveCompare:@".git"] == NSOrderedSame)
+    return NO;
+  for (NSString *part in parts)
+    if (!HGIName(part))
+      return NO;
+  return YES;
 }
-static BOOL HGIIdentityEqual(struct stat a, struct stat b) { return a.st_dev == b.st_dev && a.st_ino == b.st_ino && (a.st_mode & S_IFMT) == (b.st_mode & S_IFMT); }
-static NSDictionary *HGIIdentity(struct stat st) { return @{ @"dev":@((unsigned long long)st.st_dev), @"ino":@((unsigned long long)st.st_ino), @"type":@((unsigned long long)(st.st_mode & S_IFMT)) }; }
-static BOOL HGIIdentityMatches(struct stat st, NSDictionary *identity) { return [identity isKindOfClass:NSDictionary.class] && st.st_dev == [identity[@"dev"] unsignedLongLongValue] && st.st_ino == [identity[@"ino"] unsignedLongLongValue] && (st.st_mode & S_IFMT) == [identity[@"type"] unsignedLongLongValue]; }
-static id HGIFileState(int directory, NSString *name, struct stat *identity, NSError **error) {
-  struct stat named, opened, final;
-  if (fstatat(directory,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)) { if(errno==ENOENT)return NSNull.null; HGIFail(error,errno,@"Cannot inspect publication entry");return nil; }
-  if (!S_ISREG(named.st_mode)||named.st_nlink!=1) { HGIFail(error,EINVAL,@"Publication entry is not a single-link regular file");return nil; }
-  int fd=openat(directory,name.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
-  if(fd<0||fstat(fd,&opened)||!HGIIdentityEqual(named,opened)){if(fd>=0)close(fd);HGIFail(error,EPERM,@"Publication entry changed while opening");return nil;}
-  git_oid oid;
-  NSMutableData *data=[NSMutableData data]; unsigned char buffer[65536]; BOOL ok=YES;
-  while(ok){ssize_t n=read(fd,buffer,sizeof(buffer));if(n<0&&errno==EINTR)continue;if(n<0){ok=NO;break;}if(!n)break;if(data.length+(NSUInteger)n>64*1024*1024){ok=NO;break;}[data appendBytes:buffer length:(NSUInteger)n];}
-  ok=ok&&fstat(fd,&final)==0&&HGIIdentityEqual(opened,final)&&final.st_nlink==1&&fstatat(directory,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)==0&&HGIIdentityEqual(final,named);close(fd);
-  if(!ok){HGIFail(error,EAGAIN,@"Publication entry changed while reading");return nil;}
-  if(git_odb_hash(&oid,data.bytes,data.length,GIT_OBJECT_BLOB)){HGIFail(error,EIO,@"Cannot hash publication entry");return nil;}
-  if(identity)*identity=final;
-  return @{ @"oid":[NSString stringWithUTF8String:git_oid_tostr_s(&oid)], @"mode":@((final.st_mode&S_IXUSR)?33261:33188) };
+static NSDictionary *HGIIdentity(struct stat st) {
+  return @{
+    @"dev" : @((unsigned long long)st.st_dev),
+    @"ino" : @((unsigned long long)st.st_ino),
+    @"type" : @((unsigned long long)(st.st_mode & S_IFMT))
+  };
+}
+static BOOL HGIValidIdentity(id identity) {
+  return [identity isKindOfClass:NSDictionary.class] &&
+         [identity[@"dev"] isKindOfClass:NSNumber.class] &&
+         [identity[@"ino"] isKindOfClass:NSNumber.class] &&
+         [identity[@"type"] isKindOfClass:NSNumber.class];
+}
+static BOOL HGIMatches(struct stat st, id identity) {
+  return HGIValidIdentity(identity) && st.st_dev == [identity[@"dev"] unsignedLongLongValue] &&
+         st.st_ino == [identity[@"ino"] unsignedLongLongValue] &&
+         (st.st_mode & S_IFMT) == [identity[@"type"] unsignedLongLongValue];
+}
+static BOOL HGISame(struct stat a, struct stat b) { return HGIMatches(a, HGIIdentity(b)); }
+static BOOL HGIUnchanged(struct stat a, struct stat b) {
+  return HGISame(a, b) && a.st_nlink == 1 && b.st_nlink == 1 && a.st_size == b.st_size &&
+         a.st_mode == b.st_mode && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
+         a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
+         a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec &&
+         a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec;
 }
 static BOOL HGIValidState(id state) {
-  if(state==NSNull.null)return YES;
-  if(![state isKindOfClass:NSDictionary.class]||![state[@"oid"] isKindOfClass:NSString.class]||[state[@"oid"] length]!=40||![state[@"mode"] isKindOfClass:NSNumber.class])return NO;
-  int mode=[state[@"mode"] intValue];if(mode!=33188&&mode!=33261)return NO;git_oid oid;return git_oid_fromstr(&oid,[state[@"oid"] UTF8String])==0;
+  if (state == NSNull.null)
+    return YES;
+  if (![state isKindOfClass:NSDictionary.class] || ![state[@"oid"] isKindOfClass:NSString.class] ||
+      [state[@"oid"] length] != 40 || ![state[@"mode"] isKindOfClass:NSNumber.class])
+    return NO;
+  int mode = [state[@"mode"] intValue];
+  git_oid oid;
+  return (mode == 33188 || mode == 33261) && git_oid_fromstr(&oid, [state[@"oid"] UTF8String]) == 0;
 }
-static int HGIParent(int root, NSString *path, BOOL create, NSString **leaf, NSError **error) {
-  if(!HGIPath(path)){HGIFail(error,EINVAL,@"Invalid integration path");return -1;}
-  NSArray *parts=[path componentsSeparatedByString:@"/"];int fd=dup(root);if(fd<0){HGIFail(error,errno,@"Cannot retain integration root");return -1;}
-  for(NSUInteger i=0;i+1<parts.count;i++){
-    NSString *part=parts[i];int child=openat(fd,part.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    if(child<0&&create&&errno==ENOENT){if(mkdirat(fd,part.fileSystemRepresentation,0755)||fsync(fd)){int e=errno;close(fd);HGIFail(error,e,@"Cannot create publication directory");return -1;}child=openat(fd,part.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(child>=0&&fsync(child)){int e=errno;close(child);close(fd);HGIFail(error,e,@"Cannot sync publication directory");return -1;}}
-    if(child<0){int e=errno;close(fd);HGIFail(error,e,@"Cannot traverse publication path");return -1;}close(fd);fd=child;
+// A directory is reported separately, never mistaken for absent file bytes.
+static id HGIFileState(int directory, NSString *name, struct stat *identity, NSError **error) {
+  struct stat named, opened, final;
+  if (fstatat(directory, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW)) {
+    if (errno == ENOENT)
+      return NSNull.null;
+    HGIFail(error, errno, @"Cannot inspect publication entry");
+    return nil;
   }
-  *leaf=parts.lastObject;return fd;
+  if (identity)
+    *identity = named;
+  if (S_ISDIR(named.st_mode))
+    return @"directory";
+  if (!S_ISREG(named.st_mode) || named.st_nlink != 1) {
+    HGIFail(error, EPERM, @"Publication entry is not a single-link regular file");
+    return nil;
+  }
+  int fd = openat(directory, name.fileSystemRepresentation,
+                  O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0 || fstat(fd, &opened) || !HGISame(named, opened) || opened.st_nlink != 1) {
+    if (fd >= 0)
+      close(fd);
+    HGIFail(error, EPERM, @"Publication entry changed while opening");
+    return nil;
+  }
+  NSMutableData *data = [NSMutableData data];
+  unsigned char buffer[65536];
+  BOOL ok = YES;
+  while (ok) {
+    ssize_t n = read(fd, buffer, sizeof(buffer));
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n < 0) {
+      ok = NO;
+      break;
+    }
+    if (!n)
+      break;
+    if (data.length + (NSUInteger)n > 16 * 1024 * 1024) {
+      ok = NO;
+      break;
+    }
+    [data appendBytes:buffer length:(NSUInteger)n];
+  }
+  ok = ok && fstat(fd, &final) == 0 && HGISame(opened, final) && final.st_nlink == 1 &&
+       final.st_size == opened.st_size && final.st_mtimespec.tv_sec == opened.st_mtimespec.tv_sec &&
+       final.st_mtimespec.tv_nsec == opened.st_mtimespec.tv_nsec &&
+       fstatat(directory, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+       HGISame(final, named) && named.st_nlink == 1;
+  close(fd);
+  if (!ok) {
+    HGIFail(error, EAGAIN, @"Publication entry changed while reading");
+    return nil;
+  }
+  git_oid oid;
+  if (git_odb_hash(&oid, data.bytes, data.length, GIT_OBJECT_BLOB)) {
+    HGIFail(error, EIO, @"Cannot hash publication entry");
+    return nil;
+  }
+  if (identity)
+    *identity = final;
+  return @{
+    @"oid" : [NSString stringWithUTF8String:git_oid_tostr_s(&oid)],
+    @"mode" : @((final.st_mode & S_IXUSR) ? 33261 : 33188)
+  };
 }
-static BOOL HGIFence(HoliGitIntegrationJournal *journal,NSError **error){return [journal validateFence:error];}
-static NSDictionary *HGIProgress(HoliGitIntegrationJournal *journal,NSError **error){NSDictionary *state=[journal readState:error];if(!state)return nil;id p=state[@"progress"];return [p isKindOfClass:NSDictionary.class]?p:@{};}
-static BOOL HGIStore(HoliGitIntegrationJournal *journal,NSDictionary *progress,NSDictionary *files,NSError **error){NSMutableDictionary *p=[progress mutableCopy];p[@"files"]=[files copy];return [journal replaceProgress:p error:error];}
-static BOOL HGIInspect(HoliGitIntegrationJournal *journal,NSDictionary *change,NSDictionary *witness,NSString **leafOut,int *parentOut,id *stateOut,struct stat *identityOut,NSError **error){
-  if(!HGIFence(journal,error))return NO;NSString *leaf=nil;int parent=HGIParent(journal.rootFD,change[@"path"],NO,&leaf,error);
-  if(parent<0){if(errno==ENOENT||errno==ENOTDIR){*stateOut=NSNull.null;*parentOut=-1;*leafOut=leaf;return YES;}return NO;}
-  struct stat st;id current=HGIFileState(parent,leaf,&st,error);
-  if(!current){
-    if(error&&*error&&(*error).code==EISDIR){
-      // Directory-to-file transitions are authorized only when this exact
-      // directory was witnessed during preflight. It is removed later with
-      // rmdir (never recursively), after tracked descendants have gone.
-      if(!witness||!HGIIdentityMatches(st,witness[@"oldDirectoryIdentity"])){
-        if(fstatat(parent,leaf.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(st.st_mode)||!witness[@"oldDirectoryIdentity"]){close(parent);return HGIFail(error,EBUSY,@"Unwitnessed directory blocks publication");}
-        NSMutableDictionary *updated=[witness mutableCopy];updated[@"oldDirectoryIdentity"]=HGIIdentity(st);
-        NSDictionary *progress=HGIProgress(journal,error);NSMutableDictionary *files=[progress[@"files"] mutableCopy]?:[NSMutableDictionary dictionary];files[change[@"path"]]=updated;
-        if(!progress||!HGIStore(journal,progress,files,error)){close(parent);return NO;}
+static NSDictionary *HGIProgress(HoliGitIntegrationJournal *journal, NSError **error) {
+  NSDictionary *state = [journal readState:error];
+  if (!state)
+    return nil;
+  id p = state[@"progress"];
+  if (p && ![p isKindOfClass:NSDictionary.class]) {
+    HGIFail(error, EINVAL, @"Invalid integration progress");
+    return nil;
+  }
+  for (NSString *key in @[ @"files", @"fileDirectories" ]) {
+    id records = p[key];
+    if (records && ![records isKindOfClass:NSDictionary.class]) {
+      HGIFail(error, EINVAL, @"Invalid file progress records");
+      return nil;
+    }
+    for (id path in records) {
+      id w = records[path];
+      if (!HGIPath(path) || ![w isKindOfClass:NSDictionary.class]) {
+        HGIFail(error, EINVAL, @"Invalid progress witness");
+        return nil;
       }
-      *leafOut=leaf;*parentOut=parent;*stateOut=NSNull.null;if(identityOut)*identityOut=st;return YES;
+      for (NSString *field in @[
+             @"identity", @"oldIdentity", @"oldDirectoryIdentity", @"scratchIdentity",
+             @"publishedIdentity"
+           ])
+        if (w[field] && !HGIValidIdentity(w[field])) {
+          HGIFail(error, EINVAL, @"Invalid progress inode");
+          return nil;
+        }
+      for (NSString *field in @[
+             @"original", @"removed", @"removeIntent", @"createIntent", @"prepared",
+             @"displaceIntent", @"displaced", @"consumeIntent", @"scratchConsumed", @"scratchReady",
+             @"oldCleaned", @"oldCleanupIntent", @"scratchCleaned", @"scratchCleanupIntent"
+           ])
+        if (w[field] && ![w[field] isKindOfClass:NSNumber.class]) {
+          HGIFail(error, EINVAL, @"Invalid progress phase");
+          return nil;
+        }
     }
-    close(parent);return NO;
   }
-  *leafOut=leaf;*parentOut=parent;*stateOut=current;if(current!=NSNull.null&&identityOut)*identityOut=st;return YES;
-}
-BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,NSArray<NSDictionary *> *changes,NSError **error){
-  if(!journal||![changes isKindOfClass:NSArray.class]||changes.count>100000||!HGIFence(journal,error))return HGIFail(error,EINVAL,@"Invalid integration journal or changes");
-  NSDictionary *progress=HGIProgress(journal,error);if(!progress)return NO;NSMutableDictionary *files=[(progress[@"files"] isKindOfClass:NSDictionary.class]?progress[@"files"]:@{}) mutableCopy];NSMutableSet *paths=[NSMutableSet set],*artifacts=[NSMutableSet set];
-  for(NSDictionary *c in changes){
-    NSString *path=c[@"path"];if(![c isKindOfClass:NSDictionary.class]||!HGIPath(path)||!HGIValidState(c[@"old"])||!HGIValidState(c[@"new"])||!HGIName(c[@"newArtifact"])||!HGIName(c[@"oldSlot"])||[paths containsObject:path])return HGIFail(error,EINVAL,@"Invalid or duplicate integration change");[paths addObject:path];
-    for(NSString *n in @[c[@"newArtifact"],c[@"oldSlot"],[c[@"newArtifact"] stringByAppendingString:@".publish"]]){if([artifacts containsObject:n])return HGIFail(error,EINVAL,@"Aliased transaction artifact");[artifacts addObject:n];}
-    NSDictionary *w=files[path];NSString *leaf=nil;int parent=-1;id current=nil;struct stat st;
-    if(!HGIInspect(journal,c,w,&leaf,&parent,&current,&st,error))return NO;
-    if([c[@"old"] isEqual:c[@"new"]]){if(parent>=0)close(parent);if(![current isEqual:c[@"old"]])return HGIFail(error,EBUSY,@"Tracked working content changed");continue;}
-    if(!w){NSMutableDictionary *newW=[NSMutableDictionary dictionary];if(parent>=0&&current!=NSNull.null){if(![current isEqual:c[@"old"]]){close(parent);return HGIFail(error,EBUSY,@"Working content differs from authorized old image");}newW[@"oldIdentity"]=HGIIdentity(st);}else if(c[@"old"]!=NSNull.null){if(parent>=0)close(parent);return HGIFail(error,EBUSY,@"Old working image is absent without a publication witness");}files[path]=newW;w=newW;}
-    if(parent>=0)close(parent);
-    if(c[@"new"]!=NSNull.null){NSError *artifactError=nil;NSData *bytes=[journal readArtifactNamed:c[@"newArtifact"] error:&artifactError];if(!bytes)return HGIFail(error,artifactError.code?:EPERM,@"Immutable publication source is unavailable or changed");git_oid oid;if(git_odb_hash(&oid,bytes.bytes,bytes.length,GIT_OBJECT_BLOB)||![c[@"new"][@"oid"] isEqual:[NSString stringWithUTF8String:git_oid_tostr_s(&oid)]])return HGIFail(error,EPERM,@"Immutable publication source does not match the plan");}
-    if(![current isEqual:c[@"old"]]&&![current isEqual:c[@"new"]]&&current!=NSNull.null)return HGIFail(error,EBUSY,@"Newer working content prevents recovery");
-    if(w[@"displaced"]){struct stat slot; if(!w[@"oldIdentity"]||fstatat(journal.transactionFD,[c[@"oldSlot"] fileSystemRepresentation],&slot,AT_SYMLINK_NOFOLLOW)||!HGIIdentityMatches(slot,w[@"oldIdentity"]))return HGIFail(error,EBUSY,@"Displacement witness is missing or changed");}
-    if([current isEqual:c[@"new"]]&&c[@"new"]!=NSNull.null){NSDictionary *expectedIdentity=w[@"publishedIdentity"]?:w[@"scratchIdentity"];if(!expectedIdentity||parent<0||!HGIIdentityMatches(st,expectedIdentity))return HGIFail(error,EBUSY,@"Matching bytes do not prove publication ownership");}
+  if (p[@"filesPrepared"] && ![p[@"filesPrepared"] isKindOfClass:NSNumber.class]) {
+    HGIFail(error, EINVAL, @"Invalid preflight phase");
+    return nil;
   }
-  return HGIStore(journal,progress,files,error);
+  return p ?: @{};
 }
-static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal,NSDictionary *change,NSDictionary *progress,NSMutableDictionary *files,NSError **error){
-  NSString *path=change[@"path"],*scratch=[change[@"newArtifact"] stringByAppendingString:@".publish"];NSMutableDictionary *w=[files[path] mutableCopy]?:[NSMutableDictionary dictionary];
-  struct stat existing;BOOL rebuilding=NO;int fd=-1;
-  if(fstatat(journal.transactionFD,scratch.fileSystemRepresentation,&existing,AT_SYMLINK_NOFOLLOW)==0){
-    if(!w[@"scratchIdentity"]||!HGIIdentityMatches(existing,w[@"scratchIdentity"])||!S_ISREG(existing.st_mode)||existing.st_nlink!=1)return HGIFail(error,EPERM,@"Unknown publication scratch retained");
-    NSError *scratchError=nil;id state=HGIFileState(journal.transactionFD,scratch,NULL,&scratchError);
-    if(state&&[state isEqual:change[@"new"]])return YES;
-    // A recorded scratch inode is ours even when its write was interrupted.
-    // Rebuild only that inode from the still-verified immutable source.
-    rebuilding=YES;
-  }else if(errno!=ENOENT)return HGIFail(error,errno,@"Cannot inspect publication scratch");
-  NSData *source=[journal readArtifactNamed:change[@"newArtifact"] error:error];if(!source)return NO;
-  if(!HGIFence(journal,error))return NO;
-  fd=openat(journal.transactionFD,scratch.fileSystemRepresentation,O_WRONLY|O_NOFOLLOW|O_CLOEXEC|(rebuilding?0:(O_CREAT|O_EXCL)),0600);
-  if(fd<0)return HGIFail(error,errno,@"Cannot reserve publication scratch");struct stat created;if(fstat(fd,&created)||!S_ISREG(created.st_mode)||created.st_nlink!=1||(rebuilding&&!HGIIdentityMatches(created,w[@"scratchIdentity"]))){int e=errno?:EPERM;close(fd);return HGIFail(error,e,@"Unsafe publication scratch");}
-  if(rebuilding&&ftruncate(fd,0)){int e=errno;close(fd);return HGIFail(error,e,@"Cannot reconstruct owned publication scratch");}
-  if(!rebuilding){
-    // Claim the newly created inode durably before writing one source byte.
-    w[@"scratchIdentity"]=HGIIdentity(created);files[path]=w;if(!HGIStore(journal,progress,files,error)){close(fd);return NO;}
+static BOOL HGIStore(HoliGitIntegrationJournal *journal, NSMutableDictionary *progress,
+                     NSDictionary *files, NSDictionary *directories, NSError **error) {
+  NSDictionary *latest = HGIProgress(journal, error);
+  if (!latest)
+    return NO;
+  [progress setDictionary:latest];
+  progress[@"filesPrepared"] = @YES;
+  progress[@"files"] = [files copy];
+  progress[@"fileDirectories"] = [directories copy];
+  return [journal replaceProgress:progress error:error];
+}
+static NSString *HGIAncestor(NSString *path, NSArray *changes, BOOL newFile) {
+  for (NSDictionary *c in changes)
+    if (c[newFile ? @"new" : @"old"] != NSNull.null &&
+        [path hasPrefix:[c[@"path"] stringByAppendingString:@"/"]])
+      return c[@"path"];
+  return nil;
+}
+// Every retained parent is checked against its live chain AND its durable witness.
+// Traversal never creates directories and never follows symlinks.
+static int HGIParent(HoliGitIntegrationJournal *journal, NSString *path,
+                     NSMutableDictionary *directories, BOOL capture, NSString **leaf,
+                     NSError **error) {
+  if (![journal validateFence:error])
+    return -1;
+  NSArray *parts = [path componentsSeparatedByString:@"/"];
+  int fd = dup(journal.rootFD);
+  NSString *prefix = @"";
+  if (fd < 0) {
+    HGIFail(error, errno, @"Cannot retain root");
+    return -1;
   }
-  const uint8_t *p=source.bytes;NSUInteger left=source.length;BOOL ok=YES;while(left){ssize_t n=write(fd,p,left);if(n<0&&errno==EINTR)continue;if(n<=0){ok=NO;break;}p+=n;left-=(NSUInteger)n;}
-  ok=ok&&fchmod(fd,[change[@"new"][@"mode"] intValue]==33261?0755:0644)==0&&fsync(fd)==0;int saved=errno;if(close(fd)&&ok){ok=NO;saved=errno;}if(!ok||fsync(journal.transactionFD))return HGIFail(error,saved?:EIO,@"Publication scratch is not durable");
-  NSError *stateError=nil;int verify=openat(journal.transactionFD,scratch.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);struct stat after;BOOL valid=verify>=0&&fstat(verify,&after)==0&&HGIIdentityMatches(after,w[@"scratchIdentity"])&&after.st_nlink==1;close(verify);if(!valid)return HGIFail(error,EPERM,@"Publication scratch identity changed");return YES;
-}
-BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal,NSArray<NSDictionary *> *changes,HoliGitIntegrationFilesObserver observer,NSError **error){
-  if(!HGIPreflightIntegrationFiles(journal,changes,error))return NO;NSDictionary *progress=HGIProgress(journal,error);if(!progress)return NO;NSMutableDictionary *files=[progress[@"files"] mutableCopy]?:[NSMutableDictionary dictionary];
-  NSArray *ordered=[changes sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){BOOL ad=a[@"new"]==NSNull.null,bd=b[@"new"]==NSNull.null;if(ad!=bd)return ad?NSOrderedAscending:NSOrderedDescending;return [a[@"path"] compare:b[@"path"]];}];
-  for(NSDictionary *c in ordered){NSString *path=c[@"path"];NSMutableDictionary *w=[files[path] mutableCopy]?:[NSMutableDictionary dictionary];if(observer)observer(@"entry-start",path);
-    NSString *leaf=nil;int parent=-1;id current=nil;struct stat st;if(!HGIInspect(journal,c,w,&leaf,&parent,&current,&st,error))return NO;
-    if(current==NSNull.null&&w[@"oldDirectoryIdentity"]&&c[@"new"]!=NSNull.null){
-      struct stat directory;
-      if(parent<0||fstatat(parent,leaf.fileSystemRepresentation,&directory,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(directory.st_mode)||!HGIIdentityMatches(directory,w[@"oldDirectoryIdentity"])) {if(parent>=0)close(parent);return HGIFail(error,EBUSY,@"Original directory identity changed");}
-      if(!HGIFence(journal,error)||unlinkat(parent,leaf.fileSystemRepresentation,AT_REMOVEDIR)){int e=errno;close(parent);return HGIFail(error,e, e==ENOTEMPTY?@"Untracked contents prevent directory replacement":@"Cannot remove empty original directory");}
-      if(fsync(parent)){int e=errno;close(parent);return HGIFail(error,e,@"Directory removal is not durable");}
-      close(parent);parent=-1;current=NSNull.null;
+  for (NSUInteger i = 0; i + 1 < parts.count; i++) {
+    prefix = prefix.length ? [prefix stringByAppendingFormat:@"/%@", parts[i]] : parts[i];
+    int child = openat(fd, [parts[i] fileSystemRepresentation],
+                       O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (child < 0) {
+      int saved = errno;
+      close(fd);
+      HGIFail(error, saved, @"Cannot traverse publication parent");
+      return -1;
     }
-    if(current!=NSNull.null&&[current isEqual:c[@"old"]]){
-      if(!w[@"oldIdentity"]||!HGIIdentityMatches(st,w[@"oldIdentity"])) {if(parent>=0)close(parent);return HGIFail(error,EBUSY,@"Old entry identity changed");}
-      if(!HGIFence(journal,error)||fstatat(parent,leaf.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW)||!HGIIdentityMatches(st,w[@"oldIdentity"])) {close(parent);return HGIFail(error,EPERM,@"Old entry changed before displacement");}
-      if(renameatx_np(parent,leaf.fileSystemRepresentation,journal.transactionFD,[c[@"oldSlot"] fileSystemRepresentation],RENAME_EXCL)){int e=errno;close(parent);return HGIFail(error,e,@"Cannot exclusively displace old entry");}
-      if(fsync(parent)||fsync(journal.transactionFD)){close(parent);return HGIFail(error,errno,@"Displacement is not durable");}
-      struct stat moved;if(fstatat(journal.transactionFD,[c[@"oldSlot"] fileSystemRepresentation],&moved,AT_SYMLINK_NOFOLLOW)||!HGIIdentityMatches(moved,w[@"oldIdentity"])) {close(parent);return HGIFail(error,EPERM,@"Displaced identity mismatch; evidence retained");}
-      w[@"displaced"]=@YES;files[path]=w;if(!HGIStore(journal,progress,files,error)){close(parent);return NO;}if(observer)observer(@"old-displaced",path);current=NSNull.null;
-    }else if(current!=NSNull.null){NSDictionary *owned=w[@"publishedIdentity"]?:w[@"scratchIdentity"];if(![current isEqual:c[@"new"]]||!owned||!HGIIdentityMatches(st,owned)){if(parent>=0)close(parent);return HGIFail(error,EBUSY,@"Newer destination content retained");}if(!w[@"publishedIdentity"]){w[@"publishedIdentity"]=HGIIdentity(st);files[path]=w;if(!HGIStore(journal,progress,files,error)){close(parent);return NO;}}}
-    if(parent>=0)close(parent);
-    if(c[@"new"]!=NSNull.null&&![current isEqual:c[@"new"]]){
-      NSError *failure=nil;parent=HGIParent(journal.rootFD,path,YES,&leaf,&failure);if(parent<0){if(error)*error=failure;return NO;}struct stat dest;if(fstatat(parent,leaf.fileSystemRepresentation,&dest,AT_SYMLINK_NOFOLLOW)==0){close(parent);return HGIFail(error,EBUSY,@"Destination appeared before publication");}if(errno!=ENOENT){int e=errno;close(parent);return HGIFail(error,e,@"Cannot inspect publication destination");}
-      if(!HGIWriteScratch(journal,c,progress,files,error)){close(parent);return NO;}NSString *scratch=[c[@"newArtifact"] stringByAppendingString:@".publish"];if(!HGIFence(journal,error)||fstatat(journal.transactionFD,scratch.fileSystemRepresentation,&dest,AT_SYMLINK_NOFOLLOW)||!HGIIdentityMatches(dest,files[path][@"scratchIdentity"])||dest.st_nlink!=1){close(parent);return HGIFail(error,EPERM,@"Publication scratch changed before consumption");}
-      if(renameatx_np(journal.transactionFD,scratch.fileSystemRepresentation,parent,leaf.fileSystemRepresentation,RENAME_EXCL)){int e=errno;close(parent);return HGIFail(error,e,@"Exclusive publication refused");}if(fsync(journal.transactionFD)||fsync(parent)){close(parent);return HGIFail(error,errno,@"Publication is not durable");}
-      struct stat published;if(fstatat(parent,leaf.fileSystemRepresentation,&published,AT_SYMLINK_NOFOLLOW)||!HGIIdentityMatches(published,files[path][@"scratchIdentity"])) {close(parent);return HGIFail(error,EPERM,@"Published inode identity mismatch");}
-      w=[files[path] mutableCopy];w[@"publishedIdentity"]=HGIIdentity(published);w[@"scratchConsumed"]=@YES;files[path]=w;if(!HGIStore(journal,progress,files,error)){close(parent);return NO;}close(parent);if(observer)observer(@"new-published",path);
-    }else if(current==NSNull.null&&c[@"new"]==NSNull.null&&observer)observer(@"entry-deleted",path);
+    struct stat st, named;
+    BOOL ok = fstat(child, &st) == 0 &&
+              fstatat(fd, [parts[i] fileSystemRepresentation], &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+              HGISame(st, named);
+    NSDictionary *w = directories[prefix];
+    if (ok && !w && capture) {
+      directories[prefix] = @{@"identity" : HGIIdentity(st), @"original" : @YES};
+      w = directories[prefix];
+    }
+    ok = ok && w && ![w[@"removed"] boolValue] && HGIMatches(st, w[@"identity"]);
+    close(fd);
+    if (!ok) {
+      close(child);
+      HGIFail(error, EPERM, @"Publication parent identity changed or is unclaimed");
+      return -1;
+    }
+    fd = child;
   }
-  return HGIFence(journal,error);
+  *leaf = parts.lastObject;
+  return fd;
 }
-BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal,NSError **error){
-  if(!journal||!HGIFence(journal,error))return NO;
-  NSDictionary *state=[journal readState:error];if(!state)return NO;
-  NSDictionary *progress=[state[@"progress"] isKindOfClass:NSDictionary.class]?state[@"progress"]:@{};
-  NSDictionary *files=[progress[@"files"] isKindOfClass:NSDictionary.class]?progress[@"files"]:@{};
-  id changes=state[@"plan"][@"changes"];
-  if(![changes isKindOfClass:NSArray.class])return HGIFail(error,EINVAL,@"Integration cleanup plan is unavailable");
-  NSMutableDictionary *mutableProgress=[progress mutableCopy];
-  NSMutableDictionary *cleanup=[progress[@"fileCleanup"] isKindOfClass:NSDictionary.class]?[progress[@"fileCleanup"] mutableCopy]:[NSMutableDictionary dictionary];
-  for(NSDictionary *change in changes){
-    NSString *path=change[@"path"],*slot=change[@"oldSlot"];
-    if(!HGIPath(path)||!HGIName(slot))return HGIFail(error,EINVAL,@"Invalid cleanup plan entry");
-    NSDictionary *w=files[path];if(![w[@"displaced"] boolValue])continue;
-    id expected=cleanup[path]?:w[@"oldIdentity"];
-    if(![expected isKindOfClass:NSDictionary.class])return HGIFail(error,EPERM,@"Displaced entry has no durable identity");
-    if(!cleanup[path]){cleanup[path]=expected;mutableProgress[@"fileCleanup"]=[cleanup copy];if(!HGIStore(journal,mutableProgress,files,error))return NO;}
-    if(!HGIFence(journal,error))return NO;
-    struct stat entry;
-    if(fstatat(journal.transactionFD,slot.fileSystemRepresentation,&entry,AT_SYMLINK_NOFOLLOW)==0){
-      if(!HGIIdentityMatches(entry,expected)||entry.st_nlink!=1)return HGIFail(error,EPERM,@"Displaced entry was replaced or linked; retained");
-      if(!S_ISREG(entry.st_mode)&&!S_ISDIR(entry.st_mode))return HGIFail(error,EPERM,@"Unsafe displaced entry retained");
-      if(!HGIFence(journal,error)||unlinkat(journal.transactionFD,slot.fileSystemRepresentation,S_ISDIR(entry.st_mode)?AT_REMOVEDIR:0))return HGIFail(error,errno, @"Displaced entry cleanup incomplete");
-      if(fsync(journal.transactionFD))return HGIFail(error,errno,@"Displaced entry cleanup is not durable");
-    }else if(errno!=ENOENT)return HGIFail(error,errno,@"Cannot inspect displaced entry cleanup");
-    [cleanup removeObjectForKey:path];mutableProgress[@"fileCleanup"]=[cleanup copy];if(!HGIStore(journal,mutableProgress,files,error))return NO;
+static BOOL HGIParentFence(HoliGitIntegrationJournal *journal, NSString *path, int retained,
+                           NSMutableDictionary *directories, NSError **error) {
+  NSString *leaf = nil;
+  int current = HGIParent(journal, path, directories, NO, &leaf, error);
+  struct stat a, b;
+  BOOL ok = current >= 0 && fstat(current, &a) == 0 && fstat(retained, &b) == 0 && HGISame(a, b);
+  if (current >= 0)
+    close(current);
+  return ok ? YES : HGIFail(error, EPERM, @"Retained publication parent was detached");
+}
+static BOOL HGIPlan(HoliGitIntegrationJournal *journal, NSArray *changes, NSError **error) {
+  NSDictionary *state = [journal readState:error];
+  if (!state)
+    return NO;
+  if (![changes isKindOfClass:NSArray.class] || changes.count > 1000 ||
+      ![state[@"plan"][@"changes"] isEqual:changes])
+    return HGIFail(error, EINVAL, @"Changes do not match the immutable plan");
+  NSMutableSet *paths = [NSMutableSet set],
+               *names =
+                   [NSMutableSet setWithArray:@[ @"lease", @"manifest.json", @"manifest.tmp" ]];
+  for (id c in changes) {
+    if (![c isKindOfClass:NSDictionary.class] || !HGIPath(c[@"path"]) ||
+        !HGIValidState(c[@"old"]) || !HGIValidState(c[@"new"]) || !HGIName(c[@"newArtifact"]) ||
+        !HGIName(c[@"oldSlot"]))
+      return HGIFail(error, EINVAL, @"Invalid file change");
+    NSString *key = [[c[@"path"] precomposedStringWithCanonicalMapping] lowercaseString];
+    if ([paths containsObject:key])
+      return HGIFail(error, EINVAL, @"Duplicate publication path");
+    [paths addObject:key];
+    for (NSString *name in @[
+           c[@"newArtifact"], c[@"oldSlot"], [c[@"newArtifact"] stringByAppendingString:@".publish"]
+         ]) {
+      key = name.lowercaseString;
+      if (!HGIName(name) || [names containsObject:key])
+        return HGIFail(error, EINVAL, @"Aliased transaction artifact");
+      [names addObject:key];
+    }
   }
-  // Immutable publication artifacts are exclusively owned by Journal.
-  return HGIFence(journal,error);
+  for (NSDictionary *c in changes)
+    for (NSDictionary *other in changes)
+      if (other != c) {
+        NSString *path = [[c[@"path"] precomposedStringWithCanonicalMapping] lowercaseString],
+                 *ancestor =
+                     [[other[@"path"] precomposedStringWithCanonicalMapping] lowercaseString];
+        if ([path hasPrefix:[ancestor stringByAppendingString:@"/"]] &&
+            ((c[@"old"] != NSNull.null && other[@"old"] != NSNull.null) ||
+             (c[@"new"] != NSNull.null && other[@"new"] != NSNull.null)))
+          return HGIFail(error, EINVAL, @"Plan contains overlapping file images");
+      }
+  // Budget the largest possible witness set before touching working files.
+  // Journal's bound is deliberately larger than this conservative expansion.
+  NSData *encoded = [NSJSONSerialization dataWithJSONObject:changes options:0 error:error];
+  return encoded && encoded.length <= 32768
+             ? YES
+             : HGIFail(error, EFBIG, @"File plan exceeds recovery budget");
+}
+static BOOL HGICheckSlot(HoliGitIntegrationJournal *journal, NSDictionary *c,
+                         NSMutableDictionary *w, NSError **error) {
+  struct stat slot;
+  if (fstatat(journal.transactionFD, [c[@"oldSlot"] fileSystemRepresentation], &slot,
+              AT_SYMLINK_NOFOLLOW) == 0) {
+    if (![w[@"displaceIntent"] boolValue] || !HGIMatches(slot, w[@"oldIdentity"]) ||
+        !S_ISREG(slot.st_mode) || slot.st_nlink != 1)
+      return HGIFail(error, EPERM, @"Unknown or replaced displaced entry retained");
+    w[@"displaced"] = @YES;
+  } else if (errno != ENOENT)
+    return HGIFail(error, errno, @"Cannot inspect displaced entry");
+  else if ([w[@"displaced"] boolValue] && ![w[@"oldCleaned"] boolValue] &&
+           ![w[@"oldCleanupIntent"] boolValue])
+    return HGIFail(error, EPERM, @"Displaced entry is missing without cleanup intent");
+  return YES;
+}
+static BOOL HGISourceStatus(HoliGitIntegrationJournal *journal, NSDictionary *c,
+                            NSMutableDictionary *w, NSError **error) {
+  NSString *scratch = [c[@"newArtifact"] stringByAppendingString:@".publish"];
+  struct stat st;
+  if (fstatat(journal.transactionFD, scratch.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) ==
+      0) {
+    if (!HGIMatches(st, w[@"scratchIdentity"]) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        [w[@"scratchConsumed"] boolValue])
+      return HGIFail(error, EPERM, @"Unknown, linked or replaced publication source retained");
+  } else if (errno != ENOENT)
+    return HGIFail(error, errno, @"Cannot inspect publication source");
+  else if (w[@"scratchIdentity"]) {
+    // No second inode may ever be generated after the claimed source vanished.
+    if (![w[@"consumeIntent"] boolValue] && ![w[@"scratchCleaned"] boolValue])
+      return HGIFail(error, EPERM, @"Unconsumed publication source disappeared");
+    if (![w[@"scratchCleaned"] boolValue])
+      w[@"scratchConsumed"] = @YES;
+  }
+  return YES;
+}
+BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
+                                  NSArray<NSDictionary *> *changes, NSError **error) {
+  if (!journal || !HGIPlan(journal, changes, error))
+    return NO;
+  NSDictionary *p = HGIProgress(journal, error);
+  if (!p)
+    return NO;
+  NSMutableDictionary *progress = [p mutableCopy],
+                      *files = [p[@"files"] mutableCopy] ?: [NSMutableDictionary dictionary],
+                      *dirs =
+                          [p[@"fileDirectories"] mutableCopy] ?: [NSMutableDictionary dictionary];
+  // Materialize a conservative upper bound, including every parent which
+  // could be created later. Reject expansion before the first live mutation.
+  NSMutableDictionary *budgetFiles = [files mutableCopy], *budgetDirs = [dirs mutableCopy];
+  NSDictionary *identity = @{@"dev" : @(ULLONG_MAX), @"ino" : @(ULLONG_MAX), @"type" : @(S_IFREG)};
+  for (NSDictionary *c in changes) {
+    NSMutableDictionary *budgetFile =
+        [budgetFiles[c[@"path"]] mutableCopy] ?: [NSMutableDictionary dictionary];
+    [budgetFile addEntriesFromDictionary:@{
+      @"prepared" : @YES,
+      @"oldIdentity" : identity,
+      @"oldDirectoryIdentity" : identity,
+      @"scratchIdentity" : identity,
+      @"publishedIdentity" : identity,
+      @"displaceIntent" : @YES,
+      @"displaced" : @YES,
+      @"consumeIntent" : @YES,
+      @"scratchConsumed" : @YES,
+      @"scratchReady" : @YES,
+      @"oldCleanupIntent" : @YES,
+      @"oldCleaned" : @YES,
+      @"scratchCleanupIntent" : @YES,
+      @"scratchCleaned" : @YES
+    }];
+    budgetFiles[c[@"path"]] = budgetFile;
+    NSString *prefix = @"";
+    NSArray *parts = [c[@"path"] componentsSeparatedByString:@"/"];
+    for (NSString *part in parts) {
+      prefix = prefix.length ? [prefix stringByAppendingFormat:@"/%@", part] : part;
+      NSMutableDictionary *budgetDirectory =
+          [budgetDirs[prefix] mutableCopy] ?: [NSMutableDictionary dictionary];
+      [budgetDirectory addEntriesFromDictionary:@{
+        @"identity" : identity,
+        @"original" : @NO,
+        @"removed" : @YES,
+        @"removeIntent" : @YES,
+        @"createIntent" : @YES
+      }];
+      budgetDirs[prefix] = budgetDirectory;
+    }
+  }
+  NSMutableDictionary *budget = [progress mutableCopy];
+  budget[@"files"] = budgetFiles;
+  budget[@"fileDirectories"] = budgetDirs;
+  budget[@"filesPrepared"] = @YES;
+  NSData *budgetBytes = [NSJSONSerialization dataWithJSONObject:budget options:0 error:error];
+  if (!budgetBytes || budgetBytes.length > 4 * 1024 * 1024)
+    return HGIFail(error, EFBIG, @"Plan expansion exceeds durable progress budget");
+  NSMutableDictionary *manifestBudget = [[journal readState:error] mutableCopy];
+  if (!manifestBudget)
+    return NO;
+  manifestBudget[@"progress"] = budget;
+  manifestBudget[@"finalized"] = @YES;
+  NSMutableDictionary *artifactPhases = [manifestBudget[@"artifactProgress"] mutableCopy],
+                      *artifactCleanup = [manifestBudget[@"artifactCleanup"] mutableCopy];
+  for (NSDictionary *record in manifestBudget[@"artifacts"]) {
+    artifactPhases[record[@"name"]] = @"cleaned";
+    artifactCleanup[record[@"name"]] = @YES;
+  }
+  manifestBudget[@"artifactProgress"] = artifactPhases;
+  manifestBudget[@"artifactCleanup"] = artifactCleanup;
+  NSData *manifestBytes = [NSJSONSerialization dataWithJSONObject:manifestBudget
+                                                          options:0
+                                                            error:error];
+  if (!manifestBytes || manifestBytes.length > 8 * 1024 * 1024)
+    return HGIFail(error, EFBIG, @"Plan expansion exceeds durable manifest budget");
+  // Capture all original parent chains before any displacement, including the
+  // directory leaf of a directory-to-file transition.
+  for (NSDictionary *c in changes) {
+    NSString *path = c[@"path"], *leaf = nil;
+    NSMutableDictionary *w = [files[path] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (!HGICheckSlot(journal, c, w, error) ||
+        (c[@"new"] != NSNull.null && !HGISourceStatus(journal, c, w, error)))
+      return NO;
+    int parent = HGIParent(journal, path, dirs, ![p[@"filesPrepared"] boolValue], &leaf, error);
+    id current = NSNull.null;
+    struct stat st = {0};
+    if (parent >= 0) {
+      current = HGIFileState(parent, leaf, &st, error);
+      close(parent);
+      if (!current)
+        return NO;
+    } else if (errno != ENOENT && errno != ENOTDIR)
+      return NO;
+    if ([c[@"old"] isEqual:c[@"new"]]) {
+      if (![current isEqual:c[@"old"]])
+        return HGIFail(error, EBUSY, @"Unchanged tracked image differs");
+      continue;
+    }
+    if (!files[path]) {
+      if ([current isEqual:@"directory"]) {
+        BOOL trackedDirectory = NO;
+        for (NSDictionary *descendant in changes)
+          if (descendant[@"old"] != NSNull.null &&
+              [descendant[@"path"] hasPrefix:[path stringByAppendingString:@"/"]])
+            trackedDirectory = YES;
+        if (!trackedDirectory || c[@"old"] != NSNull.null || c[@"new"] == NSNull.null)
+          return HGIFail(error, EBUSY, @"Untracked directory obstructs a file change");
+        dirs[path] = @{@"identity" : HGIIdentity(st), @"original" : @YES};
+        w[@"oldDirectoryIdentity"] = HGIIdentity(st);
+      } else if (c[@"old"] != NSNull.null) {
+        if (![current isEqual:c[@"old"]])
+          return HGIFail(error, EBUSY, @"Working content differs from authorized old image");
+        w[@"oldIdentity"] = HGIIdentity(st);
+      } else if (current != NSNull.null)
+        return HGIFail(error, EBUSY, @"Untracked content blocks publication");
+      w[@"prepared"] = @YES;
+    }
+    files[path] = w;
+    if (c[@"new"] != NSNull.null && ![w[@"scratchConsumed"] boolValue]) {
+      NSData *bytes = [journal readArtifactNamed:c[@"newArtifact"] error:error];
+      git_oid oid;
+      if (!bytes || git_odb_hash(&oid, bytes.bytes, bytes.length, GIT_OBJECT_BLOB) ||
+          ![c[@"new"][@"oid"] isEqual:[NSString stringWithUTF8String:git_oid_tostr_s(&oid)]])
+        return HGIFail(error, EPERM,
+                       @"Immutable publication image is unavailable or does not match the plan");
+    }
+  }
+  // Validate ownership, not just bytes/absence. A published ancestor file may
+  // hide a completed descendant deletion, but cannot authorize a new deletion.
+  for (NSDictionary *c in changes) {
+    if ([c[@"old"] isEqual:c[@"new"]])
+      continue;
+    NSString *path = c[@"path"], *leaf = nil;
+    NSDictionary *w = files[path];
+    int parent = HGIParent(journal, path, dirs, NO, &leaf, error);
+    int parentError = parent < 0 ? errno : 0;
+    id current = NSNull.null;
+    struct stat st = {0};
+    if (parent >= 0) {
+      current = HGIFileState(parent, leaf, &st, error);
+      close(parent);
+      if (!current)
+        return NO;
+    } else if (errno != ENOENT && errno != ENOTDIR)
+      return NO;
+    if ([w[@"scratchConsumed"] boolValue]) {
+      if (![current isEqual:c[@"new"]] || !HGIMatches(st, w[@"scratchIdentity"]))
+        return HGIFail(
+            error, EBUSY,
+            @"Consumed publication source cannot recreate newer or missing working content");
+    } else if ([current isEqual:@"directory"]) {
+      NSDictionary *dw = dirs[path];
+      BOOL replacement = c[@"new"] != NSNull.null && HGIMatches(st, w[@"oldDirectoryIdentity"]);
+      BOOL created = c[@"new"] == NSNull.null && [w[@"displaced"] boolValue] &&
+                     ![dw[@"original"] boolValue] && HGIMatches(st, dw[@"identity"]);
+      if (!replacement && !created)
+        return HGIFail(error, EBUSY, @"Directory obstruction changed identity");
+    } else if (current != NSNull.null) {
+      if ([w[@"displaced"] boolValue] || ![current isEqual:c[@"old"]] ||
+          !HGIMatches(st, w[@"oldIdentity"]))
+        return HGIFail(error, EBUSY, @"Newer working content retained");
+    } else if (c[@"old"] != NSNull.null && ![w[@"displaced"] boolValue] &&
+               ![w[@"oldCleaned"] boolValue])
+      return HGIFail(error, EBUSY, @"Absence does not prove an old image was displaced");
+    if (parent < 0 && parentError == ENOTDIR) {
+      NSString *ancestor = HGIAncestor(path, changes, YES);
+      if (!ancestor)
+        ancestor = HGIAncestor(path, changes, NO);
+      if (!ancestor || (c[@"old"] != NSNull.null && ![w[@"displaced"] boolValue]))
+        return HGIFail(error, EBUSY, @"Unwitnessed ancestor file blocks replay");
+    }
+  }
+  if (error)
+    *error = nil;
+  return HGIStore(journal, progress, files, dirs, error);
+}
+static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal, NSDictionary *c,
+                            NSMutableDictionary *progress, NSMutableDictionary *files,
+                            NSMutableDictionary *dirs, NSError **error) {
+  NSString *path = c[@"path"], *scratch = [c[@"newArtifact"] stringByAppendingString:@".publish"];
+  NSMutableDictionary *w = [files[path] mutableCopy];
+  if (!HGISourceStatus(journal, c, w, error) || [w[@"scratchConsumed"] boolValue])
+    return HGIFail(error, EPERM, @"Publication source is single-use");
+  NSData *source = [journal readArtifactNamed:c[@"newArtifact"] error:error];
+  if (!source)
+    return NO;
+  BOOL existing = w[@"scratchIdentity"] != nil;
+  if (![journal validateFence:error])
+    return NO;
+  int fd = openat(journal.transactionFD, scratch.fileSystemRepresentation,
+                  O_WRONLY | O_NOFOLLOW | O_CLOEXEC | (existing ? 0 : (O_CREAT | O_EXCL)), 0600);
+  struct stat st, named;
+  if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+      (existing && !HGIMatches(st, w[@"scratchIdentity"]))) {
+    if (fd >= 0)
+      close(fd);
+    return HGIFail(error, EPERM, @"Cannot claim publication source");
+  }
+  if (!existing) {
+    if (fsync(journal.transactionFD)) {
+      close(fd);
+      return HGIFail(error, errno, @"Cannot persist publication source reservation");
+    }
+    w[@"scratchIdentity"] = HGIIdentity(st);
+    files[path] = w;
+    if (!HGIStore(journal, progress, files, dirs, error)) {
+      close(fd);
+      return NO;
+    }
+  }
+  if ([w[@"scratchReady"] boolValue]) {
+    close(fd);
+    id image = HGIFileState(journal.transactionFD, scratch, &st, error);
+    return [image isEqual:c[@"new"]] && HGIMatches(st, w[@"scratchIdentity"])
+               ? YES
+               : HGIFail(error, EPERM, @"Ready publication source was changed");
+  }
+  // Only an unready, durably claimed single-link inode may be reconstructed.
+  BOOL ok = [journal validateFence:error] &&
+            fstatat(journal.transactionFD, scratch.fileSystemRepresentation, &named,
+                    AT_SYMLINK_NOFOLLOW) == 0 &&
+            HGISame(st, named) && named.st_nlink == 1 && ftruncate(fd, 0) == 0;
+  const uint8_t *p = source.bytes;
+  NSUInteger left = source.length;
+  while (ok && left) {
+    ssize_t n = write(fd, p, left);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0) {
+      ok = NO;
+      break;
+    }
+    p += n;
+    left -= (NSUInteger)n;
+  }
+  ok =
+      ok && fchmod(fd, [c[@"new"][@"mode"] intValue] == 33261 ? 0755 : 0644) == 0 && fsync(fd) == 0;
+  close(fd);
+  id image = ok ? HGIFileState(journal.transactionFD, scratch, &st, error) : nil;
+  if (!image || ![image isEqual:c[@"new"]] || !HGIMatches(st, w[@"scratchIdentity"]))
+    return HGIFail(error, EIO, @"Publication source write is incomplete or changed");
+  w[@"scratchReady"] = @YES;
+  files[path] = w;
+  return HGIStore(journal, progress, files, dirs, error);
+}
+static BOOL HGIEnsureParents(HoliGitIntegrationJournal *journal, NSString *path,
+                             NSMutableDictionary *progress, NSMutableDictionary *files,
+                             NSMutableDictionary *dirs, NSError **error) {
+  NSArray *parts = [path componentsSeparatedByString:@"/"];
+  NSString *prefix = @"";
+  for (NSUInteger i = 0; i + 1 < parts.count; i++) {
+    prefix = prefix.length ? [prefix stringByAppendingFormat:@"/%@", parts[i]] : parts[i];
+    NSString *leaf = nil;
+    int parent = HGIParent(journal, prefix, dirs, NO, &leaf, error);
+    if (parent < 0)
+      return NO;
+    struct stat st;
+    BOOL exists = fstatat(parent, leaf.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) == 0;
+    NSMutableDictionary *dw = [dirs[prefix] mutableCopy];
+    if (exists) {
+      BOOL ok = S_ISDIR(st.st_mode) && dw && ![dw[@"removed"] boolValue] &&
+                HGIMatches(st, dw[@"identity"]);
+      close(parent);
+      if (!ok)
+        return HGIFail(error, EBUSY, @"Unclaimed or replaced publication directory retained");
+      continue;
+    }
+    if (errno != ENOENT || (dw && ![dw[@"removed"] boolValue] && dw[@"identity"])) {
+      close(parent);
+      return HGIFail(error, EBUSY, @"Known publication directory disappeared");
+    }
+    // A previous mkdir without a recorded inode is ambiguous if a name exists;
+    // the exists branch above refuses it instead of adopting it.
+    dw = [@{@"createIntent" : @YES} mutableCopy];
+    dirs[prefix] = dw;
+    if (!HGIStore(journal, progress, files, dirs, error) ||
+        !HGIParentFence(journal, prefix, parent, dirs, error)) {
+      close(parent);
+      return NO;
+    }
+    if (mkdirat(parent, leaf.fileSystemRepresentation, 0755)) {
+      int e = errno;
+      close(parent);
+      return HGIFail(error, e, @"Cannot create publication directory");
+    }
+    int child = openat(parent, leaf.fileSystemRepresentation,
+                       O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    BOOL ok = child >= 0 && fstat(child, &st) == 0 && fsync(child) == 0 && fsync(parent) == 0;
+    if (child >= 0)
+      close(child);
+    close(parent);
+    if (!ok)
+      return HGIFail(error, EIO, @"Publication directory is not durable");
+    dw[@"identity"] = HGIIdentity(st);
+    dw[@"original"] = @NO;
+    dirs[prefix] = dw;
+    if (!HGIStore(journal, progress, files, dirs, error))
+      return NO;
+  }
+  return YES;
+}
+static BOOL HGIRemoveOriginalDirectories(HoliGitIntegrationJournal *journal, NSString *path,
+                                         NSMutableDictionary *progress, NSMutableDictionary *files,
+                                         NSMutableDictionary *dirs, NSError **error) {
+  NSArray *ordered =
+      [dirs.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        if (a.length != b.length)
+          return a.length > b.length ? NSOrderedAscending : NSOrderedDescending;
+        return [a compare:b];
+      }];
+  for (NSString *directory in ordered) {
+    if (![directory isEqual:path] && ![directory hasPrefix:[path stringByAppendingString:@"/"]])
+      continue;
+    NSMutableDictionary *dw = [dirs[directory] mutableCopy];
+    if (![dw[@"original"] boolValue])
+      return HGIFail(error, EBUSY, @"New directory obstructs original directory replacement");
+    if ([dw[@"removed"] boolValue])
+      continue;
+    NSString *leaf = nil;
+    int parent = HGIParent(journal, directory, dirs, NO, &leaf, error);
+    if (parent < 0)
+      return NO;
+    struct stat st;
+    if (fstatat(parent, leaf.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW)) {
+      close(parent);
+      if (errno != ENOENT || ![dw[@"removeIntent"] boolValue])
+        return HGIFail(error, EBUSY, @"Original directory vanished without removal intent");
+    } else {
+      if (!S_ISDIR(st.st_mode) || !HGIMatches(st, dw[@"identity"])) {
+        close(parent);
+        return HGIFail(error, EBUSY, @"Original directory was replaced; retained");
+      }
+      dw[@"removeIntent"] = @YES;
+      dirs[directory] = dw;
+      if (!HGIStore(journal, progress, files, dirs, error) ||
+          !HGIParentFence(journal, directory, parent, dirs, error) ||
+          fstatat(parent, leaf.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) ||
+          !HGIMatches(st, dw[@"identity"])) {
+        close(parent);
+        return HGIFail(error, EPERM, @"Directory changed before removal");
+      }
+      if (unlinkat(parent, leaf.fileSystemRepresentation, AT_REMOVEDIR) || fsync(parent)) {
+        int e = errno;
+        close(parent);
+        return HGIFail(error, e, @"Only known empty original directories can be removed");
+      }
+      close(parent);
+    }
+    dw[@"removed"] = @YES;
+    dirs[directory] = dw;
+    if (!HGIStore(journal, progress, files, dirs, error))
+      return NO;
+  }
+  return YES;
+}
+BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal, NSArray<NSDictionary *> *changes,
+                              HoliGitIntegrationFilesObserver observer, NSError **error) {
+  if (!HGIPreflightIntegrationFiles(journal, changes, error))
+    return NO;
+  NSMutableDictionary *progress = [HGIProgress(journal, error) mutableCopy];
+  if (!progress)
+    return NO;
+  NSMutableDictionary *files = [progress[@"files"] mutableCopy],
+                      *dirs = [progress[@"fileDirectories"] mutableCopy];
+  NSArray *ordered =
+      [changes sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        BOOL ad = a[@"new"] == NSNull.null, bd = b[@"new"] == NSNull.null;
+        if (ad != bd)
+          return ad ? NSOrderedAscending : NSOrderedDescending;
+        return [a[@"path"] compare:b[@"path"]];
+      }];
+  for (NSDictionary *c in ordered) {
+    NSString *path = c[@"path"];
+    if ([c[@"old"] isEqual:c[@"new"]])
+      continue;
+    if (observer)
+      observer(@"entry-start", path);
+    NSMutableDictionary *w = [files[path] mutableCopy];
+    if ([w[@"scratchConsumed"] boolValue])
+      continue; // preflight verified the exact installed inode and image
+    if (c[@"new"] != NSNull.null && !HGIWriteScratch(journal, c, progress, files, dirs, error))
+      return NO;
+    w = [files[path] mutableCopy];
+    if (c[@"old"] != NSNull.null && ![w[@"displaced"] boolValue]) {
+      NSString *leaf = nil;
+      int parent = HGIParent(journal, path, dirs, NO, &leaf, error);
+      if (parent < 0)
+        return NO;
+      struct stat st;
+      id current = HGIFileState(parent, leaf, &st, error);
+      if (![current isEqual:c[@"old"]] || !HGIMatches(st, w[@"oldIdentity"])) {
+        close(parent);
+        return HGIFail(error, EBUSY, @"Old image changed before displacement");
+      }
+      // The exact old inode and intent are durable before rename. An exit after
+      // rename but before the displaced flag can be recovered from the slot.
+      w[@"displaceIntent"] = @YES;
+      files[path] = w;
+      if (!HGIStore(journal, progress, files, dirs, error) ||
+          !HGIParentFence(journal, path, parent, dirs, error)) {
+        close(parent);
+        return NO;
+      }
+      current = HGIFileState(parent, leaf, &st, error);
+      if (![current isEqual:c[@"old"]] || !HGIMatches(st, w[@"oldIdentity"])) {
+        close(parent);
+        return HGIFail(error, EBUSY, @"Old entry changed at displacement");
+      }
+      struct stat atRename;
+      if (!HGIParentFence(journal, path, parent, dirs, error) ||
+          fstatat(parent, leaf.fileSystemRepresentation, &atRename, AT_SYMLINK_NOFOLLOW) ||
+          !HGIUnchanged(st, atRename)) {
+        close(parent);
+        return HGIFail(error, EPERM, @"Old entry changed at rename fence");
+      }
+      if (renameatx_np(parent, leaf.fileSystemRepresentation, journal.transactionFD,
+                       [c[@"oldSlot"] fileSystemRepresentation], RENAME_EXCL)) {
+        int e = errno;
+        close(parent);
+        return HGIFail(error, e, @"Cannot exclusively displace old entry");
+      }
+      BOOL durable = fsync(parent) == 0 && fsync(journal.transactionFD) == 0;
+      close(parent);
+      struct stat moved;
+      id movedImage =
+          durable ? HGIFileState(journal.transactionFD, c[@"oldSlot"], &moved, error) : nil;
+      if (!movedImage || ![movedImage isEqual:c[@"old"]] || !HGIMatches(moved, w[@"oldIdentity"]))
+        return HGIFail(error, EPERM,
+                       @"Displaced entry mismatch; evidence retained without rollback");
+      w[@"displaced"] = @YES;
+      files[path] = w;
+      if (!HGIStore(journal, progress, files, dirs, error))
+        return NO;
+      if (observer)
+        observer(@"old-displaced", path);
+    }
+    if (c[@"new"] == NSNull.null) {
+      if (observer)
+        observer(@"entry-deleted", path);
+      continue;
+    }
+    if (w[@"oldDirectoryIdentity"] &&
+        !HGIRemoveOriginalDirectories(journal, path, progress, files, dirs, error))
+      return NO;
+    if (!HGIEnsureParents(journal, path, progress, files, dirs, error))
+      return NO;
+    NSString *leaf = nil;
+    int parent = HGIParent(journal, path, dirs, NO, &leaf, error);
+    if (parent < 0)
+      return NO;
+    w = [files[path] mutableCopy];
+    w[@"consumeIntent"] = @YES;
+    files[path] = w;
+    if (!HGIStore(journal, progress, files, dirs, error) ||
+        !HGIParentFence(journal, path, parent, dirs, error)) {
+      close(parent);
+      return NO;
+    }
+    struct stat source, dest;
+    NSString *scratch = [c[@"newArtifact"] stringByAppendingString:@".publish"];
+    id image = HGIFileState(journal.transactionFD, scratch, &source, error);
+    if (![image isEqual:c[@"new"]] || !HGIMatches(source, w[@"scratchIdentity"])) {
+      close(parent);
+      return HGIFail(error, EPERM, @"Single-use publication source changed before install");
+    }
+    if (fstatat(parent, leaf.fileSystemRepresentation, &dest, AT_SYMLINK_NOFOLLOW) == 0 ||
+        errno != ENOENT) {
+      close(parent);
+      return HGIFail(error, EBUSY, @"Destination appeared before publication");
+    }
+    struct stat atRename;
+    if (!HGIParentFence(journal, path, parent, dirs, error) ||
+        fstatat(journal.transactionFD, scratch.fileSystemRepresentation, &atRename,
+                AT_SYMLINK_NOFOLLOW) ||
+        !HGIUnchanged(source, atRename)) {
+      close(parent);
+      return HGIFail(error, EPERM, @"Publication source changed at rename fence");
+    }
+    if (renameatx_np(journal.transactionFD, scratch.fileSystemRepresentation, parent,
+                     leaf.fileSystemRepresentation, RENAME_EXCL)) {
+      int e = errno;
+      close(parent);
+      return HGIFail(error, e, @"Exclusive publication refused");
+    }
+    BOOL durable = fsync(journal.transactionFD) == 0 && fsync(parent) == 0;
+    image = HGIFileState(parent, leaf, &dest, error);
+    close(parent);
+    if (!durable || ![image isEqual:c[@"new"]] || !HGIMatches(dest, w[@"scratchIdentity"]))
+      return HGIFail(error, EPERM, @"Published inode changed; no rollback attempted");
+    w[@"publishedIdentity"] = HGIIdentity(dest);
+    w[@"scratchConsumed"] = @YES;
+    files[path] = w;
+    if (!HGIStore(journal, progress, files, dirs, error))
+      return NO;
+    if (observer)
+      observer(@"new-published", path);
+  }
+  return [journal validateFence:error];
+}
+BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **error) {
+  NSDictionary *state = [journal readState:error];
+  if (!state)
+    return NO;
+  NSArray *changes = state[@"plan"][@"changes"];
+  if (!HGIPlan(journal, changes, error))
+    return NO;
+  NSMutableDictionary *progress = [HGIProgress(journal, error) mutableCopy];
+  if (!progress)
+    return NO;
+  NSMutableDictionary *files = [progress[@"files"] mutableCopy] ?: [NSMutableDictionary dictionary],
+                      *dirs = [progress[@"fileDirectories"] mutableCopy]
+                                  ?: [NSMutableDictionary dictionary];
+  // Cleanup deliberately never inspects or modifies working files. They may
+  // already contain post-commit edits, deletions or structural replacements.
+  for (NSDictionary *c in changes) {
+    NSString *path = c[@"path"];
+    NSMutableDictionary *w = [files[path] mutableCopy] ?: [NSMutableDictionary dictionary];
+    for (NSString *kind in @[ @"old", @"scratch" ]) {
+      BOOL old = [kind isEqual:@"old"];
+      NSString *identityKey = old ? @"oldIdentity" : @"scratchIdentity",
+               *intentKey = old ? @"oldCleanupIntent" : @"scratchCleanupIntent",
+               *doneKey = old ? @"oldCleaned" : @"scratchCleaned";
+      NSString *name =
+          old ? c[@"oldSlot"] : [c[@"newArtifact"] stringByAppendingString:@".publish"];
+      if (!old && w[@"scratchIdentity"] && [w[@"consumeIntent"] boolValue] &&
+          ![w[@"scratchConsumed"] boolValue] && ![w[@"scratchCleanupIntent"] boolValue]) {
+        struct stat source;
+        if (fstatat(journal.transactionFD, name.fileSystemRepresentation, &source,
+                    AT_SYMLINK_NOFOLLOW)) {
+          if (errno != ENOENT)
+            return HGIFail(error, errno, @"Cannot inspect consumed source cleanup");
+          // Cleanup needs no claim about the current working destination. The
+          // pre-install intent and missing source prohibit any reconstruction.
+          w[@"scratchConsumed"] = @YES;
+          files[path] = w;
+          if (!HGIStore(journal, progress, files, dirs, error))
+            return NO;
+        }
+      }
+      if (!old && [w[@"scratchConsumed"] boolValue]) {
+        struct stat st;
+        if (fstatat(journal.transactionFD, name.fileSystemRepresentation, &st,
+                    AT_SYMLINK_NOFOLLOW) == 0 ||
+            errno != ENOENT)
+          return HGIFail(error, EPERM, @"Consumed publication name reappeared; retained");
+        continue;
+      }
+      if (!w[identityKey] || (old && ![w[@"displaceIntent"] boolValue])) {
+        struct stat unknown;
+        if (fstatat(journal.transactionFD, name.fileSystemRepresentation, &unknown,
+                    AT_SYMLINK_NOFOLLOW) == 0 ||
+            errno != ENOENT)
+          return HGIFail(error, EPERM, @"Unclaimed cleanup artifact retained");
+        continue;
+      }
+      if ([w[doneKey] boolValue]) {
+        struct stat st;
+        if (fstatat(journal.transactionFD, name.fileSystemRepresentation, &st,
+                    AT_SYMLINK_NOFOLLOW) == 0 ||
+            errno != ENOENT)
+          return HGIFail(error, EPERM, @"Artifact reappeared after cleanup; retained");
+        continue;
+      }
+      struct stat st;
+      if (fstatat(journal.transactionFD, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) ==
+          0) {
+        if (!HGIMatches(st, w[identityKey]) || !S_ISREG(st.st_mode) || st.st_nlink != 1)
+          return HGIFail(error, EPERM, @"Unknown, replaced or linked cleanup artifact retained");
+        if (old || [w[@"scratchReady"] boolValue]) {
+          id image = HGIFileState(journal.transactionFD, name, &st, error);
+          if (![image isEqual:c[old ? @"old" : @"new"]] || !HGIMatches(st, w[identityKey]))
+            return HGIFail(error, EPERM, @"Changed cleanup artifact retained");
+        }
+        struct stat verified = st;
+        w[intentKey] = @YES;
+        files[path] = w;
+        if (!HGIStore(journal, progress, files, dirs, error) || ![journal validateFence:error])
+          return NO;
+        if (fstatat(journal.transactionFD, name.fileSystemRepresentation, &st,
+                    AT_SYMLINK_NOFOLLOW) ||
+            !HGIMatches(st, w[identityKey]) || !S_ISREG(st.st_mode) || !HGIUnchanged(st, verified))
+          return HGIFail(error, EPERM, @"Cleanup artifact changed at unlink");
+        if (unlinkat(journal.transactionFD, name.fileSystemRepresentation, 0) ||
+            fsync(journal.transactionFD))
+          return HGIFail(error, errno, @"Artifact cleanup incomplete");
+      } else if (errno != ENOENT || ![w[intentKey] boolValue])
+        return HGIFail(error, EPERM, @"Cleanup artifact missing without durable intent");
+      w[doneKey] = @YES;
+      files[path] = w;
+      if (!HGIStore(journal, progress, files, dirs, error))
+        return NO;
+    }
+  }
+  // Immutable artifacts, manifest slots and the lease belong only to Journal.
+  return [journal validateFence:error];
 }

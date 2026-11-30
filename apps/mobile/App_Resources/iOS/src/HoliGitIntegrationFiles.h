@@ -1,17 +1,24 @@
-#import <Foundation/Foundation.h>
 #import "HoliGitIntegrationJournal.h"
+#import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 /// Publishes caller-authorized file changes using durable, single-use inode witnesses
 /// stored in journal progress. The observer runs synchronously after each durable phase.
 typedef void (^HoliGitIntegrationFilesObserver)(NSString *phase, NSString *path);
+/// Changes must equal plan.changes. Preflight durably records file and parent
+/// witnesses without mutating working entries. Progress namespaces files,
+/// filesPrepared and fileDirectories belong to this module; other fields survive.
 FOUNDATION_EXPORT BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
-    NSArray<NSDictionary *> *changes, NSError **error);
+                                                    NSArray<NSDictionary *> *changes,
+                                                    NSError **error);
 FOUNDATION_EXPORT BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal,
-    NSArray<NSDictionary *> *changes, HoliGitIntegrationFilesObserver _Nullable observer,
-    NSError **error);
+                                                NSArray<NSDictionary *> *changes,
+                                                HoliGitIntegrationFilesObserver _Nullable observer,
+                                                NSError **error);
+/// Resumes per-artifact cleanup without inspecting or changing working files.
+/// Immutable artifact cleanup belongs to Journal, not this module.
 FOUNDATION_EXPORT BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal,
-    NSError **error);
+                                                  NSError **error);
 
 NS_ASSUME_NONNULL_END
