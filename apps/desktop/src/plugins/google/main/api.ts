@@ -166,12 +166,14 @@ export class GoogleApi {
     }
     let res: Response
     try {
-      res = await untilGoogleAbort(signal, () =>
-        (this.#deps.fetch ?? globalThis.fetch)(full, {
+      res = await untilGoogleAbort(signal, () => {
+        this.#deps.assertRequest?.()
+        this.#deps.beforeRequest?.()
+        return (this.#deps.fetch ?? globalThis.fetch)(full, {
           headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
           signal,
-        }),
-      )
+        })
+      })
     } catch (error) {
       return readFailed(error)
     }
@@ -219,6 +221,7 @@ export class GoogleApi {
     validate?: () => Promise<void>,
     options?: GoogleRequestOptions & Partial<GoogleDispatchGate>,
   ): Promise<{ res: Response; signal: AbortSignal }> {
+    const isWrite = !['GET', 'HEAD'].includes(method.toUpperCase())
     const token = await this.#accessToken(options?.signal)
     this.#deps.beforeRequest?.()
     if (validate) await untilGoogleAbort(options?.signal, validate)
@@ -242,13 +245,16 @@ export class GoogleApi {
     let res: Response
     try {
       res = await untilGoogleAbort(signal, () => {
+        this.#deps.assertRequest?.()
+        options?.assertDispatch?.()
+        this.#deps.beforeRequest?.()
         dispatched = true
         return (this.#deps.fetch ?? globalThis.fetch)(url, { ...init, signal })
       })
     } catch (error) {
       // Validation and reservation happen before dispatch; only transport outcomes
       // can leave a write's remote result uncertain.
-      if (dispatched && (options?.reserveDispatch || this.#deps.assertRequest)) {
+      if (dispatched && isWrite) {
         throw new GoogleWriteUncertainError(error)
       }
       throw error
@@ -258,7 +264,7 @@ export class GoogleApi {
       const error = await classify(res, signal)
       options?.signal?.throwIfAborted()
       const uncertain =
-        (options?.reserveDispatch || this.#deps.assertRequest) &&
+        isWrite &&
         (error.status === 408 ||
           error.status >= 500 ||
           (method.toUpperCase() !== 'PATCH' && this.#deps.assertRequest && error.status === 404))
