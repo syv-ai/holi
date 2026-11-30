@@ -152,7 +152,7 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
             compact(context.terminals.snapshot(terminal).output).includes('youcanceledtherequest'),
           'native approval cancellation',
         )
-        expect(context.terminals.snapshot(terminal).inputs).toEqual(['\x1b'])
+        expect(context.terminals.snapshot(terminal).inputs).toEqual(['\r', '\x1b[B', '\r', '\x1b'])
         await context.sessions.stop(id)
         expect(context.sessions.sessions()).toEqual([])
         expect(attentionBeforeCancel).toBe('needs-you')
