@@ -4,6 +4,7 @@ const { builtinModules } = require('node:module')
 // Every shared module and parser dependency is explicitly reviewed here.
 const expected = [
   'markdown-move-links.ts',
+  'mobile-git-path-policy.ts',
   'mobile-path-safety.ts',
   'path-safety.ts',
   'vault-format.ts',
