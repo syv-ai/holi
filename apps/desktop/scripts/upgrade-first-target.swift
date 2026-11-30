@@ -376,6 +376,19 @@ func pressVisible(_ window: AXUIElement, pid: pid_t, names: Set<String>, roles: 
   return press(control.element, snapshot: snapshot)
 }
 
+private func pressWhenVisible(
+  _ window: AXUIElement, pid: pid_t, names: Set<String>, roles: Set<String>, deadline: Date
+) async -> Bool {
+  while Date() < deadline {
+    let snapshot = nodes(window, pid: pid, deadline: deadline)
+    if let control = uniqueControl(snapshot, names: names, roles: roles) {
+      return press(control.element, snapshot: snapshot)
+    }
+    try? await Task.sleep(nanoseconds: 150_000_000)
+  }
+  return false
+}
+
 func captureEvidence(_ window: AXUIElement, bounds: CGRect, pid: pid_t, directory: String, filename: String, expectedWindowID: CGWindowID? = nil) async -> Bool {
   do {
     let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -813,10 +826,15 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
     guard pressVisible(window, pid: r.pid, names: ["Meetings"], roles: [kAXButtonRole], deadline: providerDeadline) else {
       await providerFailure("meetings-navigation-unavailable")
     }
-    guard pressVisible(window, pid: r.pid, names: ["Profiles and speech service"], roles: [kAXButtonRole]) else {
+    guard await pressWhenVisible(
+      window, pid: r.pid, names: ["Profiles and speech service"],
+      roles: [kAXButtonRole, kAXPopUpButtonRole], deadline: providerDeadline
+    ) else {
       await providerFailure("speech-menu-unavailable")
     }
-    guard pressVisible(window, pid: r.pid, names: ["Speech service…"], roles: [kAXMenuItemRole], deadline: providerDeadline) else {
+    guard await pressWhenVisible(
+      window, pid: r.pid, names: ["Speech service…"], roles: [kAXMenuItemRole], deadline: providerDeadline
+    ) else {
       await providerFailure("speech-service-menu-item-unavailable")
     }
     while Date() < providerDeadline && !speechAsserted {
