@@ -2,6 +2,7 @@
 #import "HoliManagedIdentity.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <errno.h>
+#import <dirent.h>
 #import <fcntl.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -847,6 +848,71 @@ static BOOL HGIReserved(NSString *name) {
   }
   return [self validateFence:error];
 }
++ (BOOL)hasFinalizedOwnershipInDirectory:(int)directoryFD
+                                  base:(int)baseFD
+                              manifest:(NSDictionary *)manifest
+                                 error:(NSError **)error {
+  // Reuse the manifest reader's private schema and rotating-slot checks without
+  // opening the mutable adapter or acquiring its lease. Only metadata is read.
+  HoliGitIntegrationJournal *reader = [HoliGitIntegrationJournal new];
+  reader.uuid = manifest[@"uuid"];
+  reader.directoryFD = dup(directoryFD);
+  if (reader.directoryFD < 0 || ![reader loadManifest:error] ||
+      ![reader.manifest isEqual:manifest] || ![manifest[@"finalized"] boolValue])
+    return HGIFail(error, EPERM, @"Finalized ownership evidence is unavailable or changed");
+  NSDictionary *owners = manifest[@"owners"];
+  struct stat base, transaction, named, lease;
+  if (fstat(baseFD, &base) || !HGIMatches(base, owners[@"base"]) ||
+      fstat(directoryFD, &transaction) || !HGIMatches(transaction, owners[@"transaction"]) ||
+      fstatat(baseFD, [[@"txn-" stringByAppendingString:manifest[@"uuid"]] fileSystemRepresentation],
+              &named, AT_SYMLINK_NOFOLLOW) || !HGISame(transaction, named) ||
+      fstatat(directoryFD, "lease", &lease, AT_SYMLINK_NOFOLLOW) ||
+      !S_ISREG(lease.st_mode) || lease.st_nlink != 1 || !HGIMatches(lease, owners[@"lease"]))
+    return HGIFail(error, EPERM, @"Finalized journal namespace was replaced; retained");
+  for (NSDictionary *record in manifest[@"artifacts"]) {
+    NSString *name = record[@"name"];
+    struct stat artifact;
+    if (![manifest[@"artifactProgress"][name] isEqual:@"cleaned"] ||
+        ![manifest[@"artifactCleanup"][name] isKindOfClass:NSNumber.class] ||
+        fstatat(directoryFD, name.fileSystemRepresentation, &artifact, AT_SYMLINK_NOFOLLOW) == 0 ||
+        errno != ENOENT)
+      return HGIFail(error, EPERM, @"Recorded artifact is not cleaned and absent; retained");
+  }
+  // openat, not dup: a directory stream must not share another caller's offset.
+  int scan = openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  DIR *contents = scan >= 0 ? fdopendir(scan) : NULL;
+  if (!contents) {
+    if (scan >= 0) close(scan);
+    return HGIFail(error, errno, @"Cannot inspect finalized journal entries");
+  }
+  BOOL ok = YES;
+  while (YES) {
+    errno = 0;
+    struct dirent *entry = readdir(contents);
+    if (!entry) { if (errno) ok = NO; break; }
+    NSString *name = [NSString stringWithUTF8String:entry->d_name];
+    if (!name || ![@[@".", @"..", @"manifest.json", @"manifest.tmp", @"lease"] containsObject:name]) {
+      ok = NO;
+      break;
+    }
+  }
+  closedir(contents);
+  // Re-fence both manifest names and the namespace after scanning. Changes
+  // during enumeration cannot turn a partial directory view into an all-clear.
+  struct stat finalTransaction, finalLease, finalBase;
+  ok = ok && [reader loadManifest:error] && [reader.manifest isEqual:manifest] &&
+       fstat(directoryFD, &finalTransaction) == 0 && HGISame(transaction, finalTransaction) &&
+       transaction.st_mtimespec.tv_sec == finalTransaction.st_mtimespec.tv_sec &&
+       transaction.st_mtimespec.tv_nsec == finalTransaction.st_mtimespec.tv_nsec &&
+       transaction.st_ctimespec.tv_sec == finalTransaction.st_ctimespec.tv_sec &&
+       transaction.st_ctimespec.tv_nsec == finalTransaction.st_ctimespec.tv_nsec &&
+       fstat(baseFD, &finalBase) == 0 && HGISame(base, finalBase) &&
+       fstatat(baseFD, [[@"txn-" stringByAppendingString:manifest[@"uuid"]] fileSystemRepresentation],
+               &named, AT_SYMLINK_NOFOLLOW) == 0 && HGISame(finalTransaction, named) &&
+       fstatat(directoryFD, "lease", &finalLease, AT_SYMLINK_NOFOLLOW) == 0 &&
+       HGIUnchanged(lease, finalLease);
+  return ok ? YES : HGIFail(error, EPERM, @"Unknown or changed finalized remnants retained");
+}
 - (BOOL)finalizeCompleted:(NSError **)error {
   if (![self readState:error])
     return NO;
@@ -858,6 +924,11 @@ static BOOL HGIReserved(NSString *name) {
   }
   // Retain the two bounded manifest slots and lease as completion evidence.
   // Repeated finalization can resume after every artifact unlink or phase write.
-  return [self cleanupRecordedArtifacts:error];
+  return [self cleanupRecordedArtifacts:error] &&
+         [HoliGitIntegrationJournal hasFinalizedOwnershipInDirectory:_directoryFD
+                                                              base:_baseFD
+                                                          manifest:_manifest
+                                                             error:error] &&
+         [self validateFence:error];
 }
 @end

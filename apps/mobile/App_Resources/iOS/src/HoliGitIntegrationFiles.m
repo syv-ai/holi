@@ -1,5 +1,6 @@
 #import "HoliGitIntegrationFiles.h"
 #import <errno.h>
+#import <dirent.h>
 #import <fcntl.h>
 #import <git2.h>
 #import <limits.h>
@@ -341,6 +342,103 @@ static BOOL HGISourceStatus(HoliGitIntegrationJournal *journal, NSDictionary *c,
   }
   return YES;
 }
+// Inventory a directory-to-file replacement using entry metadata only. Never
+// open a leaf for its bytes: even one unknown descendant refuses the entire
+// transition before any tracked inode can be displaced.
+static BOOL HGIReplacementInventory(HoliGitIntegrationJournal *journal, NSString *path,
+                                    int parent, NSString *leaf, NSArray *changes,
+                                    NSMutableDictionary *dirs, BOOL capture, NSError **error) {
+  struct stat named, opened, final;
+  int fd = openat(parent, leaf.fileSystemRepresentation,
+                  O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  BOOL ok = fd >= 0 && fstat(fd, &opened) == 0 &&
+            fstatat(parent, leaf.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+            HGISame(opened, named);
+  NSDictionary *w = dirs[path];
+  if (ok && !w && capture) {
+    dirs[path] = @{@"identity":HGIIdentity(opened), @"original":@YES};
+    w = dirs[path];
+  }
+  ok = ok && w && [w[@"original"] boolValue] && ![w[@"removed"] boolValue] &&
+       HGIMatches(opened, w[@"identity"]);
+  int scan = ok ? openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+  DIR *entries = scan >= 0 ? fdopendir(scan) : NULL;
+  if (!entries && scan >= 0) close(scan);
+  ok = ok && entries != NULL;
+  while (ok) {
+    errno = 0;
+    struct dirent *entry = readdir(entries);
+    if (!entry) { if (errno) ok = NO; break; }
+    NSString *name = [NSString stringWithUTF8String:entry->d_name];
+    if ([name isEqual:@"."] || [name isEqual:@".."]) continue;
+    if (!HGIName(name)) { ok = NO; break; }
+    NSString *child = [path stringByAppendingFormat:@"/%@", name];
+    BOOL file = NO, directory = NO;
+    for (NSDictionary *c in changes) {
+      if (c[@"old"] == NSNull.null || c[@"new"] != NSNull.null) continue;
+      if ([c[@"path"] isEqual:child]) file = YES;
+      if ([c[@"path"] hasPrefix:[child stringByAppendingString:@"/"]]) directory = YES;
+    }
+    struct stat st;
+    if ((!file && !directory) ||
+        fstatat(fd, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW)) { ok = NO; break; }
+    if (S_ISDIR(st.st_mode) && directory && HGIPath(child))
+      ok = HGIReplacementInventory(journal, child, fd, name, changes, dirs, capture, error);
+    else
+      ok = file && S_ISREG(st.st_mode) && st.st_nlink == 1;
+  }
+  if (entries) closedir(entries);
+  ok = ok && fstat(fd, &final) == 0 && HGISame(opened, final) &&
+       opened.st_mtimespec.tv_sec == final.st_mtimespec.tv_sec &&
+       opened.st_mtimespec.tv_nsec == final.st_mtimespec.tv_nsec &&
+       opened.st_ctimespec.tv_sec == final.st_ctimespec.tv_sec &&
+       opened.st_ctimespec.tv_nsec == final.st_ctimespec.tv_nsec &&
+       fstatat(parent, leaf.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+       HGISame(final, named) && [journal validateFence:error];
+  if (fd >= 0) close(fd);
+  return ok ? YES : HGIFail(error, EBUSY, @"Unknown or changed replacement directory entry retained");
+}
+static BOOL HGIPreflightEntryMetadata(HoliGitIntegrationJournal *journal, NSArray *changes,
+                                     NSDictionary *files, NSMutableDictionary *dirs,
+                                     BOOL capture, NSError **error) {
+  for (NSDictionary *c in changes) {
+    NSString *path = c[@"path"], *leaf = nil;
+    int parent = HGIParent(journal, path, dirs, capture, &leaf, error);
+    if (parent < 0) {
+      if (errno == ENOENT || errno == ENOTDIR) continue; // replay is witnessed below
+      return NO;
+    }
+    struct stat st;
+    if (fstatat(parent, leaf.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW)) {
+      int saved = errno; close(parent);
+      if (saved == ENOENT) continue;
+      return HGIFail(error, saved, @"Cannot inspect preflight entry metadata");
+    }
+    NSDictionary *w = files[path];
+    BOOL ok;
+    if (S_ISDIR(st.st_mode) && c[@"old"] == NSNull.null && c[@"new"] != NSNull.null) {
+      BOOL replacement = NO;
+      for (NSDictionary *descendant in changes)
+        if (descendant[@"old"] != NSNull.null && descendant[@"new"] == NSNull.null &&
+            [descendant[@"path"] hasPrefix:[path stringByAppendingString:@"/"]]) replacement = YES;
+      ok = replacement && (!w || HGIMatches(st, w[@"oldDirectoryIdentity"])) &&
+           HGIReplacementInventory(journal, path, parent, leaf, changes, dirs, capture, error);
+    } else if (S_ISDIR(st.st_mode)) {
+      ok = w && [w[@"displaced"] boolValue] && dirs[path] &&
+           ![dirs[path][@"original"] boolValue] && HGIMatches(st, dirs[path][@"identity"]);
+    } else {
+      // An untracked/replaced leaf is refused without hashing its contents.
+      id owner = [w[@"displaced"] boolValue] || c[@"old"] == NSNull.null
+                     ? w[@"scratchIdentity"] : w[@"oldIdentity"];
+      BOOL authorized = c[@"old"] != NSNull.null || [w[@"consumeIntent"] boolValue];
+      ok = S_ISREG(st.st_mode) && st.st_nlink == 1 && authorized &&
+           (!w || (owner && HGIMatches(st, owner)));
+    }
+    close(parent);
+    if (!ok) return HGIFail(error, EBUSY, @"Unowned or changed preflight entry retained");
+  }
+  return YES;
+}
 BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
                                   NSArray<NSDictionary *> *changes, NSError **error) {
   if (!journal || !HGIPlan(journal, changes, error))
@@ -417,6 +515,10 @@ BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
                                                             error:error];
   if (!manifestBytes || manifestBytes.length > 8 * 1024 * 1024)
     return HGIFail(error, EFBIG, @"Plan expansion exceeds durable manifest budget");
+  // Inspect the entire replacement inventory before reading any leaf bytes.
+  // Capture nested directory identities too, so cleanup never adopts a new name.
+  if (!HGIPreflightEntryMetadata(journal, changes, files, dirs,
+                                 ![p[@"filesPrepared"] boolValue], error)) return NO;
   // Capture all original parent chains before any displacement, including the
   // directory leaf of a directory-to-file transition.
   for (NSDictionary *c in changes) {
@@ -442,15 +544,11 @@ BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
     }
     if (!files[path]) {
       if ([current isEqual:@"directory"]) {
-        BOOL trackedDirectory = NO;
-        for (NSDictionary *descendant in changes)
-          if (descendant[@"old"] != NSNull.null &&
-              [descendant[@"path"] hasPrefix:[path stringByAppendingString:@"/"]])
-            trackedDirectory = YES;
-        if (!trackedDirectory || c[@"old"] != NSNull.null || c[@"new"] == NSNull.null)
-          return HGIFail(error, EBUSY, @"Untracked directory obstructs a file change");
-        dirs[path] = @{@"identity" : HGIIdentity(st), @"original" : @YES};
-        w[@"oldDirectoryIdentity"] = HGIIdentity(st);
+        NSDictionary *directory = dirs[path];
+        if (c[@"old"] != NSNull.null || c[@"new"] == NSNull.null ||
+            ![directory[@"original"] boolValue] || !HGIMatches(st, directory[@"identity"]))
+          return HGIFail(error, EBUSY, @"Uninventoried or replaced directory obstructs a file change");
+        w[@"oldDirectoryIdentity"] = directory[@"identity"];
       } else if (c[@"old"] != NSNull.null) {
         if (![current isEqual:c[@"old"]])
           return HGIFail(error, EBUSY, @"Working content differs from authorized old image");
