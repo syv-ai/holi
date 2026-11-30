@@ -1,8 +1,6 @@
 import {
-  isInIgnoredDir,
-  isLocalOnlyPath,
+  mobileGitPathPolicy,
   isRemote,
-  isSecretPath,
   shownPathOrNull,
   vaultRelPath,
   type VaultRelPath,
@@ -31,11 +29,23 @@ export type ManagedWorkingCopyIdentity = {
   retainedAcquisitions?: string[]
 }
 
-export type WorkingCopyRefusal = { code: string; message: string }
+type NativeErrorDetails = {
+  code: number
+  domain: string
+  message: string
+  underlying?: NativeErrorDetails
+}
+export type WorkingCopyRefusal = {
+  code: string
+  message: string
+  recoveryNeeded?: boolean
+  transactionPath?: string
+  nativeError?: NativeErrorDetails
+}
 
 /** Semantic native transport seam: implementations own safe preparation and durable identity checks. */
 export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
-  /** Runs recoverMoves directly while the caller holds the canonical-root lock. */
+  /** Verify the retained identity, then recover integration, moves and acquisition under the root lock. */
   recover(
     root: string,
     expected: { remote: string; branch: string; nativeId?: string },
@@ -92,11 +102,9 @@ export interface NativeWorkingCopy {
 }
 
 function safePath(raw: string): VaultRelPath | null {
+  if (mobileGitPathPolicy(raw) !== 1) return null
   const shown = shownPathOrNull(raw)
-  if (!shown) return null
-  const path = vaultRelPath(shown)
-  if (isSecretPath(path) || isLocalOnlyPath(path) || isInIgnoredDir(path)) return null
-  return path
+  return shown ? vaultRelPath(shown) : null
 }
 
 /** Prepare a complete native tree after storage recovery, refusing ambiguous or unsafe candidates. */
@@ -114,27 +122,12 @@ export async function prepareWorkingCopyTree(
       !identity.remotes.includes(vault.remote)
     )
       throw new Error('Working copy identity does not match vault')
-    const policy = (raw: string): number => {
-      try {
-        const path = vaultRelPath(raw)
-        if (path !== raw) return -1
-        const folded = vaultRelPath(raw.normalize('NFC').toLocaleLowerCase('en-US'))
-        if (
-          isSecretPath(path) ||
-          isLocalOnlyPath(path) ||
-          isInIgnoredDir(path) ||
-          isSecretPath(folded) ||
-          isLocalOnlyPath(folded) ||
-          isInIgnoredDir(folded) ||
-          path.split('/').some((part) => /^\.holi-storage-/i.test(part))
-        )
-          return 0
-        return 1
-      } catch {
-        return -1
-      }
-    }
-    const result = await native.prepareWorkingCopyTree(root, vault.remote, vault.branch, policy)
+    const result = await native.prepareWorkingCopyTree(
+      root,
+      vault.remote,
+      vault.branch,
+      mobileGitPathPolicy,
+    )
     if (
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(result.treeOID) ||
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(result.parentOID) ||
@@ -270,7 +263,14 @@ export function createWorkingCopy(
     async status(): Promise<WorkingCopyStatus> {
       const root = await rootPath()
       return withVaultLock(root, async () => {
-        if (await native.recoveryPending(root)) throw new Error('Vault recovery is pending')
+        if (await native.recoveryPending(root))
+          throw Object.assign(new Error('Vault recovery is pending'), {
+            refusal: {
+              code: 'recovery-needed',
+              message: 'Vault recovery is pending',
+              recoveryNeeded: true,
+            },
+          })
         const identity = await native.identity(root)
         if (
           !identity.attached ||

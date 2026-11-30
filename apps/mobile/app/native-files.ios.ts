@@ -1,5 +1,9 @@
 import { knownFolders } from '@nativescript/core'
 import { isInIgnoredDir, isLocalOnlyPath, isSecretPath } from '@holi/shared/mobile-path-safety'
+import {
+  recoverNativeIntegration,
+  nativeIntegrationRecoveryPending,
+} from './native-integration.ios'
 import { nativeIO } from './native-posix.ios'
 import { legacyStagingDirectory, stagingDirectory, stageNamePattern } from './storage-staging'
 import type { Entry, NativeFiles } from './native-files'
@@ -7,6 +11,7 @@ import type { Entry, NativeFiles } from './native-files'
 type Fault = 'stage-open' | 'stage-write' | 'stage-sync' | 'stage-close' | 'publish'
 interface NativeOptions {
   fault?: Fault
+  onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
   staged?: (event: { root: string; relative: string; stage: string }) => Promise<void>
 }
 
@@ -155,6 +160,12 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
     }
   }
   return {
+    async recoverIntegration(root) {
+      recoverNativeIntegration(root, options.onNativeIntegrationCheckpoint)
+    },
+    async integrationRecoveryPending(root) {
+      return nativeIntegrationRecoveryPending(root)
+    },
     operationId: () => NSUUID.UUID().UUIDString.toLowerCase(),
     async canonicalRoot(root) {
       return nativeIO.canonical(root)

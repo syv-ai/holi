@@ -1,0 +1,324 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+vi.mock('@nativescript/core', () => ({ knownFolders: {} }))
+vi.mock('../app/native-files.ios', async () => {
+  const { createNodeFiles } = await import('./native-files-node')
+  return { nativeFiles: createNodeFiles() }
+})
+
+import { createManagedWorkingCopyIOS } from '../app/managed-working-copy.ios'
+import { nativeWorkingCopy } from '../app/native-working-copy.ios'
+import { createWorkingCopy } from '../app/working-copy'
+
+// Foundation collections intentionally are not JS arrays/objects. This double models
+// the synchronous metadata/block/NSError contract, not native crash durability or Git.
+class NativeArray {
+  constructor(readonly values: unknown[] = []) {}
+  get count() {
+    return this.values.length
+  }
+  objectAtIndex(index: number) {
+    return this.values[index]
+  }
+  addObject(value: unknown) {
+    this.values.push(value)
+  }
+  static alloc() {
+    return new NativeArray()
+  }
+  init() {
+    return this
+  }
+}
+class NativeDictionary {
+  constructor(readonly values: Record<string, unknown>) {}
+  get allKeys() {
+    return new NativeArray(Object.keys(this.values))
+  }
+  objectForKey(key: string) {
+    return this.values[key]
+  }
+}
+class NativeNumber {
+  constructor(readonly intValue: number) {}
+  get boolValue() {
+    return Boolean(this.intValue)
+  }
+}
+class ErrorReference {
+  value: NativeError | undefined
+}
+type NativeError = {
+  code: number
+  domain: string
+  localizedDescription: string
+  userInfo: NativeDictionary
+}
+type Authorize = (plan: NativeDictionary) => NativeArray | null
+type Checkpoint = ((phase: string, path: string) => void) | null
+const dict = (values: Record<string, unknown>) => new NativeDictionary(values)
+const nativeError = (message: string, recovery = false): NativeError => ({
+  code: recovery ? 16 : 22,
+  domain: recovery ? 'HoliGitIntegration' : 'HoliManagedIdentity',
+  localizedDescription: message,
+  userInfo: dict(
+    recovery
+      ? {
+          recoveryNeeded: new NativeNumber(1),
+          transactionPath: '.git/holi-integrations/retained',
+          NSUnderlyingError: nativeError('Ownership changed'),
+        }
+      : {},
+  ),
+})
+const identity = () => ({ remote: 'holi/vault', branch: 'main', nativeId: 'checkout-1' })
+const tree = (paths: string[]) =>
+  dict(
+    Object.fromEntries(
+      paths.map((path) => [path, dict({ mode: new NativeNumber(0o100644), oid: 'a'.repeat(40) })]),
+    ),
+  )
+const plan = (oldPaths = ['note.md'], newPaths = ['note.md']) =>
+  dict({
+    oldEntries: tree(oldPaths),
+    newEntries: tree(newPaths),
+    requiredPaths: new NativeArray([...new Set([...oldPaths, ...newPaths])]),
+  })
+
+let base: string
+let binding: ReturnType<typeof identity>
+let incoming: NativeDictionary
+let pending: NativeDictionary | undefined
+let outcome: 'noop' | 'already-contained' | 'fast-forward'
+let recoveryFailure: boolean
+let probeFailure: boolean
+let published: string[]
+
+function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
+  const paths = authorize(metadata)
+  const required = metadata.objectForKey('requiredPaths') as NativeArray
+  return (
+    paths instanceof NativeArray &&
+    new Set(paths.values).size === paths.count &&
+    paths.count === required.count &&
+    required.values.every((path) => paths.values.includes(path))
+  )
+}
+
+beforeEach(async () => {
+  base = await mkdtemp('/tmp/holi-managed-ios-')
+  await writeFile(join(base, 'note.md'), 'before')
+  binding = identity()
+  incoming = plan()
+  pending = undefined
+  outcome = 'fast-forward'
+  recoveryFailure = false
+  probeFailure = false
+  published = []
+  vi.stubGlobal('NSDictionary', NativeDictionary)
+  vi.stubGlobal('NSArray', NativeArray)
+  vi.stubGlobal('NSMutableArray', NativeArray)
+  vi.stubGlobal('NSNumber', NativeNumber)
+  vi.stubGlobal('NSString', class {})
+  vi.stubGlobal('NSUnderlyingErrorKey', 'NSUnderlyingError')
+  vi.stubGlobal('NSUUID', { UUID: () => ({ UUIDString: 'test-run' }) })
+  vi.stubGlobal('interop', { Reference: ErrorReference })
+  const client = {
+    init() {
+      return this
+    },
+    initWithOwnerRepositoryNameEndpointError() {
+      return this
+    },
+    canonicalRootError(root: string) {
+      return root
+    },
+    managedIdentityError() {
+      return dict(binding)
+    },
+    integrationRecoveryPendingError(_root: string, error: ErrorReference) {
+      if (probeFailure) error.value = nativeError('Unsafe integration namespace')
+      return probeFailure ? false : Boolean(pending)
+    },
+    recoverIntegrationAuthorizeCheckpointError(
+      root: string,
+      authorize: Authorize,
+      checkpoint: Checkpoint,
+      error: ErrorReference,
+    ) {
+      if (!pending) return true
+      if (!authorized(pending, authorize) || recoveryFailure) {
+        error.value = nativeError('Recovery requires inspection', true)
+        return false
+      }
+      checkpoint?.('recovery-write', 'note.md')
+      writeFileSync(join(root, 'note.md'), 'recovered')
+      pending = undefined
+      return true
+    },
+    runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError() {
+      return dict({ success: true })
+    },
+    integrateManagedIdentityAuthorizeCheckpointError(
+      root: string,
+      expectedJSON: string,
+      authorize: Authorize,
+      checkpoint: Checkpoint,
+      error: ErrorReference,
+    ) {
+      const expected = JSON.parse(expectedJSON) as Record<string, unknown>
+      if (
+        Object.keys(expected).length !== 3 ||
+        Object.entries(binding).some(([key, value]) => expected[key] !== value) ||
+        pending
+      ) {
+        error.value = nativeError('Managed identity or recovery state changed')
+        return null
+      }
+      if (!authorized(incoming, authorize)) {
+        error.value = nativeError('Integration authorization denied')
+        return null
+      }
+      if (outcome === 'fast-forward') {
+        checkpoint?.('integration-write', 'note.md')
+        writeFileSync(join(root, 'note.md'), 'integrated')
+      }
+      return dict({ outcome })
+    },
+    committedEntriesHistoryError() {
+      const entries = incoming.objectForKey('newEntries') as NativeDictionary
+      return dict({
+        entries: new NativeArray(
+          Object.keys(entries.values).map((path) => dict({ path, kind: 'file' })),
+        ),
+      })
+    },
+    publishManagedPlanUsernamePasswordError(root: string) {
+      published.push(readFileSync(join(root, 'note.md'), 'utf8'))
+      return dict({ success: true })
+    },
+  }
+  vi.stubGlobal('HoliNativeGit', { alloc: () => client })
+  vi.stubGlobal('HoliManagedIdentity', {
+    alloc: () => ({ init: () => ({ readIdentityAtRootError: () => dict(binding) }) }),
+  })
+  vi.stubGlobal('HoliManagedAcquisition', {
+    alloc: () => ({
+      init: () => ({
+        rootKeyAtTargetError: (root: string) => root,
+        receiptsAtTargetError: () =>
+          dict({ receipts: new NativeArray(), refusals: new NativeArray() }),
+      }),
+    }),
+  })
+})
+
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  await rm(base, { recursive: true, force: true })
+})
+const copy = (checkpoint?: (phase: string, path: string) => void) =>
+  createManagedWorkingCopyIOS({ ...identity(), root: base }, 'token', {
+    onNativeIntegrationCheckpoint: checkpoint,
+  })
+
+it.each(['noop', 'already-contained', 'fast-forward'] as const)(
+  'accepts the native %s receipt through fetch-and-integrate',
+  async (selected) => {
+    outcome = selected
+    const checkpoints: string[] = []
+    await expect(
+      copy((phase, path) => {
+        checkpoints.push(`${phase}:${path}`)
+      }).fetchAndIntegrate(),
+    ).resolves.toBeUndefined()
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe(
+      selected === 'fast-forward' ? 'integrated' : 'before',
+    )
+    expect(checkpoints).toEqual(selected === 'fast-forward' ? ['integration-write:note.md'] : [])
+  },
+)
+
+it.each([
+  { oldPaths: ['.ENV'], newPaths: ['note.md'] },
+  { oldPaths: ['note.md'], newPaths: ['private.LOCAL.md'] },
+  { oldPaths: ['note.md'], newPaths: ['Folder/a.md', 'folder/b.md'] },
+])(
+  'refuses unsafe old/new metadata without applying integration',
+  async ({ oldPaths, newPaths }) => {
+    incoming = plan(oldPaths, newPaths)
+    await expect(copy().fetchAndIntegrate()).rejects.toMatchObject({
+      refusal: { code: 'protected-content' },
+      cause: expect.any(Error),
+    })
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+  },
+)
+
+it('authorizes committed publication history with the same protected-path and alias policy', async () => {
+  incoming = plan(['note.md'], ['Notes/a.md', 'notes/b.md'])
+  await expect(copy().publish()).rejects.toMatchObject({
+    refusal: { code: 'protected-content' },
+    cause: expect.any(Error),
+  })
+  expect(published).toEqual([])
+})
+
+it('replays an existing integration offline and delivers the synchronous recovery checkpoint before publication', async () => {
+  pending = plan()
+  const checkpoints: string[] = []
+  await copy((phase, path) => {
+    checkpoints.push(`${phase}:${path}`)
+  }).publish()
+  expect(published).toEqual(['recovered'])
+  expect(checkpoints).toEqual(['recovery-write:note.md'])
+})
+
+it('retains recovery-needed and underlying ownership details when replay refuses later publication', async () => {
+  pending = plan()
+  recoveryFailure = true
+  await expect(copy().publish()).rejects.toMatchObject({
+    refusal: {
+      code: 'recovery-needed',
+      recoveryNeeded: true,
+      transactionPath: '.git/holi-integrations/retained',
+      nativeError: {
+        domain: 'HoliGitIntegration',
+        underlying: { domain: 'HoliManagedIdentity', code: 22 },
+      },
+    },
+  })
+  expect(published).toEqual([])
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})
+
+it('preserves both the shared authorization denial and recovery-needed evidence', async () => {
+  pending = plan(['note.md'], ['.env'])
+  await expect(copy().publish()).rejects.toMatchObject({
+    refusal: { code: 'recovery-needed', recoveryNeeded: true },
+    cause: expect.any(Error),
+  })
+  expect(published).toEqual([])
+})
+
+it('does not recover a replacement checkout through a stale handle', async () => {
+  const handle = copy()
+  await handle.acquire()
+  binding = { ...binding, nativeId: 'replacement' }
+  pending = plan()
+  await expect(handle.publish()).rejects.toMatchObject({ refusal: { code: 'stale' } })
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+  expect(published).toEqual([])
+})
+
+it('treats a false readonly native probe with NSError as a refusal, not an all-clear', async () => {
+  probeFailure = true
+  const status = createWorkingCopy(nativeWorkingCopy, { ...identity(), root: base })
+  await expect(status.status()).rejects.toMatchObject({
+    refusal: { nativeError: { domain: 'HoliManagedIdentity', code: 22 } },
+  })
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})

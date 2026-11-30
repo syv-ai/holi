@@ -9,6 +9,23 @@ declare class HoliNativeGit extends NSObject {
     endpoint: string,
     error: interop.Pointer | interop.Reference<NSError>,
   ): HoliNativeGit | null
+  integrateManagedIdentityAuthorizeCheckpointError(
+    root: string,
+    identity: string,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    checkpoint: ((phase: string, path: string) => void) | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
+  recoverIntegrationAuthorizeCheckpointError(
+    root: string,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    checkpoint: ((phase: string, path: string) => void) | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): boolean
+  integrationRecoveryPendingError(
+    root: string,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): boolean
   embeddedVersion(): string
   managedIdentityError(
     root: string,
