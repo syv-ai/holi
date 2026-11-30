@@ -464,6 +464,49 @@ describe('sessions Holi runs', () => {
     expect(reopened.sessions.sessions()[0]?.id).toBe(started.sessionId)
   })
 
+  it('preserves Codex history until a reopened session binds its native conversation', async () => {
+    let history: import('../main/claude/listing').SessionSummary[] = []
+    const store = {
+      read: async () => history,
+      write: async (rows: typeof history) => {
+        history = rows
+      },
+    }
+    const first = setup('codex', store)
+    const started = await first.sessions.start('codex', {}, () => true)
+    if (!started.ok) throw new Error(started.message)
+    const originalId = '123e4567-e89b-42d3-a456-426614174000'
+    const firstGeneration = first.opened[0]?.command?.env.HOLI_AGENT_GENERATION
+    if (!firstGeneration) throw new Error('Codex generation missing')
+    expect(
+      first.sessions.bindConversation('codex', started.sessionId, firstGeneration, originalId),
+    ).toBe(true)
+    await first.sessions.stop(started.sessionId)
+
+    const reopened = setup('codex', store)
+    const opening = reopened.sessions.reopen(started.sessionId, {}, () => true)
+    await vi.waitFor(() => expect(reopened.opened).toHaveLength(1))
+    expect(await opening).toMatchObject({ ok: true })
+    await reopened.sessions.stop(started.sessionId)
+    expect(await reopened.sessions.past()).toEqual([
+      expect.objectContaining({ id: started.sessionId, conversationId: originalId }),
+    ])
+
+    const bound = setup('codex', store)
+    const reopenedBound = await bound.sessions.reopen(started.sessionId, {}, () => true)
+    expect(reopenedBound).toMatchObject({ ok: true })
+    const generation = bound.opened[0]?.command?.env.HOLI_AGENT_GENERATION
+    if (!generation) throw new Error('Codex generation missing')
+    const actualId = '223e4567-e89b-42d3-a456-426614174000'
+    expect(bound.sessions.bindConversation('codex', started.sessionId, generation, actualId)).toBe(
+      true,
+    )
+    await bound.sessions.stop(started.sessionId)
+    expect(await bound.sessions.past()).toEqual([
+      expect.objectContaining({ id: started.sessionId, conversationId: actualId }),
+    ])
+  })
+
   it('keeps a quickly exited reopened conversation in History', async () => {
     let history: import('../main/claude/listing').SessionSummary[] = []
     const store = {

@@ -88,6 +88,12 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
       expect(started.ok).toBe(true)
       const terminal = context.sessions.terminalOf(id)
       if (!terminal) throw new Error('Production host did not attach a terminal')
+      await nativeUntil(
+        () =>
+          context.snapshot().native[0]?.generation !== undefined &&
+          context.snapshot().native[0]?.generation === context.providerLaunches[0]?.generation,
+        'native launch identity',
+      )
       expect(context.providerLaunches[0]).toMatchObject({ session: id })
       expect(context.providerLaunches[0]?.generation).toBe(context.snapshot().native[0]?.generation)
       return terminal

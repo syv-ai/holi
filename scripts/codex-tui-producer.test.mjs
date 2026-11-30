@@ -16,7 +16,7 @@ function protocol() {
     const conversationId = `conversation-${serial}`
     return {
       removed: true,
-      requests: [{ modelRequest: { input: [] } }],
+      requestCount: 1,
       received: [
         {
           body: JSON.stringify({
@@ -78,6 +78,8 @@ test('complete synthetic wire protocol validates consumer evidence and final set
   const { proof, identity } = protocol()
   assert.equal(inspect(proof, identity).complete, true)
   assert.equal(inspect(proof, identity).settled, true)
+  proof.scenarios[0].contexts[0].requestCount = 0
+  assert.equal(inspect(proof, identity).complete, false)
 })
 
 test('partial or skipped scenarios cannot establish acceptance even with a settlement receipt', () => {
