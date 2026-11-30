@@ -281,7 +281,9 @@ export async function runManagedIOSScenarios({
       }
       await sleep(100, undefined, { signal })
     }
-    throw new Error(`Managed app evidence timed out: ${path}`)
+    throw Object.assign(new Error(`Managed app evidence timed out: ${path}`), {
+      timedOut: true,
+    })
   }
   const request = async (name, action, target, options = {}) => {
     await stop()

@@ -27,7 +27,7 @@ import {
 } from './host-checks.mjs'
 import { captureStorageEvidence, readBoundedJson } from './storage-evidence.mjs'
 import { bootSimulator, cleanupSimulator } from './simulator-boot.mjs'
-import { createPhaseReceipts } from './ios-phase-receipts.mjs'
+import { createPhaseReceipts, phaseOutcomeForError } from './ios-phase-receipts.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
 import { createWorkingCopyFixture, verifyWorkingCopyUnchanged } from './working-copy-fixture.mjs'
@@ -104,8 +104,8 @@ try {
   await phaseReceipts.finish()
 
   // Force a fresh unsigned build. Never touch desktop/out or use Electron.
-  await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
   await phaseReceipts.start('native-build')
+  await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
   await command('pnpm', ['run', 'build:ios'], {
     timeout: 600_000,
     log: join(artifacts, 'build.log'),
@@ -361,7 +361,9 @@ try {
       }
       await sleep(100, undefined, { signal: controller.signal })
     }
-    throw new Error(`Timed out waiting for owned evidence: ${path}`)
+    throw Object.assign(new Error(`Timed out waiting for owned evidence: ${path}`), {
+      timedOut: true,
+    })
   }
   const normalProcess = await launchPhase(workingCopyOnly ? 'working-copy' : 'normal')
   const report = await waitJson(reportPath, normalProcess)
@@ -873,11 +875,7 @@ try {
   }
   await phaseReceipts.finish()
 } catch (error) {
-  const outcome = controller.signal.aborted
-    ? 'interrupted'
-    : /timed? out|timeout/i.test(String(error))
-      ? 'timed-out'
-      : 'failed'
+  const outcome = phaseOutcomeForError(error, controller.signal.aborted)
   await phaseReceipts.failActive(outcome).catch(() => {})
   await writeFile(
     join(artifacts, 'failure.json'),
@@ -957,18 +955,16 @@ try {
   }
   if (simulator) {
     cleanupFailures.push(...(await cleanupSimulator({ simulator, artifacts })))
-    if (cleanupFailures.length)
-      console.error(`Simulator cleanup failed: ${cleanupFailures.join('\n')}`)
   }
   process.removeListener('SIGINT', interrupt)
   process.removeListener('SIGTERM', interrupt)
-  if (phaseReceipts) {
-    try {
-      await phaseReceipts.finish({ outcome: cleanupFailures.length ? 'failed' : 'completed' })
-    } catch (error) {
-      cleanupFailures.push(`Phase receipt cleanup: ${String(error)}`)
-    }
+  try {
+    await phaseReceipts.finish({ outcome: cleanupFailures.length ? 'failed' : 'completed' })
+  } catch (error) {
+    cleanupFailures.push(`Phase receipt cleanup: ${String(error)}`)
   }
+  if (cleanupFailures.length)
+    console.error(`Simulator cleanup failed: ${cleanupFailures.join('\n')}`)
 }
 if (cleanupFailures.length) throw new Error('Simulator cleanup did not complete')
 

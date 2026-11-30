@@ -11,6 +11,10 @@ const phaseNames = new Set([
 ])
 const outcomes = new Set(['completed', 'failed', 'timed-out', 'interrupted'])
 
+export function phaseOutcomeForError(error, interrupted = false) {
+  return interrupted ? 'interrupted' : error?.timedOut === true ? 'timed-out' : 'failed'
+}
+
 export function createPhaseReceipts({ artifacts, runId, now = Date.now }) {
   const path = join(artifacts, 'phase-receipts.json')
   const temporaryPath = `${path}.tmp`
@@ -20,11 +24,12 @@ export function createPhaseReceipts({ artifacts, runId, now = Date.now }) {
 
   const persist = () => {
     const snapshot = JSON.stringify({ schemaVersion: 1, runId, phases }, null, 2)
-    write = write.then(async () => {
+    const operation = write.then(async () => {
       await writeFile(temporaryPath, snapshot, { mode: 0o600 })
       await rename(temporaryPath, path)
     })
-    return write
+    write = operation.catch(() => {})
+    return operation
   }
 
   return {

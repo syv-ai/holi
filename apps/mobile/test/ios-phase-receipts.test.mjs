@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'vitest'
-import { createPhaseReceipts } from '../scripts/ios-phase-receipts.mjs'
+import { runCommand } from '../scripts/host-checks.mjs'
+import { createPhaseReceipts, phaseOutcomeForError } from '../scripts/ios-phase-receipts.mjs'
 
 const directories = []
 
@@ -42,6 +43,45 @@ test('phase receipts retain completed durations and the latest started phase', a
     },
     { name: 'native-build', status: 'started', startedAt: 130 },
   ])
+})
+
+test('phase receipts resume persistence after a failed artifact write', async () => {
+  const directory = await receiptDirectory()
+  const artifacts = join(directory, 'missing')
+  const receipts = createPhaseReceipts({ artifacts, runId: 'run-recovery' })
+
+  await assert.rejects(receipts.start('native-build'))
+  await mkdir(artifacts)
+  await receipts.failActive()
+  await receipts.start('cleanup')
+  await receipts.finish()
+
+  const receipt = JSON.parse(await readFile(join(artifacts, 'phase-receipts.json'), 'utf8'))
+  assert.deepEqual(
+    receipt.phases.map(({ name, status }) => ({ name, status })),
+    [
+      { name: 'native-build', status: 'failed' },
+      { name: 'cleanup', status: 'completed' },
+    ],
+  )
+})
+
+test('nonzero command output mentioning timeout remains a failed phase', async () => {
+  const directory = await receiptDirectory()
+  const receipts = createPhaseReceipts({ artifacts: directory, runId: 'run-command-failure' })
+  await receipts.start('app-verification')
+  await assert.rejects(
+    runCommand(process.execPath, ['-e', "console.log('timeout'); process.exit(1)"]).catch(
+      async (error) => {
+        await receipts.failActive(phaseOutcomeForError(error))
+        throw error
+      },
+    ),
+    { exitCode: 1, timedOut: false },
+  )
+
+  const receipt = JSON.parse(await readFile(join(directory, 'phase-receipts.json'), 'utf8'))
+  assert.equal(receipt.phases[0].status, 'failed')
 })
 
 test('phase receipts preserve timeout and interruption outcomes without error details', async () => {
