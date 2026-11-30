@@ -66,12 +66,12 @@ function snapshot(
   }
 }
 
-function RegisteredMail({ collapsed }: { collapsed: boolean }): React.JSX.Element {
+function RegisteredMail(): React.JSX.Element {
   const app = useSidebarApps().find((candidate) => candidate.id === 'mail')
   if (app === undefined) return <></>
   return (
     <SidebarMenu>
-      <SidebarAppItem app={app} active={false} collapsed={collapsed} onSelect={() => undefined} />
+      <SidebarAppItem app={app} active={false} onSelect={() => undefined} />
     </SidebarMenu>
   )
 }
@@ -80,7 +80,7 @@ function mount(store: ReturnType<typeof createStore>, collapsed: boolean) {
   return render(
     <Provider store={store}>
       <SidebarProvider defaultOpen={!collapsed}>
-        <RegisteredMail collapsed={collapsed} />
+        <RegisteredMail />
       </SidebarProvider>
     </Provider>,
   )

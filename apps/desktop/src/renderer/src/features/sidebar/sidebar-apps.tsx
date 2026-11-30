@@ -36,12 +36,10 @@ function appLabel(label: string, unread: number | null): string {
 export function SidebarAppItem({
   app,
   active,
-  collapsed,
   onSelect,
 }: {
   app: SidebarApp
   active: boolean
-  collapsed: boolean
   onSelect: (id: string) => void
 }) {
   const visible = useAtomValue(app.visible ?? LISTED)
@@ -64,7 +62,7 @@ export function SidebarAppItem({
         <span>{app.label}</span>
       </SidebarMenuButton>
       {unread !== null && unread > 0 ? (
-        <SidebarMenuBadge placement={collapsed ? 'rail' : 'menu'} aria-hidden="true">
+        <SidebarMenuBadge placement="rail" aria-hidden="true">
           {unread}
         </SidebarMenuBadge>
       ) : null}
@@ -108,7 +106,6 @@ export function SidebarApps({
             <SidebarAppItem
               key={app.id}
               app={app}
-              collapsed={collapsed}
               active={activeApp === app.id}
               onSelect={onOpenApp}
             />
@@ -131,7 +128,7 @@ export function SidebarApps({
                 <span>Board</span>
               </SidebarMenuButton>
               {attention && attention.due > 0 ? (
-                <SidebarMenuBadge placement={collapsed ? 'rail' : 'menu'} aria-hidden="true">
+                <SidebarMenuBadge placement="rail" aria-hidden="true">
                   {collapsed ? attention.due : `${attention.due} due`}
                 </SidebarMenuBadge>
               ) : null}
@@ -164,7 +161,6 @@ export function SidebarApps({
           <SidebarAppItem
             key={app.id}
             app={app}
-            collapsed={collapsed}
             active={activeApp === app.id}
             onSelect={onOpenApp}
           />

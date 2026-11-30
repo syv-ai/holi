@@ -108,28 +108,30 @@ export function AppSidebar({
         </div>
         <div key={remote} className="flex min-h-0 flex-1 flex-col">
           {agentsMode?.sidebar ? (
-            <ResizablePanelGroup
-              orientation="vertical"
-              id="sidebar-files-sessions"
-              defaultLayout={layout.defaultLayout ?? { files: 75, sessions: 25 }}
-              onLayoutChanged={layout.onLayoutChanged}
-              className="min-h-0 flex-1"
-            >
-              <ResizablePanel id="files" minSize={160} className="min-h-0">
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                  <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
-                </div>
-              </ResizablePanel>
-              <ResizableHandle variant="primary" />
-              <ResizablePanel id="sessions" minSize={96} className="min-h-0">
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                  <agentsMode.sidebar />
-                  {running.map(({ info, sidebarSection: Section }) =>
-                    Section === undefined ? null : <Section key={info.id} />,
-                  )}
-                </div>
-              </ResizablePanel>
-            </ResizablePanelGroup>
+            <>
+              <ResizablePanelGroup
+                orientation="vertical"
+                id="sidebar-files-sessions"
+                defaultLayout={layout.defaultLayout ?? { files: 75, sessions: 25 }}
+                onLayoutChanged={layout.onLayoutChanged}
+                className="min-h-0 flex-1"
+              >
+                <ResizablePanel id="files" minSize={160} className="min-h-0">
+                  <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                    <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
+                  </div>
+                </ResizablePanel>
+                <ResizableHandle variant="primary" />
+                <ResizablePanel id="sessions" minSize={96} className="min-h-0">
+                  <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                    <agentsMode.sidebar />
+                  </div>
+                </ResizablePanel>
+              </ResizablePanelGroup>
+              {running.map(({ info, sidebarSection: Section }) =>
+                Section === undefined ? null : <Section key={info.id} />,
+              )}
+            </>
           ) : (
             <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
           )}

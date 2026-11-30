@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
+import { IconButton } from '@/composites/icon-button'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -696,14 +697,9 @@ export function TabStrip({
           </Tooltip>
         </Tabs>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={onOpenSearch}>
-              <SearchIcon aria-hidden="true" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Search</TooltipContent>
-        </Tooltip>
+        <IconButton label="Search" size="icon-sm" onClick={onOpenSearch}>
+          <SearchIcon aria-hidden="true" />
+        </IconButton>
 
         <DropdownMenu onOpenChange={captureMenu}>
           <DropdownMenuTrigger asChild>

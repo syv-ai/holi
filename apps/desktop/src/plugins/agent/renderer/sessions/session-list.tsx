@@ -9,6 +9,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { BrainIcon, HistoryIcon, InboxIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/composites/icon-button'
 import {
   Empty,
   EmptyContent,
@@ -20,7 +21,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { activeVaultSettingsAtom, cn, useNow, useTabDrag } from '@/plugin-api'
 import { agentsViewAtom } from '../state/agents-view'
 import { inboxCountAtom } from '../state/agents-status'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { agentSessionsAtom } from '../state/sessions'
 import {
   closeSessionRowAtom,
@@ -228,12 +228,12 @@ export function SessionList(): React.JSX.Element {
 
   return (
     <section aria-label="Sessions" className="flex min-h-0 flex-1 flex-col gap-2">
-      <div className="flex shrink-0 items-center justify-between gap-2 pe-1">
-        <h3 className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground select-none">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 pe-1">
+        <h3 className="flex min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground select-none">
           Sessions
           {rows.length > 0 && <span className="tabular-nums">{rows.length}</span>}
         </h3>
-        <div className="flex items-center gap-1">
+        <div className="ms-auto flex shrink-0 items-center gap-1">
           {[
             ...(inboxEnabled
               ? [{ label: 'Inbox', icon: InboxIcon, view: { kind: 'inbox' as const } }]
@@ -247,30 +247,24 @@ export function SessionList(): React.JSX.Element {
           ].map(({ label, icon: Icon, view }) => {
             const current = activeView.kind === view.kind
             return (
-              <Tooltip key={label}>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={
-                      label === 'Inbox' && inboxCount > 0
-                        ? `${label}, ${inboxCount} need you`
-                        : label
-                    }
-                    aria-current={current ? 'page' : undefined}
-                    className={current ? 'bg-accent text-accent-foreground' : undefined}
-                    onClick={() => setView(view)}
-                  >
-                    <Icon aria-hidden="true" />
-                    {label === 'Inbox' && inboxCount > 0 ? (
-                      <span aria-hidden="true" className="tabular-nums">
-                        {inboxCount}
-                      </span>
-                    ) : null}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{label}</TooltipContent>
-              </Tooltip>
+              <IconButton
+                key={label}
+                label={
+                  label === 'Inbox' && inboxCount > 0 ? `${label}, ${inboxCount} need you` : label
+                }
+                tooltip={label}
+                size="icon-sm"
+                aria-current={current ? 'page' : undefined}
+                className={current ? 'bg-accent text-accent-foreground' : undefined}
+                onClick={() => setView(view)}
+              >
+                <Icon aria-hidden="true" />
+                {label === 'Inbox' && inboxCount > 0 ? (
+                  <span aria-hidden="true" className="tabular-nums">
+                    {inboxCount}
+                  </span>
+                ) : null}
+              </IconButton>
             )
           })}
           <NewSessionButton />
