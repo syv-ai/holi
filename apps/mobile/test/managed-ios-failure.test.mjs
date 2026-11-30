@@ -1,112 +1,103 @@
 import assert from 'node:assert/strict'
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  readFile,
-  readdir,
-  lstat,
-  symlink,
-  rm,
-  realpath,
-} from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, lstat, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
-import { preserveManagedIOSFailure } from '../scripts/managed-ios-scenarios.mjs'
+import { runManagedIOSScenarios } from '../scripts/managed-ios-scenarios.mjs'
 
-test('managed failure evidence retains the primary context without reading protected fixtures', async () => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), 'holi-managed-failure-')))
-  const artifacts = join(base, 'artifacts')
-  const documents = join(base, 'Documents')
-  const root = join(documents, 'owned')
-  const transaction = join(root, '.git/holi-integration/txn-00000000-0000-0000-0000-000000000000')
-  const primary = new Error('native integration exception')
-  const runId = 'fixture-run'
-  const active = { caseId: '7-integrate', pid: 123 }
-  let primarySavedBeforeStop = false
-  try {
-    await mkdir(artifacts)
-    await mkdir(transaction, { recursive: true })
-    await writeFile(join(transaction, 'manifest.json'), '{"owned":true}')
-    await writeFile(join(transaction, 'new-0'), 'owned staged bytes')
-    await writeFile(join(root, '.env'), 'never capture this', { mode: 0o000 })
-    await writeFile(join(root, 'ordinary.md'), 'working content is not evidence')
-    await writeFile(join(documents, 'unrelated.md'), 'unrelated Documents content')
-    await symlink(join(documents, 'unrelated.md'), join(transaction, 'old-0'))
-    await writeFile(
-      join(documents, 'vault-format-report.json'),
-      JSON.stringify({ runId, managedGit: { ...active, ok: false } }),
-    )
-    const before = await lstat(join(root, '.env'))
-    await preserveManagedIOSFailure({
-      error: primary,
-      artifacts,
-      documents,
-      runId,
-      active,
-      outcomes: [{ ...active, ok: false }],
-      interruptions: [],
-      deaths: [],
-      roots: [root],
-      http: { requests: [] },
-      stop: async () => {
-        const saved = JSON.parse(await readFile(join(artifacts, 'managed-failure.json'), 'utf8'))
-        primarySavedBeforeStop =
-          saved.error.message === String(primary) && saved.active.caseId === active.caseId
-      },
-    })
-    assert.equal(primarySavedBeforeStop, true)
-    const inventory = JSON.parse(
-      await readFile(join(artifacts, 'managed-failure-inventory.json'), 'utf8'),
-    )
-    const saved = inventory.entries.filter((entry) => entry.saved)
-    assert.ok(saved.some((entry) => entry.path.endsWith('/manifest.json')))
-    const staged = saved.find((entry) => entry.path.endsWith('/new-0'))
-    assert.ok(staged)
-    assert.equal(await readFile(staged.saved, 'utf8'), 'owned staged bytes')
-    assert.ok(saved.some((entry) => entry.path.endsWith('/vault-format-report.json')))
-    assert.ok(inventory.entries.find((entry) => entry.path === join(root, '.env'))?.omitted)
-    assert.ok(inventory.entries.find((entry) => entry.path === join(transaction, 'old-0'))?.omitted)
-    assert.ok(!saved.some((entry) => entry.path.endsWith('/ordinary.md')))
-    assert.ok(!inventory.entries.some((entry) => entry.path.endsWith('/unrelated.md')))
-    const after = await lstat(join(root, '.env'))
-    assert.equal(after.mode, before.mode)
-    assert.equal(after.ino, before.ino)
-    assert.ok(!(await readdir(artifacts)).includes('managed-failure-documents'))
-  } finally {
-    await rm(base, { recursive: true, force: true })
-  }
-})
-
-test('secondary capture and cleanup failures cannot erase saved primary evidence', async () => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), 'holi-managed-failure-')))
-  const primary = new Error('primary native failure')
-  try {
-    // Force HTTP capture failure after the primary was saved.
-    await mkdir(join(base, 'managed-http.json'))
-    await preserveManagedIOSFailure({
-      error: primary,
-      artifacts: base,
-      documents: join(base, 'missing-documents'),
-      runId: 'fixture-run',
-      outcomes: [],
-      interruptions: [],
-      deaths: [],
-      roots: [join(base, 'missing-root')],
-      http: {},
-      stop: async () => {
-        throw new Error('secondary shutdown failure')
-      },
-    })
-    const saved = JSON.parse(await readFile(join(base, 'managed-failure.json'), 'utf8'))
-    assert.equal(saved.error.message, String(primary))
-    const inventory = JSON.parse(
-      await readFile(join(base, 'managed-failure-inventory.json'), 'utf8'),
-    )
-    assert.ok(inventory.failures.some((failure) => failure.name === 'stop'))
-    assert.ok(inventory.failures.some((failure) => failure.name === 'http'))
-  } finally {
-    await rm(base, { recursive: true, force: true })
-  }
-})
+// Host failure handling only: the real Git/TLS fixture owns and closes its listeners.
+// No simulator is used and this does not establish native integration acceptance.
+test.each([false, true])(
+  'managed scenario failures preserve safe evidence and protected files (capture failure: %s)',
+  async (captureFailure) => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'holi-managed-failure-')))
+    const artifacts = join(base, 'artifacts')
+    const container = join(base, 'container')
+    const documents = join(container, 'Documents')
+    const baseline = join(documents, 'baseline')
+    const secret = join(baseline, '.env')
+    const runId = 'fixture-run'
+    const primary = new Error('primary scenario command failure')
+    const reportPath = join(documents, 'vault-format-report.json')
+    const report = { runId, managedGit: { ok: false } }
+    try {
+      await mkdir(artifacts)
+      await mkdir(baseline, { recursive: true })
+      await writeFile(secret, 'never capture this', { mode: 0o000 })
+      await writeFile(join(baseline, 'ordinary.md'), 'working content is not evidence')
+      await writeFile(join(documents, 'unrelated.md'), 'unrelated Documents content')
+      await writeFile(reportPath, JSON.stringify(report))
+      if (captureFailure) {
+        // A real filesystem failure in secondary evidence capture must not mask
+        // the rejected scenario command or prevent the other safe artifacts.
+        await mkdir(join(artifacts, 'managed-http.json'))
+      }
+      const before = await lstat(secret, { bigint: true })
+      const reportBefore = await lstat(reportPath)
+      await assert.rejects(
+        runManagedIOSScenarios({
+          simulator: 'unavailable-simulator',
+          container,
+          bundleId: 'invalid.fixture.mobile',
+          artifacts,
+          runId,
+          command: async (file, args) => {
+            // Model an unavailable simulator tool: reject its command promise,
+            // never pretend a certificate was installed or an app was launched.
+            assert.equal(file, 'xcrun')
+            assert.equal(args[0], 'simctl')
+            throw primary
+          },
+        }),
+        (error) => error === primary,
+      )
+      const saved = JSON.parse(await readFile(join(artifacts, 'managed-failure.json'), 'utf8'))
+      assert.equal(saved.runId, runId)
+      assert.equal(saved.error.name, primary.name)
+      assert.equal(saved.error.message, String(primary))
+      assert.equal(saved.error.stack, primary.stack)
+      const inventory = JSON.parse(
+        await readFile(join(artifacts, 'managed-failure-inventory.json'), 'utf8'),
+      )
+      assert.equal(inventory.runId, runId)
+      // No managed clone was acquired. Existing Documents content is not owned
+      // evidence; only the correlated report may supply bytes or metadata.
+      assert.equal(inventory.entries.length, 1)
+      const [entry] = inventory.entries
+      assert.equal(entry.path, reportPath)
+      assert.equal(entry.mode, reportBefore.mode)
+      assert.equal(entry.ino, String(reportBefore.ino))
+      assert.deepEqual(JSON.parse(await readFile(entry.saved, 'utf8')), report)
+      assert.equal((await lstat(entry.saved)).mode & 0o777, 0o600)
+      assert.deepEqual(
+        await readdir(join(artifacts, 'managed-failure-evidence'), { recursive: true }),
+        ['vault-format-report.json'],
+      )
+      if (captureFailure) {
+        assert.ok(inventory.failures.some((failure) => failure.name === 'http'))
+      } else {
+        assert.deepEqual(inventory.failures, [])
+        const http = JSON.parse(await readFile(join(artifacts, 'managed-http.json'), 'utf8'))
+        assert.deepEqual(http.requests, [])
+        assert.equal(http.backendFailures, 0)
+      }
+      const after = await lstat(secret, { bigint: true })
+      for (const field of ['mode', 'dev', 'ino', 'size', 'atimeNs', 'mtimeNs', 'ctimeNs']) {
+        assert.equal(after[field], before[field], `Protected baseline changed: ${field}`)
+      }
+      assert.equal(
+        await readFile(join(baseline, 'ordinary.md'), 'utf8'),
+        'working content is not evidence',
+      )
+      assert.equal(
+        await readFile(join(documents, 'unrelated.md'), 'utf8'),
+        'unrelated Documents content',
+      )
+      assert.ok(!(await readdir(artifacts)).includes('managed-failure-documents'))
+      assert.equal(await readFile(reportPath, 'utf8'), JSON.stringify(report))
+    } finally {
+      await rm(base, { recursive: true, force: true })
+    }
+  },
+  30000,
+)

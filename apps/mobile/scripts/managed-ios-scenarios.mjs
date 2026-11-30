@@ -23,7 +23,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
 
 /** Preserve the primary failure even when evidence or cleanup is unavailable. */
-export async function preserveManagedIOSFailure({
+async function preserveManagedIOSFailure({
   error,
   artifacts,
   documents,
