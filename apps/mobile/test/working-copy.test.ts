@@ -42,6 +42,7 @@ describe('managed working copy transport', () => {
       fetch: async (_root, _identity, credential) => {
         calls.push({ method: 'fetch', credential })
       },
+      integrate: async () => {},
       publish: async (_root, _identity, credential) => {
         calls.push({ method: 'publish', credential })
       },
@@ -61,6 +62,17 @@ describe('managed working copy transport', () => {
       { method: 'fetch', credential: 'short-lived-token' },
       { method: 'publish', credential: 'short-lived-token' },
     ])
+  })
+
+  it('surfaces a native integration refusal after a successful fetch', async () => {
+    const { native, calls } = transport({
+      integrate: async () => ({ code: 'non-fast-forward', message: 'The histories have diverged' }),
+    })
+    const copy = createManagedWorkingCopy(native, vault, 'token')
+    await expect(copy.fetchAndIntegrate()).rejects.toMatchObject({
+      refusal: { code: 'non-fast-forward' },
+    })
+    expect(calls.map(({ method }) => method)).toEqual(['fetch'])
   })
 
   it('rejects a durable checkout rebound to another branch and propagates native refusal', async () => {

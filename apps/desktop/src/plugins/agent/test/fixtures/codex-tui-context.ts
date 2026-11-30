@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createBridgeEnv } from '../../../../main/bridge/env-file'
@@ -53,6 +53,7 @@ export async function createCodexTuiContext({
   }
   const model = startCodexTuiModel({ mode })
   const bridgeEnv = createBridgeEnv()
+  const fixtureConsents: Array<{ prompt: string; root: string; input: string }> = []
   const native: Array<{
     handle: NativeHandle
     argv: string[]
@@ -94,6 +95,30 @@ export async function createCodexTuiContext({
     gate = undefined
   }
   const terminals = createCodexTuiTerminals({
+    fixtureConsent: async (args, prompt) => {
+      if (
+        prompt !== 'Trust this folder? 1. Trust and continue 2. Quit' ||
+        args.cwd !== vault ||
+        !args.command
+      )
+        throw new Error('Native fixture consent target mismatch')
+      const [ownedRoot, ownedDirectory, ownedVault] = await Promise.all([
+        realpath(root),
+        realpath(directory),
+        realpath(vault),
+      ])
+      const inside = relative(ownedRoot, ownedDirectory)
+      if (!inside || inside.startsWith('..') || isAbsolute(inside) || ownedVault !== vault)
+        throw new Error('Native fixture consent escaped its disposable root')
+      const marker = JSON.parse(await readFile(join(ownedVault, '.holi/vault'), 'utf8')) as {
+        remote?: string
+      }
+      if (marker.remote !== remote || !remote.startsWith('fixture/'))
+        throw new Error('Native fixture consent lacks a synthetic vault identity')
+      const consent = { prompt, root: ownedVault, input: '\r' }
+      fixtureConsents.push(consent)
+      return ownedVault
+    },
     launch: async (args) => {
       if (!args.command) throw new Error(args.notInstalled)
       const argv = [
@@ -375,6 +400,7 @@ enabled = false
           session,
           generation,
           inputs,
+          fixtureConsents: [...fixtureConsents],
           receipt,
           failure: handle.failure?.message,
           diagnostics,

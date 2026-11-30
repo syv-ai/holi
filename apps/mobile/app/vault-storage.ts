@@ -33,8 +33,8 @@ export function createVaultStorage(
   options: { checkpoint?: StorageCheckpointCallback } = {},
 ) {
   if (!isRemote(vault.remote)) throw new Error('Invalid vault identity')
-  const serialize = <T>(work: (root: string) => Promise<T>) =>
-    withVaultOperation(adapter, vault.root, work, options.checkpoint)
+  const serialize = <T>(work: (root: string) => Promise<T>, access: 'read' | 'write' = 'write') =>
+    withVaultOperation(adapter, vault.root, work, options.checkpoint, access)
 
   return {
     async list(): Promise<VaultRelPath[]> {
@@ -55,14 +55,14 @@ export function createVaultStorage(
           })
           .map(({ path }) => vaultRelPath(path))
           .sort()
-      })
+      }, 'read')
     },
     async read(rawPath: string): Promise<StoredDocument> {
       const path = validatePath(rawPath)
       return serialize(async (resolved) => {
         const bytes = await adapter.read(resolved, path)
         return { path, bytes, revision: revision(bytes) }
-      })
+      }, 'read')
     },
     async create(rawPath: string, bytes: Uint8Array): Promise<StoredDocument> {
       const path = validatePath(rawPath)

@@ -1,19 +1,20 @@
+import { isRemote } from '@holi/shared/mobile-path-safety'
 import {
-  isInIgnoredDir,
-  isLocalOnlyPath,
-  isRemote,
-  isSecretPath,
-  vaultRelPath,
-} from '@holi/shared/mobile-path-safety'
+  NativeGitFailure as TransportFailure,
+  checkedNativeGit as checked,
+  authorizeCommittedTree,
+  integrateNativeWorkingCopy,
+  recoverNativeIntegration,
+} from './native-integration.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
 import { nativeFiles } from './native-files.ios'
 import { recoverMoves } from './storage-move'
 import { validateStoragePath } from './operation-gate'
 import {
   createManagedWorkingCopy,
+  createWorkingCopy,
   type ManagedWorkingCopyIdentity,
   type ManagedWorkingCopyNative,
-  type WorkingCopyRefusal,
 } from './working-copy'
 
 type Checkpoint = 'prepared' | 'fetched' | 'authorized' | 'before-publication' | 'after-publication'
@@ -21,48 +22,12 @@ type Options = {
   endpoint?: string
   username?: string
   runId?: string
+  /** Synchronous native checkpoint; never reenter the checkout from this callback. */
+  onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
   onCheckpoint?: (
     phase: Checkpoint,
     paths: { stage: string; container: string; target: string },
   ) => Promise<void>
-}
-
-class TransportFailure extends Error {
-  readonly refusal: WorkingCopyRefusal
-  constructor(code: string, message: string) {
-    super(message)
-    this.refusal = { code, message }
-  }
-}
-
-function checked<T>(operation: (error: interop.Reference<NSError>) => T | null): T {
-  const error = new interop.Reference<NSError>()
-  const result = operation(error)
-  if (error.value) {
-    const number = Number(error.value.code)
-    const code =
-      number === 2 || number === -3
-        ? 'missing'
-        : number === -16
-          ? 'authentication'
-          : number === -17
-            ? 'certificate'
-            : number === -11
-              ? 'non-fast-forward'
-              : number === -15
-                ? 'stale'
-                : number === -7 || number === 27
-                  ? 'resource-limit'
-                  : number === 17 || number === -4
-                    ? 'collision'
-                    : number === 22 || number === 1 || number === -12
-                      ? 'rejected'
-                      : 'transport'
-    throw new TransportFailure(code, String(error.value.localizedDescription))
-  }
-  if (result === null || result === undefined)
-    throw new TransportFailure('transport', 'Native operation returned no result')
-  return result
 }
 
 function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIdentity {
@@ -70,42 +35,6 @@ function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIden
     remote: String(value.objectForKey('remote')),
     branch: String(value.objectForKey('branch')),
     nativeId: String(value.objectForKey('nativeId')),
-  }
-}
-
-function authorize(plan: NSDictionary<string, NSObject>, checkout = false): void {
-  const names = new Map<string, { raw: string; directory: boolean }>()
-  const entries = plan.objectForKey('entries') as NSArray<NSDictionary<string, NSObject>>
-  if (!entries || typeof entries.count !== 'number')
-    throw new TransportFailure('rejected', 'Invalid native tree plan')
-  for (let index = 0; index < entries.count; index++) {
-    const entry = entries.objectAtIndex(index)
-    const raw = String(entry.objectForKey('path'))
-    const path = vaultRelPath(raw)
-    if (checkout) {
-      const parts = path.split('/')
-      for (let part = 0; part < parts.length; part++) {
-        const prefix = parts.slice(0, part + 1).join('/')
-        const key = prefix.normalize('NFD').toLowerCase()
-        const directory = part < parts.length - 1
-        const previous = names.get(key)
-        if (previous && (previous.raw !== prefix || previous.directory !== directory))
-          throw new TransportFailure('collision', 'Git tree contains filesystem aliases')
-        names.set(key, { raw: prefix, directory })
-      }
-    }
-    if (
-      path !== raw ||
-      String(entry.objectForKey('kind')) !== 'file' ||
-      isInIgnoredDir(path) ||
-      isInIgnoredDir(path.toLowerCase()) ||
-      isSecretPath(path) ||
-      isLocalOnlyPath(path)
-    )
-      throw new TransportFailure(
-        'protected-content',
-        'Git tree contains unsupported or machine-local content',
-      )
   }
 }
 
@@ -207,6 +136,7 @@ export function createManagedWorkingCopyIOS(
         (expected.nativeId !== undefined && binding.nativeId !== expected.nativeId)
       )
         throw new TransportFailure('stale', 'Managed checkout identity changed')
+      recoverNativeIntegration(path, options.onNativeIntegrationCheckpoint)
       await recoverMoves(nativeFiles, path, validateStoragePath)
       for (const receipt of receipts(path)) {
         const record = receipt.objectForKey('receipt') as NSDictionary<string, NSObject>
@@ -266,7 +196,7 @@ export function createManagedWorkingCopyIOS(
       const stage = String(receipt.objectForKey('stagePath'))
       await checkpoint('fetched', receipt)
       const incoming = checked((error) => client.committedEntriesHistoryError(stage, false, error))
-      authorize(incoming, true)
+      authorizeCommittedTree(incoming)
       if (!checked((error) => client.materializeManagedPlanError(stage, incoming, error)))
         throw new TransportFailure('rejected', 'Checkout materialization refused')
       await checkpoint('authorized', receipt)
@@ -290,15 +220,21 @@ export function createManagedWorkingCopyIOS(
       if (binding.remote !== remote) throw new TransportFailure('rejected', 'Fetch remote mismatch')
       run('fetch', path, binding.branch, token)
     },
+    async integrate(path, binding) {
+      integrateNativeWorkingCopy(client, path, binding, options.onNativeIntegrationCheckpoint)
+    },
     async publish(path, binding, token) {
       if (binding.remote !== remote)
         throw new TransportFailure('rejected', 'Publication remote mismatch')
       const plan = checked((error) => client.committedEntriesHistoryError(path, true, error))
-      authorize(plan)
+      authorizeCommittedTree(plan)
       checked((error) =>
         client.publishManagedPlanUsernamePasswordError(path, plan, username, token, error),
       )
     },
   }
-  return createManagedWorkingCopy(native, { remote, root, branch }, credential)
+  return {
+    ...createManagedWorkingCopy(native, { remote, root, branch }, credential),
+    ...createWorkingCopy(native, { remote, root, branch }),
+  }
 }

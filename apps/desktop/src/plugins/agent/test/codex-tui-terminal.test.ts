@@ -73,6 +73,35 @@ describe('Codex TUI terminal adapter', () => {
     expect(terminals.list()).toEqual([])
   })
 
+  it('records consent only for the genuine folder-trust prompt', async () => {
+    const fake = fakeHandle()
+    const consents: string[] = []
+    const terminals = createCodexTuiTerminals({
+      launch: async () => fake.handle,
+      fixtureConsent: async (_args, prompt) => {
+        consents.push(prompt)
+        return '/disposable/vault'
+      },
+    })
+    adapters.push(terminals)
+    const opened = terminals.open({ ...args, cwd: '/disposable/vault' })
+    if (!opened.ok) throw new Error(opened.message)
+    fake.handle.emit(Buffer.from('Trust this folder? 1. Trust and continue'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(consents).toEqual([])
+    fake.handle.emit(Buffer.from(' 2. Quit'))
+    await expect.poll(() => fake.writes).toContain('\r')
+    expect(consents).toEqual(['Trust this folder? 1. Trust and continue 2. Quit'])
+    expect(terminals.snapshot(opened.id).fixtureConsents).toEqual([
+      {
+        prompt: 'Trust this folder? 1. Trust and continue 2. Quit',
+        root: '/disposable/vault',
+        input: '\r',
+      },
+    ])
+    await terminals.close(opened.id)
+  })
+
   it('joins close during launch and refuses queued and late human input', async () => {
     const fake = fakeHandle()
     let resolve!: (handle: typeof fake.handle) => void

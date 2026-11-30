@@ -7,9 +7,14 @@ import test from 'node:test'
 import { inspectCodexTuiEvidence, runCodexTuiProducer } from './codex-tui-producer.mjs'
 
 function protocol() {
-  const identity = { runId: 'synthetic-protocol-run', nonce: 'synthetic-protocol-challenge' }
+  const identity = {
+    runId: 'synthetic-protocol-run',
+    nonce: 'synthetic-protocol-challenge',
+    root: '/tmp/holi-codex-tui-proof-synthetic',
+  }
   let serial = 100
   const context = (approval = false) => {
+    const consentRoot = `${identity.root}/context-${serial}/vault`
     const raw = Buffer.from(
       approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer',
     )
@@ -32,7 +37,14 @@ function protocol() {
       native: [
         {
           argv: ['-f', 'owned-policy', 'owned-binary', '--no-daemon'],
-          inputs: approval ? [{ hex: '1b' }] : [],
+          inputs: approval ? [{ hex: '1b' }, { hex: '0d' }] : [{ hex: '0d' }],
+          fixtureConsents: [
+            {
+              prompt: 'Trust this folder? 1. Trust and continue 2. Quit',
+              root: consentRoot,
+              input: '\r',
+            },
+          ],
           receipt: {
             drained: true,
             supervisorPid: serial++,
@@ -95,13 +107,30 @@ test('partial or skipped scenarios cannot establish acceptance even with a settl
       proof.scenarios[1].contexts[0].changes = []
     },
     (proof) => {
-      proof.scenarios[1].contexts[0].native[0].inputs = [{ hex: '0d' }]
+      proof.scenarios[1].contexts[0].native[0].inputs = [{ hex: '0a' }]
     },
   ]) {
     const { proof, identity } = protocol()
     change(proof)
     assert.equal(inspect(proof, identity).complete, false)
   }
+})
+
+test('fixture consent is recorded and rejected outside its owned synthetic root', () => {
+  const { proof, identity } = protocol()
+  const consent = proof.scenarios[0].contexts[0].native[0].fixtureConsents[0]
+  assert.equal(inspect(proof, identity).complete, true)
+  consent.root = '/tmp/foreign/context-1/vault'
+  assert.equal(inspect(proof, identity).complete, false)
+  consent.root = `${identity.root}/context-100/vault`
+  consent.prompt = 'Trust another folder'
+  assert.equal(inspect(proof, identity).complete, false)
+  consent.prompt = 'Trust this folder? 1. Trust and continue 2. Quit'
+  consent.input = 'y'
+  assert.equal(inspect(proof, identity).complete, false)
+  consent.input = '\r'
+  proof.scenarios[0].contexts[0].native[0].inputs = [{ hex: '0a' }]
+  assert.equal(inspect(proof, identity).complete, false)
 })
 
 test('foreign identity, tampered bytes and missing physical receipts fail closed', () => {

@@ -55,6 +55,16 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
                 entry.argv.length <= 64 &&
                 Array.isArray(entry.inputs) &&
                 entry.inputs.length <= 32 &&
+                Array.isArray(entry.fixtureConsents) &&
+                entry.fixtureConsents.length <= 1 &&
+                entry.fixtureConsents.every(
+                  (consent) =>
+                    consent !== null &&
+                    typeof consent === 'object' &&
+                    consent.prompt === 'Trust this folder? 1. Trust and continue 2. Quit' &&
+                    typeof consent.root === 'string' &&
+                    consent.input === '\r',
+                ) &&
                 entry.inputs.every(
                   (input) =>
                     input !== null && typeof input === 'object' && typeof input.hex === 'string',
@@ -116,9 +126,22 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
         Array.isArray(entry.argv) &&
         entry.argv.includes('--no-daemon') &&
         Array.isArray(entry.inputs) &&
-        entry.inputs.every(({ hex }) =>
-          ['1b5b313b3152', '1b5b3f3075', '1b5b3f313b3263', '1b'].includes(hex),
-        )
+        Array.isArray(entry.fixtureConsents) &&
+        entry.fixtureConsents.length === 1 &&
+        typeof identity.root === 'string' &&
+        typeof entry.fixtureConsents[0]?.root === 'string' &&
+        (() => {
+          const rel = relative(identity.root, entry.fixtureConsents[0].root)
+          return Boolean(
+            /^context-[^/]+\/vault$/.test(rel) && !rel.startsWith('..') && !isAbsolute(rel),
+          )
+        })() &&
+        entry.inputs.every(
+          ({ hex }) =>
+            ['1b5b313b3152', '1b5b3f3075', '1b5b3f313b3263', '1b', '0d'].includes(hex) &&
+            (hex !== '0d' || entry.fixtureConsents[0]?.input === '\r'),
+        ) &&
+        entry.inputs.filter(({ hex }) => hex === '0d').length === 1
       )
     }) &&
     scenarios[0].contexts[0].consumed?.some(
@@ -307,7 +330,7 @@ export async function runCodexTuiProducer({
       throw new Error('Invalid native settlement file')
     const bytes = await readFile(proofPath)
     const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
-    const inspected = inspectCodexTuiEvidence(bytes, receipt, identity)
+    const inspected = inspectCodexTuiEvidence(bytes, receipt, { ...identity, root })
     evidence.native = inspected.proof
     evidence.settlement = receipt
     const absent = (pid) => {

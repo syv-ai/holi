@@ -1,0 +1,211 @@
+import { authorizeMobileGitTree } from '@holi/shared/mobile-path-safety'
+import type { ManagedWorkingCopyIdentity, WorkingCopyRefusal } from './working-copy'
+
+/** Shared native error translation, including durable recovery evidence. */
+export class NativeGitFailure extends Error {
+  readonly refusal: WorkingCopyRefusal
+  constructor(code: string, message: string, details: Partial<WorkingCopyRefusal> = {}) {
+    super(message)
+    this.refusal = { ...details, code, message }
+  }
+}
+
+function nativeErrorDetails(error: NSError): NonNullable<WorkingCopyRefusal['nativeError']> {
+  const underlying = error.userInfo?.objectForKey(NSUnderlyingErrorKey) as NSError | undefined
+  return {
+    code: Number(error.code),
+    domain: String(error.domain),
+    message: String(error.localizedDescription),
+    ...(underlying ? { underlying: nativeErrorDetails(underlying) } : {}),
+  }
+}
+
+export function checkedNativeGit<T>(operation: (error: interop.Reference<NSError>) => T | null): T {
+  const error = new interop.Reference<NSError>()
+  const result = operation(error)
+  if (error.value) {
+    const value = error.value
+    const number = Number(value.code)
+    const recovery: unknown = value.userInfo?.objectForKey('recoveryNeeded')
+    const recoveryNeeded =
+      recovery === true || recovery === 1 || (recovery instanceof NSNumber && recovery.boolValue)
+    const code = recoveryNeeded
+      ? 'recovery-needed'
+      : number === 2 || number === -3
+        ? 'missing'
+        : number === -16
+          ? 'authentication'
+          : number === -17
+            ? 'certificate'
+            : number === -11
+              ? 'non-fast-forward'
+              : number === -15
+                ? 'stale'
+                : number === -7 || number === 27
+                  ? 'resource-limit'
+                  : number === 17 || number === -4
+                    ? 'collision'
+                    : number === 22 || number === 1 || number === -12
+                      ? 'rejected'
+                      : 'transport'
+    const transaction = value.userInfo?.objectForKey('transactionPath')
+    throw new NativeGitFailure(code, String(value.localizedDescription), {
+      nativeError: nativeErrorDetails(value),
+      ...(recoveryNeeded ? { recoveryNeeded: true } : {}),
+      ...(transaction ? { transactionPath: text(transaction) } : {}),
+    })
+  }
+  if (result === null || result === undefined)
+    throw new NativeGitFailure('transport', 'Native operation returned no result')
+  return result
+}
+
+function array(value: unknown): NSArray<NSObject> {
+  if (!(value instanceof NSArray)) throw new Error('Invalid native metadata array')
+  return value
+}
+
+function dictionary(value: unknown): NSDictionary<string, NSObject> {
+  if (!(value instanceof NSDictionary)) throw new Error('Invalid native metadata dictionary')
+  return value
+}
+
+function text(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (value instanceof NSString) return String(value)
+  throw new Error('Invalid native metadata string')
+}
+
+/** Convert Foundation metadata explicitly before applying the shared committed-tree policy. */
+export function authorizeCommittedTree(plan: NSDictionary<string, NSObject>): void {
+  try {
+    const history = plan.objectForKey('trees')
+    const groups = history == null ? null : array(history)
+    // A publication range can be empty. Each nonempty group is a complete tree,
+    // not a union of paths: directory/file changes between commits are valid.
+    for (let index = 0; index < (groups?.count ?? 1); index++) {
+      const tree = groups ? dictionary(groups.objectAtIndex(index)) : plan
+      const entries = array(tree.objectForKey('entries'))
+      authorizeMobileGitTree(
+        Array.from({ length: entries.count }, (_, entryIndex) => {
+          const entry = dictionary(entries.objectAtIndex(entryIndex))
+          return { path: text(entry.objectForKey('path')), kind: text(entry.objectForKey('kind')) }
+        }),
+      )
+    }
+  } catch (error) {
+    throw Object.assign(new NativeGitFailure('protected-content', String(error)), { cause: error })
+  }
+}
+
+function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<string> {
+  const trees = ['oldEntries', 'newEntries'].map((key) => {
+    const entries = dictionary(plan.objectForKey(key))
+    const keys = entries.allKeys
+    return authorizeMobileGitTree(
+      Array.from({ length: keys.count }, (_, index) => {
+        const path = text(keys.objectAtIndex(index))
+        const entry = dictionary(entries.objectForKey(path))
+        const rawMode = entry.objectForKey('mode')
+        const mode = rawMode instanceof NSNumber ? rawMode.intValue : rawMode
+        return { path, kind: mode === 0o100644 || mode === 0o100755 ? 'file' : 'unsupported' }
+      }),
+    )
+  })
+  const required = array(plan.objectForKey('requiredPaths'))
+  const paths = Array.from({ length: required.count }, (_, index) =>
+    text(required.objectAtIndex(index)),
+  )
+  const expected = new Set(trees.flat())
+  if (
+    new Set(paths).size !== paths.length ||
+    paths.length !== expected.size ||
+    paths.some((path) => !expected.has(path))
+  )
+    throw new Error('Native integration authorization paths do not match the trees')
+  const authorized = NSMutableArray.alloc<string>().init()
+  for (const path of paths) authorized.addObject(path)
+  return authorized
+}
+
+/** Keep JS exceptions inside the synchronous block; propagate denials after native unwinds. */
+function withAuthorization<T>(
+  operation: (authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null) => T,
+): T {
+  let rejection: unknown
+  try {
+    const result = operation((plan) => {
+      try {
+        return authorizeIntegration(plan)
+      } catch (error) {
+        rejection = error
+        return null
+      }
+    })
+    if (rejection) throw rejection
+    return result
+  } catch (error) {
+    if (!rejection) throw error
+    // Recovery failures still carry their stable refusal and native ownership evidence.
+    if (error instanceof NativeGitFailure && error.refusal.recoveryNeeded) {
+      error.cause = rejection
+      throw error
+    }
+    throw Object.assign(new NativeGitFailure('protected-content', String(rejection)), {
+      cause: rejection,
+    })
+  }
+}
+
+export function integrateNativeWorkingCopy(
+  client: HoliNativeGit,
+  root: string,
+  identity: ManagedWorkingCopyIdentity,
+  checkpoint?: (phase: string, path: string) => void,
+): void {
+  // Retained-acquisition locations are not part of the native identity contract.
+  const expected = JSON.stringify({
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+  })
+  const receipt = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      client.integrateManagedIdentityAuthorizeCheckpointError(
+        root,
+        expected,
+        authorize,
+        checkpoint ?? null,
+        error,
+      ),
+    ),
+  )
+  if (
+    !['noop', 'already-contained', 'fast-forward'].includes(text(receipt.objectForKey('outcome')))
+  )
+    throw new NativeGitFailure('rejected', 'Invalid native integration receipt')
+}
+
+export function recoverNativeIntegration(
+  root: string,
+  checkpoint?: (phase: string, path: string) => void,
+): void {
+  const recovered = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      HoliNativeGit.alloc()
+        .init()
+        .recoverIntegrationAuthorizeCheckpointError(root, authorize, checkpoint ?? null, error),
+    ),
+  )
+  if (!recovered)
+    throw new NativeGitFailure('recovery-needed', 'Native integration recovery refused', {
+      recoveryNeeded: true,
+    })
+}
+
+/** Metadata-only probe: false with NSError is never an all-clear. */
+export function nativeIntegrationRecoveryPending(root: string): boolean {
+  return checkedNativeGit((error) =>
+    HoliNativeGit.alloc().init().integrationRecoveryPendingError(root, error),
+  )
+}

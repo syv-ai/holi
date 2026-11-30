@@ -7,6 +7,8 @@ import { Provider, createStore } from 'jotai'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
+import { vaultWorkflow } from '@/test/vault-workflow'
+import { emptyVaultSnapshot } from '@holi/shared'
 import { DEFAULT_MAIL_MARKER_PREFERENCES } from '../shared/mail-markers'
 import { useMail, type ThreadSummary } from '../renderer/mail/use-mail'
 
@@ -20,6 +22,7 @@ const marker = vi.fn()
 const annotations = vi.fn()
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
     cap: {
       names: { query: async () => [] },
       run: {
@@ -364,6 +367,7 @@ test.each(['sidebar', 'surface'] as const)(
     search.mockResolvedValueOnce(pageWithToken('next', 'existing', 'departed'))
     const store = createStore()
     store.set(activeRemoteAtom, 'team/one')
+    await vaultWorkflow(store).open('team/one')
     const Surface =
       registration === 'sidebar'
         ? googleRenderer.sidebarApps!.find((app) => app.id === 'mail')!.render
@@ -435,7 +439,9 @@ test.each(['sidebar', 'surface'] as const)(
     search.mockReturnValueOnce(oldVault.promise)
     await advance()
     search.mockResolvedValue(page('current-vault'))
-    await act(async () => store.set(activeRemoteAtom, 'team/two'))
+    await act(async () => {
+      await vaultWorkflow(store).open('team/two')
+    })
     expect(screen.getByText('current-vault', { exact: true })).toBeInTheDocument()
     await act(async () => oldVault.resolve(page('stale-vault')))
     expect(screen.queryByText('stale-vault', { exact: true })).toBeNull()
@@ -821,6 +827,7 @@ test.each(['sidebar', 'surface'] as const)(
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const store = createStore()
     store.set(activeRemoteAtom, 'team/one')
+    await vaultWorkflow(store).open('team/one')
     const Surface =
       registration === 'sidebar'
         ? googleRenderer.sidebarApps!.find((app) => app.id === 'mail')!.render

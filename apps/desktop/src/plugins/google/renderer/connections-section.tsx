@@ -181,7 +181,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
   }
 
   const connected = account != null
-  const busy = phase.kind === 'connecting' || loading || changingAccount
+  const busy = phase.kind === 'connecting' || loading || readError || changingAccount
   /**
    * Connected, but on a grant older than the scopes this build needs.
    *
