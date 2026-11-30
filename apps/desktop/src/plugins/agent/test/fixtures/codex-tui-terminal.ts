@@ -23,8 +23,15 @@ type Handle = {
   close(): Promise<Receipt>
 }
 type Launch = (args: OpenArgs) => Promise<Handle>
-const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
-type FixtureConsent = (args: OpenArgs, prompt: typeof FOLDER_TRUST_PROMPT) => Promise<string | null>
+export const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
+export const HOOKS_REVIEW_PROMPT =
+  "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
+type FixturePrompt = typeof FOLDER_TRUST_PROMPT | typeof HOOKS_REVIEW_PROMPT
+type FixtureConsent = (
+  args: OpenArgs,
+  prompt: FixturePrompt,
+  outputOffset: number,
+) => Promise<{ root: string; input: string } | null>
 type Session = {
   args: OpenArgs
   claimant: PresentationLease
@@ -37,8 +44,13 @@ type Session = {
   decoder: TextDecoder
   query: string
   consentQuery: string
-  fixtureConsents: Array<{ prompt: typeof FOLDER_TRUST_PROMPT; root: string; input: string }>
-  fixtureConsentHandled?: boolean
+  fixtureConsents: Array<{
+    prompt: FixturePrompt
+    root: string
+    input: string
+    outputOffset: number
+  }>
+  fixturePromptsHandled: Set<FixturePrompt>
   replyTail: Promise<void>
   receipt?: Receipt
   timer?: ReturnType<typeof setInterval>
@@ -78,25 +90,35 @@ export function createCodexTuiTerminals({
     s.query += text
     s.consentQuery = stripVTControlCharacters(s.consentQuery + text).slice(-4096)
     const consentText = s.consentQuery.replace(/\s+/g, '').toLowerCase()
-    if (
-      fixtureConsent &&
-      !s.fixtureConsentHandled &&
+    const prompt =
       consentText.includes('trustthisfolder?') &&
       consentText.includes('1.trustandcontinue') &&
       consentText.includes('2.quit')
-    ) {
-      s.fixtureConsentHandled = true
+        ? FOLDER_TRUST_PROMPT
+        : consentText.includes('hooksneedreview') &&
+            consentText.includes('1hookisneworchanged') &&
+            consentText.includes('1.reviewhooks') &&
+            consentText.includes('2.trustallandcontinue') &&
+            consentText.includes("3.continuewithouttrusting(hookswon'trun)") &&
+            consentText.includes('enterconfirm') &&
+            consentText.includes('escskip')
+          ? HOOKS_REVIEW_PROMPT
+          : undefined
+    if (fixtureConsent && prompt && !s.fixturePromptsHandled.has(prompt)) {
+      s.fixturePromptsHandled.add(prompt)
+      const outputOffset = s.handle?.output.length ?? Buffer.byteLength(s.output)
       s.consentQuery = ''
-      void fixtureConsent(s.args, FOLDER_TRUST_PROMPT)
-        .then(async (root) => {
-          if (!root || s.draining || s.retired) return
+      void fixtureConsent(s.args, prompt, outputOffset)
+        .then(async (consent) => {
+          if (!consent || s.draining || s.retired) return
           await delay(250)
           if (s.draining || s.retired) return
-          const input = '\r'
-          s.fixtureConsents.push({ prompt: FOLDER_TRUST_PROMPT, root, input })
-          s.inputs.push(input)
-          s.args.onInput?.(input)
-          await s.handle?.write(input)
+          s.fixtureConsents.push({ prompt, ...consent, outputOffset })
+          for (const input of prompt === HOOKS_REVIEW_PROMPT ? ['\x1b[B', '\r'] : ['\r']) {
+            s.inputs.push(input)
+            s.args.onInput?.(input)
+            await s.handle?.write(input)
+          }
         })
         .catch((error: unknown) => {
           s.failure = error instanceof Error ? error : new Error(String(error))
@@ -166,6 +188,7 @@ export function createCodexTuiTerminals({
         query: '',
         consentQuery: '',
         fixtureConsents: [],
+        fixturePromptsHandled: new Set(),
         replyTail: Promise.resolve(),
       }
       sessions.set(id, s)

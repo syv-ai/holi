@@ -7,7 +7,29 @@ import { producerCommandFailure, runProducerCommand } from './producer-command.m
 import { reviewedCodexTuiRelease, verifyCodexTuiProvenance } from './codex-tui-provenance.mjs'
 
 const names = ['success', 'approval-cancel', 'closed-session-notify', 'leave-isolation']
+const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
+const HOOKS_REVIEW_PROMPT =
+  "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const normalizedOutput = (bytes) =>
+  bytes
+    .toString('utf8')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase()
+const promptWasObserved = (text, prompt) =>
+  prompt === FOLDER_TRUST_PROMPT
+    ? text.includes('trustthisfolder?') &&
+      text.includes('1.trustandcontinue') &&
+      text.includes('2.quit')
+    : text.includes('hooksneedreview') &&
+      text.includes('1hookisneworchanged') &&
+      text.includes('1.reviewhooks') &&
+      text.includes('2.trustallandcontinue') &&
+      text.includes("3.continuewithouttrusting(hookswon'trun)") &&
+      text.includes('enterconfirm') &&
+      text.includes('escskip')
 
 /** Read the worker's bounded, nonce-bound evidence and final settlement protocol. */
 export function inspectCodexTuiEvidence(bytes, receipt, identity) {
@@ -56,18 +78,24 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
                 Array.isArray(entry.inputs) &&
                 entry.inputs.length <= 32 &&
                 Array.isArray(entry.fixtureConsents) &&
-                entry.fixtureConsents.length <= 1 &&
+                entry.fixtureConsents.length <= 2 &&
                 entry.fixtureConsents.every(
                   (consent) =>
                     consent !== null &&
                     typeof consent === 'object' &&
-                    consent.prompt === 'Trust this folder? 1. Trust and continue 2. Quit' &&
+                    [FOLDER_TRUST_PROMPT, HOOKS_REVIEW_PROMPT].includes(consent.prompt) &&
                     typeof consent.root === 'string' &&
-                    consent.input === '\r',
+                    typeof consent.input === 'string' &&
+                    Number.isSafeInteger(consent.outputOffset) &&
+                    consent.outputOffset > 0,
                 ) &&
                 entry.inputs.every(
                   (input) =>
-                    input !== null && typeof input === 'object' && typeof input.hex === 'string',
+                    input !== null &&
+                    typeof input === 'object' &&
+                    typeof input.hex === 'string' &&
+                    Number.isSafeInteger(input.outputOffset) &&
+                    input.outputOffset >= 0,
                 ),
             ) &&
             Array.isArray(context.consumed) &&
@@ -127,21 +155,59 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
         entry.argv.includes('--no-daemon') &&
         Array.isArray(entry.inputs) &&
         Array.isArray(entry.fixtureConsents) &&
-        entry.fixtureConsents.length === 1 &&
+        entry.fixtureConsents.length === 2 &&
+        entry.fixtureConsents[0]?.prompt === FOLDER_TRUST_PROMPT &&
+        entry.fixtureConsents[1]?.prompt === HOOKS_REVIEW_PROMPT &&
         typeof identity.root === 'string' &&
-        typeof entry.fixtureConsents[0]?.root === 'string' &&
-        (() => {
-          const rel = relative(identity.root, entry.fixtureConsents[0].root)
-          return Boolean(
-            /^context-[^/]+\/vault$/.test(rel) && !rel.startsWith('..') && !isAbsolute(rel),
+        entry.fixtureConsents.every((consent) => {
+          if (typeof consent?.root !== 'string') return false
+          const rel = relative(identity.root, consent.root)
+          return /^context-[^/]+\/vault$/.test(rel) && !rel.startsWith('..') && !isAbsolute(rel)
+        }) &&
+        entry.fixtureConsents[0].root === entry.fixtureConsents[1].root &&
+        entry.fixtureConsents.every((consent) => {
+          const raw = Buffer.from(entry.rawBase64 ?? '', 'base64')
+          return (
+            consent.outputOffset <= raw.length &&
+            promptWasObserved(
+              normalizedOutput(raw.subarray(0, consent.outputOffset)),
+              consent.prompt,
+            )
           )
-        })() &&
-        entry.inputs.every(
-          ({ hex }) =>
-            ['1b5b313b3152', '1b5b3f3075', '1b5b3f313b3263', '1b', '0d'].includes(hex) &&
-            (hex !== '0d' || entry.fixtureConsents[0]?.input === '\r'),
+        }) &&
+        entry.inputs.every(({ hex }) =>
+          ['1b5b313b3152', '1b5b3f3075', '1b5b3f313b3263', '1b5b42', '1b', '0d'].includes(hex),
         ) &&
-        entry.inputs.filter(({ hex }) => hex === '0d').length === 1
+        entry.fixtureConsents[0].input === '\r' &&
+        entry.fixtureConsents[1].input === '\x1b[B\r' &&
+        entry.inputs.findIndex(
+          ({ hex, outputOffset }) =>
+            hex === '0d' && outputOffset >= entry.fixtureConsents[0].outputOffset,
+        ) >= 0 &&
+        entry.inputs.findIndex(
+          ({ hex, outputOffset }) =>
+            hex === '0d' && outputOffset >= entry.fixtureConsents[0].outputOffset,
+        ) <
+          entry.inputs.findIndex(
+            ({ hex, outputOffset }) =>
+              hex === '1b5b42' && outputOffset >= entry.fixtureConsents[1].outputOffset,
+          ) &&
+        entry.inputs.findIndex(
+          ({ hex, outputOffset }) =>
+            hex === '1b5b42' && outputOffset >= entry.fixtureConsents[1].outputOffset,
+        ) <
+          entry.inputs.findIndex(
+            ({ hex, outputOffset }, index) =>
+              hex === '0d' &&
+              outputOffset >= entry.fixtureConsents[1].outputOffset &&
+              index >
+                entry.inputs.findIndex(
+                  (candidate) =>
+                    candidate.hex === '1b5b42' &&
+                    candidate.outputOffset >= entry.fixtureConsents[1].outputOffset,
+                ),
+          ) &&
+        entry.inputs.filter(({ hex }) => hex === '0d').length === 2
       )
     }) &&
     scenarios[0].contexts[0].consumed?.some(

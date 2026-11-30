@@ -80,7 +80,7 @@ describe('Codex TUI terminal adapter', () => {
       launch: async () => fake.handle,
       fixtureConsent: async (_args, prompt) => {
         consents.push(prompt)
-        return '/disposable/vault'
+        return { root: '/disposable/vault', input: '\r' }
       },
     })
     adapters.push(terminals)
@@ -97,6 +97,40 @@ describe('Codex TUI terminal adapter', () => {
         prompt: 'Trust this folder? 1. Trust and continue 2. Quit',
         root: '/disposable/vault',
         input: '\r',
+        outputOffset: expect.any(Number),
+      },
+    ])
+    await terminals.close(opened.id)
+  })
+
+  it('chooses trust all only after the genuine hooks-review prompt', async () => {
+    const fake = fakeHandle()
+    const consents: string[] = []
+    const terminals = createCodexTuiTerminals({
+      launch: async () => fake.handle,
+      fixtureConsent: async (_args, prompt) => {
+        consents.push(prompt)
+        return { root: '/disposable/vault', input: '\x1b[B\r' }
+      },
+    })
+    adapters.push(terminals)
+    const opened = terminals.open({ ...args, cwd: '/disposable/vault' })
+    if (!opened.ok) throw new Error(opened.message)
+    fake.handle.emit(
+      Buffer.from(
+        "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
+      ),
+    )
+    await expect.poll(() => fake.writes).toEqual(['\x1b[B', '\r'])
+    expect(consents).toEqual([
+      "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
+    ])
+    expect(terminals.snapshot(opened.id).fixtureConsents).toEqual([
+      {
+        prompt: consents[0],
+        root: '/disposable/vault',
+        input: '\x1b[B\r',
+        outputOffset: expect.any(Number),
       },
     ])
     await terminals.close(opened.id)
