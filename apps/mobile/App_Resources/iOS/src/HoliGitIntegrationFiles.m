@@ -1,4 +1,5 @@
 #import "HoliGitIntegrationFiles.h"
+#import "HoliGitSafety.h"
 #import <errno.h>
 #import <dirent.h>
 #import <fcntl.h>
@@ -50,12 +51,15 @@ static BOOL HGIValidIdentity(id identity) {
   return [identity isKindOfClass:NSDictionary.class] &&
          [identity[@"dev"] isKindOfClass:NSNumber.class] &&
          [identity[@"ino"] isKindOfClass:NSNumber.class] &&
-         [identity[@"type"] isKindOfClass:NSNumber.class];
+         [identity[@"type"] isKindOfClass:NSNumber.class] &&
+         HNGParseUnsigned(identity[@"dev"], ULLONG_MAX, NULL) &&
+         HNGParseUnsigned(identity[@"ino"], ULLONG_MAX, NULL) &&
+         HNGParseUnsigned(identity[@"type"], S_IFMT, NULL);
 }
 static BOOL HGIMatches(struct stat st, id identity) {
-  return HGIValidIdentity(identity) && st.st_dev == [identity[@"dev"] unsignedLongLongValue] &&
-         st.st_ino == [identity[@"ino"] unsignedLongLongValue] &&
-         (st.st_mode & S_IFMT) == [identity[@"type"] unsignedLongLongValue];
+  return HGIValidIdentity(identity) && HNGUnsignedMatches(identity[@"dev"], (unsigned long long)st.st_dev) &&
+         HNGUnsignedMatches(identity[@"ino"], st.st_ino) &&
+         HNGUnsignedMatches(identity[@"type"], st.st_mode & S_IFMT);
 }
 static BOOL HGISame(struct stat a, struct stat b) { return HGIMatches(a, HGIIdentity(b)); }
 static BOOL HGIUnchanged(struct stat a, struct stat b) {
