@@ -75,6 +75,10 @@ async function click(expression) {
   })()`)
   for (const type of ['mousePressed', 'mouseReleased'])
     await page.call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+  await page.evaluate(`(async () => {
+    await Promise.all(document.getAnimations().filter(animation => Number.isFinite(animation.effect?.getComputedTiming().iterations)).map(animation => animation.finished.catch(() => {})));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()`)
 }
 
 async function key(key, code, virtual, text) {
