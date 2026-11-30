@@ -41,7 +41,9 @@ it.each(cases)(
           await f.call(f.A, 'agent.send', { target: run.sessionId, text: 'late input' }),
         ).toMatchObject({ ok: false })
         if (kind === 'fenced') {
-          expect((await f.hook(f.A, run.sessionId)).status).toBe(204)
+          const generation = run.generation
+          if (!generation) throw new Error('Native fixture launch omitted its generation')
+          expect((await f.hook(f.A, run.sessionId, generation)).status).toBe(204)
           expect(f.publications).not.toContainEqual(
             expect.objectContaining({ remote: f.A, name: 'turn-end' }),
           )
