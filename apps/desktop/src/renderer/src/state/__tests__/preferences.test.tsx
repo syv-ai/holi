@@ -8,7 +8,7 @@
  */
 import { Provider, createStore, useAtomValue, type PrimitiveAtom } from 'jotai'
 import { beforeEach, expect, test } from 'vitest'
-import { render, screen } from '@/test/render'
+import { render } from '@/test/render'
 import type { PanelLayoutBinding } from '../preferences'
 
 /** Hands the binding back so a test can call `onLayoutChanged` the way the panel
@@ -16,17 +16,13 @@ import type { PanelLayoutBinding } from '../preferences'
 function Probe({
   useLayout,
   bind,
-  showLayout = false,
 }: {
   useLayout: (groupId: string) => PanelLayoutBinding
   bind: (binding: PanelLayoutBinding) => void
-  showLayout?: boolean
-}): React.JSX.Element | null {
+}): null {
   const binding = useLayout('mail')
   bind(binding)
-  return showLayout ? (
-    <output aria-label="Mail layout">{JSON.stringify(binding.defaultLayout)}</output>
-  ) : null
+  return null
 }
 
 function VimProbe({
@@ -51,12 +47,13 @@ test('the account-wide layout is rendered from storage on its first mount', asyn
     JSON.stringify({ mail: { list: 30, reader: 70 } }),
   )
   const { useGlobalPanelLayout } = await import('../preferences')
+  const rendered: PanelLayoutBinding[] = []
   render(
     <Provider store={createStore()}>
-      <Probe useLayout={useGlobalPanelLayout} bind={() => undefined} showLayout />
+      <Probe useLayout={useGlobalPanelLayout} bind={(binding) => rendered.push(binding)} />
     </Provider>,
   )
-  expect(screen.getByLabelText('Mail layout')).toHaveTextContent('{"list":30,"reader":70}')
+  expect(rendered[0].defaultLayout).toEqual({ list: 30, reader: 70 })
 })
 
 test.each(['"true"', '[]', '{'])(
