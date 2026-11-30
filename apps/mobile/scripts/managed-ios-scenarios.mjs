@@ -638,6 +638,26 @@ export async function runManagedIOSScenarios({
       'independent local commit\n',
     )
 
+    // The refusal cases temporarily advance the selected server ref. Restore the
+    // selected ref and refresh its tracking baseline before publishing; native
+    // publication correctly rejects a stale base instead of racing the server.
+    await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', integratedHead)
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+      integratedHead,
+    )
+    await fixture.git(
+      target.root,
+      'fetch',
+      fixture.bare,
+      'refs/heads/review/mobile:refs/remotes/origin/review/mobile',
+    )
+    assert.equal(
+      await fixture.git(target.root, 'rev-parse', 'refs/remotes/origin/review/mobile'),
+      integratedHead,
+    )
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+
     await fixture.git(target.root, 'config', 'user.name', 'Holi fixture')
     await fixture.git(target.root, 'config', 'user.email', 'fixture@example.invalid')
     await writeFile(join(target.root, 'client.md'), 'client update\n')
