@@ -1,3 +1,4 @@
+import { nativeIntegrationRecoveryPending } from './native-integration.ios'
 import type { NativeTreePreparation, NativeWorkingCopy } from './working-copy'
 import { recoveryArtifactNames, recoveryDirectories } from './working-copy-recovery'
 import { nativeIO } from './native-posix.ios'
@@ -113,7 +114,7 @@ export const nativeWorkingCopy: NativeWorkingCopy & NativeTreePreparation = {
     )
   },
   async recoveryPending(root) {
-    return hasPendingRecovery(root)
+    return nativeIntegrationRecoveryPending(root) || (await hasPendingRecovery(root))
   },
   async prepareWorkingCopyTree(root, remote, branch, policy) {
     const value = checked((error) =>

@@ -843,6 +843,8 @@ try {
           recovery: true,
           gitTransport: true,
           managedGitCases: managed.cases,
+          integrationInterruptionCases: managed.integrationInterruptionCases,
+          integrationArtifactsInterrupted: managed.integrationArtifactsInterrupted,
           moveCrashCases: moveEvidence.length,
           faultOperations: 10,
           rawSpellings: 2,
@@ -852,7 +854,7 @@ try {
       ),
     )
     console.log(
-      `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, 10 storage faults, ${moveEvidence.length} move crash cases, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
+      `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, ${managed.integrationInterruptionCases} native integration interruptions, 10 storage faults, ${moveEvidence.length} move crash cases, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
     )
   }
 } catch (error) {

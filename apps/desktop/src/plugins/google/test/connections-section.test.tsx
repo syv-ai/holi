@@ -11,12 +11,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SandboxedHtml } from '../renderer/sandboxed-html'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { activeRemoteAtom, loadVaultSettingsAtom, registerBuffer } from '@/plugin-api'
+import { vaultWorkflow } from '@/test/vault-workflow'
+import { emptyVaultSnapshot } from '@holi/shared'
 
 /** A fresh jotai store per test: the google atoms are module level, so one
  *  case's answer would otherwise still be held when the next one renders. */
-const render = (visible = true) => {
+const render = async (visible = true) => {
   const store = createStore()
   store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
   const result = rtlRender(
     <Provider store={store}>
       <ConnectionsSection visible={visible} />
@@ -59,6 +62,7 @@ const google: Record<string, (params: unknown, remote?: string) => unknown> = {
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
     settings: { read: { query: () => settingsRead() } },
     cap: {
       run: {
@@ -111,6 +115,7 @@ describe('ConnectionsSection', () => {
   it('shows a settings read retry and retries a failed write without racing the switch', async () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'syv-ai/vault')
+    await vaultWorkflow(store).open('syv-ai/vault')
     status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: [] })
     settingsRead.mockRejectedValueOnce(new Error('read failed'))
     await expect(store.set(loadVaultSettingsAtom, { force: true })).rejects.toThrow('read failed')
@@ -144,6 +149,7 @@ describe('ConnectionsSection', () => {
   it('shares pending consent between the banner and actual settings controls', async () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'syv-ai/vault')
+    await vaultWorkflow(store).open('syv-ai/vault')
     await store.set(loadVaultSettingsAtom, { force: true })
     status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: [] })
     let finish!: (value: { ok: true }) => void
@@ -184,7 +190,7 @@ describe('ConnectionsSection', () => {
   })
 
   it('closes the OAuth dialog when its Settings page is hidden and preserves its draft', async () => {
-    const mounted = render()
+    const mounted = await render()
     await screen.findByRole('button', { name: 'Use your own client…' })
     await userEvent.click(screen.getByRole('button', { name: 'Use your own client…' }))
     const id = screen.getByLabelText('Client ID')
@@ -210,7 +216,7 @@ describe('ConnectionsSection', () => {
   it('ignores a delayed connect phase after Settings hides and returns', async () => {
     let finishConnect!: () => void
     connect.mockReturnValueOnce(new Promise<void>((resolve) => (finishConnect = resolve)))
-    const mounted = render()
+    const mounted = await render()
     const button = await screen.findByRole('button', { name: 'Connect' })
     await userEvent.click(button)
     expect(button).toBeDisabled()
@@ -238,7 +244,7 @@ describe('ConnectionsSection', () => {
       .mockReturnValueOnce(new Promise((resolve) => (settleFirst = resolve)))
       .mockReturnValueOnce(new Promise((resolve) => (settleSecond = resolve)))
 
-    const mounted = render()
+    const mounted = await render()
     const label = 'Connect'
     await userEvent.click(await screen.findByRole('button', { name: label }))
     await waitFor(() => expect(awaitConnect).toHaveBeenCalledTimes(1))
@@ -272,7 +278,7 @@ describe('ConnectionsSection', () => {
   it('invalidates a pending connect when unmounted', async () => {
     let settle!: (value: { kind: 'granted' }) => void
     awaitConnect.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)))
-    const mounted = render()
+    const mounted = await render()
     const button = await screen.findByRole('button', { name: 'Connect' })
     await userEvent.click(button)
     await waitFor(() => expect(awaitConnect).toHaveBeenCalledTimes(1))
@@ -284,7 +290,7 @@ describe('ConnectionsSection', () => {
   })
 
   it('keeps foreign machine accounts out of the vault and connects only through consent', async () => {
-    render()
+    await render()
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled())
     expect(screen.queryByText(ADA.email)).not.toBeInTheDocument()
@@ -298,13 +304,13 @@ describe('ConnectionsSection', () => {
   it('exposes a failed status read with Retry and recovers without switching vaults', async () => {
     vi.useFakeTimers()
     status.mockRejectedValue(new Error('main is still starting'))
-    render()
+    await render()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_250)
     })
     expect(screen.getByRole('alert')).toHaveTextContent(/could not read/i)
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: /^Connect$/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Connect$/ })).toBeDisabled()
 
     status.mockResolvedValue({
       account: { email: 'ada@syv.ai' },
@@ -323,7 +329,7 @@ describe('ConnectionsSection', () => {
   it('treats a successful disconnected read as authoritative, not a read error', async () => {
     let finishRead!: (value: { account: null; currentSub: null; missingScopes: string[] }) => void
     status.mockReturnValueOnce(new Promise((resolve) => (finishRead = resolve)))
-    render()
+    await render()
     const connect = screen.getByRole('button', { name: /^Connect$/ })
     expect(connect).toBeDisabled()
     await act(async () => finishRead({ account: null, currentSub: null, missingScopes: [] }))
@@ -335,11 +341,11 @@ describe('ConnectionsSection', () => {
 
   it('keeps every account/client lifecycle change behind a successful draft flush', async () => {
     status.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+    await render()
     const unregister = registerBuffer(async () => {
       throw new Error('offline')
     })
     try {
-      render()
       await userEvent.click(await screen.findByRole('button', { name: 'Connect' }))
       expect(await screen.findByRole('alert')).toBeInTheDocument()
       expect(connect).not.toHaveBeenCalled()
@@ -367,7 +373,7 @@ describe('ConnectionsSection', () => {
       currentSub: 'sub-1',
       missingScopes: [],
     })
-    render()
+    await render()
 
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
 
@@ -381,7 +387,7 @@ describe('ConnectionsSection', () => {
       missingScopes: [],
       needsReconnect: true,
     })
-    render()
+    await render()
 
     await userEvent.click(
       await screen.findByRole('button', { name: "Forget this vault's connection" }),
@@ -395,7 +401,7 @@ describe('the OAuth client', () => {
   it('changes the future-connect client without disconnecting existing accounts', async () => {
     const user = userEvent.setup()
     status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: ['calendar'] })
-    render()
+    await render()
     expect(
       await screen.findByText(/Holi’s client, which accepts syv.ai accounts only/),
     ).toBeTruthy()
@@ -416,7 +422,7 @@ describe('the OAuth client', () => {
   it('says a refusal in the form, and keeps what was typed', async () => {
     const user = userEvent.setup()
     setClient.mockRejectedValue(new Error('a client id ends in .apps.googleusercontent.com'))
-    render()
+    await render()
     await user.click(await screen.findByRole('button', { name: 'Use your own client…' }))
     await user.type(screen.getByLabelText('Client ID'), 'nope')
     await user.type(screen.getByLabelText('Client secret'), 'x')
@@ -434,14 +440,13 @@ it('drops unsaved OAuth client fields when the active vault changes', async () =
         ? 'vault-a.apps.googleusercontent.com'
         : 'vault-b.apps.googleusercontent.com',
   }))
-  const { store } = render()
+  const { store } = await render()
   const user = userEvent.setup()
   await screen.findByText(/vault-a\.apps\.googleusercontent\.com/)
   await user.click(screen.getByRole('button', { name: 'Change client…' }))
   await user.type(screen.getByLabelText('Client ID'), 'unsaved-vault-a.apps.googleusercontent.com')
   await user.type(screen.getByLabelText('Client secret'), 'synthetic-vault-a-secret')
-
-  act(() => store.set(activeRemoteAtom, 'syv-ai/second-vault'))
+  await vaultWorkflow(store).open('syv-ai/second-vault')
   await screen.findByText(/vault-b\.apps\.googleusercontent\.com/)
   expect(screen.queryByRole('dialog')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Change client…' }))

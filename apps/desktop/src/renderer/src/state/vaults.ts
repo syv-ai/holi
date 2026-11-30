@@ -197,6 +197,17 @@ export const loadSnapshotAtom = atom(null, async (get, set) => {
 const openRequestAtom = atom(0)
 const documentOpenIntentAtom = atom(0)
 
+/** The selected vault only after main has completed opening it (including plugin
+ * reconciliation). Null while unavailable; object identity changes on selection
+ * or reopening, so async plugin readers cannot reuse a previous activation.
+ * This is readiness, not authorization: main still checks every capability call.
+ */
+export const readyVaultAtom = atom((get) => {
+  const remote = get(activeRemoteAtom)
+  get(activeRemoteRevisionValueAtom)
+  return remote !== null && get(openedRemoteAtom) === remote ? { remote } : null
+})
+
 /** Ephemeral ownership of navigation, including a return to the same vault. */
 export const vaultNavigationKeyAtom = atom(
   (get) =>

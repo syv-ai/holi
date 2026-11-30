@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import {
   writeFile,
   readFile,
+  chmod,
   rm,
   stat,
   realpath,
@@ -10,10 +13,208 @@ import {
   readdir,
   cp,
   link,
+  lstat,
+  rename,
+  readlink,
+  open,
 } from 'node:fs/promises'
-import { join, dirname } from 'node:path'
+import { join, dirname, basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+
+/** Preserve the primary failure even when evidence or cleanup is unavailable. */
+async function preserveManagedIOSFailure({
+  error,
+  artifacts,
+  documents,
+  runId,
+  active,
+  outcomes,
+  interruptions,
+  reclamations,
+  metadataOnlyPaths,
+  deaths,
+  roots,
+  http,
+  stop,
+}) {
+  const failures = []
+  const attempt = async (name, action) => {
+    try {
+      await action()
+    } catch (secondary) {
+      failures.push({ name, error: String(secondary) })
+    }
+  }
+  // This must precede app shutdown, HTTP capture and any filesystem traversal.
+  await attempt('primary', () =>
+    writeFile(
+      join(artifacts, 'managed-failure.json'),
+      JSON.stringify(
+        {
+          runId,
+          error: { name: error?.name, message: String(error), stack: error?.stack },
+          active,
+          roots,
+          lastOutcome: outcomes.at(-1),
+          interruptions,
+          reclamations,
+          deaths,
+        },
+        null,
+        2,
+      ),
+    ),
+  )
+  await attempt('stop', stop)
+  await attempt('http', () =>
+    writeFile(join(artifacts, 'managed-http.json'), JSON.stringify(http, null, 2)),
+  )
+  const evidence = { runId, entries: [], failures }
+  const output = join(artifacts, 'managed-failure-evidence')
+  let bytes = 0
+  let entries = 0
+  const maximumBytes = 32 * 1024 * 1024
+  // No working content is read. Journal/proof names are never content authority:
+  // a replacement at a familiar name must still receive metadata-only capture.
+  const gitContent = /^(?:index|HEAD|config|packed-refs|holi-managed\.json|(?:refs|logs)\/.+)$/
+  const metadataOnly = (path) =>
+    [...metadataOnlyPaths].some((root) => path === root || path.startsWith(`${root}/`))
+  const protectedName = (name) => /(?:^\.env(?:\.|$)|^\.secrets(?:\.|$)|\.local\.)/i.test(name)
+  const snapshot = async (path, destination, content, depth = 0) => {
+    if (++entries > 4096 || depth > 32) {
+      evidence.entries.push({ path, omitted: 'entry/depth limit' })
+      return
+    }
+    const info = await lstat(path, { bigint: true })
+    const record = {
+      path,
+      dev: String(info.dev),
+      ino: String(info.ino),
+      size: String(info.size),
+      mode: Number(info.mode),
+      links: String(info.nlink),
+    }
+    evidence.entries.push(record)
+    if (info.isSymbolicLink() || protectedName(basename(path)) || !(info.mode & 0o400n)) {
+      record.omitted = 'protected, unreadable or symbolic entry; metadata only'
+      return
+    }
+    if (info.isDirectory()) {
+      if ((await realpath(path)) !== path) throw new Error('Evidence directory alias')
+      for (const name of (await readdir(path)).sort()) {
+        if (entries >= 4096) {
+          record.omitted = 'entry limit'
+          break
+        }
+        await attempt(`snapshot:${join(path, name)}`, () =>
+          snapshot(join(path, name), join(destination, name), content, depth + 1),
+        )
+      }
+      return
+    }
+    if (!info.isFile() || info.nlink !== 1n || metadataOnly(path) || !content(path)) {
+      record.omitted = 'non-owned content or non-regular/single-link entry; metadata only'
+      return
+    }
+    if (info.size > 16n * 1024n * 1024n || info.size > BigInt(maximumBytes - bytes)) {
+      record.omitted = 'byte limit'
+      return
+    }
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+    )
+    try {
+      const opened = await handle.stat({ bigint: true })
+      if (
+        !opened.isFile() ||
+        opened.dev !== info.dev ||
+        opened.ino !== info.ino ||
+        opened.nlink !== 1n ||
+        opened.size !== info.size ||
+        !(opened.mode & 0o400n)
+      )
+        throw new Error('Evidence inode changed')
+      const data = Buffer.alloc(Number(info.size))
+      let offset = 0
+      while (offset < data.length) {
+        const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
+        if (!bytesRead) throw new Error('Evidence truncated')
+        offset += bytesRead
+      }
+      const after = await handle.stat({ bigint: true })
+      const named = await lstat(path, { bigint: true })
+      if (
+        after.size !== opened.size ||
+        after.mtimeNs !== opened.mtimeNs ||
+        after.ctimeNs !== opened.ctimeNs ||
+        named.dev !== after.dev ||
+        named.ino !== after.ino
+      )
+        throw new Error('Evidence changed while reading')
+      await mkdir(dirname(destination), { recursive: true })
+      await writeFile(destination, data, { flag: 'wx', mode: 0o600 })
+      bytes += data.length
+      record.saved = destination
+    } finally {
+      await handle.close()
+    }
+  }
+  for (const [i, root] of roots.entries()) {
+    await attempt(`root:${root}`, () =>
+      snapshot(root, join(output, 'roots', String(i)), (path) => {
+        const relative = path.slice(root.length + 1)
+        return relative.startsWith('.git/') && gitContent.test(relative.slice(5))
+      }),
+    )
+  }
+  const names = ['vault-format-report.json']
+  if (active) names.push(`managed-checkpoint-${runId}-${active.caseId}.json`)
+  for (const name of names) {
+    await attempt(`report:${name}`, async () => {
+      const path = join(documents, name)
+      // Reports belong to the current process/run, not a previous app launch.
+      if ((await realpath(documents)) !== documents) throw new Error('Documents alias')
+      const info = await lstat(path)
+      if (
+        !info.isFile() ||
+        info.isSymbolicLink() ||
+        info.nlink !== 1 ||
+        info.size > 262144 ||
+        !(info.mode & 0o400)
+      )
+        throw new Error('Unsafe report')
+      const handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+      )
+      let report
+      try {
+        const opened = await handle.stat()
+        if (opened.dev !== info.dev || opened.ino !== info.ino || opened.size !== info.size)
+          throw new Error('Report changed')
+        const data = Buffer.alloc(info.size)
+        const { bytesRead } = await handle.read(data, 0, data.length, 0)
+        if (bytesRead !== data.length) throw new Error('Report truncated')
+        report = JSON.parse(data.toString('utf8'))
+      } finally {
+        await handle.close()
+      }
+      if (
+        report.runId !== runId ||
+        (active && (report.managedGit?.caseId ?? report.caseId) !== active.caseId)
+      )
+        throw new Error('Uncorrelated report')
+      await snapshot(path, join(output, name), () => true)
+    })
+  }
+  await attempt('inventory', () =>
+    writeFile(join(artifacts, 'managed-failure-inventory.json'), JSON.stringify(evidence, null, 2)),
+  )
+  // Last-resort visibility if even the artifact directory has become unwritable.
+  if (failures.length) console.error('Managed evidence omissions:', JSON.stringify(failures))
+}
 
 /** Real app requests, with independent host Git/filesystem assertions. */
 export async function runManagedIOSScenarios({
@@ -30,6 +231,14 @@ export async function runManagedIOSScenarios({
   const reportPath = join(documents, 'vault-format-report.json')
   const requestPath = join(documents, `managed-request-${runId}.json`)
   const outcomes = []
+  const interruptions = []
+  const reclamations = []
+  const metadataOnlyPaths = new Set()
+  const deaths = []
+  const ownedRoots = new Set()
+  const cleanupFailures = []
+  let primaryFailure = false
+  let proof
   let active,
     ordinal = 0
   const simctl = (...args) => command('xcrun', ['simctl', ...args])
@@ -101,24 +310,43 @@ export async function runManagedIOSScenarios({
     })
     const pid = Number(output.match(/: (\d+)$/)?.[1])
     assert.ok(Number.isSafeInteger(pid) && pid > 0)
-    active = { pid, caseId }
+    active = { pid, caseId, action, target, launchedAt: Date.now() }
     if (options.holdAt) {
       const marker = await wait(
         join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
-        (value) => value.phase === options.holdAt,
+        (value) =>
+          value.runId === runId &&
+          value.caseId === caseId &&
+          value.pid === pid &&
+          value.held === true &&
+          value.phase === options.holdAt &&
+          (options.holdPath === undefined || value.path === options.holdPath) &&
+          value.occurrence === (options.holdOccurrence ?? 1),
       )
       assert.equal(marker.runId, runId)
       assert.equal(marker.caseId, caseId)
       assert.equal(marker.pid, pid)
       assert.equal(marker.phase, options.holdAt)
+      assert.equal(marker.action, action)
+      assert.ok(marker.observedAt >= active.launchedAt - 5000)
+      assert.ok(marker.holdDeadline > Date.now(), 'Native hold already expired')
+      assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
       return marker
     }
-    const report = await wait(reportPath)
+    const report = await wait(
+      reportPath,
+      (value) =>
+        value.runId === runId &&
+        value.managedGit?.caseId === caseId &&
+        value.managedGit?.pid === pid,
+    )
     assert.equal(report.runId, runId)
     assert.equal(report.phase, 'managed-git')
     assert.ok(report.managedGit, JSON.stringify(report))
     assert.equal(report.managedGit.caseId, caseId)
     assert.equal(report.managedGit.pid, pid)
+    assert.equal(report.managedGit.runId, runId)
+    assert.equal(report.managedGit.action, action)
     outcomes.push(report.managedGit)
     await writeFile(
       join(artifacts, 'managed-outcomes.json'),
@@ -126,11 +354,36 @@ export async function runManagedIOSScenarios({
     )
     return report.managedGit
   }
-  const targetFor = (name, branch = 'review/mobile') => ({
-    remote: 'fixture/vault',
-    root: join(documents, `managed-${runId}-${name}`),
-    branch,
-  })
+  const killOwned = async (marker) => {
+    assert.ok(active, 'No owned app to interrupt')
+    assert.equal(marker.runId, runId)
+    assert.equal(marker.caseId, active.caseId)
+    assert.equal(marker.pid, active.pid)
+    assert.equal(marker.held, true)
+    const app = await simctl('get_app_container', simulator, bundleId, 'app')
+    const executable = await command('ps', ['-p', String(active.pid), '-o', 'comm='])
+    assert.equal(await realpath(executable), await realpath(join(app, 'mobile')))
+    assert.ok(Date.now() < marker.holdDeadline, 'Refusing a kill after the synchronous hold')
+    const pid = active.pid
+    process.kill(pid, 'SIGKILL')
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0)
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+        active = undefined
+        return { pid, caseId: marker.caseId, deathObservedAt: Date.now(), signal: 'SIGKILL' }
+      }
+      await sleep(50)
+    }
+    throw new Error('Owned interrupted app death was not observed')
+  }
+  const targetFor = (name, branch = 'review/mobile') => {
+    const root = join(documents, `managed-${runId}-${name}`)
+    ownedRoots.add(root)
+    return { remote: 'fixture/vault', root, branch }
+  }
   const refs = async () => fixture.git(fixture.bare, 'show-ref', '--heads')
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
@@ -163,7 +416,10 @@ export async function runManagedIOSScenarios({
     passed(aliased)
     assert.equal(aliased.identity.nativeId, acquired.identity.nativeId)
     await writeFile(join(fixture.seed, 'remote.md'), 'server update\n')
-    await fixture.git(fixture.seed, 'add', 'remote.md')
+    await mkdir(join(fixture.seed, 'nested/structural'), { recursive: true })
+    await writeFile(join(fixture.seed, 'nested/structural/old.md'), 'replace directory\n')
+    await writeFile(join(fixture.seed, 'replace-me'), 'replace file\n')
+    await fixture.git(fixture.seed, 'add', '.')
     await fixture.git(fixture.seed, 'commit', '-m', 'server update')
     await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
     const advanced = await fixture.git(fixture.seed, 'rev-parse', 'HEAD')
@@ -177,24 +433,258 @@ export async function runManagedIOSScenarios({
     const beforeRejection = await refs()
     refused(await request('reject-behind', 'publish', target))
     assert.equal(await refs(), beforeRejection)
-    await fixture.git(target.root, 'reset', '--hard', 'refs/remotes/origin/review/mobile')
+
+    // Acquire the old directory image before the peer replaces its ancestor.
+    // A protected sibling must refuse the whole transition, not just rmdir
+    // after the tracked descendant has already been displaced.
+    const structuralTarget = targetFor('nested-structural-obstruction')
+    passed(await request('nested-structural-clone', 'acquire', structuralTarget))
+    const privatePath = join(structuralTarget.root, 'nested/structural/private.local.md')
+    await writeFile(privatePath, 'protected untracked sibling must survive\n', { mode: 0o600 })
+    const privateBefore = await readFile(privatePath)
+    const privateMode = (await stat(privatePath)).mode & 0o777
+    const structuralHead = await fixture.git(structuralTarget.root, 'rev-parse', 'HEAD')
+    const structuralHeadBytes = await readFile(join(structuralTarget.root, '.git/HEAD'))
+    const structuralIndex = await readFile(join(structuralTarget.root, '.git/index'))
+    const structuralFiles = new Map()
+    for (const path of (await fixture.git(structuralTarget.root, 'ls-files', '-z'))
+      .split('\0')
+      .filter(Boolean)) {
+      structuralFiles.set(path, {
+        bytes: await readFile(join(structuralTarget.root, path)),
+        mode: (await stat(join(structuralTarget.root, path))).mode & 0o777,
+      })
+    }
+
+    await rm(join(fixture.seed, 'nested'), { recursive: true })
+    await writeFile(join(fixture.seed, 'nested'), 'replace directory with file\n')
+    await rm(join(fixture.seed, 'replace-me'))
+    await mkdir(join(fixture.seed, 'replace-me'), { recursive: true })
+    await writeFile(join(fixture.seed, 'replace-me/child.md'), 'replace file with directory\n')
+    await writeFile(join(fixture.seed, 'selected.md'), 'incoming text update\n')
+    await rm(join(fixture.seed, 'assets/binary.bin'))
+    await writeFile(join(fixture.seed, 'assets/binary.bin'), Buffer.from([0, 255, 17, 128]))
+    await chmod(join(fixture.seed, 'run.sh'), 0o644)
+    await rm(join(fixture.seed, 'main.md'))
+    await fixture.git(fixture.seed, 'add', '-A')
+    await fixture.git(fixture.seed, 'commit', '-m', 'integrate incoming changes')
+    await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+    const integratedHead = await fixture.git(fixture.seed, 'rev-parse', 'HEAD')
+    refused(await request('integrate-nested-structural-obstruction', 'integrate', structuralTarget))
+    const assertStructuralPreserved = async () => {
+      assert.equal(await fixture.git(structuralTarget.root, 'rev-parse', 'HEAD'), structuralHead)
+      assert.deepEqual(
+        await readFile(join(structuralTarget.root, '.git/HEAD')),
+        structuralHeadBytes,
+      )
+      assert.deepEqual(await readFile(join(structuralTarget.root, '.git/index')), structuralIndex)
+      for (const [path, before] of structuralFiles) {
+        assert.deepEqual(await readFile(join(structuralTarget.root, path)), before.bytes)
+        assert.equal((await stat(join(structuralTarget.root, path))).mode & 0o777, before.mode)
+      }
+      assert.deepEqual(await readFile(privatePath), privateBefore)
+      assert.equal((await stat(privatePath)).mode & 0o777, privateMode)
+    }
+    await assertStructuralPreserved()
+    // A refused, unexposed preparation must not permanently block public reads
+    // or offline recovery. Retrying after removing the obstruction must work.
+    await fixture.offline()
+    const structuralTraffic = fixture.requests.length
+    try {
+      passed(await request('nested-refusal-readable', 'readonly-status', structuralTarget))
+      passed(await request('nested-refusal-recovery', 'offline-storage-recovery', structuralTarget))
+      passed(
+        await request(
+          'nested-refusal-recovery-repeat',
+          'offline-storage-recovery',
+          structuralTarget,
+        ),
+      )
+      await assertStructuralPreserved()
+      assert.equal(fixture.requests.length, structuralTraffic)
+    } finally {
+      await fixture.online()
+    }
+    await rm(privatePath)
+    passed(await request('integrate-nested-after-obstruction', 'integrate', structuralTarget))
+    assert.equal(await fixture.git(structuralTarget.root, 'rev-parse', 'HEAD'), integratedHead)
+    assert.equal(
+      await readFile(join(structuralTarget.root, 'nested'), 'utf8'),
+      'replace directory with file\n',
+    )
+    passed(await request('nested-completed-readable', 'readonly-status', structuralTarget))
+    passed(await request('integrate-incoming', 'integrate', target))
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+    assert.equal(await fixture.git(target.root, 'symbolic-ref', 'HEAD'), 'refs/heads/review/mobile')
+    assert.equal(await readFile(join(target.root, 'selected.md'), 'utf8'), 'incoming text update\n')
+    assert.deepEqual(
+      await readFile(join(target.root, 'assets/binary.bin')),
+      Buffer.from([0, 255, 17, 128]),
+    )
+    assert.equal((await stat(join(target.root, 'run.sh'))).mode & 0o111, 0)
+    assert.equal(
+      await fixture
+        .git(target.root, 'ls-files', '--stage', 'run.sh')
+        .then((line) => line.slice(0, 6)),
+      '100644',
+    )
+    await assert.rejects(readFile(join(target.root, 'main.md')), { code: 'ENOENT' })
+    assert.equal(
+      await readFile(join(target.root, 'nested'), 'utf8'),
+      'replace directory with file\n',
+    )
+    assert.equal(
+      await readFile(join(target.root, 'replace-me/child.md'), 'utf8'),
+      'replace file with directory\n',
+    )
+    assert.equal(await fixture.git(target.root, 'status', '--porcelain'), '')
+    passed(await request('integrate-equal', 'integrate', target))
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+    await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', fixture.selectedHead)
+    passed(await request('integrate-contained', 'integrate', target))
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+    const unrelatedAfterIntegration = await fixture.git(
+      fixture.bare,
+      'rev-parse',
+      'refs/heads/main',
+    )
+    assert.equal(unrelatedAfterIntegration, unrelatedBefore)
+    // Exercise integration refusals through the same run-correlated public request
+    // used by the successful scenarios above. Keep a separate managed clone so the
+    // later publish acceptance continues from its original clean checkout.
+    const refusalTarget = targetFor('integration-refusals')
+    passed(await request('integration-refusal-clone', 'acquire', refusalTarget))
+    const refusalIndex = join(refusalTarget.root, '.git/index')
+    const refusalAdvance = async (message) => {
+      await writeFile(join(fixture.seed, 'selected.md'), `${message} remote bytes\n`)
+      await writeFile(join(fixture.seed, 'integration-incoming.md'), 'incoming obstruction\\n')
+      await fixture.git(fixture.seed, 'add', '.')
+      await fixture.git(fixture.seed, 'commit', '-m', message)
+      await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+    }
+    const assertIntegrationRefusedWithoutMutation = async (name) => {
+      const beforeHead = await fixture.git(refusalTarget.root, 'rev-parse', 'HEAD')
+      const beforeIndex = await readFile(refusalIndex)
+      const beforeSelected = await readFile(join(refusalTarget.root, 'selected.md'))
+      const beforeMode = (await stat(join(refusalTarget.root, 'run.sh'))).mode & 0o777
+      const incomingPath = join(refusalTarget.root, 'integration-incoming.md')
+      const beforeIncoming = await readFile(incomingPath).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      const result = await request(name, 'integrate', refusalTarget)
+      refused(result)
+      assert.equal(await fixture.git(refusalTarget.root, 'rev-parse', 'HEAD'), beforeHead)
+      assert.deepEqual(await readFile(refusalIndex), beforeIndex)
+      assert.deepEqual(await readFile(join(refusalTarget.root, 'selected.md')), beforeSelected)
+      assert.equal((await stat(join(refusalTarget.root, 'run.sh'))).mode & 0o777, beforeMode)
+      const afterIncoming = await readFile(incomingPath).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      assert.deepEqual(afterIncoming, beforeIncoming)
+    }
+    await refusalAdvance('tracked refusal')
+    await writeFile(join(refusalTarget.root, 'selected.md'), 'local modified bytes\n')
+    await assertIntegrationRefusedWithoutMutation('integrate-modified-tracked')
+    await rm(join(refusalTarget.root, 'selected.md'))
+    await fixture.git(refusalTarget.root, 'checkout', '--', 'selected.md')
+    await writeFile(join(refusalTarget.root, 'staged-sentinel.md'), 'staged bytes\n')
+    await fixture.git(refusalTarget.root, 'add', 'staged-sentinel.md')
+    await assertIntegrationRefusedWithoutMutation('integrate-staged-change')
+    await fixture.git(refusalTarget.root, 'reset', '--', 'staged-sentinel.md')
+    await rm(join(refusalTarget.root, 'staged-sentinel.md'))
+    await fixture.git(refusalTarget.root, 'checkout', '--', 'selected.md')
+    await writeFile(join(refusalTarget.root, 'integration-incoming.md'), 'untracked sentinel\\n')
+    const obstruction = await readFile(join(refusalTarget.root, 'integration-incoming.md'))
+    await assertIntegrationRefusedWithoutMutation('integrate-untracked-obstruction')
+    assert.deepEqual(
+      await readFile(join(refusalTarget.root, 'integration-incoming.md')),
+      obstruction,
+    )
+    await rm(join(refusalTarget.root, 'integration-incoming.md'))
+    const refusalBase = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile')
+    const rejectRemoteTree = async (name, files) => {
+      for (const [path, bytes] of files) {
+        await mkdir(dirname(join(fixture.seed, path)), { recursive: true })
+        await writeFile(join(fixture.seed, path), bytes)
+      }
+      await fixture.git(fixture.seed, 'add', '.')
+      await fixture.git(fixture.seed, 'commit', `-m`, name)
+      await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+      await assertIntegrationRefusedWithoutMutation(name)
+      await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', refusalBase)
+      await fixture.git(fixture.seed, 'reset', '--hard', refusalBase)
+    }
+    await rejectRemoteTree('integrate-protected-tree', [['.env', 'protected remote bytes\\n']])
+    await rejectRemoteTree('integrate-filesystem-aliases', [
+      ['Alias.md', 'case alias\\n'],
+      ['alias.md', 'case alias\\n'],
+      ['Café.md', 'unicode alias\\n'],
+      ['Cafe\\u0301.md', 'unicode alias\\n'],
+    ])
+
+    await fixture.git(refusalTarget.root, 'config', 'user.name', 'Holi fixture')
+    await fixture.git(refusalTarget.root, 'config', 'user.email', 'fixture@example.invalid')
+    await writeFile(join(refusalTarget.root, 'divergent.md'), 'independent local commit\n')
+    await fixture.git(refusalTarget.root, 'add', 'divergent.md')
+    await fixture.git(refusalTarget.root, 'commit', '-m', 'local divergent history')
+    const divergentTip = await fixture.git(refusalTarget.root, 'rev-parse', 'HEAD')
+    const remoteTip = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile')
+    await assert.rejects(
+      fixture.git(refusalTarget.root, 'merge-base', '--is-ancestor', divergentTip, remoteTip),
+    )
+    await assert.rejects(
+      fixture.git(refusalTarget.root, 'merge-base', '--is-ancestor', remoteTip, divergentTip),
+    )
+    await assertIntegrationRefusedWithoutMutation('integrate-divergent-history')
+    assert.equal(await fixture.git(refusalTarget.root, 'status', '--porcelain'), '')
+    assert.equal(
+      await readFile(join(refusalTarget.root, 'divergent.md'), 'utf8'),
+      'independent local commit\n',
+    )
+
+    // The refusal cases temporarily advance the selected server ref. Restore the
+    // selected ref and refresh its tracking baseline before publishing; native
+    // publication correctly rejects a stale base instead of racing the server.
+    await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', integratedHead)
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+      integratedHead,
+    )
+    await fixture.git(
+      target.root,
+      'fetch',
+      fixture.bare,
+      'refs/heads/review/mobile:refs/remotes/origin/review/mobile',
+    )
+    assert.equal(
+      await fixture.git(target.root, 'rev-parse', 'refs/remotes/origin/review/mobile'),
+      integratedHead,
+    )
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+
     await fixture.git(target.root, 'config', 'user.name', 'Holi fixture')
     await fixture.git(target.root, 'config', 'user.email', 'fixture@example.invalid')
     await writeFile(join(target.root, 'client.md'), 'client update\n')
     await writeFile(join(target.root, 'machine.local.md'), 'machine-only fixture bytes\n')
     await fixture.git(target.root, 'add', 'client.md')
     await fixture.git(target.root, 'commit', '-m', 'client update')
-    const outgoing = await fixture.git(target.root, 'rev-parse', 'HEAD')
+    const published = await fixture.git(target.root, 'rev-parse', 'HEAD')
+    const outgoing = published
     passed(await request('publish-selected', 'publish', target))
-    assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'), outgoing)
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+      published,
+    )
     assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
-    assert.equal(await fixture.git(fixture.bare, 'show', `${outgoing}:client.md`), 'client update')
+    assert.equal(await fixture.git(fixture.bare, 'show', `${published}:client.md`), 'client update')
     assert.equal(
       await readFile(join(target.root, 'machine.local.md'), 'utf8'),
       'machine-only fixture bytes\n',
     )
     await assert.rejects(
-      fixture.git(fixture.bare, 'cat-file', '-e', `${outgoing}:machine.local.md`),
+      fixture.git(fixture.bare, 'cat-file', '-e', `${published}:machine.local.md`),
     )
     passed(await request('refresh-base', 'fetch', target))
     await writeFile(join(target.root, '.env'), 'protected fixture bytes\n')
@@ -269,28 +759,12 @@ export async function runManagedIOSScenarios({
     for (const phase of ['before-publication', 'after-publication']) {
       const interrupted = targetFor(phase)
       const marker = await request(`kill-${phase}`, 'acquire', interrupted, { holdAt: phase })
-      const app = await simctl('get_app_container', simulator, bundleId, 'app')
-      const executable = await command('ps', ['-p', String(active.pid), '-o', 'comm='])
-      assert.equal(await realpath(executable), await realpath(join(app, 'mobile')))
-      process.kill(active.pid, 'SIGKILL')
-      for (let i = 0; i < 100; i++) {
-        try {
-          process.kill(active.pid, 0)
-        } catch (error) {
-          if (error.code === 'ESRCH') {
-            active = undefined
-            break
-          }
-          throw error
-        }
-        await sleep(50)
-      }
-      assert.equal(active, undefined)
+      await killOwned(marker)
       if (phase === 'before-publication') {
         await assert.rejects(stat(interrupted.root), { code: 'ENOENT' })
-        assert.equal(
-          await readFile(join(marker.paths.stage, 'selected.md'), 'utf8'),
-          'selected branch bytes\n',
+        assert.deepEqual(
+          await readFile(join(marker.paths.stage, 'selected.md')),
+          await fixture.gitBytes(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
         )
         await writeFile(
           join(marker.paths.stage, 'retained.local.md'),
@@ -310,10 +784,883 @@ export async function runManagedIOSScenarios({
         )
       assert.ok((await readdir(marker.paths.container)).includes('.holi-acquisition.json'))
     }
+    // The independent fixture peer authors/pushes; only iOS integrates receivers.
+    const history = await fixture.integrationHistory()
+    const remoteRef = `refs/heads/${history.branch}`
+    const lockPaths = [
+      'index.lock',
+      'HEAD.lock',
+      'config.lock',
+      'packed-refs.lock',
+      `${remoteRef}.lock`,
+      `refs/remotes/origin/${history.branch}.lock`,
+      'holi-managed.json.lock',
+      `logs/${remoteRef}.lock`,
+      'logs/HEAD.lock',
+    ]
+    const publicationPaths = ['index', remoteRef, `logs/${remoteRef}`, 'logs/HEAD']
+    const preservedPaths = ['HEAD', 'config', 'holi-managed.json', 'info/acceptance-note']
+    const snapshot = async (root, skipGit = false) => {
+      const entries = []
+      const visit = async (relative) => {
+        const path = join(root, relative)
+        const info = await lstat(path)
+        const entry = { path: relative, ino: String(info.ino), mode: info.mode }
+        if (info.isSymbolicLink()) entry.link = await readlink(path)
+        else if (info.isFile())
+          entry.sha256 = createHash('sha256')
+            .update(await readFile(path))
+            .digest('hex')
+        entries.push(entry)
+        if (info.isDirectory())
+          for (const name of (await readdir(path)).sort()) {
+            if (skipGit && !relative && name === '.git') continue
+            await visit(relative ? `${relative}/${name}` : name)
+          }
+      }
+      await visit('')
+      return entries
+    }
+    const assertImage = async (target, oid) => {
+      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), oid)
+      assert.equal(await fixture.git(target.root, 'symbolic-ref', 'HEAD'), remoteRef)
+      assert.equal(await fixture.git(target.root, 'diff', '--name-only', oid, '--'), '')
+      assert.equal(await fixture.git(target.root, 'status', '--porcelain'), '')
+      const tree = (await fixture.gitBytes(fixture.bare, 'ls-tree', '-rz', oid))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+      const expectedIndex = []
+      for (const record of tree) {
+        const [, mode, blob, path] = record.match(/^([0-9]+) blob ([0-9a-f]+)\t(.*)$/s) ?? []
+        assert.ok(path, `Unsupported fixture tree entry: ${record}`)
+        expectedIndex.push(`${mode} ${blob} 0\t${path}`)
+        assert.deepEqual(
+          await readFile(join(target.root, path)),
+          await fixture.gitBytes(fixture.bare, 'cat-file', 'blob', blob),
+        )
+        assert.equal(
+          (await stat(join(target.root, path))).mode & 0o111,
+          mode === '100755' ? 0o111 : 0,
+        )
+      }
+      const actualIndex = (await fixture.gitBytes(target.root, 'ls-files', '--stage', '-z'))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+      assert.deepEqual(actualIndex.sort(), expectedIndex.sort())
+      if (oid === history.tip) {
+        await assert.rejects(lstat(join(target.root, 'main.md')), { code: 'ENOENT' })
+        assert.equal(
+          await readFile(join(target.root, 'flip-dir'), 'utf8'),
+          'nested directory became file\n',
+        )
+        assert.equal(
+          await readFile(join(target.root, 'flip-file/deep/new.md'), 'utf8'),
+          'ancestor became nested file\n',
+        )
+        for (const log of [`logs/${remoteRef}`, 'logs/HEAD']) {
+          const lines = (await readFile(join(target.root, '.git', log), 'utf8')).trim().split('\n')
+          const fields = lines.at(-1).split(' ')
+          assert.equal(fields[0], history.base)
+          assert.equal(fields[1], history.tip)
+        }
+      }
+      for (const path of lockPaths)
+        await assert.rejects(lstat(join(target.root, '.git', path)), { code: 'ENOENT' })
+    }
+    const freshReceiver = async (name) => {
+      await fixture.git(fixture.bare, 'update-ref', remoteRef, history.base)
+      const target = targetFor(`interrupt-${name}`, history.branch)
+      const acquired = await request(`${name}-clone`, 'acquire', target)
+      passed(acquired)
+      await assertImage(target, history.base)
+      await mkdir(join(target.root, '.git/info'), { recursive: true })
+      await writeFile(join(target.root, '.git/info/acceptance-note'), 'unrelated metadata stays\n')
+      await writeFile(
+        join(target.root, '.git/refs/heads/acceptance-unrelated'),
+        `${history.base}\n`,
+      )
+      // Supply coherent pre-existing reflogs when clone has not enabled them.
+      // This arranges displacement coverage; it never installs incoming state.
+      for (const path of [`logs/${remoteRef}`, 'logs/HEAD']) {
+        const log = join(target.root, '.git', path)
+        await mkdir(dirname(log), { recursive: true })
+        try {
+          await writeFile(
+            log,
+            `${'0'.repeat(40)} ${history.base} Fixture <fixture@example.invalid> 1700000000 +0000\tclone baseline\n`,
+            { flag: 'wx' },
+          )
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error
+        }
+      }
+      const preserved = await Promise.all(
+        preservedPaths.map((path) => readFile(join(target.root, '.git', path))),
+      )
+      await fixture.git(fixture.seed, 'push', fixture.bare, `${history.tip}:${remoteRef}`)
+      return { target, nativeId: acquired.identity.nativeId, preserved }
+    }
+    const assertPreserved = async ({ target, preserved }) => {
+      for (let i = 0; i < preservedPaths.length; i++)
+        assert.deepEqual(await readFile(join(target.root, '.git', preservedPaths[i])), preserved[i])
+    }
+    const pilot = await freshReceiver('cleanup-discovery')
+    const pilotResult = await request('cleanup-discovery', 'integrate', pilot.target)
+    passed(pilotResult)
+    await assertImage(pilot.target, history.tip)
+    await assertPreserved(pilot)
+    // Observations select kill locations only. Journal fields/order are not verdicts.
+    const artifactsToInterrupt = pilotResult.nativeCheckpoints
+      .filter(({ phase }) => phase === 'artifact-cleaned')
+      .map(({ path }) => basename(path))
+    assert.ok(artifactsToInterrupt.length > 0, 'No native artifact cleanup observations')
+    assert.equal(new Set(artifactsToInterrupt).size, artifactsToInterrupt.length)
+    const cases = [
+      { name: 'artifact-writing', phase: 'artifact-writing', abandoned: true },
+      { name: 'artifact-ready', phase: 'artifact-ready', abandoned: true },
+      ...['staged', 'locked', 'files', 'metadata', 'committed', 'cleaning', 'complete'].map(
+        (phase) => ({ name: phase, phase, path: '' }),
+      ),
+      ...['main.md', 'flip-dir/deep/old.md', 'flip-file'].map((path, index) => ({
+        name: `displaced-${index}`,
+        phase: 'file-old-displaced',
+        path,
+      })),
+      ...['assets/binary.bin', 'flip-dir', 'flip-file/deep/new.md'].flatMap((path, index) => [
+        { name: `consumed-${index}`, phase: 'file-new-consumed', path },
+        { name: `published-${index}`, phase: 'file-new-published', path },
+      ]),
+      ...publicationPaths.flatMap((path, index) => [
+        { name: `metadata-displaced-${index}`, phase: 'metadata-displaced', path },
+        { name: `metadata-published-${index}`, phase: 'metadata-published', path },
+        { name: `metadata-cleaned-${index}`, phase: 'metadata-cleaned', path },
+      ]),
+      ...[
+        'main.md',
+        'flip-dir/deep/old.md',
+        'flip-file',
+        'assets/binary.bin',
+        'selected.md',
+        'run.sh',
+      ].map((path, index) => ({ name: `file-cleaned-${index}`, phase: 'file-old-cleaned', path })),
+      ...lockPaths.flatMap((path, index) => [
+        { name: `lock-acquired-${index}`, phase: 'lock-acquired', path },
+        { name: `lock-retired-${index}`, phase: 'lock-retired', path },
+        { name: `lock-cleaned-${index}`, phase: 'lock-cleaned', path },
+      ]),
+      ...artifactsToInterrupt.map((artifact, index) => ({
+        name: `artifact-cleaned-${index}`,
+        phase: 'artifact-cleaned',
+        occurrence: index + 1,
+        artifact,
+      })),
+      {
+        name: 'partial-scratch',
+        phase: 'file-scratch-claimed',
+        path: 'assets/binary.bin',
+        mutation: 'partial-scratch',
+      },
+      {
+        name: 'replaced-scratch',
+        phase: 'file-scratch-claimed',
+        path: 'assets/binary.bin',
+        mutation: 'replaced-scratch',
+        refusal: true,
+      },
+      {
+        name: 'unknown-file',
+        phase: 'file-old-displaced',
+        path: 'assets/binary.bin',
+        mutation: 'unknown-file',
+        refusal: true,
+      },
+      {
+        name: 'unknown-namespace',
+        phase: 'staged',
+        path: '',
+        mutation: 'unknown-namespace',
+        refusal: true,
+      },
+      {
+        name: 'replaced-namespace',
+        phase: 'staged',
+        path: '',
+        mutation: 'replaced-namespace',
+        refusal: true,
+      },
+      {
+        name: 'replaced-file-parent',
+        phase: 'file-new-published',
+        path: 'assets/binary.bin',
+        mutation: 'replaced-file-parent',
+        refusal: true,
+      },
+      {
+        name: 'replaced-lock',
+        phase: 'lock-acquired',
+        path: 'index.lock',
+        mutation: 'replaced-lock',
+        refusal: true,
+      },
+      ...['file-new-consumed', 'file-new-published'].flatMap((phase, phaseIndex) =>
+        ['assets/binary.bin', 'flip-dir', 'flip-file/deep/new.md'].flatMap((path, pathIndex) => [
+          {
+            name: `newer-edit-${phaseIndex}-${pathIndex}`,
+            phase,
+            path,
+            mutation: 'newer-edit',
+            refusal: true,
+          },
+          {
+            name: `newer-deletion-${phaseIndex}-${pathIndex}`,
+            phase,
+            path,
+            mutation: 'newer-deletion',
+            refusal: true,
+          },
+        ]),
+      ),
+      {
+        name: 'identical-replacement',
+        phase: 'file-new-published',
+        path: 'assets/binary.bin',
+        mutation: 'identical-replacement',
+        refusal: true,
+      },
+      {
+        name: 'reappeared-cleaned-lock',
+        phase: 'lock-cleaned',
+        path: 'index.lock',
+        mutation: 'replaced-lock',
+        refusal: true,
+      },
+      {
+        name: 'reappeared-cleaned-artifact',
+        phase: 'artifact-cleaned',
+        mutation: 'reappeared-artifact',
+        refusal: true,
+      },
+    ]
+    await writeFile(
+      join(artifacts, 'managed-integration-plan.json'),
+      JSON.stringify({ runId, history, cases }, null, 2),
+    )
+    for (const scenario of cases) {
+      signal?.throwIfAborted()
+      const receiver = await freshReceiver(scenario.name)
+      const { target } = receiver
+      const marker = await request(`kill-${scenario.name}`, 'integrate', target, {
+        holdAt: scenario.phase,
+        ...(scenario.path === undefined ? {} : { holdPath: scenario.path }),
+        holdOccurrence: scenario.occurrence ?? 1,
+      })
+      if (scenario.artifact) assert.equal(basename(marker.path), scenario.artifact)
+      const death = await killOwned(marker)
+      assert.ok(death.deathObservedAt < marker.holdDeadline)
+      deaths.push({ name: scenario.name, marker, death })
+      await writeFile(
+        join(artifacts, 'managed-integration-deaths.json'),
+        JSON.stringify({ runId, deaths }, null, 2),
+      )
+      // Process death is proved before any disk fault or cold launch.
+      const gitRoot = join(target.root, '.git')
+      const transactions = join(gitRoot, 'holi-integration')
+      const transactionNames = (await readdir(transactions)).filter((name) => /^txn-/.test(name))
+      assert.equal(transactionNames.length, 1)
+      const transaction = join(transactions, transactionNames[0])
+      const binary = join(target.root, 'assets/binary.bin')
+      const changedFile = join(target.root, scenario.path || 'assets/binary.bin')
+      let sentinel, retained
+      if (scenario.mutation === 'partial-scratch' || scenario.mutation === 'replaced-scratch') {
+        const scratchNames = (await readdir(transaction)).filter((name) =>
+          name.endsWith('.publish'),
+        )
+        assert.equal(scratchNames.length, 1)
+        sentinel = join(transaction, scratchNames[0])
+        if (scenario.mutation === 'replaced-scratch') {
+          retained = `${sentinel}.retained`
+          await rename(sentinel, retained) // prevent same-inode reuse
+        }
+        await writeFile(sentinel, 'partial owned or unknown replacement bytes')
+      } else if (scenario.mutation === 'unknown-file') {
+        sentinel = binary
+        await writeFile(sentinel, 'unknown replacement working file must stay')
+      } else if (scenario.mutation === 'unknown-namespace') {
+        sentinel = join(transactions, 'unknown-user-namespace')
+        await mkdir(sentinel)
+        await writeFile(join(sentinel, 'keep'), 'unowned namespace must stay')
+      } else if (scenario.mutation === 'replaced-namespace') {
+        retained = `${transactions}-retained`
+        await rename(transactions, retained)
+        await mkdir(transactions)
+        await cp(join(retained, transactionNames[0]), transaction, { recursive: true })
+        sentinel = transactions
+      } else if (scenario.mutation === 'replaced-file-parent') {
+        retained = join(target.root, 'assets-retained')
+        await rename(join(target.root, 'assets'), retained)
+        await cp(retained, join(target.root, 'assets'), { recursive: true })
+        sentinel = join(target.root, 'assets')
+      } else if (scenario.mutation === 'replaced-lock') {
+        sentinel = join(gitRoot, 'index.lock')
+        const exists = await lstat(sentinel).catch((error) => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        })
+        if (exists) {
+          retained = `${sentinel}.retained`
+          await rename(sentinel, retained)
+        }
+        await writeFile(sentinel, Buffer.alloc(0)) // a byte-identical lock still has another owner
+      } else if (scenario.mutation === 'newer-edit') {
+        sentinel = changedFile
+        await writeFile(changedFile, 'newer user edit must stay')
+      } else if (scenario.mutation === 'newer-deletion') {
+        await rm(changedFile)
+      } else if (scenario.mutation === 'identical-replacement') {
+        sentinel = changedFile
+        retained = join(gitRoot, 'acceptance-retained-file')
+        const bytes = await readFile(changedFile)
+        const mode = (await stat(changedFile)).mode & 0o777
+        await rename(changedFile, retained)
+        await writeFile(changedFile, bytes, { mode })
+      } else if (scenario.mutation === 'reappeared-artifact') {
+        assert.ok(marker.path.startsWith(`holi-integration/${transactionNames[0]}/`))
+        sentinel = join(gitRoot, marker.path)
+        await writeFile(sentinel, 'unowned recreation after unlink')
+      }
+      // Retain unrelated ref updates made during partial metadata publication.
+      const unrelated = join(gitRoot, 'refs/heads/acceptance-unrelated')
+      if (scenario.phase === 'metadata-published') {
+        await writeFile(unrelated, `${history.tip}\n`)
+        const updated = Buffer.from('unrelated metadata changed during interruption\n')
+        await writeFile(join(gitRoot, 'info/acceptance-note'), updated)
+        receiver.preserved[preservedPaths.indexOf('info/acceptance-note')] = updated
+      }
+      const unrelatedSnapshot = await readFile(unrelated)
+      const sentinelBefore = sentinel ? await snapshot(sentinel) : undefined
+      const retainedBefore = retained ? await snapshot(retained) : undefined
+      const workingBefore = await snapshot(target.root, true)
+      await fixture.offline()
+      assert.equal(fixture.available, false)
+      const trafficBefore = fixture.requests.length
+      try {
+        const beforeReadonly = await snapshot(target.root)
+        refused(await request(`readonly-${scenario.name}`, 'readonly-status', target))
+        assert.deepEqual(
+          await snapshot(target.root),
+          beforeReadonly,
+          'Read-only status mutated pending recovery',
+        )
+        const recoveryAction = interruptions.length % 2 ? 'offline-storage-recovery' : 'reopen'
+        const recovered = await request(`recover-${scenario.name}`, recoveryAction, target)
+        if (scenario.refusal) {
+          refused(recovered)
+          refused(
+            await request(
+              `repeat-${scenario.name}`,
+              recoveryAction === 'reopen' ? 'offline-storage-recovery' : 'reopen',
+              target,
+            ),
+          )
+          refused(await request(`still-pending-${scenario.name}`, 'readonly-status', target))
+          assert.deepEqual(await snapshot(target.root, true), workingBefore)
+          if (sentinel) assert.deepEqual(await snapshot(sentinel), sentinelBefore)
+          if (retained) assert.deepEqual(await snapshot(retained), retainedBefore)
+          if (scenario.mutation === 'newer-deletion')
+            await assert.rejects(lstat(changedFile), { code: 'ENOENT' })
+        } else {
+          passed(recovered)
+          if (recovered.identity) assert.equal(recovered.identity.nativeId, receiver.nativeId)
+          await assertImage(target, scenario.abandoned ? history.base : history.tip)
+          const reopened = await request(`verify-reopen-${scenario.name}`, 'reopen', target)
+          passed(reopened)
+          assert.equal(reopened.identity.nativeId, receiver.nativeId)
+          const clean = await request(`verify-status-${scenario.name}`, 'readonly-status', target)
+          passed(clean)
+          assert.deepEqual(clean.status.changes, [])
+        }
+        await assertPreserved(receiver)
+        assert.deepEqual(await readFile(unrelated), unrelatedSnapshot)
+        assert.equal(
+          fixture.requests.length,
+          trafficBefore,
+          'Offline recovery attempted fixture traffic',
+        )
+        interruptions.push({
+          name: scenario.name,
+          phase: marker.phase,
+          path: marker.path,
+          occurrence: marker.occurrence,
+          action: recoveryAction,
+          mutation: scenario.mutation ?? null,
+          expected: scenario.refusal
+            ? 'preserved-refusal'
+            : scenario.abandoned
+              ? 'abandoned-preparation'
+              : 'integrated',
+          nativeId: receiver.nativeId,
+          root: target.root,
+          checkpoint: marker,
+          death,
+          offline: true,
+          readonlyBlocked: true,
+        })
+        await writeFile(
+          join(artifacts, 'managed-integration-interruptions.json'),
+          JSON.stringify({ runId, history, interruptions }, null, 2),
+        )
+      } finally {
+        await stop()
+        await fixture.online()
+      }
+      if (scenario.abandoned) {
+        passed(await request(`retry-${scenario.name}`, 'integrate', target))
+        await assertImage(target, history.tip)
+      }
+    }
+    // Reclamation has its own discovery and case loop. In particular, the late
+    // windows have no transaction directory and cannot enter the original loop.
+    const reclaimProof = 'holi-integration-reclaim.json'
+    const transactionPattern = /^txn-[a-f0-9-]{36}$/i
+    const reclamationPhases = new Map([
+      ['journal-reclaim-ready', 1],
+      ['journal-proof-moved', 1],
+      ['journal-proof-durable', 1],
+      ['journal-leaf-unlinked', 2],
+      ['journal-leaf-durable', 2],
+      ['journal-directory-removed', 1],
+      ['journal-directory-durable', 1],
+      ['journal-proof-unlinked', 1],
+      ['journal-reclaimed', 1],
+    ])
+    const journalState = async (target) => {
+      const gitRoot = join(target.root, '.git')
+      const base = join(gitRoot, 'holi-integration')
+      const names = await readdir(base).catch((error) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+      const transactions = names.filter((name) => transactionPattern.test(name))
+      const proofPath = join(gitRoot, reclaimProof)
+      const proof = await lstat(proofPath, { bigint: true }).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      return { gitRoot, base, names, transactions, proofPath, proof }
+    }
+    const assertReclaimed = async (target) => {
+      const state = await journalState(target)
+      assert.deepEqual(state.names, [], 'Completed records remain after native reclamation')
+      assert.equal(state.proof, null, 'Outside completion proof remains after reclamation')
+    }
+    const reclaimPilot = await freshReceiver('reclaim-discovery')
+    const reclaimTraffic = fixture.requests.length
+    const reclaimPilotResult = await request('reclaim-discovery', 'integrate', reclaimPilot.target)
+    passed(reclaimPilotResult)
+    assert.ok(fixture.requests.length > reclaimTraffic, 'Discovery did not use native transport')
+    await assertImage(reclaimPilot.target, history.tip)
+    await assertPreserved(reclaimPilot)
+    await assertReclaimed(reclaimPilot.target)
+    const occurrences = new Map()
+    const reclamationWindows = reclaimPilotResult.nativeCheckpoints
+      .filter(({ phase }) => reclamationPhases.has(phase))
+      .map(({ phase, path }) => {
+        assert.ok(
+          path === reclaimProof ||
+            /^holi-integration\/txn-[a-f0-9-]{36}(?:\/(?:manifest\.(?:json|tmp)|lease))?$/i.test(
+              path,
+            ),
+          `Non-relative or unexpected reclamation checkpoint: ${phase}: ${path}`,
+        )
+        const occurrence = (occurrences.get(phase) ?? 0) + 1
+        occurrences.set(phase, occurrence)
+        return {
+          name: `${phase.slice('journal-'.length)}-${occurrence}`,
+          phase,
+          occurrence,
+          // UUIDs belong to individual native runs, not the discovery receiver.
+          pathProfile: path.replace(/txn-[a-f0-9-]{36}/i, 'txn-UUID'),
+        }
+      })
+    for (const [phase, count] of reclamationPhases)
+      assert.equal(occurrences.get(phase), count, `Missing/duplicate native ${phase} windows`)
+    for (const phase of ['journal-leaf-unlinked', 'journal-leaf-durable'])
+      assert.deepEqual(
+        reclamationWindows
+          .filter((window) => window.phase === phase)
+          .map((window) => basename(window.pathProfile)),
+        ['manifest.tmp', 'lease'],
+        'Both owned leaf deletion windows must be observable',
+      )
+    const readyWindow = reclamationWindows.find(({ phase }) => phase === 'journal-reclaim-ready')
+    const proofWindow = reclamationWindows.find(({ phase }) => phase === 'journal-proof-durable')
+    const emptyWindow = reclamationWindows.find(
+      ({ phase, occurrence }) => phase === 'journal-leaf-durable' && occurrence === 2,
+    )
+    const reclamationCases = [
+      ...reclamationWindows,
+      ...reclamationWindows.map((window) => ({
+        ...window,
+        name: `cold-${window.name}`,
+        reinterrupt: true,
+      })),
+      { ...readyWindow, name: 'legacy-newer', newer: true },
+      { ...readyWindow, name: 'legacy-protected', newer: true, mutation: 'protected-child' },
+      { ...emptyWindow, name: 'empty-protected', mutation: 'protected-child' },
+      ...['proof-occupied', 'protected-child'].map((mutation) => ({
+        ...readyWindow,
+        name: mutation,
+        mutation,
+      })),
+      ...[
+        'proof-replaced',
+        'proof-linked',
+        'proof-symlink',
+        'proof-malformed',
+        'child-replaced',
+        'child-linked',
+        'child-symlink',
+        'txn-replaced',
+        'base-replaced',
+        'root-replaced',
+        'git-replaced',
+      ].map((mutation) => ({
+        ...proofWindow,
+        name: mutation,
+        mutation,
+      })),
+    ]
+    await writeFile(
+      join(artifacts, 'managed-reclamation-plan.json'),
+      JSON.stringify(
+        { runId, history, windows: reclamationWindows, cases: reclamationCases },
+        null,
+        2,
+      ),
+    )
+    const interruptReclamation = async (name, action, target, window) => {
+      const marker = await request(`gc-kill-${name}`, action, target, {
+        holdAt: window.phase,
+        holdOccurrence: window.occurrence,
+      })
+      assert.equal(marker.path.replace(/txn-[a-f0-9-]{36}/i, 'txn-UUID'), window.pathProfile)
+      const death = await killOwned(marker)
+      assert.ok(death.deathObservedAt < marker.holdDeadline)
+      deaths.push({ name: `reclaim-${name}`, marker, death })
+      await writeFile(
+        join(artifacts, 'managed-reclamation-deaths.json'),
+        JSON.stringify(
+          { runId, deaths: deaths.filter(({ name }) => name.startsWith('reclaim-')) },
+          null,
+          2,
+        ),
+      )
+      return { marker, death }
+    }
+    const completedOwner = async (target) => {
+      const state = await journalState(target)
+      assert.equal(state.proof, null, 'Pre-transfer finalized checkpoint changed old layout')
+      assert.equal(state.transactions.length, 1)
+      assert.deepEqual(state.names, state.transactions)
+      const transaction = join(state.base, state.transactions[0])
+      assert.deepEqual((await readdir(transaction)).sort(), [
+        'lease',
+        'manifest.json',
+        'manifest.tmp',
+      ])
+      const manifestPath = join(transaction, 'manifest.json')
+      const info = await lstat(manifestPath, { bigint: true })
+      assert.ok(info.isFile() && info.nlink === 1n)
+      const bytes = await readFile(manifestPath)
+      assert.equal(JSON.parse(bytes).finalized, true)
+      return { transaction, info, bytes }
+    }
+    const assertReclamationWindow = async (target, window, owner) => {
+      const state = await journalState(target)
+      const gone = [
+        'journal-directory-removed',
+        'journal-directory-durable',
+        'journal-proof-unlinked',
+        'journal-reclaimed',
+      ].includes(window.phase)
+      const proofGone = [
+        'journal-reclaim-ready',
+        'journal-proof-unlinked',
+        'journal-reclaimed',
+      ].includes(window.phase)
+      assert.equal(state.transactions.length, gone ? 0 : 1)
+      assert.deepEqual(state.names, state.transactions)
+      assert.equal(state.proof === null, proofGone)
+      if (window.phase === 'journal-reclaim-ready') await completedOwner(target)
+      if (state.proof) {
+        assert.ok(state.proof.isFile() && state.proof.nlink === 1n)
+        if (owner) {
+          assert.equal(state.proof.dev, owner.info.dev)
+          assert.equal(
+            state.proof.ino,
+            owner.info.ino,
+            'Proof was copied instead of exclusively moved',
+          )
+          assert.deepEqual(
+            await readFile(state.proofPath),
+            owner.bytes,
+            'Proof changed format/content',
+          )
+        }
+      }
+      if (!gone && window.phase !== 'journal-reclaim-ready') {
+        const leaves = (await readdir(join(state.base, state.transactions[0]))).sort()
+        if (window.phase.startsWith('journal-leaf-')) {
+          assert.deepEqual(leaves, window.occurrence === 1 ? ['lease'] : [])
+        } else assert.deepEqual(leaves, ['lease', 'manifest.tmp'])
+      }
+      return !proofGone
+    }
+    // Exclude only GC-owned namespace entries. Every other Git byte/inode and
+    // working file is an independent verdict, including newer index/ref/logs.
+    const withoutJournal = (entries) =>
+      entries.filter(
+        ({ path }) =>
+          path !== `.git/${reclaimProof}` &&
+          path !== '.git/holi-integration' &&
+          !path.startsWith('.git/holi-integration/'),
+      )
+    for (const scenario of reclamationCases) {
+      signal?.throwIfAborted()
+      const receiver = await freshReceiver(`gc-${scenario.name}`)
+      const { target } = receiver
+      const first = await interruptReclamation(
+        scenario.reinterrupt ? `start-${scenario.name}` : scenario.name,
+        'integrate',
+        target,
+        scenario.reinterrupt ? readyWindow : scenario,
+      )
+      let interruption = first
+      const owner =
+        first.marker.phase === 'journal-reclaim-ready' ? await completedOwner(target) : undefined
+      const sentinels = []
+      if (scenario.newer) {
+        // Leave an authentic old-format completion record in place while a peer
+        // on this machine advances HEAD, index, work edits and tracked deletions.
+        await fixture.git(target.root, 'config', 'user.name', 'Holi fixture')
+        await fixture.git(target.root, 'config', 'user.email', 'fixture@example.invalid')
+        receiver.preserved[preservedPaths.indexOf('config')] = await readFile(
+          join(target.root, '.git/config'),
+        )
+        await writeFile(join(target.root, 'newer-commit.md'), 'newer committed user content\n')
+        await fixture.git(target.root, 'add', 'newer-commit.md')
+        await fixture.git(target.root, 'commit', '-m', 'newer local history after completion')
+        assert.notEqual(await fixture.git(target.root, 'rev-parse', 'HEAD'), history.tip)
+        await writeFile(join(target.root, 'selected.md'), 'staged newer selected bytes\n')
+        await fixture.git(target.root, 'add', 'selected.md')
+        await writeFile(join(target.root, 'selected.md'), 'unstaged newer selected bytes\n')
+        await rm(join(target.root, 'assets/binary.bin'))
+        await rm(join(target.root, 'flip-dir'))
+        await fixture.git(target.root, 'add', '-u', 'flip-dir')
+        const status = (await fixture.gitBytes(target.root, 'status', '--porcelain')).toString()
+        assert.match(status, /^MM selected\.md$/m)
+        assert.match(status, /^ D assets\/binary\.bin$/m)
+        assert.match(status, /^D {2}flip-dir$/m)
+      }
+      if (scenario.mutation) {
+        const state = await journalState(target)
+        const transaction =
+          state.transactions.length === 1 ? join(state.base, state.transactions[0]) : undefined
+        const retain = async (path) => {
+          const retained = join(documents, `gc-retained-${runId}-${ordinal}-${sentinels.length}`)
+          ownedRoots.add(retained)
+          metadataOnlyPaths.add(retained)
+          await rename(path, retained)
+          sentinels.push(retained)
+          return retained
+        }
+        const mutation = scenario.mutation
+        if (mutation === 'protected-child') {
+          assert.ok(transaction)
+          const path = join(transaction, 'private.local.md')
+          metadataOnlyPaths.add(path)
+          await writeFile(path, 'protected unknown entry must never be reclaimed\n', {
+            mode: 0o600,
+          })
+          sentinels.push(path)
+        } else if (mutation === 'proof-occupied') {
+          metadataOnlyPaths.add(state.proofPath)
+          await writeFile(state.proofPath, 'unowned occupied proof slot\n', { flag: 'wx' })
+          sentinels.push(state.proofPath)
+        } else if (mutation.startsWith('proof-') || mutation.startsWith('child-')) {
+          const path = mutation.startsWith('proof-')
+            ? state.proofPath
+            : join(transaction, mutation === 'child-replaced' ? 'manifest.tmp' : 'lease')
+          metadataOnlyPaths.add(path)
+          const bytes = await readFile(path)
+          if (mutation === 'proof-malformed') {
+            await writeFile(path, '{malformed completion owner')
+          } else {
+            const retained = await retain(path)
+            if (mutation.endsWith('-linked')) await link(retained, path)
+            else if (mutation.endsWith('-symlink')) await symlink(retained, path)
+            else await writeFile(path, bytes, { flag: 'wx', mode: 0o600 })
+          }
+          sentinels.push(path)
+        } else {
+          const path =
+            mutation === 'txn-replaced'
+              ? transaction
+              : mutation === 'base-replaced'
+                ? state.base
+                : mutation === 'git-replaced'
+                  ? state.gitRoot
+                  : target.root
+          assert.ok(path)
+          metadataOnlyPaths.add(path)
+          const retained = await retain(path)
+          await cp(retained, path, { recursive: true })
+          sentinels.push(path)
+        }
+      }
+      const sentinelImages = await Promise.all(sentinels.map((path) => snapshot(path)))
+      const beforeRecoveryState = await journalState(target)
+      const outsideProofBefore =
+        scenario.mutation && beforeRecoveryState.proof
+          ? await snapshot(beforeRecoveryState.proofPath)
+          : undefined
+      const independentBefore = withoutJournal(await snapshot(target.root))
+      const unrelated = join(target.root, '.git/refs/heads/acceptance-unrelated')
+      const unrelatedBeforeGC = await readFile(unrelated)
+      await fixture.offline()
+      assert.equal(fixture.available, false)
+      const trafficBefore = fixture.requests.length
+      try {
+        if (scenario.reinterrupt) {
+          // Reopen, not a host-side integration or a new app action, resumes GC.
+          // Interrupt that cold recovery synchronously at each discovered window.
+          const beforeReadonly = await snapshot(target.root)
+          for (let repeat = 0; repeat < 2; repeat++)
+            passed(
+              await request(`gc-ready-read-${repeat}-${scenario.name}`, 'readonly-status', target),
+            )
+          assert.deepEqual(await snapshot(target.root), beforeReadonly)
+          interruption = await interruptReclamation(scenario.name, 'reopen', target, scenario)
+          assert.notEqual(interruption.death.pid, first.death.pid)
+        }
+        const pending = scenario.mutation
+          ? true
+          : await assertReclamationWindow(target, scenario, owner)
+        const beforeReadonly = await snapshot(target.root)
+        for (let repeat = 0; repeat < 2; repeat++) {
+          const result = await request(
+            `gc-read-${repeat}-${scenario.name}`,
+            'readonly-status',
+            target,
+          )
+          if (pending) {
+            refused(result)
+            // Root/Git replacements may fail identity validation before the
+            // journal inspector. Intact namespaces report pending recovery.
+            if (!['root-replaced', 'git-replaced'].includes(scenario.mutation))
+              assert.equal(result.refusal?.code, 'recovery-needed')
+          } else passed(result)
+          assert.deepEqual(
+            await snapshot(target.root),
+            beforeReadonly,
+            'Read-only inspection mutated reclamation evidence',
+          )
+        }
+        const recoveryAction = reclamations.length % 2 ? 'offline-storage-recovery' : 'reopen'
+        const recovered = await request(`gc-recover-${scenario.name}`, recoveryAction, target)
+        if (scenario.mutation) {
+          refused(recovered)
+          refused(
+            await request(
+              `gc-repeat-${scenario.name}`,
+              recoveryAction === 'reopen' ? 'offline-storage-recovery' : 'reopen',
+              target,
+            ),
+          )
+          assert.equal(
+            (await journalState(target)).transactions.length,
+            1,
+            'Refusal lost the retained transaction namespace',
+          )
+          if (outsideProofBefore)
+            assert.deepEqual(
+              await snapshot(beforeRecoveryState.proofPath),
+              outsideProofBefore,
+              'Refusal lost or changed the outside proof before its transaction was removed',
+            )
+          const afterRecovery = await snapshot(target.root)
+          refused(await request(`gc-pending-${scenario.name}`, 'readonly-status', target))
+          assert.deepEqual(await snapshot(target.root), afterRecovery)
+          for (let index = 0; index < sentinels.length; index++)
+            assert.deepEqual(
+              await snapshot(sentinels[index]),
+              sentinelImages[index],
+              'Reclamation modified an unowned/protected entry or its retained owner',
+            )
+        } else {
+          passed(recovered)
+          if (recovered.identity) assert.equal(recovered.identity.nativeId, receiver.nativeId)
+          await assertReclaimed(target)
+          const reopened = await request(`gc-verify-${scenario.name}`, 'reopen', target)
+          passed(reopened)
+          assert.equal(reopened.identity.nativeId, receiver.nativeId)
+          await assertReclaimed(target)
+          const status = await request(`gc-clean-${scenario.name}`, 'readonly-status', target)
+          passed(status)
+          if (!scenario.newer) {
+            assert.deepEqual(status.status.changes, [])
+          }
+        }
+        assert.deepEqual(
+          withoutJournal(await snapshot(target.root)),
+          independentBefore,
+          'Reclamation changed independent Git or working content',
+        )
+        // Host Git may refresh its index stat cache, so these image checks come
+        // after the byte/inode verdict rather than changing its expected image.
+        if (!scenario.mutation && !scenario.newer) await assertImage(target, history.tip)
+        await assertPreserved(receiver)
+        assert.deepEqual(await readFile(unrelated), unrelatedBeforeGC)
+        assert.equal(fixture.requests.length, trafficBefore, 'Offline GC attempted transport')
+        reclamations.push({
+          name: scenario.name,
+          phase: interruption.marker.phase,
+          path: interruption.marker.path,
+          occurrence: interruption.marker.occurrence,
+          checkpoint: interruption.marker,
+          death: interruption.death,
+          ...(scenario.reinterrupt ? { initial: first } : {}),
+          action: recoveryAction,
+          mutation: scenario.mutation ?? null,
+          newerHistoryAndEdits: scenario.newer ?? false,
+          expected: scenario.mutation ? 'preserved-refusal' : 'reclaimed',
+          nativeId: receiver.nativeId,
+          root: target.root,
+          offline: true,
+          readonlyPending: pending,
+        })
+        await writeFile(
+          join(artifacts, 'managed-reclamation-interruptions.json'),
+          JSON.stringify({ runId, history, reclamations }, null, 2),
+        )
+      } finally {
+        await stop()
+        await fixture.online()
+      }
+    }
+    assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
     assert.equal(fixture.backendFailures, 0)
-    const proof = {
+    proof = {
       runId,
       cases: outcomes.length,
+      integrationInterruptionCases: interruptions.length,
+      reclamationCases: reclamations.length,
+      reclamationWindows: reclamationWindows.length,
+      reclamationRecoveryInterruptions: reclamations.filter(({ initial }) => initial).length,
+      reclamationRefusals: reclamations.filter(({ mutation }) => mutation).length,
+      integrationArtifactsInterrupted: artifactsToInterrupt.length,
       branch: target.branch,
       binaryBytes: 256,
       executableMode: '100755',
@@ -326,32 +1673,40 @@ export async function runManagedIOSScenarios({
       ownedCleanup: false,
     }
     await writeFile(join(artifacts, 'managed-proof.json'), JSON.stringify(proof, null, 2))
-    return proof
   } catch (error) {
-    await writeFile(
-      join(artifacts, 'managed-http.json'),
-      JSON.stringify(
-        { requests: fixture.requests, backendFailures: fixture.backendFailures },
-        null,
-        2,
-      ),
-    )
-    await cp(documents, join(artifacts, 'managed-failure-documents'), {
-      recursive: true,
-      dereference: false,
-      force: false,
-      errorOnExist: true,
-    })
+    primaryFailure = true
+    try {
+      await preserveManagedIOSFailure({
+        error,
+        artifacts,
+        documents,
+        runId,
+        active,
+        outcomes,
+        interruptions,
+        reclamations,
+        metadataOnlyPaths,
+        deaths,
+        roots: [...ownedRoots],
+        http: { requests: fixture.requests, backendFailures: fixture.backendFailures },
+        stop,
+      })
+    } catch (secondary) {
+      console.error('Managed failure capture failed:', secondary)
+    }
     throw error
   } finally {
-    try {
-      await stop()
-    } finally {
+    for (const cleanup of [stop, () => fixture.close(), () => rm(requestPath, { force: true })]) {
       try {
-        await fixture.close()
-      } finally {
-        await rm(requestPath, { force: true })
+        await cleanup()
+      } catch (error) {
+        cleanupFailures.push(error)
       }
     }
+    if (primaryFailure && cleanupFailures.length)
+      console.error('Managed cleanup failures after primary error:', cleanupFailures)
   }
+  if (cleanupFailures.length)
+    throw new AggregateError(cleanupFailures, 'Managed scenario cleanup failed')
+  return proof
 }
