@@ -37,7 +37,6 @@
     "smoke:browser-frame-addressing:typecheck": "tsc --noEmit --project tsconfig.browser-frame-addressing-smoke.json"
   },
   "dependencies": {
-    "@aiden0z/pptx-renderer": "1.4.0",
     "@base-ui/react": "^1.8.0",
     "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/commands": "^6.10.4",
@@ -78,6 +77,7 @@
     "@mdx-js/mdx": "3.1.1",
     "@replit/codemirror-css-color-picker": "^6.3.0",
     "@replit/codemirror-vim": "6.4.0",
+    "@syv-ai/pptx-renderer": "1.5.0",
     "@tanstack/react-table": "^9.3.1",
     "@tanstack/react-virtual": "^3.14.22",
     "@tiptap/extension-code-block": "^3.32.0",
