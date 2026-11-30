@@ -3,19 +3,13 @@ import { atom, useAtomValue } from 'jotai'
 import { installedPluginsAtom } from '@/state/plugins'
 import { SheetTrigger } from '@/components/ui/sheet'
 import { BrandMark } from '@/composites/brand-mark'
-import { MenuIcon, SearchIcon, PlusIcon } from 'lucide-react'
+import { MenuIcon, PlusIcon } from 'lucide-react'
 
 const hiddenTitleBarItem = atom(false)
 
 /** Below md the sidebar lives in a sheet, so this bar repeats its header
-    and keeps search and a new document one tap away. */
-export function MobileHeader({
-  onOpenSearch,
-  onNewDocument,
-}: {
-  onOpenSearch: () => void
-  onNewDocument: () => void
-}) {
+    and keeps a new document one tap away. */
+export function MobileHeader({ onNewDocument }: { onNewDocument: () => void }) {
   const titleBarItem = useAtomValue(installedPluginsAtom).find(
     (plugin) => plugin.titleBarItem,
   )?.titleBarItem
@@ -40,9 +34,6 @@ export function MobileHeader({
           <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">Holi</span>
         </>
       )}
-      <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={onOpenSearch}>
-        <SearchIcon aria-hidden="true" />
-      </Button>
       <Button variant="ghost" size="icon-sm" aria-label="New document" onClick={onNewDocument}>
         <PlusIcon aria-hidden="true" />
       </Button>

@@ -6,7 +6,7 @@
  * (`./session-filters`).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { HistoryIcon, MessageSquarePlusIcon } from 'lucide-react'
+import { BrainIcon, HistoryIcon, InboxIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,6 +19,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { activeVaultSettingsAtom, cn, useNow, useTabDrag } from '@/plugin-api'
 import { agentsViewAtom } from '../state/agents-view'
+import { inboxCountAtom } from '../state/agents-status'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { agentSessionsAtom } from '../state/sessions'
 import {
   closeSessionRowAtom,
@@ -209,64 +211,103 @@ function useOpenKeys(): ReadonlySet<string> {
 /** The sidebar's Sessions: the open ones, what needs you first, each with
  *  its ×. Closed ones are in History. */
 export function SessionList(): React.JSX.Element {
-  const historyEnabled = useAtomValue(activeVaultSettingsAtom)?.agentHistory === true
+  const settings = useAtomValue(activeVaultSettingsAtom)
+  const historyEnabled = settings?.agentHistory === true
+  const inboxEnabled = settings?.agentInbox === true
+  const memoryEnabled = settings?.agentMemory === true
+  const inboxCount = useAtomValue(inboxCountAtom)
   const rows = useAtomValue(openSessionRowsAtom)
   const all = useAtomValue(sessionRowsAtom)
   const status = useAtomValue(sessionsStatusAtom)
   const create = useSetAtom(newSessionAtom)
   const reload = useSetAtom(reloadSessionsAtom)
   const setView = useSetAtom(agentsViewAtom)
+  const activeView = useAtomValue(agentsViewAtom)
   const openKeys = useOpenKeys()
   const now = useNow()
 
   return (
-    <section aria-label="Sessions" className="flex flex-col gap-2">
-      {/* The Holis section's header: the label over the rows' icons, its +
-          in line with Holis' own. */}
-      <div className="flex items-center justify-between gap-2 pe-1">
+    <section aria-label="Sessions" className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 pe-1">
         <h3 className="flex items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground select-none">
           Sessions
           {rows.length > 0 && <span className="tabular-nums">{rows.length}</span>}
         </h3>
-        <NewSessionButton />
-      </div>
-
-      {status === 'error' ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground"
-        >
-          Could not load the conversations.
-          <Button size="xs" variant="outline" onClick={() => reload()}>
-            Retry
-          </Button>
+        <div className="flex items-center gap-1">
+          {[
+            ...(inboxEnabled
+              ? [{ label: 'Inbox', icon: InboxIcon, view: { kind: 'inbox' as const } }]
+              : []),
+            ...(historyEnabled
+              ? [{ label: 'History', icon: HistoryIcon, view: { kind: 'history' as const } }]
+              : []),
+            ...(memoryEnabled
+              ? [{ label: 'Memory', icon: BrainIcon, view: { kind: 'memory' as const } }]
+              : []),
+          ].map(({ label, icon: Icon, view }) => {
+            const current = activeView.kind === view.kind
+            return (
+              <Tooltip key={label}>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={
+                      label === 'Inbox' && inboxCount > 0
+                        ? `${label}, ${inboxCount} need you`
+                        : label
+                    }
+                    aria-current={current ? 'page' : undefined}
+                    className={current ? 'bg-accent text-accent-foreground' : undefined}
+                    onClick={() => setView(view)}
+                  >
+                    <Icon aria-hidden="true" />
+                    {label === 'Inbox' && inboxCount > 0 ? (
+                      <span aria-hidden="true" className="tabular-nums">
+                        {inboxCount}
+                      </span>
+                    ) : null}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            )
+          })}
+          <NewSessionButton />
         </div>
-      ) : status === 'loading' && all.length === 0 ? (
-        <LoadingCards />
-      ) : rows.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle className="text-sm">No active sessions</EmptyTitle>
-            <EmptyDescription className="text-xs">
-              Start one and it works in this vault while you write. Closed ones are in History.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent className="flex-row justify-center">
-            <Button variant="outline" size="sm" onClick={() => void create()}>
-              <MessageSquarePlusIcon aria-hidden="true" />
-              New session
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {status === 'error' ? (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground"
+          >
+            Could not load the conversations.
+            <Button size="xs" variant="outline" onClick={() => reload()}>
+              Retry
             </Button>
-            {historyEnabled ? (
-              <Button variant="ghost" size="sm" onClick={() => setView({ kind: 'history' })}>
-                <HistoryIcon aria-hidden="true" />
-                History
+          </div>
+        ) : status === 'loading' && all.length === 0 ? (
+          <LoadingCards />
+        ) : rows.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle className="text-sm">No active sessions</EmptyTitle>
+              <EmptyDescription className="text-xs">
+                Start one and it works in this vault while you write. Closed ones are in History.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent className="flex-row justify-center">
+              <Button variant="outline" size="sm" onClick={() => void create()}>
+                <MessageSquarePlusIcon aria-hidden="true" />
+                New session
               </Button>
-            ) : null}
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <SessionCards groups={[{ id: 'open', rows }]} now={now} openKeys={openKeys} closable />
-      )}
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <SessionCards groups={[{ id: 'open', rows }]} now={now} openKeys={openKeys} closable />
+        )}
+      </div>
     </section>
   )
 }

@@ -6,12 +6,8 @@ import { expect, test, vi } from 'vitest'
 import { AppSidebar } from '../app-sidebar'
 
 vi.mock('../account-menu', () => ({ AccountMenu: () => null }))
-vi.mock('../sidebar-apps', () => ({ SidebarAppItem: () => null, useSidebarApps: () => [] }))
+vi.mock('../sidebar-apps', () => ({ SidebarApps: () => null }))
 vi.mock('../vault-switcher', () => ({ VaultSwitcher: () => null }))
-vi.mock('../documents-nav', () => ({
-  DocumentsNav: () => <div>Vault navigation</div>,
-  useAppsOn: () => false,
-}))
 vi.mock('../files-section', () => ({ FilesSection: () => <div>Files</div> }))
 function renderSidebar() {
   const store = createStore()
@@ -36,7 +32,6 @@ function renderSidebar() {
           onNewDocument={() => undefined}
           onAddVault={() => undefined}
           onToggle={() => undefined}
-          onOpenSearch={() => undefined}
           activeApp={null}
           onOpenApp={() => undefined}
         />
@@ -47,9 +42,8 @@ function renderSidebar() {
 
 test('Sessions follows Files before plugin notices', () => {
   const { container } = renderSidebar()
-  const labels = within(container).getAllByText(/Vault navigation|Files|Sessions|Community notice/)
+  const labels = within(container).getAllByText(/Files|Sessions|Community notice/)
   expect(labels.map((label) => label.textContent)).toEqual([
-    'Vault navigation',
     'Files',
     'Sessions',
     'Community notice',

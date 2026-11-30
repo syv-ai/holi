@@ -22,6 +22,7 @@ import {
   PanelRightCloseIcon,
   PlusIcon,
   RotateCcwIcon,
+  SearchIcon,
   SquareSplitHorizontalIcon,
   UngroupIcon,
   XIcon,
@@ -116,11 +117,13 @@ function spoken(tab: HeaderTab): string {
  */
 export function TabStrip({
   onNewTab,
+  onOpenSearch,
   onCloseRequest,
   draggable = true,
 }: {
   /** +, as the shell opens a New tab (or the Agents home). */
   onNewTab: () => void
+  onOpenSearch: () => void
   onCloseRequest: (request: EntryCloseRequest) => void
   draggable?: boolean
 }) {
@@ -692,6 +695,15 @@ export function TabStrip({
             <TooltipContent>New tab</TooltipContent>
           </Tooltip>
         </Tabs>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Search" onClick={onOpenSearch}>
+              <SearchIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Search</TooltipContent>
+        </Tooltip>
 
         <DropdownMenu onOpenChange={captureMenu}>
           <DropdownMenuTrigger asChild>
