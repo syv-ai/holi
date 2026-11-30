@@ -88,14 +88,19 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
         artifactDirectory: join(root, 'artifacts'),
         timeout: scenario === 'deadline' ? 2500 : 10000,
       })
-      assert.equal(result.outcome, 'unverified')
-      assert.equal(result.nativeLaunched, true)
-      assert.deepEqual(result.inputs, [])
-      assert.equal(result.cleanup.runtimeRemoved, true)
-      assert.equal(result.cleanup.serverClosed, true)
-      assert.ok(result.cleanup.processes.length > 0)
-      assert.ok(result.cleanup.processes.every((p) => p.drained))
-      if (scenario === 'request before selector') assert.ok(result.nativeRequests > 0)
+      // Which step stopped the run, and each process's receipt, for a failure on CI.
+      const why = JSON.stringify({ detail: result.detail, cleanup: result.cleanup })
+      assert.equal(result.outcome, 'unverified', why)
+      assert.equal(result.nativeLaunched, true, why)
+      assert.deepEqual(result.inputs, [], why)
+      assert.equal(result.cleanup.runtimeRemoved, true, why)
+      assert.equal(result.cleanup.serverClosed, true, why)
+      assert.ok(result.cleanup.processes.length > 0, why)
+      assert.ok(
+        result.cleanup.processes.every((p) => p.drained),
+        why,
+      )
+      if (scenario === 'request before selector') assert.ok(result.nativeRequests > 0, why)
     },
   )
 }
