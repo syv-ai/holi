@@ -111,7 +111,8 @@ than removed, so an undone rename finds its place again.
 
 ## Code
 
-- `apps/desktop/src/renderer/src/features/sidebar/files-section.tsx` and `documents-nav.tsx`: the tree, its state, keys, row menu and drops
+- `apps/desktop/src/renderer/src/features/sidebar/files-section.tsx`: the tree, its
+  state, keys, row menu and drops
 - `apps/desktop/src/renderer/src/components/ui/tree.tsx`: the tree's look (ReUI `tree`), shared with the settings rail and History
 - `apps/desktop/src/renderer/src/lib/tree-view.ts`: move validity
 - `apps/desktop/src/renderer/src/lib/tree-data.ts`, `tree-actions.ts`, `tree-order.ts`, `tree-paths.ts` and `state/tree-order.ts`: snapshot to tree data, clipboard, delete preview, planned moves, your own order
