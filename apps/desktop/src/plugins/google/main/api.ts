@@ -40,37 +40,12 @@ export class GoogleApiError extends Error {
   }
 }
 
-/** A resource GET exceeded its own deadline, after acquiring a token. */
-export class GoogleResourceTimeoutError extends Error {
-  constructor(cause: unknown) {
-    super('Google did not finish the read in time', { cause })
-    this.name = 'GoogleResourceTimeoutError'
-  }
-}
+class UncertainGoogleWriteError extends GoogleApiError {}
 
-/** A successful resource GET returned invalid JSON, not an auth or HTTP refusal.
- * Keep the SyntaxError contract for existing readers of malformed bodies. */
-export class GoogleResourceDecodeError extends SyntaxError {
-  constructor(cause: SyntaxError) {
-    super(cause.message, { cause })
-    this.name = 'GoogleResourceDecodeError'
-  }
-}
-
-/** The request left Holi, but Google did not give a definitive verdict. */
-export class GoogleWriteUncertainError extends Error {
-  constructor(cause: unknown) {
-    super('Google did not confirm the write', { cause })
-    this.name = 'GoogleWriteUncertainError'
-  }
-}
-
-/** Recheck provider evidence, then record a reservation before dispatch. */
-export type GoogleDispatchGate = {
-  validate: () => Promise<void>
-  reserveDispatch: () => Promise<void>
-  /** Synchronous check after reservation and immediately before the request. */
-  assertDispatch?: () => void
+/** A write that reached the transport but did not receive a definitive verdict.
+ * Errors from the reads in a write's validation are not write outcomes. */
+export function isUncertainGoogleWrite(error: unknown): boolean {
+  return error instanceof UncertainGoogleWriteError
 }
 
 export interface GoogleApiDeps {
@@ -78,12 +53,46 @@ export interface GoogleApiDeps {
   accessToken: () => Promise<string>
   fetch?: typeof globalThis.fetch
   beforeRequest?: () => void
-  /** Synchronous invitation binding check: no await may separate it from dispatch. */
-  assertRequest?: () => void
 }
 
 /** A hung request must not stall a panel with no error and nothing to cancel. */
 const REQUEST_TIMEOUT_MS = 20_000
+
+type RequestOptions = { ifMatch?: string; signal?: AbortSignal }
+
+/** A caller's deadline includes waiting for shared work, such as token refresh.
+ * It cancels the wait, not work another caller may still need. */
+export async function untilGoogleAbort<T>(
+  signal: AbortSignal | undefined,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!signal) return work()
+  signal.throwIfAborted()
+  let abort!: () => void
+  const expired = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try {
+    return await Promise.race([
+      expired,
+      Promise.resolve().then(() => {
+        signal.throwIfAborted()
+        return work()
+      }),
+    ])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+function requestSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
+export const googleReconnectNeeded = (error: unknown): boolean =>
+  error instanceof GoogleApiError && (error.code === 'scope' || error.code === 'reconnect')
 
 /** Query parameters. An **array value means a repeated key** — see `get`. */
 export type GoogleParams = Record<string, string | string[] | undefined>
@@ -95,7 +104,12 @@ export class GoogleApi {
     this.#deps = deps
   }
 
-  async get<T>(url: string, params: GoogleParams = {}): Promise<T> {
+  async get<T>(
+    url: string,
+    params: GoogleParams = {},
+    validate?: () => Promise<void>,
+    options?: { signal?: AbortSignal },
+  ): Promise<T> {
     const query = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) {
       if (v === undefined) continue
@@ -108,10 +122,34 @@ export class GoogleApi {
     }
     const full = query.size > 0 ? `${url}?${query.toString()}` : url
 
-    let token: string
+    const token = await this.#accessToken(options?.signal)
+    this.#deps.beforeRequest?.()
+    if (validate) await untilGoogleAbort(options?.signal, validate)
+    const signal = requestSignal(options?.signal)
+    const res = await untilGoogleAbort(signal, () => {
+      this.#deps.beforeRequest?.()
+      return (this.#deps.fetch ?? globalThis.fetch)(full, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal,
+      })
+    })
+
+    this.#deps.beforeRequest?.()
+    if (!res.ok) {
+      const error = await classify(res, signal)
+      this.#deps.beforeRequest?.()
+      throw error
+    }
+    const value = (await untilGoogleAbort(signal, () => res.json())) as T
+    this.#deps.beforeRequest?.()
+    return value
+  }
+
+  async #accessToken(signal?: AbortSignal): Promise<string> {
     try {
-      token = await this.#deps.accessToken()
+      return await untilGoogleAbort(signal, () => this.#deps.accessToken())
     } catch (err) {
+      signal?.throwIfAborted()
       // A dead grant surfaces here rather than as a 401, because the refresh
       // failed before a request was ever made.
       throw new GoogleApiError(
@@ -120,113 +158,63 @@ export class GoogleApi {
         err instanceof Error ? err.message : 'not connected to Google',
       )
     }
-
-    this.#deps.assertRequest?.()
-    const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    const readFailed = (error: unknown, readingBody = false): never => {
-      this.#deps.assertRequest?.()
-      // Fetch rejects with the deadline's reason; aborting an already-started
-      // body can instead reject with AbortError. Neither is an HTTP response.
-      if (
-        deadline.aborted &&
-        (error === deadline.reason ||
-          (readingBody && error instanceof DOMException && error.name === 'AbortError'))
-      ) {
-        throw new GoogleResourceTimeoutError(error)
-      }
-      if (readingBody && error instanceof SyntaxError) throw new GoogleResourceDecodeError(error)
-      throw error
-    }
-    const res = await (this.#deps.fetch ?? globalThis.fetch)(full, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      signal: deadline,
-    }).catch((error: unknown) => readFailed(error))
-
-    this.#deps.assertRequest?.()
-    if (!res.ok) {
-      const error = await classify(res)
-      this.#deps.assertRequest?.()
-      throw error
-    }
-    const data = (await res.json().catch((error: unknown) => readFailed(error, true))) as T
-    this.#deps.assertRequest?.()
-    return data
   }
 
-  /**
-   * The shared write path: token, request, and Google's refusal turned into a
-   * `GoogleApiError`. Each verb only decides what to do with a success.
-   *
-   * No query-parameter path, deliberately: every write carries its arguments in
-   * the body, bar the literal `?sendUpdates=none` the calendar appends itself.
-   */
-  async #write(
+  /** Mint the token, then validate before sending it. A validation refusal
+   * is not an uncertain write. Each caller decides what to do with the response. */
+  async #send(
     method: string,
     url: string,
     body?: unknown,
     validate?: () => Promise<void>,
-    ifMatch?: string,
-    reserveDispatch?: () => Promise<void>,
-    assertDispatch?: () => void,
-  ): Promise<Response> {
-    let token: string
-    try {
-      token = await this.#deps.accessToken()
-    } catch (err) {
-      // A dead grant surfaces here rather than as a 401, because the refresh
-      // failed before a request was ever made.
-      throw new GoogleApiError(
-        'reconnect',
-        401,
-        err instanceof Error ? err.message : 'not connected to Google',
-      )
-    }
-
+    options?: RequestOptions,
+  ) {
+    const token = await this.#accessToken(options?.signal)
     this.#deps.beforeRequest?.()
-    if (validate) await validate()
+    if (validate) await untilGoogleAbort(options?.signal, validate)
+    options?.signal?.throwIfAborted()
     const init: RequestInit = {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }),
+        ...(options?.ifMatch ? { 'If-Match': options.ifMatch } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }
-    if (reserveDispatch) await reserveDispatch()
-    this.#deps.assertRequest?.()
-    assertDispatch?.()
+    this.#deps.beforeRequest?.()
+    const signal = requestSignal(options?.signal)
+    const isWrite = method !== 'GET' && method !== 'HEAD'
     let res: Response
+    let dispatched = false
     try {
-      res = await (this.#deps.fetch ?? globalThis.fetch)(url, {
-        ...init,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      res = await untilGoogleAbort(signal, () => {
+        dispatched = true
+        return (this.#deps.fetch ?? globalThis.fetch)(url, { ...init, signal })
       })
     } catch (error) {
-      // Do not reclassify a refusal from validation or token minting: no write left Holi.
-      if (reserveDispatch || this.#deps.assertRequest) throw new GoogleWriteUncertainError(error)
-      throw error
+      if (!dispatched) throw error
+      const Failure = isWrite ? UncertainGoogleWriteError : GoogleApiError
+      throw new Failure('unknown', 0, 'Google did not return a response')
     }
 
+    // A 403 here is most often `insufficientPermissions` (a grant older than
+    // GOOGLE_SCOPES), which `classify` maps to `scope` so the UI can offer the
+    // reconnect that fixes it. See `GoogleSession.missingScopes`.
+    // A read can be discarded if the account changed while it was in flight.
+    // Once a write is acknowledged, do not turn it into a refusal: callers may
+    // need that receipt before granting guests access.
+    if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
     if (!res.ok) {
-      const error = await classify(res)
-      const uncertain =
-        (reserveDispatch || this.#deps.assertRequest) &&
-        (error.status === 408 ||
-          error.status >= 500 ||
-          (method !== 'PATCH' && this.#deps.assertRequest !== undefined && error.status === 404))
-      try {
-        this.#deps.assertRequest?.()
-      } catch (ownershipError) {
-        if (uncertain) throw new GoogleWriteUncertainError(error)
-        throw ownershipError
+      const error = await classify(res, signal)
+      if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
+      if (isWrite && (res.status === 408 || res.status >= 500)) {
+        throw new UncertainGoogleWriteError(error.code, error.status, error.message)
       }
-      if (uncertain) throw new GoogleWriteUncertainError(error)
       throw error
     }
-    this.#deps.assertRequest?.()
-    return res
+    return { res, signal }
   }
 
   /**
@@ -238,10 +226,10 @@ export class GoogleApi {
    * mailbox no longer has.
    */
   async post(url: string, body: unknown): Promise<void> {
-    const res = await this.#write('POST', url, body)
+    const { res, signal } = await this.#send('POST', url, body)
     // Drained rather than ignored: leaving a body unread holds the connection
     // open. Whether it parses is not this function's business.
-    await res.text().catch(() => '')
+    await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
   /**
@@ -251,27 +239,15 @@ export class GoogleApi {
    * every field the caller did not think to send comes back blank. Moving an
    * event must not be able to erase its description.
    */
-  async patch(
-    url: string,
-    body: unknown,
-    options?: Partial<GoogleDispatchGate> & { ifMatch?: string },
-  ): Promise<void> {
-    const res = await this.#write(
-      'PATCH',
-      url,
-      body,
-      options?.validate,
-      options?.ifMatch,
-      options?.reserveDispatch,
-      options?.assertDispatch,
-    )
-    await res.text().catch(() => '')
+  async patch(url: string, body: unknown): Promise<void> {
+    const { res, signal } = await this.#send('PATCH', url, body)
+    await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
   /** A delete: `events.delete`. Answers 204 with no body. */
   async del(url: string): Promise<void> {
-    const res = await this.#write('DELETE', url)
-    await res.text().catch(() => '')
+    const { res, signal } = await this.#send('DELETE', url)
+    await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
   /**
@@ -284,21 +260,11 @@ export class GoogleApi {
    * failure, because a send Google *accepted*, reported as failed, is a second
    * email to a real person once the caller retries.
    */
-  async postJson<T>(url: string, body: unknown, gate?: GoogleDispatchGate): Promise<T | null> {
-    const res = await this.#write(
-      'POST',
-      url,
-      body,
-      gate?.validate,
-      undefined,
-      gate?.reserveDispatch,
-      gate?.assertDispatch,
-    )
+  async postJson<T>(url: string, body: unknown): Promise<T | null> {
+    const { res, signal } = await this.#send('POST', url, body)
     // The catch is the design, not defensiveness: past this line Google has
     // already done the thing.
-    const answer = await res.json().catch(() => null)
-    this.#deps.assertRequest?.()
-    return answer
+    return await untilGoogleAbort(signal, () => res.json()).catch(() => null)
   }
 
   /**
@@ -312,8 +278,8 @@ export class GoogleApi {
    * worked, and we could not read what it said.
    */
   async putJson<T>(url: string, body: unknown): Promise<T | null> {
-    const res = await this.#write('PUT', url, body)
-    return await res.json().catch(() => null)
+    const { res, signal } = await this.#send('PUT', url, body)
+    return await untilGoogleAbort(signal, () => res.json()).catch(() => null)
   }
 
   /**
@@ -321,16 +287,18 @@ export class GoogleApi {
    * `passthrough.ts` has already built and judged. JSON comes back parsed, an
    * empty answer (a 204) as `null`, anything else as its text. Read as text
    * first because a 2xx is a done thing whether or not its body parses.
+   * `validate` also applies to GET, after token refresh and before I/O.
    */
   async request(
     method: string,
     url: string,
     body?: unknown,
     validate?: () => Promise<void>,
+    options?: RequestOptions,
   ): Promise<unknown> {
-    const res = await this.#write(method, url, body, validate)
-    const text = await res.text().catch(() => '')
-    this.#deps.assertRequest?.()
+    const { res, signal } = await this.#send(method, url, body, validate, options)
+    const text = await untilGoogleAbort(signal, () => res.text()).catch(() => '')
+    if (method.toUpperCase() === 'GET') this.#deps.beforeRequest?.()
     if (text === '') return null
     try {
       return JSON.parse(text) as unknown
@@ -359,8 +327,8 @@ export class GoogleApi {
         pageToken,
       })
       all.push(...items(page))
+      if (page.nextPageToken === undefined) break
       pageToken = page.nextPageToken
-      if (pageToken === undefined) break
     }
     return all
   }
@@ -374,8 +342,8 @@ export class GoogleApi {
  * *scope* or the quota is not. Sending someone to reconnect for a rate limit
  * sends them to fix the wrong thing.
  */
-async function classify(res: Response): Promise<GoogleApiError> {
-  const body = await res.text().catch(() => '')
+async function classify(res: Response, signal: AbortSignal): Promise<GoogleApiError> {
+  const body = await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   const reason = reasonOf(body)
 
   if (res.status === 401) {
@@ -414,10 +382,7 @@ function reasonOf(body: string): string | null {
       details?: { reason?: string }[]
       status?: string
     }
-    if (
-      Array.isArray(e.details) &&
-      e.details.some((detail) => detail?.reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT')
-    )
+    if (e.details?.some((detail) => detail?.reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'))
       return 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'
     return e.errors?.[0]?.reason ?? e.status ?? null
   } catch {

@@ -41,9 +41,8 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import type { GoogleAccountsManager, GoogleAccountsOverview } from './accounts'
-import type { GoogleSession } from './session'
 import { vaultAttachments } from './attachments'
-import { GoogleApi, GoogleApiError, type GoogleErrorCode } from './api'
+import { GoogleApi, GoogleApiError, untilGoogleAbort, type GoogleErrorCode } from './api'
 import {
   createEvent,
   deleteEvent,
@@ -56,6 +55,7 @@ import {
   type InviteAnswer,
 } from './calendar'
 import type { ComposeWrite, GoogleData } from './data'
+import type { MailListRequest } from './mail-list-types'
 import {
   createDraft,
   fetchCategoryCounts,
@@ -70,22 +70,60 @@ import {
   type MailCategory,
   type MailPage,
 } from './gmail'
-import { CalendarScanError } from './gmail-mime'
 import { CLIENT_ID_SUFFIX } from './credentials'
-import type { createMailInvitationSession } from './mail-invitation-session'
-import type { MailInvitationIdentity } from './mail-invitation'
+import { resolveThreadMeeting } from './invite'
 import type { LoopbackFlow } from './loopback-flow'
 import type { OutgoingMail } from './mime'
 import { assertCalendarAccess, fenceAnswer, planApiCall } from './passthrough'
 import { listContacts } from './people'
-import { GoogleReconnectRequiredError } from './session'
+import {
+  GOOGLE_CALENDAR_READ_SCOPE,
+  GOOGLE_CALENDAR_WRITE_SCOPE,
+  GOOGLE_DRIVE_SCOPE,
+  GoogleReconnectRequiredError,
+  type GoogleSession,
+} from './session'
 import { meetingParams, type MeetingCreation } from './meeting-creation'
 import { cleanSearchSnippet } from './mail-text'
 import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
 import { isMailMarker, validateBatch, validateThreadId, type MarkerValue } from './markers'
 import { normalizeMailMarkerPreferences, type MailMarkerPreferences } from '../shared/mail-markers'
+import { driveFiles } from './drive-files'
+import {
+  eventAttachments,
+  attachEventFiles,
+  checkEventFileAccess,
+  attachmentUpdateRefused,
+  attachmentDeadline,
+} from './event-attachments'
+import type { PermissionReceipts } from './permission-receipts'
+import type { EventAttachmentTarget } from '../shared/event-attachments'
 import type { MailAttentionSnapshot } from '../shared/types'
-import type { MailListContext } from './mail-list-types'
+
+const ATTACHMENT_READ_SCOPES = [GOOGLE_CALENDAR_READ_SCOPE]
+const ATTACHMENT_DRIVE_SCOPES = [...ATTACHMENT_READ_SCOPES, GOOGLE_DRIVE_SCOPE]
+const ATTACHMENT_WRITE_SCOPES = [...ATTACHMENT_DRIVE_SCOPES, GOOGLE_CALENDAR_WRITE_SCOPE]
+
+const attachmentTarget = (raw: unknown): EventAttachmentTarget => {
+  const p = paramsObject(raw)
+  const expectedAccountSub = expectedAccountParam(p)
+  if (expectedAccountSub === undefined)
+    throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+  const calendarId = stringParam(p, 'calendarId')
+  const eventId = stringParam(p, 'eventId')
+  if ([calendarId, eventId].some((id) => id === '.' || id === '..')) {
+    throw new CapabilityError('BAD_REQUEST', 'invalid Google resource id')
+  }
+  return { expectedAccountSub, calendarId, eventId }
+}
+
+function attachmentSelection(raw: unknown): EventAttachmentTarget & { fileIds: string[] } {
+  const p = paramsObject(raw)
+  const target = attachmentTarget(p)
+  if (!Array.isArray(p.fileIds) || p.fileIds.some((id) => typeof id !== 'string'))
+    throw new CapabilityError('BAD_REQUEST', 'fileIds must be a list')
+  return { ...target, fileIds: p.fileIds as string[] }
+}
 
 /** Longest calendar window one call may ask for. */
 const MAX_AGENDA_DAYS = 92
@@ -98,7 +136,7 @@ export const GOOGLE_NAMESPACES = ['google'] as const
 export interface GoogleCapabilityDeps {
   accounts: GoogleAccountsManager
   meetings?: MeetingCreation
-  mailInvitations?: ReturnType<typeof createMailInvitationSession>
+  permissionReceipts?: PermissionReceipts
   /** The vault's cached data layer; null when no account is connected to it. */
   dataFor(remote: string): Promise<GoogleData | null>
   /** Cached data permanently bound to this resolved account session. */
@@ -145,7 +183,6 @@ async function google<T>(work: () => Promise<T>): Promise<T> {
     if (error instanceof GoogleReconnectRequiredError) {
       throw new CapabilityError('UNAUTHORIZED', error.message, RECONNECT)
     }
-    if (error instanceof CalendarScanError) throw new CapabilityError('FORBIDDEN', error.message)
     if (!(error instanceof GoogleApiError) || error.code === 'unknown') throw error
     const codes: Record<Exclude<GoogleErrorCode, 'unknown'>, CapabilityError['code']> = {
       reconnect: 'UNAUTHORIZED',
@@ -158,6 +195,22 @@ async function google<T>(work: () => Promise<T>): Promise<T> {
     const next = error.code === 'reconnect' || error.code === 'scope' ? RECONNECT : undefined
     throw new CapabilityError(codes[error.code], error.message, next)
   }
+}
+
+/** Don't echo Google response bodies, which can carry file and guest details. */
+function attachmentRequest<T>(work: () => Promise<T>): Promise<T> {
+  return google(async () => {
+    try {
+      return await work()
+    } catch (error) {
+      if (error instanceof CapabilityError) throw error
+      if (error instanceof GoogleApiError && error.code === 'reconnect') {
+        throw new GoogleReconnectRequiredError()
+      }
+      if (error instanceof GoogleApiError && error.code !== 'unknown') throw error
+      throw new CapabilityError('UNAVAILABLE', 'Could not read from or update Google attachments.')
+    }
+  })
 }
 
 /** An instant, or a refusal naming the param. */
@@ -184,6 +237,13 @@ function windowParams(raw: unknown): { from: string; to: string } {
   return { from: new Date(start).toISOString(), to: new Date(end).toISOString() }
 }
 
+function agendaParams(
+  raw: unknown,
+): ReturnType<typeof windowParams> & { expectedAccountSub?: string } {
+  const sub = expectedAccountParam(paramsObject(raw))
+  return { ...windowParams(raw), ...(sub === undefined ? {} : { expectedAccountSub: sub }) }
+}
+
 const agendaWindow = ({ from, to }: { from: string; to: string }): AgendaWindow => ({
   timeMin: from,
   timeMax: to,
@@ -200,42 +260,62 @@ const MAIL_CATEGORIES: readonly MailCategory[] = [
   'forums',
 ]
 
+function mailListParams(raw: unknown): MailListRequest | undefined {
+  if (raw === undefined) return undefined
+  const p = paramsObject(raw)
+  const loadedIds = p.loadedIds
+  if (!Array.isArray(loadedIds) || !loadedIds.every((id) => typeof id === 'string')) {
+    throw new CapabilityError('BAD_REQUEST', 'uiList.loadedIds must be thread ids')
+  }
+  for (const id of loadedIds) validateThreadId(id)
+  let cursor: MailListRequest['cursor']
+  if (p.cursor !== undefined) {
+    const value = paramsObject(p.cursor)
+    if (value.version !== 1) throw new CapabilityError('BAD_REQUEST', 'invalid mail cursor version')
+    cursor = {
+      version: 1,
+      owner: stringParam(value, 'owner'),
+      key: stringParam(value, 'key'),
+      historyId: stringParam(value, 'historyId'),
+    }
+  }
+  return {
+    loadedIds: [...new Set(loadedIds)],
+    ...(cursor === undefined ? {} : { cursor }),
+    ...(p.refresh === undefined ? {} : { refresh: booleanParam(p, 'refresh') }),
+  }
+}
+
 /** A mail search. An unknown category means none, and an unknown mailbox the
  *  inbox: the worst either can do is a list the person can see is wrong. */
 function searchParams(raw: unknown): {
   query?: string
   pageToken?: string
-  refresh?: boolean
-  expectedAccountSub?: string
   category?: MailCategory
   unread?: boolean
   mailbox?: MailboxName
   needsReply?: boolean
   includeCc?: boolean
   includeAutomated?: boolean
-  uiList?: MailListContext
+  uiList?: MailListRequest
 } {
   const p = paramsObject(raw)
+  const uiList = mailListParams(p.uiList)
   const category = MAIL_CATEGORIES.find((c) => c === optionalStringParam(p, 'category'))
   const mailbox: MailboxName | undefined =
     optionalStringParam(p, 'mailbox') === 'sent' ? 'sent' : undefined
   const query = optionalStringParam(p, 'query')
   const pageToken = optionalStringParam(p, 'pageToken')
-  const expectedAccountSub = optionalStringParam(p, 'expectedAccountSub')
   return {
     ...(query === undefined ? {} : { query }),
     ...(pageToken === undefined ? {} : { pageToken }),
-    ...(p.refresh === true ? { refresh: true } : {}),
-    ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
     ...(category === undefined ? {} : { category }),
     ...(flagParam(p, 'unread') ? { unread: true } : {}),
     ...(mailbox === undefined ? {} : { mailbox }),
     ...(flagParam(p, 'needs-reply') ? { needsReply: true } : {}),
     ...(flagParam(p, 'include-cc') ? { includeCc: true } : {}),
     ...(flagParam(p, 'include-automated') ? { includeAutomated: true } : {}),
-    ...(p.uiList !== null && typeof p.uiList === 'object'
-      ? { uiList: p.uiList as MailListContext }
-      : {}),
+    ...(uiList === undefined ? {} : { uiList }),
   }
 }
 
@@ -269,80 +349,6 @@ function expectedAccountParam(p: Record<string, unknown>): string | undefined {
     throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub must be a Google account id')
   }
   return sub
-}
-
-function invitationAccountParam(p: Record<string, unknown>): string {
-  const expectedAccountSub = expectedAccountParam(p)
-  if (expectedAccountSub === undefined) {
-    throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
-  }
-  return expectedAccountSub
-}
-
-function invitationBindingParams(raw: unknown) {
-  const p = paramsObject(raw)
-  return {
-    expectedAccountSub: invitationAccountParam(p),
-    expectedBindingRevision: stringParam(p, 'expectedBindingRevision'),
-  }
-}
-
-function invitationParams(raw: unknown): { threadId: string; expectedAccountSub: string } {
-  const p = paramsObject(raw)
-  const threadId = stringParam(p, 'threadId')
-  try {
-    validateThreadId(threadId)
-  } catch {
-    throw new CapabilityError('BAD_REQUEST', 'threadId must be a Gmail thread id')
-  }
-  const expectedAccountSub = invitationAccountParam(p)
-  return { threadId, expectedAccountSub }
-}
-
-function invitationResponseParams(raw: unknown): ReturnType<typeof invitationParams> & {
-  identity: MailInvitationIdentity
-  expectedBindingRevision: string
-  expectedResponseTargetKey: string | null
-  answer: InviteAnswer
-} {
-  const p = paramsObject(raw)
-  const { sequence, recurrenceId, dtstamp, materialKey, ...target } = paramsObject(p.identity)
-  if (
-    typeof sequence !== 'number' ||
-    !Number.isSafeInteger(sequence) ||
-    sequence < 0 ||
-    (recurrenceId !== null && (typeof recurrenceId !== 'string' || !recurrenceId)) ||
-    (dtstamp !== null && (typeof dtstamp !== 'string' || !dtstamp)) ||
-    (materialKey !== null && (typeof materialKey !== 'string' || !materialKey))
-  ) {
-    throw new CapabilityError('BAD_REQUEST', 'Invalid invitation identity')
-  }
-  const answer = p.answer
-  if (answer !== 'accepted' && answer !== 'tentative' && answer !== 'declined') {
-    throw new CapabilityError('BAD_REQUEST', 'Invalid invitation response')
-  }
-  const expectedResponseTargetKey = p.expectedResponseTargetKey
-  if (
-    expectedResponseTargetKey !== null &&
-    (typeof expectedResponseTargetKey !== 'string' ||
-      !/^[0-9a-f]{64}$/.test(expectedResponseTargetKey))
-  ) {
-    throw new CapabilityError('BAD_REQUEST', 'Invalid invitation response target')
-  }
-  return {
-    ...invitationParams(raw),
-    expectedBindingRevision: stringParam(p, 'expectedBindingRevision'),
-    expectedResponseTargetKey,
-    answer,
-    identity: {
-      messageId: stringParam(target, 'messageId'),
-      uid: stringParam(target, 'uid'),
-      sequence,
-      recurrenceId,
-      dtstamp,
-      materialKey,
-    },
-  }
 }
 
 function composeParams(raw: unknown): ComposeWrite & { expectedAccountSub?: string } {
@@ -542,6 +548,7 @@ function accountsText(value: GoogleAccountsOverview): string {
 }
 
 const capabilityDisposers = new WeakMap<object, () => void>()
+
 export function disposeGoogleCapabilities(capabilities: object): void {
   capabilityDisposers.get(capabilities)?.()
 }
@@ -550,9 +557,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   /** The connect in progress. One per process: a second supersedes the first
    *  rather than leaving a listener holding a port. */
   let connectFlow: LoopbackFlow | null = null
-  let connectRemote: string | null = null
   let disposed = false
   let connectGeneration = 0
+  let connectRemote: string | null = null
 
   /** The vault's data layer, or the refusal that says there is none. */
   const accountOf = async (remote: string, expectedAccountSub?: string) => {
@@ -570,85 +577,46 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   }
 
   const validateSession =
-    (remote: string, session: GoogleSession, view = 'the composer') =>
+    (
+      remote: string,
+      session: GoogleSession,
+      message = 'Google account changed; reload the composer',
+    ) =>
     async () => {
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
       const current = await deps.accounts.sessionFor(remote)
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-      if (current !== session)
-        throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
+      if (current !== session) throw new CapabilityError('FORBIDDEN', message)
     }
 
-  const invitationBinding = async (
+  const attachmentSession = async (
     remote: string,
     expectedAccountSub: string,
-    expectedBindingRevision?: string,
+    scopes: readonly string[],
+    signal: AbortSignal,
   ) => {
-    const binding = await deps.accounts.bindingFor(remote)
-    const session = binding?.session
-    const changed = () =>
-      new CapabilityError('FORBIDDEN', 'Google account changed; reload the invitation')
-    if (
-      !binding ||
-      !session ||
-      session.accountSub !== expectedAccountSub ||
-      (expectedBindingRevision !== undefined && expectedBindingRevision !== binding.revision)
-    ) {
-      throw changed()
-    }
-    const assertBinding = () => {
+    if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+    const lookup = () => untilGoogleAbort(signal, () => deps.accounts.sessionFor(remote))
+    const session = await lookup()
+    const accountChanged = () =>
+      new CapabilityError('FORBIDDEN', 'Google account changed; reload the event.')
+    if (session?.accountSub !== expectedAccountSub) throw accountChanged()
+    const requireGrant = (required: readonly string[]) => {
+      signal.throwIfAborted()
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-      if (!binding.isCurrent()) throw changed()
+      if (session.accountSub !== expectedAccountSub) throw accountChanged()
+      const missing = session.missingScopes()
+      if (required.some((scope) => missing.includes(scope))) {
+        throw new GoogleApiError('scope', 403, 'Reconnect Google to grant attachment access.')
+      }
     }
-    return { binding, session, assertBinding }
-  }
-
-  const invitationTarget = async (
-    { remote, root }: { remote: string; root: string },
-    {
-      expectedAccountSub,
-      threadId,
-      expectedBindingRevision,
-    }: ReturnType<typeof invitationParams> & {
-      expectedBindingRevision?: string
-    },
-  ) => {
-    const { binding, session, assertBinding } = await invitationBinding(
-      remote,
-      expectedAccountSub,
-      expectedBindingRevision,
-    )
-    assertBinding()
-    const email = session.account?.email.toLowerCase()
-    if (!email) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-    return {
-      api: new GoogleApi({
-        accessToken: () => session.getAccessToken(),
-        assertRequest: assertBinding,
-      }),
-      threadId,
-      accountSub: expectedAccountSub,
-      bindingRevision: binding.revision,
-      email,
-      readCalendarOverrides: () => overrides(root),
-      assertBinding,
+    requireGrant(scopes)
+    const validateFor = (required: readonly string[]) => async () => {
+      if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+      if ((await lookup()) !== session) throw accountChanged()
+      requireGrant(required)
     }
-  }
-  let invitationWork = 0
-  const withMailInvitations = async <T>(
-    work: (session: NonNullable<GoogleCapabilityDeps['mailInvitations']>) => Promise<T>,
-  ) => {
-    const session = deps.mailInvitations
-    if (!session)
-      throw new CapabilityError('UNAVAILABLE', 'mail invitation responses are unavailable')
-    invitationWork++
-    try {
-      return await work(session)
-    } finally {
-      // Disposing a vault cannot retire an in-flight write's journal or the
-      // shared session of another vault. Release the handle when this lease drains.
-      if (--invitationWork === 0 && disposed) session.closeStore()
-    }
+    return { api: apiForSession(session), validate: validateFor(scopes), validateFor }
   }
 
   const dataOf = async (remote: string): Promise<GoogleData> => {
@@ -659,18 +627,53 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
   /** A client bound to one resolved session, never a vault mapping looked up later. */
   const apiForSession = (session: GoogleSession): GoogleApi =>
-    new GoogleApi({ accessToken: () => session.getAccessToken() })
-
-  const apiOf = (remote: string): GoogleApi =>
     new GoogleApi({
-      accessToken: async () => {
-        const session = await deps.accounts.sessionFor(remote)
-        if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        return session.getAccessToken()
+      accessToken: () => session.getAccessToken(),
+      beforeRequest: () => {
+        if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+        if (session.accountSub === null)
+          throw new CapabilityError('FORBIDDEN', 'Google connection changed')
       },
     })
 
+  const apiOf = (remote: string): GoogleApi => {
+    const admitted = deps.accounts.sessionFor(remote)
+    let held: GoogleSession | null = null
+    return new GoogleApi({
+      accessToken: async () => {
+        held = await admitted
+        if (held === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+        return held.getAccessToken()
+      },
+      beforeRequest: () => {
+        if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+        if (held?.accountSub == null)
+          throw new CapabilityError('FORBIDDEN', 'Google connection changed')
+      },
+    })
+  }
+
   const overrides = async (root: string) => (await deps.settings.read(root)).calendars
+
+  // The renderer may tag rows with this account. Don't let either the cached
+  // paint or the live fetch re-resolve to a different account across an await.
+  const boundAgenda = async <T>(
+    { remote, root }: { remote: string; root: string },
+    sub: string,
+    read: (data: GoogleData, calendars: CalendarOverrides) => T | Promise<T>,
+  ): Promise<T> => {
+    const message = 'Google account changed; reload the calendar.'
+    const session = await deps.accounts.sessionFor(remote)
+    if (session?.accountSub !== sub) throw new CapabilityError('FORBIDDEN', message)
+    if (!deps.dataForSession)
+      throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
+    const validate = validateSession(remote, session, message)
+    const calendars = await overrides(root)
+    await validate()
+    const result = await read(deps.dataForSession(session), calendars)
+    await validate()
+    return result
+  }
 
   const capabilities = {
     /**
@@ -702,24 +705,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx) => {
         if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
         const generation = ++connectGeneration
+        connectRemote = ctx.remote
         connectFlow?.cancel()
         connectFlow = null
-        connectRemote = ctx.remote
-        let flow: LoopbackFlow
-        try {
-          flow = await deps.accounts.connect(ctx.remote)
-        } catch (error) {
-          if (generation !== connectGeneration) {
-            throw new CapabilityError('UNAVAILABLE', 'Google consent was cancelled')
-          }
-          throw error
-        }
+        const flow = await deps.accounts.connect(ctx.remote)
         if (disposed || generation !== connectGeneration) {
           flow.cancel()
-          throw new CapabilityError('UNAVAILABLE', 'Google consent was cancelled')
+          throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
         }
         connectFlow = flow
-        connectRemote = ctx.remote
         return { authUrl: flow.authUrl }
       },
     }),
@@ -734,10 +728,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const flow = connectRemote === ctx.remote ? connectFlow : null
         if (flow === null) throw new CapabilityError('BAD_REQUEST', 'no Google connect in progress')
         const result = await flow.wait()
-        if (connectFlow === flow) {
-          connectFlow = null
-          connectRemote = null
-        }
+        if (connectFlow === flow) connectFlow = null
         if (result.kind !== 'granted') return { kind: result.kind }
         const session = await deps.accounts.sessionFor(ctx.remote)
         if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
@@ -749,13 +740,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: noParams,
       run: async (ctx) => {
-        if (connectRemote === ctx.remote) {
-          connectGeneration++
-          connectFlow?.cancel()
-          connectFlow = null
-          connectRemote = null
-        }
+        if (connectRemote !== ctx.remote) return { ok: true }
+        connectGeneration++
         deps.accounts.cancelConnect(ctx.remote)
+        connectFlow?.cancel()
+        connectFlow = null
         return ok
       },
     }),
@@ -870,8 +859,16 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         args: ['from?', 'to?'],
         summary: 'the agenda, from and to ISO instants (next 7 days)',
       },
-      params: windowParams,
+      params: agendaParams,
       run: async (ctx, window) => {
+        const sub = window.expectedAccountSub
+        if (ctx.door === 'ui' && sub !== undefined) {
+          return google(() =>
+            boundAgenda(ctx, sub, (data, calendars) =>
+              data.agenda(agendaWindow(window), calendars),
+            ),
+          )
+        }
         const data = await dataOf(ctx.remote)
         return google(async () => data.agenda(agendaWindow(window), await overrides(ctx.root)))
       },
@@ -882,12 +879,20 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      *  a request: the view paints it while `agenda` is in flight. */
     'google.agendaCached': cap({
       doors: ['ui'],
-      params: windowParams,
-      run: async (ctx, window) =>
-        (await deps.dataFor(ctx.remote))?.cachedAgenda(
-          agendaWindow(window),
-          await overrides(ctx.root),
-        ) ?? null,
+      params: agendaParams,
+      run: async (ctx, window) => {
+        if (window.expectedAccountSub !== undefined) {
+          return boundAgenda(ctx, window.expectedAccountSub, (data, calendars) =>
+            data.cachedAgenda(agendaWindow(window), calendars),
+          )
+        }
+        return (
+          (await deps.dataFor(ctx.remote))?.cachedAgenda(
+            agendaWindow(window),
+            await overrides(ctx.root),
+          ) ?? null
+        )
+      },
     }),
 
     /** Every calendar the account draws from, with its colour and whether it
@@ -917,7 +922,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * A page of threads matching Gmail's own search grammar; no query is the
      * inbox. Ordinary UI lists use the cache and history delta. CLI reads use
      * a fresh page; --json exposes its continuation token. Ordinary CLI text
-     * remains a thread array; --needs-reply and partial pages include the envelope.
+     * remains a thread array; --needs-reply text includes the page envelope.
      */
     'google.search': cap({
       doors: ['ui', 'cli', 'app'],
@@ -930,39 +935,27 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           "threads matching Gmail's search grammar (the inbox). --needs-reply is a factual shortlist, not a classification of obligation: it selects incoming mail after the latest sent message, so a new incoming message remains eligible after an older reply; a draft is not a sent reply. The facts replied, lastReplyAt, addressedAs and automated describe Gmail evidence, not semantics: replied means a sent message followed an incoming message, and lastReplyAt is the latest such sent message time. addressedAs is the latest incoming message's recipient classification (to, cc, neither or unknown), or null when there is no incoming message; known send-as aliases are matched and unknown recipients remain eligible. Direct To is the default only with --needs-reply; --include-cc opts into Cc-only and --include-automated opts into positively recognized automation only in that mode, and neither flag otherwise filters results. No recognized automation evidence is not proof a human wrote it; automationUnknown marks MIME evidence that was unavailable or truncated and remains eligible. Filters apply to one Gmail page. Use --json to receive nextPageToken and continue with --pageToken <token>; an empty filtered page may still have a token and is not exhausted until nextPageToken is null.",
       },
       params: searchParams,
-      run: async (ctx, { refresh, expectedAccountSub, uiList, ...options }) => {
-        const ui = ctx.door === 'ui'
-        const binding = ui ? await deps.accounts.bindingFor(ctx.remote) : undefined
-        if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        const assertCurrent = () => {
-          ctx.assertCurrent?.()
-          if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-          if (
-            binding &&
-            (!binding.isCurrent() ||
-              (expectedAccountSub !== undefined &&
-                binding.session.accountSub !== expectedAccountSub))
-          )
-            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload Mail')
+      run: async (ctx, { uiList, ...options }) => {
+        if (uiList !== undefined && ctx.door !== 'ui') {
+          throw new CapabilityError('BAD_REQUEST', 'loaded mail lists require the UI door')
         }
-        assertCurrent()
-        if (binding && !deps.dataForSession)
-          throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
-        const data = binding ? deps.dataForSession!(binding.session) : await dataOf(ctx.remote)
-        const page = (await google(async () => {
-          assertCurrent()
-          try {
-            return await data.threads(options, {
-              freshPage: !ui,
-              refresh: ui && refresh,
-              ...(ui && uiList ? { uiList } : {}),
-              bindingRevision: binding?.revision,
-              assertCurrent,
-            })
-          } finally {
-            assertCurrent()
+        let data: GoogleData
+        let listContext: { owner: string; request: MailListRequest } | undefined
+        if (uiList === undefined) data = await dataOf(ctx.remote)
+        else {
+          const session = await deps.accounts.sessionFor(ctx.remote)
+          if (session?.accountSub == null) {
+            throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
           }
-        })) as CliMailPage
+          if (deps.dataForSession === undefined) {
+            throw new CapabilityError('UNAVAILABLE', 'account-bound mail data is unavailable')
+          }
+          data = deps.dataForSession(session)
+          listContext = { owner: JSON.stringify([ctx.remote, session.accountSub]), request: uiList }
+        }
+        const page = (await google(() =>
+          data.threads(options, { freshPage: ctx.door === 'cli', uiList: listContext }),
+        )) as CliMailPage
         if (ctx.door === 'cli' && options.needsReply === true) {
           Object.defineProperty(page, NEEDS_REPLY_CLI_TEXT, { value: true })
         }
@@ -984,57 +977,21 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return value as CliMailPage
       },
       text: (page: CliMailPage) =>
-        JSON.stringify(
-          page[NEEDS_REPLY_CLI_TEXT] || page.unreadableThreadIds ? page : page.threads,
-          null,
-          2,
-        ),
+        JSON.stringify(page[NEEDS_REPLY_CLI_TEXT] ? page : page.threads, null, 2),
     }),
 
-    /** Account-bound invitation and join-only meeting cards, scoped per original occurrence. */
-    'google.mailInvitation': cap({
+    /**
+     * The meeting a thread is about, or null. Asked only for a thread whose
+     * summary carries an invite, and never cached: a moved meeting's join link
+     * is rewritten, and a stale one sends the person to an empty room.
+     */
+    'google.meeting': cap({
       doors: ['ui'],
-      params: invitationParams,
-      run: (ctx, input) =>
-        google(async () => {
-          const target = await invitationTarget(ctx, input)
-          const invitation = await withMailInvitations((session) => session.read(target))
-          target.assertBinding()
-          return invitation
-        }),
-    }),
-    // The renderer separately checks its own reader ownership after this await.
-    'google.validateMailInvitationBinding': cap({
-      doors: ['ui'],
-      params: invitationBindingParams,
-      run: async (ctx, { expectedAccountSub, expectedBindingRevision }): Promise<void> => {
-        const { assertBinding } = await invitationBinding(
-          ctx.remote,
-          expectedAccountSub,
-          expectedBindingRevision,
-        )
-        assertBinding()
-      },
-    }),
-    'google.respondToMailInvitation': cap({
-      doors: ['ui'],
-      params: invitationResponseParams,
-      run: (ctx, { identity, answer, expectedResponseTargetKey, ...target }) =>
-        google(async () => {
-          const bound = await invitationTarget(ctx, target)
-          const result = await withMailInvitations((session) =>
-            session.respond(bound, identity, answer, expectedResponseTargetKey),
-          )
-          try {
-            bound.assertBinding()
-            return result
-          } catch (error) {
-            if (result.outcome === 'unchanged') throw error
-            // A retired binding cannot disclose readback, but losing it after
-            // dispatch does not turn an accepted or uncertain write into a refusal.
-            return { ...result, invitation: null, refreshPending: true }
-          }
-        }),
+      params: idParams,
+      run: async (ctx, { id }) =>
+        google(async () =>
+          resolveThreadMeeting(apiOf(ctx.remote), id, { overrides: await overrides(ctx.root) }),
+        ),
     }),
 
     /**
@@ -1045,33 +1002,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      */
     'google.thread': cap({
       doors: ['ui'],
-      params: (raw) => {
-        const p = paramsObject(raw)
-        const expectedAccountSub = optionalStringParam(p, 'expectedAccountSub')
-        return {
-          ...idParams(p),
-          ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
-        }
-      },
-      run: async (ctx, { id, expectedAccountSub }) => {
-        if (expectedAccountSub === undefined) return google(() => readThread(apiOf(ctx.remote), id))
-        const { session, assertBinding } = await invitationBinding(ctx.remote, expectedAccountSub)
-        return google(async () => {
-          assertBinding()
-          try {
-            return await readThread(
-              new GoogleApi({
-                accessToken: () => session.getAccessToken(),
-                assertRequest: assertBinding,
-              }),
-              id,
-            )
-          } finally {
-            // A 404 from a retired link must not mark a replacement account's thread gone.
-            assertBinding()
-          }
-        })
-      },
+      params: idParams,
+      run: async (ctx, { id }) => google(() => readThread(apiOf(ctx.remote), id)),
     }),
 
     /**
@@ -1504,6 +1436,105 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
+    'google.eventAttachments': cap({
+      doors: ['ui'],
+      params: (raw) => attachmentTarget(raw),
+      run: (ctx, target) =>
+        attachmentRequest(async () => {
+          const signal = attachmentDeadline()
+          const { api, validate } = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_READ_SCOPES,
+            signal,
+          )
+          return eventAttachments(api, target, validate, signal)
+        }),
+    }),
+    'google.driveFiles': cap({
+      doors: ['ui'],
+      params: (raw) => ({
+        ...attachmentTarget(raw),
+        query: optionalStringParam(paramsObject(raw), 'query'),
+        pageToken: optionalStringParam(paramsObject(raw), 'pageToken'),
+      }),
+      run: (ctx, { query, pageToken, ...target }) =>
+        attachmentRequest(async () => {
+          const signal = attachmentDeadline()
+          const { api, validate } = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_WRITE_SCOPES,
+            signal,
+          )
+          const result = await driveFiles(
+            api,
+            query ?? '',
+            pageToken,
+            async () => {
+              const current = await eventAttachments(api, target, validate, signal)
+              if (!current.canAttach)
+                throw new CapabilityError(
+                  'FORBIDDEN',
+                  current.reason ?? 'This event is not eligible for attachments.',
+                )
+            },
+            signal,
+          )
+          await validate()
+          return result
+        }),
+    }),
+    'google.attachEventFiles': cap({
+      doors: ['ui'],
+      params: attachmentSelection,
+      run: async (ctx, { fileIds, ...target }) => {
+        const signal = attachmentDeadline()
+        const receipts = deps.permissionReceipts
+        if (!receipts) return attachmentUpdateRefused(null)
+        let bound: Awaited<ReturnType<typeof attachmentSession>>
+        try {
+          bound = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_READ_SCOPES,
+            signal,
+          )
+        } catch (error) {
+          return attachmentUpdateRefused(error)
+        }
+        return attachmentRequest(() =>
+          attachEventFiles(bound.api, target, fileIds, bound.validate, {
+            receipts,
+            signal,
+            validateDrive: bound.validateFor(ATTACHMENT_WRITE_SCOPES),
+          }),
+        )
+      },
+    }),
+    'google.checkEventFileAccess': cap({
+      doors: ['ui'],
+      params: attachmentSelection,
+      run: (ctx, { fileIds, ...target }) =>
+        attachmentRequest(async () => {
+          const signal = attachmentDeadline()
+          const { api, validate, validateFor } = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_READ_SCOPES,
+            signal,
+          )
+          const receipts = deps.permissionReceipts
+          if (!receipts)
+            throw new CapabilityError('UNAVAILABLE', 'Guest access checks are unavailable.')
+          return checkEventFileAccess(api, target, fileIds, validate, {
+            receipts,
+            signal,
+            validateDrive: validateFor(ATTACHMENT_DRIVE_SCOPES),
+          })
+        }),
+    }),
+
     /** The agent and Agenda's existing solo-only creation path stays silent. */
     'google.schedule': cap({
       doors: ['ui', 'cli'],
@@ -1612,17 +1643,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         )
       },
       run: async (ctx, call) => {
-        const binding = await deps.accounts.bindingFor(ctx.remote)
-        if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        const assertBinding = () => {
-          if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-          if (!binding.isCurrent())
-            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the request')
-        }
-        const api = new GoogleApi({
-          accessToken: () => binding.session.getAccessToken(),
-          assertRequest: assertBinding,
-        })
+        const api = apiOf(ctx.remote)
         if (call.source === 'calendar') {
           const calendars = await google(async () =>
             resolveCalendars(api, await overrides(ctx.root)),
@@ -1636,7 +1657,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           )
         }
         const answer = await google(() => api.request(call.method, call.url, call.body))
-        assertBinding()
         return fenceAnswer(answer ?? { ok: true }, call.source)
       },
     }),
@@ -1739,9 +1759,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     if (disposed) return
     disposed = true
     connectGeneration += 1
+    if (connectRemote !== null) deps.accounts.cancelConnect(connectRemote)
     connectFlow?.cancel()
     connectFlow = null
-    if (invitationWork === 0) deps.mailInvitations?.closeStore()
   })
   return capabilities
 }

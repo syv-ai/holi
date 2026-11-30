@@ -12,7 +12,7 @@
  * action that does not fix it.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { GoogleApi, GoogleApiError, GoogleResourceDecodeError } from '../main/api'
+import { GoogleApi, GoogleApiError } from '../main/api'
 
 /** A `fetch` that records what it was handed and answers with `response`. */
 function fetchWith(response: Partial<Response> & { status?: number }) {
@@ -37,22 +37,27 @@ function apiWith(response: Parameters<typeof fetchWith>[0], token = 'at-1') {
 const MODIFY = 'https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/modify'
 const SEND = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
 
-it('distinguishes invalid JSON in a resource GET from a non-JSON HTTP refusal', async () => {
-  const resource = 'https://www.googleapis.com/calendar/v3/calendars/primary/events/id'
-  const get = (status: number) =>
-    new GoogleApi({
-      accessToken: async () => 'fixture-token',
-      fetch: async () => new Response('<html>not JSON</html>', { status }),
-    }).get(resource)
-
-  await expect(get(200)).rejects.toBeInstanceOf(GoogleResourceDecodeError)
-  for (const [status, code] of [
-    [401, 'reconnect'],
-    [403, 'unknown'],
-    [429, 'rate-limit'],
-  ] as const) {
-    await expect(get(status)).rejects.toMatchObject({ status, code })
-  }
+it('checks a GET request again after obtaining the bearer token and before exposing it to transport', async () => {
+  let refreshed!: (value: string) => void
+  const token = new Promise<string>((resolve) => {
+    refreshed = resolve
+  })
+  const refusal = new Error('request no longer authorized')
+  let allowed = true
+  const { fetch, calls } = fetchWith({ text: async () => '{"files":[]}' })
+  const api = new GoogleApi({ accessToken: () => token, fetch })
+  const read = api.request(
+    'GET',
+    'https://www.googleapis.com/drive/v3/files',
+    undefined,
+    async () => {
+      if (!allowed) throw refusal
+    },
+  )
+  allowed = false
+  refreshed('refreshed-token')
+  await expect(read).rejects.toBe(refusal)
+  expect(calls).toEqual([])
 })
 
 describe('post', () => {
@@ -196,7 +201,7 @@ describe('connection ownership during raw requests', () => {
     })
     const api = new GoogleApi({
       accessToken: async () => 'fixture-token',
-      assertRequest: () => {
+      beforeRequest: () => {
         if (!current) throw changed
       },
       fetch: async () => {
@@ -238,7 +243,7 @@ describe('connection ownership during raw requests', () => {
       )
       const api = new GoogleApi({
         accessToken: async () => 'fixture-token',
-        assertRequest: () => {
+        beforeRequest: () => {
           if (!current) throw changed
         },
         fetch: async () => new Response(stream, { status }),
@@ -276,7 +281,7 @@ describe('connection ownership during raw requests', () => {
       const transport = vi.fn(async () => Response.json({ id: 'should-not-be-sent' }))
       const api = new GoogleApi({
         accessToken: async () => 'fixture-token',
-        assertRequest: () => {
+        beforeRequest: () => {
           if (!current) throw changed
         },
         fetch: transport,
