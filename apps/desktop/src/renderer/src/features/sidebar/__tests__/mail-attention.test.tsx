@@ -2,8 +2,8 @@ import { act, render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { SidebarMenu, SidebarProvider } from '@/components/ui/sidebar'
-import { SidebarAppItem, useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { SidebarProvider } from '@/components/ui/sidebar'
+import { SidebarApps } from '@/features/sidebar/sidebar-apps'
 import { installedPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { vaultWorkflow } from '@/test/vault-workflow'
@@ -66,21 +66,17 @@ function snapshot(
   }
 }
 
-function RegisteredMail(): React.JSX.Element {
-  const app = useSidebarApps().find((candidate) => candidate.id === 'mail')
-  if (app === undefined) return <></>
-  return (
-    <SidebarMenu>
-      <SidebarAppItem app={app} active={false} onSelect={() => undefined} />
-    </SidebarMenu>
-  )
-}
-
 function mount(store: ReturnType<typeof createStore>, collapsed: boolean) {
   return render(
     <Provider store={store}>
       <SidebarProvider defaultOpen={!collapsed}>
-        <RegisteredMail />
+        <SidebarApps
+          activeId={null}
+          activeApp={null}
+          collapsed={collapsed}
+          onOpen={() => undefined}
+          onOpenApp={() => undefined}
+        />
       </SidebarProvider>
     </Provider>,
   )

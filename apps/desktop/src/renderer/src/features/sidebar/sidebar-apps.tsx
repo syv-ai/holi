@@ -33,7 +33,7 @@ function appLabel(label: string, unread: number | null): string {
 }
 
 /** One app's row: hidden while its `visible` says no (no account, say). */
-export function SidebarAppItem({
+function SidebarAppItem({
   app,
   active,
   onSelect,
