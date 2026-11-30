@@ -1,5 +1,6 @@
 import { stripVTControlCharacters, TextDecoder } from 'node:util'
 import { createRequire } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const { startOwnedPty } = createRequire(import.meta.url)(
   '../../../../../../../scripts/pi-native-tui-process.mjs',
@@ -89,6 +90,8 @@ export function createCodexTuiTerminals({
       void fixtureConsent(s.args, FOLDER_TRUST_PROMPT)
         .then(async (root) => {
           if (!root || s.draining || s.retired) return
+          await delay(250)
+          if (s.draining || s.retired) return
           const input = '\r'
           s.fixtureConsents.push({ prompt: FOLDER_TRUST_PROMPT, root, input })
           s.inputs.push(input)
