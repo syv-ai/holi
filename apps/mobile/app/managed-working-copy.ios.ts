@@ -12,6 +12,7 @@ import { recoverMoves } from './storage-move'
 import { validateStoragePath } from './operation-gate'
 import {
   createManagedWorkingCopy,
+  createWorkingCopy,
   type ManagedWorkingCopyIdentity,
   type ManagedWorkingCopyNative,
 } from './working-copy'
@@ -232,5 +233,8 @@ export function createManagedWorkingCopyIOS(
       )
     },
   }
-  return createManagedWorkingCopy(native, { remote, root, branch }, credential)
+  return {
+    ...createManagedWorkingCopy(native, { remote, root, branch }, credential),
+    ...createWorkingCopy(native, { remote, root, branch }),
+  }
 }

@@ -1,7 +1,5 @@
 import { File, knownFolders } from '@nativescript/core'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
-import { createWorkingCopy } from './working-copy'
-import { nativeWorkingCopy } from './native-working-copy.ios'
 import { createVaultStorage } from './vault-storage'
 import { nativeFiles } from './native-files.ios'
 import { withVaultOperation } from './operation-gate'
@@ -93,7 +91,11 @@ export async function runManagedGitCheck(runId: string) {
   }
   try {
     if (request.action === 'readonly-status') {
-      const status = await createWorkingCopy(nativeWorkingCopy, request.target).status()
+      const status = await createManagedWorkingCopyIOS(request.target, credential, {
+        endpoint: request.endpoint,
+        username: request.username,
+        runId,
+      }).status()
       return { ...context, ok: true, status }
     }
     if (request.action === 'offline-storage-recovery') {
