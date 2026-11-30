@@ -256,6 +256,16 @@ function activation(root: string, children: FixtureNative) {
       })
       const run = children.runs.at(-1)!
       await run.waitReady()
+      if (run.sessionId && run.generation) {
+        expect(
+          await http.sessionStart(
+            remote,
+            run.sessionId,
+            run.generation,
+            '12345678-1234-4234-8234-123456789abc',
+          ),
+        ).toMatchObject({ status: 204 })
+      }
       if (kind === 'pi' && prompt === 'reply')
         await vi.waitFor(async () =>
           expect(await h.call(remote, 'agent.reply', { session: result.sessionId })).toEqual({

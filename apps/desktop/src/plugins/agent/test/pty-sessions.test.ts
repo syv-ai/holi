@@ -363,6 +363,16 @@ describe('sessions Holi runs', () => {
       () => true,
     )
     if (!started.ok) throw new Error(started.message)
+    const generation = t.asked[0]?.generation
+    if (!generation) throw new Error('Codex generation missing')
+    expect(
+      t.sessions.bindConversation(
+        'codex',
+        started.sessionId,
+        generation,
+        '123e4567-e89b-42d3-a456-426614174000',
+      ),
+    ).toBe(true)
     const term = t.opened[0]!
     await term.onExit?.('Last title')
     expect(rows).toEqual([expect.objectContaining({ id: started.sessionId, name: 'Last title' })])
@@ -390,6 +400,11 @@ describe('sessions Holi runs', () => {
     const conversationId = '123e4567-e89b-42d3-a456-426614174000'
     const started = await t.sessions.start('codex', { resume: conversationId }, () => true)
     if (!started.ok) throw new Error(started.message)
+    const generation = t.asked[0]?.generation
+    if (!generation) throw new Error('Codex generation missing')
+    expect(
+      t.sessions.bindConversation('codex', started.sessionId, generation, conversationId),
+    ).toBe(true)
     await expect(finishExit(t.opened[0])).rejects.toBe(cause)
     await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
     await expect(t.sessions.stop(started.sessionId)).rejects.toBe(cause)
@@ -476,7 +491,7 @@ describe('sessions Holi runs', () => {
     const started = await first.sessions.start('codex', {}, () => true)
     if (!started.ok) throw new Error(started.message)
     const originalId = '123e4567-e89b-42d3-a456-426614174000'
-    const firstGeneration = first.opened[0]?.command?.env.HOLI_AGENT_GENERATION
+    const firstGeneration = first.asked[0]?.generation
     if (!firstGeneration) throw new Error('Codex generation missing')
     expect(
       first.sessions.bindConversation('codex', started.sessionId, firstGeneration, originalId),
@@ -495,7 +510,7 @@ describe('sessions Holi runs', () => {
     const bound = setup('codex', store)
     const reopenedBound = await bound.sessions.reopen(started.sessionId, {}, () => true)
     expect(reopenedBound).toMatchObject({ ok: true })
-    const generation = bound.opened[0]?.command?.env.HOLI_AGENT_GENERATION
+    const generation = bound.asked[0]?.generation
     if (!generation) throw new Error('Codex generation missing')
     const actualId = '223e4567-e89b-42d3-a456-426614174000'
     expect(bound.sessions.bindConversation('codex', started.sessionId, generation, actualId)).toBe(

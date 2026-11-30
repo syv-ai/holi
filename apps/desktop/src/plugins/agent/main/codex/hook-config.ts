@@ -10,7 +10,10 @@ type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/** Native Codex hook: the event JSON is passed to Holi unchanged over stdin. */
+/**
+ * Native Codex hook: the event JSON is passed to Holi unchanged over stdin.
+ * @public Used by Windows script-execution coverage.
+ */
 export const SESSION_START_COMMAND = [
   `case "\${HOLI_AGENT_SESSION:-}" in p????????????) ;; *) exit 0 ;; esac`,
   `case "$HOLI_AGENT_SESSION" in *[!0-9a-fp]*) exit 0 ;; esac`,
