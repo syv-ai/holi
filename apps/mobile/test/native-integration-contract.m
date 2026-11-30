@@ -42,10 +42,14 @@ int main(int argc, char **argv) {
           fprintf(stderr, "managedIdentity: %s\n", error.description.UTF8String);
           return 2;
         }
-        result = [native integrateManaged:root identity:json authorize:authorize
-          checkpoint:^(NSString *phase, NSString *path) {
-            if ([action isEqual:@"interrupt"] && [phase isEqual:@"staged"]) _exit(86);
-          } error:&error];
+        if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {
+          result = [native committedEntries:root history:[action isEqual:@"committed-history"] error:&error];
+        } else {
+          result = [native integrateManaged:root identity:json authorize:authorize
+            checkpoint:^(NSString *phase, NSString *path) {
+              if ([action isEqual:@"interrupt"] && [phase isEqual:@"staged"]) _exit(86);
+            } error:&error];
+        }
       }
       NSDictionary *output = @{
         @"result":result ?: NSNull.null,

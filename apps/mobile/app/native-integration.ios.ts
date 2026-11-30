@@ -79,13 +79,20 @@ function text(value: unknown): string {
 /** Convert Foundation metadata explicitly before applying the shared committed-tree policy. */
 export function authorizeCommittedTree(plan: NSDictionary<string, NSObject>): void {
   try {
-    const entries = array(plan.objectForKey('entries'))
-    authorizeMobileGitTree(
-      Array.from({ length: entries.count }, (_, index) => {
-        const entry = dictionary(entries.objectAtIndex(index))
-        return { path: text(entry.objectForKey('path')), kind: text(entry.objectForKey('kind')) }
-      }),
-    )
+    const history = plan.objectForKey('trees')
+    const groups = history == null ? null : array(history)
+    // A publication range can be empty. Each nonempty group is a complete tree,
+    // not a union of paths: directory/file changes between commits are valid.
+    for (let index = 0; index < (groups?.count ?? 1); index++) {
+      const tree = groups ? dictionary(groups.objectAtIndex(index)) : plan
+      const entries = array(tree.objectForKey('entries'))
+      authorizeMobileGitTree(
+        Array.from({ length: entries.count }, (_, entryIndex) => {
+          const entry = dictionary(entries.objectAtIndex(entryIndex))
+          return { path: text(entry.objectForKey('path')), kind: text(entry.objectForKey('kind')) }
+        }),
+      )
+    }
   } catch (error) {
     throw Object.assign(new NativeGitFailure('protected-content', String(error)), { cause: error })
   }
