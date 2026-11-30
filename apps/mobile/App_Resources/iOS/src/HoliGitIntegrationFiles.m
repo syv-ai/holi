@@ -156,8 +156,12 @@ BOOL HGIPreflightIntegrationFiles(int rootFD, int transactionFD, NSArray<NSDicti
     }
     id displaced = HGIState(transactionFD, change[@"oldSlot"], error);
     if (!displaced || (displaced != NSNull.null && ![displaced isEqual:change[@"old"]])) return HGIFail(error, EBUSY, @"Displaced integration image changed");
-    BOOL expected = [current isEqual:change[@"old"]] || [current isEqual:change[@"new"]] || (current == NSNull.null && displaced != NSNull.null);
-    if (!expected) return HGIFail(error, EBUSY, @"Newer working content prevents integration recovery");
+    // Absence after displacement is ambiguous: it can mean either a crash
+    // between the two renames or a user's newer deletion. Never infer intent
+    // from the old-slot alone, since doing so resurrects deleted work.
+    BOOL expected = [current isEqual:change[@"old"]] || [current isEqual:change[@"new"]] ||
+        (current == NSNull.null && displaced == NSNull.null);
+    if (!expected) return HGIFail(error, EBUSY, @"Newer working content or an ambiguous interrupted publication prevents recovery");
     if (change[@"new"] != NSNull.null && ![current isEqual:change[@"new"]]) {
       id staged = HGIState(transactionFD, change[@"newArtifact"], error);
       if (!staged || staged == NSNull.null || ![staged[@"oid"] isEqual:change[@"new"][@"oid"]]) return HGIFail(error, EBUSY, @"Staged integration image changed");
@@ -230,9 +234,9 @@ BOOL HGIApplyIntegrationFiles(int rootFD, int transactionFD, NSArray<NSDictionar
       if (!HGIExclusive(parent, leaf, transactionFD, change[@"oldSlot"], error)) { close(parent); return NO; }
       id displaced = HGIState(transactionFD, change[@"oldSlot"], error);
       if (!displaced || ![displaced isEqual:change[@"old"]]) {
-        NSError *restoreError = nil;
-        HGIExclusive(transactionFD, change[@"oldSlot"], parent, leaf, &restoreError);
-        close(parent); return HGIFail(error, EBUSY, @"Displaced newer content retained; integration refused");
+        // Keep the displaced evidence in the transaction. Restoring it here
+        // could overwrite a newer file installed at the destination.
+        close(parent); return HGIFail(error, EBUSY, @"Displaced content retained; integration refused");
       }
       current = NSNull.null;
     }

@@ -1032,20 +1032,22 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
     if (rc == 0) [changes addObject:@{@"path":path,@"old":old,@"new":new,@"oldSlot":slot,@"newArtifact":image}];
   }
   NSData *newIndex = guards[@"index"] == NSNull.null ? nil : guards[@"index"];
-  if (rc == 0 && advances) rc = git_repository_index(&index, repo);
   if (rc == 0 && advances) rc = git_commit_lookup(&target, repo, &expectedTarget);
   if (rc == 0 && advances) rc = git_commit_tree(&tree, target);
-  if (rc == 0 && advances) rc = git_index_read_tree(index, tree);
+  // Build the target index entirely in the private snapshot. Opening the
+  // repository's index here would write into the live checkout during prepare.
+  NSString *preparedIndexPath = [snapshot.path stringByAppendingPathComponent:@"integration-index"];
   if (rc == 0 && advances) {
-    const char *indexName = git_index_path(index);
-    NSString *indexPath = indexName ? [NSString stringWithUTF8String:indexName] : nil;
-    char resolvedParent[PATH_MAX];
-    if (!indexPath || ![indexPath.lastPathComponent isEqual:@"index"] || !realpath(indexPath.stringByDeletingLastPathComponent.fileSystemRepresentation, resolvedParent) || ![[NSString stringWithUTF8String:resolvedParent] isEqual:metadataPath]) rc = GIT_EINVALIDSPEC;
+    int indexFD = open(preparedIndexPath.fileSystemRepresentation,
+                       O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (indexFD < 0) rc = GIT_ERROR;
+    else close(indexFD);
   }
+  if (rc == 0 && advances) rc = git_index_open(&index, preparedIndexPath.fileSystemRepresentation);
+  if (rc == 0 && advances) rc = git_index_read_tree(index, tree);
   if (rc == 0 && advances) rc = git_index_write(index);
   if (rc == 0 && advances) {
-    NSString *path = [NSString stringWithUTF8String:git_index_path(index)];
-    newIndex = [NSData dataWithContentsOfFile:path options:0 error:error];
+    newIndex = [NSData dataWithContentsOfFile:preparedIndexPath options:0 error:error];
     if (!newIndex) rc = GIT_ERROR;
   }
   NSDictionary *result = nil;
