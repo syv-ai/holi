@@ -23,7 +23,8 @@ const promptWasObserved = (text, prompt) =>
     ? text.includes('trustthisfolder?') &&
       text.includes('1.trustandcontinue') &&
       text.includes('2.quit')
-    : text.includes('hooksneedreview') &&
+    : (text.includes('hooksneedreview') ||
+        (text.includes('hooks') && text.includes('eedreview'))) &&
       text.includes('1hookisneworchanged') &&
       text.includes('1.reviewhooks') &&
       text.includes('2.trustallandcontinue') &&

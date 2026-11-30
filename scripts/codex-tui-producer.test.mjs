@@ -19,9 +19,13 @@ function protocol() {
     const hooksPrompt =
       "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
     const folderOffset = Buffer.byteLength(folderPrompt)
-    const hooksOffset = folderOffset + Buffer.byteLength(hooksPrompt)
+    const renderedHooksPrompt = hooksPrompt.replace(
+      'Hooks need review',
+      'Hooks \x1b[2;10Heed review',
+    )
+    const hooksOffset = folderOffset + Buffer.byteLength(renderedHooksPrompt)
     const raw = Buffer.from(
-      `${folderPrompt}${hooksPrompt}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
+      `${folderPrompt}${renderedHooksPrompt}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
     )
     const conversationId = `conversation-${serial}`
     return {

@@ -118,7 +118,7 @@ describe('Codex TUI terminal adapter', () => {
     if (!opened.ok) throw new Error(opened.message)
     fake.handle.emit(
       Buffer.from(
-        "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
+        "Hooks \u001b[2;10Heed review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
       ),
     )
     await expect.poll(() => fake.writes).toEqual(['\x1b[B', '\r'])

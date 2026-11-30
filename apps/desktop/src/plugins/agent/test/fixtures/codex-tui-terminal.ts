@@ -95,7 +95,8 @@ export function createCodexTuiTerminals({
       consentText.includes('1.trustandcontinue') &&
       consentText.includes('2.quit')
         ? FOLDER_TRUST_PROMPT
-        : consentText.includes('hooksneedreview') &&
+        : (consentText.includes('hooksneedreview') ||
+              (consentText.includes('hooks') && consentText.includes('eedreview'))) &&
             consentText.includes('1hookisneworchanged') &&
             consentText.includes('1.reviewhooks') &&
             consentText.includes('2.trustallandcontinue') &&
