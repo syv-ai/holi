@@ -12,7 +12,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { createCdpClient } from './native-smoke-cdp.mjs'
 
-// This phase covers real-shell Mail → Compose new email → Subject/To.
+// This phase covers real-shell Mail composers and their native fields/body.
 // Input travels through CDP, not a physical keyboard or the OS event queue.
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -86,10 +86,78 @@ async function key(key, code, virtual, text) {
   await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
 }
 
-async function checkField(vim, label) {
+async function checkMessage(vim) {
+  const selector = '.cm-content[aria-label="Message"]'
+  await click(`document.querySelector(${JSON.stringify(selector)})`)
+  assert.equal(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Message')
+  assert.equal(
+    await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`),
+    '',
+  )
+  assert.equal(await page.evaluate(`!!document.querySelector('[data-testid="vim-mode"]')`), vim)
+  if (vim) {
+    await key('i', 'KeyI', 73, 'i')
+    await waitFor(
+      () =>
+        page.evaluate(`document.querySelector('[data-testid="vim-mode"]')?.innerText === 'INSERT'`),
+      'Vim insert mode in the mail body',
+    )
+  }
+  await page.evaluate('window.__backspaceProof.events.length = 0')
+  for (const ch of 'abc')
+    await key(ch, `Key${ch.toUpperCase()}`, ch.toUpperCase().charCodeAt(0), ch)
+  const value = () =>
+    page.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`)
+  const before = await value()
+  assert.equal(before, 'abc', 'Message must be an actual focused CodeMirror document')
+  await key('Backspace', 'Backspace', 8)
+  await waitFor(async () => (await value()) === 'ab', 'Message Backspace deletion')
+  await pause(60)
+  const after = await value()
+  const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
+  const downs = events.filter((event) => event.type === 'keydown')
+  assert.equal(downs.length, 1)
+  assert.equal(downs[0].key, 'Backspace')
+  assert.equal(downs[0].label, 'Message')
+  assert.equal(downs[0].trusted, true)
+  assert.equal(downs[0].prevented, false)
+  assert(
+    events.some(
+      (event) =>
+        event.type === 'beforeinput' &&
+        event.inputType === 'deleteContentBackward' &&
+        event.trusted &&
+        !event.prevented,
+    ),
+  )
+  cases.push({
+    vim,
+    route: 'Mail → Compose new email → Markdown body',
+    label: 'Message',
+    before,
+    after,
+    events,
+  })
+  await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
+  console.log(`PASS vim=${vim} Message: abc → ab`)
+}
+
+async function checkField(vim, label, route = 'Mail → Compose new email') {
   const selector = `input[aria-label="${label}"]`
   await click(`document.querySelector(${JSON.stringify(selector)})`)
   assert.equal(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`), label)
+  assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`), '')
+  if (vim) {
+    await waitFor(
+      () => page.evaluate(`!!document.querySelector('[aria-label="Vim insert mode"]')`),
+      `${label}: Vim insert mode`,
+    )
+  } else {
+    assert.equal(
+      await page.evaluate(`!!document.querySelector('[aria-label="Vim insert mode"]')`),
+      false,
+    )
+  }
   await page.evaluate('window.__backspaceProof.events.length = 0')
   for (const ch of 'abc')
     await key(ch, `Key${ch.toUpperCase()}`, ch.toUpperCase().charCodeAt(0), ch)
@@ -116,7 +184,7 @@ async function checkField(vim, label) {
         !event.prevented,
     ),
   )
-  cases.push({ vim, route: 'Mail → Compose new email', label, before, after, events })
+  cases.push({ vim, route, label, before, after, events })
   await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
   console.log(`PASS vim=${vim} ${label}: abc → ab`)
 }
@@ -138,6 +206,10 @@ try {
     'src/renderer/src/main.tsx',
     'src/preload/index.ts',
     'src/main/menu.ts',
+    'src/plugins/google/renderer/mail-composer.tsx',
+    'src/plugins/google/renderer/mail/chip-input.tsx',
+    'src/renderer/src/editor/extensions.ts',
+    'src/renderer/src/editor/vim.ts',
     'scripts/backspace-shell-smoke-main.ts',
     'scripts/run-backspace-shell-smoke.mjs',
   ]
@@ -161,19 +233,19 @@ try {
         preload: 'src/preload/index.ts',
         menu: 'src/main/menu.ts',
         data: 'synthetic main-side IPC fixtures',
-        fields: ['Subject', 'To'],
+        fields: ['Subject', 'To', 'Cc', 'Bcc', 'Message body'],
+        routes: ['Mail → Compose new email → Cc/Bcc and markdown body'],
         vim: [false, true],
         remaining: [
-          'resumed composers',
-          'inline replies',
-          'Cc/Bcc',
-          'recipient chip deletion',
-          'mail bodies',
+          'resumed-draft navigation',
+          'inline reply navigation',
+          'recipient-chip deletion',
           'rich notes',
           'plain/code editors',
           'Markdown source and structural deletion',
-          'other editable fields',
+          'native inputs outside the composer',
           'normal-mode Vim',
+          'shell dialogs and hint focus return',
           'physical-keyboard/OS routing',
         ],
         hashes,
@@ -386,6 +458,33 @@ try {
     assert.equal(updated.mail.subject, 'abx')
     assert.deepEqual(updated.mail.to, [])
     saves.push({ vim, trigger: 'blur', ...updated })
+
+    await click(
+      `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Cc')`,
+    )
+    await waitFor(
+      () => page.evaluate(`!!document.querySelector('input[aria-label="Cc"]')`),
+      'Cc field',
+    )
+    await checkField(vim, 'Cc', 'Mail → Compose new email → Cc')
+    await click(
+      `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Bcc')`,
+    )
+    await waitFor(
+      () => page.evaluate(`!!document.querySelector('input[aria-label="Bcc"]')`),
+      'Bcc field',
+    )
+    await checkField(vim, 'Bcc', 'Mail → Compose new email → Bcc')
+    await checkMessage(vim)
+    const extended = await waitFor(async () => {
+      const state = await readState()
+      return state.saves.length > baseline + 2 ? state.saves[baseline + 2] : null
+    }, `vim=${vim}: idle save after body edit`)
+    assert.equal(extended.draftId, saved.draftId)
+    assert.equal(extended.mail.subject, 'abx')
+    assert.deepEqual(extended.mail.to, [])
+    assert.equal(extended.mail.body, 'ab')
+    saves.push({ vim, trigger: 'body idle', ...extended })
     await writeFile(join(evidence, 'saves.json'), JSON.stringify(saves, null, 2))
     assert.deepEqual(await page.evaluate('window.__backspaceProof.errors'), [])
     const shot = await page.call('Page.captureScreenshot', { format: 'png' })
@@ -475,7 +574,8 @@ await writeFile(
     {
       status: failure ? 'failed' : 'passed',
       cases: cases.length,
-      scope: 'new standalone composer Subject/To, Vim off/on; per-iteration idle saves',
+      scope:
+        'new standalone composer Subject/To plus Cc/Bcc and markdown body, Vim off/on; measured blur and idle saves',
       input: 'CDP',
       issueReproduced: false,
       ...(failure ? { message: String(failure) } : {}),
