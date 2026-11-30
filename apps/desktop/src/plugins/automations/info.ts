@@ -19,6 +19,8 @@ export const AUTOMATIONS_INFO: PluginInfo = {
     'Nothing runs on a schedule, and automations leave the Agents view. Their files stay in .holi/schedules/, and what each was approved for here stays too.',
 }
 
-/** Until automations are finished, their row in the Agents sidebar is locked
- *  (In progress) and ⌘K leaves them out. Set it to bring both back. */
+/**
+ * Until automations are finished, sidebar and command-menu entry points are hidden.
+ * This flag does not disable the backend or remove existing session contributions.
+ */
 export const AUTOMATIONS_READY: boolean = false

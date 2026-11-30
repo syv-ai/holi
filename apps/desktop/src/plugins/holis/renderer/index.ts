@@ -12,7 +12,7 @@ import { DocumentHoliActions } from './document-holi-actions'
 import { HoliDialogs } from './holi-dialogs'
 import { HoliView } from './holi-view'
 import { HolisInbox } from './holis-inbox'
-import { HolisInProgress, HolisSection } from './holis-section'
+import { HolisSection } from './holis-section'
 import {
   holiEvents,
   holiSessionItemsAtom,
@@ -29,9 +29,9 @@ export const holisRenderer: RendererPlugin = {
   agentsSlot: {
     // After Automations, before the sessions.
     order: 20,
-    ...(HOLIS_READY ? { sidebar: HolisSection } : { nav: HolisInProgress }),
+    ...(HOLIS_READY ? { sidebar: HolisSection } : {}),
     main: HoliView,
-    inbox: HolisInbox,
+    ...(HOLIS_READY ? { inbox: HolisInbox } : {}),
     status: holisStatusAtom,
     // Its runs, in the agent's one session list.
     sessions: {

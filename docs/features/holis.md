@@ -25,9 +25,11 @@ writes, the allowed folders, not what it reads: it can write what it read into t
 synced folders, and a note from someone untrusted can make it publish private data. Settings →
 General → Agents warns about this beside Codex; there is no separate per-vault permission
 ([agent-sessions](agent-sessions.md), Jobs). Give a Holi only the writable folders it needs.
-Until the feature is finished, the Agents sidebar shows a locked **Holis** row marked **In
-progress** in place of their section, and ⌘K and a document's Agent menu leave them out
-(`HOLIS_READY` in `info.ts`).
+Until the feature is finished, its sidebar section, Inbox contributions, ⌘K entries,
+document Agent menu and Meetings recipient picker are hidden (`HOLIS_READY`, shared
+through `@holi/shared` and re-exported by `info.ts`). There is no locked placeholder.
+The plugin, dialogs, existing sessions and data remain registered; hiding entry points
+does not disable its backend.
 
 ## How it works
 
@@ -154,9 +156,9 @@ Then the Holi's page, and the approval dialog as for any new Holi: making it app
 the habit runs only on a machine that turns it on in Automations, which approves it and the Holi
 there. A habit that fails to write leaves the Holi made, and says so.
 
-The dialogs (the approval, the settings, the wizard) are the plugin's drawer, and the sidebar
-section mounts them too, since the shell mounts no plugin drawers yet; whichever mounts first draws
-them.
+The dialogs (the approval, the settings, the wizard) are registered through the
+plugin's `drawers` contribution. The shell mounts them independently of its sidebar
+section, including while that unfinished section is hidden.
 
 **Faces.** A Holi's `mascot` is one of ten pixel personas, syv.ai's own website characters, each
 named by its character and never by a person: `captain`, `strategist`, `skipper`, `spy`,

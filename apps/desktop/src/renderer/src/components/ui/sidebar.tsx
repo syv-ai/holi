@@ -430,12 +430,16 @@ function SidebarGroupContent({
   )
 }
 
-function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
+function SidebarMenu({ layout = "vertical", className, ...props }: React.ComponentProps<"ul"> & { layout?: "vertical" | "wrap" }) {
   return (
     <ul
       data-slot="sidebar-menu"
       data-sidebar="menu"
-      className={cn("flex w-full min-w-0 flex-col gap-0", className)}
+      className={cn(
+        "flex w-full min-w-0 gap-0",
+        layout === "wrap" ? "flex-row flex-wrap items-center gap-1" : "flex-col",
+        className
+      )}
       {...props}
     />
   )

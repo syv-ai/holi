@@ -21,7 +21,7 @@ export const automationsRenderer: RendererPlugin = {
   events: automationEvents,
   agentsSlot: {
     order: 10,
-    nav: AutomationsSection,
+    ...(AUTOMATIONS_READY ? { nav: AutomationsSection } : {}),
     main: AutomationsView,
     // Its runs, in the agent's one session list.
     sessions: {
