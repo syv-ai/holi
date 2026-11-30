@@ -155,7 +155,7 @@
   },
   "devDependencies": {
     "@electron/asar": "^3.4.1",
-    "@electron/rebuild": "^3.7.0",
+    "@electron/rebuild": "^4.2.1",
     "@shadcn/lint": "0.2.3",
     "@tailwindcss/vite": "^4.3.2",
     "@testing-library/jest-dom": "^6.9.1",

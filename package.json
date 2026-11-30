@@ -1,7 +1,7 @@
 {
   "name": "holi",
   "private": true,
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@12.23.0",
   "engines": {
     "node": ">=20.19"
   },
@@ -24,25 +24,6 @@
     "apps/desktop/src/{renderer/src,plugins}/**/*.{ts,tsx}": "pnpm --filter @holi/desktop exec eslint --max-warnings 0",
     "apps/mobile/**/*.{ts,js,mjs,cjs}": "pnpm --filter @holi/mobile exec eslint --max-warnings 0",
     "*.{ts,tsx,js,mjs,cjs,json,jsonc,md,css,yml,yaml}": "prettier --check"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "electron",
-      "esbuild",
-      "node-pty"
-    ],
-    "patchedDependencies": {
-      "codemirror-markdown-tables@1.0.0": "patches/codemirror-markdown-tables@1.0.0.patch",
-      "@aiden0z/pptx-renderer@1.4.0": "patches/@aiden0z__pptx-renderer@1.4.0.patch",
-      "docx-preview@0.4.1": "patches/docx-preview@0.4.1.patch"
-    },
-    "packageExtensions": {
-      "@nativescript/webpack@5.0.41": {
-        "dependencies": {
-          "typescript": "5.9.3"
-        }
-      }
-    }
   },
   "devDependencies": {
     "@syv-ai/rulecast": "0.6.0",
