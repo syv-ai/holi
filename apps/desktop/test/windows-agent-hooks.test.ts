@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { copyFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -8,6 +8,7 @@ import { installNodeFallback } from '../src/main/bridge/node-fallback'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { installSignalCommand, registerSignalRoute } from '../src/plugins/agent/main/harness/signal'
 import { notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
+import { reconcileCodexSessionStart } from '../src/plugins/agent/main/codex/hook-config'
 import { installHoliCli } from '../src/main/bridge/cli'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
 import { bridgeLines, writeVaultEnv } from './helpers/bridge-env'
@@ -109,32 +110,85 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
     }
   })
 
-  it('executes notifyOverride unchanged and reaches the production Codex route', async () => {
+  it('executes native SessionStart and notify hooks through production ownership routes', async () => {
     const x = await setup()
-    const turns: unknown[] = []
-    const conversations: unknown[] = []
+    const starts: unknown[] = []
+    const completions: unknown[] = []
     registerCodexRoutes(x.server, {
-      onConversation: (_remote, session, conversation) =>
-        conversations.push({ session, conversation }),
-      onTurn: (_remote, session, started, detail) => turns.push({ session, started, detail }),
+      onSessionStart: (_remote, session, generation, conversationId) =>
+        starts.push({ session, generation, conversationId }),
+      onTurnComplete: (_remote, session, generation, about) =>
+        completions.push({ session, generation, about }),
+      onTurn: () => {
+        throw new Error('Codex completion must use native ownership admission')
+      },
     })
     try {
+      await mkdir(join(x.root, '.holi'), { recursive: true })
+      await writeFile(join(x.root, '.holi/vault'), 'owner/repo')
+      const env = {
+        ...x.env,
+        HOLI_AGENT_SESSION: 'p123456789abc',
+        HOLI_AGENT_GENERATION: 'a'.repeat(32),
+        HOLI_AGENT_VAULT_ROOT: x.root,
+      }
+      const sessionStart = JSON.stringify({
+        hook_event_name: 'SessionStart',
+        session_id: '123e4567-e89b-42d3-a456-426614174000',
+        source: 'startup',
+      })
+      await mkdir(join(x.root, '.codex'), { recursive: true })
+      await reconcileCodexSessionStart(x.root)
+      const installed = JSON.parse(await readFile(join(x.root, '.codex/hooks.json'), 'utf8'))
+      const sessionStartCommand = installed.hooks.SessionStart.flatMap(
+        (group: { hooks: { commandWindows?: string }[] }) => group.hooks,
+      ).find((hook: { commandWindows?: string }) => hook.commandWindows)?.commandWindows
+      if (!sessionStartCommand) throw new Error('Installed Codex hook has no Windows command')
+      const invokeSessionStart = async (childEnv: NodeJS.ProcessEnv) => {
+        const child = spawn('cmd.exe', ['/C', `"${sessionStartCommand}"`], {
+          cwd: x.root,
+          env: childEnv,
+          stdio: ['pipe', 'ignore', 'ignore'],
+          windowsVerbatimArguments: true,
+          timeout: 10000,
+        })
+        child.stdin.end(sessionStart)
+        await new Promise<void>((resolve, reject) => {
+          child.once('error', reject)
+          child.once('close', (code) =>
+            code === 0 ? resolve() : reject(new Error(`SessionStart hook exited ${code}`)),
+          )
+        })
+      }
+      await invokeSessionStart(env)
+      await invokeSessionStart({ ...env, HOLI_AGENT_GENERATION: 'invalid' })
       const override = notifyOverride().slice('notify='.length)
       const argv = JSON.parse(override) as string[]
       const payload = JSON.stringify({
+        type: 'agent-turn-complete',
         'input-messages': ['hello'],
         'thread-id': '123e4567-e89b-42d3-a456-426614174000',
       })
       await exec(argv[0]!, [...argv.slice(1), payload], {
         cwd: x.root,
-        env: { ...x.env, HOLI_AGENT_SESSION: 'p123456789abc' },
+        env,
         timeout: 10000,
       })
-      expect(turns).toEqual([{ session: 'p123456789abc', started: false, detail: null }])
-      expect(conversations).toEqual([
+      expect(starts).toEqual([
         {
           session: 'p123456789abc',
-          conversation: { name: 'hello', conversationId: '123e4567-e89b-42d3-a456-426614174000' },
+          generation: 'a'.repeat(32),
+          conversationId: '123e4567-e89b-42d3-a456-426614174000',
+        },
+      ])
+      expect(completions).toEqual([
+        {
+          session: 'p123456789abc',
+          generation: 'a'.repeat(32),
+          about: {
+            name: 'hello',
+            conversationId: '123e4567-e89b-42d3-a456-426614174000',
+          },
         },
       ])
     } finally {

@@ -853,7 +853,7 @@ function finishExit(args: OpenArgs | undefined, title?: string) {
   return Promise.resolve(args.onExit?.(title)).then(() => args.onRetired?.())
 }
 
-async function ptyRig() {
+async function ptyRig(providerId: 'codex' | 'claude' = 'codex') {
   const dir = await mkdtemp(join(tmpdir(), 'holi-history-race-'))
   roots.push(dir)
   const history = join(dir, 'history.json')
@@ -861,8 +861,8 @@ async function ptyRig() {
   let failWrites = 0
   const historyFailure = new Error('history unavailable')
   const provider: AgentProvider = {
-    id: 'codex',
-    label: 'Codex',
+    id: providerId,
+    label: providerId === 'claude' ? 'Claude Code' : 'Codex',
     notInstalled: 'missing',
     installed: () => true,
     configure: async () => ({ dir }),
@@ -938,10 +938,10 @@ async function ptyRig() {
 }
 
 it('never replays a failed reopen removal after the newer close append', async () => {
-  const t = await ptyRig()
+  const t = await ptyRig('claude')
   const old: SessionSummary = {
     id: 'p0123456789ab',
-    provider: 'codex',
+    provider: 'claude',
     name: 'old',
     state: 'idle',
     startedAt: 1,
