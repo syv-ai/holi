@@ -74,6 +74,8 @@ export interface TerminalOpts {
   prompt?: string
   /** Holi's id for a session it runs itself, which its hooks name. */
   session?: string
+  /** Private identity for this terminal launch; hooks use it to fence callbacks. */
+  generation?: string
   /** Holi's stable conversation id for providers that can reopen a session. */
   conversation?: string
   /** A folder of Holi's the session is fenced to (`fenced` only): its cwd
@@ -91,6 +93,15 @@ export interface RouteServer {
 /** What a provider's hooks report, by the session id they carry: a
  *  background job id, or the id Holi gave a session it runs. */
 export interface TurnRouteDeps {
+  /** The native session has identified its actual conversation. */
+  onSessionStart?(remote: string, id: string, generation: string, conversationId: string): void
+  /** A completed turn, including the conversation the provider says it ended. */
+  onTurnComplete?(
+    remote: string,
+    id: string,
+    generation: string,
+    about: { conversationId: string; name?: string },
+  ): void
   /** A turn began or ended. At an end, `pending` is how much the session
    *  said was still in flight, 0 meaning done; null when it does not say. An
    *  end may answer the tree of the settle commit Holi made for the turn, for
