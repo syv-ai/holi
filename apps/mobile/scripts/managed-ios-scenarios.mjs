@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   writeFile,
   readFile,
+  chmod,
   rm,
   stat,
   realpath,
@@ -163,7 +164,10 @@ export async function runManagedIOSScenarios({
     passed(aliased)
     assert.equal(aliased.identity.nativeId, acquired.identity.nativeId)
     await writeFile(join(fixture.seed, 'remote.md'), 'server update\n')
-    await fixture.git(fixture.seed, 'add', 'remote.md')
+    await mkdir(join(fixture.seed, 'nested/structural'), { recursive: true })
+    await writeFile(join(fixture.seed, 'nested/structural/old.md'), 'replace directory\n')
+    await writeFile(join(fixture.seed, 'replace-me'), 'replace file\n')
+    await fixture.git(fixture.seed, 'add', '.')
     await fixture.git(fixture.seed, 'commit', '-m', 'server update')
     await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
     const advanced = await fixture.git(fixture.seed, 'rev-parse', 'HEAD')
@@ -177,24 +181,78 @@ export async function runManagedIOSScenarios({
     const beforeRejection = await refs()
     refused(await request('reject-behind', 'publish', target))
     assert.equal(await refs(), beforeRejection)
-    await fixture.git(target.root, 'reset', '--hard', 'refs/remotes/origin/review/mobile')
+
+    await rm(join(fixture.seed, 'nested'), { recursive: true })
+    await writeFile(join(fixture.seed, 'nested'), 'replace directory with file\n')
+    await rm(join(fixture.seed, 'replace-me'))
+    await mkdir(join(fixture.seed, 'replace-me'), { recursive: true })
+    await writeFile(join(fixture.seed, 'replace-me/child.md'), 'replace file with directory\n')
+    await writeFile(join(fixture.seed, 'selected.md'), 'incoming text update\n')
+    await rm(join(fixture.seed, 'assets/binary.bin'))
+    await writeFile(join(fixture.seed, 'assets/binary.bin'), Buffer.from([0, 255, 17, 128]))
+    await chmod(join(fixture.seed, 'run.sh'), 0o644)
+    await rm(join(fixture.seed, 'main.md'))
+    await fixture.git(fixture.seed, 'add', '-A')
+    await fixture.git(fixture.seed, 'commit', '-m', 'integrate incoming changes')
+    await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+    const integratedHead = await fixture.git(fixture.seed, 'rev-parse', 'HEAD')
+    passed(await request('integrate-incoming', 'integrate', target))
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+    assert.equal(await fixture.git(target.root, 'symbolic-ref', 'HEAD'), 'refs/heads/review/mobile')
+    assert.equal(await readFile(join(target.root, 'selected.md'), 'utf8'), 'incoming text update\n')
+    assert.deepEqual(
+      await readFile(join(target.root, 'assets/binary.bin')),
+      Buffer.from([0, 255, 17, 128]),
+    )
+    assert.equal((await stat(join(target.root, 'run.sh'))).mode & 0o111, 0)
+    assert.equal(
+      await fixture
+        .git(target.root, 'ls-files', '--stage', 'run.sh')
+        .then((line) => line.slice(0, 6)),
+      '100644',
+    )
+    await assert.rejects(readFile(join(target.root, 'main.md')), { code: 'ENOENT' })
+    assert.equal(
+      await readFile(join(target.root, 'nested'), 'utf8'),
+      'replace directory with file\n',
+    )
+    assert.equal(
+      await readFile(join(target.root, 'replace-me/child.md'), 'utf8'),
+      'replace file with directory\n',
+    )
+    assert.equal(await fixture.git(target.root, 'status', '--porcelain'), '')
+    passed(await request('integrate-equal', 'integrate', target))
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+    await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', fixture.selectedHead)
+    passed(await request('integrate-contained', 'integrate', target))
+    assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+    const unrelatedAfterIntegration = await fixture.git(
+      fixture.bare,
+      'rev-parse',
+      'refs/heads/main',
+    )
+    assert.equal(unrelatedAfterIntegration, unrelatedBefore)
     await fixture.git(target.root, 'config', 'user.name', 'Holi fixture')
     await fixture.git(target.root, 'config', 'user.email', 'fixture@example.invalid')
     await writeFile(join(target.root, 'client.md'), 'client update\n')
     await writeFile(join(target.root, 'machine.local.md'), 'machine-only fixture bytes\n')
     await fixture.git(target.root, 'add', 'client.md')
     await fixture.git(target.root, 'commit', '-m', 'client update')
-    const outgoing = await fixture.git(target.root, 'rev-parse', 'HEAD')
+    const published = await fixture.git(target.root, 'rev-parse', 'HEAD')
+    const outgoing = published
     passed(await request('publish-selected', 'publish', target))
-    assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'), outgoing)
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+      published,
+    )
     assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
-    assert.equal(await fixture.git(fixture.bare, 'show', `${outgoing}:client.md`), 'client update')
+    assert.equal(await fixture.git(fixture.bare, 'show', `${published}:client.md`), 'client update')
     assert.equal(
       await readFile(join(target.root, 'machine.local.md'), 'utf8'),
       'machine-only fixture bytes\n',
     )
     await assert.rejects(
-      fixture.git(fixture.bare, 'cat-file', '-e', `${outgoing}:machine.local.md`),
+      fixture.git(fixture.bare, 'cat-file', '-e', `${published}:machine.local.md`),
     )
     passed(await request('refresh-base', 'fetch', target))
     await writeFile(join(target.root, '.env'), 'protected fixture bytes\n')

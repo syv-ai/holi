@@ -11,7 +11,7 @@ export async function runManagedGitCheck(runId: string) {
   const request = JSON.parse(File.fromPath(requestPath).readTextSync()) as {
     runId: string
     caseId: string
-    action: 'acquire' | 'reopen' | 'fetch' | 'publish'
+    action: 'acquire' | 'reopen' | 'fetch' | 'integrate' | 'publish'
     target: { remote: string; root: string; branch: string }
     endpoint: string
     username: string
@@ -20,7 +20,7 @@ export async function runManagedGitCheck(runId: string) {
   if (
     request.runId !== runId ||
     !/^[a-z0-9-]{1,80}$/.test(request.caseId) ||
-    !['acquire', 'reopen', 'fetch', 'publish'].includes(request.action) ||
+    !['acquire', 'reopen', 'fetch', 'integrate', 'publish'].includes(request.action) ||
     !request.target.root.startsWith(`${documents}/`)
   )
     throw new Error('Invalid managed Git request identity')
@@ -46,8 +46,12 @@ export async function runManagedGitCheck(runId: string) {
         if (request.holdAt === phase) await new Promise<void>(() => {})
       },
     })
-    const binding = await copy[request.action]()
-    return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }
+    if (request.action === 'integrate') await copy.fetchAndIntegrate()
+    else {
+      const binding = await copy[request.action]()
+      return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }
+    }
+    return { ...context, ok: true }
   } catch (error) {
     const refusal = error instanceof Error && 'refusal' in error ? error.refusal : undefined
     return { ...context, ok: false, message: String(error), ...(refusal ? { refusal } : {}) }
