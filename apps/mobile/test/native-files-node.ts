@@ -136,6 +136,11 @@ export function createNodeFiles(checkpoint?: NodeFilesCheckpoint): NativeFiles {
     }
   }
   return {
+    // This adapter does not implement managed Git or create integration transactions.
+    async recoverIntegration() {},
+    async integrationRecoveryPending() {
+      return false
+    },
     operationId: () => randomUUID().toLowerCase(),
     async canonicalRoot(root) {
       return realpath(root)
