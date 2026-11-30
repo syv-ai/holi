@@ -9,7 +9,7 @@ import type { BridgeServer, Route } from '../../../../main/bridge/server'
 import { codexProvider, registerCodexRoutes } from '../../main/codex'
 import { createPtySessions } from '../../main/host/pty-sessions'
 import { startCodexTuiModel } from './codex-tui-model'
-import { createCodexTuiTerminals } from './codex-tui-terminal'
+import { createCodexTuiTerminals, HOOKS_REVIEW_PROMPT } from './codex-tui-terminal'
 
 type NativeHandle = Awaited<
   ReturnType<NonNullable<NonNullable<Parameters<typeof createCodexTuiTerminals>[0]>['launch']>>
@@ -53,13 +53,13 @@ export async function createCodexTuiContext({
   }
   const model = startCodexTuiModel({ mode })
   const bridgeEnv = createBridgeEnv()
-  const fixtureConsents: Array<{ prompt: string; root: string; input: string }> = []
   const native: Array<{
     handle: NativeHandle
     argv: string[]
     session: string | undefined
     generation: string | undefined
     inputs: Array<{ hex: string; outputOffset: number }>
+    fixtureConsents: Array<{ prompt: string; root: string; input: string; outputOffset: number }>
     receipt?: { drained: boolean }
   }> = []
   const brackets: Array<{ id: string; edge: string }> = []
@@ -95,12 +95,8 @@ export async function createCodexTuiContext({
     gate = undefined
   }
   const terminals = createCodexTuiTerminals({
-    fixtureConsent: async (args, prompt) => {
-      if (
-        prompt !== 'Trust this folder? 1. Trust and continue 2. Quit' ||
-        args.cwd !== vault ||
-        !args.command
-      )
+    fixtureConsent: async (args, prompt, outputOffset) => {
+      if (args.cwd !== vault || !args.command)
         throw new Error('Native fixture consent target mismatch')
       const [ownedRoot, ownedDirectory, ownedVault] = await Promise.all([
         realpath(root),
@@ -115,9 +111,18 @@ export async function createCodexTuiContext({
       }
       if (marker.remote !== remote || !remote.startsWith('fixture/'))
         throw new Error('Native fixture consent lacks a synthetic vault identity')
-      const consent = { prompt, root: ownedVault, input: '\r' }
-      fixtureConsents.push(consent)
-      return ownedVault
+      const session = args.command.env.HOLI_AGENT_SESSION
+      const launch = native.find((entry) => entry.session === session)
+      if (!launch) throw new Error('Native fixture consent has no session owner')
+      const input = prompt === HOOKS_REVIEW_PROMPT ? '\x1b[B\r' : '\r'
+      if (prompt.startsWith('Hooks need review')) {
+        const hooksConfig = await readFile(join(ownedVault, '.codex/hooks.json'))
+        const actualHash = createHash('sha256').update(hooksConfig).digest('hex')
+        if (!hooksConfigHash || actualHash !== hooksConfigHash)
+          throw new Error('Native hook consent does not match verified fixture hooks')
+      }
+      launch.fixtureConsents.push({ prompt, root: ownedVault, input, outputOffset })
+      return { root: ownedVault, input }
     },
     launch: async (args) => {
       if (!args.command) throw new Error(args.notInstalled)
@@ -144,6 +149,7 @@ export async function createCodexTuiContext({
         session: args.command.env.HOLI_AGENT_SESSION,
         generation: args.command.env.HOLI_AGENT_GENERATION,
         inputs: [],
+        fixtureConsents: [],
       }
       native.push(entry)
       return {
@@ -388,27 +394,29 @@ enabled = false
         path: '.codex/hooks.json',
         sha256: hooksConfigHash,
       },
-      native: native.map(({ handle, argv, session, generation, inputs, receipt }) => {
-        const output = stripVTControlCharacters(handle.output.toString('utf8'))
-        const diagnostics = output
-          .split(/\r?\n/)
-          .filter((line) => /hook|trust|warning|review/i.test(line))
-          .join('\n')
-          .slice(-8192)
-        return {
-          argv,
-          session,
-          generation,
-          inputs,
-          fixtureConsents: [...fixtureConsents],
-          receipt,
-          failure: handle.failure?.message,
-          diagnostics,
-          trustDiagnosticsObserved: diagnostics.length > 0,
-          rawBase64: handle.output.toString('base64'),
-          sha256: createHash('sha256').update(handle.output).digest('hex'),
-        }
-      }),
+      native: native.map(
+        ({ handle, argv, session, generation, inputs, fixtureConsents, receipt }) => {
+          const output = stripVTControlCharacters(handle.output.toString('utf8'))
+          const diagnostics = output
+            .split(/\r?\n/)
+            .filter((line) => /hook|trust|warning|review/i.test(line))
+            .join('\n')
+            .slice(-8192)
+          return {
+            argv,
+            session,
+            generation,
+            inputs,
+            fixtureConsents: [...fixtureConsents],
+            receipt,
+            failure: handle.failure?.message,
+            diagnostics,
+            trustDiagnosticsObserved: diagnostics.length > 0,
+            rawBase64: handle.output.toString('base64'),
+            sha256: createHash('sha256').update(handle.output).digest('hex'),
+          }
+        },
+      ),
     }),
   }
 }

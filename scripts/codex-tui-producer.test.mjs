@@ -15,8 +15,17 @@ function protocol() {
   let serial = 100
   const context = (approval = false) => {
     const consentRoot = `${identity.root}/context-${serial}/vault`
+    const folderPrompt = 'Trust this folder? 1. Trust and continue 2. Quit'
+    const hooksPrompt =
+      "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
+    const folderOffset = Buffer.byteLength(folderPrompt)
+    const renderedHooksPrompt = hooksPrompt.replace(
+      'Hooks need review',
+      'Hooks \x1b[2;10Heed review',
+    )
+    const hooksOffset = folderOffset + Buffer.byteLength(renderedHooksPrompt)
     const raw = Buffer.from(
-      approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer',
+      `${folderPrompt}${renderedHooksPrompt}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
     )
     const conversationId = `conversation-${serial}`
     return {
@@ -37,12 +46,24 @@ function protocol() {
       native: [
         {
           argv: ['-f', 'owned-policy', 'owned-binary', '--no-daemon'],
-          inputs: approval ? [{ hex: '1b' }, { hex: '0d' }] : [{ hex: '0d' }],
+          inputs: [
+            { hex: '0d', outputOffset: folderOffset },
+            { hex: '1b5b42', outputOffset: hooksOffset },
+            { hex: '0d', outputOffset: hooksOffset },
+            ...(approval ? [{ hex: '1b', outputOffset: folderOffset }] : []),
+          ],
           fixtureConsents: [
             {
-              prompt: 'Trust this folder? 1. Trust and continue 2. Quit',
+              prompt: folderPrompt,
               root: consentRoot,
               input: '\r',
+              outputOffset: folderOffset,
+            },
+            {
+              prompt: hooksPrompt,
+              root: consentRoot,
+              input: '\x1b[B\r',
+              outputOffset: hooksOffset,
             },
           ],
           receipt: {
@@ -116,20 +137,46 @@ test('partial or skipped scenarios cannot establish acceptance even with a settl
   }
 })
 
-test('fixture consent is recorded and rejected outside its owned synthetic root', () => {
+test('fixture consents require observed prompts and exact choices in their owned synthetic root', () => {
   const { proof, identity } = protocol()
-  const consent = proof.scenarios[0].contexts[0].native[0].fixtureConsents[0]
+  const native = proof.scenarios[0].contexts[0].native[0]
+  const [folderConsent, hooksConsent] = native.fixtureConsents
   assert.equal(inspect(proof, identity).complete, true)
-  consent.root = '/tmp/foreign/context-1/vault'
+  folderConsent.root = '/tmp/foreign/context-1/vault'
   assert.equal(inspect(proof, identity).complete, false)
-  consent.root = `${identity.root}/context-100/vault`
-  consent.prompt = 'Trust another folder'
+  folderConsent.root = `${identity.root}/context-100/vault`
+  folderConsent.prompt = 'Trust another folder'
   assert.equal(inspect(proof, identity).complete, false)
-  consent.prompt = 'Trust this folder? 1. Trust and continue 2. Quit'
-  consent.input = 'y'
+  folderConsent.prompt = 'Trust this folder? 1. Trust and continue 2. Quit'
+  folderConsent.input = 'y'
   assert.equal(inspect(proof, identity).complete, false)
-  consent.input = '\r'
-  proof.scenarios[0].contexts[0].native[0].inputs = [{ hex: '0a' }]
+  folderConsent.input = '\r'
+  native.fixtureConsents.pop()
+  assert.equal(inspect(proof, identity).complete, false)
+  native.fixtureConsents.push(hooksConsent)
+  native.inputs = [{ hex: '0d', outputOffset: folderConsent.outputOffset }]
+  assert.equal(inspect(proof, identity).complete, false)
+  native.inputs = [
+    { hex: '0d', outputOffset: folderConsent.outputOffset },
+    { hex: '1b5b42', outputOffset: hooksConsent.outputOffset },
+    { hex: '0d', outputOffset: hooksConsent.outputOffset },
+  ]
+  const folderOnly = Buffer.from('Trust this folder? 1. Trust and continue 2. Quit')
+  native.rawBase64 = folderOnly.toString('base64')
+  native.sha256 = createHash('sha256').update(folderOnly).digest('hex')
+  hooksConsent.outputOffset = folderOnly.length
+  assert.equal(inspect(proof, identity).complete, false)
+  const bothPrompts = Buffer.from(
+    `Trust this folder? 1. Trust and continue 2. Quit${hooksConsent.prompt}`,
+  )
+  native.rawBase64 = bothPrompts.toString('base64')
+  native.sha256 = createHash('sha256').update(bothPrompts).digest('hex')
+  hooksConsent.outputOffset = bothPrompts.length
+  native.inputs = [
+    { hex: '1b5b42', outputOffset: hooksConsent.outputOffset },
+    { hex: '0d', outputOffset: folderConsent.outputOffset },
+    { hex: '0d', outputOffset: hooksConsent.outputOffset },
+  ]
   assert.equal(inspect(proof, identity).complete, false)
 })
 
