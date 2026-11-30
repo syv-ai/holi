@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const io = vi.hoisted(() => ({
   canonical: vi.fn((path: string) => path),
@@ -25,6 +25,24 @@ vi.mock('../app/native-posix.ios', () => ({ nativeIO: io }))
 
 import { createNativeFiles } from '../app/native-files.ios'
 import { createVaultStorage } from '../app/vault-storage'
+
+// These filesystem fixtures contain no managed Git or integration transaction.
+// The native contract treats that supported absence as a successful no-op.
+beforeEach(() => {
+  vi.stubGlobal('interop', {
+    Reference: class {
+      value = undefined
+    },
+  })
+  vi.stubGlobal('HoliNativeGit', {
+    alloc: () => ({
+      init: () => ({
+        recoverIntegrationAuthorizeCheckpointError: () => true,
+        integrationRecoveryPendingError: () => false,
+      }),
+    }),
+  })
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()

@@ -113,6 +113,65 @@ describe('vault operation gate', () => {
     expect(await adapter.privateList(canonical)).not.toContain(name)
   })
 
+  it('blocks reads of partial integration and refuses mutations until offline recovery succeeds', async () => {
+    const base = await root()
+    await writeFile(join(base, 'note.md'), 'before')
+    const files = createNodeFiles()
+    let pending = false
+    let recoveryAllowed = false
+    const storage = createVaultStorage(
+      {
+        ...files,
+        integrationRecoveryPending: async () => pending,
+        async recoverIntegration(canonical) {
+          if (!pending) return
+          if (!recoveryAllowed) throw new Error('Recovery ownership is unresolved')
+          await writeFile(join(canonical, 'note.md'), 'before')
+          pending = false
+        },
+      },
+      { remote: 'holi/gate-integration', root: base },
+    )
+    const original = await storage.read('note.md')
+    pending = true
+    await writeFile(join(base, 'note.md'), 'partial integration')
+
+    await expect(storage.read('note.md')).rejects.toMatchObject({
+      refusal: { code: 'recovery-needed' },
+    })
+    await expect(storage.list()).rejects.toMatchObject({ refusal: { code: 'recovery-needed' } })
+    await expect(storage.create('new.md', bytes('new'))).rejects.toThrow()
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('partial integration')
+    expect(await readdir(base)).not.toContain('new.md')
+
+    recoveryAllowed = true
+    expect(
+      (await storage.save('note.md', bytes('saved after recovery'), original.revision)).bytes,
+    ).toEqual(bytes('saved after recovery'))
+    expect((await storage.read('note.md')).bytes).toEqual(bytes('saved after recovery'))
+  })
+
+  it('fails closed when the recovery probe is unreadable or recovery leaves a transaction pending', async () => {
+    const base = await root()
+    await writeFile(join(base, 'note.md'), 'retained evidence')
+    const files = createNodeFiles()
+    for (const integrationRecoveryPending of [
+      async () => {
+        throw new Error('Unsafe recovery namespace')
+      },
+      async () => true,
+    ]) {
+      const storage = createVaultStorage(
+        { ...files, integrationRecoveryPending },
+        { remote: 'holi/gate-integration', root: base },
+      )
+      await expect(storage.read('note.md')).rejects.toBeInstanceOf(Error)
+      await expect(storage.create('new.md', bytes('new'))).rejects.toBeInstanceOf(Error)
+      expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('retained evidence')
+      expect(await readdir(base)).not.toContain('new.md')
+    }
+  })
+
   it('releases a root after rejection while another root can proceed independently', async () => {
     const first = await root()
     const second = await root()

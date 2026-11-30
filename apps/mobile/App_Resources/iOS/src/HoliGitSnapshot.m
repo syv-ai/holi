@@ -20,6 +20,12 @@ static BOOL Same(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino && (a->st_mode & S_IFMT) == (b->st_mode & S_IFMT) && a->st_size == b->st_size && a->st_nlink == b->st_nlink;
 }
 
+static BOOL DirectoryGeneration(const struct stat *a, const struct stat *b) {
+    return Same(a,b) && a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec &&
+        a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+        a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec && a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+}
+
 static BOOL Forbidden(NSString *path) {
     return [@[@"objects/info/alternates", @"objects/info/http-alternates", @"commondir", @"gitdir", @"config.worktree", @"info/grafts", @"shallow", @"info/attributes", @"worktrees", @"refs/replace"] containsObject:path.lowercaseString];
 }
@@ -45,7 +51,9 @@ static BOOL SafeConfig(NSString *text) {
 
 static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalBytes, NSString *prefix, NSUInteger *entries, NSUInteger depth) {
     if (depth > 64) return Fail(error, @"Git metadata exceeds depth limit");
-    int scan = dup(source);
+    struct stat generation, finalGeneration;
+    if (fstat(source, &generation)) return Fail(error, @"Cannot fence metadata directory");
+    int scan = openat(source, ".", O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if (scan < 0) return Fail(error, @"Cannot scan metadata directory");
     DIR *dir = fdopendir(scan);
     if (!dir) { close(scan); return Fail(error, @"Cannot scan metadata directory"); }
@@ -64,10 +72,10 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
             int in = openat(source, entry->d_name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
             int out = openat(target, entry->d_name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
             struct stat opened;
-            if (in < 0 || out < 0 || fstat(in, &opened) || !Same(&before, &opened)) ok = Fail(error, @"Metadata directory changed during snapshot");
+            if (in < 0 || out < 0 || fstat(in, &opened) || !DirectoryGeneration(&before, &opened)) ok = Fail(error, @"Metadata directory changed during snapshot");
             else ok = CopyDirectory(in, out, error, totalBytes, prefix.length ? [prefix stringByAppendingFormat:@"/%@", name] : name, entries, depth + 1);
             if (in >= 0) close(in); if (out >= 0) close(out);
-            if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !Same(&before, &after))) ok = Fail(error, @"Metadata directory changed during snapshot");
+            if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !DirectoryGeneration(&before, &after))) ok = Fail(error, @"Metadata directory changed during snapshot");
         } else {
             if (before.st_size < 0 || before.st_size > MaxFileSize || (*totalBytes += before.st_size) > MaxTotalSize) { ok = Fail(error, @"Git metadata snapshot exceeds size limits"); break; }
             int in = openat(source, entry->d_name, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
@@ -87,6 +95,8 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
     }
     if (ok && errno) ok = Fail(error, @"Cannot enumerate Git metadata");
     closedir(dir);
+    if (ok && (fstat(source, &finalGeneration) || !DirectoryGeneration(&generation, &finalGeneration)))
+        ok = Fail(error, @"Metadata directory changed during enumeration");
     return ok;
 }
 
@@ -98,19 +108,23 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
     self=[super init]; if(!self)return nil;
     int base=open(root.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(base<0){Fail(error,@"Cannot open vault root");return nil;}
-    int git=openat(base,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC); close(base);
-    if(git<0){Fail(error,@"Cannot open Git metadata directory");return nil;}
+    int git=openat(base,".git",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat gitBefore, gitAfter;
+    BOOL gitFenced = git >= 0 && fstat(git,&gitBefore) == 0;
+    if(git<0){close(base);Fail(error,@"Cannot open Git metadata directory");return nil;}
     char temp[PATH_MAX];
     snprintf(temp, sizeof(temp), "%sholi-git-snapshot-XXXXXX", NSTemporaryDirectory().fileSystemRepresentation);
-    char *made=mkdtemp(temp); if(!made){close(git);Fail(error,@"Cannot create private snapshot");return nil;}
+    char *made=mkdtemp(temp); if(!made){close(base);close(git);Fail(error,@"Cannot create private snapshot");return nil;}
     _path=[[NSFileManager defaultManager] stringWithFileSystemRepresentation:made length:strlen(made)];
     NSString *gitPath=[_path stringByAppendingPathComponent:@".git"];
     mkdir(gitPath.fileSystemRepresentation,0700);
     int dest=open(gitPath.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     off_t totalBytes=0;
     NSUInteger entries=0;
-    BOOL ok=dest>=0 && CopyDirectory(git,dest,error,&totalBytes,@"",&entries,0);
-    close(git); if(dest>=0)close(dest);
+    BOOL ok=gitFenced && dest>=0 && CopyDirectory(git,dest,error,&totalBytes,@"",&entries,0);
+    if (ok && (fstatat(base,".git",&gitAfter,AT_SYMLINK_NOFOLLOW) || !DirectoryGeneration(&gitBefore,&gitAfter)))
+        ok = Fail(error,@"Git namespace changed during snapshot");
+    close(base); close(git); if(dest>=0)close(dest);
     if(ok){
         NSString *config=[gitPath stringByAppendingPathComponent:@"config"];
         NSData *data=[NSData dataWithContentsOfFile:config];
