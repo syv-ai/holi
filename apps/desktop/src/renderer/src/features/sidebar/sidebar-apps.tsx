@@ -76,13 +76,11 @@ const APP_ORDER = ['Mail', 'Calendar', 'Board', 'Apps', 'Meetings'] as const
 export function SidebarApps({
   activeId,
   activeApp,
-  collapsed,
   onOpen,
   onOpenApp,
 }: {
   activeId: string | null
   activeApp: string | null
-  collapsed: boolean
   onOpen: (id: string) => void
   onOpenApp: (id: string) => void
 }) {
@@ -129,7 +127,7 @@ export function SidebarApps({
               </SidebarMenuButton>
               {attention && attention.due > 0 ? (
                 <SidebarMenuBadge placement="rail" aria-hidden="true">
-                  {collapsed ? attention.due : `${attention.due} due`}
+                  {attention.due}
                 </SidebarMenuBadge>
               ) : null}
             </SidebarMenuItem>

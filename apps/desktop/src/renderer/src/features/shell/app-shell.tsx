@@ -378,6 +378,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       <AppSidebar
         collapsed={false}
         onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
+        onOpenSearch={() => setSearchOpen(true)}
         activeId={focusedKey}
         onOpen={openTabKey}
         onMoved={retargetTabs}
@@ -392,6 +393,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     <AppSidebar
       collapsed
       onToggle={toggleSidebar}
+      onOpenSearch={() => setSearchOpen(true)}
       activeId={focusedKey}
       onOpen={openTabKey}
       onMoved={retargetTabs}
@@ -520,12 +522,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     },
   )
   const header = (
-    <TabStrip
-      onNewTab={openNewTab}
-      onOpenSearch={() => setSearchOpen(true)}
-      onCloseRequest={requestEntryClose}
-      draggable={!isMobile}
-    />
+    <TabStrip onNewTab={openNewTab} onCloseRequest={requestEntryClose} draggable={!isMobile} />
   )
 
   const main = (
@@ -577,7 +574,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           {/* The brand bar is global chrome and the header below is this
                 chat's toolbar, so both stay pinned while the column scrolls. */}
           <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
-            <MobileHeader onNewDocument={newDocument} />
+            <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
             {main}
           </div>
           {/* No stock close button: it would sit on the sidebar's Search

@@ -1,6 +1,5 @@
 import { saveEntryClose } from '@/state/shell-close'
 import { Provider, createStore } from 'jotai'
-import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { TabsEntry } from '@/components/ui/tabs'
@@ -31,14 +30,12 @@ vi.mock('@/lib/trpc', () => {
 const MIME = 'application/x-holi-tab'
 function setup(workspace = openTab(openTab(emptyWorkspace(), 'A.md'), 'B.md')) {
   const store = createStore()
-  const onOpenSearch = vi.fn()
   store.set(activeRemoteAtom, 'owner/vault')
   store.set(shellWorkspaceAtom, workspace)
   render(
     <Provider store={store}>
       <TabStrip
         onNewTab={() => {}}
-        onOpenSearch={onOpenSearch}
         onCloseRequest={(request) => {
           void saveEntryClose(store, {
             remote: store.get(activeRemoteAtom),
@@ -80,7 +77,7 @@ function setup(workspace = openTab(openTab(emptyWorkspace(), 'A.md'), 'B.md')) {
       wasOpen: true,
     })
   })
-  return { store, list, tabs, transfer, onOpenSearch, initial: store.get(shellWorkspaceAtom) }
+  return { store, list, tabs, transfer, initial: store.get(shellWorkspaceAtom) }
 }
 function pointerClick(
   target: HTMLElement,
@@ -110,14 +107,6 @@ function dragEvent(type: 'dragover' | 'drop', transfer: DataTransfer, x: number)
   Object.defineProperties(event, { clientX: { value: x }, dataTransfer: { value: transfer } })
   return event
 }
-
-test('Search opens from the strip outside the tab-list drop target', async () => {
-  const { list, onOpenSearch } = setup()
-  const search = screen.getByRole('button', { name: 'Search' })
-  expect(list).not.toContainElement(search)
-  await userEvent.click(search)
-  expect(onOpenSearch).toHaveBeenCalledOnce()
-})
 
 test.each([
   ['source closure', 'middle combine', 150],

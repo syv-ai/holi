@@ -53,7 +53,7 @@ test('the account-wide layout is rendered from storage on its first mount', asyn
       <Probe useLayout={useGlobalPanelLayout} bind={(binding) => rendered.push(binding)} />
     </Provider>,
   )
-  expect(rendered[0].defaultLayout).toEqual({ list: 30, reader: 70 })
+  expect(rendered[0]?.defaultLayout).toEqual({ list: 30, reader: 70 })
 })
 
 test.each(['"true"', '[]', '{'])(
