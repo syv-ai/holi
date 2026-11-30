@@ -11,6 +11,10 @@ import type { MailAttentionSnapshot } from '../src/plugins/google/shared/types'
 const root = process.env.HOLI_600_ROOT!
 const evidence = process.env.HOLI_600_EVIDENCE!
 const remote = 'fixture/backspace'
+const fileContents = new Map([
+  ['backspace.txt', 'plain text'],
+  ['backspace.ts', 'const value = "word";'],
+])
 const requests: TrpcOpWire[] = []
 const missing: string[] = []
 const denied: string[] = []
@@ -186,6 +190,20 @@ function answer(op: TrpcOpWire): unknown {
   const input = (op.input ?? {}) as Record<string, unknown>
   if (input.remote !== undefined) assert.equal(input.remote, remote)
   switch (op.path) {
+    case 'notes.read': {
+      const path = input.path
+      assert.equal(typeof path, 'string')
+      assert(fileContents.has(path as string), `Unknown synthetic file: ${String(path)}`)
+      return fileContents.get(path as string)
+    }
+    case 'notes.write': {
+      const path = input.path
+      assert.equal(typeof path, 'string')
+      assert(fileContents.has(path as string), `Unknown synthetic file: ${String(path)}`)
+      assert.equal(typeof input.text, 'string')
+      fileContents.set(path as string, input.text as string)
+      return undefined
+    }
     case 'auth.status':
       return { viewer: { login: 'fixture', name: 'Synthetic user', avatarUrl: '' } }
     case 'vaults.list':
@@ -199,7 +217,13 @@ function answer(op: TrpcOpWire): unknown {
       ]
     case 'vaults.open':
     case 'vaults.snapshot':
-      return emptyVaultSnapshot()
+      return {
+        ...emptyVaultSnapshot(),
+        files: [...fileContents.keys()].map((path) => ({
+          path,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        })),
+      }
     case 'settings.read':
       return settings
     case 'updates.status':
@@ -214,6 +238,8 @@ function answer(op: TrpcOpWire): unknown {
     case 'ui.report':
       return null
     case 'subscriptions.list':
+    case 'history.list':
+    case 'github.fileContributors':
     case 'logs.entries':
     case 'activity.entries':
     case 'terminal.list':
