@@ -187,35 +187,29 @@ test.skipIf(!enabled)(
   },
 )
 
-test.skipIf(!enabled)(
-  'refuses aliases and protected content in a historical tree even with a safe head',
-  async () => {
-    const unsafeTrees = [
-      { paths: ['Folder/a.md', 'folder/b.md'] },
-      { paths: ['café.md', 'cafe\u0301.md'] },
-      { paths: ['.env'] },
-      { paths: ['private.local.md'] },
-      { paths: ['node_modules/dependency.js'] },
-      { paths: ['link.md'], mode: '120000' },
-      { paths: ['module'], mode: '160000' },
-    ]
-    for (const [index, { paths, mode }] of unsafeTrees.entries()) {
-      const root = await publicationFixture(`publication-unsafe-${index}`)
-      commitTree(root, paths, mode)
-      const tip = commitTree(root, ['safe.md'])
-      const head = invoke(root, 'committed-head')
-      assert.equal(head.error, null)
-      assert.doesNotThrow(() => authorizeCommittedTree(foundation(head.result)))
-      const history = invoke(root, 'committed-history')
-      assert.equal(history.error, null)
-      assert.throws(
-        () => authorizeCommittedTree(foundation(history.result)),
-        (error) => error.refusal?.code === 'protected-content',
-      )
-      assert.equal(git(root, 'rev-parse', 'HEAD'), tip)
-    }
-  },
-)
+test.skipIf(!enabled).each([
+  { id: 'case-aliases', paths: ['Folder/a.md', 'folder/b.md'] },
+  { id: 'unicode-aliases', paths: ['café.md', 'cafe\u0301.md'] },
+  { id: 'secret', paths: ['.env'] },
+  { id: 'local', paths: ['private.local.md'] },
+  { id: 'ignored', paths: ['node_modules/dependency.js'] },
+  { id: 'symlink', paths: ['link.md'], mode: '120000' },
+  { id: 'gitlink', paths: ['module'], mode: '160000' },
+])('refuses $id in a historical tree even with a safe head', async ({ id, paths, mode }) => {
+  const root = await publicationFixture(`publication-unsafe-${id}`)
+  commitTree(root, paths, mode)
+  const tip = commitTree(root, ['safe.md'])
+  const head = invoke(root, 'committed-head')
+  assert.equal(head.error, null)
+  assert.doesNotThrow(() => authorizeCommittedTree(foundation(head.result)))
+  const history = invoke(root, 'committed-history')
+  assert.equal(history.error, null)
+  assert.throws(
+    () => authorizeCommittedTree(foundation(history.result)),
+    (error) => error.refusal?.code === 'protected-content',
+  )
+  assert.equal(git(root, 'rev-parse', 'HEAD'), tip)
+})
 
 test.skipIf(!enabled)(
   'refuses a history whose aggregate metadata exceeds the publication budget',
