@@ -156,9 +156,9 @@ Then the Holi's page, and the approval dialog as for any new Holi: making it app
 the habit runs only on a machine that turns it on in Automations, which approves it and the Holi
 there. A habit that fails to write leaves the Holi made, and says so.
 
-The dialogs (the approval, the settings, the wizard) are the plugin's drawer, and the sidebar
-section mounts them too, since the shell mounts no plugin drawers yet; whichever mounts first draws
-them.
+The dialogs (the approval, the settings, the wizard) are registered through the
+plugin's `drawers` contribution. The shell mounts them independently of its sidebar
+section, including while that unfinished section is hidden.
 
 **Faces.** A Holi's `mascot` is one of ten pixel personas, syv.ai's own website characters, each
 named by its character and never by a person: `captain`, `strategist`, `skipper`, `spy`,
