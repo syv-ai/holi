@@ -977,7 +977,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
 
     noteConversation(id, about) {
       const s = sessions.get(id)
-      if (s === undefined) return
+      if (s === undefined || s.draining) return
       if (s.name === null && about.name !== undefined) s.name = nameOf(about.name)
       if (about.conversationId !== undefined && CONVERSATION_ID.test(about.conversationId))
         s.conversationId = about.conversationId
