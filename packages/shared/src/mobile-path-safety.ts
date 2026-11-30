@@ -8,3 +8,4 @@ export {
   vaultRelPath,
 } from './path-safety'
 export type { VaultRelPath } from './path-safety'
+export { authorizeMobileGitTree, mobileGitPathPolicy } from './mobile-git-path-policy'
