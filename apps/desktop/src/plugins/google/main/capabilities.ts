@@ -43,7 +43,7 @@ import {
 import type { GoogleAccountsManager, GoogleAccountsOverview } from './accounts'
 import type { GoogleSession } from './session'
 import { vaultAttachments } from './attachments'
-import { GoogleApi, GoogleApiError, type GoogleErrorCode } from './api'
+import { GoogleApi, GoogleApiError, untilGoogleAbort, type GoogleErrorCode } from './api'
 import {
   createEvent,
   deleteEvent,
@@ -84,7 +84,47 @@ import { cleanSearchSnippet } from './mail-text'
 import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
 import { isMailMarker, validateBatch, validateThreadId, type MarkerValue } from './markers'
 import { normalizeMailMarkerPreferences, type MailMarkerPreferences } from '../shared/mail-markers'
+import {
+  GOOGLE_CALENDAR_READ_SCOPE,
+  GOOGLE_CALENDAR_WRITE_SCOPE,
+  GOOGLE_DRIVE_SCOPE,
+} from './session'
+import { driveFiles } from './drive-files'
+import {
+  eventAttachments,
+  attachEventFiles,
+  checkEventFileAccess,
+  attachmentUpdateRefused,
+  attachmentDeadline,
+} from './event-attachments'
+import type { PermissionReceipts } from './permission-receipts'
+import type { EventAttachmentTarget } from '../shared/event-attachments'
 import type { MailAttentionSnapshot } from '../shared/types'
+
+const ATTACHMENT_READ_SCOPES = [GOOGLE_CALENDAR_READ_SCOPE]
+const ATTACHMENT_DRIVE_SCOPES = [...ATTACHMENT_READ_SCOPES, GOOGLE_DRIVE_SCOPE]
+const ATTACHMENT_WRITE_SCOPES = [...ATTACHMENT_DRIVE_SCOPES, GOOGLE_CALENDAR_WRITE_SCOPE]
+
+const attachmentTarget = (raw: unknown): EventAttachmentTarget => {
+  const p = paramsObject(raw)
+  const expectedAccountSub = expectedAccountParam(p)
+  if (expectedAccountSub === undefined)
+    throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+  const calendarId = stringParam(p, 'calendarId')
+  const eventId = stringParam(p, 'eventId')
+  if ([calendarId, eventId].some((id) => id === '.' || id === '..')) {
+    throw new CapabilityError('BAD_REQUEST', 'invalid Google resource id')
+  }
+  return { expectedAccountSub, calendarId, eventId }
+}
+
+function attachmentSelection(raw: unknown): EventAttachmentTarget & { fileIds: string[] } {
+  const p = paramsObject(raw)
+  const target = attachmentTarget(p)
+  if (!Array.isArray(p.fileIds) || p.fileIds.some((id) => typeof id !== 'string'))
+    throw new CapabilityError('BAD_REQUEST', 'fileIds must be a list')
+  return { ...target, fileIds: p.fileIds as string[] }
+}
 import type { MailListContext } from './mail-list-types'
 
 /** Longest calendar window one call may ask for. */
@@ -99,6 +139,7 @@ export interface GoogleCapabilityDeps {
   accounts: GoogleAccountsManager
   meetings?: MeetingCreation
   mailInvitations?: ReturnType<typeof createMailInvitationSession>
+  permissionReceipts?: PermissionReceipts
   /** The vault's cached data layer; null when no account is connected to it. */
   dataFor(remote: string): Promise<GoogleData | null>
   /** Cached data permanently bound to this resolved account session. */
@@ -158,6 +199,22 @@ async function google<T>(work: () => Promise<T>): Promise<T> {
     const next = error.code === 'reconnect' || error.code === 'scope' ? RECONNECT : undefined
     throw new CapabilityError(codes[error.code], error.message, next)
   }
+}
+
+/** Don't echo Google response bodies, which can carry file and guest details. */
+function attachmentRequest<T>(work: () => Promise<T>): Promise<T> {
+  return google(async () => {
+    try {
+      return await work()
+    } catch (error) {
+      if (error instanceof CapabilityError) throw error
+      if (error instanceof GoogleApiError && error.code === 'reconnect') {
+        throw new GoogleReconnectRequiredError()
+      }
+      if (error instanceof GoogleApiError && error.code !== 'unknown') throw error
+      throw new CapabilityError('UNAVAILABLE', 'Could not read from or update Google attachments.')
+    }
+  })
 }
 
 /** An instant, or a refusal naming the param. */
@@ -578,6 +635,44 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       if (current !== session)
         throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
     }
+
+  const attachmentSession = async (
+    remote: string,
+    expectedAccountSub: string,
+    scopes: readonly string[],
+    signal: AbortSignal,
+  ) => {
+    if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+    const lookup = () => untilGoogleAbort(signal, () => deps.accounts.bindingFor(remote))
+    const binding = await lookup()
+    const accountChanged = () =>
+      new CapabilityError('FORBIDDEN', 'Google account changed; reload the event.')
+    if (!binding || binding.session.accountSub !== expectedAccountSub) throw accountChanged()
+    const requireGrant = (required: readonly string[]) => {
+      signal.throwIfAborted()
+      if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+      if (!binding.isCurrent()) throw accountChanged()
+      const missing = binding.session.missingScopes()
+      if (required.some((scope) => missing.includes(scope))) {
+        throw new GoogleApiError('scope', 403, 'Reconnect Google to grant attachment access.')
+      }
+    }
+    requireGrant(scopes)
+    const validateFor = (required: readonly string[]) => async () => {
+      if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+      if ((await lookup()) !== binding) throw accountChanged()
+      requireGrant(required)
+    }
+    const api = new GoogleApi({
+      accessToken: () => binding.session.getAccessToken(),
+      assertRequest: () => {
+        signal.throwIfAborted()
+        if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+        if (!binding.isCurrent()) throw accountChanged()
+      },
+    })
+    return { api, validate: validateFor(scopes), validateFor }
+  }
 
   const invitationBinding = async (
     remote: string,
@@ -1502,6 +1597,107 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         await google(() => deps.meetings!.finish(ctx.remote, sub, operation))
         return ok
       },
+    }),
+
+    'google.eventAttachments': cap({
+      doors: ['ui'],
+      params: attachmentTarget,
+      run: (ctx, target) =>
+        attachmentRequest(async () => {
+          const signal = attachmentDeadline()
+          const { api, validate } = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_READ_SCOPES,
+            signal,
+          )
+          const result = await eventAttachments(api, target, validate, signal)
+          await validate()
+          return result
+        }),
+    }),
+    'google.driveFiles': cap({
+      doors: ['ui'],
+      params: (raw) => ({
+        ...attachmentTarget(raw),
+        query: optionalStringParam(paramsObject(raw), 'query'),
+        pageToken: optionalStringParam(paramsObject(raw), 'pageToken'),
+      }),
+      run: (ctx, { query, pageToken, ...target }) =>
+        attachmentRequest(async () => {
+          const signal = attachmentDeadline()
+          const { api, validate } = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_WRITE_SCOPES,
+            signal,
+          )
+          const result = await driveFiles(
+            api,
+            query ?? '',
+            pageToken,
+            async () => {
+              const current = await eventAttachments(api, target, validate, signal)
+              if (!current.canAttach)
+                throw new CapabilityError(
+                  'FORBIDDEN',
+                  current.reason ?? 'This event is not eligible for attachments.',
+                )
+            },
+            signal,
+          )
+          await validate()
+          return result
+        }),
+    }),
+    'google.attachEventFiles': cap({
+      doors: ['ui'],
+      params: attachmentSelection,
+      run: async (ctx, { fileIds, ...target }) => {
+        const signal = attachmentDeadline()
+        const receipts = deps.permissionReceipts
+        if (!receipts) return attachmentUpdateRefused(null)
+        let bound: Awaited<ReturnType<typeof attachmentSession>>
+        try {
+          bound = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_READ_SCOPES,
+            signal,
+          )
+        } catch (error) {
+          return attachmentUpdateRefused(error)
+        }
+        return attachmentRequest(() =>
+          attachEventFiles(bound.api, target, fileIds, bound.validate, {
+            receipts,
+            signal,
+            validateDrive: bound.validateFor(ATTACHMENT_WRITE_SCOPES),
+          }),
+        )
+      },
+    }),
+    'google.checkEventFileAccess': cap({
+      doors: ['ui'],
+      params: attachmentSelection,
+      run: (ctx, { fileIds, ...target }) =>
+        attachmentRequest(async () => {
+          const signal = attachmentDeadline()
+          const { api, validate, validateFor } = await attachmentSession(
+            ctx.remote,
+            target.expectedAccountSub,
+            ATTACHMENT_READ_SCOPES,
+            signal,
+          )
+          const receipts = deps.permissionReceipts
+          if (!receipts)
+            throw new CapabilityError('UNAVAILABLE', 'Guest access checks are unavailable.')
+          return checkEventFileAccess(api, target, fileIds, validate, {
+            receipts,
+            signal,
+            validateDrive: validateFor(ATTACHMENT_DRIVE_SCOPES),
+          })
+        }),
     }),
 
     /** The agent and Agenda's existing solo-only creation path stays silent. */
