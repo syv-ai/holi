@@ -15,9 +15,68 @@ const requests: TrpcOpWire[] = []
 const missing: string[] = []
 const denied: string[] = []
 const errors: string[] = []
-const drafts = new Map<string, unknown>()
-const saves: { draftId: string; mail: unknown }[] = []
+const draftId = 'fixture-resumed-draft'
+const threadId = 'fixture-inbox-thread'
+const drafts = new Map<string, unknown>([
+  [
+    draftId,
+    {
+      draftId,
+      threadId: null,
+      to: [{ name: 'Draft recipient', email: 'draft@example.test' }],
+      cc: [],
+      bcc: [],
+      subject: 'Existing subject',
+      markdown: 'Existing body',
+      html: null,
+      text: 'Existing body',
+      foreign: false,
+    },
+  ],
+])
+const saves: { draftId: string; mail: unknown; threadId?: string }[] = []
 const account = { sub: 'fixture-google', email: 'fixture@example.test', name: 'Synthetic account' }
+const receivedMessage = {
+  id: 'fixture-received-message',
+  from: { name: 'Sender', email: 'sender@example.test' },
+  to: [{ name: 'Synthetic account', email: account.email }],
+  cc: [],
+  bcc: [],
+  date: '2026-01-01T12:00:00.000Z',
+  body: 'A received message',
+  html: null,
+  attachments: [],
+  hasCalendarPayload: false,
+}
+const thread = {
+  id: threadId,
+  subject: 'Received subject',
+  webUrl: 'https://mail.google.com/mail/u/0/#all/fixture-inbox-thread',
+  messages: [receivedMessage],
+}
+const threadSummary = {
+  id: threadId,
+  subject: thread.subject,
+  from: receivedMessage.from,
+  date: receivedMessage.date,
+  snippet: receivedMessage.body,
+  unread: false,
+  answered: false,
+  messageCount: 1,
+  webUrl: thread.webUrl,
+  starred: false,
+  important: false,
+  hasDraft: false,
+  category: 'primary',
+  labels: [],
+  unsubscribeUrl: null,
+  hasInvite: false,
+  replied: false,
+  lastReplyAt: null,
+  addressedAs: 'to',
+  automated: false,
+  needsReply: true,
+}
 const settings = {
   ...VAULT_SETTING_DEFAULTS,
   plugins: {
@@ -49,7 +108,26 @@ function capability(name: string, params: Record<string, unknown>): unknown {
     case 'google.allAccounts':
       return { accounts: [account], current: account.sub }
     case 'google.search':
-      return { threads: [], nextPageToken: null, syncedAt: null }
+      return {
+        threads: params.mailbox === 'drafts' ? [] : [threadSummary],
+        nextPageToken: null,
+        syncedAt: null,
+      }
+    case 'google.thread':
+      assert.equal(params.id, threadId)
+      return thread
+    case 'google.drafts':
+      return [...drafts.keys()].map((id) => ({
+        draftId: id,
+        threadId: id === draftId ? null : null,
+        to: [{ name: 'Draft recipient', email: 'draft@example.test' }],
+        subject: id === draftId ? 'Existing subject' : 'Saved subject',
+        snippet: id === draftId ? 'Existing body' : 'Saved message',
+        date: '2026-01-01T12:00:00.000Z',
+      }))
+    case 'google.draftBody':
+      assert.equal(params.id, draftId)
+      return drafts.get(draftId)
     case 'google.mailCounts':
       return { unread: 0, total: 0 }
     case 'google.mailAttention':
@@ -62,6 +140,9 @@ function capability(name: string, params: Record<string, unknown>): unknown {
       } satisfies MailAttentionSnapshot
     case 'google.mailMarkerPreferences':
       return DEFAULT_MAIL_MARKER_PREFERENCES
+    case 'google.mailMarkerAnnotations':
+      assert.equal(params.expectedAccountSub, account.sub)
+      return {}
     case 'google.sendAs':
       return [account.email]
     case 'google.saveDraft': {
@@ -73,8 +154,16 @@ function capability(name: string, params: Record<string, unknown>): unknown {
       const id =
         typeof params.draftId === 'string' ? params.draftId : `fixture-draft-${drafts.size + 1}`
       const mail = structuredClone(params.mail)
-      drafts.set(id, mail)
-      saves.push({ draftId: id, mail })
+      drafts.set(id, {
+        ...(drafts.get(id) as Record<string, unknown> | undefined),
+        ...structuredClone(params),
+        mail,
+      })
+      saves.push({
+        draftId: id,
+        mail,
+        ...(typeof params.threadId === 'string' ? { threadId: params.threadId } : {}),
+      })
       return { id }
     }
     case 'google.contacts':
