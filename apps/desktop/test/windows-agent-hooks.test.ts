@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { copyFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -8,7 +8,7 @@ import { installNodeFallback } from '../src/main/bridge/node-fallback'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { installSignalCommand, registerSignalRoute } from '../src/plugins/agent/main/harness/signal'
 import { notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
-import { SESSION_START_COMMAND } from '../src/plugins/agent/main/codex/hook-config'
+import { reconcileCodexSessionStart } from '../src/plugins/agent/main/codex/hook-config'
 import { installHoliCli } from '../src/main/bridge/cli'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
 import { bridgeLines, writeVaultEnv } from './helpers/bridge-env'
@@ -137,17 +137,31 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
         session_id: '123e4567-e89b-42d3-a456-426614174000',
         source: 'startup',
       })
-      const invokeSessionStart = `printf '%s' '${sessionStart}' | ${SESSION_START_COMMAND}`
-      await exec(x.shell, ['-c', invokeSessionStart], {
-        cwd: x.root,
-        env,
-        timeout: 10000,
-      })
-      await exec(x.shell, ['-c', invokeSessionStart], {
-        cwd: x.root,
-        env: { ...env, HOLI_AGENT_GENERATION: 'invalid' },
-        timeout: 10000,
-      })
+      await mkdir(join(x.root, '.codex'), { recursive: true })
+      await reconcileCodexSessionStart(x.root)
+      const installed = JSON.parse(await readFile(join(x.root, '.codex/hooks.json'), 'utf8'))
+      const sessionStartCommand = installed.hooks.SessionStart.flatMap(
+        (group: { hooks: { commandWindows?: string }[] }) => group.hooks,
+      ).find((hook: { commandWindows?: string }) => hook.commandWindows)?.commandWindows
+      if (!sessionStartCommand) throw new Error('Installed Codex hook has no Windows command')
+      const invokeSessionStart = async (childEnv: NodeJS.ProcessEnv) => {
+        const child = spawn('cmd.exe', ['/C', `"${sessionStartCommand}"`], {
+          cwd: x.root,
+          env: childEnv,
+          stdio: ['pipe', 'ignore', 'ignore'],
+          windowsVerbatimArguments: true,
+          timeout: 10000,
+        })
+        child.stdin.end(sessionStart)
+        await new Promise<void>((resolve, reject) => {
+          child.once('error', reject)
+          child.once('close', (code) =>
+            code === 0 ? resolve() : reject(new Error(`SessionStart hook exited ${code}`)),
+          )
+        })
+      }
+      await invokeSessionStart(env)
+      await invokeSessionStart({ ...env, HOLI_AGENT_GENERATION: 'invalid' })
       const override = notifyOverride().slice('notify='.length)
       const argv = JSON.parse(override) as string[]
       const payload = JSON.stringify({

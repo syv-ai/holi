@@ -10,11 +10,7 @@ type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/**
- * Native Codex hook: the event JSON is passed to Holi unchanged over stdin.
- * @public Used by Windows script-execution coverage.
- */
-export const SESSION_START_COMMAND = [
+const SESSION_START_COMMAND = [
   `case "\${HOLI_AGENT_SESSION:-}" in p????????????) ;; *) exit 0 ;; esac`,
   `case "$HOLI_AGENT_SESSION" in *[!0-9a-fp]*) exit 0 ;; esac`,
   `case "\${HOLI_AGENT_GENERATION:-}" in *[!0-9a-f]*|'') exit 0 ;; esac`,
@@ -28,6 +24,8 @@ export const SESSION_START_COMMAND = [
   '[ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ] || exit 0',
   `curl -s -m 2 -o /dev/null -H 'content-type: application/json' --data-binary @- "http://127.0.0.1:$HOLI_BRIDGE_PORT/codex/session-start?t=$HOLI_BRIDGE_TOKEN&session=$HOLI_AGENT_SESSION&generation=$HOLI_AGENT_GENERATION" >/dev/null 2>&1 || true`,
 ].join('; ')
+
+const SESSION_START_WINDOWS_COMMAND = `powershell.exe -NoLogo -NoProfile -NonInteractive -Command "& { $ErrorActionPreference = 'SilentlyContinue'; $session = $env:HOLI_AGENT_SESSION; $generation = $env:HOLI_AGENT_GENERATION; $root = $env:HOLI_AGENT_VAULT_ROOT; if ($session -cnotmatch '^p[0-9a-f]{12}$' -or $generation -cnotmatch '^[0-9a-f]{32}$' -or [string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath (Join-Path $root '.holi/vault') -PathType Leaf)) { exit 0 }; $envFile = Join-Path $root '.holi/state/bridge.local.env'; if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { exit 0 }; $lines = Get-Content -LiteralPath $envFile; $portLine = $lines | Where-Object { $_ -match '^HOLI_BRIDGE_PORT=' } | Select-Object -First 1; $tokenLine = $lines | Where-Object { $_ -match '^HOLI_BRIDGE_TOKEN=' } | Select-Object -First 1; if (-not $portLine -or -not $tokenLine) { exit 0 }; $port = $portLine.Substring('HOLI_BRIDGE_PORT='.Length); $token = $tokenLine.Substring('HOLI_BRIDGE_TOKEN='.Length); if ($port -notmatch '^[0-9]{1,5}$' -or [int]$port -lt 1 -or [int]$port -gt 65535 -or $token -cnotmatch '^[0-9a-f]+$') { exit 0 }; try { Add-Type -AssemblyName System.Net.Http -ErrorAction Stop; $inputText = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8).ReadToEnd(); $handler = [System.Net.Http.HttpClientHandler]::new(); $handler.UseProxy = $false; $client = [System.Net.Http.HttpClient]::new($handler); $client.Timeout = [TimeSpan]::FromSeconds(2); $content = [System.Net.Http.StringContent]::new($inputText, [System.Text.Encoding]::UTF8, 'application/json'); $uri = 'http://127.0.0.1:' + $port + '/codex/session-start?t=' + $token + '&session=' + $session + '&generation=' + $generation; $response = $client.PostAsync($uri, $content).GetAwaiter().GetResult(); $response.Dispose(); $content.Dispose(); $client.Dispose(); $handler.Dispose() } catch { exit 0 } }"`
 
 /** Merge the vault-local native SessionStart hook without touching personal Codex config. */
 export async function reconcileCodexSessionStart(
@@ -76,17 +74,42 @@ export async function reconcileCodexSessionStart(
     if (hooks.SessionStart === undefined) groups = []
     else if (Array.isArray(hooks.SessionStart)) groups = hooks.SessionStart
     else throw new Error(`Malformed Codex hooks config: ${rel}`)
+    let upgraded = false
+    const nextGroups = groups.map((group) => {
+      if (!isObject(group) || !Array.isArray(group.hooks)) return group
+      let changed = false
+      const entries = group.hooks.map((entry) => {
+        if (
+          !isObject(entry) ||
+          entry.command !== command ||
+          entry.commandWindows !== undefined ||
+          entry.command_windows !== undefined
+        )
+          return entry
+        changed = true
+        upgraded = true
+        return { ...entry, commandWindows: SESSION_START_WINDOWS_COMMAND }
+      })
+      return changed ? { ...group, hooks: entries } : group
+    })
     const alreadyPresent = groups.some(
       (group) =>
         isObject(group) &&
         Array.isArray(group.hooks) &&
         group.hooks.some((entry) => isObject(entry) && entry.command === command),
     )
-    if (alreadyPresent) return
+    if (alreadyPresent && !upgraded) return
 
     const nextHooks = {
       ...hooks,
-      SessionStart: [...groups, { hooks: [{ type: 'command', command }] }],
+      SessionStart: alreadyPresent
+        ? nextGroups
+        : [
+            ...groups,
+            {
+              hooks: [{ type: 'command', command, commandWindows: SESSION_START_WINDOWS_COMMAND }],
+            },
+          ],
     }
     const next = { ...config, hooks: nextHooks }
     await assertOwned()
