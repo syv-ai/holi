@@ -208,6 +208,73 @@ describe('sessions Holi runs', () => {
     expect(t.edges).toContain(`end:${res.sessionId}`)
   })
 
+  it('rejects stale native ownership across generation reuse and early drain', async () => {
+    const t = setup()
+    const sessionId = 'p0123456789ab'
+    const first = await t.sessions.start('codex', { sessionId }, () => true)
+    if (!first.ok) throw new Error(first.message)
+    const firstGeneration = t.asked[0]?.generation
+    if (firstGeneration === undefined) throw new Error('First launch generation was not supplied')
+    const conversationId = '123e4567-e89b-42d3-a456-426614174000'
+
+    expect(
+      t.sessions.bindConversation('codex', sessionId, `${firstGeneration}0`, conversationId),
+    ).toBe(false)
+    expect(t.sessions.bindConversation('codex', sessionId, firstGeneration, conversationId)).toBe(
+      true,
+    )
+    await t.sessions.stop(sessionId)
+
+    const reused = await t.sessions.start('codex', { sessionId }, () => true)
+    if (!reused.ok) throw new Error(reused.message)
+    const reusedGeneration = t.asked[1]?.generation
+    if (reusedGeneration === undefined) throw new Error('Reused launch generation was not supplied')
+    expect(reusedGeneration).not.toBe(firstGeneration)
+    expect(t.sessions.bindConversation('codex', sessionId, firstGeneration, conversationId)).toBe(
+      false,
+    )
+    expect(t.sessions.completeTurn('codex', sessionId, firstGeneration, { conversationId })).toBe(
+      false,
+    )
+    expect(t.sessions.bindConversation('codex', sessionId, reusedGeneration, conversationId)).toBe(
+      true,
+    )
+    await t.sessions.stop(sessionId)
+    expect(t.sessions.bindConversation('codex', sessionId, reusedGeneration, conversationId)).toBe(
+      false,
+    )
+    expect(t.sessions.completeTurn('codex', sessionId, reusedGeneration, { conversationId })).toBe(
+      false,
+    )
+    expect(t.sessions.sessions()).toEqual([])
+  })
+
+  it('uses native conversation ids for Codex resume and picker sessions without rollouts', async () => {
+    const t = setup()
+    const resumeId = '123e4567-e89b-42d3-a456-426614174000'
+    const nativeId = '123e4567-e89b-42d3-b456-426614174001'
+    const resumed = await t.sessions.start('codex', { resume: resumeId }, () => true)
+    if (!resumed.ok) throw new Error(resumed.message)
+    expect(t.asked[0]?.resume).toBe(resumeId)
+    expect(t.asked[0]?.conversation).toBeUndefined()
+    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    const resumedGeneration = t.asked[0]?.generation
+    if (resumedGeneration === undefined) throw new Error('Resume generation was not supplied')
+    expect(
+      t.sessions.bindConversation('codex', resumed.sessionId, resumedGeneration, nativeId),
+    ).toBe(true)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(nativeId)
+    await t.sessions.stop(resumed.sessionId)
+
+    const picker = await t.sessions.start('codex', { resume: 'pick' }, () => true)
+    if (!picker.ok) throw new Error(picker.message)
+    expect(t.asked[1]?.resume).toBe('pick')
+    expect(t.asked[1]?.conversation).toBeUndefined()
+    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    await t.sessions.stop(picker.sessionId)
+    expect(t.sessions.sessions()).toEqual([])
+  })
+
   it('is working from a first prompt, and through the vault bracket', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', { prompt: 'Tidy the inbox\nplease' }, () => true)

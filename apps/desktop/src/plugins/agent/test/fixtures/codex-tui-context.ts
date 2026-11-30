@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createBridgeEnv } from '../../../../main/bridge/env-file'
 import type { BridgeServer, Route } from '../../../../main/bridge/server'
@@ -55,16 +56,29 @@ export async function createCodexTuiContext({
   const native: Array<{
     handle: NativeHandle
     argv: string[]
+    session: string | undefined
+    generation: string | undefined
     inputs: Array<{ hex: string; outputOffset: number }>
     receipt?: { drained: boolean }
   }> = []
   const brackets: Array<{ id: string; edge: string }> = []
   const changes: Array<ReturnType<ReturnType<typeof createPtySessions>['sessions']>> = []
+  const lifecycleReceived: Array<{ remote: string; session: string | null; body: string }> = []
+  const lifecycleAdmitted: Array<{
+    remote: string
+    id: string
+    generation: string
+    conversationId: string
+    admitted: boolean
+    before: unknown
+    after: unknown
+  }> = []
   const received: Array<{ remote: string; session: string | null; body: string }> = []
   const consumed: Array<{
     remote: string
     id: string
     kind: string
+    admitted: boolean
     before: unknown
     after: unknown
   }> = []
@@ -99,7 +113,13 @@ export async function createCodexTuiContext({
         terminalSize: { columns: args.cols ?? 80, rows: args.rows ?? 24 },
         maxOutputBytes: 262_144,
       })
-      const entry: (typeof native)[number] = { handle, argv, inputs: [] }
+      const entry: (typeof native)[number] = {
+        handle,
+        argv,
+        session: args.command.env.HOLI_AGENT_SESSION,
+        generation: args.command.env.HOLI_AGENT_GENERATION,
+        inputs: [],
+      }
       native.push(entry)
       return {
         get output() {
@@ -126,9 +146,20 @@ export async function createCodexTuiContext({
       }
     },
   })
+  const provider = codexProvider({ base: env, resolveBin: () => bin })
+  const providerLaunches: Array<{ session?: string; generation?: string }> = []
+  const providerTerminal = provider.terminal.bind(provider)
+  provider.terminal = (target, opts) => {
+    providerLaunches.push({
+      ...(opts?.session === undefined ? {} : { session: opts.session }),
+      ...(opts?.generation === undefined ? {} : { generation: opts.generation }),
+    })
+    return providerTerminal(target, opts)
+  }
+  let hooksConfigHash: string | undefined
   const sessions = createPtySessions({
     vault: { root: vault, remote },
-    providers: () => [codexProvider({ base: env, resolveBin: () => bin })],
+    providers: () => [provider],
     terminals,
     binDir: () => null,
     idleMs: 120_000,
@@ -182,6 +213,10 @@ export async function createCodexTuiContext({
     ])
       await mkdir(path, { recursive: true, mode: 0o700 })
     await writeFile(join(vault, '.holi/vault'), JSON.stringify({ remote }), { mode: 0o600 })
+    const configured = await provider.configure({ root: vault, remote })
+    if (configured === null) throw new Error('Codex provider did not configure the vault')
+    const hooksConfig = await readFile(join(vault, '.codex/hooks.json'), 'utf8')
+    hooksConfigHash = createHash('sha256').update(hooksConfig).digest('hex')
     await nativeUntil(() => model.port > 0, 'model listener', 3000)
     const port = bridge.port()
     if (!port) throw new Error('Production bridge is not listening')
@@ -234,8 +269,16 @@ enabled = false
             {
               body: route.body,
               async handle(...args: Parameters<Route['handle']>) {
-                received.push({ remote: args[0], session: args[1].get('session'), body: args[2] })
-                if (gate) await gate
+                const observation = {
+                  remote: args[0],
+                  session: args[1].get('session'),
+                  body: args[2],
+                }
+                if (path === '/codex/session-start') lifecycleReceived.push(observation)
+                else {
+                  received.push(observation)
+                  if (gate) await gate
+                }
                 return route.handle(...args)
               },
             },
@@ -243,23 +286,35 @@ enabled = false
           ),
       },
       {
-        onConversation: (origin, id, about) => {
+        onSessionStart: (origin, id, generation, conversationId) => {
           const before = sessions.sessions()
-          if (origin !== remote) throw new Error('Cross-vault conversation delivery')
-          sessions.noteConversation(id, about)
-          consumed.push({
+          if (origin !== remote) throw new Error('Cross-vault native session delivery')
+          const admitted = sessions.bindConversation('codex', id, generation, conversationId)
+          lifecycleAdmitted.push({
             remote: origin,
             id,
-            kind: 'conversation',
+            generation,
+            conversationId,
+            admitted,
             before,
             after: sessions.sessions(),
           })
         },
-        onTurn: (origin, id, active) => {
+        onTurnComplete: (origin, id, generation, about) => {
           const before = sessions.sessions()
-          if (origin !== remote) throw new Error('Cross-vault turn delivery')
-          sessions.noteTurn(id, active)
-          consumed.push({ remote: origin, id, kind: 'turn', before, after: sessions.sessions() })
+          if (origin !== remote) throw new Error('Cross-vault native completion delivery')
+          const admitted = sessions.completeTurn('codex', id, generation, about)
+          consumed.push({
+            remote: origin,
+            id,
+            kind: 'turn',
+            admitted,
+            before,
+            after: sessions.sessions(),
+          })
+        },
+        onTurn: () => {
+          throw new Error('Codex turn completion must use native ownership admission')
         },
       },
     )
@@ -275,6 +330,9 @@ enabled = false
     sessions,
     terminals,
     model,
+    lifecycleReceived,
+    lifecycleAdmitted,
+    providerLaunches,
     received,
     consumed,
     brackets,
@@ -293,19 +351,38 @@ enabled = false
       directory,
       removed,
       sessions: sessions.sessions(),
+      lifecycleReceived,
+      lifecycleAdmitted,
+      providerLaunches,
       received,
       consumed,
       brackets,
       changes,
-      requests: model.requests,
-      native: native.map(({ handle, argv, inputs, receipt }) => ({
-        argv,
-        inputs,
-        receipt,
-        failure: handle.failure?.message,
-        rawBase64: handle.output.toString('base64'),
-        sha256: createHash('sha256').update(handle.output).digest('hex'),
-      })),
+      requestCount: model.requests.length,
+      nativeConfigObservation: {
+        path: '.codex/hooks.json',
+        sha256: hooksConfigHash,
+      },
+      native: native.map(({ handle, argv, session, generation, inputs, receipt }) => {
+        const output = stripVTControlCharacters(handle.output.toString('utf8'))
+        const diagnostics = output
+          .split(/\r?\n/)
+          .filter((line) => /hook|trust|warning|review/i.test(line))
+          .join('\n')
+          .slice(-8192)
+        return {
+          argv,
+          session,
+          generation,
+          inputs,
+          receipt,
+          failure: handle.failure?.message,
+          diagnostics,
+          trustDiagnosticsObserved: diagnostics.length > 0,
+          rawBase64: handle.output.toString('base64'),
+          sha256: createHash('sha256').update(handle.output).digest('hex'),
+        }
+      }),
     }),
   }
 }
