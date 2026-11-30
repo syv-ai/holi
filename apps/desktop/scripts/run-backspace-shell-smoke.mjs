@@ -531,9 +531,37 @@ async function checkMessage(vim) {
     await key(ch, `Key${ch.toUpperCase()}`, ch.toUpperCase().charCodeAt(0), ch)
   const before = await value()
   assert.equal(before, 'abc', 'Message must be an actual focused CodeMirror document')
+  assert.equal(
+    await page.evaluate(
+      'document.activeElement===document.querySelector(' + JSON.stringify(selector) + ')',
+    ),
+    true,
+    'Backspace requires the intended focused editor',
+  )
   await key('Backspace', 'Backspace', 8)
   await pause(250)
   const immediate = await value()
+  const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
+  await writeFile(
+    join(evidence, 'last-backspace.json'),
+    JSON.stringify(
+      {
+        vim,
+        route: 'Mail → Compose new email → Markdown body',
+        label: 'Message',
+        before,
+        after: immediate,
+        events,
+      },
+      null,
+      2,
+    ),
+  )
+  const downs = events.filter((event) => event.type === 'keydown')
+  assert.equal(downs.length, 1)
+  assert.equal(downs[0].key, 'Backspace')
+  assert.equal(downs[0].label, 'Message')
+  assert.equal(downs[0].trusted, true)
   if (immediate === before) {
     trustedBackspaceNoop = true
     throw new Error('Trusted Backspace produced no content change in the Message editor')
@@ -541,12 +569,6 @@ async function checkMessage(vim) {
   await waitFor(async () => (await value()) === 'ab', 'Message Backspace deletion')
   await pause(60)
   const after = await value()
-  const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
-  const downs = events.filter((event) => event.type === 'keydown')
-  assert.equal(downs.length, 1)
-  assert.equal(downs[0].key, 'Backspace')
-  assert.equal(downs[0].label, 'Message')
-  assert.equal(downs[0].trusted, true)
   // CodeMirror may handle Backspace in its keymap without emitting an
   // uncancelled native beforeinput. The acceptance signal is the content.
   cases.push({
@@ -583,9 +605,26 @@ async function checkField(vim, label, route = 'Mail → Compose new email') {
   const value = () => page.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`)
   const before = await value()
   assert.equal(before, 'abc', `${label}: native typing must reach the focused field`)
+  assert.equal(
+    await page.evaluate(
+      'document.activeElement===document.querySelector(' + JSON.stringify(selector) + ')',
+    ),
+    true,
+    'Backspace requires the intended focused editor',
+  )
   await key('Backspace', 'Backspace', 8)
   await pause(250)
   const immediate = await value()
+  const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
+  await writeFile(
+    join(evidence, 'last-backspace.json'),
+    JSON.stringify({ vim, route: route, label: label, before, after: immediate, events }, null, 2),
+  )
+  const downs = events.filter((event) => event.type === 'keydown')
+  assert.equal(downs.length, 1)
+  assert.equal(downs[0].key, 'Backspace')
+  assert.equal(downs[0].label, label)
+  assert.equal(downs[0].trusted, true)
   if (immediate === before) {
     trustedBackspaceNoop = true
     throw new Error(`Trusted Backspace produced no content change in ${label}`)
@@ -593,12 +632,6 @@ async function checkField(vim, label, route = 'Mail → Compose new email') {
   await waitFor(async () => (await value()) === 'ab', `${label}: Backspace deletion`)
   await pause(60) // Let passive, post-dispatch event samples settle.
   const after = await value()
-  const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
-  const downs = events.filter((event) => event.type === 'keydown')
-  assert.equal(downs.length, 1)
-  assert.equal(downs[0].key, 'Backspace')
-  assert.equal(downs[0].label, label)
-  assert.equal(downs[0].trusted, true)
   assert.equal(downs[0].prevented, false)
   assert(
     events.some(
@@ -1064,6 +1097,7 @@ try {
         ),
       'received thread reader enabled reply action',
     )
+    const inlineBaseline = (await readState()).saves.length
     await click(
       `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Reply all')`,
     )
@@ -1096,13 +1130,17 @@ try {
     })
     const inlineSave = await waitFor(async () => {
       const state = await readState()
-      return state.saves.find((save) => save.threadId === 'fixture-inbox-thread') ?? null
+      return (
+        state.saves
+          .slice(inlineBaseline)
+          .find((save) => save.threadId === 'fixture-inbox-thread') ?? null
+      )
     }, `vim=${vim}: inline reply thread draft save`)
     assert.equal(inlineSave.threadId, 'fixture-inbox-thread')
     assert.equal(inlineSave.mail.subject, 'Re: Received subject')
     assert.equal(inlineSave.mail.to[0], 'sender@example.test')
     assert.equal(inlineSave.mail.body, inlineReplyMarkdown)
-    saves.push({ vim, trigger: 'inline reply', ...inlineSave })
+    saves.push({ vim, trigger: 'inline reply', baseline: inlineBaseline, ...inlineSave })
     await writeFile(join(evidence, 'saves.json'), JSON.stringify(saves, null, 2))
     assert.deepEqual(await page.evaluate('window.__backspaceProof.errors'), [])
     const shot = await page.call('Page.captureScreenshot', { format: 'png' })
