@@ -33,8 +33,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)writeArtifact:(NSData *)data named:(NSString *)name error:(NSError **)error;
 - (BOOL)cleanupRecordedArtifacts:(NSError **)error;
 - (nullable NSData *)readArtifactNamed:(NSString *)name error:(NSError **)error;
-/// Idempotently reclaims immutable artifacts, retaining the lease and two
-/// preclaimed manifest slots as bounded completion evidence.
+/// Completes artifact cleanup and durably reclaims the entire owned transaction.
+/// Transfers the active manifest to a fixed Git proof slot before deleting leaves.
 - (BOOL)finalizeCompleted:(NSError **)error;
 /// Read-only completion evidence: both owned manifest slots and namespace
 /// identities must match; every recorded artifact must be cleaned and absent,
@@ -43,6 +43,14 @@ NS_ASSUME_NONNULL_BEGIN
                                   base:(int)baseFD
                               manifest:(NSDictionary *)manifest
                                  error:(NSError **)error;
+/// Read-only validated transfer evidence. nil without an error means absent;
+/// never takes a lease or mutates the journal, checkout or Git state.
++ (nullable NSDictionary *)reclamationManifestAtRoot:(NSString *)root error:(NSError **)error;
+/// Cold replay locks the proof first, then any surviving lease. Missing recorded
+/// leaves/directory are allowed only with this transferred finalized proof.
++ (BOOL)resumeReclamationAtRoot:(NSString *)root
+                    checkpoint:(nullable void (^)(NSString *phase, NSString *path))checkpoint
+                         error:(NSError **)error;
 - (void)close;
 @end
 
