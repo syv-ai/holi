@@ -1,3 +1,5 @@
+import { vaultWorkflow } from '@/test/vault-workflow'
+import { emptyVaultSnapshot } from '@holi/shared'
 /**
  * The calendar view (ReUI's event calendar over Google): what it asks Google
  * for, what it draws, and which writes it sends through which capability.
@@ -182,6 +184,7 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
 }
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
     cap: {
       names: { query: async () => namesMock() },
       run: {
@@ -211,7 +214,7 @@ function render(ui: React.ReactElement) {
   return { ...result, rerender: (next: React.ReactElement) => result.rerender(withStore(next)) }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   store = createStore()
   statusMock
     .mockReset()
@@ -247,6 +250,7 @@ beforeEach(() => {
   checkEventFileAccessMock.mockReset()
   finishConsentMock.mockReset()
   store.set(activeRemoteAtom, NOTES)
+  await vaultWorkflow(store).open(NOTES)
   // @ts-expect-error — the preload bridge is not typed onto window in tests.
   window.holi = { openExternal: vi.fn() }
 })
@@ -2302,7 +2306,7 @@ describe('the calendar view', () => {
     await user.click(screen.getByRole('button', { name: 'Add event' }))
     expect(screen.getByRole('dialog', { name: 'New event' })).toBeInTheDocument()
 
-    store.set(activeRemoteAtom, 'git@github.com:syv-ai/other.git')
+    await vaultWorkflow(store).open('git@github.com:syv-ai/other.git')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await user.click(screen.getByRole('button', { name: 'New event' }))
     const currentCard = await screen.findByRole('dialog', { name: 'New event' })
@@ -2464,7 +2468,7 @@ describe('the calendar view', () => {
     view.rerender(<CalendarView visible />)
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Edited focus')
 
-    store.set(activeRemoteAtom, 'git@github.com:syv-ai/other.git')
+    await vaultWorkflow(store).open('git@github.com:syv-ai/other.git')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await user.click(screen.getByRole('button', { name: 'New event' }))
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
