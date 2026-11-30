@@ -638,6 +638,7 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
       NSData *expected = [_journal readArtifactNamed:guard[@"oldArtifact"] error:error];
       if (!displaced || !expected || (displaced != NSNull.null && ![displaced isEqual:expected])) return HGIFailure(error,@"Modified displaced metadata retained at cleanup");
       if (![self removePrivate:p[@"oldSlot"] identity:old error:error]) return NO;
+      if (_checkpoint) _checkpoint(@"metadata-cleaned",p[@"path"]);
     }
   }
   // Record each unlink intent before removing only the inode we acquired.
@@ -662,6 +663,7 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
     }
     BOOL ok = fsync(parent) == 0 && fsync(_journal.transactionFD) == 0; close(parent);
     if (!ok) return HGIFailure(error,@"Lock retirement is not durable");
+    if (_checkpoint) _checkpoint(@"lock-retired",path);
     if (![self removePrivate:retired identity:w[@"identity"] error:error]) return NO;
     if (_checkpoint) _checkpoint(@"lock-cleaned",path);
   }
@@ -745,7 +747,7 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
     if (!journal) return HGIWrapFailure(error,record[@"path"]);
     NSDictionary *state = [journal readState:error];
     if (!state || ![state[@"plan"] isEqual:plan]) { [journal close]; HGIFailure(error,@"Transaction changed during authorization"); return HGIWrapFailure(error,record[@"path"]); }
-    HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint;
+    HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
     BOOL ok = [transaction resume:error]; [journal close];
     if (!ok) return HGIWrapFailure(error,record[@"path"]);
   }
@@ -863,7 +865,7 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   BOOL sameRoot = created && [guard[@"root"] isEqual:created[@"root"]];
   for (NSString *key in @[@"rootDev",@"rootIno",@"gitDev",@"gitIno"]) sameRoot = sameRoot && [guard[key] unsignedLongLongValue] == [created[key] unsignedLongLongValue];
   if (!sameRoot) { NSString *path = journal.transactionPath; [journal close]; HGIWrapFailure(error,path); return nil; }
-  HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint;
+  HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
   NSMutableDictionary *staging = [prepared mutableCopy]; staging[@"coordinatorImages"] = images; staging[@"metadataIdentities"] = identities; staging[@"capturedDirectories"] = capturedDirectories;
   BOOL ok = [transaction stage:staging error:error] && [transaction resume:error];
   NSString *transactionPath = journal.transactionPath; [journal close];

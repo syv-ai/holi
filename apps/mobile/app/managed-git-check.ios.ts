@@ -1,5 +1,9 @@
 import { File, knownFolders } from '@nativescript/core'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
+import { createWorkingCopy } from './working-copy'
+import { nativeWorkingCopy } from './native-working-copy.ios'
+import { createVaultStorage } from './vault-storage'
+import { nativeFiles } from './native-files.ios'
 
 /** Executes a run-correlated request from the disposable Simulator controller. */
 export async function runManagedGitCheck(runId: string) {
@@ -11,17 +15,40 @@ export async function runManagedGitCheck(runId: string) {
   const request = JSON.parse(File.fromPath(requestPath).readTextSync()) as {
     runId: string
     caseId: string
-    action: 'acquire' | 'reopen' | 'fetch' | 'integrate' | 'publish'
+    action:
+      | 'acquire'
+      | 'reopen'
+      | 'fetch'
+      | 'integrate'
+      | 'publish'
+      | 'readonly-status'
+      | 'offline-storage-recovery'
     target: { remote: string; root: string; branch: string }
     endpoint: string
     username: string
     holdAt?: string
+    holdPath?: string
+    holdOccurrence?: number
   }
   if (
     request.runId !== runId ||
     !/^[a-z0-9-]{1,80}$/.test(request.caseId) ||
-    !['acquire', 'reopen', 'fetch', 'integrate', 'publish'].includes(request.action) ||
-    !request.target.root.startsWith(`${documents}/`)
+    ![
+      'acquire',
+      'reopen',
+      'fetch',
+      'integrate',
+      'publish',
+      'readonly-status',
+      'offline-storage-recovery',
+    ].includes(request.action) ||
+    !request.target.root.startsWith(`${documents}/`) ||
+    request.target.root.split('/').some((part) => part === '..') ||
+    (request.holdPath !== undefined && typeof request.holdPath !== 'string') ||
+    (request.holdOccurrence !== undefined &&
+      (!Number.isSafeInteger(request.holdOccurrence) ||
+        request.holdOccurrence < 1 ||
+        request.holdOccurrence > 1000))
   )
     throw new Error('Invalid managed Git request identity')
   const credential = environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
@@ -32,18 +59,56 @@ export async function runManagedGitCheck(runId: string) {
     pid: NSProcessInfo.processInfo.processIdentifier,
     action: request.action,
   }
+  const nativeCheckpoints: { phase: string; path: string }[] = []
+  let matchingCheckpoints = 0
+  const checkpoint = (phase: string, path: string, paths?: Record<string, string>) => {
+    const matches =
+      request.holdAt === phase && (request.holdPath === undefined || request.holdPath === path)
+    if (matches) matchingCheckpoints++
+    const held = matches && matchingCheckpoints === (request.holdOccurrence ?? 1)
+    const observedAt = Date.now()
+    const holdDeadline = observedAt + 30000
+    File.fromPath(`${documents}/managed-checkpoint-${runId}-${request.caseId}.json`).writeTextSync(
+      JSON.stringify({
+        ...context,
+        phase,
+        path,
+        paths,
+        held,
+        occurrence: matchingCheckpoints,
+        observedAt,
+        holdDeadline,
+      }),
+      (error) => {
+        if (error) throw error
+      },
+    )
+    if (held) {
+      // Native observers are synchronous. A Promise here would return control to
+      // native code and let publication finish before the host can kill it.
+      while (Date.now() < holdDeadline) NSThread.sleepForTimeInterval(0.01)
+      throw new Error('Owned integration checkpoint hold expired without host termination')
+    }
+  }
   try {
+    if (request.action === 'readonly-status') {
+      const status = await createWorkingCopy(nativeWorkingCopy, request.target).status()
+      return { ...context, ok: true, status }
+    }
+    if (request.action === 'offline-storage-recovery') {
+      const paths = await createVaultStorage(nativeFiles, request.target).list()
+      return { ...context, ok: true, paths }
+    }
     const copy = createManagedWorkingCopyIOS(request.target, credential, {
       endpoint: request.endpoint,
       username: request.username,
       runId,
       async onCheckpoint(phase, paths) {
-        File.fromPath(
-          `${documents}/managed-checkpoint-${runId}-${request.caseId}.json`,
-        ).writeTextSync(JSON.stringify({ ...context, phase, paths }), (error) => {
-          if (error) throw error
-        })
-        if (request.holdAt === phase) await new Promise<void>(() => {})
+        checkpoint(phase, '', paths)
+      },
+      onNativeIntegrationCheckpoint(phase: string, path: string) {
+        nativeCheckpoints.push({ phase, path })
+        checkpoint(phase, path)
       },
     })
     if (request.action === 'integrate') await copy.fetchAndIntegrate()
@@ -51,7 +116,7 @@ export async function runManagedGitCheck(runId: string) {
       const binding = await copy[request.action]()
       return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }
     }
-    return { ...context, ok: true }
+    return { ...context, ok: true, nativeCheckpoints }
   } catch (error) {
     const refusal = error instanceof Error && 'refusal' in error ? error.refusal : undefined
     return { ...context, ok: false, message: String(error), ...(refusal ? { refusal } : {}) }

@@ -3,6 +3,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface HoliGitIntegrationJournal : NSObject
+/// Optional synchronous observation only; never supplies recovery authority.
+/// Artifact paths are relative to .git; transaction phases use an empty path.
+@property(nonatomic, copy, nullable) void (^checkpoint)(NSString *phase, NSString *path);
 @property(nonatomic, readonly) NSString *transactionPath;
 @property(nonatomic, readonly) int rootFD;
 @property(nonatomic, readonly) int gitFD;

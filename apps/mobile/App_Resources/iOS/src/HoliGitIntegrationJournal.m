@@ -718,6 +718,8 @@ static BOOL HGIReserved(NSString *name) {
       return NO;
     }
   }
+  if (_checkpoint)
+    _checkpoint(@"artifact-writing", [[@"holi-integration" stringByAppendingPathComponent:_transactionPath.lastPathComponent] stringByAppendingPathComponent:name]);
   BOOL ok =
       [self validateFence:error] &&
       fstatat(_directoryFD, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
@@ -731,7 +733,10 @@ static BOOL HGIReserved(NSString *name) {
     return HGIFail(error, EPERM, @"Artifact changed before readiness");
   if (![self readRecordedArtifact:record error:error])
     return NO;
-  return [self setArtifactPhase:@"ready" name:name error:error];
+  if (![self setArtifactPhase:@"ready" name:name error:error]) return NO;
+  if (_checkpoint)
+    _checkpoint(@"artifact-ready", [[@"holi-integration" stringByAppendingPathComponent:_transactionPath.lastPathComponent] stringByAppendingPathComponent:name]);
+  return YES;
 }
 - (NSData *)readArtifactNamed:(NSString *)name error:(NSError **)error {
   if (![self readState:error])
@@ -833,6 +838,8 @@ static BOOL HGIReserved(NSString *name) {
         return HGIFail(error, EPERM, @"Artifact changed at cleanup unlink");
       if (unlinkat(_directoryFD, name.fileSystemRepresentation, 0) || fsync(_directoryFD))
         return HGIFail(error, errno, @"Artifact cleanup not durable");
+      if (_checkpoint)
+        _checkpoint(@"artifact-cleaned", [[@"holi-integration" stringByAppendingPathComponent:_transactionPath.lastPathComponent] stringByAppendingPathComponent:name]);
     } else if (errno != ENOENT || ![phase isEqual:@"cleanup"])
       return HGIFail(error, EPERM, @"Artifact missing without its cleanup intent");
     if (![self setArtifactPhase:@"cleaned" name:name error:error])
