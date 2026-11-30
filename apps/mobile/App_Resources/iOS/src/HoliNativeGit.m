@@ -2,6 +2,7 @@
 #import "HoliGitSnapshot.h"
 #import "HoliManagedIdentity.h"
 #import "HoliGitIntegrationFiles.h"
+#import "HoliGitSafety.h"
 #import <git2.h>
 #import <git2/sys/repository.h>
 #import <sys/stat.h>
@@ -209,6 +210,47 @@ static int HNGValidateIntegrationIndex(git_repository *repo, NSString *branch, N
   git_index_free(index); git_reference_free(head);
   return rc;
 }
+static BOOL HNGVerifyTrackedIntegrationFiles(NSString *root, NSDictionary *entries, NSError **error) {
+  int rootFD = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (rootFD < 0) { if (error) *error = HNGPathError(errno, @"Cannot open working tree for integration"); return NO; }
+  BOOL clean = YES;
+  for (NSString *path in entries) {
+    NSArray *parts = nil;
+    if (!HNGPathParts(path, &parts) || parts.count == 0) { clean = NO; break; }
+    int parent = HNGOpenParent(rootFD, parts);
+    if (parent < 0) {
+      if (entries[path] == NSNull.null && (errno == ENOENT || errno == ENOTDIR)) continue;
+      clean = NO; break;
+    }
+    NSString *leaf = parts.lastObject;
+    struct stat named, opened;
+    if (fstatat(parent, leaf.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW)) {
+      BOOL absent = errno == ENOENT && entries[path] == NSNull.null;
+      close(parent);
+      if (!absent) clean = NO;
+      if (!clean) break;
+      continue;
+    }
+    int fd = openat(parent, leaf.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    close(parent);
+    if (fd < 0 || fstat(fd, &opened) || !S_ISREG(opened.st_mode) || opened.st_nlink != 1 ||
+        opened.st_dev != named.st_dev || opened.st_ino != named.st_ino) { if (fd >= 0) close(fd); clean = NO; break; }
+    NSMutableData *bytes = [NSMutableData data]; uint8_t buffer[16384]; ssize_t count;
+    while ((count = read(fd, buffer, sizeof(buffer))) > 0) [bytes appendBytes:buffer length:(NSUInteger)count];
+    struct stat after; BOOL stable = count == 0 && fstat(fd, &after) == 0 && after.st_dev == opened.st_dev && after.st_ino == opened.st_ino && after.st_size == opened.st_size;
+    close(fd);
+    NSDictionary *expected = entries[path]; git_oid oid;
+    git_filemode_t mode = (opened.st_mode & 0111) ? GIT_FILEMODE_BLOB_EXECUTABLE : GIT_FILEMODE_BLOB;
+    if (!stable || expected == NSNull.null || ![expected isKindOfClass:NSDictionary.class] ||
+        git_odb_hash(&oid, bytes.bytes, bytes.length, GIT_OBJECT_BLOB) < 0 ||
+        ![expected[@"oid"] isEqual:[NSString stringWithUTF8String:git_oid_tostr_s(&oid)]] ||
+        [expected[@"mode"] unsignedIntValue] != mode) { clean = NO; break; }
+  }
+  close(rootFD);
+  if (!clean && error) *error = HNGPathError(EBUSY, @"Tracked working content differs from the selected branch");
+  return clean;
+}
+
 static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString *branch, NSError **error) {
   NSString *base = [NSString stringWithUTF8String:git_repository_path(repo)];
   NSMutableDictionary *images = [NSMutableDictionary dictionary];
@@ -914,7 +956,8 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSDictionary *rootGuard = [self integrationRootGuard:root error:error];
   if (!rootGuard) { git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
   // The identity argument is the caller's expected remote; branch names are kept whole.
-  if (![record[@"remote"] isEqual:identity]) { if (error) *error=HNGPathError(EINVAL,@"Managed identity changed"); git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
+  if (![record[@"remote"] isEqual:identity] || ![record[@"nativeId"] isKindOfClass:NSString.class] ||
+      ![record[@"branch"] isKindOfClass:NSString.class]) { if (error) *error=HNGPathError(EINVAL,@"Managed identity changed"); git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
   NSString *branch = record[@"branch"];
   git_reference *headRef=NULL, *targetRef=NULL;
   git_commit *headCommit=NULL, *targetCommit=NULL;
@@ -978,16 +1021,11 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if (rc == 0) rc = HNGValidateIntegrationIndex(repo, record[@"branch"], fresh[@"oldEntries"]);
   NSDictionary *actualMetadata = rc == 0 ? HNGIntegrationMetadataImages(repo, record[@"branch"], error) : nil;
   if (rc == 0 && (!actualMetadata || ![actualMetadata isEqual:fresh[@"metadataImages"]])) rc = GIT_EMODIFIED;
-  NSMutableArray *cleanliness = [NSMutableArray array];
   NSDictionary *oldEntries = fresh[@"oldEntries"], *newEntries = fresh[@"newEntries"];
-  NSUInteger ordinal = 0;
-  for (NSString *path in [[oldEntries allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-    NSString *name = [NSString stringWithFormat:@"verify-%lu", (unsigned long)ordinal++];
-    [cleanliness addObject:@{@"path":path,@"old":oldEntries[path],@"new":oldEntries[path],@"oldSlot":[name stringByAppendingString:@"-old"],@"newArtifact":[name stringByAppendingString:@"-new"]}];
-  }
-  int rootFD = rc == 0 ? open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
-  if (rc == 0 && (rootFD < 0 || !HGIPreflightIntegrationFiles(rootFD, rootFD, cleanliness, error))) rc = GIT_EMODIFIED;
-  if (rootFD >= 0) close(rootFD);
+  // The integration file module requires a durable journal and witnessed
+  // artifacts. Working-tree cleanliness is checked here, after authorization,
+  // against tracked paths only; untracked and protected content is never read.
+  if (rc == 0 && !HNGVerifyTrackedIntegrationFiles(root, oldEntries, error)) rc = GIT_EMODIFIED;
   NSMutableDictionary *guards = [NSMutableDictionary dictionary];
   NSString *gitPath = [NSString stringWithUTF8String:git_repository_path(repo)];
   char privateRoot[PATH_MAX], metadataRoot[PATH_MAX];
