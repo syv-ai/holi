@@ -3,7 +3,7 @@
  * `holis.send`; none otherwise, and Send goes to the vault's agent alone. Asked once per
  * view.
  */
-import type { PickableHoli } from '@holi/shared'
+import { HOLIS_READY, type PickableHoli } from '@holi/shared'
 import { useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'
 import { activeRemoteAtom, useHasCapability } from '@/plugin-api'
@@ -14,7 +14,7 @@ export function useHolis(): readonly PickableHoli[] {
   const has = useHasCapability('holis.send')
   const [list, setList] = useState<readonly PickableHoli[]>([])
   useEffect(() => {
-    if (remote === null || !has) {
+    if (!HOLIS_READY || remote === null || !has) {
       setList([])
       return
     }

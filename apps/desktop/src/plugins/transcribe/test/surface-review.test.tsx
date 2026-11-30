@@ -14,9 +14,14 @@ import userEvent from '@testing-library/user-event'
 import { Provider, createStore, type PrimitiveAtom } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom, agentSessionRowsAtom, type AgentSessionRow } from '@/plugin-api'
-import type { MeetingState } from '../shared/meeting'
+import type { MeetingState, SendTarget } from '../shared/meeting'
 import { MeetingsSurface } from '../renderer/meetings-surface'
-import { meetingStatesAtom, profilesAtom, shownMeetingIdAtom } from '../renderer/state'
+import {
+  meetingStatesAtom,
+  profilesAtom,
+  sendTargetAtom,
+  shownMeetingIdAtom,
+} from '../renderer/state'
 import { transcriptText } from '../renderer/transcript-text'
 import { meeting, profile } from './meeting-fixture'
 
@@ -79,6 +84,16 @@ beforeEach(() => {
     switch (name) {
       case 'meeting.get':
         return done
+      case 'holis.list':
+        return [{ id: 'existing', name: 'Approved Holi', status: 'approved' }]
+      case 'meeting.build':
+        return {
+          card: {
+            ...done.cards.find((c) => c.id === params.cardId),
+            target: params.target,
+            buildSessionId: 'fixture-agent',
+          },
+        }
       case 'meeting.export':
         return { path: params.out, vaultPath: 'Meetings/minutes.md' }
       case 'meeting.segment.replace':
@@ -93,10 +108,15 @@ beforeEach(() => {
   })
 })
 
-function show(rows: readonly AgentSessionRow[] = [], state: MeetingState = done) {
+function show(
+  rows: readonly AgentSessionRow[] = [],
+  state: MeetingState = done,
+  target: SendTarget = { kind: 'agent' },
+) {
   const store = createStore()
   reviewStore = store
   store.set(activeRemoteAtom, 'syv/vault')
+  store.set(sendTargetAtom, target)
   store.set(profilesAtom, [profile])
   store.set(meetingStatesAtom, { m1: state })
   store.set(shownMeetingIdAtom, 'm1')
@@ -109,6 +129,27 @@ function show(rows: readonly AgentSessionRow[] = [], state: MeetingState = done)
   reviewRerender = (ui) => view.rerender(ui)
   return store
 }
+
+test('an approved Holi stays out of Meetings Send, including a stale selected target', async () => {
+  caps.add('holis.send')
+  show([], done, { kind: 'holi', id: 'existing' })
+  await userEvent.click(
+    within(screen.getByRole('region', { name: 'Tasks' })).getByRole('button', {
+      name: /^Export to CSV/,
+    }),
+  )
+  const panel = await screen.findByRole('dialog', { name: 'Export to CSV' })
+
+  expect(within(panel).queryByRole('button', { name: 'Choose who it goes to' })).toBeNull()
+  expect(within(panel).queryByText('Approved Holi')).toBeNull()
+  expect(within(panel).queryByRole('button', { name: 'Send to Approved Holi' })).toBeNull()
+  await userEvent.click(within(panel).getByRole('button', { name: SEND_TO_AGENT }))
+  await waitFor(() =>
+    expect(calls('meeting.build')).toEqual([
+      { meetingId: 'm1', cardId: 'export', target: { kind: 'agent' } },
+    ]),
+  )
+}, 15_000)
 
 test('the transcript copies as one `[m:ss] Speaker: text` line each', () => {
   expect(transcriptText(meeting.segments.slice(0, 2))).toBe(
