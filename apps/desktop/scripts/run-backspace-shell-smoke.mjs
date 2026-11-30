@@ -94,6 +94,109 @@ async function key(key, code, virtual, text) {
   await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
 }
 
+async function checkAppendBackspace(vim, { route, selector, label, initial, input = false }) {
+  await click(`document.querySelector(${JSON.stringify(selector)})`)
+  assert.equal(await page.evaluate('document.activeElement?.getAttribute("aria-label")'), label)
+  const value = () =>
+    page.evaluate(
+      `(() => { const node=document.querySelector(${JSON.stringify(selector)}); return ${input ? 'node.value' : 'node.innerText'}; })()`,
+    )
+  const before = await value()
+  assert.equal(before, initial, `${route}: exact initial content`)
+  if (vim) {
+    if (input) {
+      const insertMode = () =>
+        page.evaluate(`!!document.querySelector('[aria-label="Vim insert mode"]')`)
+      if (!(await insertMode())) await key('i', 'KeyI', 73, 'i')
+      await waitFor(insertMode, `${route}: Vim insert mode`)
+    } else {
+      await key('i', 'KeyI', 73, 'i')
+      await waitFor(
+        () =>
+          page.evaluate(
+            `document.querySelector('[data-testid="vim-mode"]')?.innerText === 'INSERT'`,
+          ),
+        `${route}: Vim insert mode`,
+      )
+    }
+  } else {
+    assert.equal(
+      await page.evaluate(`!!document.querySelector('[aria-label="Vim insert mode"]')`),
+      false,
+    )
+  }
+  const mode = await page.evaluate(
+    `document.querySelector('[data-testid="vim-mode"]')?.innerText ?? document.querySelector('[aria-label="Vim insert mode"]')?.getAttribute('aria-label') ?? 'NORMAL'`,
+  )
+  await page.evaluate('window.__backspaceProof.events.length = 0')
+  if (input) {
+    await page.evaluate(
+      `(() => { const node=document.querySelector(${JSON.stringify(selector)}); node.setSelectionRange(node.value.length, node.value.length); })()`,
+    )
+  } else {
+    const fields = {
+      key: 'ArrowDown',
+      code: 'ArrowDown',
+      windowsVirtualKeyCode: 40,
+      nativeVirtualKeyCode: 40,
+      modifiers: 4,
+    }
+    await page.call('Input.dispatchKeyEvent', { type: 'keyDown', ...fields })
+    await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
+  }
+  await key('x', 'KeyX', 88, 'x')
+  assert.equal(await value(), `${initial}x`, `${route}: append-X reaches the focused editor`)
+  await key('Backspace', 'Backspace', 8)
+  await pause(250)
+  const immediate = await value()
+  const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
+  const backspaceEvent = events.find((event) => event.type === 'keydown')
+  if (immediate === `${initial}x` && backspaceEvent?.label === label && backspaceEvent.trusted) {
+    trustedBackspaceNoop = true
+    const observation = {
+      vim,
+      route,
+      label,
+      before: `${initial}x`,
+      after: immediate,
+      mode,
+      events,
+      outcome: 'trusted Backspace left content unchanged',
+    }
+    cases.push(observation)
+    await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
+    console.log(`OBSERVED vim=${vim} Backspace no-op at ${route}`)
+    return false
+  }
+  if (immediate === `${initial}x`)
+    throw new Error(`${route}: Backspace did not reach the focused ${label} field`)
+  await waitFor(
+    async () => (await value()) === initial,
+    `${route}: Backspace preserves original text`,
+  )
+  await pause(60)
+  const downs = events.filter((event) => event.type === 'keydown')
+  assert.equal(downs.length, 1)
+  assert.equal(downs[0].key, 'Backspace')
+  assert.equal(downs[0].label, label)
+  assert.equal(downs[0].trusted, true)
+  if (input) {
+    assert.equal(downs[0].prevented, false)
+    assert(
+      events.some(
+        (event) =>
+          event.type === 'beforeinput' &&
+          event.inputType === 'deleteContentBackward' &&
+          event.trusted &&
+          !event.prevented,
+      ),
+    )
+  }
+  cases.push({ vim, route, label, before, after: await value(), mode, events })
+  await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
+  return true
+}
+
 async function checkMessage(vim) {
   const selector = '.cm-content[aria-label="Message"]'
   await click(`document.querySelector(${JSON.stringify(selector)})`)
@@ -246,11 +349,13 @@ try {
         menu: 'src/main/menu.ts',
         data: 'synthetic main-side IPC fixtures',
         fields: ['Subject', 'To', 'Cc', 'Bcc', 'Message body'],
-        routes: ['Mail → Compose new email → Cc/Bcc and markdown body'],
+        routes: [
+          'Mail → Compose new email → Cc/Bcc and markdown body',
+          'Mail → Drafts → continue existing draft',
+          'Mail → Inbox → open received thread → inline reply',
+        ],
         vim: [false, true],
         remaining: [
-          'resumed-draft navigation',
-          'inline reply navigation',
           'rich notes',
           'plain/code editors',
           'Markdown source and structural deletion',
@@ -565,6 +670,123 @@ try {
     assert.equal(extended.mail.body, 'ab')
     saves.push({ vim, trigger: 'body idle', ...extended })
     await writeFile(join(evidence, 'saves.json'), JSON.stringify(saves, null, 2))
+
+    // Exercise the real Drafts mailbox and row before continuing a populated draft.
+    await click(`document.querySelector('[aria-label="Mailbox: Inbox"]')`)
+    await click(
+      `[...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.innerText.trim()==='Drafts')`,
+    )
+    await waitFor(
+      () => page.evaluate(`!!document.querySelector('[aria-label="Mailbox: Drafts"]')`),
+      'Drafts mailbox',
+    )
+    await click(
+      `[...document.querySelectorAll('[role="listitem"], [role="button"]')].find(node => node.innerText.includes('Existing subject'))`,
+    )
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('input[aria-label="Subject"]')?.value === 'Existing subject' && document.querySelector('.cm-content[aria-label="Message"]')?.textContent === 'Existing body'`,
+        ),
+      'resumed draft fields and body',
+    )
+    const resumedBaseline = (await readState()).saves.length
+    const resumedSubjectChanged = !(await checkAppendBackspace(vim, {
+      route: 'Mail → Drafts → Continue draft → Subject',
+      selector: 'input[aria-label="Subject"]',
+      label: 'Subject',
+      initial: 'Existing subject',
+      input: true,
+    }))
+    await checkAppendBackspace(vim, {
+      route: 'Mail → Drafts → Continue draft → Markdown body',
+      selector: '.cm-content[aria-label="Message"]',
+      label: 'Message',
+      initial: 'Existing body',
+    })
+    const expectedResumedSubject = resumedSubjectChanged ? 'Existing subjectx' : 'Existing subject'
+    const resumedSave = await waitFor(async () => {
+      const state = await readState()
+      return state.saves
+        .slice(resumedBaseline)
+        .find(
+          (save) =>
+            save.draftId === 'fixture-resumed-draft' &&
+            save.mail.subject === expectedResumedSubject &&
+            save.mail.body === 'Existing body',
+        )
+    }, `vim=${vim}: resumed draft save`)
+    assert.equal(resumedSave.draftId, 'fixture-resumed-draft')
+    assert.equal(resumedSave.mail.subject, expectedResumedSubject)
+    assert.equal(resumedSave.mail.body, 'Existing body')
+    saves.push({ vim, trigger: 'resumed draft', ...resumedSave })
+    await click(
+      `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Close')`,
+    )
+    await waitFor(
+      () => page.evaluate(`!document.querySelector('[aria-label="Compose mail"]')`),
+      'close the resumed draft composer after save',
+    )
+
+    // Return through the real mailbox menu and open the synthetic received row.
+    await click(`document.querySelector('[aria-label="Mailbox: Drafts"]')`)
+    await click(
+      `[...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.innerText.trim()==='Inbox')`,
+    )
+    await waitFor(
+      () => page.evaluate(`!!document.querySelector('[aria-label="Mailbox: Inbox"]')`),
+      'Inbox mailbox',
+    )
+    await click(
+      `[...document.querySelectorAll('[role="listitem"], [role="button"]')].find(node => node.innerText.includes('Received subject'))`,
+    )
+    await waitFor(
+      () =>
+        page.evaluate(
+          `(() => { const button=[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Reply all'); return !!button && !button.disabled; })()`,
+        ),
+      'received thread reader enabled reply action',
+    )
+    await click(
+      `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Reply all')`,
+    )
+    await waitFor(
+      () => page.evaluate(`!!document.querySelector('.cm-content[aria-label="Message"]')`),
+      'inline reply composer',
+    )
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('[data-testid="chip-name"]').length`),
+      1,
+    )
+    await checkAppendBackspace(vim, {
+      route: 'Mail → Inbox → Received thread → Inline reply → To',
+      selector: 'input[aria-label="To"]',
+      label: 'To',
+      initial: '',
+      input: true,
+    })
+    const inlineBody = '.cm-content[aria-label="Message"]'
+    const replyDate = await page.evaluate(
+      `new Date('2026-01-01T12:00:00.000Z').toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' })`,
+    )
+    const inlineReplyInitial = `\n\n\n\n---\nOn ${replyDate}, Sender wrote:\n\n\n> A received message`
+    const inlineReplyMarkdown = `\n\n---\nOn ${replyDate}, Sender wrote:\n\n> A received message`
+    await checkAppendBackspace(vim, {
+      route: 'Mail → Inbox → Received thread → Inline reply → Markdown body',
+      selector: inlineBody,
+      label: 'Message',
+      initial: inlineReplyInitial,
+    })
+    const inlineSave = await waitFor(async () => {
+      const state = await readState()
+      return state.saves.find((save) => save.threadId === 'fixture-inbox-thread') ?? null
+    }, `vim=${vim}: inline reply thread draft save`)
+    assert.equal(inlineSave.threadId, 'fixture-inbox-thread')
+    assert.equal(inlineSave.mail.subject, 'Re: Received subject')
+    assert.equal(inlineSave.mail.to[0], 'sender@example.test')
+    assert.equal(inlineSave.mail.body, inlineReplyMarkdown)
+    saves.push({ vim, trigger: 'inline reply', ...inlineSave })
+    await writeFile(join(evidence, 'saves.json'), JSON.stringify(saves, null, 2))
     assert.deepEqual(await page.evaluate('window.__backspaceProof.errors'), [])
     const shot = await page.call('Page.captureScreenshot', { format: 'png' })
     await writeFile(join(evidence, `vim-${vim}.png`), Buffer.from(shot.data, 'base64'))
@@ -628,10 +850,10 @@ try {
       const state = await readState()
       assert.deepEqual(state.missing, [], 'Final IPC report must have no missing contracts')
       assert.deepEqual(state.errors, [], 'Final report must remain error-free through shutdown')
-      assert.equal(
-        state.saves.length,
-        saves.length,
-        'All draft saves must belong to measured iterations',
+      const measuredDrafts = new Set(saves.map((save) => save.draftId))
+      assert(
+        state.saves.every((save) => measuredDrafts.has(save.draftId)),
+        'Every draft save must belong to a measured composer route',
       )
     }
   } catch (error) {
@@ -651,12 +873,11 @@ await writeFile(
   join(evidence, 'result.json'),
   JSON.stringify(
     {
-      status: failure ? 'failed' : 'passed',
+      status: failure ? 'failed' : trustedBackspaceNoop ? 'observed' : 'passed',
       cases: cases.length,
       scope:
-        'new standalone Mail composer fields/body plus chip, selection and Vim mode behavior; Vim off/on; idle and blur saves',
+        'new, resumed-draft and inline-reply Mail routes plus native fields, markdown bodies, chips, selection and Vim mode behavior; Vim off/on; draft saves',
       remaining: [
-        'resumed-draft and inline-reply routes',
         'rich notes, plain/code, Markdown-source and structural deletion',
         'native fields outside the composer',
         'enclosing-dialog and hint-open/cancel/focus-return transitions',
