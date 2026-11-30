@@ -109,6 +109,20 @@ test('an account-wide split ignores a programmatic reflow', () => {
   expect(store.get(globalPanelLayoutsAtom).mail).toEqual({ list: 30, reader: 70 })
 })
 
+test('the account-wide layout is available on the first mount from local storage', () => {
+  localStorage.setItem(
+    'holi:panelLayouts:global',
+    JSON.stringify({ mail: { list: 30, reader: 70 } }),
+  )
+  let binding!: PanelLayoutBinding
+  render(
+    <Provider store={createStore()}>
+      <Probe bind={(b) => (binding = b)} />
+    </Provider>,
+  )
+  expect(binding.defaultLayout).toEqual({ list: 30, reader: 70 })
+})
+
 test('the account-wide layout is restored whether or not a vault is open', () => {
   const store = createStore()
   store.set(globalPanelLayoutsAtom, { mail: { list: 30, reader: 70 } })

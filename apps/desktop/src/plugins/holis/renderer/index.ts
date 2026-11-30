@@ -40,7 +40,7 @@ export const holisRenderer: RendererPlugin = {
       reload: loadHolisAtom,
     },
   },
-  ...(HOLIS_READY ? { drawers: [HoliDialogs] } : {}),
+  drawers: [HoliDialogs],
   // Send to Holi, in a document's Agent menu.
   ...(HOLIS_READY ? { documentActions: DocumentHoliActions } : {}),
   vault: holisVault,

@@ -52,13 +52,13 @@ export function SidebarAppItem({
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        tooltip={label}
+        tooltip={{ children: label, hidden: false }}
         isActive={active}
         aria-current={active ? 'page' : undefined}
         aria-label={label}
         onClick={() => onSelect(app.id)}
         variant="fill"
-        size={collapsed ? 'rail' : 'default'}
+        size="rail"
       >
         <Icon aria-hidden={true} />
         <span>{app.label}</span>
@@ -125,18 +125,14 @@ export function SidebarApps({
                 onClick={() => onOpen(BOARD_KEY)}
                 {...tabDrag({ kind: 'board' })}
                 variant="fill"
-                size={collapsed ? 'rail' : 'default'}
+                size="rail"
               >
                 <SquareKanbanIcon aria-hidden="true" />
                 <span>Board</span>
               </SidebarMenuButton>
-              {attention && (attention.due > 0 || attention.open > 0) ? (
+              {attention && attention.due > 0 ? (
                 <SidebarMenuBadge placement={collapsed ? 'rail' : 'menu'} aria-hidden="true">
-                  {collapsed
-                    ? attention.due
-                    : attention.due > 0
-                      ? `${attention.due} due`
-                      : attention.open}
+                  {collapsed ? attention.due : `${attention.due} due`}
                 </SidebarMenuBadge>
               ) : null}
             </SidebarMenuItem>
@@ -146,33 +142,19 @@ export function SidebarApps({
           return (
             <SidebarMenuItem key={name}>
               <SidebarMenuButton
-                tooltip="Apps"
+                tooltip={{ children: 'Apps', hidden: false }}
                 isActive={activeId === APPS_KEY}
                 aria-current={activeId === APPS_KEY ? 'page' : undefined}
                 aria-label="Apps"
                 onClick={() => onOpen(APPS_KEY)}
                 variant="fill"
-                size={collapsed ? 'rail' : 'default'}
+                size="rail"
               >
                 <AppWindowIcon aria-hidden="true" />
                 <span>Apps</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           )
-        }
-        if (name === 'Meetings') {
-          const meetingApp = apps.find((candidate) =>
-            candidate.id.toLowerCase().includes('meeting'),
-          )
-          return meetingApp ? (
-            <SidebarAppItem
-              key={meetingApp.id}
-              app={meetingApp}
-              collapsed={collapsed}
-              active={activeApp === meetingApp.id}
-              onSelect={onOpenApp}
-            />
-          ) : null
         }
         return null
       })}

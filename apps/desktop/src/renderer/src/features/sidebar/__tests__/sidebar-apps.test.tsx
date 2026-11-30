@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest'
 import type { Task } from '@holi/shared'
 import { DEFAULT_STATUSES, emptyVaultSnapshot, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { AppWindowIcon } from 'lucide-react'
-import { render, screen } from '@/test/render'
+import { fireEvent, render, screen } from '@/test/render'
 import { nowAtom } from '@/state/clock'
 import { recordStatusesReadAtom } from '@/state/planning'
 import { vaultSettingsAtom } from '@/state/settings'
@@ -18,9 +18,16 @@ import {
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { SidebarApps } from '../sidebar-apps'
+import { TAB_MIME } from '@/features/shell/use-tab-drag'
 
-const drag = vi.hoisted(() => vi.fn(() => ({ 'data-testid': 'board-drag-binding' })))
-vi.mock('@/features/shell/use-tab-drag', () => ({ useTabDrag: () => drag }))
+function transfer(): DataTransfer {
+  const data = new Map<string, string>()
+  return {
+    setData: (type: string, value: string) => void data.set(type, value),
+    getData: (type: string) => data.get(type) ?? '',
+    effectAllowed: 'all',
+  } as unknown as DataTransfer
+}
 
 const task = (path: string, due?: string, status = 'todo') =>
   ({ path, title: path, due, status }) as Task
@@ -95,6 +102,7 @@ test('apps navigation keeps Board before Apps and routes active tabs accessibly'
   render(sidebar(BOARD_KEY))
 
   const buttons = screen.getAllByRole('button')
+  expect(buttons.every((button) => button.getAttribute('data-size') === 'rail')).toBe(true)
   expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
     'Mail, 4 unread threads',
     'Calendar',
@@ -110,14 +118,31 @@ test('apps navigation keeps Board before Apps and routes active tabs accessibly'
   expect(
     screen.getByText('4', { selector: '[data-slot="sidebar-menu-badge"]' }),
   ).toBeInTheDocument()
-  expect(board).toHaveAttribute('data-testid', 'board-drag-binding')
+  expect(board).toHaveAttribute('data-size', 'rail')
+  const boardDrag = transfer()
+  fireEvent.dragStart(board, { dataTransfer: boardDrag })
+  expect(boardDrag.getData(TAB_MIME)).toBe(BOARD_KEY)
+  fireEvent.dragEnd(board)
+  expect(screen.getByRole('button', { name: 'Mail, 4 unread threads' })).toHaveAttribute(
+    'data-size',
+    'rail',
+  )
+  await user.hover(screen.getByRole('button', { name: 'Mail, 4 unread threads' }))
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Mail, 4 unread threads')
   await user.click(screen.getByRole('button', { name: 'Mail, 4 unread threads' }))
   expect(onOpenApp).toHaveBeenCalledWith('mail')
   await user.click(screen.getByRole('button', { name: 'Apps' }))
   expect(onOpen).toHaveBeenCalledWith(APPS_KEY)
 })
 
-test('disabled destinations are omitted and task attention is absent in rail', () => {
+test('open tasks without due attention stay in the accessible name without a badge', () => {
+  const { sidebar } = setup([task('projects/task.open.md')])
+  render(sidebar())
+  expect(screen.getByRole('button', { name: 'Board, 1 open tasks' })).toBeInTheDocument()
+  expect(screen.queryByText('1', { selector: '[data-slot="sidebar-menu-badge"]' })).toBeNull()
+})
+
+test('disabled destinations are omitted', () => {
   const { store, sidebar } = setup([task('projects/task.today.md', '2026-11-12')])
   store.set(vaultSettingsAtom, {
     remote: 'owner/vault',
