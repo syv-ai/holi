@@ -201,6 +201,65 @@ async function checkAppendBackspace(vim, { route, selector, label, initial, inpu
   return true
 }
 
+async function checkFileBackspace(vim, path, initial) {
+  await waitFor(
+    () => page.evaluate(`!!document.querySelector('[role="treeitem"][aria-label="${path}"]')`),
+    'Files tree',
+  )
+  await click(`document.querySelector('[role="treeitem"][aria-label="${path}"]')`)
+  const fileTabIndex = path.endsWith('.txt') ? 0 : 1
+  await click(
+    `[...document.querySelectorAll('button')].filter(node => node.innerText.trim()==='backspace' && node.getBoundingClientRect().width>0)[${fileTabIndex}]`,
+  )
+  const selector = `[data-file-editor="${path}"] .cm-content`
+  await waitFor(
+    () => page.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`),
+    `${path} editor`,
+  )
+  const value = () =>
+    page.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`)
+  await click(`document.querySelector(${JSON.stringify(selector)})`)
+  const active = await page.evaluate(
+    `document.activeElement===document.querySelector(${JSON.stringify(selector)})`,
+  )
+  assert.equal(active, true, `${path}: actual editor content must receive focus`)
+  assert.equal(await value(), initial, `${path}: exact initial content`)
+  if (vim) {
+    await key('i', 'KeyI', 73, 'i')
+    await waitFor(
+      () =>
+        page.evaluate(
+          `!![...document.querySelectorAll('[aria-label="Vim insert mode"]')].find(node => node.getBoundingClientRect().width>0 && node.innerText.trim()==='INSERT')`,
+        ),
+      `${path}: visible FileHeader Vim insert mode`,
+    )
+  } else {
+    assert.equal(
+      await page.evaluate(
+        `!![...document.querySelectorAll('[aria-label="Vim insert mode"]')].find(node => node.getBoundingClientRect().width>0)`,
+      ),
+      false,
+      `${path}: no Vim mode badge when Vim is disabled`,
+    )
+  }
+  await key('End', 'End', 35)
+  await key('x', 'KeyX', 88, 'x')
+  assert.equal(await value(), `${initial}x`, `${path}: append at document end`)
+  await key('Backspace', 'Backspace', 8)
+  await waitFor(
+    async () => (await value()) === initial,
+    `${path}: Backspace restores exact content`,
+  )
+  cases.push({
+    vim,
+    route: `Files → ${path}`,
+    initial,
+    appended: `${initial}x`,
+    after: await value(),
+  })
+  await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
+}
+
 async function checkMessage(vim) {
   const selector = '.cm-content[aria-label="Message"]'
   await click(`document.querySelector(${JSON.stringify(selector)})`)
@@ -353,6 +412,7 @@ try {
         menu: 'src/main/menu.ts',
         data: 'synthetic main-side IPC fixtures',
         fields: ['Subject', 'To', 'Cc', 'Bcc', 'Message body'],
+        fileCases: ['Files → backspace.txt', 'Files → backspace.ts'],
         routes: [
           'Mail → Compose new email → Cc/Bcc and markdown body',
           'Mail → Drafts → continue existing draft',
@@ -361,7 +421,6 @@ try {
         vim: [false, true],
         remaining: [
           'rich notes',
-          'plain/code editors',
           'Markdown source and structural deletion',
           'native inputs outside the composer',
           'shell dialogs and hint-open/cancel/focus-return transitions',
@@ -529,6 +588,12 @@ try {
       'connected shell Mail route',
     )
     assert.equal(await page.evaluate(`localStorage.getItem('holi:vimCodeEditing')`), String(vim))
+    for (const [path, initial] of [
+      ['backspace.txt', 'plain text'],
+      ['backspace.ts', 'const value = "word";'],
+    ]) {
+      await checkFileBackspace(vim, path, initial)
+    }
     await click(
       `[...document.querySelectorAll('button')].find(node => node.innerText.trim()==='Mail' && node.getBoundingClientRect().width>0)`,
     )
@@ -887,7 +952,7 @@ await writeFile(
       scope:
         'new, resumed-draft and inline-reply Mail routes plus native fields, markdown bodies, chips, selection and Vim mode behavior; Vim off/on; draft saves',
       remaining: [
-        'rich notes, plain/code, Markdown-source and structural deletion',
+        'rich notes, Markdown-source and structural deletion',
         'native fields outside the composer',
         'enclosing-dialog and hint-open/cancel/focus-return transitions',
         'physical-keyboard/OS routing',
