@@ -1,4 +1,4 @@
-import { TextDecoder } from 'node:util'
+import { stripVTControlCharacters, TextDecoder } from 'node:util'
 import { createRequire } from 'node:module'
 
 const { startOwnedPty } = createRequire(import.meta.url)(
@@ -22,6 +22,8 @@ type Handle = {
   close(): Promise<Receipt>
 }
 type Launch = (args: OpenArgs) => Promise<Handle>
+const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
+type FixtureConsent = (args: OpenArgs, prompt: typeof FOLDER_TRUST_PROMPT) => Promise<string | null>
 type Session = {
   args: OpenArgs
   claimant: PresentationLease
@@ -33,6 +35,9 @@ type Session = {
   inputs: string[]
   decoder: TextDecoder
   query: string
+  consentQuery: string
+  fixtureConsents: Array<{ prompt: typeof FOLDER_TRUST_PROMPT; root: string; input: string }>
+  fixtureConsentHandled?: boolean
   replyTail: Promise<void>
   receipt?: Receipt
   timer?: ReturnType<typeof setInterval>
@@ -48,10 +53,21 @@ export interface CodexTuiTerminals {
   paste(id: string, text: string, lease: PresentationLease): boolean
   list(): Array<{ id: string; launchedFor: string | null; title: string }>
   write(id: string, bytes: string, lease?: PresentationLease): Promise<void>
-  snapshot(id: string): { output: string; inputs: string[]; receipt?: Receipt }
+  snapshot(id: string): {
+    output: string
+    inputs: string[]
+    fixtureConsents: Array<{ prompt: string; root: string; input: string }>
+    receipt?: Receipt
+  }
 }
 
-export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): CodexTuiTerminals {
+export function createCodexTuiTerminals({
+  launch,
+  fixtureConsent,
+}: {
+  launch?: Launch
+  fixtureConsent?: FixtureConsent
+} = {}): CodexTuiTerminals {
   const sessions = new Map<string, Session>()
   let serial = 0
   const deliver = (s: Session, text: string) => {
@@ -59,6 +75,30 @@ export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): C
     s.args.onOutput?.(text)
     if (s.draining) return
     s.query += text
+    s.consentQuery = stripVTControlCharacters(s.consentQuery + text).slice(-4096)
+    const consentText = s.consentQuery.replace(/\s+/g, '').toLowerCase()
+    if (
+      fixtureConsent &&
+      !s.fixtureConsentHandled &&
+      consentText.includes('trustthisfolder?') &&
+      consentText.includes('1.trustandcontinue') &&
+      consentText.includes('2.quit')
+    ) {
+      s.fixtureConsentHandled = true
+      s.consentQuery = ''
+      void fixtureConsent(s.args, FOLDER_TRUST_PROMPT)
+        .then(async (root) => {
+          if (!root || s.draining || s.retired) return
+          const input = '\r'
+          s.fixtureConsents.push({ prompt: FOLDER_TRUST_PROMPT, root, input })
+          s.inputs.push(input)
+          s.args.onInput?.(input)
+          await s.handle?.write(input)
+        })
+        .catch((error: unknown) => {
+          s.failure = error instanceof Error ? error : new Error(String(error))
+        })
+    }
     for (;;) {
       const found = REPLIES.map(([query, reply]) => ({
         query,
@@ -121,6 +161,8 @@ export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): C
         inputs: [],
         decoder: new TextDecoder(),
         query: '',
+        consentQuery: '',
+        fixtureConsents: [],
         replyTail: Promise.resolve(),
       }
       sessions.set(id, s)
@@ -204,8 +246,13 @@ export function createCodexTuiTerminals({ launch }: { launch?: Launch } = {}): C
     snapshot(id) {
       const s = sessions.get(id)
       return s
-        ? { output: s.output, inputs: [...s.inputs], ...(s.receipt ? { receipt: s.receipt } : {}) }
-        : { output: '', inputs: [] }
+        ? {
+            output: s.output,
+            inputs: [...s.inputs],
+            fixtureConsents: [...s.fixtureConsents],
+            ...(s.receipt ? { receipt: s.receipt } : {}),
+          }
+        : { output: '', inputs: [], fixtureConsents: [] }
     },
   }
 }
