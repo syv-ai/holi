@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # No pnpm in this job: setup-node would cache with the packageManager field.
+          package-manager-cache: false
       - name: Discover npm latest versions
         id: discovery
         env:
@@ -233,6 +235,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # No pnpm in this job: setup-node would cache with the packageManager field.
+          package-manager-cache: false
       - uses: actions/download-artifact@v4
         if: always()
         continue-on-error: true
