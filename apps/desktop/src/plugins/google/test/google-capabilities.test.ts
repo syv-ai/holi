@@ -88,17 +88,22 @@ function rig({
           sendAs: async () => ['ada@syv.ai'],
           ...data,
         } as GoogleData)
+  const accountSession = {
+    accountSub: 'sub-1',
+    account: { email: 'ada@syv.ai' },
+    missingScopes: () => [],
+    getAccessToken: async () => 'token',
+  }
   const registry = createCapabilityRegistry()
   const capabilities = googleCapabilities({
     accounts: {
-      sessionFor: async () =>
-        googleData === null
-          ? null
-          : {
-              accountSub: 'sub-1',
-              account: { email: 'ada@syv.ai' },
-              getAccessToken: async () => 'token',
-            },
+      sessionFor: async () => (googleData === null ? null : accountSession),
+      bindingFor: async (remote: string) => {
+        const session = await (
+          accounts.sessionFor ?? (async () => (googleData === null ? null : accountSession))
+        )(remote)
+        return session === null ? null : { session, revision: 'binding-1', isCurrent: () => true }
+      },
       ...accounts,
     } as GoogleAccountsManager,
     dataFor: async () => googleData,
@@ -1578,6 +1583,7 @@ describe('what other people wrote, at the CLI door', () => {
           messages: [
             {
               id: 'm-plain',
+              threadId: 't-read',
               internalDate: '1000',
               payload: {
                 headers: [
@@ -1590,6 +1596,7 @@ describe('what other people wrote, at the CLI door', () => {
             },
             {
               id: 'm-html',
+              threadId: 't-read',
               internalDate: '2000',
               payload: {
                 headers: [{ name: 'From', value: 'Claire <claire@example.fr>' }],
@@ -1599,6 +1606,7 @@ describe('what other people wrote, at the CLI door', () => {
             },
             {
               id: 'm-html-bottom',
+              threadId: 't-read',
               internalDate: '3000',
               payload: {
                 headers: [{ name: 'From', value: 'Ada <ada@example.com>' }],

@@ -227,7 +227,11 @@ function instant(value: string, key: string): number {
 /** A calendar window, as instants: `from` defaults to now, `to` to a week
  *  after `from`. Read back with the names the caller sent, so the renderer's
  *  typed client offers the same shape. */
-function windowParams(raw: unknown): { from: string; to: string } {
+function agendaParams(raw: unknown): {
+  from: string
+  to: string
+  expectedAccountSub?: string
+} {
   const p = paramsObject(raw)
   const fromText = optionalStringParam(p, 'from')
   const toText = optionalStringParam(p, 'to')
@@ -238,7 +242,12 @@ function windowParams(raw: unknown): { from: string; to: string } {
   if (end - start > MAX_AGENDA_DAYS * DAY_MS) {
     throw new CapabilityError('BAD_REQUEST', `at most ${MAX_AGENDA_DAYS} days at a time`)
   }
-  return { from: new Date(start).toISOString(), to: new Date(end).toISOString() }
+  const expectedAccountSub = optionalStringParam(p, 'expectedAccountSub')
+  return {
+    from: new Date(start).toISOString(),
+    to: new Date(end).toISOString(),
+    ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
+  }
 }
 
 const agendaWindow = ({ from, to }: { from: string; to: string }): AgendaWindow => ({
@@ -636,6 +645,23 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
     }
 
+  const boundAgenda = async (remote: string, expectedAccountSub: string | undefined) => {
+    if (expectedAccountSub === undefined) return null
+    const binding = await deps.accounts.bindingFor(remote)
+    const changed = () =>
+      new CapabilityError('FORBIDDEN', 'Google account changed; reload the agenda')
+    if (!binding || binding.session.accountSub !== expectedAccountSub) throw changed()
+    if (!deps.dataForSession) {
+      throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
+    }
+    const assertCurrent = () => {
+      if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+      if (!binding.isCurrent()) throw changed()
+    }
+    assertCurrent()
+    return { data: deps.dataForSession(binding.session), assertCurrent }
+  }
+
   const attachmentSession = async (
     remote: string,
     expectedAccountSub: string,
@@ -660,7 +686,14 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     requireGrant(scopes)
     const validateFor = (required: readonly string[]) => async () => {
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-      if ((await lookup()) !== binding) throw accountChanged()
+      const current = await lookup()
+      if (
+        !current ||
+        current.session !== binding.session ||
+        current.revision !== binding.revision ||
+        !binding.isCurrent()
+      )
+        throw accountChanged()
       requireGrant(required)
     }
     const api = new GoogleApi({
@@ -965,10 +998,16 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         args: ['from?', 'to?'],
         summary: 'the agenda, from and to ISO instants (next 7 days)',
       },
-      params: windowParams,
-      run: async (ctx, window) => {
-        const data = await dataOf(ctx.remote)
-        return google(async () => data.agenda(agendaWindow(window), await overrides(ctx.root)))
+      params: agendaParams,
+      run: async (ctx, { expectedAccountSub, ...window }) => {
+        const bound = await boundAgenda(ctx.remote, expectedAccountSub)
+        const data = bound?.data ?? (await dataOf(ctx.remote))
+        return google(async () => {
+          bound?.assertCurrent()
+          const events = await data.agenda(agendaWindow(window), await overrides(ctx.root))
+          bound?.assertCurrent()
+          return events
+        })
       },
       cliValue: fenceEvents,
     }),
@@ -977,12 +1016,16 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      *  a request: the view paints it while `agenda` is in flight. */
     'google.agendaCached': cap({
       doors: ['ui'],
-      params: windowParams,
-      run: async (ctx, window) =>
-        (await deps.dataFor(ctx.remote))?.cachedAgenda(
-          agendaWindow(window),
-          await overrides(ctx.root),
-        ) ?? null,
+      params: agendaParams,
+      run: async (ctx, { expectedAccountSub, ...window }) => {
+        const bound = await boundAgenda(ctx.remote, expectedAccountSub)
+        bound?.assertCurrent()
+        const data = bound?.data ?? (await deps.dataFor(ctx.remote))
+        const events =
+          (await data?.cachedAgenda(agendaWindow(window), await overrides(ctx.root))) ?? null
+        bound?.assertCurrent()
+        return events
+      },
     }),
 
     /** Every calendar the account draws from, with its colour and whether it

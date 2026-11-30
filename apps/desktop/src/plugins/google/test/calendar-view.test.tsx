@@ -813,7 +813,7 @@ describe('the calendar view', () => {
       allAccountsMock.mockResolvedValue({ accounts: [{ sub: '2', email: ME }], current: '2' })
       statusMock.mockResolvedValue({ account: { email: ME }, currentSub: '2', missingScopes: [] })
       await act(async () => {
-        if (changed === 'vault') store.set(activeRemoteAtom, nextRemote)
+        if (changed === 'vault') await vaultWorkflow(store).open(nextRemote)
         else store.set(refreshGoogleAtom)
       })
       await waitFor(() => expect(agendaMock).toHaveBeenCalledWith(expect.anything(), nextRemote))
@@ -1994,7 +1994,7 @@ describe('the calendar view', () => {
     expect(attachEventFilesMock).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('button', { name: BRIEF.name })).not.toBeInTheDocument()
 
-    await act(async () => store.set(activeRemoteAtom, otherVault))
+    await act(async () => vaultWorkflow(store).open(otherVault))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await user.click((await screen.findAllByText('Team sync'))[0]!)
     const detail = within(await screen.findByRole('dialog', { name: 'Team sync' }))
