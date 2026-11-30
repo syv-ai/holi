@@ -88,13 +88,25 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
       expect(started.ok).toBe(true)
       const terminal = context.sessions.terminalOf(id)
       if (!terminal) throw new Error('Production host did not attach a terminal')
+      expect(context.providerLaunches[0]).toMatchObject({ session: id })
+      expect(context.providerLaunches[0]?.generation).toBe(context.snapshot().native[0]?.generation)
       return terminal
     }
     const completed = async (context: Context) => {
       await nativeUntil(
-        () => context.received.length > 0 && context.consumed.some(({ kind }) => kind === 'turn'),
+        () =>
+          context.received.length > 0 &&
+          context.lifecycleAdmitted.some(({ admitted }) => admitted) &&
+          context.consumed.some(({ kind, admitted }) => kind === 'turn' && admitted),
         'production notify consumption',
       )
+      expect(context.lifecycleReceived).toHaveLength(1)
+      expect(context.lifecycleAdmitted).toHaveLength(1)
+      expect(context.lifecycleAdmitted[0]).toMatchObject({
+        remote: context.snapshot().remote,
+        id,
+        admitted: true,
+      })
       const payload = JSON.parse(context.received[0]!.body) as Record<string, unknown>
       expect(payload.type).toBe('agent-turn-complete')
       expect(payload.client).toBe('codex-tui')
@@ -151,6 +163,10 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
             () => a.received.length > 0 && b.received.length > 0,
             'two native-origin deferred deliveries',
           )
+          expect(a.lifecycleAdmitted).toHaveLength(1)
+          expect(a.lifecycleAdmitted[0]?.admitted).toBe(true)
+          expect(b.lifecycleAdmitted).toHaveLength(1)
+          expect(b.lifecycleAdmitted[0]?.admitted).toBe(true)
           expect(a.consumed).toHaveLength(0)
           expect(b.consumed).toHaveLength(0)
           const beforeB = structuredClone(b.sessions.sessions())
@@ -165,6 +181,7 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
             () => a.consumed.some(({ kind }) => kind === 'turn'),
             'original closed-owner handler',
           )
+          expect(a.consumed.find(({ kind }) => kind === 'turn')?.admitted).toBe(false)
           expect(a.sessions.sessions()).toEqual([])
           expect(b.sessions.sessions()).toEqual(beforeB)
           expect(b.brackets).toEqual(bracketB)
