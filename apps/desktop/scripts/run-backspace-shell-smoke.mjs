@@ -882,7 +882,7 @@ await writeFile(
   join(evidence, 'result.json'),
   JSON.stringify(
     {
-      status: failure ? 'failed' : trustedBackspaceNoop ? 'observed' : 'passed',
+      status: failure ? 'failed' : trustedBackspaceNoop ? 'observed' : 'incomplete',
       cases: cases.length,
       scope:
         'new, resumed-draft and inline-reply Mail routes plus native fields, markdown bodies, chips, selection and Vim mode behavior; Vim off/on; draft saves',
@@ -908,3 +908,7 @@ await writeFile(
 )
 console.log(`Evidence: file://${evidence}`)
 if (failure) throw failure
+if (trustedBackspaceNoop)
+  throw new Error(
+    `Trusted Backspace no-op observed on a completed production route; see ${evidence}/result.json`,
+  )
