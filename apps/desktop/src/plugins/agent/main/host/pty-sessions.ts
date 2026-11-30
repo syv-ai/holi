@@ -670,7 +670,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       s.forgetTurn = false
       forget()
     }
-    let opened: OpenResult
+    let opened: ReturnType<typeof deps.terminals.open>
     try {
       opened = deps.terminals.open({
         lease,

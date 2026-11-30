@@ -115,6 +115,9 @@ describe('the Codex turn report', () => {
     const dispose = registerCodexRoutes(
       { route: (path, route) => (routes.set(path, route), () => routes.delete(path)) },
       {
+        onTurn: () => {
+          throw new Error('Codex completion must use native ownership admission')
+        },
         onSessionStart: (...args) => void starts.push(args),
         onTurnComplete: (...args) => void completed.push(args),
       },
