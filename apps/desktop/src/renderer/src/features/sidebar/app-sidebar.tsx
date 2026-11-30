@@ -18,7 +18,7 @@ import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
 import { VaultSwitcher } from './vault-switcher'
-import { PlusIcon, PanelLeftIcon } from 'lucide-react'
+import { PlusIcon, PanelLeftIcon, SearchIcon } from 'lucide-react'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { useGlobalPanelLayout } from '@/state/preferences'
 
@@ -27,6 +27,7 @@ export function AppSidebar({
   collapsed = false,
   onOpen,
   onMoved,
+  onOpenSearch,
   onNewDocument,
   onAddVault,
   onToggle,
@@ -39,6 +40,7 @@ export function AppSidebar({
   collapsed?: boolean
   onOpen: (id: string) => void
   onMoved: (moves: Move[]) => void
+  onOpenSearch: () => void
   onNewDocument: () => void
   onAddVault: () => void
   onToggle: () => void
@@ -69,6 +71,18 @@ export function AppSidebar({
                   <span>New document</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip="Search"
+                  onClick={onOpenSearch}
+                  aria-label="Search"
+                  variant="fill"
+                  size="rail"
+                >
+                  <SearchIcon aria-hidden="true" />
+                  <span>Search</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </div>
         </SidebarContent>
@@ -76,7 +90,6 @@ export function AppSidebar({
           <SidebarApps
             activeId={activeId}
             activeApp={activeApp}
-            collapsed
             onOpen={onOpen}
             onOpenApp={onOpenApp}
           />
@@ -118,7 +131,12 @@ export function AppSidebar({
               >
                 <ResizablePanel id="files" minSize={160} className="min-h-0">
                   <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                    <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
+                    <FilesSection
+                      activeId={activeId}
+                      onOpen={onOpen}
+                      onMoved={onMoved}
+                      onOpenSearch={onOpenSearch}
+                    />
                   </div>
                 </ResizablePanel>
                 <ResizableHandle variant="primary" />
@@ -133,7 +151,12 @@ export function AppSidebar({
               )}
             </>
           ) : (
-            <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />
+            <FilesSection
+              activeId={activeId}
+              onOpen={onOpen}
+              onMoved={onMoved}
+              onOpenSearch={onOpenSearch}
+            />
           )}
         </div>
       </SidebarContent>
@@ -141,7 +164,6 @@ export function AppSidebar({
         <SidebarApps
           activeId={activeId}
           activeApp={activeApp}
-          collapsed={false}
           onOpen={onOpen}
           onOpenApp={onOpenApp}
         />

@@ -32,7 +32,12 @@ function App() {
         <SidebarProvider defaultOpen>
           <main className="flex h-screen w-screen bg-background p-4 text-foreground">
             <aside className="flex h-full w-72 flex-col">
-              <FilesSection activeId={null} onOpen={() => undefined} onMoved={() => undefined} />
+              <FilesSection
+                activeId={null}
+                onOpen={() => undefined}
+                onMoved={() => undefined}
+                onOpenSearch={() => undefined}
+              />
             </aside>
           </main>
         </SidebarProvider>

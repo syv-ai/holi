@@ -47,7 +47,12 @@ function Smoke() {
       <TooltipProvider>
         <SidebarProvider>
           <main className="h-[640px] w-[430px] border p-4">
-            <FilesSection activeId={null} onOpen={() => undefined} onMoved={() => undefined} />
+            <FilesSection
+              activeId={null}
+              onOpen={() => undefined}
+              onMoved={() => undefined}
+              onOpenSearch={() => undefined}
+            />
           </main>
         </SidebarProvider>
       </TooltipProvider>

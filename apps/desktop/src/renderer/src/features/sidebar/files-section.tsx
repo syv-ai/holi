@@ -85,7 +85,14 @@ import {
   snapshotLoadedAtom,
   vaultsAtom,
 } from '@/state/vaults'
-import { BellIcon, BellDotIcon, BellRingIcon, EllipsisIcon, PlusIcon } from 'lucide-react'
+import {
+  BellIcon,
+  BellDotIcon,
+  BellRingIcon,
+  EllipsisIcon,
+  PlusIcon,
+  SearchIcon,
+} from 'lucide-react'
 import { AskNameDialog } from './ask-name-dialog'
 import {
   newActions,
@@ -109,9 +116,11 @@ export function FilesSection({
   activeId,
   onOpen,
   onMoved,
+  onOpenSearch,
 }: {
   activeId: string | null
   onOpen: (path: string) => void
+  onOpenSearch: () => void
   /** Moved files, so their open tabs follow them. */
   onMoved: (moves: Move[]) => void
 }) {
@@ -950,7 +959,7 @@ export function FilesSection({
         <Tooltip>
           <TooltipTrigger asChild>
             <SidebarGroupAction
-              className="right-16"
+              className="right-28"
               aria-label={
                 subscriptionData.scopes.find((scope) => scope.path === '')?.explicit
                   ? subscriptionData.scopes.find((scope) => scope.path === '')?.baseline === null
@@ -983,7 +992,7 @@ export function FilesSection({
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <SidebarGroupAction className="right-9">
+              <SidebarGroupAction className="right-18">
                 <PlusIcon aria-hidden="true" />
                 <span className="sr-only">New</span>
               </SidebarGroupAction>
@@ -995,6 +1004,14 @@ export function FilesSection({
           <DropdownMenuActions actions={newActionsOf(focused?.getId() ?? null)} />
         </DropdownMenuContent>
       </DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <SidebarGroupAction className="right-9" aria-label="Search" onClick={onOpenSearch}>
+            <SearchIcon aria-hidden="true" />
+          </SidebarGroupAction>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Search</TooltipContent>
+      </Tooltip>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <SidebarGroupAction>

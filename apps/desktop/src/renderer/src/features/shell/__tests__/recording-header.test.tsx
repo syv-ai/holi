@@ -37,7 +37,7 @@ test.each(['desktop', 'compact'] as const)(
           </TitleBar>
         ) : (
           <Sheet>
-            <MobileHeader onNewDocument={noop} />
+            <MobileHeader onOpenSearch={noop} onNewDocument={noop} />
           </Sheet>
         )}
       </Provider>,

@@ -1,4 +1,5 @@
 import { Provider, atom, createStore } from 'jotai'
+import userEvent from '@testing-library/user-event'
 import { installedPluginsAtom } from '@/state/plugins'
 import { render, within } from '@/test/render'
 import { SidebarProvider } from '@/components/ui/sidebar'
@@ -8,8 +9,18 @@ import { AppSidebar } from '../app-sidebar'
 vi.mock('../account-menu', () => ({ AccountMenu: () => null }))
 vi.mock('../sidebar-apps', () => ({ SidebarApps: () => null }))
 vi.mock('../vault-switcher', () => ({ VaultSwitcher: () => null }))
-vi.mock('../files-section', () => ({ FilesSection: () => <div>Files</div> }))
-function renderSidebar() {
+vi.mock('../files-section', () => ({
+  FilesSection: ({ onOpenSearch }: { onOpenSearch: () => void }) => (
+    <div>
+      <span>Files</span>
+      <button type="button" onClick={onOpenSearch}>
+        Files search
+      </button>
+    </div>
+  ),
+}))
+function renderSidebar(collapsed = false) {
+  const onOpenSearch = vi.fn()
   const store = createStore()
   store.set(installedPluginsAtom, [
     {
@@ -22,11 +33,13 @@ function renderSidebar() {
       sidebarSection: () => <div>Community notice</div>,
     },
   ])
-  return render(
+  const view = render(
     <Provider store={store}>
       <SidebarProvider>
         <AppSidebar
           activeId={null}
+          collapsed={collapsed}
+          onOpenSearch={onOpenSearch}
           onOpen={() => undefined}
           onMoved={() => undefined}
           onNewDocument={() => undefined}
@@ -38,14 +51,23 @@ function renderSidebar() {
       </SidebarProvider>
     </Provider>,
   )
+  return { ...view, onOpenSearch }
 }
 
-test('Sessions follows Files before plugin notices', () => {
-  const { container } = renderSidebar()
+test('Sessions follows Files before plugin notices and Files forwards Search', async () => {
+  const { container, onOpenSearch } = renderSidebar()
   const labels = within(container).getAllByText(/Files|Sessions|Community notice/)
   expect(labels.map((label) => label.textContent)).toEqual([
     'Files',
     'Sessions',
     'Community notice',
   ])
+  await userEvent.setup().click(within(container).getByRole('button', { name: 'Files search' }))
+  expect(onOpenSearch).toHaveBeenCalledOnce()
+})
+
+test('Search stays reachable from the collapsed rail', async () => {
+  const { container, onOpenSearch } = renderSidebar(true)
+  await userEvent.setup().click(within(container).getByRole('button', { name: 'Search' }))
+  expect(onOpenSearch).toHaveBeenCalledOnce()
 })

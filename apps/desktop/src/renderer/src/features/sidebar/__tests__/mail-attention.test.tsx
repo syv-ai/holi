@@ -73,7 +73,6 @@ function mount(store: ReturnType<typeof createStore>, collapsed: boolean) {
         <SidebarApps
           activeId={null}
           activeApp={null}
-          collapsed={collapsed}
           onOpen={() => undefined}
           onOpenApp={() => undefined}
         />

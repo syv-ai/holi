@@ -32,7 +32,7 @@ function transfer(): DataTransfer {
 const task = (path: string, due?: string, status = 'todo') =>
   ({ path, title: path, due, status }) as Task
 
-function setup(tasks: Task[] = []) {
+function setup(tasks: Task[] = [], defaultOpen = true) {
   const store = createStore()
   store.set(activeRemoteAtom, 'owner/vault')
   store.set(installedPluginsAtom, [
@@ -77,16 +77,10 @@ function setup(tasks: Task[] = []) {
   })
   const onOpen = vi.fn()
   const onOpenApp = vi.fn()
-  const sidebar = (activeId: string | null = null, collapsed = false) => (
+  const sidebar = (activeId: string | null = null) => (
     <Provider store={store}>
-      <SidebarProvider>
-        <SidebarApps
-          activeId={activeId}
-          activeApp={null}
-          collapsed={collapsed}
-          onOpen={onOpen}
-          onOpenApp={onOpenApp}
-        />
+      <SidebarProvider defaultOpen={defaultOpen}>
+        <SidebarApps activeId={activeId} activeApp={null} onOpen={onOpen} onOpenApp={onOpenApp} />
       </SidebarProvider>
     </Provider>
   )
@@ -114,7 +108,9 @@ test('apps navigation keeps Board before Apps and routes active tabs accessibly'
     name: 'Board, 1 overdue, 1 due today, 2 open tasks',
   })
   expect(board).toHaveAttribute('aria-current', 'page')
-  expect(screen.getByText('2 due')).toBeInTheDocument()
+  expect(
+    screen.getByText('2', { selector: '[data-slot="sidebar-menu-badge"]' }),
+  ).toBeInTheDocument()
   expect(
     screen.getByText('4', { selector: '[data-slot="sidebar-menu-badge"]' }),
   ).toBeInTheDocument()
@@ -135,6 +131,21 @@ test('apps navigation keeps Board before Apps and routes active tabs accessibly'
   expect(onOpen).toHaveBeenCalledWith(APPS_KEY)
 })
 
+test('the collapsed Board badge remains numeric with full accessible context', () => {
+  const { sidebar } = setup(
+    [task('projects/task.late.md', '2026-11-11'), task('projects/task.today.md', '2026-11-12')],
+    false,
+  )
+  render(sidebar())
+  expect(
+    screen.getByRole('button', { name: 'Board, 1 overdue, 1 due today, 2 open tasks' }),
+  ).toBeInTheDocument()
+  expect(
+    screen.getByText('2', { selector: '[data-slot="sidebar-menu-badge"]' }),
+  ).toBeInTheDocument()
+  expect(screen.queryByText('2 due')).not.toBeInTheDocument()
+})
+
 test('open tasks without due attention stay in the accessible name without a badge', () => {
   const { sidebar } = setup([task('projects/task.open.md')])
   render(sidebar())
@@ -152,7 +163,7 @@ test('disabled destinations are omitted', () => {
       plugins: { ...VAULT_SETTING_DEFAULTS.plugins, vault: { tasks: false } },
     },
   })
-  render(sidebar(null, true))
+  render(sidebar(null))
   expect(screen.queryByRole('button', { name: /Board/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Apps' })).toBeInTheDocument()
   expect(

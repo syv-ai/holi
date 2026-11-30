@@ -22,14 +22,12 @@ import {
   PanelRightCloseIcon,
   PlusIcon,
   RotateCcwIcon,
-  SearchIcon,
   SquareSplitHorizontalIcon,
   UngroupIcon,
   XIcon,
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
-import { IconButton } from '@/composites/icon-button'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -118,13 +116,11 @@ function spoken(tab: HeaderTab): string {
  */
 export function TabStrip({
   onNewTab,
-  onOpenSearch,
   onCloseRequest,
   draggable = true,
 }: {
   /** +, as the shell opens a New tab (or the Agents home). */
   onNewTab: () => void
-  onOpenSearch: () => void
   onCloseRequest: (request: EntryCloseRequest) => void
   draggable?: boolean
 }) {
@@ -696,10 +692,6 @@ export function TabStrip({
             <TooltipContent>New tab</TooltipContent>
           </Tooltip>
         </Tabs>
-
-        <IconButton label="Search" size="icon-sm" onClick={onOpenSearch}>
-          <SearchIcon aria-hidden="true" />
-        </IconButton>
 
         <DropdownMenu onOpenChange={captureMenu}>
           <DropdownMenuTrigger asChild>
