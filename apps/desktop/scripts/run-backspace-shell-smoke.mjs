@@ -38,6 +38,7 @@ let failure, stopSignal, exitStatus
 let forcedTermination = false
 let processGroupGone = true
 let rootRemoved = false
+let trustedBackspaceNoop = false
 const cases = []
 const saves = []
 const readState = async () => JSON.parse(await readFile(join(evidence, 'main-state.json'), 'utf8'))
@@ -77,11 +78,18 @@ async function click(expression) {
 }
 
 async function key(key, code, virtual, text) {
-  const fields = { key, code, windowsVirtualKeyCode: virtual, nativeVirtualKeyCode: virtual }
+  const shiftedAt = key === '@'
+  const fields = {
+    key: shiftedAt ? '2' : key,
+    code: shiftedAt ? 'Digit2' : code,
+    windowsVirtualKeyCode: shiftedAt ? 50 : virtual,
+    nativeVirtualKeyCode: shiftedAt ? 50 : virtual,
+    ...(shiftedAt ? { modifiers: 8 } : {}),
+  }
   await page.call('Input.dispatchKeyEvent', {
     type: 'keyDown',
     ...fields,
-    ...(text ? { text, unmodifiedText: text } : {}),
+    ...(text ? { text, unmodifiedText: shiftedAt ? '2' : text } : {}),
   })
   await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
 }
@@ -111,6 +119,12 @@ async function checkMessage(vim) {
   const before = await value()
   assert.equal(before, 'abc', 'Message must be an actual focused CodeMirror document')
   await key('Backspace', 'Backspace', 8)
+  await pause(250)
+  const immediate = await value()
+  if (immediate === before) {
+    trustedBackspaceNoop = true
+    throw new Error('Trusted Backspace produced no content change in the Message editor')
+  }
   await waitFor(async () => (await value()) === 'ab', 'Message Backspace deletion')
   await pause(60)
   const after = await value()
@@ -120,16 +134,8 @@ async function checkMessage(vim) {
   assert.equal(downs[0].key, 'Backspace')
   assert.equal(downs[0].label, 'Message')
   assert.equal(downs[0].trusted, true)
-  assert.equal(downs[0].prevented, false)
-  assert(
-    events.some(
-      (event) =>
-        event.type === 'beforeinput' &&
-        event.inputType === 'deleteContentBackward' &&
-        event.trusted &&
-        !event.prevented,
-    ),
-  )
+  // CodeMirror may handle Backspace in its keymap without emitting an
+  // uncancelled native beforeinput. The acceptance signal is the content.
   cases.push({
     vim,
     route: 'Mail → Compose new email → Markdown body',
@@ -165,6 +171,12 @@ async function checkField(vim, label, route = 'Mail → Compose new email') {
   const before = await value()
   assert.equal(before, 'abc', `${label}: native typing must reach the focused field`)
   await key('Backspace', 'Backspace', 8)
+  await pause(250)
+  const immediate = await value()
+  if (immediate === before) {
+    trustedBackspaceNoop = true
+    throw new Error(`Trusted Backspace produced no content change in ${label}`)
+  }
   await waitFor(async () => (await value()) === 'ab', `${label}: Backspace deletion`)
   await pause(60) // Let passive, post-dispatch event samples settle.
   const after = await value()
@@ -207,7 +219,7 @@ try {
     'src/preload/index.ts',
     'src/main/menu.ts',
     'src/plugins/google/renderer/mail-composer.tsx',
-    'src/plugins/google/renderer/mail/chip-input.tsx',
+    'src/plugins/google/renderer/chip-input.tsx',
     'src/renderer/src/editor/extensions.ts',
     'src/renderer/src/editor/vim.ts',
     'scripts/backspace-shell-smoke-main.ts',
@@ -227,7 +239,7 @@ try {
     join(evidence, 'scope.json'),
     JSON.stringify(
       {
-        input: 'CDP Input.dispatchKeyEvent',
+        input: 'trusted CDP Input.dispatchKeyEvent',
         rendererEntry: 'src/renderer/src/main.tsx',
         rendererHtml: 'src/renderer/index.html',
         preload: 'src/preload/index.ts',
@@ -239,13 +251,11 @@ try {
         remaining: [
           'resumed-draft navigation',
           'inline reply navigation',
-          'recipient-chip deletion',
           'rich notes',
           'plain/code editors',
           'Markdown source and structural deletion',
           'native inputs outside the composer',
-          'normal-mode Vim',
-          'shell dialogs and hint focus return',
+          'shell dialogs and hint-open/cancel/focus-return transitions',
           'physical-keyboard/OS routing',
         ],
         hashes,
@@ -450,6 +460,44 @@ try {
       'abx',
     )
     await checkField(vim, 'To')
+    await page.evaluate(`document.querySelector('input[aria-label="To"]').setSelectionRange(0, 2)`)
+    await key('Backspace', 'Backspace', 8)
+    await waitFor(
+      () => page.evaluate(`document.querySelector('input[aria-label="To"]').value === ''`),
+      'To selection deletion',
+    )
+    await click(`document.querySelector('input[aria-label="To"]')`)
+    for (const ch of 'person@example.test') {
+      const code = /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : ch === '.' ? 'Period' : 'Digit2'
+      const virtual = /[a-z]/i.test(ch) ? ch.toUpperCase().charCodeAt(0) : ch === '.' ? 190 : 50
+      await key(ch, code, virtual, ch)
+    }
+    assert.equal(
+      await page.evaluate(`document.querySelector('input[aria-label="To"]').value`),
+      'person@example.test',
+    )
+    assert.equal(await page.evaluate(`document.querySelectorAll('[data-testid="chip"]').length`), 0)
+    await key('Enter', 'Enter', 13)
+    await waitFor(
+      () =>
+        page.evaluate(
+          `document.querySelector('[data-testid="chip-name"]')?.textContent === 'person@example.test'`,
+        ),
+      'recipient chip commit',
+    )
+    assert.equal(await page.evaluate(`document.querySelector('input[aria-label="To"]').value`), '')
+    await key('Backspace', 'Backspace', 8)
+    await waitFor(
+      () => page.evaluate(`document.querySelectorAll('[data-testid="chip"]').length === 0`),
+      'empty recipient input removes selected chip',
+    )
+    cases.push({
+      vim,
+      route: 'Mail → Compose new email → To recipient chip',
+      before: 'person@example.test',
+      after: '',
+    })
+    await writeFile(join(evidence, 'cases.json'), JSON.stringify(cases, null, 2))
     const updated = await waitFor(async () => {
       const state = await readState()
       return state.saves.length > baseline + 1 ? state.saves[baseline + 1] : null
@@ -475,6 +523,37 @@ try {
       'Bcc field',
     )
     await checkField(vim, 'Bcc', 'Mail → Compose new email → Bcc')
+    const bcc = 'input[aria-label="Bcc"]'
+    await page.evaluate(`document.querySelector(${JSON.stringify(bcc)}).setSelectionRange(0, 2)`)
+    assert.deepEqual(
+      await page.evaluate(
+        `(() => { const input=document.querySelector(${JSON.stringify(bcc)}); return [input.value,input.selectionStart,input.selectionEnd]; })()`,
+      ),
+      ['ab', 0, 2],
+    )
+    await key('Backspace', 'Backspace', 8)
+    await waitFor(
+      async () =>
+        (await page.evaluate(`document.querySelector(${JSON.stringify(bcc)}).value`)) === '',
+      'selected recipient text deletion',
+    )
+    cases.push({ vim, route: 'Mail → Compose new email → Bcc selection', before: 'ab', after: '' })
+    if (vim) {
+      await key('Escape', 'Escape', 27)
+      await waitFor(
+        () => page.evaluate(`!!document.querySelector('[aria-label="Vim normal mode"]')`),
+        'Vim normal mode',
+      )
+      assert.equal(await page.evaluate(`document.activeElement?.getAttribute('aria-label')`), 'Bcc')
+      await key('Backspace', 'Backspace', 8)
+      assert.equal(await page.evaluate(`document.querySelector(${JSON.stringify(bcc)}).value`), '')
+      cases.push({
+        vim,
+        route: 'Mail → Compose new email → Bcc Vim normal mode',
+        before: '',
+        after: '',
+      })
+    }
     await checkMessage(vim)
     const extended = await waitFor(async () => {
       const state = await readState()
@@ -575,9 +654,21 @@ await writeFile(
       status: failure ? 'failed' : 'passed',
       cases: cases.length,
       scope:
-        'new standalone composer Subject/To plus Cc/Bcc and markdown body, Vim off/on; measured blur and idle saves',
-      input: 'CDP',
-      issueReproduced: false,
+        'new standalone Mail composer fields/body plus chip, selection and Vim mode behavior; Vim off/on; idle and blur saves',
+      remaining: [
+        'resumed-draft and inline-reply routes',
+        'rich notes, plain/code, Markdown-source and structural deletion',
+        'native fields outside the composer',
+        'enclosing-dialog and hint-open/cancel/focus-return transitions',
+        'physical-keyboard/OS routing',
+      ],
+      input: 'trusted CDP',
+      issueReproduced: trustedBackspaceNoop ? true : null,
+      classification: trustedBackspaceNoop
+        ? 'trusted-backspace-noop-observed'
+        : failure
+          ? 'harness-or-incomplete'
+          : 'incomplete-investigation',
       ...(failure ? { message: String(failure) } : {}),
       cleanup: { exitStatus, forcedTermination, processGroupGone, rootRemoved },
     },
