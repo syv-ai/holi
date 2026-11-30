@@ -200,6 +200,7 @@ static BOOL HGIReserved(NSString *name) {
 @property(nonatomic) int proofFD;
 @property(nonatomic) struct stat proofIdentity;
 @property(nonatomic) NSData *proofBytes;
+@property(nonatomic) BOOL transactionDirectoryRemoved;
 - (BOOL)reclamationFence:(NSError **)error;
 - (BOOL)retireReclamation:(NSError **)error;
 @property(nonatomic) struct stat rootIdentity;
@@ -1035,8 +1036,11 @@ static BOOL HGIReserved(NSString *name) {
            fstat(_directoryFD, &held) == 0 && HGISame(named, held);
     else {
       ok = errno == ENOENT;
+      // APFS can retain a positive directory link count after rmdir. A held
+      // directory may disappear only after this operation's successful removal.
       if (ok && _directoryFD >= 0)
-        ok = fstat(_directoryFD, &held) == 0 && HGIMatches(held, o[@"transaction"]) && held.st_nlink == 0;
+        ok = _transactionDirectoryRemoved && fstat(_directoryFD, &held) == 0 &&
+             HGIMatches(held, o[@"transaction"]);
     }
   }
   if (ok && present) {
@@ -1174,8 +1178,9 @@ static BOOL HGIReserved(NSString *name) {
         return HGIFail(error, errno, @"Cannot unlink owned journal leaf");
       [self reclamationCheckpoint:@"journal-leaf-unlinked" path:[txn stringByAppendingPathComponent:name]];
     }
-    if (![self reclamationFence:error] || (_directoryFD >= 0 && fsync(_directoryFD)))
-      return HGIFail(error, errno ?: EIO, @"Journal leaf removal is not durable");
+    if (![self reclamationFence:error]) return NO;
+    if (_directoryFD >= 0 && fsync(_directoryFD))
+      return HGIFail(error, errno, @"Journal leaf removal is not durable");
     if (present) [self reclamationCheckpoint:@"journal-leaf-durable" path:[txn stringByAppendingPathComponent:name]];
   }
   if (![self reclamationFence:error]) return NO;
@@ -1189,10 +1194,12 @@ static BOOL HGIReserved(NSString *name) {
         return HGIFail(error, EPERM, @"Journal directory is not empty");
     if (unlinkat(_baseFD, _transactionPath.lastPathComponent.fileSystemRepresentation, AT_REMOVEDIR))
       return HGIFail(error, errno, @"Cannot remove owned empty transaction");
+    _transactionDirectoryRemoved = YES;
     [self reclamationCheckpoint:@"journal-directory-removed" path:txn];
   }
-  if (![self reclamationFence:error] || fsync(_baseFD))
-    return HGIFail(error, errno ?: EIO, @"Transaction directory removal is not durable");
+  if (![self reclamationFence:error]) return NO;
+  if (fsync(_baseFD))
+    return HGIFail(error, errno, @"Transaction directory removal is not durable");
   if (present) [self reclamationCheckpoint:@"journal-directory-durable" path:txn];
   if (![self reclamationFence:error] ||
       fstatat(_baseFD, _transactionPath.lastPathComponent.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
