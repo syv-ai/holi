@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
 import { compareRevisions } from '../src/main/vault/compare-revisions'
 
@@ -19,6 +20,10 @@ const allowed = new Set([
 const denied: string[] = []
 const errors: string[] = []
 let windowRef: BrowserWindow | null = null
+let frameIndex = 0
+let frameWrite = Promise.resolve()
+const frameManifest: { file: string; timestamp: number }[] = []
+const frameDir = join(root, 'frames')
 
 async function git(args: string[]) {
   const { stdout } = await exec('git', args, {
@@ -104,6 +109,7 @@ async function run() {
   app.setPath('userData', join(root, 'user-data'))
   app.setPath('sessionData', join(root, 'session-data'))
   await app.whenReady()
+  await mkdir(frameDir, { recursive: true })
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     if (/^(file|data|devtools):/.test(details.url)) return callback({})
     denied.push(details.url)
@@ -121,9 +127,29 @@ async function run() {
     },
   })
   windowRef.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  windowRef.webContents.debugger.attach('1.3')
+  await windowRef.webContents.debugger.sendCommand('Page.enable')
+  windowRef.webContents.debugger.on('message', (_event, method, params: any) => {
+    if (method !== 'Page.screencastFrame') return
+    const name = `frame-${String(frameIndex++).padStart(6, '0')}.jpg`
+    frameManifest.push({ file: name, timestamp: params.metadata.timestamp })
+    frameWrite = frameWrite.then(() =>
+      writeFile(join(frameDir, name), Buffer.from(params.data, 'base64')),
+    )
+    void windowRef?.webContents.debugger
+      .sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId })
+      .catch((error: unknown) => errors.push(`screencast acknowledgement failed: ${String(error)}`))
+  })
+  await windowRef.webContents.debugger.sendCommand('Page.startScreencast', {
+    format: 'jpeg',
+    quality: 75,
+    maxWidth: 1100,
+    maxHeight: 820,
+    everyNthFrame: 2,
+  })
   windowRef.webContents.on('will-navigate', (event) => event.preventDefault())
   windowRef.webContents.on('console-message', (_event, level, message) => {
-    if (level === 'error') errors.push(message)
+    if (level === 3) errors.push(message)
   })
   windowRef.webContents.on('render-process-gone', (_event, details) =>
     errors.push(`renderer gone: ${details.reason}`),
@@ -148,7 +174,7 @@ async function waitFor(expression: string, timeoutMs = 10_000) {
 
 async function click(label: string) {
   const target = await windowRef!.webContents.executeJavaScript(
-    `(()=>{const e=${JSON.stringify(label)}==='Archived file history'?document.querySelector('section[aria-label="Archived file history"] button[aria-label="History"]'):[...document.querySelectorAll('button,[role=button],[role=combobox],[role=option]')].find(x=>x.getAttribute('aria-label')===${JSON.stringify(label)}||x.innerText.trim()===${JSON.stringify(label)}||x.innerText.includes(${JSON.stringify(label)}));if(!e)throw Error('missing click target '+${JSON.stringify(label)});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+    `(()=>{const label=${JSON.stringify(label)};const candidates=label==='Archived file history'?[...document.querySelectorAll('section[aria-label="Archived file history"] button[aria-label="History"]')]:label==='History'?[...document.querySelectorAll('section[aria-label="File record detail"] button[aria-label="History"]')]:[...document.querySelectorAll('button,[role=button],[role=combobox],[role=option]')].filter(x=>x.getAttribute('aria-label')===label||x.innerText.trim()===label||x.innerText.includes(label));if(candidates.length!==1)throw Error('expected one click target '+label+', found '+candidates.length);const r=candidates[0].getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
   )
   windowRef!.webContents.sendInputEvent({ type: 'mouseMove', x: target.x, y: target.y })
   windowRef!.webContents.sendInputEvent({
@@ -167,16 +193,24 @@ async function click(label: string) {
   })
 }
 
-async function capture(name: string) {
+async function capture(name: string, expectedTheme: 'light' | 'dark') {
+  const stamp = await windowRef!.webContents.executeJavaScript(`(() => {
+    const background = getComputedStyle(document.querySelector('main')).backgroundColor
+    return { theme: document.documentElement.getAttribute('data-theme'), background }
+  })()`)
+  assert.equal(stamp.theme, expectedTheme)
   const { writeFile } = await import('node:fs/promises')
   await writeFile(join(evidence, name), (await windowRef!.capturePage()).toPNG())
+  return stamp
 }
 
 async function journey() {
   const captures: string[] = []
   const checks: string[] = []
   try {
-    await waitFor(`document.querySelector('button[aria-label="History"]')`)
+    await waitFor(
+      `document.querySelector('section[aria-label="File record detail"] button[aria-label="History"]')`,
+    )
     await click('History')
     await waitFor(`document.body.innerText.includes('revision D')`)
     await click('revision C')
@@ -184,16 +218,22 @@ async function journey() {
     await click('Compare revisions')
     await waitFor(`document.body.innerText.includes('Choose a revision to compare')`)
     checks.push('production-history-entry-and-commit-detail')
-    await capture('history-empty-from-light.png')
+    const lightStamp = await capture('history-empty-from-light.png', 'light')
     captures.push('history-empty-from-light.png')
     await windowRef!.webContents.executeJavaScript(
       `document.documentElement.setAttribute('data-theme','dark')`,
     )
-    await capture('history-empty-from-dark.png')
+    const darkStamp = await capture('history-empty-from-dark.png', 'dark')
+    assert.notEqual(darkStamp.background, lightStamp.background)
     captures.push('history-empty-from-dark.png')
     await windowRef!.webContents.executeJavaScript(
       `document.documentElement.setAttribute('data-theme','light')`,
     )
+    await click('From revision')
+    await waitFor(`document.querySelector('[role="option"]')`)
+    await click('revision C')
+    await waitFor(`document.body.innerText.includes('These revisions are unchanged')`)
+    checks.push('valid-identical-revision-comparison-renders-unchanged-content')
     await click('From revision')
     await waitFor(`document.querySelector('[role="option"]')`)
     await click('revision A')
@@ -201,12 +241,12 @@ async function journey() {
       `document.body.innerText.includes('Third version') && document.body.innerText.includes('First version')`,
     )
     checks.push('non-adjacent-A-to-C-comparison-while-HEAD-is-D')
-    await capture('history-a-to-c-light.png')
+    await capture('history-a-to-c-light.png', 'light')
     captures.push('history-a-to-c-light.png')
     await windowRef!.webContents.executeJavaScript(
       `document.documentElement.setAttribute('data-theme','dark')`,
     )
-    await capture('history-a-to-c-dark.png')
+    await capture('history-a-to-c-dark.png', 'dark')
     captures.push('history-a-to-c-dark.png')
     await windowRef!.webContents.executeJavaScript(
       `document.documentElement.setAttribute('data-theme','light')`,
@@ -214,6 +254,9 @@ async function journey() {
     await click('File at this commit')
     await waitFor(`document.body.innerText.includes('Third version')`)
     checks.push('ordinary-commit-file-mode-works')
+    windowRef!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
+    windowRef!.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
     await click('Archived file history')
     await waitFor(`document.body.innerText.includes('revision B')`)
     await click('revision B')
@@ -226,9 +269,12 @@ async function journey() {
     const comparison = await compareRevisions(vault, 'archived.md', revisions.a, revisions.b)
     assert.deepEqual(comparison, { kind: 'unavailable', reason: 'missing' })
     checks.push('deleted-historical-path-renders-honest-unavailable')
+    await windowRef!.webContents.debugger.sendCommand('Page.stopScreencast')
+    await frameWrite
     assert.deepEqual(denied, [])
     assert.deepEqual(errors, [])
     const { writeFile } = await import('node:fs/promises')
+    await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2))
     await writeFile(
       join(evidence, 'outcomes.json'),
       JSON.stringify(
