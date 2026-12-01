@@ -273,6 +273,10 @@ async function probeUnchanged(root, pending) {
 }
 
 beforeAll(async () => {
+  if (process.env.HOLI_NATIVE_CONTRACT_REQUIRED === '1') {
+    assert.equal(process.platform, 'darwin', 'native host contract requires macOS')
+    assert.ok(archive && headers, 'native host libgit2 archive and headers are required')
+  }
   if (!enabled) return
   vi.stubGlobal('NSArray', NativeArray)
   vi.stubGlobal('NSDictionary', NativeDictionary)
