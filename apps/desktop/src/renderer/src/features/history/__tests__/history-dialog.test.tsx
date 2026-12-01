@@ -2,43 +2,47 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { act } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openRepo } from '../../../../../main/git'
 import { render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
-import { activeRemoteAtom } from '@/state/vaults'
+import type { inferRouterInputs, inferRouterOutputs } from '@trpc/server'
+import type { AppRouter } from '../../../../../main/router'
+import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { HistoryDialog } from '../history-dialog'
 import type { FileCommit, FileHistory } from '../use-file-history'
 
-type ComparisonResult =
-  | { kind: 'text'; before: string; after: string }
-  | { kind: 'unavailable'; reason: 'missing' | 'unsupported' | 'limit' | 'error' }
+type ComparisonInput = inferRouterInputs<AppRouter>['history']['compareRevisions']
+type ComparisonResult = inferRouterOutputs<AppRouter>['history']['compareRevisions']
+type CommitInput = inferRouterInputs<AppRouter>['history']['commit']
+type CommitResult = inferRouterOutputs<AppRouter>['history']['commit']
+type FileDiffInput = inferRouterInputs<AppRouter>['history']['fileDiff']
+type FileDiffResult = inferRouterOutputs<AppRouter>['history']['fileDiff']
+type ChangedInput = inferRouterInputs<AppRouter>['history']['changed']
+type ChangedResult = inferRouterOutputs<AppRouter>['history']['changed']
 
-const { commitQuery, compareQuery } = vi.hoisted(() => ({
-  commitQuery: vi.fn(),
-  compareQuery:
-    vi.fn<
-      (input: {
-        remote: string
-        path: string
-        before: string
-        after: string
-      }) => Promise<ComparisonResult>
-    >(),
+const { commitQuery, compareQuery, fileDiffQuery, changedQuery } = vi.hoisted(() => ({
+  commitQuery: vi.fn<(input: CommitInput) => Promise<CommitResult>>(),
+  compareQuery: vi.fn<(input: ComparisonInput) => Promise<ComparisonResult>>(),
+  fileDiffQuery: vi.fn<(input: FileDiffInput) => Promise<FileDiffResult>>(),
+  changedQuery: vi.fn<(input: ChangedInput) => Promise<ChangedResult>>(),
 }))
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     history: {
       commit: { query: commitQuery },
       compareRevisions: { query: compareQuery },
+      fileDiff: { query: fileDiffQuery },
+      changed: { query: changedQuery },
     },
   },
 }))
-vi.mock('../commit-view', () => ({
-  CommitView: () => <div>Commit diff</div>,
-  FolderCommitView: () => <div>Folder diff</div>,
-}))
+vi.mock('../commit-view', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../commit-view')>()
+  return { ...actual, FolderCommitView: () => <div>Folder diff</div> }
+})
 
 const target: FileCommit = {
   sha: 'a'.repeat(40),
@@ -87,6 +91,10 @@ beforeEach(() => {
   commitQuery.mockReset()
   commitQuery.mockResolvedValue(target)
   compareQuery.mockReset()
+  fileDiffQuery.mockReset()
+  fileDiffQuery.mockResolvedValue({ before: 'removed line', after: 'kept line\nadded line' })
+  changedQuery.mockReset()
+  changedQuery.mockResolvedValue(['Team/Retro.app/README.md'])
 })
 
 it('renders metadata returned by a real Git lookup through the history query seam', async () => {
@@ -177,7 +185,13 @@ it('opens a history entry, preserves its ordinary controls, and compares from a 
   expect(screen.getByRole('button', { name: 'Changes' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'File at this commit' })).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'File at this commit' }))
-  expect(screen.getByText('Commit diff')).toBeTruthy()
+  expect(await screen.findByText('kept line')).toBeTruthy()
+  expect(screen.getByText('added line')).toBeTruthy()
+  expect(screen.queryByText('removed line')).toBeNull()
+  expect(fileDiffQuery).toHaveBeenCalledWith({ path: 'notes/readme.md', sha: revisions[0]!.sha })
+  await user.click(screen.getByRole('button', { name: 'Changes' }))
+  expect(await screen.findByText('removed line')).toBeTruthy()
+  expect(screen.getByText('added line')).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'Compare revisions' }))
   await user.click(screen.getByRole('combobox', { name: 'From revision' }))
   await user.click(await screen.findByRole('option', { name: /earlier revision/ }))
@@ -231,8 +245,42 @@ it('discards a pending comparison when its history dialog closes', async () => {
       />
     </Provider>,
   )
-  resolveComparison({ kind: 'text', before: 'late result', after: 'late result' })
-  expect(screen.queryByText('late result')).toBeNull()
+  await act(async () => {
+    resolveComparison({ kind: 'text', before: 'late before', after: 'late response content' })
+  })
+  expect(screen.queryByText('late response content')).toBeNull()
+  view.rerender(
+    <Provider store={store}>
+      <HistoryDialog
+        path="notes/readme.md"
+        history={revisionHistory}
+        authors={[]}
+        onRetry={vi.fn()}
+        open
+        onOpenChange={vi.fn()}
+      />
+    </Provider>,
+  )
+  expect(screen.queryByText('late response content')).toBeNull()
+})
+
+it('keeps folder commits on the per-file folder presentation', async () => {
+  const store = createStore()
+  store.set(snapshotAtom, { ...store.get(snapshotAtom), dirs: ['Team/Retro.app'] })
+  render(
+    <Provider store={store}>
+      <HistoryDialog
+        path="Team/Retro.app"
+        history={history}
+        authors={[]}
+        onRetry={vi.fn()}
+        open
+        onOpenChange={vi.fn()}
+        sha={target.sha}
+      />
+    </Provider>,
+  )
+  expect(await screen.findByText('Folder diff')).toBeTruthy()
 })
 
 it('clears the selected target when closed and reopened', async () => {

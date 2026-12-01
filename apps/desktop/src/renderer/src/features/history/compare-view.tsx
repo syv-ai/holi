@@ -72,11 +72,12 @@ export function CompareView({
       .then((result) => {
         if (!current()) return
         if (result.kind === 'unavailable') {
-          setLoad({
-            key,
-            kind: 'unavailable',
-            message: REASONS[result.reason] ?? 'This comparison is unavailable.',
-          })
+          const message = REASONS[result.reason] ?? 'This comparison is unavailable.'
+          if (result.reason === 'error' || result.reason === 'stale') {
+            setLoad({ key, kind: 'error', message })
+          } else {
+            setLoad({ key, kind: 'unavailable', message })
+          }
         } else {
           setLoad({ key, kind: 'ready', before: result.before, after: result.after })
         }

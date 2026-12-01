@@ -23,7 +23,7 @@ let windowRef: BrowserWindow | null = null
 let frameIndex = 0
 let frameWrite = Promise.resolve()
 const frameManifest: { file: string; timestamp: number }[] = []
-const frameDir = join(root, 'frames')
+const frameDir = join(evidence, 'recording')
 
 async function git(args: string[]) {
   const { stdout } = await exec('git', args, {
@@ -103,6 +103,15 @@ async function dispatch(
 }
 
 ipcMain.handle('holi:trpc', dispatch)
+process.once('SIGTERM', () => {
+  void (async () => {
+    await frameWrite.catch((error) => errors.push(`frame preservation failed: ${String(error)}`))
+    await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2)).catch(
+      (error) => errors.push(`frame manifest preservation failed: ${String(error)}`),
+    )
+    app.quit()
+  })()
+})
 async function run() {
   app.setName('Holi history comparison smoke')
   app.setPath('appData', join(root, 'app-data'))
@@ -133,9 +142,10 @@ async function run() {
     if (method !== 'Page.screencastFrame') return
     const name = `frame-${String(frameIndex++).padStart(6, '0')}.jpg`
     frameManifest.push({ file: name, timestamp: params.metadata.timestamp })
-    frameWrite = frameWrite.then(() =>
-      writeFile(join(frameDir, name), Buffer.from(params.data, 'base64')),
-    )
+    frameWrite = frameWrite.then(async () => {
+      await writeFile(join(frameDir, name), Buffer.from(params.data, 'base64'))
+      await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2))
+    })
     void windowRef?.webContents.debugger
       .sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId })
       .catch((error: unknown) => errors.push(`screencast acknowledgement failed: ${String(error)}`))
@@ -293,6 +303,13 @@ async function journey() {
   } catch (error) {
     errors.push(error instanceof Error ? (error.stack ?? error.message) : String(error))
     const { writeFile } = await import('node:fs/promises')
+    await frameWrite.catch((frameError: unknown) =>
+      errors.push(`frame preservation failed: ${String(frameError)}`),
+    )
+    await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2)).catch(
+      (frameError: unknown) =>
+        errors.push(`frame manifest preservation failed: ${String(frameError)}`),
+    )
     await writeFile(
       join(evidence, 'outcomes.json'),
       JSON.stringify(

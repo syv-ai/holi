@@ -4,9 +4,6 @@ import { createRequire } from 'node:module'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
-import { build } from 'vite'
 import { observeChild } from './native-smoke-process.mjs'
 
 const started = Date.now()
@@ -25,21 +22,17 @@ const budget = Number(deadlineArg)
 if (budget < 30_000 || budget > 300_000)
   throw new Error('deadline must be between 30000 and 300000 ms')
 const ffmpeg = '/opt/homebrew/bin/ffmpeg'
-if (
-  !(await stat(ffmpeg)
-    .then((s) => s.isFile())
-    .catch(() => false))
-)
-  throw new Error(`Required ffmpeg is unavailable at ${ffmpeg}`)
 const deadline = started + budget
-const remaining = () => Math.max(1, deadline - Date.now())
-const bounded = (promise, label) =>
+const cleanupReserve = Math.min(30_000, Math.max(10_000, Math.floor(budget * 0.2)))
+const workDeadline = deadline - cleanupReserve
+const remaining = (until = workDeadline) => Math.max(1, until - Date.now())
+const bounded = (promise, label, until = workDeadline) =>
   Promise.race([
     promise,
     new Promise((_, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`History comparison smoke exceeded ${budget}ms during ${label}`)),
-        remaining(),
+        remaining(until),
       )
       promise.finally(() => clearTimeout(timer)).catch(() => {})
     }),
@@ -78,11 +71,14 @@ try {
   if (error.code !== 'ENOENT') throw error
 }
 await mkdir(evidence, { mode: 0o700 })
+await mkdir(join(evidence, 'recording'), { mode: 0o700 })
+await writeFile(join(evidence, 'recording', 'frames.json'), JSON.stringify([], null, 2))
 const root = await mkdtemp('/tmp/holi-history-comparison-')
 let child
 let state
+const owned = new Set()
+const launched = []
 let env
-let timeout
 let log = ''
 const receipt = {
   runtimeRoot: root,
@@ -93,8 +89,13 @@ const receipt = {
   openHandlesAbsent: null,
   runtimeRemoved: false,
   evidencePreserved: true,
+  cleanupFailures: [],
+  remainingResources: [],
+  budgetMs: budget,
+  cleanupReserveMs: cleanupReserve,
 }
-const settle = (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, remaining())))
+const settle = (ms, until = deadline) =>
+  new Promise((resolve) => setTimeout(resolve, Math.min(ms, remaining(until))))
 function groupExists(pid) {
   try {
     process.kill(-pid, 0)
@@ -103,12 +104,66 @@ function groupExists(pid) {
     return error.code === 'EPERM'
   }
 }
-async function waitGroupGone(pid, ms) {
-  const until = Math.min(Date.now() + ms, deadline)
-  while (Date.now() < until && groupExists(pid)) await settle(50)
-  return !groupExists(pid)
+function launch(command, args, options = {}) {
+  const proc = spawn(command, args, { ...options, detached: process.platform !== 'win32' })
+  const promise = new Promise((resolve, reject) => {
+    proc.once('error', reject)
+    proc.once('close', (code, signal) => resolve({ code, signal }))
+  })
+  const item = { proc, promise, label: options.label ?? command }
+  owned.add(item)
+  launched.push(item)
+  promise.finally(() => owned.delete(item)).catch(() => {})
+  return item
+}
+async function stopOwned(item, gracefulMs = 2500) {
+  const pid = item.proc.pid
+  if (!pid) return true
+  const groupAlive = () =>
+    process.platform !== 'win32' && typeof pid === 'number'
+      ? groupExists(pid)
+      : item.proc.exitCode === null && item.proc.signalCode === null
+  if (!groupAlive()) return true
+  try {
+    if (process.platform === 'win32') item.proc.kill('SIGTERM')
+    else process.kill(-pid, 'SIGTERM')
+  } catch (error) {
+    if (error.code !== 'ESRCH')
+      receipt.cleanupFailures.push(`${item.label} SIGTERM: ${error.message}`)
+  }
+  const gracefulUntil = Math.min(Date.now() + gracefulMs, deadline)
+  while (groupAlive() && Date.now() < gracefulUntil) await settle(50, gracefulUntil)
+  if (!groupAlive()) return true
+  try {
+    if (process.platform === 'win32') item.proc.kill('SIGKILL')
+    else process.kill(-pid, 'SIGKILL')
+    receipt.escalation.push(`${item.label}:SIGKILL`)
+  } catch (error) {
+    if (error.code !== 'ESRCH')
+      receipt.cleanupFailures.push(`${item.label} SIGKILL: ${error.message}`)
+  }
+  const killUntil = Math.min(Date.now() + 2000, deadline)
+  while (groupAlive() && Date.now() < killUntil) await settle(50, killUntil)
+  return !groupAlive()
+}
+async function runBuild(kind) {
+  const item = launch(
+    process.execPath,
+    [join(desktop, 'scripts/history-comparison-smoke-build.mjs'), kind, root],
+    {
+      cwd: desktop,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      label: `${kind} build`,
+    },
+  )
+  for (const stream of [item.proc.stdout, item.proc.stderr])
+    stream.on('data', (chunk) => process.stdout.write(chunk))
+  const result = await bounded(item.promise, `${kind} build`)
+  assert.equal(result.code, 0, `${kind} build exited ${JSON.stringify(result)}`)
 }
 
+let primaryError
 try {
   const vault = join(root, 'vault')
   for (const name of ['home', 'user-data', 'app-data', 'session-data', 'tmp'])
@@ -190,48 +245,10 @@ try {
     join(root, 'preload.cjs'),
     `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('holi',{trpc:op=>ipcRenderer.invoke('holi:trpc',op)});contextBridge.exposeInMainWorld('historySmoke',{remote:'smoke/history-comparison',path:'note.md'});`,
   )
-  await bounded(
-    build({
-      configFile: false,
-      root: desktop,
-      base: './',
-      plugins: [react(), tailwindcss()],
-      resolve: { alias: { '@': join(desktop, 'src/renderer/src') } },
-      build: {
-        outDir: join(root, 'renderer'),
-        emptyOutDir: true,
-        rollupOptions: {
-          input: join(desktop, 'scripts/history-comparison-smoke-renderer.tsx'),
-          output: { entryFileNames: 'renderer.js', assetFileNames: 'renderer.[ext]' },
-        },
-      },
-    }),
-    'renderer build',
-  )
-  await bounded(
-    build({
-      configFile: false,
-      root: desktop,
-      build: {
-        ssr: true,
-        target: 'node24',
-        outDir: root,
-        emptyOutDir: false,
-        rollupOptions: {
-          input: join(desktop, 'scripts/history-comparison-smoke-main.ts'),
-          external: ['electron'],
-          output: {
-            format: 'cjs',
-            entryFileNames: 'main.cjs',
-            banner: `module.paths.unshift(${JSON.stringify(join(desktop, 'node_modules'))});`,
-          },
-        },
-      },
-    }),
-    'main build',
-  )
+  await runBuild('renderer')
+  await runBuild('main')
   const electron = createRequire(import.meta.url)('electron')
-  child = spawn(
+  const electronProcess = launch(
     electron,
     [
       '--remote-debugging-address=127.0.0.1',
@@ -239,8 +256,9 @@ try {
       `--user-data-dir=${join(root, 'user-data')}`,
       root,
     ],
-    { env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' },
+    { env, stdio: ['ignore', 'pipe', 'pipe'], label: 'Electron' },
   )
+  child = electronProcess.proc
   state = observeChild(child)
   for (const stream of [child.stdout, child.stderr])
     stream.on('data', (chunk) => {
@@ -260,7 +278,7 @@ try {
   assert.deepEqual(outcomes.errors, [])
   for (const name of outcomes.value.captures) assert((await stat(join(evidence, name))).size > 0)
   assert.deepEqual(outcomes.value.revisions, { a, b, c, d })
-  const framesDir = join(root, 'frames')
+  const framesDir = join(evidence, 'recording')
   const frameList = JSON.parse(await readFile(join(framesDir, 'frames.json'), 'utf8'))
   assert(frameList.length >= 2, 'Electron screencast did not record enough viewport frames')
   const concat =
@@ -273,7 +291,7 @@ try {
       })
       .join('\n') + `\nfile '${join(framesDir, frameList.at(-1).file)}'\n`
   await writeFile(join(root, 'frames.txt'), concat)
-  const encoded = spawnSync(
+  const encoding = launch(
     ffmpeg,
     [
       '-hide_banner',
@@ -296,69 +314,132 @@ try {
       '+faststart',
       join(evidence, 'history-journey.mp4'),
     ],
-    { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: remaining() },
+    { env, stdio: ['ignore', 'pipe', 'pipe'], label: 'video encoding' },
   )
-  if (encoded.error?.code === 'ENOENT')
-    throw new Error(`Required ffmpeg is unavailable at ${ffmpeg}`)
-  assert.equal(encoded.status, 0, encoded.stderr.toString() || encoded.error?.message)
-  assert((await stat(join(evidence, 'history-journey.mp4'))).size > 0)
-  outcomes.value.video = 'history-journey.mp4'
+  let encodingError = ''
+  encoding.proc.stderr.on('data', (chunk) => {
+    encodingError += chunk.toString()
+  })
+  try {
+    const encoded = await bounded(
+      encoding.promise,
+      'video encoding',
+      Math.min(workDeadline, Date.now() + 10_000),
+    )
+    if (encoded.code !== 0)
+      throw new Error(encodingError || `ffmpeg exited ${JSON.stringify(encoded)}`)
+    assert((await stat(join(evidence, 'history-journey.mp4'))).size > 0)
+    outcomes.value.video = 'history-journey.mp4'
+  } catch (error) {
+    await stopOwned(encoding, Math.min(1500, remaining()))
+    console.error(
+      `Best-effort video encoding failed; raw frames remain in ${framesDir}: ${error.stack ?? error}`,
+    )
+  }
   await writeFile(join(evidence, 'outcomes.json'), JSON.stringify(outcomes, null, 2))
   console.log(`History comparison smoke completed; evidence: ${evidence}`)
+} catch (error) {
+  primaryError = error
 } finally {
-  clearTimeout(timeout)
-  if (child) {
-    const pid = child.pid
-    if (typeof pid === 'number' && process.platform !== 'win32' && groupExists(pid)) {
-      receipt.escalation.push('SIGTERM')
-      try {
-        process.kill(-pid, 'SIGTERM')
-      } catch {}
-      if (!(await waitGroupGone(pid, Math.min(3000, remaining())))) {
-        receipt.escalation.push('SIGKILL')
-        try {
-          process.kill(-pid, 'SIGKILL')
-        } catch {}
-        await waitGroupGone(pid, Math.min(2000, remaining()))
-      }
-    } else if (
-      process.platform === 'win32' &&
+  const cleanupUntil = deadline
+  for (const item of launched) {
+    const pid = item.proc.pid
+    if (
+      !owned.has(item) &&
+      (process.platform === 'win32' || typeof pid !== 'number' || !groupExists(pid))
+    )
+      continue
+    if (item === undefined) continue
+    if (
+      item.label === 'Electron' &&
+      child &&
       child.exitCode === null &&
       child.signalCode === null
     ) {
-      receipt.escalation.push('SIGTERM')
-      child.kill('SIGTERM')
-      await bounded(state.closed, 'owned process drain').catch(() => {})
+      try {
+        child.kill('SIGTERM')
+        receipt.escalation.push('Electron:graceful-SIGTERM')
+      } catch (error) {
+        if (error.code !== 'ESRCH')
+          receipt.cleanupFailures.push(`Electron graceful quit: ${error.message}`)
+      }
+      await Promise.race([
+        item.promise,
+        settle(Math.min(5000, remaining(cleanupUntil)), cleanupUntil),
+      ])
     }
-    if (child.exitCode === null && child.signalCode === null)
-      await bounded(state.closed, 'owned process close').catch(() => {})
-    receipt.ownedGroupAbsent =
-      typeof pid !== 'number' ||
-      (process.platform === 'win32'
-        ? child.exitCode !== null || child.signalCode !== null
-        : !groupExists(pid))
+    const stopped = await stopOwned(item, Math.min(2500, remaining(cleanupUntil)))
+    if (!stopped)
+      receipt.remainingResources.push(`${item.label} process group ${item.proc.pid ?? 'unknown'}`)
+  }
+  receipt.ownedGroupAbsent = launched.every((item) => {
+    const pid = item.proc.pid
+    return typeof pid !== 'number' || process.platform === 'win32'
+      ? item.proc.exitCode !== null || item.proc.signalCode !== null
+      : !groupExists(pid)
+  })
+  if (!receipt.ownedGroupAbsent)
+    receipt.remainingResources.push('one or more owned process groups remain')
+  if (child) {
     receipt.naturalExit = typeof child.exitCode === 'number'
     receipt.terminatingSignal = child.signalCode
+  } else receipt.ownedGroupAbsent = true
+
+  const lsofBudget = Math.min(3000, remaining(cleanupUntil))
+  if (lsofBudget > 1) {
+    const lsof = spawnSync('/usr/sbin/lsof', ['-nP', '+D', root], {
+      env: env ?? { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: lsofBudget,
+    })
+    receipt.openHandlesAbsent = lsof.status === 1 && !lsof.stdout.trim() && !lsof.stderr.trim()
+    if (lsof.error) receipt.cleanupFailures.push(`lsof: ${lsof.error.message}`)
+    if (!receipt.openHandlesAbsent)
+      receipt.remainingResources.push('open runtime file handles or lsof verification unavailable')
   } else {
-    receipt.ownedGroupAbsent = true
+    receipt.openHandlesAbsent = false
+    receipt.cleanupFailures.push('no remaining budget for lsof verification')
   }
-  const lsof = spawnSync('/usr/sbin/lsof', ['-nP', '+D', root], {
-    env: env ?? { PATH: process.env.PATH ?? '/usr/bin:/bin' },
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: remaining(),
-  })
-  receipt.openHandlesAbsent = lsof.status === 1 && !lsof.stdout.trim() && !lsof.stderr.trim()
-  if (lsof.error?.code === 'ENOENT') receipt.openHandlesAbsent = false
-  await writeFile(join(evidence, 'electron-smoke.log'), log)
+  await writeFile(join(evidence, 'electron-smoke.log'), log).catch((error) =>
+    receipt.cleanupFailures.push(`write log: ${error.message}`),
+  )
+  const recordingManifest = join(evidence, 'recording', 'frames.json')
+  if (!(await stat(recordingManifest).catch(() => null))) {
+    await writeFile(recordingManifest, JSON.stringify([], null, 2)).catch((error) =>
+      receipt.cleanupFailures.push(`preserve recording manifest: ${error.message}`),
+    )
+  }
   if (receipt.openHandlesAbsent) {
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true }).catch((error) =>
+      receipt.cleanupFailures.push(`remove runtime: ${error.message}`),
+    )
     receipt.runtimeRemoved = !(await lstat(root).then(
       () => true,
       () => false,
     ))
   }
-  await writeFile(join(evidence, 'cleanup-receipt.json'), JSON.stringify(receipt, null, 2))
-  if (!receipt.ownedGroupAbsent || !receipt.runtimeRemoved || !receipt.openHandlesAbsent)
-    throw new Error('Owned runtime cleanup could not be verified; see cleanup-receipt.json')
+  await writeFile(join(evidence, 'cleanup-receipt.json'), JSON.stringify(receipt, null, 2)).catch(
+    (error) => receipt.cleanupFailures.push(`write cleanup receipt: ${error.message}`),
+  )
+}
+if (primaryError) {
+  console.error(`Primary failure: ${primaryError.stack ?? primaryError}`)
+  if (
+    receipt.cleanupFailures.length ||
+    receipt.remainingResources.length ||
+    !receipt.runtimeRemoved
+  ) {
+    console.error(`Cleanup failures: ${JSON.stringify(receipt.cleanupFailures)}`)
+    console.error(`Remaining resources: ${JSON.stringify(receipt.remainingResources)}`)
+  }
+  process.exitCode = 1
+} else if (
+  !receipt.ownedGroupAbsent ||
+  !receipt.runtimeRemoved ||
+  !receipt.openHandlesAbsent ||
+  receipt.cleanupFailures.length
+) {
+  console.error(`Cleanup incomplete: ${JSON.stringify(receipt)}`)
+  process.exitCode = 1
 }

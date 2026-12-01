@@ -1,21 +1,15 @@
+import { act } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
+import type { inferRouterInputs, inferRouterOutputs } from '@trpc/server'
+import type { AppRouter } from '../../../../../main/router'
 
-type ComparisonResult =
-  | { kind: 'text'; before: string; after: string }
-  | { kind: 'unavailable'; reason: 'missing' | 'unsupported' | 'limit' | 'error' }
+type ComparisonInput = inferRouterInputs<AppRouter>['history']['compareRevisions']
+type ComparisonResult = inferRouterOutputs<AppRouter>['history']['compareRevisions']
 
 const { compareQuery } = vi.hoisted(() => ({
-  compareQuery:
-    vi.fn<
-      (input: {
-        remote: string
-        path: string
-        before: string
-        after: string
-      }) => Promise<ComparisonResult>
-    >(),
+  compareQuery: vi.fn<(input: ComparisonInput) => Promise<ComparisonResult>>(),
 }))
 vi.mock('@/lib/trpc', () => ({ trpc: { history: { compareRevisions: { query: compareQuery } } } }))
 
@@ -108,8 +102,34 @@ it('distinguishes unchanged content, unavailable revisions, and retryable failur
   await user.click(await screen.findByRole('option', { name: /Intermediate edit/ }))
   expect(await screen.findByText('Comparison unavailable')).toBeTruthy()
 
-  compareQuery.mockRejectedValueOnce(new Error('temporary comparison failure'))
+  compareQuery.mockResolvedValueOnce({ kind: 'unavailable', reason: 'error' })
   await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Initial version/ }))
+  expect(await screen.findByText('The revisions could not be read.')).toBeTruthy()
+  compareQuery.mockResolvedValueOnce({
+    kind: 'text',
+    before: 'recovered old',
+    after: 'recovered backend read',
+  })
+  await user.click(screen.getByRole('button', { name: /retry/i }))
+  expect(await screen.findByText('recovered backend read')).toBeTruthy()
+
+  compareQuery.mockResolvedValueOnce({ kind: 'unavailable', reason: 'stale' })
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Intermediate edit/ }))
+  expect(
+    await screen.findByText('The active vault changed before the comparison finished.'),
+  ).toBeTruthy()
+  compareQuery.mockResolvedValueOnce({
+    kind: 'text',
+    before: 'recovered old',
+    after: 'recovered new',
+  })
+  await user.click(screen.getByRole('button', { name: /retry/i }))
+  expect(await screen.findByText('recovered new')).toBeTruthy()
+
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  compareQuery.mockRejectedValueOnce(new Error('temporary comparison failure'))
   await user.click(await screen.findByRole('option', { name: /Initial version/ }))
   expect(await screen.findByText('temporary comparison failure')).toBeTruthy()
   compareQuery.mockResolvedValueOnce({ kind: 'text', before: 'old', after: 'new' })
@@ -131,7 +151,9 @@ it('ignores a prior endpoint response when the selected revision changes', async
   await user.click(await screen.findByRole('option', { name: /Intermediate edit/ }))
   expect(await screen.findByText('current after')).toBeTruthy()
 
-  resolveFirst({ kind: 'text', before: 'stale before', after: 'stale after' })
+  await act(async () => {
+    resolveFirst({ kind: 'text', before: 'stale before', after: 'stale after' })
+  })
   expect(screen.queryByText('stale after')).toBeNull()
   expect(screen.getByText('current after')).toBeTruthy()
 })
@@ -153,7 +175,9 @@ it('rejects responses from an old path and an A-to-B-to-A vault transition', asy
     </Provider>,
   )
   expect(await screen.findByText('path result')).toBeTruthy()
-  resolvePath({ kind: 'text', before: 'stale path', after: 'stale path result' })
+  await act(async () => {
+    resolvePath({ kind: 'text', before: 'stale path', after: 'stale path result' })
+  })
   expect(screen.queryByText('stale path result')).toBeNull()
 
   compareQuery
@@ -164,6 +188,8 @@ it('rejects responses from an old path and an A-to-B-to-A vault transition', asy
   view.store.set(activeRemoteAtom, 'other/repo')
   view.store.set(activeRemoteAtom, 'owner/repo')
   expect(await screen.findByText('vault result')).toBeTruthy()
-  resolveVault({ kind: 'text', before: 'stale vault', after: 'stale vault result' })
+  await act(async () => {
+    resolveVault({ kind: 'text', before: 'stale vault', after: 'stale vault result' })
+  })
   expect(screen.queryByText('stale vault result')).toBeNull()
 })
