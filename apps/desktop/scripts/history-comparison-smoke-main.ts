@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { join } from 'node:path'
+import { app, BrowserWindow, ipcMain, session } from 'electron'
+import { compareRevisions } from '../src/main/vault/compare-revisions'
+
+const exec = promisify(execFile)
+const root = process.env.HOLI_HISTORY_ROOT!
+const evidence = process.env.HOLI_HISTORY_EVIDENCE!
+const vault = join(root, 'vault')
+const remote = 'smoke/history-comparison'
+const allowed = new Set([
+  'history.list',
+  'history.fileDiff',
+  'history.compareRevisions',
+  'github.fileContributors',
+])
+const denied: string[] = []
+const errors: string[] = []
+let windowRef: BrowserWindow | null = null
+
+async function git(args: string[]) {
+  const { stdout } = await exec('git', args, {
+    cwd: vault,
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: join(root, 'gitconfig'),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_TERMINAL_PROMPT: '0',
+    },
+    maxBuffer: 1024 * 1024,
+  })
+  return stdout.trim()
+}
+
+async function history(path: string) {
+  const raw = await git([
+    'log',
+    '--follow',
+    '--format=%H%x00%aI%x00%an%x00%s',
+    '--numstat',
+    '--',
+    path,
+  ])
+  return raw
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, date, author, subject] = line.split('\0')
+      return { sha, date, author, subject, added: 0, removed: 0 }
+    })
+    .filter((row) => row.sha && /^[0-9a-f]{40,64}$/i.test(row.sha))
+}
+
+async function readFileAt(path: string, sha: string) {
+  try {
+    return await git(['show', `${sha}:${path}`])
+  } catch {
+    return ''
+  }
+}
+
+async function dispatch(
+  event: Electron.IpcMainInvokeEvent,
+  op: { path: string; type: string; input: any },
+) {
+  if (!windowRef || windowRef.isDestroyed() || event.sender !== windowRef.webContents)
+    throw new Error('Unauthorized smoke sender')
+  if (op.type !== 'query' || !allowed.has(op.path))
+    throw new Error(`Denied smoke RPC: ${op.type} ${op.path}`)
+  const input = op.input ?? {}
+  if (op.path === 'github.fileContributors') return { ok: true, data: [] }
+  if (op.path === 'history.list') {
+    assert.equal(typeof input.path, 'string')
+    return { ok: true, data: await history(input.path) }
+  }
+  if (op.path === 'history.fileDiff') {
+    assert.equal(typeof input.path, 'string')
+    assert.match(input.sha, /^[0-9a-f]{40,64}$/i)
+    const [parent] = (await git(['rev-list', '--parents', '-n', '1', input.sha]))
+      .split(' ')
+      .slice(1)
+    return {
+      ok: true,
+      data: {
+        before: parent ? await readFileAt(input.path, parent) : '',
+        after: await readFileAt(input.path, input.sha),
+      },
+    }
+  }
+  if (op.path === 'history.compareRevisions') {
+    assert.equal(input.remote, remote)
+    const data = await compareRevisions(vault, input.path, input.before, input.after)
+    return { ok: true, data }
+  }
+  throw new Error(`Denied smoke RPC: ${op.path}`)
+}
+
+ipcMain.handle('holi:trpc', dispatch)
+async function run() {
+  app.setName('Holi history comparison smoke')
+  app.setPath('appData', join(root, 'app-data'))
+  app.setPath('userData', join(root, 'user-data'))
+  app.setPath('sessionData', join(root, 'session-data'))
+  await app.whenReady()
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    if (/^(file|data|devtools):/.test(details.url)) return callback({})
+    denied.push(details.url)
+    callback({ cancel: true })
+  })
+  windowRef = new BrowserWindow({
+    width: 1100,
+    height: 820,
+    show: true,
+    webPreferences: {
+      preload: join(root, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+  windowRef.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  windowRef.webContents.on('will-navigate', (event) => event.preventDefault())
+  windowRef.webContents.on('console-message', (_event, level, message) => {
+    if (level === 'error') errors.push(message)
+  })
+  windowRef.webContents.on('render-process-gone', (_event, details) =>
+    errors.push(`renderer gone: ${details.reason}`),
+  )
+  await windowRef.loadFile(join(root, 'renderer.html'))
+  void journey()
+}
+
+async function waitFor(expression: string, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (
+      windowRef &&
+      !windowRef.isDestroyed() &&
+      (await windowRef.webContents.executeJavaScript(`Boolean(${expression})`))
+    )
+      return
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error(`Timed out waiting for ${expression}`)
+}
+
+async function click(label: string) {
+  const target = await windowRef!.webContents.executeJavaScript(
+    `(()=>{const e=${JSON.stringify(label)}==='Archived file history'?document.querySelector('section[aria-label="Archived file history"] button[aria-label="History"]'):[...document.querySelectorAll('button,[role=button],[role=combobox],[role=option]')].find(x=>x.getAttribute('aria-label')===${JSON.stringify(label)}||x.innerText.trim()===${JSON.stringify(label)}||x.innerText.includes(${JSON.stringify(label)}));if(!e)throw Error('missing click target '+${JSON.stringify(label)});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+  )
+  windowRef!.webContents.sendInputEvent({ type: 'mouseMove', x: target.x, y: target.y })
+  windowRef!.webContents.sendInputEvent({
+    type: 'mouseDown',
+    x: target.x,
+    y: target.y,
+    button: 'left',
+    clickCount: 1,
+  })
+  windowRef!.webContents.sendInputEvent({
+    type: 'mouseUp',
+    x: target.x,
+    y: target.y,
+    button: 'left',
+    clickCount: 1,
+  })
+}
+
+async function capture(name: string) {
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(join(evidence, name), (await windowRef!.capturePage()).toPNG())
+}
+
+async function journey() {
+  const captures: string[] = []
+  const checks: string[] = []
+  try {
+    await waitFor(`document.querySelector('button[aria-label="History"]')`)
+    await click('History')
+    await waitFor(`document.body.innerText.includes('revision D')`)
+    await click('revision C')
+    await waitFor(`document.body.innerText.includes('All commits')`)
+    await click('Compare revisions')
+    await waitFor(`document.body.innerText.includes('Choose a revision to compare')`)
+    checks.push('production-history-entry-and-commit-detail')
+    await capture('history-empty-from-light.png')
+    captures.push('history-empty-from-light.png')
+    await windowRef!.webContents.executeJavaScript(
+      `document.documentElement.setAttribute('data-theme','dark')`,
+    )
+    await capture('history-empty-from-dark.png')
+    captures.push('history-empty-from-dark.png')
+    await windowRef!.webContents.executeJavaScript(
+      `document.documentElement.setAttribute('data-theme','light')`,
+    )
+    await click('From revision')
+    await waitFor(`document.querySelector('[role="option"]')`)
+    await click('revision A')
+    await waitFor(
+      `document.body.innerText.includes('Third version') && document.body.innerText.includes('First version')`,
+    )
+    checks.push('non-adjacent-A-to-C-comparison-while-HEAD-is-D')
+    await capture('history-a-to-c-light.png')
+    captures.push('history-a-to-c-light.png')
+    await windowRef!.webContents.executeJavaScript(
+      `document.documentElement.setAttribute('data-theme','dark')`,
+    )
+    await capture('history-a-to-c-dark.png')
+    captures.push('history-a-to-c-dark.png')
+    await windowRef!.webContents.executeJavaScript(
+      `document.documentElement.setAttribute('data-theme','light')`,
+    )
+    await click('File at this commit')
+    await waitFor(`document.body.innerText.includes('Third version')`)
+    checks.push('ordinary-commit-file-mode-works')
+    await click('Archived file history')
+    await waitFor(`document.body.innerText.includes('revision B')`)
+    await click('revision B')
+    await waitFor(`document.body.innerText.includes('All commits')`)
+    await click('Compare revisions')
+    await click('From revision')
+    await waitFor(`document.querySelector('[role="option"]')`)
+    await click('revision A')
+    await waitFor(`document.body.innerText.includes('Comparison unavailable')`)
+    const comparison = await compareRevisions(vault, 'archived.md', revisions.a, revisions.b)
+    assert.deepEqual(comparison, { kind: 'unavailable', reason: 'missing' })
+    checks.push('deleted-historical-path-renders-honest-unavailable')
+    assert.deepEqual(denied, [])
+    assert.deepEqual(errors, [])
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(
+      join(evidence, 'outcomes.json'),
+      JSON.stringify(
+        {
+          value: { ok: true, checks, captures, revisions },
+          denied,
+          errors,
+          electron: process.versions.electron,
+          chromium: process.versions.chrome,
+        },
+        null,
+        2,
+      ),
+    )
+    await app.quit()
+  } catch (error) {
+    errors.push(error instanceof Error ? (error.stack ?? error.message) : String(error))
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(
+      join(evidence, 'outcomes.json'),
+      JSON.stringify(
+        { value: { ok: false, checks, captures, revisions }, denied, errors },
+        null,
+        2,
+      ),
+    )
+    app.exit(1)
+  }
+}
+
+const revisions = JSON.parse(process.env.HOLI_HISTORY_REVISIONS!) as {
+  a: string
+  b: string
+  c: string
+  d: string
+}
+
+void run().catch((error: unknown) => {
+  console.error(error)
+  app.exit(1)
+})
