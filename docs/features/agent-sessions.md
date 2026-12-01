@@ -607,10 +607,10 @@ commit per file. An overlapped turn says so; an unreachable range says its histo
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in
 view. The sync side is in [vaults-sync.md](vaults-sync.md).
 
-**Leaving a vault stops its sessions.** A vault switch, adding a vault, and quitting Holi each
-`claude stop` the vault's live sessions, asking first if one is working or needs you (the agent's
-`leaveGuard` and quit guard), then close
-every terminal; closing the vault deletes its `bridge.local.env`. The conversations stay in the agent list, except a session
+**Display changes keep sessions running.** Switching the displayed vault or adding another
+vault does not stop existing sessions. Stop ends a session explicitly. Removing its vault
+or quitting Holi stops that vault’s live sessions and closes their terminals; quit guards
+still apply. Closing the runtime deletes its `bridge.local.env`. The conversations stay in the agent list, except a session
 Holi started with no prompt that never had a turn: it is `claude rm`'d, since it would sit there
 as a nameless row that resumes blank. That is Holi's own record (a turn hook, or the listing
 showing it busy, crosses it off), so a session resumed from the list is never removed.
