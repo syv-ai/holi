@@ -133,6 +133,7 @@ export function createIOSAcceptanceSession({
   let poisoned = false
   let inFlight
   let inFlightDone
+  let inFlightController
   let closePromise
   let launchAttempts = 0
   let confirmedLaunches = 0
@@ -203,8 +204,8 @@ export function createIOSAcceptanceSession({
       const launchedPid = await launch({ runId, generation: thisGeneration, root })
       if (!Number.isSafeInteger(launchedPid) || launchedPid < 1)
         throw new Error('Invalid iOS acceptance process identity')
-      await waitReady(launchedPid, thisGeneration, signal)
       pid = launchedPid
+      await waitReady(launchedPid, thisGeneration, signal)
       confirmedLaunches++
       event('launch-confirmed', { generation: thisGeneration, pid })
     } catch (error) {
@@ -216,7 +217,7 @@ export function createIOSAcceptanceSession({
   const cleanup = async (requestFiles) => {
     await Promise.all(requestFiles.map((file) => rm(file, { force: true })))
   }
-  const dispatch = async (command, { caseId, credential, signal: abortSignal } = {}) => {
+  const dispatch = async (command, { caseId, credential, signal: abortSignal } = {}, observer) => {
     ensureUsable()
     if (!CASE_ID.test(caseId ?? '')) throw new Error('Invalid iOS acceptance case id')
     validateCommand(command)
@@ -226,12 +227,19 @@ export function createIOSAcceptanceSession({
       throw new Error('iOS acceptance credential exceeds size limit')
     if (inFlight) throw new Error('Only one iOS acceptance request may be in flight')
     inFlight = true
+    const controller = new AbortController()
+    inFlightController = controller
+    const relayAbort = () => controller.abort(abortSignal.reason)
+    if (abortSignal?.aborted) relayAbort()
+    else abortSignal?.addEventListener('abort', relayAbort, { once: true })
     let finish
     inFlightDone = new Promise((resolve) => {
       finish = resolve
     })
+    let monitorPromise
+    let observerPromise
     try {
-      await start(abortSignal)
+      await start(controller.signal)
       const requestPid = pid
       const requestGeneration = generation
       const seq = ++sequence
@@ -252,48 +260,85 @@ export function createIOSAcceptanceSession({
         if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES)
           throw new Error('iOS acceptance request too large')
         await writeAtomic(path.request, body)
-        const until = Date.now() + requestTimeoutMs
-        while (Date.now() < until) {
-          if (abortSignal?.aborted) throw abortSignal.reason ?? new Error('Operation aborted')
-          const responseText = await readOwnedFile(path.response, MAX_MESSAGE_BYTES)
-          if (responseText !== undefined) {
-            let response
-            try {
-              response = JSON.parse(responseText)
-            } catch {
-              throw new Error('Invalid iOS acceptance response')
+        const monitor = async () => {
+          const until = Date.now() + requestTimeoutMs
+          while (Date.now() < until) {
+            if (controller.signal.aborted)
+              throw controller.signal.reason ?? new Error('Operation aborted')
+            const responseText = await readOwnedFile(path.response, MAX_MESSAGE_BYTES)
+            if (responseText !== undefined) {
+              let response
+              try {
+                response = JSON.parse(responseText)
+              } catch {
+                throw new Error('Invalid iOS acceptance response')
+              }
+              response = responseIdentity(response, {
+                runId,
+                generation: requestGeneration,
+                sequence: seq,
+                caseId,
+                pid: requestPid,
+              })
+              await rm(path.response, { force: true })
+              if (!response.ok)
+                throw new Error(
+                  typeof response.error === 'string'
+                    ? response.error
+                    : 'iOS acceptance request failed',
+                )
+              return response.result
             }
-            response = responseIdentity(response, {
-              runId,
-              generation: requestGeneration,
-              sequence: seq,
-              caseId,
-              pid: requestPid,
-            })
-            await rm(path.response, { force: true })
-            if (!response.ok)
-              throw new Error(
-                typeof response.error === 'string'
-                  ? response.error
-                  : 'iOS acceptance request failed',
-              )
-            warmRequests++
-            event('request-completed', { sequence: seq, caseId })
-            return response.result
+            if (!(await signalAlive(requestPid)))
+              throw new Error('iOS acceptance process exited during request')
+            await delay(25, undefined, { signal: controller.signal })
           }
-          if (!(await signalAlive(requestPid)))
-            throw new Error('iOS acceptance process exited during request')
-          await delay(25, undefined, { signal: abortSignal })
+          throw new Error('Timed out waiting for iOS acceptance response')
         }
-        throw new Error('Timed out waiting for iOS acceptance response')
+        monitorPromise = monitor()
+        if (!observer) {
+          const result = await monitorPromise
+          warmRequests++
+          event('request-completed', { sequence: seq, caseId })
+          return result
+        }
+        const active = {
+          pid: requestPid,
+          generation: requestGeneration,
+          runId,
+          caseId,
+          signal: controller.signal,
+        }
+        observerPromise = Promise.resolve().then(() => observer(active))
+        const first = await Promise.race([
+          monitorPromise.then((result) => ({ kind: 'response', result })),
+          observerPromise.then((checkpoint) => ({ kind: 'checkpoint', checkpoint })),
+        ])
+        if (first.kind === 'response')
+          throw new Error('Interrupt response arrived before checkpoint observation')
+        if (!first.checkpoint) throw new Error('Interrupt checkpoint was not observed')
+        await terminate({ pid: requestPid, reason: 'acceptance-interrupt' })
+        pid = undefined
+        verifiedDeaths++
+        interruptedRequests++
+        event('process-interrupted', { generation: requestGeneration, pid: requestPid, caseId })
+        controller.abort(new Error('Expected process interruption'))
+        await Promise.allSettled([monitorPromise, observerPromise])
+        return { checkpoint: first.checkpoint, interruptedPid: requestPid }
       } catch (error) {
-        poisoned = true
-        event('request-failed', { sequence, caseId })
+        if (!observer || !controller.signal.aborted) {
+          poisoned = true
+          event(observer ? 'interrupt-failed' : 'request-failed', { sequence: seq, caseId })
+        }
         throw error
       } finally {
+        controller.abort(new Error('Request finished'))
+        await Promise.allSettled([monitorPromise, observerPromise])
         await cleanup([path.request, path.credential])
       }
     } finally {
+      abortSignal?.removeEventListener('abort', relayAbort)
+      inFlightController = undefined
       inFlight = false
       finish()
     }
@@ -302,36 +347,18 @@ export function createIOSAcceptanceSession({
     request(command, options) {
       return dispatch(command, options)
     },
-    async interrupt(command, { caseId, credential, observeCheckpoint, signal: abortSignal } = {}) {
+    interrupt(command, { caseId, credential, observeCheckpoint, signal: abortSignal } = {}) {
       ensureUsable()
       if (typeof observeCheckpoint !== 'function')
         throw new Error('Checkpoint observer is required')
-      if (inFlight) throw new Error('Only one iOS acceptance request may be in flight')
-      let active
-      try {
-        await start(abortSignal)
-        active = { pid, generation, runId, caseId }
-        const resultPromise = dispatch(command, { caseId, credential, signal: abortSignal })
-        const checkpointPromise = Promise.resolve().then(() => observeCheckpoint(active))
-        const [checkpoint, result] = await Promise.all([checkpointPromise, resultPromise])
-        if (!checkpoint) throw new Error('Interrupt checkpoint was not observed')
-        await terminate({ pid: active.pid, reason: 'acceptance-interrupt' })
-        pid = undefined
-        verifiedDeaths++
-        interruptedRequests++
-        event('process-interrupted', { generation: active.generation, pid: active.pid, caseId })
-        return { checkpoint, result, interruptedPid: active.pid }
-      } catch (error) {
-        poisoned = true
-        event('interrupt-failed', { caseId })
-        throw error
-      }
+      return dispatch(command, { caseId, credential, signal: abortSignal }, observeCheckpoint)
     },
     close() {
       if (closePromise) return closePromise
+      closed = true
+      inFlightController?.abort(new Error('iOS acceptance session is closing'))
       closePromise = (async () => {
         if (inFlight) await inFlightDone
-        closed = true
         if (pid) {
           const closingPid = pid
           await terminate({ pid: closingPid, reason: 'acceptance-close' })

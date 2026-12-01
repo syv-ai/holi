@@ -21,7 +21,7 @@ async function fixture({ behavior = '' } = {}) {
     const ready = { version: 1, runId, generation, pid: process.pid }
     fs.writeFileSync(path.join(root, 'ready.json'), JSON.stringify(ready))
     let last = 0
-    globalThis.noResponse = ${JSON.stringify(behavior === 'silent')}
+    globalThis.noResponse = ${JSON.stringify(behavior === 'silent' || behavior === 'hold-checkpoint')}
     setInterval(() => {
       let names
       try { names = fs.readdirSync(root) } catch { return }
@@ -33,7 +33,15 @@ async function fixture({ behavior = '' } = {}) {
         try { request = JSON.parse(fs.readFileSync(requestPath, 'utf8')) } catch { continue }
         fs.unlinkSync(requestPath)
         last = request.sequence
-        if (globalThis.noResponse) continue
+        if (globalThis.noResponse) {
+          if (${JSON.stringify(behavior === 'hold-checkpoint')}) {
+            fs.writeFileSync(path.join(root, 'checkpoint.json'), JSON.stringify({
+              version: 1, runId, generation, sequence: request.sequence,
+              caseId: request.caseId, pid: process.pid, persisted: true,
+            }))
+          }
+          continue
+        }
         const response = { version: 1, runId, generation, sequence: request.sequence,
           caseId: request.caseId, pid: process.pid, ok: true, result: request.command.phase }
         const temp = path.join(root, 'response.tmp')
@@ -100,27 +108,42 @@ describe('iOS acceptance session', () => {
     }
   })
 
-  it('interrupts through the mailbox, then launches a new generation only on the next request', async () => {
-    const { session } = await fixture()
+  it('kills a process after its persisted checkpoint without waiting for a response', async () => {
+    const { root, session } = await fixture({ behavior: 'hold-checkpoint' })
     try {
       const stopped = await session.interrupt(
         { phase: 'recovery' },
         {
           caseId: 'kill-recovery',
-          observeCheckpoint: async ({ pid, generation, runId }) => ({
-            pid,
-            generation,
-            runId,
-            persisted: true,
-          }),
+          observeCheckpoint: async (active) => {
+            const until = Date.now() + 1000
+            while (Date.now() < until) {
+              if (active.signal.aborted) throw active.signal.reason
+              try {
+                const checkpoint = JSON.parse(await readFile(join(root, 'checkpoint.json'), 'utf8'))
+                if (
+                  checkpoint.pid === active.pid &&
+                  checkpoint.generation === active.generation &&
+                  checkpoint.runId === active.runId &&
+                  checkpoint.caseId === active.caseId
+                )
+                  return checkpoint
+              } catch {
+                // The checkpoint may not have been published yet.
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5))
+            }
+            throw new Error('checkpoint was not persisted')
+          },
         },
       )
       expect(stopped.checkpoint).toMatchObject({ persisted: true })
-      expect(await session.request({ phase: 'normal' }, { caseId: 'after-kill' })).toBe('normal')
+      expect(stopped.interruptedPid).toBeGreaterThan(0)
       expect(session.summary()).toMatchObject({
-        launchAttempts: 2,
+        launchAttempts: 1,
         verifiedDeaths: 1,
         interruptedRequests: 1,
+        warmRequests: 0,
       })
     } finally {
       await session.close()
@@ -146,6 +169,26 @@ describe('iOS acceptance session', () => {
       ).toThrow()
       await writeFile(pidFile, String(process.pid))
       expect(await readFile(pidFile, 'utf8')).toBe(String(process.pid))
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('closes promptly by aborting and draining an in-flight mailbox request', async () => {
+    const { session } = await fixture({ behavior: 'silent' })
+    const request = session.request({ phase: 'stage' }, { caseId: 'close-inflight' })
+    const outcome = request.then(
+      () => ({ succeeded: true }),
+      (error) => ({ error }),
+    )
+    try {
+      const until = Date.now() + 1000
+      while (!session.summary().pid && Date.now() < until)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(session.summary().pid).toBeGreaterThan(0)
+      await session.close()
+      expect((await outcome).error).toBeInstanceOf(Error)
+      expect(session.summary()).toMatchObject({ closed: true, pid: undefined })
     } finally {
       await session.close()
     }
