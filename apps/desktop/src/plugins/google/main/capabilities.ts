@@ -98,6 +98,7 @@ import {
   attachmentDeadline,
 } from './event-attachments'
 import type { PermissionReceipts } from './permission-receipts'
+import type { createLocalEventUploads } from './local-event-uploads'
 import type { EventAttachmentTarget } from '../shared/event-attachments'
 import type { MailAttentionSnapshot } from '../shared/types'
 
@@ -140,6 +141,9 @@ export interface GoogleCapabilityDeps {
   meetings?: MeetingCreation
   mailInvitations?: ReturnType<typeof createMailInvitationSession>
   permissionReceipts?: PermissionReceipts
+  localEventUploads?: ReturnType<typeof createLocalEventUploads>
+  chooseLocalEventFile?: (window: Electron.BrowserWindow | null) => Promise<string | null>
+  getWindow?: () => Electron.BrowserWindow | null
   /** The vault's cached data layer; null when no account is connected to it. */
   dataFor(remote: string): Promise<GoogleData | null>
   /** Cached data permanently bound to this resolved account session. */
@@ -704,7 +708,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         if (!binding.isCurrent()) throw accountChanged()
       },
     })
-    return { api, validate: validateFor(scopes), validateFor }
+    return { api, validate: validateFor(scopes), validateFor, bindingRevision: binding.revision }
   }
 
   const invitationBinding = async (
@@ -1718,6 +1722,83 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
             validateDrive: bound.validateFor(ATTACHMENT_WRITE_SCOPES),
           }),
         )
+      },
+    }),
+    'google.chooseLocalEventFile': cap({
+      doors: ['ui'],
+      params: attachmentTarget,
+      run: async (ctx, target) => {
+        const uploads = deps.localEventUploads
+        const choose = deps.chooseLocalEventFile
+        if (!uploads || !choose)
+          throw new CapabilityError('UNAVAILABLE', 'Local file upload is unavailable.')
+        const signal = attachmentDeadline()
+        const bound = await attachmentSession(
+          ctx.remote,
+          target.expectedAccountSub,
+          ATTACHMENT_WRITE_SCOPES,
+          signal,
+        )
+        await bound.validate()
+        const path = await choose(deps.getWindow?.() ?? null)
+        if (path === null) return null
+        await bound.validateFor(ATTACHMENT_WRITE_SCOPES)()
+        return uploads.choose(target, path, bound.bindingRevision)
+      },
+    }),
+    'google.submitLocalEventFile': cap({
+      doors: ['ui'],
+      params: (raw) => ({
+        ...attachmentTarget(raw),
+        operationId: stringParam(paramsObject(raw), 'operationId'),
+      }),
+      run: async (ctx, { operationId, ...target }) => {
+        const uploads = deps.localEventUploads
+        if (!uploads) throw new CapabilityError('UNAVAILABLE', 'Local file upload is unavailable.')
+        const signal = attachmentDeadline()
+        const bound = await attachmentSession(
+          ctx.remote,
+          target.expectedAccountSub,
+          ATTACHMENT_WRITE_SCOPES,
+          signal,
+        )
+        await bound.validate()
+        return uploads.submit(
+          operationId,
+          target,
+          bound.api,
+          bound.validate,
+          bound.validateFor(ATTACHMENT_WRITE_SCOPES),
+          bound.bindingRevision,
+          signal,
+        )
+      },
+    }),
+    'google.localEventFileStatus': cap({
+      doors: ['ui'],
+      params: attachmentTarget,
+      run: async (ctx, target) => {
+        const uploads = deps.localEventUploads
+        if (!uploads) throw new CapabilityError('UNAVAILABLE', 'Local file upload is unavailable.')
+        const signal = attachmentDeadline()
+        const bound = await attachmentSession(
+          ctx.remote,
+          target.expectedAccountSub,
+          ATTACHMENT_READ_SCOPES,
+          signal,
+        )
+        return uploads.status(target, bound.api, bound.validateFor(ATTACHMENT_DRIVE_SCOPES))
+      },
+    }),
+    'google.cancelLocalEventFile': cap({
+      doors: ['ui'],
+      params: (raw) => ({
+        ...attachmentTarget(raw),
+        operationId: stringParam(paramsObject(raw), 'operationId'),
+      }),
+      run: async (_ctx, { operationId, ...target }) => {
+        await deps.localEventUploads?.cancel(operationId, target)
+        return ok
       },
     }),
     'google.checkEventFileAccess': cap({

@@ -220,6 +220,8 @@ export class GoogleApi {
     body?: unknown,
     validate?: () => Promise<void>,
     options?: GoogleRequestOptions & Partial<GoogleDispatchGate>,
+    contentType = 'application/json',
+    encode: (body: unknown) => BodyInit = JSON.stringify,
   ): Promise<{ res: Response; signal: AbortSignal }> {
     const isWrite = !['GET', 'HEAD'].includes(method.toUpperCase())
     const token = await this.#accessToken(options?.signal)
@@ -230,10 +232,10 @@ export class GoogleApi {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(body === undefined ? {} : { 'Content-Type': contentType }),
         ...(options?.ifMatch === undefined ? {} : { 'If-Match': options.ifMatch }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: encode(body) }),
     }
     if (options?.reserveDispatch) await untilGoogleAbort(options.signal, options.reserveDispatch)
     this.#deps.assertRequest?.()
@@ -316,6 +318,28 @@ export class GoogleApi {
   async del(url: string): Promise<void> {
     const { res, signal } = await this.#write('DELETE', url)
     await untilGoogleAbort(signal, () => res.text()).catch(() => '')
+  }
+
+  /** Upload a prebuilt multipart/related body without JSON encoding it. */
+  async postBinary<T>(
+    url: string,
+    body: Uint8Array,
+    contentType: string,
+    validate?: () => Promise<void>,
+    options?: GoogleRequestOptions,
+  ): Promise<T | null> {
+    const { res, signal } = await this.#write(
+      'POST',
+      url,
+      body,
+      validate,
+      options,
+      contentType,
+      (value) => new Blob([Buffer.from(value as Uint8Array)]),
+    )
+    const answer = await untilGoogleAbort(signal, () => res.json()).catch(() => null)
+    this.#deps.assertRequest?.()
+    return answer
   }
 
   /**

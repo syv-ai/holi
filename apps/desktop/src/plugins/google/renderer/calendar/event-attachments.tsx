@@ -1,6 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
 import { atom, useAtomValue, useStore } from 'jotai'
@@ -103,7 +111,12 @@ export function EventAttachments({
   openCalendar: () => void
 }) {
   const { expectedAccountSub, calendarId, eventId } = target
-  const { currentSub, loading: accountLoading, readError: accountReadError } = useGoogleAccount()
+  const {
+    account,
+    currentSub,
+    loading: accountLoading,
+    readError: accountReadError,
+  } = useGoogleAccount()
   const currentAccount = currentSub === expectedAccountSub && !accountLoading && !accountReadError
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const store = useStore()
@@ -133,10 +146,32 @@ export function EventAttachments({
   } | null>(null)
   const [revision, setRevision] = useState(0)
   const [dialog, setDialog] = useState<'pick' | 'revise' | null>(null)
+  const [localSelection, setLocalSelection] = useState<{
+    operationId: string
+    name: string
+    size: number
+    mimeType: string
+  } | null>(null)
+  const [localResult, setLocalResult] = useState<{
+    operationId: string
+    name: string
+    size: number
+    upload: 'not-started' | 'possible' | 'confirmed' | 'unknown'
+    attachment?: AttachEventFilesResult | null
+    driveUrl: string | null
+    message: string | null
+  } | null>(null)
+  const [localBusy, setLocalBusy] = useState(false)
 
   useEffect(() => {
     if (!currentAccount) return
     let current = true
+    void googleCap.localEventFileStatus(remote, { expectedAccountSub, calendarId, eventId }).then(
+      (status) => {
+        if (current && status) setLocalResult(status)
+      },
+      () => undefined,
+    )
     const accept = (read: Read) => {
       if (current) setSnapshot({ read, submission, accessCheck, checkError, accountRevision })
     }
@@ -159,6 +194,75 @@ export function EventAttachments({
     currentAccount,
     accountRevision,
   ])
+
+  const chooseLocal = async () => {
+    if (!canStart() || !data?.canAttach || localBusy) return
+    setLocalBusy(true)
+    try {
+      const selection = await googleCap.chooseLocalEventFile(remote, target)
+      if (selection) setLocalSelection(selection)
+    } catch (error) {
+      setLocalResult({
+        operationId: '',
+        name: '',
+        size: 0,
+        upload: 'not-started',
+        attachment: null,
+        driveUrl: null,
+        message: messageOf(error, 'The local file could not be staged.'),
+      })
+    } finally {
+      setLocalBusy(false)
+    }
+  }
+  const submitLocal = async () => {
+    if (!localSelection || localBusy || !canStart()) return
+    setLocalBusy(true)
+    try {
+      const result = await googleCap.submitLocalEventFile(remote, {
+        ...target,
+        operationId: localSelection.operationId,
+      })
+      setLocalResult(result)
+      setLocalSelection(null)
+      reload()
+    } catch (error) {
+      const recovery = await googleCap.localEventFileStatus(remote, target).catch(() => null)
+      setLocalResult(
+        recovery ?? {
+          operationId: localSelection.operationId,
+          name: localSelection.name,
+          size: localSelection.size,
+          upload: 'unknown',
+          attachment: null,
+          driveUrl: null,
+          message: messageOf(error, 'The upload outcome could not be confirmed.'),
+        },
+      )
+      setLocalSelection(null)
+    } finally {
+      setLocalBusy(false)
+    }
+  }
+  const checkLocal = async () => {
+    if (localBusy || !currentAccount) return
+    setLocalBusy(true)
+    try {
+      const result = await googleCap.localEventFileStatus(remote, target)
+      if (result) setLocalResult(result)
+    } catch (error) {
+      setLocalResult((previous) =>
+        previous
+          ? {
+              ...previous,
+              message: messageOf(error, 'Could not check the upload status.'),
+            }
+          : null,
+      )
+    } finally {
+      setLocalBusy(false)
+    }
+  }
 
   const reload = () => {
     setSnapshot(null)
@@ -280,6 +384,17 @@ export function EventAttachments({
         <h3 id={headingId} ref={heading} tabIndex={-1} className="text-sm font-medium">
           Attachments
         </h3>
+        {data?.canAttach && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!canSubmit || localBusy}
+            onClick={() => void chooseLocal()}
+          >
+            Choose local file
+          </Button>
+        )}
         {data?.canAttach && data.attachments.length > 0 && (
           <Button
             type="button"
@@ -359,6 +474,53 @@ export function EventAttachments({
             )}
           </EmptyState>
         ))}
+      {localBusy && (
+        <p role="status" className="text-muted-foreground text-sm">
+          Working with the selected file…
+        </p>
+      )}
+      {localResult?.message && (
+        <Alert variant={localResult.upload === 'unknown' ? 'destructive' : 'default'}>
+          <AlertTitle>
+            {localResult.upload === 'unknown' ? 'Upload outcome is unknown' : 'Local file result'}
+          </AlertTitle>
+          <AlertDescription>
+            <p>{localResult.message}</p>
+            {localResult.attachment && (
+              <p>
+                Calendar attachment: {localResult.attachment.attachmentStatus}; guest sharing:{' '}
+                {localResult.attachment.sharingComplete ? 'confirmed' : 'incomplete or unknown'}.
+              </p>
+            )}
+            {localResult.name && (
+              <p>
+                {localResult.name} · {localResult.size.toLocaleString()} bytes
+              </p>
+            )}
+            {localResult.driveUrl && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenExternal(localResult.driveUrl!)}
+              >
+                Open in Drive
+              </Button>
+            )}
+            {localResult.upload === 'unknown' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={localBusy}
+                onClick={() => void checkLocal()}
+              >
+                Check upload status
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
       {data?.canAttach && slots === 0 && (
         <p className="text-muted-foreground text-xs">
           This event has no remaining attachment slots.
@@ -424,6 +586,57 @@ export function EventAttachments({
           onOpenConnections={onOpenConnections}
         />
       )}
+      <Dialog
+        open={localSelection !== null}
+        onOpenChange={(open) => {
+          if (!open && localSelection) {
+            void googleCap.cancelLocalEventFile(remote, {
+              ...target,
+              operationId: localSelection.operationId,
+            })
+            setLocalSelection(null)
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Upload and attach this file?</DialogTitle>
+            <DialogDescription>
+              {localSelection && (
+                <>
+                  <strong>{localSelection.name}</strong> · {localSelection.size.toLocaleString()}{' '}
+                  bytes will be uploaded to Drive and attached to <strong>{eventTitle}</strong>{' '}
+                  using <strong>{account?.email ?? 'the connected Google account'}</strong>.{' '}
+                  Existing private guest access will be checked; no public access is added.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                if (localSelection)
+                  void googleCap.cancelLocalEventFile(remote, {
+                    ...target,
+                    operationId: localSelection.operationId,
+                  })
+                setLocalSelection(null)
+              }}
+            >
+              {localBusy ? 'Stop remaining work' : 'Cancel'}
+            </Button>
+            <Button
+              type="button"
+              disabled={localBusy || !canSubmit}
+              onClick={() => void submitLocal()}
+            >
+              Upload and attach
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {dialog && data && (
         <DriveFilesDialog
           remote={remote}
