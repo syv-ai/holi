@@ -1,5 +1,6 @@
 const INTEGRATION_CHECKPOINTS = [
-  { name: 'artifact-writing', phase: 'artifact-writing' },
+  // The first registered private artifact represents preparation before its bytes are written.
+  { name: 'artifact-writing', phase: 'artifact-writing', occurrence: 1 },
   { name: 'staged', phase: 'staged' },
   { name: 'lock-acquired', phase: 'lock-acquired', path: 'index.lock' },
   { name: 'file-old-displaced', phase: 'file-old-displaced', path: 'flip-file' },
@@ -42,11 +43,16 @@ export function selectIOSIntegrationCases(
         (wanted.path === undefined || checkpoint.path === wanted.path) &&
         (!wanted.matches || wanted.matches(checkpoint)),
     )
-    if (observed.length !== 1)
+    if (wanted.occurrence ? observed.length < wanted.occurrence : observed.length !== 1)
       throw new Error(
         `Expected one observed native barrier for ${wanted.phase}${wanted.path ? `:${wanted.path}` : ''}`,
       )
-    return { ...found[0], observed: observed[0], name: wanted.name }
+    return {
+      ...found[0],
+      ...(wanted.occurrence ? { occurrence: wanted.occurrence } : {}),
+      observed: observed[(wanted.occurrence ?? 1) - 1],
+      name: wanted.name,
+    }
   })
 }
 
@@ -68,17 +74,4 @@ export function selectIOSReclamationCases(reclamationWindows) {
       ...(wanted.reinterrupt ? { reinterrupt: true } : {}),
     }
   })
-}
-
-/** Select the complete physical iOS plan from checkpoints observed in a real run. */
-export function selectIOSAcceptancePlan(integrationCases, reclamationWindows) {
-  const integration = selectIOSIntegrationCases(integrationCases)
-  const reclamation = selectIOSReclamationCases(reclamationWindows)
-  return {
-    platform: 'iOS physical process deaths',
-    integration,
-    reclamation,
-    physicalDeaths: integration.length + reclamation.length + 3,
-    launches: 21,
-  }
 }

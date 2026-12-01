@@ -328,10 +328,10 @@ export async function runManagedIOSScenarios({
     })
     active = undefined
   }
-  const wait = async (path, matches = () => true) => {
+  const wait = async (path, matches = () => true, requestSignal = signal) => {
     const deadline = Date.now() + 45000
     while (Date.now() < deadline) {
-      signal?.throwIfAborted()
+      requestSignal?.throwIfAborted()
       process.kill(active.pid, 0)
       try {
         const value = JSON.parse(await readFile(path, 'utf8'))
@@ -339,7 +339,7 @@ export async function runManagedIOSScenarios({
       } catch (error) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
       }
-      await sleep(100, undefined, { signal })
+      await sleep(100, undefined, { signal: requestSignal })
     }
     throw Object.assign(new Error(`Managed app evidence timed out: ${path}`), {
       timedOut: true,
@@ -381,6 +381,7 @@ export async function runManagedIOSScenarios({
                 value.phase === options.holdAt &&
                 (options.holdPath === undefined || value.path === options.holdPath) &&
                 value.occurrence === (options.holdOccurrence ?? 1),
+              identity.signal,
             )
           },
         })

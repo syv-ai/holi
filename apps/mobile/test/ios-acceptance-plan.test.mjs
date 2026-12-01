@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import {
-  selectIOSAcceptancePlan,
   selectIOSIntegrationCases,
+  selectIOSReclamationCases,
 } from '../scripts/ios-acceptance-plan.mjs'
 
 const integration = [
@@ -24,11 +24,20 @@ const reclamation = [
 ].map(([phase, occurrence]) => ({ phase, occurrence, path: `journal/${phase}` }))
 
 test('physical iOS plan contains the approved checkpoint and death budget', () => {
-  const plan = selectIOSAcceptancePlan(integration, reclamation)
+  const plan = {
+    integration: selectIOSIntegrationCases(integration),
+    reclamation: selectIOSReclamationCases(reclamation),
+  }
   assert.equal(plan.integration.length, 8)
   assert.equal(plan.reclamation.length, 4)
-  assert.equal(plan.physicalDeaths, 15)
-  assert.equal(plan.launches, 21)
+  // Two acquisition deaths and a second death in the recovery-interruption case.
+  assert.equal(
+    2 +
+      plan.integration.length +
+      plan.reclamation.length +
+      plan.reclamation.filter(({ reinterrupt }) => reinterrupt).length,
+    15,
+  )
   assert.deepEqual(
     plan.reclamation.map(({ phase, occurrence, reinterrupt }) => [
       phase,
@@ -44,22 +53,26 @@ test('physical iOS plan contains the approved checkpoint and death budget', () =
   )
 })
 
+test('preparation observes multiple artifacts but interrupts the first registered artifact', () => {
+  const artifacts = ['original', 'replacement', 'index'].map((path) => ({
+    phase: 'artifact-writing',
+    path,
+  }))
+  const [selected] = selectIOSIntegrationCases(integration, [...artifacts, ...integration.slice(1)])
+  assert.equal(selected.occurrence, 1)
+  assert.equal(selected.observed.path, 'original')
+})
+
 test('a missing or ambiguous required checkpoint fails closed', () => {
-  assert.throws(() => selectIOSAcceptancePlan(integration.slice(1), reclamation), /Expected one/)
+  assert.throws(() => selectIOSIntegrationCases(integration.slice(1)), /Expected one/)
   assert.throws(
     () => selectIOSIntegrationCases(integration, integration.slice(1)),
     /observed native barrier/,
   )
-  assert.throws(
-    () => selectIOSAcceptancePlan([...integration, integration[0]], reclamation),
-    /Expected one/,
-  )
+  assert.throws(() => selectIOSIntegrationCases([...integration, integration[0]]), /Expected one/)
   assert.throws(
     () =>
-      selectIOSAcceptancePlan(
-        integration,
-        reclamation.filter(({ phase }) => phase !== 'journal-proof-moved'),
-      ),
+      selectIOSReclamationCases(reclamation.filter(({ phase }) => phase !== 'journal-proof-moved')),
     /Expected one/,
   )
 })
