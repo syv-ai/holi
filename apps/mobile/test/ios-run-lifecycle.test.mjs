@@ -44,6 +44,8 @@ test('cancellation drains its launched app and preserves the whole-run failure',
     }
     throw new Error(`Unexpected simulator command: ${args.join(' ')}`)
   }
+  const cleanupCommand = (file, args, options = {}) =>
+    command(file, args, { ...options, signal: undefined })
   try {
     await assert.rejects(
       runManagedIOSScenarios({
@@ -53,6 +55,7 @@ test('cancellation drains its launched app and preserves the whole-run failure',
         artifacts,
         runId: 'cancellation-fixture',
         command,
+        cleanupCommand,
         signal: controller.signal,
       }),
       /cancel managed run/,
@@ -76,6 +79,75 @@ test('cancellation drains its launched app and preserves the whole-run failure',
         ['request-file', 'confirmed'],
       ],
     )
+  } finally {
+    const exits = [...children].map((child) =>
+      child.exitCode !== null || child.signalCode !== null
+        ? Promise.resolve()
+        : once(child, 'exit'),
+    )
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }
+    await Promise.all(exits)
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('work deadline keeps its outcome while independent cleanup drains the owned child', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'holi-ios-deadline-'))
+  const artifacts = join(base, 'artifacts')
+  const container = join(base, 'container')
+  await mkdir(artifacts)
+  await mkdir(join(container, 'Documents'), { recursive: true })
+  const deadline = Object.assign(new Error('work deadline expired'), { timedOut: true })
+  const controller = new AbortController()
+  const children = new Set()
+  const sentinel = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+  })
+  children.add(sentinel)
+  let launched
+  const command = async (_file, args) => {
+    if (args[1] === 'keychain') return ''
+    if (args[1] === 'launch') {
+      launched = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+      })
+      children.add(launched)
+      await once(launched, 'spawn')
+      controller.abort(deadline)
+      return `ai.syv.holi.compatibility: ${launched.pid}`
+    }
+    throw deadline
+  }
+  const cleanupCommand = async (_file, args) => {
+    assert.deepEqual(args.slice(1, 2), ['terminate'])
+    if (launched && launched.exitCode === null && launched.signalCode === null) {
+      launched.kill('SIGTERM')
+      await once(launched, 'exit')
+    }
+    return ''
+  }
+  try {
+    await assert.rejects(
+      runManagedIOSScenarios({
+        simulator: 'disposable-simulator',
+        container,
+        bundleId: 'ai.syv.holi.compatibility',
+        artifacts,
+        runId: 'deadline-fixture',
+        command,
+        cleanupCommand,
+        signal: controller.signal,
+      }),
+      (error) => error === deadline,
+    )
+    assert.ok(launched)
+    assert.ok(launched.exitCode !== null || launched.signalCode !== null)
+    assert.equal(sentinel.exitCode, null, 'unrelated process was terminated')
+    const cleanup = JSON.parse(await readFile(join(artifacts, 'managed-cleanup.json'), 'utf8'))
+    assert.equal(cleanup.resources[0].resource, 'managed-app')
+    assert.equal(cleanup.resources[0].status, 'confirmed')
   } finally {
     const exits = [...children].map((child) =>
       child.exitCode !== null || child.signalCode !== null

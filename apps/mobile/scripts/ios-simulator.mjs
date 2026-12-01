@@ -26,7 +26,8 @@ import {
   validateMoveCheckpointState,
 } from './host-checks.mjs'
 import { captureStorageEvidence, readBoundedJson } from './storage-evidence.mjs'
-import { bootSimulator, cleanupSimulator } from './simulator-boot.mjs'
+import { bootSimulator } from './simulator-boot.mjs'
+import { ownCredentialSimulator } from './credential-device.mjs'
 import { createPhaseReceipts, phaseOutcomeForError } from './ios-phase-receipts.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
@@ -56,6 +57,7 @@ const startedAt = Date.now()
 const workBudgetMs = 15 * 60_000
 const finalizationBudgetMs = 2 * 60_000
 const workDeadline = startedAt + workBudgetMs
+const finalizationDeadline = workDeadline + finalizationBudgetMs
 const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
@@ -85,7 +87,7 @@ const command = (exe, args, options = {}) => {
     deadlineController.abort(error)
     return Promise.reject(error)
   }
-  const timeout = options.timeout === undefined ? remaining : Math.min(options.timeout, remaining)
+  const timeout = Math.min(options.timeout ?? 120_000, remaining)
   return runCommand(exe, args, {
     cwd,
     ...options,
@@ -93,8 +95,37 @@ const command = (exe, args, options = {}) => {
     signal: Object.hasOwn(options, 'signal') ? options.signal : workSignal,
   })
 }
+const cleanupCommand = (exe, args, options = {}) => {
+  const remaining = finalizationDeadline - Date.now()
+  if (remaining <= 0) return Promise.reject(new Error('iOS finalization budget expired'))
+  return runCommand(exe, args, {
+    cwd,
+    ...options,
+    timeout: Math.min(options.timeout ?? 120_000, remaining),
+    signal: options.signal,
+  })
+}
+const withinFinalizationBudget = async (label, action) => {
+  const remaining = finalizationDeadline - Date.now()
+  if (remaining <= 0) throw new Error(`${label}: iOS finalization budget expired`)
+  let timer
+  try {
+    return await Promise.race([
+      action(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label}: finalization is unconfirmed`)),
+          remaining,
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const simctl = (...args) => command('xcrun', ['simctl', ...args])
 let simulator
+let simulatorOwnership
 let canonicalContainer
 let gitFixture
 const appPids = []
@@ -182,7 +213,14 @@ try {
   if (!workingCopyOnly) gitFixture = await createGitFixture(artifacts, runId)
   await phaseReceipts.finish()
   await phaseReceipts.start('simulator-boot')
-  simulator = await simctl('create', `holi-265-${runId}`, deviceType, runtime.identifier)
+  simulatorOwnership = ownCredentialSimulator({
+    name: `holi-265-${runId}`,
+    runtime: runtime.identifier,
+    deviceType,
+    command,
+    cleanupCommand,
+  })
+  simulator = await simulatorOwnership.create()
   assert.match(simulator, /^[A-F0-9-]{36}$/)
   await writeFile(join(artifacts, 'simulator-id.txt'), simulator)
   await bootSimulator({
@@ -882,6 +920,8 @@ try {
       artifacts,
       runId,
       command,
+      cleanupCommand,
+      finalizationDeadline,
       signal: workSignal,
     })
     await writeFile(
@@ -911,7 +951,11 @@ try {
     )
   }
   await phaseReceipts.finish()
-} catch (error) {
+} catch (caught) {
+  const error =
+    caught?.name === 'AbortError' && deadlineController.signal.aborted
+      ? deadlineController.signal.reason
+      : caught
   primaryError = error
   const outcome = phaseOutcomeForError(error, externalInterruption)
   await phaseReceipts.failActive(outcome).catch((receiptError) => {
@@ -925,12 +969,14 @@ try {
   })
   if (simulator && canonicalContainer) {
     try {
-      await runCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], { timeout: 10_000 })
+      await cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
+        timeout: 10_000,
+      })
     } catch {
       /* The owned app may already have crashed. */
     }
     try {
-      const logs = await runCommand(
+      const logs = await cleanupCommand(
         'xcrun',
         [
           'simctl',
@@ -960,25 +1006,27 @@ try {
   if (canonicalContainer) {
     const documents = join(canonicalContainer, 'Documents')
     const root = join(documents, `holi-storage-interruption-${runId}`)
-    await captureStorageEvidence(
-      [
-        documents,
-        stagingDirectory(join(canonicalContainer, 'Library'), root),
-        ...moveCrashCases().flatMap(({ ordinal }) => {
-          const moveRoot = join(documents, `holi-move-${runId}-${ordinal}`)
-          const malformedRoot = join(documents, `holi-move-malformed-${runId}-${ordinal}`)
-          const conflictRoot = join(documents, `holi-move-conflict-${runId}-${ordinal}`)
-          return [
-            moveRoot,
-            malformedRoot,
-            conflictRoot,
-            stagingDirectory(join(canonicalContainer, 'Library'), moveRoot),
-            stagingDirectory(join(canonicalContainer, 'Library'), malformedRoot),
-            stagingDirectory(join(canonicalContainer, 'Library'), conflictRoot),
-          ]
-        }),
-      ],
-      join(artifacts, 'failure-files.json'),
+    await withinFinalizationBudget('Failure filesystem diagnostics', () =>
+      captureStorageEvidence(
+        [
+          documents,
+          stagingDirectory(join(canonicalContainer, 'Library'), root),
+          ...moveCrashCases().flatMap(({ ordinal }) => {
+            const moveRoot = join(documents, `holi-move-${runId}-${ordinal}`)
+            const malformedRoot = join(documents, `holi-move-malformed-${runId}-${ordinal}`)
+            const conflictRoot = join(documents, `holi-move-conflict-${runId}-${ordinal}`)
+            return [
+              moveRoot,
+              malformedRoot,
+              conflictRoot,
+              stagingDirectory(join(canonicalContainer, 'Library'), moveRoot),
+              stagingDirectory(join(canonicalContainer, 'Library'), malformedRoot),
+              stagingDirectory(join(canonicalContainer, 'Library'), conflictRoot),
+            ]
+          }),
+        ],
+        join(artifacts, 'failure-files.json'),
+      ),
     ).catch((captureError) =>
       cleanupFailures.push(`Failure filesystem diagnostics: ${String(captureError)}`),
     )
@@ -996,7 +1044,9 @@ try {
   }
   if (gitFixture) {
     try {
-      await gitFixture.close()
+      await withinFinalizationBudget('Git fixture cleanup', () =>
+        gitFixture.close({ deadline: finalizationDeadline }),
+      )
       cleanupReceipt.push({ resource: 'git-fixture', status: 'confirmed', finishedAt: Date.now() })
     } catch (error) {
       cleanupFailures.push(`Git fixture cleanup: ${String(error)}`)
@@ -1009,28 +1059,17 @@ try {
       })
     }
   }
-  if (simulator) {
+  if (simulatorOwnership) {
     try {
-      const failures = await cleanupSimulator({
-        simulator,
-        artifacts,
-        command: (exe, args, options = {}) => {
-          const remaining = Math.max(
-            1,
-            startedAt + workBudgetMs + finalizationBudgetMs - Date.now(),
-          )
-          return runCommand(exe, args, {
-            cwd,
-            ...options,
-            timeout: Math.min(options.timeout ?? remaining, remaining),
-          })
-        },
-      })
-      cleanupFailures.push(...failures)
+      const ownership = await withinFinalizationBudget('Simulator cleanup', () =>
+        simulatorOwnership.cleanup(),
+      )
+      const confirmed = ownership.status === 'absent'
+      if (!confirmed) cleanupFailures.push(`Simulator cleanup is ${ownership.status}`)
       cleanupReceipt.push({
         resource: 'simulator',
-        status: failures.length ? 'failed' : 'confirmed',
-        ...(failures.length ? { closure: 'unconfirmed', failures } : {}),
+        status: confirmed ? 'confirmed' : 'failed',
+        ...(!confirmed ? { closure: 'unconfirmed', ownership } : {}),
         finishedAt: Date.now(),
       })
     } catch (error) {
