@@ -26,17 +26,41 @@ const deadline = started + budget
 const cleanupReserve = Math.min(30_000, Math.max(10_000, Math.floor(budget * 0.2)))
 const workDeadline = deadline - cleanupReserve
 const remaining = (until = workDeadline) => Math.max(1, until - Date.now())
-const bounded = (promise, label, until = workDeadline) =>
-  Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error(`History comparison smoke exceeded ${budget}ms during ${label}`)),
-        remaining(until),
-      )
-      promise.finally(() => clearTimeout(timer)).catch(() => {})
-    }),
-  ])
+let cancellation
+let cancel
+let terminatingSignal = null
+const cancellationError = () => {
+  const error = new Error(`History comparison smoke cancelled by ${terminatingSignal}`)
+  error.name = 'AbortError'
+  error.signal = terminatingSignal
+  return error
+}
+cancellation = new Promise((_, reject) => {
+  cancel = reject
+})
+cancellation.catch(() => {})
+const onSignal = (signal) => {
+  if (terminatingSignal) return
+  terminatingSignal = signal
+  cancel(cancellationError())
+}
+const onSigint = () => onSignal('SIGINT')
+const onSigterm = () => onSignal('SIGTERM')
+process.on('SIGINT', onSigint)
+process.on('SIGTERM', onSigterm)
+const ensureActive = () => {
+  if (terminatingSignal) throw cancellationError()
+}
+const bounded = (promise, label, until = workDeadline) => {
+  let timer
+  const deadlineReached = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`History comparison smoke exceeded ${budget}ms during ${label}`)),
+      remaining(until),
+    )
+  })
+  return Promise.race([promise, cancellation, deadlineReached]).finally(() => clearTimeout(timer))
+}
 
 async function canonicalDestination(path) {
   const absolute = resolve(path)
@@ -216,6 +240,7 @@ async function encodeRecordingBestEffort() {
 }
 
 async function runBuild(kind) {
+  ensureActive()
   const item = launch(
     process.execPath,
     [join(desktop, 'scripts/history-comparison-smoke-build.mjs'), kind, root],
@@ -335,6 +360,7 @@ try {
       process.stdout.write(chunk)
     })
   const result = await bounded(state.closed, 'Electron journey')
+  ensureActive()
   receipt.naturalExit = typeof result.code === 'number'
   receipt.terminatingSignal = result.signal
   assert.equal(result.code, 0, JSON.stringify(result))
@@ -354,7 +380,7 @@ try {
 } catch (error) {
   primaryError = error
 } finally {
-  const cleanupUntil = deadline
+  const cleanupUntil = Math.min(deadline, Date.now() + cleanupReserve)
   for (const item of launched) {
     const pid = item.proc.pid
     if (
@@ -385,8 +411,11 @@ try {
     if (!stopped)
       receipt.remainingResources.push(`${item.label} process group ${item.proc.pid ?? 'unknown'}`)
   }
-  if (Date.now() < workDeadline) await encodeRecordingBestEffort()
-  else console.error('Video encoding skipped; raw frames remain because the work deadline expired')
+  if (!terminatingSignal && Date.now() < workDeadline) await encodeRecordingBestEffort()
+  else
+    console.error(
+      'Video encoding skipped; raw frames remain because work was cancelled or the work deadline expired',
+    )
   receipt.ownedGroupAbsent = launched.every((item) => {
     const pid = item.proc.pid
     return typeof pid !== 'number' || process.platform === 'win32'
@@ -434,10 +463,16 @@ try {
       () => false,
     ))
   }
+  receipt.cancellation = terminatingSignal
+    ? { signal: terminatingSignal, outcome: 'cancelled', passingClaim: false }
+    : null
   await writeFile(join(evidence, 'cleanup-receipt.json'), JSON.stringify(receipt, null, 2)).catch(
     (error) => receipt.cleanupFailures.push(`write cleanup receipt: ${error.message}`),
   )
+  process.removeListener('SIGINT', onSigint)
+  process.removeListener('SIGTERM', onSigterm)
 }
+if (terminatingSignal && !primaryError) primaryError = cancellationError()
 if (primaryError) {
   console.error(`Primary failure: ${primaryError.stack ?? primaryError}`)
   if (
