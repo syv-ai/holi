@@ -191,7 +191,8 @@ async function encodeRecordingBestEffort() {
           const duration = next ? Math.max(0.001, next.timestamp - frame.timestamp) : 0.125
           return `file '${path}'\nduration ${duration.toFixed(6)}`
         })
-        .join('\n') + `\nfile '${join(framesDir, frameList.at(-1).file)}'\n`
+        .join('\n') +
+      `\nfile '${join(framesDir, frameList.at(-1).file).replaceAll("'", "'\\''")}'\n`
     await writeFile(join(root, 'frames.txt'), concat)
     encoding = launch(
       ffmpeg,

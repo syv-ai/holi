@@ -198,7 +198,7 @@ export function HistoryDialog({
           // A grid item sizes to its content by default; min-w-0 lets the
           // code scroll inside the dialog instead of widening it.
           <div className="flex min-h-0 min-w-0 flex-col gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => setDetail(null)}>
                 <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
                 All commits
