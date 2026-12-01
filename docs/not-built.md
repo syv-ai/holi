@@ -66,9 +66,8 @@ all `holi-signal --conversation` takes.
 entry: the renderer is not listening yet when the click lands, so the entry waits in the inbox. A
 needs-you entry stays after the session is answered, until dismissed. A closed runtime
 cannot receive `holi agent notify` or `holi agent log`, and nothing queues those calls for
-when it opens again. Merely switching the displayed vault does not close its runtime or
-remove its bridge: background sessions keep their own vault’s notification and logging
-access. See
+when it opens again. Merely switching the displayed vault does not close its runtime:
+background sessions keep their own vault’s notification and logging access. See
 [agent-inbox](features/agent-inbox.md).
 
 **Memory tooling.** Per-directory indexes. See
