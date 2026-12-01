@@ -1,5 +1,6 @@
 IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 CODE_SIGNING_ALLOWED = NO;
+ARCHS[sdk=iphonesimulator*] = $(NATIVE_ARCH_ACTUAL);
 HEADER_SEARCH_PATHS[sdk=iphonesimulator*] = $(inherited) $(SRCROOT)/mobile/Resources/libgit2/include;
 HEADER_SEARCH_PATHS[sdk=iphoneos*] = $(inherited) $(SRCROOT)/mobile/Resources/libgit2/iphoneos/include;
 LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*] = $(inherited) $(SRCROOT)/mobile/Resources/libgit2;

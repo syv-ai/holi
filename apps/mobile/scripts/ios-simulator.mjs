@@ -58,7 +58,7 @@ const runId = randomUUID()
 const startedAt = Date.now()
 // Bound the native job to six minutes of work, two for owned-resource cleanup,
 // and two for hosted setup and artifact upload.
-const workBudgetMs = 6 * 60_000
+const workBudgetMs = 7 * 60_000
 const finalizationBudgetMs = 2 * 60_000
 const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
@@ -290,6 +290,7 @@ await runIOSLifecycle(
         ).buildSettings
         assert.equal(appSettings.IPHONEOS_DEPLOYMENT_TARGET, '26.0')
         assert.equal(appSettings.CODE_SIGNING_ALLOWED, 'NO')
+        assert.equal(appSettings.ARCHS, process.arch === 'arm64' ? 'arm64' : 'x86_64')
         const binary = join(app, await plist('CFBundleExecutable'))
         const binaryInfo = await startupCommand('xcrun', ['vtool', '-show-build', binary])
         assert.match(binaryInfo, /platform IOSSIMULATOR/)

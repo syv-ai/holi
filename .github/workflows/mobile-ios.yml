@@ -109,7 +109,7 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # Keep runtime verification on ARM: measured Intel cold starts were several times slower.
     runs-on: macos-15
-    # Six minutes for runtime work, two for owned-resource cleanup, and two for setup/artifact upload.
+    # Seven minutes for runtime work, two for owned-resource cleanup, and one for filtered setup.
     timeout-minutes: 10
     env:
       LANG: en_US.UTF-8
