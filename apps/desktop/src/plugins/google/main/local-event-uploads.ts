@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, readFile, readdir, rename, unlink } from 'node:fs/promises'
+import { open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises'
+import { isLocalOnlyPath, isSecretPath } from '@holi/shared'
 import { basename, join } from 'node:path'
 import { mimeFor } from '../../../main/plugin-api'
 import type { GoogleApi } from './api'
-import { attachEventFiles } from './event-attachments'
+import { attachEventFiles, eventAttachments } from './event-attachments'
+import { isDriveFileId } from '../shared/drive-files'
 import type { PermissionReceipts } from './permission-receipts'
 import type { EventAttachmentTarget } from '../shared/event-attachments'
 
@@ -41,14 +43,11 @@ export type LocalEventUploadStatus = {
   message: string | null
 }
 
-const targetKey = (target: EventAttachmentTarget) =>
-  JSON.stringify([target.expectedAccountSub, target.calendarId, target.eventId])
+const targetKey = (target: EventAttachmentTarget, remote = '') =>
+  JSON.stringify([remote, target.expectedAccountSub, target.calendarId, target.eventId])
 const secretPath = (path: string) => {
-  const parts = path.split(/[\\/]/)
-  return parts.some(
-    (part) =>
-      part.includes('.local.') || /^\.env(?:\.|$)/i.test(part) || /^\.secrets(?:\.|$)/i.test(part),
-  )
+  const normalized = path.replaceAll('\\', '/')
+  return isSecretPath(normalized) || isLocalOnlyPath(normalized)
 }
 
 /** Owns one explicitly staged file at a time per event. Upload dispatch is journaled first
@@ -146,14 +145,36 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
         throw new Error('Resolve the earlier uncertain upload before choosing another file.')
       }
     }
-    if (secretPath(selectedPath))
+    let canonicalPath: string
+    try {
+      canonicalPath = await realpath(selectedPath)
+    } catch {
+      throw new Error('The selected file is unavailable.')
+    }
+    if (secretPath(selectedPath) || secretPath(canonicalPath))
       throw new Error('Secret and machine-local files cannot be uploaded.')
-    const handle = await open(selectedPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    let handle
+    try {
+      handle = await open(
+        selectedPath,
+        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+      )
+    } catch {
+      throw new Error('Could not open the selected file safely.')
+    }
     try {
       const before = await handle.stat()
       if (!before.isFile()) throw new Error('Choose a regular file.')
       if (before.size > LIMIT) throw new Error('Choose a file no larger than 5,000,000 bytes.')
-      const bytes = await handle.readFile()
+      const buffer = Buffer.alloc(Math.min(LIMIT + 1, before.size + 1))
+      let offset = 0
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+      }
+      if (offset > LIMIT) throw new Error('Choose a file no larger than 5,000,000 bytes.')
+      const bytes = buffer.subarray(0, offset)
       const after = await handle.stat()
       if (
         bytes.length !== before.size ||
@@ -181,6 +202,12 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
         upload: 'not-started',
       }
       await persist(journal)
+      for (const [priorId, prior] of staged) {
+        if (targetKey(prior.journal.target) === key) {
+          staged.delete(priorId)
+          await prior.close()
+        }
+      }
       staged.set(operationId, { journal, bytes, close: () => handle.close() })
       return { operationId, name, size: bytes.length, mimeType: journal.mimeType }
     } catch (error) {
@@ -221,6 +248,11 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       const payload = staged.get(operationId)
       if (!payload) throw new Error('This selection is no longer available. Choose the file again.')
       await validateDrive()
+      const calendar = await eventAttachments(api, target, validate, signal)
+      if (!calendar.canAttach)
+        throw new Error(calendar.reason ?? 'This event cannot accept attachments.')
+      if (calendar.attachments.length >= 25)
+        throw new Error('Google Calendar supports at most 25 attachments.')
       const generated = await api.get<{ ids?: string[] }>(
         `${DRIVE}/generateIds`,
         { count: '1' },
@@ -228,7 +260,8 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
         { signal },
       )
       const driveId = generated.ids?.[0]
-      if (!driveId) throw new Error('Google did not provide a Drive file ID; nothing was uploaded.')
+      if (!isDriveFileId(driveId))
+        throw new Error('Google did not provide a valid Drive file ID; nothing was uploaded.')
       journal = { ...journal, driveId, phase: 'dispatching', upload: 'possible' }
       await persist(journal)
       const boundary = `holi-${randomUUID()}`
@@ -308,6 +341,9 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       .sort((a, b) => b.createdAt - a.createdAt)[0]
     if (!journal) return null
     let current = journal
+    if (busy.has(targetKey(target)) && current.upload === 'possible') {
+      return status(current)
+    }
     if (current.upload === 'possible') {
       current = { ...current, phase: 'unknown', upload: 'unknown' }
       await persist(current)
@@ -338,14 +374,11 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
   }
 
   async function cancel(operationId: string, target: EventAttachmentTarget) {
+    const journal = await load(operationId)
+    if (!journal || targetKey(journal.target) !== targetKey(target)) return
     controllers.get(operationId)?.abort(new Error('Local upload cancelled.'))
     const payload = staged.get(operationId)
-    const journal = await load(operationId)
-    if (
-      journal &&
-      targetKey(journal.target) === targetKey(target) &&
-      journal.upload === 'not-started'
-    ) {
+    if (journal.upload === 'not-started') {
       staged.delete(operationId)
       await payload?.close()
       await persist({ ...journal, phase: 'unknown', upload: 'not-started' })
