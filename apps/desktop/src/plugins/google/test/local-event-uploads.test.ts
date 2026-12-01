@@ -72,6 +72,14 @@ describe('local Calendar file uploads', () => {
       accessToken: async () => 'test-token',
       fetch: async (input, init) => {
         const url = String(input)
+        if (url.includes('/calendarList/')) return Response.json({ accessRole: 'owner' })
+        if (url.includes('/events/event-1'))
+          return Response.json({
+            id: 'event-1',
+            etag: '"v1"',
+            organizer: { self: true },
+            attachments: [],
+          })
         if (url.includes('/generateIds')) {
           signalGenerateEntered()
           await generateGate
@@ -137,6 +145,64 @@ describe('local Calendar file uploads', () => {
     const api = new GoogleApi({ accessToken: async () => 'test-token' })
     await expect(restarted.status(target, api, async () => undefined)).rejects.toThrow()
     await restarted.dispose()
+  })
+
+  it('checks Calendar editability before Drive dispatch and rejects malformed reserved IDs', async () => {
+    const userData = await temporaryDirectory()
+    const file = join(userData, 'notes.txt')
+    await writeFile(file, 'notes')
+    const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
+    const selection = await uploads.choose(target, file, 'revision-1')
+    if (!selection) throw new Error('native picker did not return the selected file')
+    let uploadsDispatched = 0
+    let refuse = true
+    const api = new GoogleApi({
+      accessToken: async () => 'test-token',
+      fetch: async (input) => {
+        const url = String(input)
+        if (url.includes('/calendarList/')) return Response.json({ accessRole: 'reader' })
+        if (url.includes('/events/event-1'))
+          return Response.json({
+            id: 'event-1',
+            etag: '"v1"',
+            organizer: { self: true },
+            attachments: [],
+          })
+        if (url.includes('/generateIds'))
+          return Response.json({ ids: [refuse ? 'unused' : 'bad id'] })
+        if (url.includes('/upload/drive/v3/files')) uploadsDispatched++
+        throw new Error(`unexpected request: ${url}`)
+      },
+    })
+    const validate = async () => undefined
+    await expect(
+      uploads.submit(selection.operationId, target, api, validate, validate, 'revision-1'),
+    ).rejects.toThrow('cannot be changed')
+    expect(uploadsDispatched).toBe(0)
+
+    refuse = false
+    const editableApi = new GoogleApi({
+      accessToken: async () => 'test-token',
+      fetch: async (input) => {
+        const url = String(input)
+        if (url.includes('/calendarList/')) return Response.json({ accessRole: 'owner' })
+        if (url.includes('/events/event-1'))
+          return Response.json({
+            id: 'event-1',
+            etag: '"v1"',
+            organizer: { self: true },
+            attachments: [],
+          })
+        if (url.includes('/generateIds')) return Response.json({ ids: ['bad id'] })
+        if (url.includes('/upload/drive/v3/files')) uploadsDispatched++
+        throw new Error(`unexpected request: ${url}`)
+      },
+    })
+    await expect(
+      uploads.submit(selection.operationId, target, editableApi, validate, validate, 'revision-1'),
+    ).rejects.toThrow('valid Drive file ID')
+    expect(uploadsDispatched).toBe(0)
+    await uploads.dispose()
   })
 
   it('will not submit a staged file through a replacement account binding', async () => {
