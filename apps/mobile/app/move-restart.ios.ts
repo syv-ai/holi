@@ -5,24 +5,13 @@ import { createVaultStorage } from './vault-storage'
 import { moveFixtureBytes as images } from './move-fixtures'
 import type { StorageCheckpointCallback } from './native-files'
 import { stagingDirectory } from './storage-staging'
+import { moveCheckpointEvents } from './move-acceptance-cases'
 
 const encode = (value: string) =>
   new Uint8Array(
     Array.from(unescape(encodeURIComponent(value)), (character) => character.charCodeAt(0)),
   )
 const decode = (value: Uint8Array) => decodeURIComponent(escape(String.fromCharCode(...value)))
-
-const moveCheckpointEvents = [
-  { phase: 'journal-before', direction: 'before' },
-  { phase: 'journal-after', direction: 'after' },
-  ...['from.md', 'to.md', 'back-a.md', 'back-b.md'].flatMap((path) => [
-    { phase: 'file-before', direction: 'before', path },
-    { phase: 'file-after', direction: 'after', path },
-  ]),
-  { phase: 'cleanup-before', direction: 'before', path: 'move-journal' },
-  { phase: 'cleanup-after', direction: 'after', path: 'move-journal' },
-  { phase: 'recovery-file-before', direction: 'before', path: 'to.md' },
-] as const
 
 const {
   source: sourceBytes,
@@ -38,6 +27,7 @@ export async function runMoveRestart(
   runId: string,
   ordinal: number,
   startedAt: number,
+  interruptionMode: 'warm' | 'os-death' = 'os-death',
 ) {
   if (!/^[a-f0-9-]{36}$/i.test(runId)) throw new Error('Invalid move run identity')
   const selected = moveCheckpointEvents[ordinal]
@@ -122,6 +112,31 @@ export async function runMoveRestart(
           }),
         ),
       )
+    const interruptAtCheckpoint = async (event: {
+      operationId: string
+      phase: string
+      direction: string
+      path?: string
+    }) => {
+      const checkpoint =
+        event.phase === 'file-before' && event.path === 'to.md'
+          ? { ...event, phase: 'recovery-file-before' }
+          : event
+      markerFor(checkpoint)
+      if (interruptionMode === 'warm') {
+        throw Object.assign(new Error('warm move interruption'), {
+          holiMoveInterruption: true,
+          checkpoint: {
+            phase: checkpoint.phase,
+            direction: checkpoint.direction,
+            path: checkpoint.path,
+          },
+        })
+      }
+      await new Promise<void>((_, reject) =>
+        setTimeout(() => reject(new Error('host kill timeout')), 60_000),
+      )
+    }
     if (ordinal === 12) {
       const stopAfterJournal: StorageCheckpointCallback = async (event) => {
         if (event.phase === 'journal-after' && event.direction === 'after')
@@ -142,16 +157,28 @@ export async function runMoveRestart(
       const recoveryCheckpoint: StorageCheckpointCallback = async (event) => {
         if (event.phase !== 'file-before' || event.direction !== 'before' || event.path !== 'to.md')
           return
-        markerFor({ ...event, phase: 'recovery-file-before' })
-        await new Promise<void>((_, reject) =>
-          setTimeout(() => reject(new Error('host kill timeout')), 60_000),
-        )
+        await interruptAtCheckpoint(event)
       }
-      await createVaultStorage(
-        createNativeFiles(),
-        { remote: 'holi/move-recovery-interrupted', root },
-        { checkpoint: recoveryCheckpoint },
-      ).list()
+      try {
+        await createVaultStorage(
+          createNativeFiles(),
+          { remote: 'holi/move-recovery-interrupted', root },
+          { checkpoint: recoveryCheckpoint },
+        ).list()
+      } catch (error) {
+        if (
+          interruptionMode === 'warm' &&
+          error &&
+          (error as { holiMoveInterruption?: boolean }).holiMoveInterruption
+        )
+          return {
+            root,
+            interrupted: true,
+            interruption: 'warm',
+            checkpoint: (error as { checkpoint: unknown }).checkpoint,
+          }
+        throw error
+      }
       throw new Error('Recovery checkpoint was not interrupted')
     }
     const checkpoint: StorageCheckpointCallback = async (event) => {
@@ -162,21 +189,33 @@ export async function runMoveRestart(
           event.path === expected.path ||
           event.path === `move-${event.operationId}.json`)
       if (!matches) return
-      markerFor(event)
-      await new Promise<void>((_, reject) =>
-        setTimeout(() => reject(new Error('host kill timeout')), 60_000),
-      )
+      await interruptAtCheckpoint(event)
     }
     const interrupted = createVaultStorage(
       createNativeFiles(),
       { remote: 'holi/move-interrupted', root },
       { checkpoint },
     )
-    await interrupted.move('from.md', 'to.md', source.revision)
+    try {
+      await interrupted.move('from.md', 'to.md', source.revision)
+    } catch (error) {
+      if (
+        interruptionMode === 'warm' &&
+        error &&
+        (error as { holiMoveInterruption?: boolean }).holiMoveInterruption
+      )
+        return {
+          root,
+          interrupted: true,
+          interruption: 'warm',
+          checkpoint: (error as { checkpoint: unknown }).checkpoint,
+        }
+      throw error
+    }
     throw new Error('Native move checkpoint was not interrupted')
   }
 
-  const store = createVaultStorage(nativeFiles, { remote: 'holi/move-recovery', root })
+  const store = createVaultStorage(createNativeFiles(), { remote: 'holi/move-recovery', root })
   const listed = await store.list()
   if (expected.phase === 'journal-before') {
     if (!listed.includes('from.md' as never) || listed.includes('to.md' as never))

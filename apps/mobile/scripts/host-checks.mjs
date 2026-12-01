@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { runVaultFormatCorpus } from '@holi/shared/vault-format'
 import { basename, dirname, join } from 'node:path'
 import { storageFaultPhases, storageFixturePaths } from '../app/vault-storage-check.ts'
+import { moveAcceptanceCases } from '../app/move-acceptance-cases.ts'
 import {
   interruptionBefore,
   interruptionAfter,
@@ -226,17 +227,14 @@ export function validateCheckpoint(marker, { runId, pid, launchedAt, now, docume
 }
 
 export function moveCrashCases() {
-  return [
-    { ordinal: 0, phase: 'journal-before', direction: 'before', path: null },
-    { ordinal: 1, phase: 'journal-after', direction: 'after', path: null },
-    ...['from.md', 'to.md', 'back-a.md', 'back-b.md'].flatMap((path, index) => [
-      { ordinal: 2 + index * 2, phase: 'file-before', direction: 'before', path },
-      { ordinal: 3 + index * 2, phase: 'file-after', direction: 'after', path },
-    ]),
-    { ordinal: 10, phase: 'cleanup-before', direction: 'before', path: 'journal' },
-    { ordinal: 11, phase: 'cleanup-after', direction: 'after', path: 'journal' },
-    { ordinal: 12, phase: 'recovery-file-before', direction: 'before', path: 'to.md' },
-  ]
+  return moveAcceptanceCases.map(({ id, ordinal, phase, direction, path, interruption }) => ({
+    id,
+    ordinal,
+    phase,
+    direction,
+    path: path === 'move-journal' ? 'journal' : (path ?? null),
+    interruption,
+  }))
 }
 
 export function moveCheckpointState(caseInfo, operationId, images, root) {
