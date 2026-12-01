@@ -113,11 +113,27 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-function KeyedFiles({ onOpen }: { onOpen: (path: string) => void }) {
-  return <FilesSection activeId={null} onOpen={onOpen} onMoved={() => undefined} />
+function KeyedFiles({
+  onOpen,
+  onOpenSearch = () => undefined,
+}: {
+  onOpen: (path: string) => void
+  onOpenSearch?: () => void
+}) {
+  return (
+    <FilesSection
+      activeId={null}
+      onOpen={onOpen}
+      onMoved={() => undefined}
+      onOpenSearch={onOpenSearch}
+    />
+  )
 }
 
-function mount({ tasks = true }: { tasks?: boolean } = {}) {
+function mount({
+  tasks = true,
+  onOpenSearch = () => undefined,
+}: { tasks?: boolean; onOpenSearch?: () => void } = {}) {
   subscriptionScopes.values = []
   subscriptionList.mockClear()
   subscriptionSet.mockClear()
@@ -210,12 +226,23 @@ function mount({ tasks = true }: { tasks?: boolean } = {}) {
   render(
     <Provider store={store}>
       <SidebarProvider>
-        <KeyedFiles onOpen={onOpen} />
+        <KeyedFiles onOpen={onOpen} onOpenSearch={onOpenSearch} />
       </SidebarProvider>
     </Provider>,
   )
   return { run, makeLink, onOpen, store }
 }
+
+test('Files header search opens search without displacing its other actions', async () => {
+  const user = userEvent.setup()
+  const onOpenSearch = vi.fn()
+  mount({ onOpenSearch })
+
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  expect(onOpenSearch).toHaveBeenCalledOnce()
+  expect(screen.getByRole('button', { name: 'More file actions' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'New' })).toBeInTheDocument()
+})
 
 test('vault and folder subscription controls persist explicit scopes and explain inherited coverage', async () => {
   mount()

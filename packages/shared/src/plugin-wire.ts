@@ -21,6 +21,9 @@ export interface HabitSummary {
   error?: string
 }
 
+/** Whether user-facing Holi surfaces are ready to expose Holis. */
+export const HOLIS_READY = false
+
 /** What the automation editor's Holi picker needs of a Holi (`holis.list`). */
 export interface PickableHoli {
   id: string

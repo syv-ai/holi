@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src",
+    "scripts/history-comparison-smoke-renderer.tsx",
+    "scripts/history-comparison-smoke-main.ts"
+  ]
+}

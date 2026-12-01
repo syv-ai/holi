@@ -124,7 +124,14 @@ vi.mock('@/features/sidebar/app-sidebar', async () => {
       onOpen: (id: string) => void
       onMoved: (moves: Move[]) => void
     }) =>
-      collapsed ? null : <FilesSection activeId={activeId} onOpen={onOpen} onMoved={onMoved} />,
+      collapsed ? null : (
+        <FilesSection
+          activeId={activeId}
+          onOpen={onOpen}
+          onMoved={onMoved}
+          onOpenSearch={() => undefined}
+        />
+      ),
   }
 })
 

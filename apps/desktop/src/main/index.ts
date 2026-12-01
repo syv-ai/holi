@@ -1,5 +1,5 @@
 /**
- * The app: one window, one signed-in GitHub session, one open vault.
+ * The app: one window, one signed-in GitHub session, independent managed vault runtimes.
  *
  * Read the order in `whenReady` as a dependency chain: the session before the
  * host (the host hands git a closure over its token), the host before the

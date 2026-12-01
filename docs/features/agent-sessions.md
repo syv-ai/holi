@@ -391,16 +391,18 @@ its own sessions.
 **Where you meet it.** ⌘J and the nav menu's agent item focus a terminal showing the list, or
 open one. Which terminal shows it is read from its title, since `←` and Enter move a terminal
 between the list and a session. An agent tab's **Open overview** always opens a new one. The agent
-item is green while any session is live. The sidebar's **Agents** mode ([sidebar](sidebar.md)) is the agent's. At
-the top, **Inbox**: what needs you, the
-sessions waiting on a permission prompt or a question and what other plugins add there (a Holi's
-report that asked for you); empty, it says what lands there and offers a new session. It is a row
-of its own and never the home: a tab with nothing selected says no session is open there, and
-offers one.
-Under it **History**, **Memory** (what the agents remember, [agent-memory](agent-memory.md)), then the places plugins add (Automations), then their sections
-([Holis](holis.md)), then **Sessions** with its **+** (⌘N). Automations and Holis are not
-finished, so for now each is a locked row marked **In progress** (`AUTOMATIONS_READY`,
-`HOLIS_READY` in their `info.ts`), and ⌘K leaves them out.
+item is green while any session is live.
+
+The shared [sidebar](sidebar.md) keeps **Sessions** below Files. Its heading has
+icon-only **Inbox**, **History**, **Memory** ([agent-memory](agent-memory.md)) and **+**
+(⌘N) controls, with tooltips and accessible names. Each optional control respects its
+vault setting; the heading wraps when space is short. Inbox shows a positive count of
+what needs you: sessions waiting on a permission prompt or question, and what ready
+plugins add there. Empty, it explains what lands there and offers a new session. Inbox
+is never the home: a tab with nothing selected says no session is open and offers one.
+Automations and [Holis](holis.md) are unfinished, so their visible entry points are
+hidden, not locked placeholders (`AUTOMATIONS_READY`, `HOLIS_READY`). Their plugin
+registrations, backend work and historical session contributions remain available.
 
 **Sessions are the open ones, as tabs are open documents; History is every one.** The rows are
 the agent's live sessions, of every provider; the background sessions the listing still has but
@@ -605,10 +607,10 @@ commit per file. An overlapped turn says so; an unreachable range says its histo
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in
 view. The sync side is in [vaults-sync.md](vaults-sync.md).
 
-**Leaving a vault stops its sessions.** A vault switch, adding a vault, and quitting Holi each
-`claude stop` the vault's live sessions, asking first if one is working or needs you (the agent's
-`leaveGuard` and quit guard), then close
-every terminal; closing the vault deletes its `bridge.local.env`. The conversations stay in the agent list, except a session
+**Display changes keep sessions running.** Switching the displayed vault or adding another
+vault does not stop existing sessions. Stop ends a session explicitly. Removing its vault
+or quitting Holi stops that vault’s live sessions and closes their terminals; quit guards
+still apply. Closing the runtime deletes its `bridge.local.env`. The conversations stay in the agent list, except a session
 Holi started with no prompt that never had a turn: it is `claude rm`'d, since it would sit there
 as a nameless row that resumes blank. That is Holi's own record (a turn hook, or the listing
 showing it busy, crosses it off), so a session resumed from the list is never removed.

@@ -188,11 +188,12 @@ export const loadSnapshotAtom = atom(null, async (get, set) => {
 })
 
 /**
- * Open a vault: `vaults.open`, not `vaults.snapshot`. Opening is what *starts*
- * the watcher and the sync loop in main, and it hands back the live snapshot.
+ * Select a vault with `vaults.open`, not `vaults.snapshot`, so main readies its
+ * runtime and plugins and returns the live snapshot. Background runtimes remain
+ * open when the selection changes.
  *
- * A vault switch in main is a teardown: exactly one `ActiveVault` exists. Nothing
- * here may keep a snapshot keyed by remote.
+ * These atoms present only the selected vault. Guard asynchronous results by
+ * remote and navigation revision so a departed view cannot overwrite it.
  */
 const openRequestAtom = atom(0)
 const documentOpenIntentAtom = atom(0)

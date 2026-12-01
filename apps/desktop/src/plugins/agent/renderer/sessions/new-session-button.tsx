@@ -18,7 +18,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/composites/icon-button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AgentMark } from '@/composites/marks'
 
@@ -89,9 +89,9 @@ export function NewSessionButton(): React.JSX.Element {
       modal={false}
     >
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="New session">
+        <IconButton type="button" label="New session" size="icon-xs">
           <PlusIcon aria-hidden="true" />
-        </Button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         ref={menuRef}

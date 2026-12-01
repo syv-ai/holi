@@ -17,14 +17,15 @@ no value can reach `claude attach` as a flag). Run from a background session, th
 fills `--session` from `$CLAUDE_JOB_DIR` itself, as the status line does, so the agent never
 passes its own id, and refuses a different one there (a `job` param is always the calling
 session's, the rule [meetings](meetings.md) relies on); a `--path` is still what the entry opens first. It answers `notified`,
-`added to the inbox`, or `already in the inbox, not repeated`. It needs Holi to have the vault
-open: the `holi` command finds Holi through the vault's bridge file, which Holi deletes when it
-leaves the vault, and a notice for a vault that is not the open one is refused (`UNAVAILABLE: vault-not-open`), so
-a run's results have to wait in the vault itself. The seed allows it without a prompt ([agent-config](agent-config.md)):
+`added to the inbox`, or `already in the inbox, not repeated`. It needs that vault’s runtime
+to be open, not displayed. The ordinary CLI uses a private machine or vault endpoint
+descriptor, not `.holi/state/bridge.local.env`; that file is for hook discovery. Switching
+views keeps the runtime and its notification and logging routes available to background
+sessions in that vault. A stopped runtime cannot accept notices. The seed allows it without a prompt ([agent-config](agent-config.md)):
 asking would stop an unattended run at a prompt nobody sees.
 
 **`holi agent log <line>`** appends one line to the day's work log and does nothing else: what is
-worth remembering but not an interruption, such as a quiet run's "checked mail, nothing new". Like `notify` it needs Holi to have the vault open, and
+worth remembering but not an interruption, such as a quiet run's "checked mail, nothing new". Like `notify` it needs that vault’s runtime open, and
 the seed allows it too.
 
 **Needs-you notifies.** When a session's listing goes into Claude Code's `waiting` status, the

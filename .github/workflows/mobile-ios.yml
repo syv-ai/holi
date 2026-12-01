@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # No pnpm in this job: setup-node would cache with the packageManager field.
+          package-manager-cache: false
       - name: Test mobile change detection
         run: node --test .github/workflows/mobile-ios-changes.test.mjs
       - name: Detect mobile compatibility inputs
@@ -55,8 +57,6 @@ jobs:
         if: needs.changes.outputs.run == 'true'
       - uses: pnpm/action-setup@v5
         if: needs.changes.outputs.run == 'true'
-        with:
-          version: 10.8.1
       - uses: actions/setup-node@v5
         if: needs.changes.outputs.run == 'true'
         with:
@@ -99,8 +99,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v5
-        with:
-          version: 10.8.1
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -143,8 +141,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v5
-        with:
-          version: 10.8.1
       - uses: actions/setup-node@v5
         with:
           node-version: 24

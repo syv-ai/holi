@@ -7,7 +7,8 @@ assistant. There is no Holi server or database.
 
 ## Stack and layout
 
-- Node.js `>=20.19` with pnpm workspaces (`apps/*`, `packages/*`).
+- Node.js `>=20.19` with pnpm workspaces (`apps/*`, `packages/*`). The pnpm version is the
+  root `packageManager` field, which a newer pnpm switches to and CI reads.
 - `apps/desktop`: Electron 43, Vite, React 19, Jotai, Tiptap (notes), CodeMirror 6
   (code files and plain markdown), Tailwind v4, stock shadcn and ReUI components,
   tRPC over IPC, xterm, and Vitest 4.

@@ -16,6 +16,8 @@ type PanelLayout = Record<string, number>
 export const globalPanelLayoutsAtom = atomWithStorage<Record<string, PanelLayout>>(
   'holi:panelLayouts:global',
   {},
+  undefined,
+  { getOnInit: true },
 )
 
 /** Whether this machine enables Vim keys in code, plain text, mail bodies and browser fields. */
