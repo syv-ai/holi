@@ -29,6 +29,7 @@ const remaining = (until = workDeadline) => Math.max(1, until - Date.now())
 let cancellation
 let cancel
 let terminatingSignal = null
+let cancellationAt = null
 const cancellationError = () => {
   const error = new Error(`History comparison smoke cancelled by ${terminatingSignal}`)
   error.name = 'AbortError'
@@ -42,6 +43,7 @@ cancellation.catch(() => {})
 const onSignal = (signal) => {
   if (terminatingSignal) return
   terminatingSignal = signal
+  cancellationAt = Date.now()
   cancel(cancellationError())
 }
 const onSigint = () => onSignal('SIGINT')
@@ -474,7 +476,9 @@ try {
     receipt.terminatingSignal = child.signalCode
   }
 
-  const verificationUntil = terminatingSignal ? cleanupUntil : deadline
+  const verificationUntil = terminatingSignal
+    ? Math.min(deadline, cancellationAt + cleanupReserve)
+    : deadline
   const lsofBudget = Math.min(3000, remaining(verificationUntil))
   if (lsofBudget > 1) {
     const lsof = spawnSync('/usr/sbin/lsof', ['-nP', '+D', root], {
@@ -500,7 +504,7 @@ try {
       receipt.cleanupFailures.push(`preserve recording manifest: ${error.message}`),
     )
   }
-  if (receipt.openHandlesAbsent) {
+  if (receipt.ownedGroupAbsent && receipt.openHandlesAbsent) {
     await rm(root, { recursive: true, force: true }).catch((error) =>
       receipt.cleanupFailures.push(`remove runtime: ${error.message}`),
     )
