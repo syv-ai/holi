@@ -2,7 +2,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runCommand } from './host-checks.mjs'
 
-const defaultWorkBudgetMs = 15 * 60_000
+const defaultWorkBudgetMs = 60 * 60_000
 const defaultFinalizationBudgetMs = 2 * 60_000
 const terminalReserveMs = 2_000
 

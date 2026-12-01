@@ -55,7 +55,9 @@ const artifacts = process.env.HOLI_IOS_ARTIFACTS
 await mkdir(artifacts, { recursive: true })
 const runId = randomUUID()
 const startedAt = Date.now()
-const workBudgetMs = 15 * 60_000
+// The 102 cold-start interruption cases alone measured about 29 minutes on hosted macOS.
+// Keep the full integration and reclamation matrices, with a separate cleanup reserve.
+const workBudgetMs = 60 * 60_000
 const finalizationBudgetMs = 2 * 60_000
 const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs

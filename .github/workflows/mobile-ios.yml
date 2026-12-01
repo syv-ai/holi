@@ -84,7 +84,8 @@ jobs:
       needs.changes.result == 'success' && needs.changes.outputs.run == 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15
-    timeout-minutes: 20
+    # Full cold-start matrices need up to 60 minutes; reserve two for cleanup and three for setup.
+    timeout-minutes: 65
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
