@@ -56,9 +56,9 @@ const artifacts = process.env.HOLI_IOS_ARTIFACTS
 await mkdir(artifacts, { recursive: true })
 const runId = randomUUID()
 const startedAt = Date.now()
-// The 102 cold-start interruption cases alone measured about 29 minutes on hosted macOS.
-// Keep the full integration and reclamation matrices, with a separate cleanup reserve.
-const workBudgetMs = 100 * 60_000
+// Bound the native job to six minutes of work, two for owned-resource cleanup,
+// and two for hosted setup and artifact upload.
+const workBudgetMs = 6 * 60_000
 const finalizationBudgetMs = 2 * 60_000
 const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
@@ -197,93 +197,129 @@ await runIOSLifecycle(
 
       await phaseReceipts.finish()
 
-      // Force a fresh unsigned build. Never touch desktop/out or use Electron.
-      await phaseReceipts.start('native-build')
-      await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
-      await command('pnpm', ['run', 'build:ios'], {
-        timeout: 600_000,
-        log: join(artifacts, 'build.log'),
-        env: { ...process.env, CI: '1', ELECTRON_SKIP_BINARY_DOWNLOAD: '1' },
-      })
-      const app = join(cwd, 'platforms/ios/build/Debug-iphonesimulator/mobile.app')
-      const plist = async (key) =>
-        command('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, join(app, 'Info.plist')])
-      assert.equal(await plist('MinimumOSVersion'), '26.0')
-      assert.equal(await plist('CFBundleIdentifier'), bundleId)
-      assert.equal(await plist('DTPlatformName'), 'iphonesimulator')
-      const graph = JSON.parse(await readFile(join(app, 'app/shared-bundle-graph.json'), 'utf8'))
-      validateSharedGraph(graph)
-      await writeFile(join(artifacts, 'shared-bundle-graph.json'), JSON.stringify(graph, null, 2))
-      const settings = await command('xcodebuild', [
-        '-project',
-        'platforms/ios/mobile.xcodeproj',
-        '-scheme',
-        'mobile',
-        '-sdk',
-        'iphonesimulator',
-        '-showBuildSettings',
-        '-json',
-      ])
-      await writeFile(join(artifacts, 'build-settings.json'), settings)
-      const appSettings = JSON.parse(settings).find(
-        (item) => item.target === 'mobile',
-      ).buildSettings
-      assert.equal(appSettings.IPHONEOS_DEPLOYMENT_TARGET, '26.0')
-      assert.equal(appSettings.CODE_SIGNING_ALLOWED, 'NO')
-      const binary = join(app, await plist('CFBundleExecutable'))
-      const binaryInfo = await command('xcrun', ['vtool', '-show-build', binary])
-      assert.match(binaryInfo, /platform IOSSIMULATOR/)
-      assert.match(binaryInfo, /minos 26\.0(?:\s|$)/)
-      await writeFile(join(artifacts, 'binary-build.txt'), binaryInfo)
-      await cp(app, join(artifacts, 'mobile.app'), { recursive: true, force: true })
-      await phaseReceipts.finish()
-
-      await phaseReceipts.start('install-fixture-setup')
-      if (!workingCopyOnly) {
-        gitFixture = await createGitFixture(artifacts, runId)
+      const startupController = new AbortController()
+      const startupSignal = AbortSignal.any([workSignal, startupController.signal])
+      const startupCommand = (exe, args, options = {}) =>
+        command(exe, args, {
+          ...options,
+          signal: options.signal ? AbortSignal.any([startupSignal, options.signal]) : startupSignal,
+        })
+      const startupSimctl = (...args) => startupCommand('xcrun', ['simctl', ...args])
+      const startOwnedSimulator = async () => {
+        simulatorOwnership = ownCredentialSimulator({
+          name: `holi-265-${runId}`,
+          runtime: runtime.identifier,
+          deviceType,
+          command: startupCommand,
+          cleanupCommand,
+        })
+        addResource('simulator', async ({ signal }) => {
+          lifecycleFinalizationSignal = signal
+          if (acceptanceSession && !acceptanceSessionClosed) {
+            await acceptanceSession.close()
+            acceptanceSessionClosed = true
+          }
+          const ownership = await simulatorOwnership.cleanup()
+          if (ownership.status !== 'absent')
+            throw new Error(`Simulator cleanup is ${ownership.status}`)
+        })
+        simulator = await simulatorOwnership.create()
+        assert.match(simulator, /^[A-F0-9-]{36}$/)
+        await writeFile(join(artifacts, 'simulator-id.txt'), simulator)
+        await bootSimulator({
+          simulator,
+          artifacts,
+          runId,
+          command: startupCommand,
+          diagnosticCommand,
+          signal: startupSignal,
+          metadata: { xcode, runtime: runtime.identifier, deviceType },
+        })
+      }
+      let app
+      let plist
+      const startGitFixture = async () => {
+        if (workingCopyOnly) return
+        const execute = (exe, args, options = {}) =>
+          runCommand(exe, args, {
+            cwd,
+            ...options,
+            signal: options.signal
+              ? AbortSignal.any([startupSignal, options.signal])
+              : startupSignal,
+          })
+        gitFixture = await createGitFixture(artifacts, runId, { execute })
         addResource('git-fixture', async ({ deadline }) => {
           await gitFixture.close({ deadline })
         })
       }
-      await phaseReceipts.finish()
-      await phaseReceipts.start('simulator-boot')
-      simulatorOwnership = ownCredentialSimulator({
-        name: `holi-265-${runId}`,
-        runtime: runtime.identifier,
-        deviceType,
-        command,
-        cleanupCommand,
-      })
-      addResource('simulator', async ({ signal }) => {
-        lifecycleFinalizationSignal = signal
-        if (acceptanceSession && !acceptanceSessionClosed) {
-          await acceptanceSession.close()
-          acceptanceSessionClosed = true
-        }
-        const ownership = await simulatorOwnership.cleanup()
-        if (ownership.status !== 'absent')
-          throw new Error(`Simulator cleanup is ${ownership.status}`)
-      })
-      simulator = await simulatorOwnership.create()
-      assert.match(simulator, /^[A-F0-9-]{36}$/)
-      await writeFile(join(artifacts, 'simulator-id.txt'), simulator)
-      await bootSimulator({
-        simulator,
-        artifacts,
-        runId,
-        command,
-        diagnosticCommand,
-        signal: workSignal,
-        metadata: { xcode, runtime: runtime.identifier, deviceType },
-      })
-      await phaseReceipts.finish()
+      const startNativeBuild = async () => {
+        // Force a fresh unsigned build. Never touch desktop/out or use Electron.
+        await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
+        await startupCommand('pnpm', ['run', 'build:ios'], {
+          timeout: 600_000,
+          log: join(artifacts, 'build.log'),
+          env: { ...process.env, CI: '1', ELECTRON_SKIP_BINARY_DOWNLOAD: '1' },
+        })
+        app = join(cwd, 'platforms/ios/build/Debug-iphonesimulator/mobile.app')
+        plist = async (key) =>
+          startupCommand('/usr/libexec/PlistBuddy', [
+            '-c',
+            `Print :${key}`,
+            join(app, 'Info.plist'),
+          ])
+        assert.equal(await plist('MinimumOSVersion'), '26.0')
+        assert.equal(await plist('CFBundleIdentifier'), bundleId)
+        assert.equal(await plist('DTPlatformName'), 'iphonesimulator')
+        const graph = JSON.parse(await readFile(join(app, 'app/shared-bundle-graph.json'), 'utf8'))
+        validateSharedGraph(graph)
+        await writeFile(join(artifacts, 'shared-bundle-graph.json'), JSON.stringify(graph, null, 2))
+        const settings = await startupCommand('xcodebuild', [
+          '-project',
+          'platforms/ios/mobile.xcodeproj',
+          '-scheme',
+          'mobile',
+          '-sdk',
+          'iphonesimulator',
+          '-showBuildSettings',
+          '-json',
+        ])
+        await writeFile(join(artifacts, 'build-settings.json'), settings)
+        const appSettings = JSON.parse(settings).find(
+          (item) => item.target === 'mobile',
+        ).buildSettings
+        assert.equal(appSettings.IPHONEOS_DEPLOYMENT_TARGET, '26.0')
+        assert.equal(appSettings.CODE_SIGNING_ALLOWED, 'NO')
+        const binary = join(app, await plist('CFBundleExecutable'))
+        const binaryInfo = await startupCommand('xcrun', ['vtool', '-show-build', binary])
+        assert.match(binaryInfo, /platform IOSSIMULATOR/)
+        assert.match(binaryInfo, /minos 26\.0(?:\s|$)/)
+        await writeFile(join(artifacts, 'binary-build.txt'), binaryInfo)
+        await cp(app, join(artifacts, 'mobile.app'), { recursive: true, force: true })
+      }
+      let primaryStartupError
+      const startupTasks = [
+        phaseReceipts.measure('native-build', startNativeBuild),
+        phaseReceipts.measure('simulator-boot', startOwnedSimulator),
+        phaseReceipts.measure('install-fixture-setup', startGitFixture),
+      ].map((task) =>
+        task.catch((error) => {
+          if (!startupController.signal.aborted) {
+            primaryStartupError = error
+            startupController.abort(error)
+          }
+          throw error
+        }),
+      )
+      await Promise.allSettled(startupTasks)
+      if (primaryStartupError) throw primaryStartupError
       await phaseReceipts.start('install-fixture-setup')
       if (gitFixture) {
         const certificateSha256 = createHash('sha256')
           .update(await readFile(gitFixture.cert))
           .digest('hex')
         await whileCommandPending(
-          simctl('keychain', simulator, 'add-root-cert', gitFixture.cert),
+          startupSimctl('keychain', simulator, 'add-root-cert', gitFixture.cert),
           async (signal) => {
             const observation = {
               runId,
@@ -319,9 +355,9 @@ await runIOSLifecycle(
           { signal: workSignal },
         )
       }
-      await simctl('status_bar', simulator, 'override', '--time', '9:41')
-      await simctl('install', simulator, app)
-      const container = await simctl('get_app_container', simulator, bundleId, 'data')
+      await startupSimctl('status_bar', simulator, 'override', '--time', '9:41')
+      await startupSimctl('install', simulator, app)
+      const container = await startupSimctl('get_app_container', simulator, bundleId, 'data')
       canonicalContainer = await realpath(container)
       const reportPath = join(canonicalContainer, 'Documents/vault-format-report.json')
       const workingCopyFixture = await createWorkingCopyFixture(
@@ -351,7 +387,7 @@ await runIOSLifecycle(
       }
       const documents = await realpath(join(canonicalContainer, 'Documents'))
       const installedApp = await realpath(
-        await simctl('get_app_container', simulator, bundleId, 'app'),
+        await startupSimctl('get_app_container', simulator, bundleId, 'app'),
       )
       const installedBinary = join(installedApp, await plist('CFBundleExecutable'))
       await phaseReceipts.finish()
