@@ -25,6 +25,8 @@
     "smoke:rich-text-vim:typecheck": "tsc --noEmit --project tsconfig.rich-text-vim-native-smoke.json",
     "smoke:files-subscriptions:native": "node scripts/run-files-subscriptions-smoke.mjs",
     "smoke:files-subscriptions:typecheck": "tsc --noEmit --project tsconfig.files-subscriptions-native-smoke.json",
+    "smoke:history-comparison:native": "node scripts/run-history-comparison-smoke.mjs",
+    "smoke:history-comparison:typecheck": "tsc --noEmit --project tsconfig.history-comparison-native-smoke.json",
     "smoke:mdx-diagnostics:native": "node scripts/run-mdx-diagnostics-native-smoke.mjs",
     "smoke:mdx-diagnostics:typecheck": "tsc --noEmit --project tsconfig.mdx-diagnostics-native-smoke.json",
     "package:mac": "pnpm build && electron-builder --mac --publish never",
@@ -153,7 +155,7 @@
   },
   "devDependencies": {
     "@electron/asar": "^3.4.1",
-    "@electron/rebuild": "^3.7.0",
+    "@electron/rebuild": "^4.2.1",
     "@shadcn/lint": "0.2.3",
     "@tailwindcss/vite": "^4.3.2",
     "@testing-library/jest-dom": "^6.9.1",

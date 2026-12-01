@@ -80,6 +80,9 @@
         "scripts/mdx-diagnostics-native-smoke.tsx",
         // Native GitHub safeStorage entry is built as an Electron SSR fixture.
         "scripts/github-storage-native-smoke-main.ts",
+        // History comparison smoke bundles these isolated real-UI entries by path.
+        "scripts/history-comparison-smoke-main.ts",
+        "scripts/history-comparison-smoke-renderer.tsx",
       ],
       "project": [
         "src/**/*.{ts,tsx,css}!",
