@@ -229,9 +229,11 @@ export async function runManagedIOSScenarios({
   runId,
   command,
   cleanupCommand = command,
-  finalizationDeadline = Date.now() + 10_000,
+  finalizationDeadline: finalizationDeadlineLimit,
+  finalizationBudgetMs = 10_000,
   signal,
 }) {
+  let finalizationDeadline
   let fixture
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
@@ -1724,6 +1726,10 @@ export async function runManagedIOSScenarios({
     }
     await writeFile(join(artifacts, 'managed-proof.json'), JSON.stringify(proof, null, 2))
   } catch (caught) {
+    finalizationDeadline = Math.min(
+      finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
+      Date.now() + finalizationBudgetMs,
+    )
     const error =
       caught?.name === 'AbortError' && signal?.aborted && signal.reason ? signal.reason : caught
     primaryFailure = true
@@ -1755,6 +1761,10 @@ export async function runManagedIOSScenarios({
     }
     throw error
   } finally {
+    finalizationDeadline ??= Math.min(
+      finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
+      Date.now() + finalizationBudgetMs,
+    )
     const cleanupResults = []
     for (const [name, cleanup] of [
       ['managed-app', () => stop({ finalizing: true })],

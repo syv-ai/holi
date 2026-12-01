@@ -117,6 +117,28 @@ test('stalled cleanup is unconfirmed and receipt persistence failure fails invoc
   assert.equal(receipts[0].cleanupOutcome, 'incomplete')
   assert.equal(receipts[0].resources[0].status, 'unconfirmed')
 
+  const rejectedReceipts = []
+  const timedOutRejection = Object.assign(new Error('child command timed out'), {
+    timedOut: true,
+  })
+  await assert.rejects(
+    runIOSLifecycle(
+      {
+        finalizationBudgetMs: 120,
+        writeReceipt: persist(rejectedReceipts),
+        finalize: async ({ cleanup }) =>
+          cleanup('rejected-resource', async () => {
+            throw timedOutRejection
+          }),
+      },
+      async () => {
+        throw new Error('early assertion')
+      },
+    ),
+    /early assertion/,
+  )
+  assert.equal(rejectedReceipts[0].resources[0].status, 'failed')
+
   await assert.rejects(
     runIOSLifecycle(
       {
