@@ -404,6 +404,7 @@ async function journey() {
     await click('revision B')
     await waitFor(`document.body.innerText.includes('All commits')`)
     await click('Compare revisions')
+    await waitFor(`document.querySelector('[role="combobox"][aria-label="From revision"]')`)
     await click('From revision')
     await waitFor(`document.querySelector('[role="option"]')`)
     await click('revision A')
