@@ -115,6 +115,7 @@ const receipt = {
   evidencePreserved: true,
   cleanupFailures: [],
   remainingResources: [],
+  videoEncoding: { status: 'pending' },
   budgetMs: budget,
   cleanupReserveMs: cleanupReserve,
 }
@@ -129,6 +130,7 @@ function groupExists(pid) {
   }
 }
 function launch(command, args, options = {}) {
+  ensureActive()
   const proc = spawn(command, args, { ...options, detached: process.platform !== 'win32' })
   const promise = new Promise((resolve, reject) => {
     proc.once('error', reject)
@@ -172,14 +174,15 @@ async function stopOwned(item, gracefulMs = 2500) {
 }
 async function encodeRecordingBestEffort() {
   const framesDir = join(evidence, 'recording')
+  const outcomesPath = join(evidence, 'outcomes.json')
   let encoding
+  let outcomes
   try {
     const frameList = JSON.parse(await readFile(join(framesDir, 'frames.json'), 'utf8'))
-    const outcomesPath = join(evidence, 'outcomes.json')
-    const outcomes = JSON.parse(await readFile(outcomesPath, 'utf8'))
+    outcomes = JSON.parse(await readFile(outcomesPath, 'utf8'))
     if (outcomes.value?.ok)
       assert(frameList.length >= 2, 'Electron screencast did not record enough viewport frames')
-    if (frameList.length === 0) return
+    assert(frameList.length > 0, 'Electron screencast did not record viewport frames')
     const concat =
       frameList
         .map((frame, index) => {
@@ -227,14 +230,32 @@ async function encodeRecordingBestEffort() {
     if (encoded.code !== 0)
       throw new Error(encodingError || `ffmpeg exited ${JSON.stringify(encoded)}`)
     assert((await stat(join(evidence, 'history-journey.mp4'))).size > 0)
-    if (outcomes.value?.ok) {
-      outcomes.value.video = 'history-journey.mp4'
-      await writeFile(outcomesPath, JSON.stringify(outcomes, null, 2))
-    }
+    outcomes.videoEncoding = { status: 'succeeded', file: 'history-journey.mp4' }
+    if (outcomes.value?.ok) outcomes.value.video = 'history-journey.mp4'
+    receipt.videoEncoding = outcomes.videoEncoding
+    await writeFile(outcomesPath, JSON.stringify(outcomes, null, 2))
+    return
   } catch (error) {
     if (encoding) await stopOwned(encoding, Math.min(1500, remaining()))
+    const timedOut =
+      error.message?.includes('exceeded') && error.message?.includes('video encoding')
+    const result = {
+      status: timedOut ? 'TIMEOUT' : terminatingSignal ? 'cancelled' : 'failed',
+      error: error.message ?? String(error),
+    }
+    receipt.videoEncoding = result
+    outcomes ??= await readFile(outcomesPath, 'utf8')
+      .then(JSON.parse)
+      .catch(() => null)
+    if (outcomes) {
+      outcomes.videoEncoding = result
+      if (outcomes.value) delete outcomes.value.video
+      await writeFile(outcomesPath, JSON.stringify(outcomes, null, 2)).catch((writeError) => {
+        receipt.cleanupFailures.push(`write video encoding outcome: ${writeError.message}`)
+      })
+    }
     console.error(
-      `Best-effort video encoding failed; raw frames remain in ${framesDir}: ${error.stack ?? error}`,
+      `Video encoding ${result.status}; raw frames remain in ${framesDir}: ${error.stack ?? error}`,
     )
   }
 }
@@ -294,6 +315,7 @@ try {
     '[user]\n\tname = Smoke User\n\temail = smoke@example.invalid\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n',
   )
   const git = (gitArgs) => {
+    ensureActive()
     const result = spawnSync('git', gitArgs, {
       cwd: vault,
       env,
@@ -376,6 +398,7 @@ try {
   const frameList = JSON.parse(await readFile(join(evidence, 'recording', 'frames.json'), 'utf8'))
   assert(frameList.length >= 2, 'Electron screencast did not record enough viewport frames')
   await writeFile(join(evidence, 'outcomes.json'), JSON.stringify(outcomes, null, 2))
+  receipt.journeyCompleted = true
   console.log(`History comparison smoke completed; evidence: ${evidence}`)
 } catch (error) {
   primaryError = error
@@ -411,11 +434,28 @@ try {
     if (!stopped)
       receipt.remainingResources.push(`${item.label} process group ${item.proc.pid ?? 'unknown'}`)
   }
-  if (!terminatingSignal && Date.now() < workDeadline) await encodeRecordingBestEffort()
-  else
+  if (!terminatingSignal && Date.now() < workDeadline) {
+    await encodeRecordingBestEffort()
+  } else {
+    receipt.videoEncoding = {
+      status: terminatingSignal ? 'cancelled' : 'TIMEOUT',
+      error: 'Video encoding was skipped; raw frames remain',
+    }
+    const outcomesPath = join(evidence, 'outcomes.json')
+    const outcomes = await readFile(outcomesPath, 'utf8')
+      .then(JSON.parse)
+      .catch(() => null)
+    if (outcomes) {
+      outcomes.videoEncoding = receipt.videoEncoding
+      delete outcomes.value?.video
+      await writeFile(outcomesPath, JSON.stringify(outcomes, null, 2)).catch((error) =>
+        receipt.cleanupFailures.push(`write video encoding outcome: ${error.message}`),
+      )
+    }
     console.error(
       'Video encoding skipped; raw frames remain because work was cancelled or the work deadline expired',
     )
+  }
   receipt.ownedGroupAbsent = launched.every((item) => {
     const pid = item.proc.pid
     return typeof pid !== 'number' || process.platform === 'win32'
@@ -466,6 +506,15 @@ try {
   receipt.cancellation = terminatingSignal
     ? { signal: terminatingSignal, outcome: 'cancelled', passingClaim: false }
     : null
+  receipt.passingClaim = Boolean(
+    receipt.journeyCompleted &&
+    receipt.videoEncoding.status === 'succeeded' &&
+    !terminatingSignal &&
+    receipt.ownedGroupAbsent &&
+    receipt.runtimeRemoved &&
+    receipt.openHandlesAbsent &&
+    receipt.cleanupFailures.length === 0,
+  )
   await writeFile(join(evidence, 'cleanup-receipt.json'), JSON.stringify(receipt, null, 2)).catch(
     (error) => receipt.cleanupFailures.push(`write cleanup receipt: ${error.message}`),
   )
@@ -485,6 +534,8 @@ if (primaryError) {
   }
   process.exitCode = 1
 } else if (
+  receipt.videoEncoding.status !== 'succeeded' ||
+  !receipt.journeyCompleted ||
   !receipt.ownedGroupAbsent ||
   !receipt.runtimeRemoved ||
   !receipt.openHandlesAbsent ||
