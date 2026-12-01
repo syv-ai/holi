@@ -184,9 +184,6 @@ settings:
 packageExtensionsChecksum: sha256-osOA+cb1zPqBSFcWaXLwjv7WfjHTkIY9Wwd7uQSdzgU=
 
 patchedDependencies:
-  '@aiden0z/pptx-renderer@1.4.0':
-    hash: 2a35faf3126f8cade5569f96d16a2435d4eb1faf64ef5b1a6394dd6959651fc8
-    path: patches/@aiden0z__pptx-renderer@1.4.0.patch
   codemirror-markdown-tables@1.0.0:
     hash: 523f0b81ff5752a6e3a8e46891bc5868d731068af7bdd7b8b41e9a3ef5b6a2fb
     path: patches/codemirror-markdown-tables@1.0.0.patch
@@ -225,9 +222,6 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@aiden0z/pptx-renderer':
-        specifier: 1.4.0
-        version: 1.4.0(patch_hash=2a35faf3126f8cade5569f96d16a2435d4eb1faf64ef5b1a6394dd6959651fc8)
       '@base-ui/react':
         specifier: ^1.8.0
         version: 1.8.0(@date-fns/tz@1.5.0)(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -348,6 +342,9 @@ importers:
       '@replit/codemirror-vim':
         specifier: 6.4.0
         version: 6.4.0(@codemirror/commands@6.10.4)(@codemirror/language@6.12.4)(@codemirror/search@6.7.1)(@codemirror/state@6.7.1)(@codemirror/view@6.43.6)
+      '@syv-ai/pptx-renderer':
+        specifier: 1.5.0
+        version: 1.5.0
       '@tanstack/react-table':
         specifier: ^9.3.1
         version: 9.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -735,14 +732,6 @@ packages:
 
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
-
-  '@aiden0z/pptx-renderer@1.4.0':
-    resolution: {integrity: sha512-GUQbdJCYjTfXkJWtSgo5pIYXZYQjOQLlnjfRYE5ycpWgPa8rIK711wQa0kAl71H++vYnFYUp9fjQkKB8K/6ShA==}
-    peerDependencies:
-      pdfjs-dist: '>=5 <7'
-    peerDependenciesMeta:
-      pdfjs-dist:
-        optional: true
 
   '@antfu/install-pkg@2.0.1':
     resolution: {integrity: sha512-iCKVQcIC0e3oDxEfs3SHQGW+ovhBMZmS1TE+bTk50rVyMCBmCfClv7Qi3HQKlumYwvjb/iIMeWCW2i67q6kFfQ==}
@@ -4042,6 +4031,14 @@ packages:
     resolution: {integrity: sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ==}
     peerDependencies:
       acorn: ^8.9.0
+
+  '@syv-ai/pptx-renderer@1.5.0':
+    resolution: {integrity: sha512-SWWPB+Gbpkl82CXSILzLUh1cxp4yxw6A3W31fXaLUUpu07RYMJsJI5N0Kiy9DSQIT4v+oDBx2Kr1owj8kAUHhg==}
+    peerDependencies:
+      pdfjs-dist: '>=5 <7'
+    peerDependenciesMeta:
+      pdfjs-dist:
+        optional: true
 
   '@syv-ai/rulecast@0.6.0':
     resolution: {integrity: sha512-RiSvDQs4/zRlhkcFYZ1gXMnHXhbC+/gmybiUTSSfPw3IbcwtPY/sZIr+NvOKPNVsT7R1mOmYb8IWJSPQRzzFEw==}
@@ -10175,12 +10172,6 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@aiden0z/pptx-renderer@1.4.0(patch_hash=2a35faf3126f8cade5569f96d16a2435d4eb1faf64ef5b1a6394dd6959651fc8)':
-    dependencies:
-      echarts: 6.1.0
-      jszip: 3.10.2
-      mtx-decompressor: 1.9.0
-
   '@antfu/install-pkg@2.0.1':
     dependencies:
       package-manager-detector: 1.8.0
@@ -13572,6 +13563,12 @@ snapshots:
   '@sveltejs/acorn-typescript@1.0.13(acorn@8.19.0)':
     dependencies:
       acorn: 8.19.0
+
+  '@syv-ai/pptx-renderer@1.5.0':
+    dependencies:
+      echarts: 6.1.0
+      jszip: 3.10.2
+      mtx-decompressor: 1.9.0
 
   '@syv-ai/rulecast@0.6.0':
     dependencies:

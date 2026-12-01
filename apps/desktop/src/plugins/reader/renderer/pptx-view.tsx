@@ -1,5 +1,5 @@
 /**
- * A PowerPoint deck, drawn by `@aiden0z/pptx-renderer` into an inert frame,
+ * A PowerPoint deck, drawn by `@syv-ai/pptx-renderer` into an inert frame,
  * every slide one under another. The one module that imports the renderer
  * (and echarts, for a deck's charts), loaded lazily so the main chunk never
  * carries them.
@@ -9,25 +9,20 @@
  *   previews. What a hostile archive can make it unpack is bounded before it
  *   opens (`checkOfficeArchive`): its own `zipLimits` weigh an entry only once
  *   it is inflated, so they stay as the second line.
- * - **Charts draw as SVG.** A `<canvas>` in a document with scripting disabled
- *   shows only its fallback content, so echarts' default canvas charts stay
- *   blank in the inert frame. `patches/@aiden0z__pptx-renderer@1.4.0.patch`
- *   makes the renderer use echarts' SVG renderer; once the `chartRenderer`
- *   option (aiden0z/pptx-renderer#56) is released, pass `chartRenderer: 'svg'`
- *   here and drop the patch.
+ * - **Charts draw as SVG** (`chartRenderer: 'svg'`). A `<canvas>` in a
+ *   document with scripting disabled shows only its fallback content, so
+ *   echarts' default canvas charts stay blank in the inert frame.
  * - **Text boxes** take the presentation's default text size, not the master's
- *   `otherStyle`, which is for tables (aiden0z/pptx-renderer#57; checked
- *   against Apple's Quick Look and LibreOffice). The same patch carries it.
- * - **Picture placeholders** take their layout placeholder's shape (an arch, a
- *   circle) when they set none of their own (aiden0z/pptx-renderer#58); also in
- *   the patch.
+ *   `otherStyle`, which is for tables and "other" placeholders, as PowerPoint
+ *   draws it; **picture placeholders** take their layout placeholder's shape
+ *   when they set none of their own.
  * - **Links** are taken by the frame (`InertFrame`) before the renderer's own
  *   handler, which would call `window.open`.
  * - **Large decks** parse their slides and media only as they are drawn.
  * - A deck's embedded fonts register on the app's document, not the frame's,
  *   so its slides fall back to the system's fonts (docs/features/reader.md).
  */
-import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from '@aiden0z/pptx-renderer'
+import { PptxViewer, RECOMMENDED_ZIP_LIMITS } from '@syv-ai/pptx-renderer'
 import { checkOfficeArchive } from './archive-size'
 import { InertFrame } from './inert-frame-host'
 
@@ -57,6 +52,7 @@ export function PptxView({
           renderMode: 'list',
           fitMode: 'contain',
           externalMedia: 'block',
+          chartRenderer: 'svg',
           pdfjs: false,
           zipLimits: RECOMMENDED_ZIP_LIMITS,
           lazyMedia: true,
