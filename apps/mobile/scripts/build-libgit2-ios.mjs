@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { cp, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  cp,
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pipeline } from 'node:stream/promises'
@@ -21,6 +31,9 @@ const prefix = join(generated, 'install')
 const url = 'https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz'
 const sha256 = '1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7'
 const patchVersion = 'holi-isolated-config-strict-redirect-v3'
+const simulator = !host && !device
+const rebuild = process.argv.includes('--rebuild')
+const keyOnly = process.argv.includes('--cache-key')
 
 async function patchRepository(sourceRoot) {
   const repositoryPath = join(sourceRoot, 'src/libgit2/repository.c')
@@ -124,7 +137,102 @@ async function checksum(path) {
     .digest('hex')
 }
 
+function toolOutput(command, args) {
+  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8' })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`${command} exited ${result.status}: ${result.stderr}`)
+  return result.stdout.trim()
+}
+
+async function installManifest(directory) {
+  const files = []
+  async function visit(path, relative = '') {
+    for (const entry of (await readdir(path, { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      const child = join(path, entry.name)
+      const name = relative ? `${relative}/${entry.name}` : entry.name
+      const stat = await lstat(child)
+      if (stat.isSymbolicLink()) throw new Error(`Unexpected symlink in libgit2 install: ${name}`)
+      if (stat.isDirectory()) await visit(child, name)
+      else if (stat.isFile() && name !== '.holi-cache-receipt.json')
+        files.push({ path: name, sha256: await checksum(child) })
+      else throw new Error(`Unexpected entry in libgit2 install: ${name}`)
+    }
+  }
+  await visit(directory)
+  return files
+}
+
+const receiptPath = join(prefix, '.holi-cache-receipt.json')
+const identity = async () => {
+  const sdkPath = toolOutput('xcrun', ['--sdk', sdkName, '--show-sdk-path'])
+  const sdkVersion = toolOutput('xcrun', ['--sdk', sdkName, '--show-sdk-version'])
+  const xcode = toolOutput('xcodebuild', ['-version'])
+  const cmake = toolOutput('cmake', ['--version'])
+  const builderHash = await checksum(fileURLToPath(import.meta.url))
+  return {
+    sourceSha256: sha256,
+    builderSha256: builderHash,
+    patches: patchVersion,
+    sdk: sdkName,
+    sdkPath,
+    sdkVersion,
+    xcode,
+    cmake,
+    host: `${process.platform}-${process.arch}`,
+    architectures: 'arm64;x86_64',
+    deploymentTarget: '26.0',
+  }
+}
+
+const cacheIdentity = simulator ? await identity() : null
+const identityHash = cacheIdentity
+  ? createHash('sha256').update(JSON.stringify(cacheIdentity)).digest('hex')
+  : null
+if (keyOnly) {
+  if (!simulator) throw new Error('--cache-key is only available for the simulator')
+  console.log(`holi-libgit2-ios-${identityHash}`)
+  process.exit(0)
+}
+
+async function validSimulatorInstall() {
+  try {
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
+    if (receipt.identityHash !== identityHash) return false
+    const actual = await installManifest(prefix)
+    if (JSON.stringify(actual) !== JSON.stringify(receipt.files)) return false
+    return (
+      actual.some((file) => file.path === 'lib/libgit2.a') &&
+      actual.some((file) => file.path === 'include/git2.h') &&
+      actual.some((file) => file.path === 'COPYING') &&
+      actual.some((file) => file.path === 'SOURCE.txt')
+    )
+  } catch {
+    return false
+  }
+}
+
+async function materializeSimulatorInstall() {
+  const destination = join(root, 'App_Resources/iOS/libgit2')
+  await mkdir(destination, { recursive: true })
+  await copyFile(join(prefix, 'lib/libgit2.a'), join(destination, 'libgit2.a'))
+  await rm(join(destination, 'include'), { recursive: true, force: true })
+  await cp(join(prefix, 'include'), join(destination, 'include'), { recursive: true })
+  await copyFile(join(prefix, 'COPYING'), join(destination, 'COPYING.txt'))
+  await copyFile(join(prefix, 'SOURCE.txt'), join(destination, 'SOURCE.txt'))
+}
+
 await mkdir(generated, { recursive: true })
+if (simulator && !rebuild && (await validSimulatorInstall())) {
+  await materializeSimulatorInstall()
+  console.log(`Reused validated libgit2 simulator install ${identityHash}`)
+  process.exit(0)
+}
+if (simulator) {
+  await rm(receiptPath, { force: true })
+  await rm(prefix, { recursive: true, force: true })
+}
 if ((await checksum(archive).catch(() => null)) !== sha256) {
   await rm(archive, { force: true })
   const temporary = `${archive}.${process.pid}.${randomUUID()}.tmp`
@@ -153,12 +261,7 @@ if (!host) {
   await rm(build, { recursive: true, force: true })
   await rm(prefix, { recursive: true, force: true })
 }
-const sdk = host
-  ? null
-  : spawnSync('xcrun', ['--sdk', sdkName, '--show-sdk-path'], {
-      encoding: 'utf8',
-    })
-if (sdk && sdk.status !== 0) throw new Error(`Xcode ${sdkName} SDK unavailable: ${sdk.stderr}`)
+const sdkPath = host ? null : toolOutput('xcrun', ['--sdk', sdkName, '--show-sdk-path'])
 const cmakeOptions = [
   '-S',
   source,
@@ -181,21 +284,41 @@ if (!host)
   cmakeOptions.push(
     '-DCMAKE_SYSTEM_NAME=iOS',
     `-DCMAKE_OSX_ARCHITECTURES=${device ? 'arm64' : 'arm64;x86_64'}`,
-    `-DCMAKE_OSX_SYSROOT=${sdk.stdout.trim()}`,
+    `-DCMAKE_OSX_SYSROOT=${sdkPath}`,
     '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0',
   )
 run('cmake', cmakeOptions)
 run('cmake', ['--build', build, '--config', 'Release', '--parallel'])
 run('cmake', ['--install', build, '--config', 'Release'])
 if (!host) {
-  const destination = join(root, 'App_Resources/iOS/libgit2', ...(device ? ['iphoneos'] : []))
-  await mkdir(destination, { recursive: true })
-  await copyFile(join(prefix, 'lib/libgit2.a'), join(destination, 'libgit2.a'))
-  await cp(join(prefix, 'include'), join(destination, 'include'), { recursive: true })
-  await copyFile(join(source, 'COPYING'), join(destination, 'COPYING.txt'))
-  await writeFile(
-    join(destination, 'SOURCE.txt'),
-    `libgit2 1.9.7\nSource: ${url}\nSHA-256: ${sha256}\n`,
-  )
+  if (simulator) {
+    await copyFile(join(source, 'COPYING'), join(prefix, 'COPYING'))
+    await writeFile(
+      join(prefix, 'SOURCE.txt'),
+      `libgit2 1.9.7\nSource: ${url}\nSHA-256: ${sha256}\n`,
+    )
+    const files = await installManifest(prefix)
+    if (
+      !files.some((file) => file.path === 'lib/libgit2.a') ||
+      !files.some((file) => file.path === 'include/git2.h') ||
+      !files.some((file) => file.path === 'COPYING') ||
+      !files.some((file) => file.path === 'SOURCE.txt')
+    )
+      throw new Error('libgit2 simulator install is incomplete')
+    await materializeSimulatorInstall()
+    const temporaryReceipt = `${receiptPath}.${process.pid}.tmp`
+    await writeFile(temporaryReceipt, JSON.stringify({ identityHash, files }) + '\n')
+    await rename(temporaryReceipt, receiptPath)
+  } else {
+    const destination = join(root, 'App_Resources/iOS/libgit2', ...(device ? ['iphoneos'] : []))
+    await mkdir(destination, { recursive: true })
+    await copyFile(join(prefix, 'lib/libgit2.a'), join(destination, 'libgit2.a'))
+    await cp(join(prefix, 'include'), join(destination, 'include'), { recursive: true })
+    await copyFile(join(source, 'COPYING'), join(destination, 'COPYING.txt'))
+    await writeFile(
+      join(destination, 'SOURCE.txt'),
+      `libgit2 1.9.7\nSource: ${url}\nSHA-256: ${sha256}\n`,
+    )
+  }
 }
 console.log(`Built pinned libgit2 ${sha256} for ${host ? 'macOS host' : sdkName}`)

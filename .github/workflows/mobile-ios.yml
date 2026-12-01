@@ -138,6 +138,29 @@ jobs:
           openssl version
           tar --version
           xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Identify completed simulator dependency
+        id: libgit2-key
+        run: echo "key=$(node apps/mobile/scripts/build-libgit2-ios.mjs --cache-key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: libgit2-cache
+        with:
+          path: apps/mobile/.native-deps/libgit2-1.9.7-iphonesimulator/install
+          key: ${{ steps.libgit2-key.outputs.key }}
+      - name: Prepare validated simulator dependency
+        id: libgit2-prepare
+        run: |
+          started=$(date +%s)
+          node apps/mobile/scripts/build-libgit2-ios.mjs
+          elapsed=$(($(date +%s) - started))
+          echo "seconds=$elapsed" >> "$GITHUB_OUTPUT"
+          echo "Validated libgit2 simulator dependency preparation: ${elapsed}s (cache transfer is reported in the preceding step)." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v4
+        if: >-
+          success() && steps.libgit2-cache.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        with:
+          path: apps/mobile/.native-deps/libgit2-1.9.7-iphonesimulator/install
+          key: ${{ steps.libgit2-key.outputs.key }}
       - name: Build, install, launch and verify the actual native runtime
         run: pnpm --filter @holi/mobile test:ios
       - uses: actions/upload-artifact@v5
