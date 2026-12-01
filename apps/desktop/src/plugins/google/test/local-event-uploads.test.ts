@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,14 +37,50 @@ describe('local Calendar file uploads', () => {
     await writeFile(join(secretDir, 'private.txt'), 'private')
     const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
 
-    expect(await uploads.choose(target, null, 'revision-1')).toBeNull()
-    await expect(uploads.choose(target, tooLarge, 'revision-1')).rejects.toThrow('5,000,000')
+    expect(
+      await uploads.choose(
+        'owner/repo',
+        target,
+        async () => null,
+        'revision-1',
+        async () => undefined,
+      ),
+    ).toBeNull()
     await expect(
-      uploads.choose(target, join(secretDir, 'private.txt'), 'revision-1'),
+      uploads.choose(
+        'owner/repo',
+        target,
+        async () => tooLarge,
+        'revision-1',
+        async () => undefined,
+      ),
+    ).rejects.toThrow('5,000,000')
+    await expect(
+      uploads.choose(
+        'owner/repo',
+        target,
+        async () => join(secretDir, 'private.txt'),
+        'revision-1',
+        async () => undefined,
+      ),
     ).rejects.toThrow('machine-local')
-    await expect(uploads.choose(target, userData, 'revision-1')).rejects.toThrow('regular file')
+    await expect(
+      uploads.choose(
+        'owner/repo',
+        target,
+        async () => userData,
+        'revision-1',
+        async () => undefined,
+      ),
+    ).rejects.toThrow('regular file')
 
-    const selection = await uploads.choose(target, file, 'revision-1')
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
     expect(selection).toMatchObject({ name: 'notes.txt', size: 13 })
     expect(selection?.operationId).toMatch(/^[0-9a-f-]{36}$/i)
     await uploads.dispose()
@@ -55,7 +92,13 @@ describe('local Calendar file uploads', () => {
     const bytes = Buffer.from([0, 0x80, 0xff, 0x41, 0x0d, 0x0a])
     await writeFile(file, bytes)
     const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
-    const selection = await uploads.choose(target, file, 'revision-1')
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
     if (!selection) throw new Error('native picker did not return the selected file')
 
     let uploadCount = 0
@@ -103,6 +146,7 @@ describe('local Calendar file uploads', () => {
     })
     const validate = async () => undefined
     const submitted = uploads.submit(
+      'owner/repo',
       selection.operationId,
       target,
       api,
@@ -111,8 +155,18 @@ describe('local Calendar file uploads', () => {
       'revision-1',
     )
     await generateEntered
+    const inProgress = await uploads.status('owner/repo', target, api, validate, validate)
+    expect(inProgress).toMatchObject({ pending: true, phase: 'staged' })
     await expect(
-      uploads.submit(selection.operationId, target, api, validate, validate, 'revision-1'),
+      uploads.submit(
+        'owner/repo',
+        selection.operationId,
+        target,
+        api,
+        validate,
+        validate,
+        'revision-1',
+      ),
     ).rejects.toThrow('already in progress')
     releaseGenerate()
     const result = await submitted
@@ -122,11 +176,89 @@ describe('local Calendar file uploads', () => {
     expect(result.driveUrl).toContain('pre-generated-id')
 
     const restarted = createLocalEventUploads(userData, createPermissionReceipts(userData))
-    const recovered = await restarted.status(target, api, validate)
+    const recovered = await restarted.status('owner/repo', target, api, validate, validate)
     expect(recovered?.upload).toBe('unknown')
     expect(uploadCount).toBe(1)
     await uploads.dispose()
     await restarted.dispose()
+  })
+
+  it('confirms the uploaded bytes before attaching the existing Drive file', async () => {
+    const userData = await temporaryDirectory()
+    const file = join(userData, 'meeting.bin')
+    const bytes = Buffer.from([0, 0x80, 0xff, 0x41])
+    const md5Checksum = createHash('md5').update(bytes).digest('hex')
+    await writeFile(file, bytes)
+    const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
+    if (!selection) throw new Error('native picker did not return the selected file')
+    let attachments: Array<{ fileId: string; fileUrl: string }> = []
+    let uploadedBody = false
+    const api = new GoogleApi({
+      accessToken: async () => 'test-token',
+      fetch: async (input, init) => {
+        const url = String(input)
+        if (url.includes('/calendarList/')) return Response.json({ accessRole: 'owner' })
+        if (url.includes('/events/event-1') && init?.method === 'PATCH') {
+          attachments = (
+            JSON.parse(String(init.body)) as { attachments: typeof attachments }
+          ).attachments.map((item) => ({ ...item, fileId: 'drive-file-id' }))
+          return Response.json({ id: 'event-1' })
+        }
+        if (url.includes('/events/event-1'))
+          return Response.json({
+            id: 'event-1',
+            etag: '"v1"',
+            organizer: { self: true },
+            attachments,
+          })
+        if (url.includes('/generateIds')) return Response.json({ ids: ['drive-file-id'] })
+        if (url.includes('/upload/drive/v3/files')) {
+          const sent = Buffer.from(await new Response(init?.body).arrayBuffer())
+          uploadedBody = sent.includes(bytes)
+          return Response.json({ id: 'drive-file-id', size: String(bytes.length), md5Checksum })
+        }
+        if (url.includes('/drive/v3/files/drive-file-id'))
+          return Response.json({
+            id: 'drive-file-id',
+            name: 'meeting.bin',
+            mimeType: 'application/octet-stream',
+            webViewLink: 'https://drive.google.com/file/d/drive-file-id',
+            capabilities: { canShare: true },
+          })
+        throw new Error(`unexpected request: ${url}`)
+      },
+    })
+    const result = await uploads.submit(
+      'owner/repo',
+      selection.operationId,
+      target,
+      api,
+      async () => undefined,
+      async () => undefined,
+      'revision-1',
+    )
+    expect(uploadedBody).toBe(true)
+    expect(result).toMatchObject({
+      upload: 'confirmed',
+      phase: 'complete',
+      attachment: { attachmentStatus: 'attached', calendarWriteStatus: 'confirmed' },
+    })
+    expect(attachments).toEqual([
+      {
+        fileId: 'drive-file-id',
+        fileUrl: 'https://drive.google.com/file/d/drive-file-id',
+        title: 'meeting.bin',
+        mimeType: 'application/octet-stream',
+      },
+    ])
+    await uploads.dispose()
   })
 
   it('fails closed when a persisted recovery record is corrupt', async () => {
@@ -134,7 +266,13 @@ describe('local Calendar file uploads', () => {
     const file = join(userData, 'notes.txt')
     await writeFile(file, 'notes')
     const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
-    const selection = await uploads.choose(target, file, 'revision-1')
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
     if (!selection) throw new Error('native picker did not return the selected file')
     await uploads.dispose()
     await writeFile(
@@ -143,7 +281,15 @@ describe('local Calendar file uploads', () => {
     )
     const restarted = createLocalEventUploads(userData, createPermissionReceipts(userData))
     const api = new GoogleApi({ accessToken: async () => 'test-token' })
-    await expect(restarted.status(target, api, async () => undefined)).rejects.toThrow()
+    await expect(
+      restarted.status(
+        'owner/repo',
+        target,
+        api,
+        async () => undefined,
+        async () => undefined,
+      ),
+    ).rejects.toThrow()
     await restarted.dispose()
   })
 
@@ -152,7 +298,13 @@ describe('local Calendar file uploads', () => {
     const file = join(userData, 'notes.txt')
     await writeFile(file, 'notes')
     const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
-    const selection = await uploads.choose(target, file, 'revision-1')
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
     if (!selection) throw new Error('native picker did not return the selected file')
     let uploadsDispatched = 0
     let refuse = true
@@ -176,7 +328,15 @@ describe('local Calendar file uploads', () => {
     })
     const validate = async () => undefined
     await expect(
-      uploads.submit(selection.operationId, target, api, validate, validate, 'revision-1'),
+      uploads.submit(
+        'owner/repo',
+        selection.operationId,
+        target,
+        api,
+        validate,
+        validate,
+        'revision-1',
+      ),
     ).rejects.toThrow('cannot be changed')
     expect(uploadsDispatched).toBe(0)
 
@@ -199,9 +359,94 @@ describe('local Calendar file uploads', () => {
       },
     })
     await expect(
-      uploads.submit(selection.operationId, target, editableApi, validate, validate, 'revision-1'),
+      uploads.submit(
+        'owner/repo',
+        selection.operationId,
+        target,
+        editableApi,
+        validate,
+        validate,
+        'revision-1',
+      ),
     ).rejects.toThrow('valid Drive file ID')
     expect(uploadsDispatched).toBe(0)
+    await uploads.dispose()
+  })
+
+  it('reserves the event during the native picker and retires a late picker result', async () => {
+    const userData = await temporaryDirectory()
+    const file = join(userData, 'notes.txt')
+    await writeFile(file, 'notes')
+    const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
+    let release!: (path: string) => void
+    let entered!: () => void
+    const pickerEntered = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const picked = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    const choosing = uploads.choose(
+      'owner/repo',
+      target,
+      async () => {
+        entered()
+        return picked
+      },
+      'revision-1',
+      async () => undefined,
+    )
+    await pickerEntered
+    await expect(
+      uploads.choose(
+        'owner/repo',
+        target,
+        async () => file,
+        'revision-1',
+        async () => undefined,
+      ),
+    ).rejects.toThrow('already in progress')
+    const disposing = uploads.dispose()
+    release(file)
+    await expect(choosing).rejects.toThrow('no longer available')
+    await disposing
+  })
+
+  it('scopes journal lookup and cancellation to the trusted vault remote', async () => {
+    const userData = await temporaryDirectory()
+    const file = join(userData, 'notes.txt')
+    await writeFile(file, 'notes')
+    const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
+    const selection = await uploads.choose(
+      'owner/first',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
+    if (!selection) throw new Error('native picker did not return the selected file')
+    const api = new GoogleApi({ accessToken: async () => 'test-token' })
+    expect(
+      await uploads.status(
+        'owner/second',
+        target,
+        api,
+        async () => undefined,
+        async () => undefined,
+      ),
+    ).toBeNull()
+    await uploads.cancel('owner/second', selection.operationId, target)
+    expect(
+      (
+        await uploads.status(
+          'owner/first',
+          target,
+          api,
+          async () => undefined,
+          async () => undefined,
+        )
+      )?.operationId,
+    ).toBe(selection.operationId)
     await uploads.dispose()
   })
 
@@ -210,7 +455,13 @@ describe('local Calendar file uploads', () => {
     const file = join(userData, 'notes.txt')
     await writeFile(file, 'notes')
     const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
-    const selection = await uploads.choose(target, file, 'revision-before-reconnect')
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-before-reconnect',
+      async () => undefined,
+    )
     if (!selection) throw new Error('native picker did not return the selected file')
     const api = new GoogleApi({
       accessToken: async () => 'test-token',
@@ -220,6 +471,7 @@ describe('local Calendar file uploads', () => {
     })
     await expect(
       uploads.submit(
+        'owner/repo',
         selection.operationId,
         target,
         api,

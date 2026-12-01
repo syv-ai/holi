@@ -23,9 +23,9 @@ export async function chooseLocalEventFile(window: BrowserWindow | null): Promis
     title: 'Choose a file for this Calendar event',
     properties: ['openFile'],
   }
-  const result = window
-    ? await dialog.showOpenDialog(window, options)
-    : await dialog.showOpenDialog(options)
+  if (!window || window.isDestroyed()) throw new Error('The Google file picker is unavailable.')
+  const result = await dialog.showOpenDialog(window, options)
+  if (window.isDestroyed()) throw new Error('The Google file picker is unavailable.')
   return result.canceled ? null : (result.filePaths[0] ?? null)
 }
 

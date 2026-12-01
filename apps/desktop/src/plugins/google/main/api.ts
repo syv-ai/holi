@@ -279,7 +279,12 @@ export class GoogleApi {
       if (uncertain) throw new GoogleWriteUncertainError(error)
       throw error
     }
-    this.#deps.assertRequest?.()
+    try {
+      this.#deps.assertRequest?.()
+    } catch (error) {
+      if (isWrite) throw new GoogleWriteUncertainError(error)
+      throw error
+    }
     return { res, signal }
   }
 
@@ -338,7 +343,11 @@ export class GoogleApi {
       (value) => new Blob([Buffer.from(value as Uint8Array)]),
     )
     const answer = await untilGoogleAbort(signal, () => res.json()).catch(() => null)
-    this.#deps.assertRequest?.()
+    try {
+      this.#deps.assertRequest?.()
+    } catch (error) {
+      throw new GoogleWriteUncertainError(error)
+    }
     return answer
   }
 
