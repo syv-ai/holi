@@ -10,12 +10,8 @@ import { trpc } from '@/lib/trpc'
 
 import { codeLanguage } from '@/editor/languages'
 import { basename } from '@/lib/tree-paths'
-import { lineDiff, type LineDiff } from './line-diff'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
-
-/** Past this, a version shows as plain text rather than tokenizing a
- *  generated file or a lockfile line by line. */
-const HIGHLIGHT_LIMIT = 300_000
+import { HIGHLIGHT_LIMIT, TextDiff, fileDiffLabel } from './text-diff'
 
 type Load =
   | { kind: 'loading' }
@@ -92,24 +88,14 @@ export function CommitView({
     )
   }
 
-  const diff: LineDiff = lineDiff(load.before, load.after)
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-muted-foreground text-xs tabular-nums">
-        <span className="text-success-foreground">+{diff.added.length}</span>{' '}
-        <span className="text-destructive">−{diff.removed.length}</span> lines in {basename(path)}
-      </p>
-      <CodeBlock
-        code={diff.code}
-        language={codeLanguage(path)}
-        highlight={diff.code.length <= HIGHLIGHT_LIMIT}
-        diff={{ added: diff.added, removed: diff.removed }}
-        showLineNumbers
-        label={`Changes to ${basename(path)}`}
-      >
-        <CodeBlockContent />
-      </CodeBlock>
-    </div>
+    <TextDiff
+      path={path}
+      before={load.before}
+      after={load.after}
+      label={fileDiffLabel(path)}
+      summary={`lines in ${basename(path)}`}
+    />
   )
 }
 

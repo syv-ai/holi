@@ -48,7 +48,8 @@ import {
   type Period,
 } from './commit-groups'
 import { CommitView, FolderCommitView } from './commit-view'
-import { snapshotAtom } from '@/state/vaults'
+import { CompareView } from './compare-view'
+import { activeRemoteRevisionValueAtom, snapshotAtom } from '@/state/vaults'
 import { initials, shortSha } from './commit-format'
 import { authorFor, type FileAuthor, type FileCommit, type FileHistory } from './use-file-history'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
@@ -61,7 +62,7 @@ const ON_DAY = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
 })
 
-type Detail = { commit: FileCommit; show: 'diff' | 'file' } | null
+type Detail = { commit: FileCommit; show: 'diff' | 'file' | 'compare' } | null
 
 export function HistoryDialog({
   path,
@@ -152,6 +153,7 @@ export function HistoryDialog({
   }
   const segments = path.split('/')
   const folder = useAtomValue(snapshotAtom).dirs.includes(path)
+  const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
 
   return (
     <Dialog
@@ -221,12 +223,28 @@ export function HistoryDialog({
                     <CodeIcon data-icon="inline-start" aria-hidden="true" />
                     File at this commit
                   </Button>
+                  <Button
+                    variant={detail.show === 'compare' ? 'secondary' : 'ghost'}
+                    size="sm"
+                    aria-pressed={detail.show === 'compare'}
+                    onClick={() => setDetail({ ...detail, show: 'compare' })}
+                  >
+                    <FileDiffIcon data-icon="inline-start" aria-hidden="true" />
+                    Compare revisions
+                  </Button>
                 </>
               )}
             </div>
             <div className="max-h-160 min-w-0 overflow-auto">
               {folder ? (
                 <FolderCommitView key={detail.commit.sha} folder={path} sha={detail.commit.sha} />
+              ) : detail.show === 'compare' ? (
+                <CompareView
+                  key={`${path}:${detail.commit.sha}:${vaultRevision}`}
+                  path={path}
+                  after={detail.commit.sha}
+                  commits={history.kind === 'ready' ? history.commits : []}
+                />
               ) : (
                 <CommitView
                   key={`${detail.commit.sha}:${detail.show}`}
