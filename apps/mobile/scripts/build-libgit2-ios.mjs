@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { release } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { spawnSync } from 'node:child_process'
 import https from 'node:https'
@@ -155,8 +156,9 @@ async function installManifest(directory) {
       const stat = await lstat(child)
       if (stat.isSymbolicLink()) throw new Error(`Unexpected symlink in libgit2 install: ${name}`)
       if (stat.isDirectory()) await visit(child, name)
-      else if (stat.isFile() && name !== '.holi-cache-receipt.json')
-        files.push({ path: name, sha256: await checksum(child) })
+      else if (stat.isFile() && relative === '' && entry.name === '.holi-cache-receipt.json')
+        continue
+      else if (stat.isFile()) files.push({ path: name, sha256: await checksum(child) })
       else throw new Error(`Unexpected entry in libgit2 install: ${name}`)
     }
   }
@@ -168,6 +170,8 @@ const receiptPath = join(prefix, '.holi-cache-receipt.json')
 const identity = async () => {
   const sdkPath = toolOutput('xcrun', ['--sdk', sdkName, '--show-sdk-path'])
   const sdkVersion = toolOutput('xcrun', ['--sdk', sdkName, '--show-sdk-version'])
+  const compilerPath = toolOutput('xcrun', ['--sdk', sdkName, '--find', 'clang'])
+  const compilerVersion = toolOutput(compilerPath, ['--version'])
   const xcode = toolOutput('xcodebuild', ['-version'])
   const cmake = toolOutput('cmake', ['--version'])
   const builderHash = await checksum(fileURLToPath(import.meta.url))
@@ -178,9 +182,12 @@ const identity = async () => {
     sdk: sdkName,
     sdkPath,
     sdkVersion,
+    compilerPath,
+    compilerVersion,
     xcode,
     cmake,
     host: `${process.platform}-${process.arch}`,
+    hostVersion: release(),
     architectures: 'arm64;x86_64',
     deploymentTarget: '26.0',
   }
