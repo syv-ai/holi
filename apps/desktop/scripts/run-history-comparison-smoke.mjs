@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
+import { request as httpRequest } from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { observeChild } from './native-smoke-process.mjs'
@@ -265,16 +276,106 @@ async function encodeRecordingBestEffort() {
   }
 }
 
+async function inspectOwnedDevTools(rootPath) {
+  const markers = []
+  const visit = async (directory, relative = '') => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
+      const path = join(directory, entry.name)
+      const name = relative ? `${relative}/${entry.name}` : entry.name
+      if (entry.isDirectory()) await visit(path, name)
+      else if (entry.name === 'DevToolsActivePort') {
+        markers.push({ path: name, contents: await readFile(path, 'utf8') })
+      }
+    }
+  }
+  await visit(rootPath)
+  return markers
+}
+
+function queryOwnDevTools(endpoint) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      { host: '127.0.0.1', port: endpoint.port, path: '/json/version', method: 'GET' },
+      (response) => {
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk) => (body += chunk))
+        response.on('end', () => resolve({ status: response.statusCode, body }))
+      },
+    )
+    request.setTimeout(500, () => request.destroy(new Error('loopback probe timed out')))
+    request.on('error', reject)
+    request.end()
+  })
+}
+
 async function waitForDevToolsPort(portFile, electronProcess) {
+  const observation = { markers: [], announcedEndpoint: null, endpointProof: null }
+  let markersObserved = false
   while (electronProcess.exitCode === null && electronProcess.signalCode === null) {
+    if (!markersObserved) {
+      observation.markers = await inspectOwnedDevTools(root)
+      markersObserved = true
+    }
     try {
       const port = await readFile(portFile, 'utf8')
-      if (/^\d+\n\/devtools\/browser\//.test(port)) return port
+      const marker = /^(\d+)\n(\/devtools\/browser\/[\w-]+)\s*$/.exec(port)
+      if (marker) {
+        const portNumber = Number(marker[1])
+        assert(Number.isInteger(portNumber) && portNumber > 0 && portNumber <= 65535)
+        const response = await queryOwnDevTools({ host: '127.0.0.1', port: portNumber })
+        const payload = JSON.parse(response.body)
+        const endpoint = new URL(payload.webSocketDebuggerUrl)
+        const endpointProof = {
+          status: response.status,
+          webSocketDebuggerUrl: payload.webSocketDebuggerUrl,
+          matchesMarker:
+            response.status === 200 &&
+            endpoint.protocol === 'ws:' &&
+            endpoint.hostname === '127.0.0.1' &&
+            Number(endpoint.port) === portNumber &&
+            endpoint.pathname === marker[2],
+        }
+        observation.endpointProof = endpointProof
+        assert(endpointProof.matchesMarker, 'DevTools endpoint did not match its profile marker')
+        observation.markers = await inspectOwnedDevTools(root)
+        await writeFile(
+          join(evidence, 'port-observation.json'),
+          JSON.stringify(observation, null, 2),
+        )
+        return { port, observation }
+      }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
     }
+    const match = log.match(/ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/([\w-]+)/)
+    if (match && !observation.endpointProof) {
+      const port = Number(match[1])
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        observation.announcedEndpoint = { host: '127.0.0.1', port, browserId: match[2] }
+        try {
+          const response = await queryOwnDevTools(observation.announcedEndpoint)
+          const payload = JSON.parse(response.body)
+          const ws = new URL(payload.webSocketDebuggerUrl)
+          observation.endpointProof = {
+            status: response.status,
+            webSocketDebuggerUrl: payload.webSocketDebuggerUrl,
+            matchesAnnouncement:
+              response.status === 200 &&
+              ws.hostname === '127.0.0.1' &&
+              Number(ws.port) === port &&
+              ws.pathname === `/devtools/browser/${match[2]}`,
+          }
+        } catch (error) {
+          observation.endpointProof = { error: error.message, matchesAnnouncement: false }
+        }
+      }
+    }
     await settle(25)
   }
+  observation.markers = await inspectOwnedDevTools(root)
+  await writeFile(join(evidence, 'port-observation.json'), JSON.stringify(observation, null, 2))
   throw new Error('Electron exited before publishing DevToolsActivePort')
 }
 
@@ -401,8 +502,11 @@ try {
       log += chunk.toString()
       process.stdout.write(chunk)
     })
-  const portFile = join(root, 'user-data', 'DevToolsActivePort')
-  const activePort = await bounded(waitForDevToolsPort(portFile, child), 'DevTools active port')
+  const portFile = join(root, 'session-data', 'DevToolsActivePort')
+  const { port: activePort } = await bounded(
+    waitForDevToolsPort(portFile, child),
+    'DevTools active port',
+  )
   assert.match(activePort, /^\d+\n\/devtools\/browser\//)
   const result = await bounded(state.closed, 'Electron journey')
   ensureActive()
