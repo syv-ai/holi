@@ -16,7 +16,9 @@ if (build.status !== 0) throw new Error(`Pinned host libgit2 build exited ${buil
 const generated = join(mobile, '.native-deps/libgit2-1.9.7-host/install')
 const result = spawnSync(
   'pnpm',
-  ['exec', 'vitest', 'run', 'test/native-integration-contract.test.mjs'],
+  // A case can run several real Git/native processes; the five-second unit default
+  // is too short on hosted Intel. The complete job still has a ten-minute deadline.
+  ['exec', 'vitest', 'run', 'test/native-integration-contract.test.mjs', '--testTimeout', '15000'],
   {
     cwd: mobile,
     env: {

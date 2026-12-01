@@ -96,7 +96,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
       - name: Install only mobile and shared dependencies
         run: pnpm --filter @holi/mobile... install --frozen-lockfile
       - name: Build pinned native host and run its integration contract
@@ -129,7 +128,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
       - name: Install only mobile and shared dependencies
         run: pnpm --filter @holi/mobile... install --frozen-lockfile
       - name: NativeScript Ruby project adapter and native build tools

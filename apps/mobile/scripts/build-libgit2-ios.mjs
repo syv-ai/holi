@@ -180,7 +180,7 @@ const cmakeOptions = [
 if (!host)
   cmakeOptions.push(
     '-DCMAKE_SYSTEM_NAME=iOS',
-    `-DCMAKE_OSX_ARCHITECTURES=${device ? 'arm64' : 'arm64;x86_64'}`,
+    `-DCMAKE_OSX_ARCHITECTURES=${device || process.arch === 'arm64' ? 'arm64' : 'x86_64'}`,
     `-DCMAKE_OSX_SYSROOT=${sdk.stdout.trim()}`,
     '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0',
   )
