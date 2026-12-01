@@ -157,9 +157,28 @@ async function run() {
       nodeIntegration: false,
     },
   })
-  windowRef.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  windowRef.webContents.debugger.attach('1.3')
-  await windowRef.webContents.debugger.sendCommand('Page.enable')
+  const webContents = windowRef.webContents
+  const phase = (name: string) => console.log(`[history-smoke:bootstrap] ${name}`)
+  webContents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) =>
+    phase(`did-start-navigation main=${isMainFrame} inPlace=${isInPlace} url=${url}`),
+  )
+  webContents.on('dom-ready', () => phase('dom-ready'))
+  webContents.on('did-finish-load', () => phase('did-finish-load'))
+  webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) =>
+    phase(`did-fail-load main=${isMainFrame} code=${code} description=${description} url=${url}`),
+  )
+  webContents.on('preload-error', (_event, path, error) =>
+    phase(`preload-error path=${path} error=${error.message}`),
+  )
+  webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  webContents.on('will-navigate', (event) => event.preventDefault())
+  webContents.on('console-message', (_event, level, message) => {
+    if (level === 3) errors.push(message)
+  })
+  webContents.on('render-process-gone', (_event, details) => {
+    phase(`render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
+    errors.push(`renderer gone: ${details.reason}`)
+  })
   windowRef.webContents.debugger.on('message', (_event, method, params: any) => {
     if (method !== 'Page.screencastFrame') return
     if (collectingFrames) {
@@ -177,21 +196,24 @@ async function run() {
       .sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId })
       .catch((error: unknown) => errors.push(`screencast acknowledgement failed: ${String(error)}`))
   })
-  await windowRef.webContents.debugger.sendCommand('Page.startScreencast', {
+  phase('window-created')
+  webContents.debugger.attach('1.3')
+  phase('debugger-attached')
+  phase('loadFile:start')
+  await windowRef.loadFile(join(root, 'renderer.html'))
+  phase('loadFile:complete')
+  phase('Page.enable:start')
+  await webContents.debugger.sendCommand('Page.enable')
+  phase('Page.enable:complete')
+  phase('Page.startScreencast:start')
+  await webContents.debugger.sendCommand('Page.startScreencast', {
     format: 'jpeg',
     quality: 75,
     maxWidth: 1100,
     maxHeight: 820,
     everyNthFrame: 2,
   })
-  windowRef.webContents.on('will-navigate', (event) => event.preventDefault())
-  windowRef.webContents.on('console-message', (_event, level, message) => {
-    if (level === 3) errors.push(message)
-  })
-  windowRef.webContents.on('render-process-gone', (_event, details) =>
-    errors.push(`renderer gone: ${details.reason}`),
-  )
-  await windowRef.loadFile(join(root, 'renderer.html'))
+  phase('Page.startScreencast:complete')
   void journey()
 }
 

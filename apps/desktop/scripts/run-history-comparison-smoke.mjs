@@ -265,6 +265,19 @@ async function encodeRecordingBestEffort() {
   }
 }
 
+async function waitForDevToolsPort(portFile, electronProcess) {
+  while (electronProcess.exitCode === null && electronProcess.signalCode === null) {
+    try {
+      const port = await readFile(portFile, 'utf8')
+      if (/^\d+\n\/devtools\/browser\//.test(port)) return port
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    await settle(25)
+  }
+  throw new Error('Electron exited before publishing DevToolsActivePort')
+}
+
 async function runBuild(kind) {
   ensureActive()
   const item = launch(
@@ -388,14 +401,14 @@ try {
       log += chunk.toString()
       process.stdout.write(chunk)
     })
+  const portFile = join(root, 'user-data', 'DevToolsActivePort')
+  const activePort = await bounded(waitForDevToolsPort(portFile, child), 'DevTools active port')
+  assert.match(activePort, /^\d+\n\/devtools\/browser\//)
   const result = await bounded(state.closed, 'Electron journey')
   ensureActive()
   receipt.naturalExit = typeof result.code === 'number'
   receipt.terminatingSignal = result.signal
   assert.equal(result.code, 0, JSON.stringify(result))
-  const portFile = join(root, 'user-data', 'DevToolsActivePort')
-  const activePort = await readFile(portFile, 'utf8')
-  assert.match(activePort, /^\d+\n\/devtools\/browser\//)
   const outcomes = JSON.parse(await readFile(join(evidence, 'outcomes.json'), 'utf8'))
   assert.equal(outcomes.value.ok, true)
   assert.deepEqual(outcomes.denied, [])
