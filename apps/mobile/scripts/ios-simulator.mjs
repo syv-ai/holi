@@ -30,6 +30,7 @@ import { bootSimulator } from './simulator-boot.mjs'
 import { ownCredentialSimulator } from './credential-device.mjs'
 import { createPhaseReceipts, phaseOutcomeForError } from './ios-phase-receipts.mjs'
 import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
+import { createIOSAcceptanceSession } from './ios-acceptance-session.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
 import { createWorkingCopyFixture, verifyWorkingCopyUnchanged } from './working-copy-fixture.mjs'
@@ -113,6 +114,8 @@ const appPids = []
 const cleanupFailures = []
 const cleanupReceipt = []
 let managedScenariosStarted = false
+let acceptanceSession
+let acceptanceSessionClosed = false
 let primaryError
 let cleanupStartedAt
 const beginFinalization = () => {
@@ -144,6 +147,15 @@ await runIOSLifecycle(
           : 'completed'
       await phaseReceipts.finish({ outcome })
       if (cleanupFailures.length) throw new Error('iOS finalization diagnostics were incomplete')
+      if (outcome === 'completed' && acceptanceSession) {
+        const summary = acceptanceSession.summary()
+        if (!workingCopyOnly) {
+          assert.equal(summary.launchAttempts, 21)
+          assert.equal(summary.confirmedLaunches, 21)
+          assert.equal(summary.verifiedDeaths, 20)
+        }
+        await writeFile(join(artifacts, 'ios-session-proof.json'), JSON.stringify(summary, null, 2))
+      }
     },
   },
   async ({ command: lifecycleCommand, signal, addResource }) => {
@@ -244,6 +256,10 @@ await runIOSLifecycle(
       })
       addResource('simulator', async ({ signal }) => {
         lifecycleFinalizationSignal = signal
+        if (acceptanceSession && !acceptanceSessionClosed) {
+          await acceptanceSession.close()
+          acceptanceSessionClosed = true
+        }
         const ownership = await simulatorOwnership.cleanup()
         if (ownership.status !== 'absent')
           throw new Error(`Simulator cleanup is ${ownership.status}`)
@@ -340,141 +356,138 @@ await runIOSLifecycle(
       const installedBinary = join(installedApp, await plist('CFBundleExecutable'))
       await phaseReceipts.finish()
       await phaseReceipts.start('app-verification')
-      let activeProcess
-      let lastLaunchedPid
-      const drainProcess = async (processInfo) => {
-        if (!processInfo) return
-        let exited = false
-        try {
-          process.kill(processInfo.pid, 0)
-        } catch (error) {
-          if (error.code === 'ESRCH') return
-          throw error
-        }
-        await simctl('terminate', simulator, bundleId)
-        for (let attempt = 0; attempt < 100; attempt++) {
+      const acceptanceRoot = join(canonicalContainer, 'Documents/ios-acceptance')
+      acceptanceSession = createIOSAcceptanceSession({
+        root: acceptanceRoot,
+        runId,
+        maxLaunches: workingCopyOnly ? 1 : 21,
+        signal: (pid) => {
           try {
-            process.kill(processInfo.pid, 0)
+            process.kill(pid, 0)
+            return true
           } catch (error) {
-            if (error.code === 'ESRCH') {
-              exited = true
-              break
-            }
-            throw error
+            return error.code === 'EPERM'
           }
-          await sleep(50)
-        }
-        assert.ok(exited, `Owned app process ${processInfo.pid} did not exit before relaunch`)
-      }
-      const launchPhase = async (phase, moveCase) => {
-        const previous = activeProcess
-        await drainProcess(previous)
-        await rm(reportPath, { force: true })
-        const launchedAt = Date.now()
-        const launchCommand = command('xcrun', ['simctl', 'launch', simulator, bundleId], {
-          env: {
-            ...process.env,
-            SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
-            SIMCTL_CHILD_HOLI_STORAGE_PHASE: phase,
-            ...(['normal', 'working-copy'].includes(phase)
-              ? {
-                  SIMCTL_CHILD_HOLI_GIT_FIXTURE_MANIFEST: workingCopyManifest,
-                  SIMCTL_CHILD_HOLI_GIT_TREE_MANIFEST: treeManifest,
-                  ...(gitFixture
-                    ? {
-                        SIMCTL_CHILD_HOLI_GIT_FIXTURE_ROOT: `${canonicalContainer}/Documents/holi-git-${runId}`,
-                        SIMCTL_CHILD_HOLI_GIT_FIXTURE_URL: gitFixture.url,
-                        SIMCTL_CHILD_HOLI_GIT_INVALID_TLS_URL: gitFixture.invalidUrl,
-                        SIMCTL_CHILD_HOLI_GIT_FIXTURE_USER: gitFixture.username,
-                        SIMCTL_CHILD_HOLI_GIT_FIXTURE_PASSWORD: gitFixture.password,
-                      }
-                    : {}),
-                }
-              : {}),
-            ...(moveCase ? { SIMCTL_CHILD_HOLI_MOVE_CASE: String(moveCase.ordinal) } : {}),
-          },
-        })
-        const output = await whileCommandPending(launchCommand, async () => {
-          if (phase !== 'normal' || appPids.length !== 0) return
-          try {
-            const listing = await command('ps', ['-axo', 'pid=,comm='], { timeout: 5_000 })
-            const matchingProcesses = listing
-              .split('\n')
-              .map((line) => line.trim().match(/^(\d+)\s+(.+)$/))
-              .filter((match) => match && match[2] === installedBinary)
-              .map((match) => Number(match[1]))
-            let reportExists = false
-            try {
-              await lstat(reportPath)
-              reportExists = true
-            } catch (error) {
-              if (error.code !== 'ENOENT') throw error
-            }
-            let reportIdentity = null
-            if (reportExists) {
+        },
+        launch: async ({ runId: acceptanceRunId, generation, root }) => {
+          const launchedAt = Date.now()
+          await rm(reportPath, { force: true })
+          const output = await command('xcrun', ['simctl', 'launch', simulator, bundleId], {
+            env: {
+              ...process.env,
+              SIMCTL_CHILD_HOLI_ACCEPTANCE_ROOT: root,
+              SIMCTL_CHILD_HOLI_ACCEPTANCE_RUN_ID: acceptanceRunId,
+              SIMCTL_CHILD_HOLI_ACCEPTANCE_GENERATION: String(generation),
+            },
+          })
+          const pid = Number(output.match(/: (\d+)$/)?.[1])
+          assert.ok(Number.isSafeInteger(pid) && pid > 0, `No app PID: ${output}`)
+          const executable = await command('ps', ['-p', String(pid), '-o', 'comm='])
+          assert.equal(await realpath(executable), installedBinary)
+          const processInfo = { pid, generation, launchedAt }
+          appPids.push(processInfo)
+          await writeFile(join(artifacts, 'processes.json'), JSON.stringify(appPids, null, 2))
+          return pid
+        },
+        terminate: async ({ pid, reason }) => {
+          if (reason === 'acceptance-interrupt') {
+            const executable = await command('ps', ['-p', String(pid), '-o', 'comm='])
+            assert.equal(await realpath(executable), installedBinary)
+            process.kill(pid, 'SIGKILL')
+            const deadline = Date.now() + 5_000
+            while (Date.now() < deadline) {
               try {
-                const report = await readBoundedJson(reportPath)
-                reportIdentity = {
-                  runId: report.runId,
-                  phase: report.phase,
-                  pid: report.pid,
-                  matchesRun: report.runId === runId,
-                }
+                process.kill(pid, 0)
               } catch (error) {
-                reportIdentity = { error: String(error) }
+                if (error.code === 'ESRCH') return
+                throw error
               }
+              await sleep(50)
             }
-            await writeFile(
-              join(artifacts, 'pending-launch-observation.json'),
-              JSON.stringify(
-                {
-                  runId,
-                  simulator,
-                  phase,
-                  observedAt: Date.now(),
-                  capturedAppPid: null,
-                  matchingInstalledBinaryProcesses: matchingProcesses,
-                  reportExists,
-                  reportIdentity,
-                },
-                null,
-                2,
-              ),
-            )
-          } catch (error) {
-            await writeFile(
-              join(artifacts, 'pending-launch-observation-error.json'),
-              JSON.stringify({ runId, phase, error: String(error) }),
-            ).catch(() => {})
+            throw new Error(`Acceptance process ${pid} did not terminate`)
           }
-        })
-        const pid = Number(output.match(/: (\d+)$/)?.[1])
-        assert.ok(Number.isSafeInteger(pid) && pid > 0, `No app PID: ${output}`)
-        assert.notEqual(pid, previous?.pid, 'Simulator reused the previous app PID')
-        assert.notEqual(pid, lastLaunchedPid, 'Simulator did not launch a fresh app process')
-        lastLaunchedPid = pid
-        activeProcess = { phase, pid, launchedAt }
-        appPids.push(activeProcess)
-        await writeFile(join(artifacts, 'processes.json'), JSON.stringify(appPids, null, 2))
-        return { pid, launchedAt }
+          const deadline = finalizationDeadline
+          await cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
+            timeout: Math.max(1, Math.min(10_000, deadline - Date.now())),
+          }).catch(() => {})
+          const goneBy = Math.min(deadline, Date.now() + 5_000)
+          while (Date.now() < goneBy) {
+            try {
+              process.kill(pid, 0)
+            } catch (error) {
+              if (error.code === 'ESRCH') return
+              throw error
+            }
+            await sleep(50)
+          }
+          throw new Error(`Acceptance process ${pid} did not drain before finalization`)
+        },
+      })
+      addResource('ios-acceptance-session', async () => {
+        await acceptanceSession.close()
+        acceptanceSessionClosed = true
+      })
+      const requestPhase = async (phase, parameters = {}, moveCase, interruptCheckpoint) => {
+        const launchedAt = Date.now()
+        if (interruptCheckpoint) interruptCheckpoint.launchedAt = launchedAt
+        const result = interruptCheckpoint
+          ? await acceptanceSession.interrupt(
+              { phase, parameters },
+              {
+                caseId: interruptCheckpoint.caseId,
+                credential: phase === 'normal' ? gitFixture?.password : undefined,
+                signal: workSignal,
+                observeCheckpoint: interruptCheckpoint.observe,
+              },
+            )
+          : await acceptanceSession.request(
+              { phase, parameters },
+              {
+                caseId: `${phase}-${moveCase?.ordinal ?? 'main'}`,
+                credential: phase === 'normal' ? gitFixture?.password : undefined,
+                signal: workSignal,
+              },
+            )
+        const pid = interruptCheckpoint ? result.interruptedPid : acceptanceSession.summary().pid
+        const launched = appPids.find((item) => item.pid === pid)
+        return {
+          report: result.report,
+          checkpoint: result.checkpoint,
+          pid,
+          launchedAt: launched?.launchedAt ?? launchedAt,
+        }
       }
-      const waitJson = async (path, processInfo, timeout = 90_000) => {
+      const waitCheckpoint = async (path, active, timeout = 30_000) => {
         const deadline = Date.now() + timeout
         while (Date.now() < deadline) {
-          process.kill(processInfo.pid, 0)
+          if (active.signal.aborted) throw active.signal.reason
+          process.kill(active.pid, 0)
           try {
             return await readBoundedJson(path)
           } catch (error) {
             if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
           }
-          await sleep(100, undefined, { signal: workSignal })
+          await sleep(100, undefined, { signal: active.signal })
         }
-        throw Object.assign(new Error(`Timed out waiting for owned evidence: ${path}`), {
-          timedOut: true,
-        })
+        throw new Error(`Timed out waiting for acceptance checkpoint: ${path}`)
       }
-      const normalProcess = await launchPhase(workingCopyOnly ? 'working-copy' : 'normal')
-      const report = await waitJson(reportPath, normalProcess)
+      const normalParameters = {
+        fixtureManifest: workingCopyManifest,
+        treeManifest,
+        ...(gitFixture
+          ? {
+              root: `${canonicalContainer}/Documents/holi-git-${runId}`,
+              url: gitFixture.url,
+              invalidTls: gitFixture.invalidUrl,
+              user: gitFixture.username,
+            }
+          : {}),
+      }
+      const normalProcess = await requestPhase(
+        workingCopyOnly ? 'working-copy' : 'normal',
+        normalParameters,
+      )
+      const report = normalProcess.report
       await writeFile(join(artifacts, 'report.json'), JSON.stringify(report, null, 2))
       if (workingCopyOnly) {
         assert.equal(report.schemaVersion, 2)
@@ -515,7 +528,6 @@ await runIOSLifecycle(
           JSON.stringify(treeEvidence, null, 2),
         )
         await simctl('io', simulator, 'screenshot', join(artifacts, 'working-copy.png'))
-        await drainProcess(normalProcess)
         await writeFile(
           join(artifacts, 'acceptance.json'),
           JSON.stringify(
@@ -641,12 +653,41 @@ await runIOSLifecycle(
           assert.equal(await readFile(join(rawRoot, name), 'utf8'), 'updated raw native fixture')
         }
         await simctl('io', simulator, 'screenshot', join(artifacts, 'status.png'))
-        const staged = await launchPhase('stage')
         const checkpointPath = join(documents, `holi-stage-checkpoint-${runId}.json`)
-        const marker = await waitJson(checkpointPath, staged, 30_000)
+        const interruptionRoot = join(documents, `holi-storage-interruption-${runId}`)
+        const stagedInterruption = {
+          caseId: 'staged-save',
+          observe: async (active) => {
+            const marker = await waitCheckpoint(checkpointPath, active, 30_000)
+            validateCheckpoint(marker, {
+              runId,
+              pid: active.pid,
+              launchedAt: stagedInterruption.launchedAt,
+              now: Date.now(),
+              documents,
+              library,
+            })
+            assert.equal(await realpath(interruptionRoot), interruptionRoot)
+            assert.equal(await realpath(marker.stage), marker.stage)
+            assert.equal(
+              await readFile(join(interruptionRoot, 'durable.md'), 'utf8'),
+              interruptionBefore,
+            )
+            assert.equal(await readFile(marker.stage, 'utf8'), interruptionPending)
+            for (const [name, value] of interruptionArtifacts)
+              assert.equal(await readFile(join(interruptionRoot, name), 'utf8'), value)
+            return marker
+          },
+        }
+        const staged = await requestPhase('stage', {}, undefined, stagedInterruption)
+        const marker = staged.checkpoint
+        assert.equal(
+          await readFile(join(interruptionRoot, 'durable.md'), 'utf8'),
+          interruptionBefore,
+        )
+        assert.equal(await readFile(marker.stage, 'utf8'), interruptionPending)
         await writeFile(join(artifacts, 'staged-checkpoint.json'), JSON.stringify(marker, null, 2))
         validateCheckpoint(marker, { runId, ...staged, now: Date.now(), documents, library })
-        const interruptionRoot = join(documents, `holi-storage-interruption-${runId}`)
         assert.equal(await realpath(interruptionRoot), interruptionRoot)
         assert.equal(await realpath(marker.stage), marker.stage)
         assert.equal(
@@ -656,29 +697,6 @@ await runIOSLifecycle(
         assert.equal(await readFile(marker.stage, 'utf8'), interruptionPending)
         for (const [name, value] of interruptionArtifacts)
           assert.equal(await readFile(join(interruptionRoot, name), 'utf8'), value)
-        // Verify the executable identity before sending SIGKILL to this run's exact host PID.
-        const runningBinary = await command('ps', ['-p', String(staged.pid), '-o', 'comm='])
-        assert.equal(await realpath(runningBinary), installedBinary)
-        process.kill(staged.pid, 'SIGKILL')
-        let gone = false
-        for (let attempt = 0; attempt < 100; attempt++) {
-          try {
-            process.kill(staged.pid, 0)
-          } catch (error) {
-            if (error.code === 'ESRCH') {
-              gone = true
-              break
-            }
-            throw error
-          }
-          await sleep(50)
-        }
-        assert.ok(gone, 'Staged app did not terminate')
-        assert.equal(
-          await readFile(join(interruptionRoot, 'durable.md'), 'utf8'),
-          interruptionBefore,
-        )
-        assert.equal(await readFile(marker.stage, 'utf8'), interruptionPending)
         const killedAt = Date.now()
         await writeFile(
           join(artifacts, 'kill-receipt.json'),
@@ -696,12 +714,12 @@ await runIOSLifecycle(
             2,
           ),
         )
-        const recoveryProcess = await launchPhase('recovery')
+        const recoveryProcess = await requestPhase('recovery')
         assert.equal(
           await realpath(await simctl('get_app_container', simulator, bundleId, 'data')),
           canonicalContainer,
         )
-        const recovery = await waitJson(reportPath, recoveryProcess, 30_000)
+        const recovery = recoveryProcess.report
         await writeFile(join(artifacts, 'recovery-report.json'), JSON.stringify(recovery, null, 2))
         validateReport(recovery, {
           ...context,
@@ -719,8 +737,6 @@ await runIOSLifecycle(
         for (const [name, value] of interruptionArtifacts)
           assert.equal(await readFile(join(interruptionRoot, name), 'utf8'), value)
         process.kill(recoveryProcess.pid, 0)
-        await drainProcess(recoveryProcess)
-        activeProcess = undefined
         const moveEvidence = []
         const moveRootFor = (ordinal) => join(documents, `holi-move-${runId}-${ordinal}`)
         const verifyMoveBoundary = async (caseInfo, marker) => {
@@ -764,66 +780,89 @@ await runIOSLifecycle(
             documents,
             `holi-move-checkpoint-${runId}-${caseInfo.ordinal}.json`,
           )
-          const stagedMove = await launchPhase('move-stage', caseInfo)
-          const marker = await waitJson(markerPath, stagedMove, 30_000)
-          validateMoveCheckpoint(marker, {
-            runId,
-            caseInfo,
-            ...stagedMove,
-            now: Date.now(),
-            root,
-            privatePath: stagingDirectory(library, root),
-          })
-          assert.equal(await realpath(root), root)
-          assert.equal(await realpath(marker.privatePath), marker.privatePath)
-          const currentMap = await verifyMoveBoundary(caseInfo, marker)
-          const runningBinary = await command('ps', ['-p', String(stagedMove.pid), '-o', 'comm='])
-          assert.equal(await realpath(runningBinary), installedBinary)
-          process.kill(stagedMove.pid, 'SIGKILL')
-          let moveGone = false
-          for (let attempt = 0; attempt < 100; attempt++) {
-            try {
-              process.kill(stagedMove.pid, 0)
-            } catch (error) {
-              if (error.code === 'ESRCH') {
-                moveGone = true
-                break
-              }
-              throw error
-            }
-            await sleep(50)
+          const mode = caseInfo.interruption
+          const moveParameters = {
+            moveCase: String(caseInfo.ordinal),
+            interruptionMode: mode,
           }
-          assert.ok(moveGone, `Move process ${caseInfo.ordinal} did not terminate`)
-          await drainProcess(stagedMove)
-          activeProcess = undefined
-          const bytesAfterDrain = await verifyMoveBoundary(caseInfo, marker)
-          assert.deepEqual(
-            bytesAfterDrain,
-            currentMap,
-            'Boundary bytes changed after process drain',
-          )
+          let stagedMove
+          let marker
+          let currentMap
+          if (mode === 'os-death') {
+            const moveInterruption = {
+              caseId: `move-${caseInfo.ordinal}`,
+              observe: async (active) => {
+                marker = await waitCheckpoint(markerPath, active, 30_000)
+                validateMoveCheckpoint(marker, {
+                  runId,
+                  caseInfo,
+                  pid: active.pid,
+                  launchedAt: moveInterruption.launchedAt,
+                  now: Date.now(),
+                  root,
+                  privatePath,
+                })
+                assert.equal(await realpath(root), root)
+                assert.equal(await realpath(marker.privatePath), marker.privatePath)
+                currentMap = await verifyMoveBoundary(caseInfo, marker)
+                return marker
+              },
+            }
+            stagedMove = await requestPhase(
+              'move-stage',
+              moveParameters,
+              caseInfo,
+              moveInterruption,
+            )
+            marker = stagedMove.checkpoint
+            const bytesAfterDeath = await verifyMoveBoundary(caseInfo, marker)
+            assert.deepEqual(
+              bytesAfterDeath,
+              currentMap,
+              'Boundary bytes changed after process death',
+            )
+          } else {
+            stagedMove = await requestPhase('move-stage', moveParameters, caseInfo)
+            marker = await readBoundedJson(markerPath)
+            validateMoveCheckpoint(marker, {
+              runId,
+              caseInfo,
+              ...stagedMove,
+              now: Date.now(),
+              root,
+              privatePath,
+            })
+            assert.equal(await realpath(root), root)
+            assert.equal(await realpath(marker.privatePath), marker.privatePath)
+            currentMap = await verifyMoveBoundary(caseInfo, marker)
+          }
           const receipt = {
             runId,
             ordinal: caseInfo.ordinal,
+            id: caseInfo.id,
+            interruption: mode,
             pid: stagedMove.pid,
             container: canonicalContainer,
             root,
             marker,
-            bytesAtKill: currentMap,
-            killedAt: Date.now(),
-            signal: 'SIGKILL',
-            executable: installedBinary,
+            bytesAtInterruption: currentMap,
+            ...(mode === 'os-death'
+              ? { killedAt: Date.now(), signal: 'SIGKILL', executable: installedBinary }
+              : { completedAt: Date.now(), signal: null, sameProcess: true }),
           }
           await writeFile(
-            join(artifacts, `move-${caseInfo.ordinal}-kill.json`),
+            join(
+              artifacts,
+              `move-${caseInfo.ordinal}-${mode === 'os-death' ? 'kill' : 'warm'}.json`,
+            ),
             JSON.stringify(receipt, null, 2),
           )
-          const moveRecovery = await launchPhase('move-recovery', caseInfo)
+          const moveRecovery = await requestPhase('move-recovery', moveParameters, caseInfo)
           assert.equal(
             await realpath(await simctl('get_app_container', simulator, bundleId, 'data')),
             canonicalContainer,
           )
-          const moveReport = await waitJson(reportPath, moveRecovery, 30_000)
+          const moveReport = moveRecovery.report
           assert.equal(moveReport.runId, runId)
           assert.equal(moveReport.phase, 'move-recovery')
           assert.equal(moveReport.moveRestart.root, root)
@@ -973,8 +1012,6 @@ await runIOSLifecycle(
           join(artifacts, 'move-matrix.json'),
           JSON.stringify({ cases: moveEvidence.length, evidence: moveEvidence }, null, 2),
         )
-        await drainProcess(activeProcess)
-        activeProcess = undefined
         managedScenariosStarted = true
         const managed = await runManagedIOSScenarios({
           simulator,
@@ -988,7 +1025,20 @@ await runIOSLifecycle(
           finalizationBudgetMs: finalizationBudgetMs - 2_000,
           beginFinalization,
           signal: workSignal,
+          session: acceptanceSession,
         })
+        const sessionSummary = acceptanceSession.summary()
+        assert.equal(sessionSummary.launchAttempts, 21)
+        assert.equal(sessionSummary.confirmedLaunches, 21)
+        assert.equal(sessionSummary.verifiedDeaths, 20)
+        assert.equal(managed.integrationInterruptionCases, 8)
+        assert.equal(managed.reclamationCases, 4)
+        assert.equal(managed.iosPhysicalDeaths, 15)
+        assert.equal(moveEvidence.filter(({ interruption }) => interruption === 'warm').length, 9)
+        assert.equal(
+          moveEvidence.filter(({ interruption }) => interruption === 'os-death').length,
+          4,
+        )
         await writeFile(
           join(artifacts, 'acceptance.json'),
           JSON.stringify(
@@ -1004,6 +1054,12 @@ await runIOSLifecycle(
               integrationInterruptionCases: managed.integrationInterruptionCases,
               integrationArtifactsInterrupted: managed.integrationArtifactsInterrupted,
               moveCrashCases: moveEvidence.length,
+              moveWarmCases: moveEvidence.filter(({ interruption }) => interruption === 'warm')
+                .length,
+              moveOSDeathCases: moveEvidence.filter(
+                ({ interruption }) => interruption === 'os-death',
+              ).length,
+              managedReclamationCases: managed.reclamationCases,
               faultOperations: 10,
               rawSpellings: 2,
             },
@@ -1030,14 +1086,15 @@ await runIOSLifecycle(
       ).catch((receiptError) => {
         cleanupFailures.push(`iOS failure receipt: ${String(receiptError)}`)
       })
-      if (simulator && canonicalContainer) {
+      if (acceptanceSession && !acceptanceSessionClosed) {
         try {
-          await cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
-            timeout: 10_000,
-          })
-        } catch {
-          /* The owned app may already have crashed. */
+          await acceptanceSession.close()
+          acceptanceSessionClosed = true
+        } catch (closeError) {
+          cleanupFailures.push(`Acceptance session close: ${String(closeError)}`)
         }
+      }
+      if (simulator && canonicalContainer) {
         try {
           const logs = await cleanupCommand(
             'xcrun',
