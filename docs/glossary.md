@@ -17,9 +17,11 @@ elsewhere.
 
 ### ActiveVault
 
-The one open vault as a live object in main: its git handle, watcher, cached snapshot and sync
-timers. Replaced on vault switch, torn down on quit. Not called a "vault session", because a
-**session** is an agent session (below).
+One managed vault’s live runtime in main: its git handle, watcher, cached snapshot and
+sync timers. Each usable managed vault has its own `ActiveVault`, regardless of which
+one the UI displays. Switching selects a runtime without replacing the others; removing
+its clone or quitting closes it. Not called a "vault session", because a **session** is an
+agent session (below).
 
 ### Membership
 
@@ -71,13 +73,15 @@ always merge, and pushes within seconds. See [vaults-sync](features/vaults-sync.
 Writing a dirty buffer to disk, which comes before the commit. **Dirty buffer**: the editor holds
 text the file does not; only a flush fixes it, and it is the only state that can lose data. **Dirty
 tree**: the file holds text the last commit does not; an autosave commit fixes it. The renderer
-flushes and main commits. Blur and tab close flush; a vault switch and quit flush, commit and push
-at once.
+flushes and main commits. Blur and tab close flush; a vault switch flushes the departing
+vault’s buffers without forcing a commit or push. Quit flushes and commits every active
+vault, then attempts to push each within its budget.
 
 ### Push
 
-Sending local commits to the remote. Automatic, on a short coalescing timer, and at once on a vault
-switch or quit. There is no publish step.
+Sending local commits to the remote. Automatic, on a short coalescing timer, or requested
+explicitly by a save or settlement action. Quit attempts to push every active vault;
+switching the displayed vault does not force a push. There is no publish step.
 
 ### Reconcile
 
@@ -125,8 +129,9 @@ agent" is the set of a vault's sessions.
 One Claude Code background session in a vault, named by its job id: one conversation, run
 by the supervisor whether or not a window shows it. Holi's **agent tabs** are terminals onto
 sessions: the agent list, or one session attached. Its name and its state (`needs-you`, `working`,
-`idle`) come from Claude Code itself. Closing a tab detaches; Stop, a vault switch or quitting stops
-it, and it stays in the agent list. Holi adds a **message** to a running session through its inbox
+`idle`) come from Claude Code itself. Closing a tab detaches; switching the displayed
+vault leaves it running. Stop, removal of its vault or quitting stops it, and it stays in
+the agent list. Holi adds a **message** to a running session through its inbox
 socket, never through a terminal. See [agent-sessions](features/agent-sessions.md).
 
 ### Schedule
