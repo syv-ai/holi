@@ -220,7 +220,7 @@ async function preserveManagedIOSFailure({
   if (failures.length) console.error('Managed evidence omissions:', JSON.stringify(failures))
 }
 
-/** Stop an owned process and confirm its exit, even if termination used the budget. */
+/** @public Real-process regression interface for owned app exit confirmation. */
 export async function stopManagedIOSProcess({ pid, deadline, terminate }) {
   const isAlive = () => {
     try {
