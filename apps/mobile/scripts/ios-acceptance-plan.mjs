@@ -29,6 +29,8 @@ export function selectIOSIntegrationCases(
   return INTEGRATION_CHECKPOINTS.map((wanted) => {
     const found = integrationCases.filter(
       (candidate) =>
+        !candidate.mutation &&
+        !candidate.refusal &&
         candidate.phase === wanted.phase &&
         (wanted.path === undefined || candidate.path === wanted.path) &&
         (!wanted.matches || wanted.matches(candidate)),

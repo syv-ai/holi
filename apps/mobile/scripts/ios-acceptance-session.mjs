@@ -1,3 +1,4 @@
+import { validateAcceptanceResponse } from '../app/ios-acceptance-protocol.ts'
 import { randomUUID } from 'node:crypto'
 import { constants, mkdir, open, rename, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -80,23 +81,6 @@ async function readOwnedFile(file, maxBytes) {
   } finally {
     await handle.close()
   }
-}
-
-function responseIdentity(value, expected) {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    value.version !== 1 ||
-    value.runId !== expected.runId ||
-    value.generation !== expected.generation ||
-    value.sequence !== expected.sequence ||
-    value.caseId !== expected.caseId ||
-    value.pid !== expected.pid ||
-    typeof value.ok !== 'boolean'
-  )
-    throw new Error('Mismatched or stale iOS acceptance response')
-  return value
 }
 
 export function createIOSAcceptanceSession({
@@ -273,12 +257,12 @@ export function createIOSAcceptanceSession({
               } catch {
                 throw new Error('Invalid iOS acceptance response')
               }
-              response = responseIdentity(response, {
+              response = validateAcceptanceResponse(response, {
                 runId,
                 generation: requestGeneration,
                 sequence: seq,
                 caseId,
-                pid: requestPid,
+                expectedPid: requestPid,
               })
               await rm(path.response, { force: true })
               if (!response.ok)

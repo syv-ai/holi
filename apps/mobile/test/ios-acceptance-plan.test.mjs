@@ -63,6 +63,23 @@ test('preparation observes multiple artifacts but interrupts the first registere
   assert.equal(selected.observed.path, 'original')
 })
 
+test('ordinary barriers are selected separately from adversarial fault variants', () => {
+  const cases = [
+    ...integration,
+    { phase: 'staged', path: '', mutation: 'unknown-namespace', refusal: true },
+    { phase: 'lock-acquired', path: 'index.lock', mutation: 'replaced-lock', refusal: true },
+    {
+      phase: 'file-new-consumed',
+      path: 'assets/binary.bin',
+      mutation: 'newer-edit',
+      refusal: true,
+    },
+  ]
+  const selected = selectIOSIntegrationCases(cases, integration)
+  assert.equal(selected.length, 8)
+  assert.ok(selected.every(({ mutation, refusal }) => !mutation && !refusal))
+})
+
 test('a missing or ambiguous required checkpoint fails closed', () => {
   assert.throws(() => selectIOSIntegrationCases(integration.slice(1)), /Expected one/)
   assert.throws(
