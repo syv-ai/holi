@@ -21,6 +21,7 @@ import {
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { selectIOSIntegrationCases, selectIOSReclamationCases } from './ios-acceptance-plan.mjs'
 
 /** Preserve the primary failure even when evidence or cleanup is unavailable. */
 async function preserveManagedIOSFailure({
@@ -253,6 +254,7 @@ export async function runManagedIOSScenarios({
   artifacts,
   runId,
   command,
+  session,
   cleanupCommand = command,
   finalizationDeadline: finalizationDeadlineLimit,
   finalizationBudgetMs = 10_000,
@@ -275,6 +277,8 @@ export async function runManagedIOSScenarios({
   let fixtureClosed = false
   let requestRemoved = false
   let proof
+  let sessionDeaths = 0
+  const sessionDeathBaseline = session?.summary().verifiedDeaths ?? 0
   let active,
     ordinal = 0
   const simctl = (...args) => command('xcrun', ['simctl', ...args])
@@ -307,7 +311,7 @@ export async function runManagedIOSScenarios({
     requestRemoved = true
   }
   const stop = async ({ finalizing = false } = {}) => {
-    if (!active) return
+    if (session || !active) return
     const deadline = finalizing ? finalizationDeadline : Date.now() + 5_000
     // Finalization must remain usable after the work signal is aborted. The
     // command adapter's options override the runner's aborted work signal.
@@ -342,7 +346,7 @@ export async function runManagedIOSScenarios({
     })
   }
   const request = async (name, action, target, options = {}) => {
-    await stop()
+    if (!session) await stop()
     const caseId = `${++ordinal}-${name}`
     const payload = {
       runId,
@@ -355,20 +359,73 @@ export async function runManagedIOSScenarios({
     }
     const token = payload.token ?? fixture.password
     delete payload.token
-    await writeFile(requestPath, JSON.stringify(payload))
-    await rm(reportPath, { force: true })
-    const output = await command('xcrun', ['simctl', 'launch', simulator, bundleId], {
-      env: {
-        ...process.env,
-        SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
-        SIMCTL_CHILD_HOLI_STORAGE_PHASE: 'managed-git',
-        SIMCTL_CHILD_HOLI_MANAGED_GIT_REQUEST: requestPath,
-        SIMCTL_CHILD_HOLI_MANAGED_GIT_CREDENTIAL: token,
-      },
-    })
-    const pid = Number(output.match(/: (\d+)$/)?.[1])
-    assert.ok(Number.isSafeInteger(pid) && pid > 0)
-    active = { pid, caseId, action, target, launchedAt: Date.now() }
+    let pid
+    let managedResult
+    if (session) {
+      const acceptanceCommand = { phase: 'managed-git', managedRequest: payload }
+      if (options.holdAt) {
+        const receipt = await session.interrupt(acceptanceCommand, {
+          caseId,
+          credential: token,
+          signal,
+          observeCheckpoint: async (identity) => {
+            pid = identity.pid
+            active = { pid, caseId, action, target, launchedAt: Date.now() }
+            return wait(
+              join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
+              (value) =>
+                value.runId === runId &&
+                value.caseId === caseId &&
+                value.pid === pid &&
+                value.held === true &&
+                value.phase === options.holdAt &&
+                (options.holdPath === undefined || value.path === options.holdPath) &&
+                value.occurrence === (options.holdOccurrence ?? 1),
+            )
+          },
+        })
+        active = undefined
+        managedResult = receipt.result
+        const marker = receipt.checkpoint
+        assert.equal(receipt.interruptedPid, pid)
+        assert.equal(marker.runId, runId)
+        assert.equal(marker.caseId, caseId)
+        assert.equal(marker.pid, pid)
+        assert.equal(marker.phase, options.holdAt)
+        assert.equal(marker.action, action)
+        assert.ok(marker.holdDeadline > Date.now())
+        assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
+        marker.interruptionReceipt = {
+          pid: receipt.interruptedPid,
+          verified: true,
+          interruptedAt: Date.now(),
+        }
+        return marker
+      }
+      managedResult = await session.request(acceptanceCommand, {
+        caseId,
+        credential: token,
+        signal,
+      })
+      pid = session.summary().pid
+      assert.ok(Number.isSafeInteger(pid) && pid > 0)
+      active = { pid, caseId, action, target, launchedAt: Date.now() }
+    } else {
+      await writeFile(requestPath, JSON.stringify(payload))
+      await rm(reportPath, { force: true })
+      const output = await command('xcrun', ['simctl', 'launch', simulator, bundleId], {
+        env: {
+          ...process.env,
+          SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
+          SIMCTL_CHILD_HOLI_STORAGE_PHASE: 'managed-git',
+          SIMCTL_CHILD_HOLI_MANAGED_GIT_REQUEST: requestPath,
+          SIMCTL_CHILD_HOLI_MANAGED_GIT_CREDENTIAL: token,
+        },
+      })
+      pid = Number(output.match(/: (\d+)$/)?.[1])
+      assert.ok(Number.isSafeInteger(pid) && pid > 0)
+      active = { pid, caseId, action, target, launchedAt: Date.now() }
+    }
     if (options.holdAt) {
       const marker = await wait(
         join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
@@ -391,13 +448,15 @@ export async function runManagedIOSScenarios({
       assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
       return marker
     }
-    const report = await wait(
-      reportPath,
-      (value) =>
-        value.runId === runId &&
-        value.managedGit?.caseId === caseId &&
-        value.managedGit?.pid === pid,
-    )
+    const report = session
+      ? managedResult?.report
+      : await wait(
+          reportPath,
+          (value) =>
+            value.runId === runId &&
+            value.managedGit?.caseId === caseId &&
+            value.managedGit?.pid === pid,
+        )
     assert.equal(report.runId, runId)
     assert.equal(report.phase, 'managed-git')
     assert.ok(report.managedGit, JSON.stringify(report))
@@ -413,6 +472,21 @@ export async function runManagedIOSScenarios({
     return report.managedGit
   }
   const killOwned = async (marker) => {
+    if (session) {
+      assert.equal(marker.runId, runId)
+      assert.equal(marker.held, true)
+      assert.ok(active === undefined, 'Interrupted session process is still considered active')
+      assert.equal(marker.interruptionReceipt?.verified, true)
+      const receipt = {
+        pid: marker.interruptionReceipt.pid,
+        caseId: marker.caseId,
+        deathObservedAt: marker.interruptionReceipt.interruptedAt,
+        signal: 'SIGKILL',
+      }
+      sessionDeaths++
+      assert.equal(session.summary().verifiedDeaths, sessionDeathBaseline + sessionDeaths)
+      return receipt
+    }
     assert.ok(active, 'No owned app to interrupt')
     assert.equal(marker.runId, runId)
     assert.equal(marker.caseId, active.caseId)
@@ -1102,11 +1176,21 @@ export async function runManagedIOSScenarios({
         refusal: true,
       },
     ]
+    const iosIntegrationCases = selectIOSIntegrationCases(cases, pilotResult.nativeCheckpoints)
     await writeFile(
       join(artifacts, 'managed-integration-plan.json'),
-      JSON.stringify({ runId, history, cases }, null, 2),
+      JSON.stringify(
+        {
+          runId,
+          history,
+          notExecutedOnIOS: cases,
+          iosPhysicalDeaths: iosIntegrationCases,
+        },
+        null,
+        2,
+      ),
     )
-    for (const scenario of cases) {
+    for (const scenario of iosIntegrationCases) {
       signal?.throwIfAborted()
       const receiver = await freshReceiver(scenario.name)
       const { target } = receiver
@@ -1354,47 +1438,18 @@ export async function runManagedIOSScenarios({
         'Both owned leaf deletion windows must be observable',
       )
     const readyWindow = reclamationWindows.find(({ phase }) => phase === 'journal-reclaim-ready')
-    const proofWindow = reclamationWindows.find(({ phase }) => phase === 'journal-proof-durable')
-    const emptyWindow = reclamationWindows.find(
-      ({ phase, occurrence }) => phase === 'journal-leaf-durable' && occurrence === 2,
-    )
-    const reclamationCases = [
-      ...reclamationWindows,
-      ...reclamationWindows.map((window) => ({
-        ...window,
-        name: `cold-${window.name}`,
-        reinterrupt: true,
-      })),
-      { ...readyWindow, name: 'legacy-newer', newer: true },
-      { ...readyWindow, name: 'legacy-protected', newer: true, mutation: 'protected-child' },
-      { ...emptyWindow, name: 'empty-protected', mutation: 'protected-child' },
-      ...['proof-occupied', 'protected-child'].map((mutation) => ({
-        ...readyWindow,
-        name: mutation,
-        mutation,
-      })),
-      ...[
-        'proof-replaced',
-        'proof-linked',
-        'proof-symlink',
-        'proof-malformed',
-        'child-replaced',
-        'child-linked',
-        'child-symlink',
-        'txn-replaced',
-        'base-replaced',
-        'root-replaced',
-        'git-replaced',
-      ].map((mutation) => ({
-        ...proofWindow,
-        name: mutation,
-        mutation,
-      })),
-    ]
+    assert.ok(readyWindow, 'Missing the recovery-ready checkpoint for cold reclamation')
+    const iosReclamationCases = selectIOSReclamationCases(reclamationWindows)
+    const reclamationCases = iosReclamationCases.map((scenario) => ({ ...scenario }))
     await writeFile(
       join(artifacts, 'managed-reclamation-plan.json'),
       JSON.stringify(
-        { runId, history, windows: reclamationWindows, cases: reclamationCases },
+        {
+          runId,
+          history,
+          notExecutedOnIOS: { reclamationWindows, cases: reclamationCases },
+          iosPhysicalDeaths: reclamationCases,
+        },
         null,
         2,
       ),
@@ -1716,6 +1771,7 @@ export async function runManagedIOSScenarios({
       cases: outcomes.length,
       integrationInterruptionCases: interruptions.length,
       reclamationCases: reclamations.length,
+      iosPhysicalDeaths: deaths.length + 2,
       reclamationWindows: reclamationWindows.length,
       reclamationRecoveryInterruptions: reclamations.filter(({ initial }) => initial).length,
       reclamationRefusals: reclamations.filter(({ mutation }) => mutation).length,
