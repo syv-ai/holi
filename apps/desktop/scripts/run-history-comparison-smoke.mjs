@@ -474,7 +474,8 @@ try {
     receipt.terminatingSignal = child.signalCode
   }
 
-  const lsofBudget = Math.min(3000, remaining(cleanupUntil))
+  const verificationUntil = terminatingSignal ? cleanupUntil : deadline
+  const lsofBudget = Math.min(3000, remaining(verificationUntil))
   if (lsofBudget > 1) {
     const lsof = spawnSync('/usr/sbin/lsof', ['-nP', '+D', root], {
       env: env ?? { PATH: process.env.PATH ?? '/usr/bin:/bin' },
