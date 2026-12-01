@@ -1,94 +1,372 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { constants, mkdir, open, rename, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const MAX_LAUNCHES = 21
 const MAX_MESSAGE_BYTES = 256 * 1024
+const MAX_CREDENTIAL_BYTES = 16 * 1024
+const CASE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/
+const RUN_ID = /^[a-f0-9-]{36}$/
+const PHASES = new Set([
+  'normal',
+  'working-copy',
+  'stage',
+  'recovery',
+  'move-stage',
+  'move-recovery',
+  'managed-git',
+])
 
-export function createIOSAcceptanceSession({ root, launch, terminate, observeCheckpoint, maxLaunches = MAX_LAUNCHES }) {
-  const runId = randomUUID()
+function validateCommand(command) {
+  if (!command || typeof command !== 'object' || Array.isArray(command))
+    throw new Error('Invalid iOS acceptance command')
+  if (!PHASES.has(command.phase)) throw new Error('Invalid iOS acceptance command phase')
+  if (command.parameters !== undefined) {
+    if (
+      !command.parameters ||
+      typeof command.parameters !== 'object' ||
+      Array.isArray(command.parameters) ||
+      Object.values(command.parameters).some((value) => typeof value !== 'string')
+    )
+      throw new Error('Invalid iOS acceptance command parameters')
+  }
+  if (
+    command.managedRequest !== undefined &&
+    (!command.managedRequest ||
+      typeof command.managedRequest !== 'object' ||
+      Array.isArray(command.managedRequest))
+  )
+    throw new Error('Invalid managed-git request')
+}
+
+async function writeAtomic(file, value) {
+  const temporary = `${file}.${randomUUID()}.tmp`
+  try {
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(value)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await rename(temporary, file)
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
+
+async function readOwnedFile(file, maxBytes) {
+  let before
+  try {
+    before = await lstat(file)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined
+    throw error
+  }
+  if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes)
+    throw new Error('Invalid or oversized iOS acceptance mailbox file')
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    const after = await handle.stat()
+    if (
+      !after.isFile() ||
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.size > maxBytes
+    )
+      throw new Error('iOS acceptance mailbox file changed while opening')
+    return await handle.readFile('utf8')
+  } finally {
+    await handle.close()
+  }
+}
+
+function responseIdentity(value, expected) {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    value.version !== 1 ||
+    value.runId !== expected.runId ||
+    value.generation !== expected.generation ||
+    value.sequence !== expected.sequence ||
+    value.caseId !== expected.caseId ||
+    value.pid !== expected.pid ||
+    typeof value.ok !== 'boolean'
+  )
+    throw new Error('Mismatched or stale iOS acceptance response')
+  return value
+}
+
+export function createIOSAcceptanceSession({
+  root,
+  runId,
+  launch,
+  terminate,
+  signal = (pid) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return error?.code === 'EPERM'
+    }
+  },
+  maxLaunches = MAX_LAUNCHES,
+  requestTimeoutMs = 45_000,
+  readyTimeoutMs = 15_000,
+} = {}) {
+  if (
+    typeof root !== 'string' ||
+    !root ||
+    !RUN_ID.test(runId ?? '') ||
+    typeof launch !== 'function' ||
+    typeof terminate !== 'function'
+  )
+    throw new Error('Invalid iOS acceptance session configuration')
+  if (!Number.isInteger(maxLaunches) || maxLaunches < 1 || maxLaunches > MAX_LAUNCHES)
+    throw new Error('Invalid iOS acceptance launch budget')
+  let generation = 0
   let sequence = 0
-  let launches = 0
   let pid
   let closed = false
-  let busy = false
-  const requireOpen = () => {
-    if (closed) throw new Error('iOS acceptance session is closed')
-  }
-  const paths = (seq) => ({
+  let poisoned = false
+  let inFlight
+  let inFlightDone
+  let closePromise
+  let launchAttempts = 0
+  let confirmedLaunches = 0
+  let verifiedDeaths = 0
+  let warmRequests = 0
+  let interruptedRequests = 0
+  const events = []
+  const files = (seq) => ({
     request: join(root, `request-${runId}-${seq}.json`),
     response: join(root, `response-${runId}-${seq}.json`),
     credential: join(root, `credential-${runId}-${seq}.secret`),
   })
-  const writeAtomic = async (target, value, mode = 0o600) => {
-    const temp = `${target}.${randomUUID()}.tmp`
-    await writeFile(temp, value, { mode, flag: 'wx' })
-    await rename(temp, target)
+  const event = (type, details = {}) => {
+    if (events.length < 512) events.push({ type, ...details })
   }
-  const request = async (command, { caseId, credential } = {}) => {
-    requireOpen()
-    if (busy) throw new Error('Only one iOS acceptance request may be in flight')
-    if (!pid) throw new Error('iOS acceptance process is not running')
-    if (typeof command !== 'string' || !command || !/^[a-z0-9-]{1,80}$/.test(caseId ?? ''))
-      throw new Error('Invalid iOS acceptance request')
-    busy = true
-    const seq = ++sequence
-    const files = paths(seq)
-    try {
-      if (credential !== undefined) await writeAtomic(files.credential, credential)
-      const message = { version: 1, runId, sequence: seq, caseId, expectedPid: pid, command,
-        ...(credential === undefined ? {} : { credentialFile: files.credential }) }
-      const payload = JSON.stringify(message)
-      if (Buffer.byteLength(payload) > MAX_MESSAGE_BYTES) throw new Error('Acceptance message too large')
-      await writeAtomic(files.request, payload)
-      for (;;) {
-        requireOpen()
+  const ensureUsable = () => {
+    if (closed) throw new Error('iOS acceptance session is closed')
+    if (poisoned) throw new Error('iOS acceptance session is poisoned after an ambiguous failure')
+  }
+  const waitReady = async (launchPid, currentGeneration, signal) => {
+    const readyFile = join(root, 'ready.json')
+    const until = Date.now() + readyTimeoutMs
+    while (Date.now() < until) {
+      if (signal?.aborted) throw signal.reason ?? new Error('Operation aborted')
+      const text = await readOwnedFile(readyFile, 4096)
+      if (text !== undefined) {
+        let ready
         try {
-          const info = await stat(files.response)
-          if (info.size > MAX_MESSAGE_BYTES) throw new Error('Acceptance response too large')
-          const result = JSON.parse(await readFile(files.response, 'utf8'))
-          if (result.version !== 1 || result.runId !== runId || result.sequence !== seq ||
-            result.caseId !== caseId || result.pid !== pid || typeof result.ok !== 'boolean')
-            throw new Error('Mismatched or stale acceptance response')
-          if (!result.ok) throw new Error(result.error ?? 'iOS acceptance request failed')
-          return result.result
-        } catch (error) {
-          if (error?.code !== 'ENOENT') throw error
+          ready = JSON.parse(text)
+        } catch {
+          throw new Error('Invalid iOS acceptance ready record')
         }
-        await delay(25)
+        if (
+          ready.version !== 1 ||
+          ready.runId !== runId ||
+          ready.generation !== currentGeneration ||
+          ready.pid !== launchPid
+        )
+          throw new Error('Mismatched iOS acceptance ready identity')
+        return
       }
-    } finally {
-      await Promise.all([files.request, files.response, files.credential].map((file) => rm(file, { force: true })))
-      busy = false
+      if (!(await signalAlive(launchPid)))
+        throw new Error('iOS acceptance process exited before ready')
+      await delay(25, undefined, { signal }).catch((error) => {
+        throw error
+      })
+    }
+    throw new Error('Timed out waiting for iOS acceptance readiness')
+  }
+  const signalAlive = async (targetPid) => {
+    try {
+      return (await signal(targetPid)) !== false
+    } catch {
+      return false
     }
   }
-  const start = async () => {
-    requireOpen()
-    if (pid) throw new Error('iOS acceptance process already running')
-    if (launches >= maxLaunches) throw new Error('iOS acceptance launch budget exhausted')
-    launches++
-    pid = await launch({ runId, generation: launches })
-    if (!Number.isSafeInteger(pid) || pid < 1) { pid = undefined; throw new Error('Invalid iOS acceptance process identity') }
-    return { runId, generation: launches, pid }
+  const start = async (signal) => {
+    ensureUsable()
+    if (pid) return
+    if (launchAttempts >= maxLaunches) throw new Error('iOS acceptance launch budget exhausted')
+    const thisGeneration = generation + 1
+    launchAttempts++
+    generation = thisGeneration
+    event('launch-attempt', { generation: thisGeneration })
+    try {
+      await mkdir(root, { recursive: true, mode: 0o700 })
+      await rm(join(root, 'ready.json'), { force: true })
+      const launchedPid = await launch({ runId, generation: thisGeneration, root })
+      if (!Number.isSafeInteger(launchedPid) || launchedPid < 1)
+        throw new Error('Invalid iOS acceptance process identity')
+      await waitReady(launchedPid, thisGeneration, signal)
+      pid = launchedPid
+      confirmedLaunches++
+      event('launch-confirmed', { generation: thisGeneration, pid })
+    } catch (error) {
+      poisoned = true
+      event('launch-failed', { generation: thisGeneration })
+      throw error
+    }
   }
-  return {
-    request,
-    async interrupt(command, { caseId, observe } = {}) {
-      requireOpen()
-      if (!pid || busy) throw new Error('Cannot interrupt without an idle owned process')
-      if (typeof observe !== 'function') throw new Error('Checkpoint observer is required')
-      const active = { pid, generation: launches, runId, caseId }
-      const checkpoint = await observeCheckpoint(active)
-      const receipt = await observe(checkpoint)
-      if (!receipt) throw new Error('Checkpoint was not proved; process remains running')
-      await terminate(pid)
-      pid = undefined
-      return { checkpoint, receipt, interruptedPid: active.pid }
+  const cleanup = async (requestFiles) => {
+    await Promise.all(requestFiles.map((file) => rm(file, { force: true })))
+  }
+  const dispatch = async (command, { caseId, credential, signal: abortSignal } = {}) => {
+    ensureUsable()
+    if (!CASE_ID.test(caseId ?? '')) throw new Error('Invalid iOS acceptance case id')
+    validateCommand(command)
+    if (credential !== undefined && typeof credential !== 'string')
+      throw new Error('Invalid iOS acceptance credential')
+    if (credential !== undefined && Buffer.byteLength(credential) > MAX_CREDENTIAL_BYTES)
+      throw new Error('iOS acceptance credential exceeds size limit')
+    if (inFlight) throw new Error('Only one iOS acceptance request may be in flight')
+    inFlight = true
+    let finish
+    inFlightDone = new Promise((resolve) => {
+      finish = resolve
+    })
+    try {
+      await start(abortSignal)
+      const requestPid = pid
+      const requestGeneration = generation
+      const seq = ++sequence
+      const path = files(seq)
+      try {
+        if (credential !== undefined) await writeAtomic(path.credential, credential)
+        const envelope = {
+          version: 1,
+          runId,
+          generation: requestGeneration,
+          sequence: seq,
+          caseId,
+          expectedPid: requestPid,
+          command,
+          ...(credential === undefined ? {} : { credentialFile: path.credential }),
+        }
+        const body = JSON.stringify(envelope)
+        if (Buffer.byteLength(body) > MAX_MESSAGE_BYTES)
+          throw new Error('iOS acceptance request too large')
+        await writeAtomic(path.request, body)
+        const until = Date.now() + requestTimeoutMs
+        while (Date.now() < until) {
+          if (abortSignal?.aborted) throw abortSignal.reason ?? new Error('Operation aborted')
+          const responseText = await readOwnedFile(path.response, MAX_MESSAGE_BYTES)
+          if (responseText !== undefined) {
+            let response
+            try {
+              response = JSON.parse(responseText)
+            } catch {
+              throw new Error('Invalid iOS acceptance response')
+            }
+            response = responseIdentity(response, {
+              runId,
+              generation: requestGeneration,
+              sequence: seq,
+              caseId,
+              pid: requestPid,
+            })
+            await rm(path.response, { force: true })
+            if (!response.ok)
+              throw new Error(
+                typeof response.error === 'string'
+                  ? response.error
+                  : 'iOS acceptance request failed',
+              )
+            warmRequests++
+            event('request-completed', { sequence: seq, caseId })
+            return response.result
+          }
+          if (!(await signalAlive(requestPid)))
+            throw new Error('iOS acceptance process exited during request')
+          await delay(25, undefined, { signal: abortSignal })
+        }
+        throw new Error('Timed out waiting for iOS acceptance response')
+      } catch (error) {
+        poisoned = true
+        event('request-failed', { sequence, caseId })
+        throw error
+      } finally {
+        await cleanup([path.request, path.credential])
+      }
+    } finally {
+      inFlight = false
+      finish()
+    }
+  }
+  const session = {
+    request(command, options) {
+      return dispatch(command, options)
     },
-    async restart() { return start() },
-    async close() { closed = true; if (pid) { await terminate(pid); pid = undefined } },
-    summary() { return { runId, launches, maxLaunches, pid, sequence, closed } },
-    async initialize() { await mkdir(root, { recursive: true, mode: 0o700 }); return start() },
+    async interrupt(command, { caseId, credential, observeCheckpoint, signal: abortSignal } = {}) {
+      ensureUsable()
+      if (typeof observeCheckpoint !== 'function')
+        throw new Error('Checkpoint observer is required')
+      if (inFlight) throw new Error('Only one iOS acceptance request may be in flight')
+      let active
+      try {
+        await start(abortSignal)
+        active = { pid, generation, runId, caseId }
+        const resultPromise = dispatch(command, { caseId, credential, signal: abortSignal })
+        const checkpointPromise = Promise.resolve().then(() => observeCheckpoint(active))
+        const [checkpoint, result] = await Promise.all([checkpointPromise, resultPromise])
+        if (!checkpoint) throw new Error('Interrupt checkpoint was not observed')
+        await terminate({ pid: active.pid, reason: 'acceptance-interrupt' })
+        pid = undefined
+        verifiedDeaths++
+        interruptedRequests++
+        event('process-interrupted', { generation: active.generation, pid: active.pid, caseId })
+        return { checkpoint, result, interruptedPid: active.pid }
+      } catch (error) {
+        poisoned = true
+        event('interrupt-failed', { caseId })
+        throw error
+      }
+    },
+    close() {
+      if (closePromise) return closePromise
+      closePromise = (async () => {
+        if (inFlight) await inFlightDone
+        closed = true
+        if (pid) {
+          const closingPid = pid
+          await terminate({ pid: closingPid, reason: 'acceptance-close' })
+          pid = undefined
+          event('session-closed', { pid: closingPid })
+        }
+        await rm(join(root, 'ready.json'), { force: true })
+        const { readdir } = await import('node:fs/promises')
+        const names = await readdir(root).catch((error) =>
+          error?.code === 'ENOENT' ? [] : Promise.reject(error),
+        )
+        await Promise.all(
+          names
+            .filter((name) => name.includes(`${runId}-`))
+            .map((name) => rm(join(root, name), { force: true })),
+        )
+      })()
+      return closePromise
+    },
+    summary() {
+      return {
+        runId,
+        launchAttempts,
+        confirmedLaunches,
+        verifiedDeaths,
+        warmRequests,
+        interruptedRequests,
+        sequence,
+        maxLaunches,
+        generation,
+        pid,
+        closed,
+        events: events.map((item) => ({ ...item })),
+      }
+    },
   }
+  return session
 }
