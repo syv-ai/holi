@@ -67,6 +67,8 @@ let canonicalContainer
 let gitFixture
 const appPids = []
 const cleanupFailures = []
+const cleanupReceipt = []
+let managedScenariosStarted = false
 try {
   await phaseReceipts.start('toolchain-setup')
   const xcode = await command('xcodebuild', ['-version'])
@@ -838,6 +840,7 @@ try {
     )
     await drainProcess(activeProcess)
     activeProcess = undefined
+    managedScenariosStarted = true
     const managed = await runManagedIOSScenarios({
       simulator,
       container: canonicalContainer,
@@ -879,7 +882,7 @@ try {
   await phaseReceipts.failActive(outcome).catch(() => {})
   await writeFile(
     join(artifacts, 'failure.json'),
-    JSON.stringify({ error: String(error), appPids }, null, 2),
+    JSON.stringify({ outcome, error: String(error), appPids }, null, 2),
   )
   if (simulator && canonicalContainer) {
     try {
@@ -949,12 +952,38 @@ try {
   if (gitFixture) {
     try {
       await gitFixture.close()
+      cleanupReceipt.push({ resource: 'git-fixture', status: 'confirmed', finishedAt: Date.now() })
     } catch (error) {
       cleanupFailures.push(`Git fixture cleanup: ${String(error)}`)
+      cleanupReceipt.push({
+        resource: 'git-fixture',
+        status: 'failed',
+        closure: 'unconfirmed',
+        error: String(error),
+        finishedAt: Date.now(),
+      })
     }
   }
   if (simulator) {
-    cleanupFailures.push(...(await cleanupSimulator({ simulator, artifacts })))
+    try {
+      const failures = await cleanupSimulator({ simulator, artifacts })
+      cleanupFailures.push(...failures)
+      cleanupReceipt.push({
+        resource: 'simulator',
+        status: failures.length ? 'failed' : 'confirmed',
+        ...(failures.length ? { closure: 'unconfirmed', failures } : {}),
+        finishedAt: Date.now(),
+      })
+    } catch (error) {
+      cleanupFailures.push(`Simulator cleanup: ${String(error)}`)
+      cleanupReceipt.push({
+        resource: 'simulator',
+        status: 'failed',
+        closure: 'unconfirmed',
+        error: String(error),
+        finishedAt: Date.now(),
+      })
+    }
   }
   process.removeListener('SIGINT', interrupt)
   process.removeListener('SIGTERM', interrupt)
@@ -962,6 +991,34 @@ try {
     await phaseReceipts.finish({ outcome: cleanupFailures.length ? 'failed' : 'completed' })
   } catch (error) {
     cleanupFailures.push(`Phase receipt cleanup: ${String(error)}`)
+  }
+  if (managedScenariosStarted) {
+    try {
+      const managedCleanup = JSON.parse(
+        await readFile(join(artifacts, 'managed-cleanup.json'), 'utf8'),
+      )
+      cleanupReceipt.push({
+        resource: 'managed-ios-resources',
+        status: managedCleanup.resources.every(({ status }) => status === 'confirmed')
+          ? 'confirmed'
+          : 'failed',
+        resources: managedCleanup.resources,
+      })
+    } catch (error) {
+      cleanupReceipt.push({
+        resource: 'managed-ios-resources',
+        status: 'unconfirmed',
+        error: String(error),
+      })
+    }
+  }
+  try {
+    await writeFile(
+      join(artifacts, 'whole-run-cleanup.json'),
+      JSON.stringify({ runId, finishedAt: Date.now(), resources: cleanupReceipt }, null, 2),
+    )
+  } catch (error) {
+    cleanupFailures.push(`Whole-run cleanup receipt: ${String(error)}`)
   }
   if (cleanupFailures.length)
     console.error(`Simulator cleanup failed: ${cleanupFailures.join('\n')}`)
@@ -971,6 +1028,11 @@ if (cleanupFailures.length) throw new Error('Simulator cleanup did not complete'
 if (!workingCopyOnly) {
   const managedProofPath = join(artifacts, 'managed-proof.json')
   const managedProof = JSON.parse(await readFile(managedProofPath, 'utf8'))
+  const cleanup = JSON.parse(await readFile(join(artifacts, 'whole-run-cleanup.json'), 'utf8'))
+  assert.ok(
+    cleanup.resources.every(({ status }) => status === 'confirmed'),
+    'Owned cleanup was not confirmed for the whole run',
+  )
   await writeFile(
     managedProofPath,
     JSON.stringify({ ...managedProof, ownedCleanup: true }, null, 2),
