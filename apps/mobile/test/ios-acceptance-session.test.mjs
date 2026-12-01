@@ -19,7 +19,8 @@ async function fixture({ behavior = '' } = {}) {
     const runId = process.argv[2]
     const generation = Number(process.argv[3])
     const ready = { version: 1, runId, generation, pid: process.pid }
-    fs.writeFileSync(path.join(root, 'ready.json'), JSON.stringify(ready))
+    fs.writeFileSync(path.join(root, 'ready.tmp'), JSON.stringify(ready))
+    fs.renameSync(path.join(root, 'ready.tmp'), path.join(root, 'ready.json'))
     let last = 0
     globalThis.noResponse = ${JSON.stringify(behavior === 'silent' || behavior === 'hold-checkpoint')}
     setInterval(() => {
@@ -35,10 +36,11 @@ async function fixture({ behavior = '' } = {}) {
         last = request.sequence
         if (globalThis.noResponse) {
           if (${JSON.stringify(behavior === 'hold-checkpoint')}) {
-            fs.writeFileSync(path.join(root, 'checkpoint.json'), JSON.stringify({
+            fs.writeFileSync(path.join(root, 'checkpoint.tmp'), JSON.stringify({
               version: 1, runId, generation, sequence: request.sequence,
               caseId: request.caseId, pid: process.pid, persisted: true,
             }))
+            fs.renameSync(path.join(root, 'checkpoint.tmp'), path.join(root, 'checkpoint.json'))
           }
           continue
         }
