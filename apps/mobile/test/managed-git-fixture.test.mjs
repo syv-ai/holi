@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { get } from 'node:https'
+import { get, Agent } from 'node:https'
+import { connect as connectTcp } from 'node:net'
 import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 
 // Fixture infrastructure coverage only. This is not iOS integration acceptance.
@@ -65,6 +66,86 @@ it('keeps peer history independent and takes the actual authenticated listener o
     assert.equal(fixture.collectorConnections, 0)
     assert.equal(fixture.backendFailures, 0)
   } finally {
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
+it('takes the listener offline without destroying collector connections', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-managed-fixture-offline-'))
+  let fixture, peer, agent, offlinePromise
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const ca = await readFile(fixture.cert)
+    agent = new Agent({ keepAlive: true, maxSockets: 1, ca })
+    const request = (url, options = {}) =>
+      new Promise((resolve, reject) => {
+        const req = get(url, { ca, ...options }, (response) => {
+          response.resume()
+          response.once('end', () => resolve(response))
+          response.once('error', reject)
+        })
+        req.setTimeout(2000, () => req.destroy(new Error('Fixture HTTP deadline')))
+        req.once('error', reject)
+      })
+
+    const redirect = await request(`${fixture.origin}/fixture/redirect.git/info/refs`, {
+      auth: `${fixture.username}:${fixture.password}`,
+    })
+    assert.equal(redirect.statusCode, 302)
+    const collectorUrl = redirect.headers.location
+    assert.equal((await request(collectorUrl, { agent })).statusCode, 500)
+    assert.equal(fixture.collectorConnections, 1)
+
+    peer = connectTcp(Number(new URL(fixture.origin).port), '127.0.0.1')
+    await new Promise((resolve, reject) => {
+      peer.once('connect', resolve)
+      peer.once('error', reject)
+    })
+    assert.equal(
+      (
+        await request(`${fixture.endpoint}/info/refs?service=git-upload-pack`, {
+          auth: `${fixture.username}:${fixture.password}`,
+        })
+      ).statusCode,
+      200,
+    )
+
+    offlinePromise = fixture.offline()
+    let observationTimer
+    const completed = await Promise.race([
+      offlinePromise.then(() => true),
+      new Promise((resolve) => {
+        observationTimer = setTimeout(() => resolve(false), 1000)
+      }),
+    ])
+    clearTimeout(observationTimer)
+    assert.equal(completed, true, 'offline waited for an unfinished TLS peer')
+    await assert.rejects(
+      request(`${fixture.endpoint}/info/refs?service=git-upload-pack`),
+      (error) => ['ECONNREFUSED', 'ECONNRESET'].includes(error.code),
+    )
+
+    assert.equal((await request(collectorUrl, { agent })).statusCode, 500)
+    assert.equal(fixture.collectorConnections, 1)
+
+    await fixture.online()
+    assert.equal(
+      (
+        await request(`${fixture.endpoint}/info/refs?service=git-upload-pack`, {
+          auth: `${fixture.username}:${fixture.password}`,
+        })
+      ).statusCode,
+      200,
+    )
+    assert.equal(fixture.backendFailures, 0)
+  } finally {
+    peer?.destroy()
+    if (offlinePromise) await offlinePromise.catch(() => {})
+    agent?.destroy()
     try {
       await fixture?.close()
     } finally {
