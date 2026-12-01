@@ -297,11 +297,59 @@ await runIOSLifecycle(
         await writeFile(join(artifacts, 'binary-build.txt'), binaryInfo)
         await cp(app, join(artifacts, 'mobile.app'), { recursive: true, force: true })
       }
+      const installFixtureCertificate = async () => {
+        if (gitFixture) {
+          const certificateSha256 = createHash('sha256')
+            .update(await readFile(gitFixture.cert))
+            .digest('hex')
+          await whileCommandPending(
+            startupSimctl('keychain', simulator, 'add-root-cert', gitFixture.cert),
+            async (signal) => {
+              const observation = {
+                runId,
+                simulator,
+                certificateSha256,
+                observedAt: Date.now(),
+                probes: {},
+              }
+              for (const [name, args] of [
+                [
+                  'securityd',
+                  ['spawn', simulator, 'launchctl', 'print', 'system/com.apple.securityd'],
+                ],
+                ['trustd', ['spawn', simulator, 'launchctl', 'print', 'system/com.apple.trustd']],
+              ]) {
+                try {
+                  if (signal.aborted) break
+                  observation.probes[name] = await startupCommand('xcrun', ['simctl', ...args], {
+                    timeout: 8_000,
+                    outputLimit: 4_000,
+                    signal,
+                  })
+                } catch (error) {
+                  observation.probes[name] = { error: String(error).slice(0, 500) }
+                }
+              }
+              await writeFile(
+                join(artifacts, 'pending-certificate-install-observation.json'),
+                JSON.stringify(observation, null, 2),
+              )
+            },
+            5_000,
+            { signal: startupSignal },
+          )
+        }
+      }
       let primaryStartupError
+      const simulatorReady = phaseReceipts.measure('simulator-boot', startOwnedSimulator)
+      const fixtureReady = phaseReceipts.measure('install-fixture-setup', startGitFixture)
       const startupTasks = [
         phaseReceipts.measure('native-build', startNativeBuild),
-        phaseReceipts.measure('simulator-boot', startOwnedSimulator),
-        phaseReceipts.measure('install-fixture-setup', startGitFixture),
+        simulatorReady,
+        fixtureReady,
+        Promise.all([simulatorReady, fixtureReady]).then(() =>
+          phaseReceipts.measure('install-fixture-setup', installFixtureCertificate),
+        ),
       ].map((task) =>
         task.catch((error) => {
           if (!startupController.signal.aborted) {
@@ -314,47 +362,6 @@ await runIOSLifecycle(
       await Promise.allSettled(startupTasks)
       if (primaryStartupError) throw primaryStartupError
       await phaseReceipts.start('install-fixture-setup')
-      if (gitFixture) {
-        const certificateSha256 = createHash('sha256')
-          .update(await readFile(gitFixture.cert))
-          .digest('hex')
-        await whileCommandPending(
-          startupSimctl('keychain', simulator, 'add-root-cert', gitFixture.cert),
-          async (signal) => {
-            const observation = {
-              runId,
-              simulator,
-              certificateSha256,
-              observedAt: Date.now(),
-              probes: {},
-            }
-            for (const [name, args] of [
-              [
-                'securityd',
-                ['spawn', simulator, 'launchctl', 'print', 'system/com.apple.securityd'],
-              ],
-              ['trustd', ['spawn', simulator, 'launchctl', 'print', 'system/com.apple.trustd']],
-            ]) {
-              try {
-                if (signal.aborted) break
-                observation.probes[name] = await command('xcrun', ['simctl', ...args], {
-                  timeout: 8_000,
-                  outputLimit: 4_000,
-                  signal,
-                })
-              } catch (error) {
-                observation.probes[name] = { error: String(error).slice(0, 500) }
-              }
-            }
-            await writeFile(
-              join(artifacts, 'pending-certificate-install-observation.json'),
-              JSON.stringify(observation, null, 2),
-            )
-          },
-          5_000,
-          { signal: workSignal },
-        )
-      }
       await startupSimctl('status_bar', simulator, 'override', '--time', '9:41')
       await startupSimctl('install', simulator, app)
       const container = await startupSimctl('get_app_container', simulator, bundleId, 'data')
