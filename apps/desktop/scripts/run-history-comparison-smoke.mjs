@@ -368,6 +368,8 @@ try {
   const electronProcess = launch(
     electron,
     [
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--remote-debugging-address=127.0.0.1',
       '--remote-debugging-port=0',
       `--user-data-dir=${join(root, 'user-data')}`,
