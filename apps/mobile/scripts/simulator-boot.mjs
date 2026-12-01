@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { appendFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
 import { arch, platform, release } from 'node:os'
 import { basename, join } from 'node:path'
 import { runCommand } from './host-checks.mjs'
@@ -290,6 +289,7 @@ export async function bootSimulator({
   runId,
   metadata,
   command = runCommand,
+  diagnosticCommand = command,
   signal,
   diagnosticBudget = 18_000,
   diagnosticTimeout = 3_000,
@@ -346,7 +346,7 @@ export async function bootSimulator({
         artifacts,
         runId,
         metadata,
-        command,
+        command: diagnosticCommand,
         diagnosticBudget,
         diagnosticTimeout,
       })
@@ -362,24 +362,4 @@ export async function bootSimulator({
   } finally {
     clearInterval(heartbeat)
   }
-}
-
-export async function cleanupSimulator({ simulator, artifacts, command = runCommand }) {
-  const failures = []
-  for (const action of ['shutdown', 'delete']) {
-    try {
-      await command('xcrun', ['simctl', action, simulator], { timeout: 60_000 })
-    } catch (error) {
-      failures.push(String(error))
-    }
-  }
-  try {
-    await writeFile(
-      join(artifacts, 'cleanup.json'),
-      JSON.stringify({ simulator, failures }, null, 2),
-    )
-  } catch {
-    failures.push('Cleanup receipt could not be written')
-  }
-  return failures
 }

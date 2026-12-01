@@ -45,11 +45,23 @@ export interface GitCompatibilityEvidence {
   conflictingMoveJournalName: string
 }
 
+interface GitCompatibilityConfiguration {
+  root: string
+  url: string
+  invalidTls: string
+  user: string
+  password: string
+}
+
 /** Exercises only the narrow native transport bridge; it is not the vault Git adapter. */
-export async function runGitCompatibilityCheck(runId: string): Promise<GitCompatibilityEvidence> {
-  const env = NSProcessInfo.processInfo.environment
-  const required = (name: string) => {
-    const value = env.objectForKey(name)
+export async function runGitCompatibilityCheck(
+  runId: string,
+  configuration?: GitCompatibilityConfiguration,
+): Promise<GitCompatibilityEvidence> {
+  const required = (key: keyof GitCompatibilityConfiguration, name: string) => {
+    const value = configuration
+      ? configuration[key]
+      : NSProcessInfo.processInfo.environment.objectForKey(name)
     if (typeof value !== 'string' || value.length === 0)
       throw new Error(`Missing Git fixture setting ${name}`)
     return value as string
@@ -62,11 +74,11 @@ export async function runGitCompatibilityCheck(runId: string): Promise<GitCompat
       throw error
     }
   }
-  const root = required('HOLI_GIT_FIXTURE_ROOT')
-  const remote = required('HOLI_GIT_FIXTURE_URL')
-  const invalidTls = required('HOLI_GIT_INVALID_TLS_URL')
-  const username = required('HOLI_GIT_FIXTURE_USER')
-  const password = required('HOLI_GIT_FIXTURE_PASSWORD')
+  const root = required('root', 'HOLI_GIT_FIXTURE_ROOT')
+  const remote = required('url', 'HOLI_GIT_FIXTURE_URL')
+  const invalidTls = required('invalidTls', 'HOLI_GIT_INVALID_TLS_URL')
+  const username = required('user', 'HOLI_GIT_FIXTURE_USER')
+  const password = required('password', 'HOLI_GIT_FIXTURE_PASSWORD')
   const clone = await run('clone', root, remote, username, password)
   const fixtureConfig = File.fromPath(`${root}/.git/config`)
   const originalConfig = fixtureConfig.readTextSync()

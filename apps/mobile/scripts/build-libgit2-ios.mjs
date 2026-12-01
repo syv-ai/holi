@@ -8,11 +8,12 @@ import { spawnSync } from 'node:child_process'
 import https from 'node:https'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const host = process.env.HOLI_LIBGIT2_HOST === '1'
 const sdkName = process.env.HOLI_IOS_SDK ?? 'iphonesimulator'
-if (!['iphonesimulator', 'iphoneos'].includes(sdkName))
+if (!host && !['iphonesimulator', 'iphoneos'].includes(sdkName))
   throw new Error(`Unsupported iOS SDK: ${sdkName}`)
 const device = sdkName === 'iphoneos'
-const generated = join(root, `.native-deps/libgit2-1.9.7-${sdkName}`)
+const generated = join(root, `.native-deps/libgit2-1.9.7-${host ? 'host' : sdkName}`)
 const archive = join(generated, 'libgit2-1.9.7.tar.gz')
 const source = join(generated, 'source')
 const build = join(generated, 'build')
@@ -148,23 +149,23 @@ if ((await readFile(stamp, 'utf8').catch(() => null)) !== expectedStamp) {
   await patchRedirects(source)
   await writeFile(stamp, expectedStamp)
 }
-await rm(build, { recursive: true, force: true })
-await rm(prefix, { recursive: true, force: true })
-const sdk = spawnSync('xcrun', ['--sdk', sdkName, '--show-sdk-path'], {
-  encoding: 'utf8',
-})
-if (sdk.status !== 0) throw new Error(`Xcode ${sdkName} SDK unavailable: ${sdk.stderr}`)
-run('cmake', [
+if (!host) {
+  await rm(build, { recursive: true, force: true })
+  await rm(prefix, { recursive: true, force: true })
+}
+const sdk = host
+  ? null
+  : spawnSync('xcrun', ['--sdk', sdkName, '--show-sdk-path'], {
+      encoding: 'utf8',
+    })
+if (sdk && sdk.status !== 0) throw new Error(`Xcode ${sdkName} SDK unavailable: ${sdk.stderr}`)
+const cmakeOptions = [
   '-S',
   source,
   '-B',
   build,
   '-G',
   'Unix Makefiles',
-  '-DCMAKE_SYSTEM_NAME=iOS',
-  `-DCMAKE_OSX_ARCHITECTURES=${device ? 'arm64' : 'arm64;x86_64'}`,
-  `-DCMAKE_OSX_SYSROOT=${sdk.stdout.trim()}`,
-  '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0',
   '-DCMAKE_INSTALL_PREFIX=' + prefix,
   '-DBUILD_SHARED_LIBS=OFF',
   '-DBUILD_TESTS=OFF',
@@ -175,16 +176,26 @@ run('cmake', [
   '-DUSE_BUNDLED_ZLIB=ON',
   '-DUSE_HTTP_PARSER=builtin',
   '-DREGEX_BACKEND=builtin',
-])
+]
+if (!host)
+  cmakeOptions.push(
+    '-DCMAKE_SYSTEM_NAME=iOS',
+    `-DCMAKE_OSX_ARCHITECTURES=${device ? 'arm64' : 'arm64;x86_64'}`,
+    `-DCMAKE_OSX_SYSROOT=${sdk.stdout.trim()}`,
+    '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0',
+  )
+run('cmake', cmakeOptions)
 run('cmake', ['--build', build, '--config', 'Release', '--parallel'])
 run('cmake', ['--install', build, '--config', 'Release'])
-const destination = join(root, 'App_Resources/iOS/libgit2', ...(device ? ['iphoneos'] : []))
-await mkdir(destination, { recursive: true })
-await copyFile(join(prefix, 'lib/libgit2.a'), join(destination, 'libgit2.a'))
-await cp(join(prefix, 'include'), join(destination, 'include'), { recursive: true })
-await copyFile(join(source, 'COPYING'), join(destination, 'COPYING.txt'))
-await writeFile(
-  join(destination, 'SOURCE.txt'),
-  `libgit2 1.9.7\nSource: ${url}\nSHA-256: ${sha256}\n`,
-)
-console.log(`Built pinned libgit2 ${sha256} for ${sdkName}`)
+if (!host) {
+  const destination = join(root, 'App_Resources/iOS/libgit2', ...(device ? ['iphoneos'] : []))
+  await mkdir(destination, { recursive: true })
+  await copyFile(join(prefix, 'lib/libgit2.a'), join(destination, 'libgit2.a'))
+  await cp(join(prefix, 'include'), join(destination, 'include'), { recursive: true })
+  await copyFile(join(source, 'COPYING'), join(destination, 'COPYING.txt'))
+  await writeFile(
+    join(destination, 'SOURCE.txt'),
+    `libgit2 1.9.7\nSource: ${url}\nSHA-256: ${sha256}\n`,
+  )
+}
+console.log(`Built pinned libgit2 ${sha256} for ${host ? 'macOS host' : sdkName}`)
