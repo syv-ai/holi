@@ -7,6 +7,54 @@ import { runManagedIOSScenarios } from '../scripts/managed-ios-scenarios.mjs'
 
 // Host failure handling only: the real Git/TLS fixture owns and closes its listeners.
 // No simulator is used and this does not establish native integration acceptance.
+test('borrowed app session remains owned by its caller after managed work fails', async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'holi-borrowed-session-')))
+  const artifacts = join(base, 'artifacts')
+  const container = join(base, 'container')
+  const primary = new Error('managed request failed')
+  const calls = []
+  const session = {
+    async request() {
+      calls.push('request')
+      throw primary
+    },
+    async interrupt() {
+      calls.push('interrupt')
+      throw new Error('unexpected interruption')
+    },
+    async close() {
+      calls.push('close')
+    },
+    summary() {
+      return { pid: 12345 }
+    },
+  }
+  await mkdir(artifacts)
+  await mkdir(join(container, 'Documents'), { recursive: true })
+  try {
+    await assert.rejects(
+      runManagedIOSScenarios({
+        simulator: 'caller-owned-simulator',
+        container,
+        bundleId: 'invalid.fixture.mobile',
+        artifacts,
+        runId: 'borrowed-session-run',
+        command: async (_file, args) => {
+          assert.equal(args[1], 'keychain')
+          return ''
+        },
+        session,
+      }),
+      (error) => error === primary,
+    )
+    assert.deepEqual(calls, ['request'])
+    const failure = JSON.parse(await readFile(join(artifacts, 'managed-failure.json'), 'utf8'))
+    assert.equal(failure.error.message, String(primary))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
 test.each([false, true])(
   'managed scenario failures preserve safe evidence and protected files (capture failure: %s)',
   async (captureFailure) => {
