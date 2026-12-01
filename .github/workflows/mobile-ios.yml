@@ -85,9 +85,9 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # Keep runtime verification on ARM: measured Intel cold starts were several times slower.
     runs-on: macos-15
-    # Full cold-start matrices need up to 60 minutes; reserve two for cleanup and eight
-    # for setup/artifact upload (hosted Intel setup alone measured nearly five minutes).
-    timeout-minutes: 70
+    # A hosted hour reached only 96/102 interruption cases before reclamation. Budget
+    # 100 minutes of work, two for cleanup and eight for setup/artifact upload.
+    timeout-minutes: 110
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
