@@ -34,6 +34,7 @@ test.each([false, true])(
       }
       const before = await lstat(secret, { bigint: true })
       const reportBefore = await lstat(reportPath)
+      let finalizationStart
       await assert.rejects(
         runManagedIOSScenarios({
           simulator: 'unavailable-simulator',
@@ -48,9 +49,14 @@ test.each([false, true])(
             assert.equal(args[0], 'simctl')
             throw primary
           },
+          beginFinalization: () => {
+            finalizationStart ??= Date.now()
+            return { startedAt: finalizationStart, deadline: finalizationStart + 5_000 }
+          },
         }),
         (error) => error === primary,
       )
+      assert.ok(finalizationStart, 'managed failure must establish finalization before cleanup')
       const saved = JSON.parse(await readFile(join(artifacts, 'managed-failure.json'), 'utf8'))
       assert.equal(saved.runId, runId)
       assert.equal(saved.error.name, primary.name)

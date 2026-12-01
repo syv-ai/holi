@@ -5,6 +5,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
+import { runCommand } from '../scripts/host-checks.mjs'
+import { bootSimulator } from '../scripts/simulator-boot.mjs'
 import { runIOSLifecycle } from '../scripts/ios-run-lifecycle.mjs'
 import { runManagedIOSScenarios } from '../scripts/managed-ios-scenarios.mjs'
 
@@ -94,6 +96,50 @@ test('external interruption and an assertion remain primary while cleanup procee
   assert.equal(secondAttempted, true)
   assert.equal(receipt[0].primaryOutcome, 'failed')
   assert.equal(receipt[0].resources[1].status, 'confirmed')
+})
+
+test('lifecycle boot failure still runs bounded diagnostic commands independently', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'holi-ios-boot-lifecycle-'))
+  const artifacts = join(base, 'artifacts')
+  const receipts = []
+  await import('node:fs/promises').then(({ mkdir }) => mkdir(artifacts))
+  try {
+    await assert.rejects(
+      runIOSLifecycle(
+        { finalizationBudgetMs: 2_000, writeReceipt: persist(receipts) },
+        async ({ command, signal }) =>
+          bootSimulator({
+            simulator: '11111111-1111-4111-8111-111111111111',
+            artifacts,
+            runId: 'lifecycle-boot',
+            command: async (exe, args, options) => {
+              if (args[1] === 'boot') throw Object.assign(new Error('boot failed'), { exitCode: 7 })
+              return command(exe, args, options)
+            },
+            diagnosticCommand: (_exe, _args, options) => {
+              assert.equal(options.signal?.aborted, false)
+              return runCommand(
+                process.execPath,
+                ['-e', 'process.stdout.write("diagnostic")'],
+                options,
+              )
+            },
+            signal,
+          }),
+      ),
+      /boot failed/,
+    )
+    const diagnostics = (await readFile(join(artifacts, 'boot-host-diagnostics.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+    assert.ok(
+      diagnostics.some((entry) => entry.event === 'command-finished' && entry.status === 'ok'),
+    )
+    assert.equal(diagnostics.at(-1).event, 'finished')
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
 })
 
 test('stalled cleanup is unconfirmed and receipt persistence failure fails invocation', async () => {
