@@ -186,8 +186,9 @@ async function createSourceArchive(directory) {
   return { archive, sha256: await checksum(archive) }
 }
 
-function createBuildTool(directory, failAt) {
+function createBuildTool(failAt) {
   const calls = []
+  let installPrefix
   const runTool = (command, args, options) => {
     calls.push([command, [...args]])
     if (command === 'tar') {
@@ -204,7 +205,8 @@ function createBuildTool(directory, failAt) {
     if (command === 'cmake' && args[0] === '--version')
       return { status: 0, stdout: 'cmake version 4.0', stderr: '' }
     if (command === 'cmake' && args[0] === '--install') {
-      const prefix = args[args.indexOf('--install') + 1]
+      if (!installPrefix) throw new Error('Install requires a configured prefix')
+      const prefix = installPrefix
       for (const [path, content] of contents) {
         const target = join(prefix, path)
         mkdirSync(dirname(target), { recursive: true, mode: 0o755 })
@@ -214,7 +216,13 @@ function createBuildTool(directory, failAt) {
     }
     if (command === 'cmake' && args[0] === '--build' && failAt === 'build')
       return { status: 1, stdout: '', stderr: 'build failed' }
-    if (command === 'cmake') return { status: 0, stdout: '', stderr: '' }
+    if (command === 'cmake' && args[0] === '-S') {
+      const prefixOption = args.find((arg) => arg.startsWith('-DCMAKE_INSTALL_PREFIX='))
+      if (!prefixOption) throw new Error('Configuration requires an install prefix')
+      installPrefix = prefixOption.slice('-DCMAKE_INSTALL_PREFIX='.length)
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    if (command === 'cmake' && args[0] === '--build') return { status: 0, stdout: '', stderr: '' }
     throw new Error(`Unexpected tool invocation: ${command} ${args.join(' ')}`)
   }
   return { runTool, calls }
@@ -232,7 +240,7 @@ test('a cold simulator build creates a validated install that is reused, and reb
   const mobile = join(temporary, 'mobile')
   await mkdir(mobile, { recursive: true })
   const { archive, sha256 } = await createSourceArchive(temporary)
-  const { runTool, calls } = createBuildTool(temporary)
+  const { runTool, calls } = createBuildTool()
   const options = {
     root: mobile,
     sourceUrl: 'fixture://libgit2',
@@ -270,7 +278,7 @@ test.each(['build', 'install'])(
       const mobile = join(temporary, 'mobile')
       await mkdir(mobile, { recursive: true })
       const { archive, sha256 } = await createSourceArchive(temporary)
-      const { runTool } = createBuildTool(temporary, failure)
+      const { runTool } = createBuildTool(failure)
       const options = {
         root: mobile,
         sourceUrl: 'fixture://libgit2',
@@ -287,7 +295,7 @@ test.each(['build', 'install'])(
       expect(await readFile(receiptPath, 'utf8').catch(() => null)).toBe(null)
       await expect(buildLibgit2(options)).rejects.toThrow()
       expect(await readFile(receiptPath, 'utf8').catch(() => null)).toBe(null)
-      const { runTool: succeedingTool } = createBuildTool(temporary)
+      const { runTool: succeedingTool } = createBuildTool()
       await buildLibgit2({ ...options, runTool: succeedingTool })
       expect(await readFile(receiptPath, 'utf8')).toContain('identityHash')
     } finally {

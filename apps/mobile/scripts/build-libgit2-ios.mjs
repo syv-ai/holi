@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, realpathSync } from 'node:fs'
 import {
   cp,
   copyFile,
@@ -352,6 +352,6 @@ export async function buildLibgit2(options = {}) {
   console.log(`Built pinned libgit2 ${sha256} for ${host ? 'macOS host' : sdkName}`)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await buildLibgit2()
 }

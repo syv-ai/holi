@@ -137,7 +137,7 @@ await runIOSLifecycle(
     artifacts,
     cwd,
     signal: controller.signal,
-    workBudgetMs,
+    workBudgetMs: Math.max(0, workDeadline - Date.now()),
     finalizationBudgetMs,
     get finalizationStartedAt() {
       return cleanupStartedAt
