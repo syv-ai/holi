@@ -83,8 +83,8 @@ jobs:
     if: >-
       needs.changes.result == 'success' && needs.changes.outputs.run == 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    # Pin Intel: the hosted ARM pool can cancel before acquiring a runner.
-    runs-on: macos-26-intel
+    # Keep runtime verification on ARM: measured Intel cold starts were several times slower.
+    runs-on: macos-15
     # Full cold-start matrices need up to 60 minutes; reserve two for cleanup and eight
     # for setup/artifact upload (hosted Intel setup alone measured nearly five minutes).
     timeout-minutes: 70
