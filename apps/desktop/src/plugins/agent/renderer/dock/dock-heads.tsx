@@ -1,29 +1,19 @@
 /**
- * A space's agents, inside its pill in the dock (docs/features/dock.md): one
- * orb per open session that sits in the space. An orb: one press opens its
- * small chat above the dock, two open it as a tab, its right-click menu
- * holds everything else, and a drag moves it to another space. It never
- * rests anywhere but in a space: while one is dragged, every other space
- * shows the place it would land, and letting go elsewhere leaves it where
- * it was.
+ * The agents' chat heads, in the dock between the apps and the status tray
+ * (docs/features/dock.md): one orb per open session, in the order they
+ * opened. A head: one press opens its chat above the dock, two open it as a
+ * tab, its right-click menu holds everything else, and dragged onto Archive,
+ * which shows above the dock while it is dragged, it is archived, as a
+ * finished conversation is cleared off a phone. Let go anywhere else and it
+ * stays.
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { ArrowRightLeftIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from '@/components/ui/context-menu'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { LiquidButton, LiquidCount } from '@/components/ui/liquid-metal'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { spaceListAtom, useNow, usePluginSetting } from '@/plugin-api'
+import { useNow, usePluginSetting } from '@/plugin-api'
 import { AGENT_INFO } from '../../info'
 import { ContextMenuActions, RenameField, useRowActions } from '../sessions/session-card-menu'
 import {
@@ -34,48 +24,43 @@ import {
 } from '../state/session-list'
 import { agentSessionsAtom } from '../state/sessions'
 import { AgentOrb } from './agent-orb'
+import { inOrder, shownHeads } from './heads'
 import { subline } from './rows'
-import { assign, spaceMembersAtom, spaceOf } from './space-members'
-import { dockChatAtom, dockDeletingAtom, dockPanelAtom, orbDragAtom } from './state'
+import {
+  dockChatAtom,
+  dockDeletingAtom,
+  dockNoticeAtom,
+  dockPanelAtom,
+  headDragAtom,
+  headOrderAtom,
+} from './state'
 
-/** How many orbs a space shows before the rest are a count. */
-const SHOWN = 4
 /** How far a press moves before it is a drag. */
 const DRAG_PX = 5
 
-/** The space whose pill is under a point, by the `data-space` core puts on
- *  each pill. */
-function spaceAt(x: number, y: number): string | null {
-  for (const el of document.elementsFromPoint(x, y)) {
-    const pill = el.closest<HTMLElement>('[data-space]')
-    if (pill !== null) return pill.dataset.space ?? null
-  }
-  return null
+/** Whether a point is over the Archive target the dragged head can land on. */
+function overArchive(x: number, y: number): boolean {
+  return document
+    .elementsFromPoint(x, y)
+    .some((el) => el.closest('[data-slot="archive-target"]') !== null)
 }
 
-export function SpaceAgents({ space }: { space: string }): React.JSX.Element | null {
+export function DockHeads(): React.JSX.Element | null {
   const enabled = usePluginSetting(AGENT_INFO, 'dock') !== false
   const rows = useAtomValue(openSessionRowsAtom)
-  const members = useAtomValue(spaceMembersAtom)
-  const spaces = useAtomValue(spaceListAtom).spaces
-  const drag = useAtomValue(orbDragAtom)
+  const order = useAtomValue(headOrderAtom)
   const setPanel = useSetAtom(dockPanelAtom)
   const setChat = useSetAtom(dockChatAtom)
-  if (!enabled) return null
-  const ids = spaces.map((s) => s.id)
-  const mine = rows.filter((row) => spaceOf(members, row.item.key, ids) === space)
-  /** Where a dragged orb from another space would land. */
-  const landing = drag !== null && spaceOf(members, drag.key, ids) !== space
-  if (mine.length === 0 && !landing) return null
-  const hidden = mine.slice(SHOWN)
+  if (!enabled || rows.length === 0) return null
+  const { shown, hidden } = shownHeads(inOrder(rows, order))
   return (
-    <div data-slot="space-agents" role="group" aria-label="Agents">
-      {mine.slice(0, SHOWN).map((row) => (
-        <SpaceOrb key={row.item.key} row={row} space={space} />
+    <div data-slot="dock-heads" role="group" aria-label="Agents">
+      {shown.map((row) => (
+        <DockHead key={row.item.key} row={row} />
       ))}
       {hidden.length > 0 && (
         <LiquidButton
-          aria-label={`${hidden.length} more here: show them in History`}
+          aria-label={`${hidden.length} more: show them in History`}
           onClick={() => {
             setChat(null)
             setPanel('history')
@@ -86,25 +71,17 @@ export function SpaceAgents({ space }: { space: string }): React.JSX.Element | n
           </LiquidCount>
         </LiquidButton>
       )}
-      {landing && (
-        <span
-          data-slot="orb-landing"
-          data-over={drag.over === space ? '' : undefined}
-          aria-hidden="true"
-        />
-      )}
     </div>
   )
 }
 
-function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX.Element {
+function DockHead({ row }: { row: SessionRow }): React.JSX.Element {
   const { item, state } = row
   const sessions = useAtomValue(agentSessionsAtom)
-  const spaces = useAtomValue(spaceListAtom).spaces
   const [chat, setChat] = useAtom(dockChatAtom)
-  const [drag, setDrag] = useAtom(orbDragAtom)
+  const [drag, setDrag] = useAtom(headDragAtom)
   const setPanel = useSetAtom(dockPanelAtom)
-  const setMembers = useSetAtom(spaceMembersAtom)
+  const setNotice = useSetAtom(dockNoticeAtom)
   const setDeleting = useSetAtom(dockDeletingAtom)
   const openRow = useSetAtom(openSessionRowAtom)
   const closeRow = useSetAtom(closeSessionRowAtom)
@@ -116,15 +93,15 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
   const id = item.jobId
   const live = id !== undefined && sessions.some((session) => session.id === id)
   const chatOpen = chat?.kind === 'session' && chat.id === id
+  const archive = () => {
+    if (chatOpen) setChat(null)
+    void closeRow(item)
+  }
   const actions = useRowActions(row, {
     onRename: () => setRenaming(true),
     onDelete: () => setDeleting(row),
-    onClose: () => {
-      if (chatOpen) setChat(null)
-      void closeRow(item)
-    },
+    onClose: archive,
   }).map((a) => (a.kind === 'item' && a.label === 'Close session' ? { ...a, label: 'Archive' } : a))
-  const others = spaces.filter((other) => other.id !== space)
   const says = subline(row, now)
 
   const open = () => {
@@ -133,9 +110,10 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
   }
   const press = (el: HTMLElement) => {
     setPanel(null)
-    // A row with no session behind it (a past conversation left open) has
-    // nothing to say in a chat: it opens as a tab.
-    if (id === undefined || !live) return open()
+    setNotice(null)
+    // A row with no agent session behind it (a Holi's run that is only its
+    // owner's) has no conversation to show in a chat: it opens as a tab.
+    if (id === undefined) return open()
     const box = el.getBoundingClientRect()
     setChat((c) =>
       c?.kind === 'session' && c.id === id
@@ -144,7 +122,7 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
     )
   }
   /** Follow a press until it lets go: past `DRAG_PX` it is a drag, which
-   *  ends in the space under the pointer, or nowhere. */
+   *  archives the session when it ends on Archive, and does nothing else. */
   const follow = (event: React.PointerEvent) => {
     if (event.button !== 0) return
     dragged.current = false
@@ -153,17 +131,19 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
     const onMove = (e: PointerEvent) => {
       if (!dragged.current && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_PX) return
       dragged.current = true
-      setDrag({ key: item.key, x: e.clientX, y: e.clientY, over: spaceAt(e.clientX, e.clientY) })
+      setDrag({
+        key: item.key,
+        startX,
+        x: e.clientX,
+        y: e.clientY,
+        overArchive: overArchive(e.clientX, e.clientY),
+      })
     }
     const end = (e: PointerEvent) => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
-      const to = e.type === 'pointerup' && dragged.current ? spaceAt(e.clientX, e.clientY) : null
-      if (to !== null) {
-        setMembers((members) => assign(members, item.key, to))
-        setChat(null)
-      }
+      if (e.type === 'pointerup' && dragged.current && overArchive(e.clientX, e.clientY)) archive()
       setDrag(null)
     }
     window.addEventListener('pointermove', onMove)
@@ -177,8 +157,9 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
         <PopoverAnchor asChild>
           <ContextMenuTrigger asChild>
             <span
-              data-slot="space-orb"
+              data-slot="dock-head"
               data-session-key={item.key}
+              data-job={id}
               data-dragging={drag?.key === item.key ? '' : undefined}
             >
               <Tooltip>
@@ -187,7 +168,7 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
                     shape="round"
                     aria-label={`${item.title}, ${says}`}
                     aria-pressed={chatOpen}
-                    aria-description="Press for its chat, twice to open it as a tab"
+                    aria-description="Press for its chat, twice to open it as a tab, drag onto Archive to archive it"
                     onPointerDown={follow}
                     onClick={(event) => {
                       if (!dragged.current) press(event.currentTarget)
@@ -209,27 +190,6 @@ function SpaceOrb({ row, space }: { row: SessionRow; space: string }): React.JSX
         </PopoverAnchor>
         <ContextMenuContent className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
           <ContextMenuActions actions={actions} />
-          {others.length > 0 && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuSub>
-                <ContextMenuSubTrigger>
-                  <ArrowRightLeftIcon aria-hidden="true" />
-                  Move to space
-                </ContextMenuSubTrigger>
-                <ContextMenuSubContent className="w-44">
-                  {others.map((other) => (
-                    <ContextMenuItem
-                      key={other.id}
-                      onSelect={() => setMembers((members) => assign(members, item.key, other.id))}
-                    >
-                      {other.name}
-                    </ContextMenuItem>
-                  ))}
-                </ContextMenuSubContent>
-              </ContextMenuSub>
-            </>
-          )}
         </ContextMenuContent>
       </ContextMenu>
       <PopoverContent side="top" variant="flush" className="w-56">

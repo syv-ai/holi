@@ -1,6 +1,6 @@
 # Status tray and bottom panel
 
-The foot of the window: the status tray at the end of the dock ([the dock and spaces](dock.md)), and
+The foot of the window: the status tray at the end of the dock ([the dock](dock.md)), and
 above the dock a resizable bottom panel holding a Terminal, an Output log of what Holi does in the
 background, and the raw application Logs. Both belong to the shell, not to a tab: they stay as they are while tabs and splits
 change.
@@ -50,7 +50,7 @@ open editors reload from the new tree as after a pull.
 **The plugin slot.** `RendererPlugin.statusItems` lists `{id, order, Component}`; a plugin
 draws its item with `StatusBarItem` from `@/plugin-api` and renders nothing when it has nothing to
 say. Plugins' items lead the tray, lower `order` first, before the branch. The agent's item is New
-task and the Inbox with its count ([the dock and spaces](dock.md), Agents in the dock).
+task and the Inbox with its count ([the dock](dock.md), Agents in the dock).
 
 **The bottom panel** opens between the views and the dock. Its top edge is the resize
 handle, drawn as the split view's: a 1px hairline with a wider hit area, the ring colour on hover,

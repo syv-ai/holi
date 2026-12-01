@@ -4,16 +4,8 @@
  */
 import { atom, type Atom } from 'jotai'
 import { folderDocumentAt } from '@/state/folder-documents'
-import {
-  everyWorkspaceAtom,
-  openTabAtom,
-  shellWorkspaceAtom,
-  spacesOfAtom,
-  updateSpacesAtom,
-  vaultSpacesAtom,
-} from './shell-tabs'
+import { openTabAtom, shellWorkspaceAtom, updateWorkspaceAtom, workspaceOfAtom } from './shell-tabs'
 import { allTabs, closeTab as closeShellTab, closeTabsWhere, focusedTab } from './shell-workspace'
-import { updateEvery, vaultTabs } from './spaces'
 import {
   parseTabKey,
   tabForPath as shellTabForPath,
@@ -43,14 +35,13 @@ function surfaceIdOf(key: string, surface: string): string | null {
   return surface === 'app' && tab?.kind === 'vault-app' ? tab.path : null
 }
 
-/** Close the tab onto `surface` with `id`, in every space that has it open:
- *  an app's "close tab" once its bundle is gone. */
+/** Close the tab onto `surface` with `id`: an app's "close tab" once its
+ *  bundle is gone. */
 export const closeSurfaceTabAtom = atom(null, (_get, set, surface: string, id: string): void => {
-  set(everyWorkspaceAtom, (ws) => closeShellTab(ws, tabKey(shellSurfaceTab(surface, id))))
+  set(shellWorkspaceAtom, (ws) => closeShellTab(ws, tabKey(shellSurfaceTab(surface, id))))
 })
 
-/** Close every tab of `surface` whose id is not in `keep`, in every space: a
- *  plugin's tabs onto things that are gone. `remote` is the vault whose tabs
+/** Close every tab of `surface` whose id is not in `keep`: a plugin's tabs onto things that are gone. `remote` is the vault whose tabs
  *  they are, the open one when not given: a plugin passes its own, so an
  *  answer that lands as the vault switches closes nothing of the next
  *  vault's. */
@@ -61,29 +52,27 @@ export const closeSurfaceTabsAtom = atom(
       const id = surfaceIdOf(key, surface)
       return id !== null && !keep.includes(id)
     }
-    set(updateSpacesAtom, remote ?? get(activeRemoteAtom) ?? '', (vs) =>
-      updateEvery(vs, (ws) => (allTabs(ws).some(gone) ? closeTabsWhere(ws, gone) : ws)),
+    set(updateWorkspaceAtom, remote ?? get(activeRemoteAtom) ?? '', (ws) =>
+      allTabs(ws).some(gone) ? closeTabsWhere(ws, gone) : ws,
     )
   },
 )
 
 const tabIdAtoms = new Map<string, Atom<readonly string[]>>()
 
-/** The ids of every open tab of `surface`, in whichever space of the vault,
- *  read-only: a plugin watches it to learn that one of its tabs closed, and
- *  a tab in a space that is not in front is still open. `remote` is the vault
- *  whose spaces it reads, the open one when not given; a plugin watching for
- *  closes passes its own, since the spaces change with the vault before the
- *  plugin's `vault()` is torn down. The same atom for the same surface and
- *  remote. */
+/** The ids of every open tab of `surface`, read-only: a plugin watches it to
+ *  learn that one of its tabs closed. `remote` is the vault whose tabs it
+ *  reads, the open one when not given; a plugin watching for closes passes
+ *  its own, since the tabs change with the vault before the plugin's
+ *  `vault()` is torn down. The same atom for the same surface and remote. */
 export function surfaceTabIdsAtom(surface: string, remote?: string): Atom<readonly string[]> {
   const cacheKey = remote === undefined ? surface : `${surface}\u0000${remote}`
   let made = tabIdAtoms.get(cacheKey)
   if (made === undefined) {
     let last: readonly string[] = []
     made = atom((get) => {
-      const vs = remote === undefined ? get(vaultSpacesAtom) : get(spacesOfAtom)(remote)
-      const next = vaultTabs(vs).flatMap((key) => {
+      const ws = remote === undefined ? get(shellWorkspaceAtom) : get(workspaceOfAtom)(remote)
+      const next = allTabs(ws).flatMap((key) => {
         const id = surfaceIdOf(key, surface)
         return id === null ? [] : [id]
       })

@@ -34,7 +34,7 @@ the note as it was, in a session the person can watch and add to ([editor](edito
   local file. See [file tree](file-tree.md).
 - **Launchers.** The tree's app row, and **Apps** in the dock (an open vault app is an app of
   its own there, kept with Keep in dock, and folds the sidebar while it is in front; see
-  [the dock and spaces](dock.md)):
+  [the dock](dock.md)):
   a page of every finished app, most recently opened first, each on a card (ReUI's c-card-7):
   the app's icon on a plate, whether it is shared through the vault or personal (`.local.app`),
   its folder, its name, its manifest's `description` (read through the surface's `describe`, so

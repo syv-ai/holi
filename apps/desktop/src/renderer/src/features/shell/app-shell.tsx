@@ -81,8 +81,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
   /** The open tabs and their splits, this vault's (`state/shell-tabs.ts`). */
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
-  /** A moved file's tab follows it to its new path, splits included, in
-   *  every space that has it open; so does what the dock keeps of it. */
+  /** A moved file's tab follows it to its new path, splits included; so
+   *  does what the dock keeps of it. */
   const retargetTabs = useSetAtom(retargetTabsAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const tabForPath = useAtomValue(shellTabForPathAtom)

@@ -11,9 +11,8 @@ import {
   shellTabForPathAtom,
   surfaceTabIdsAtom,
 } from '@/state/surfaces'
-import { shellWorkspaceAtom, updateSpacesAtom, vaultSpacesAtom } from '@/state/shell-tabs'
+import { shellWorkspaceAtom, updateWorkspaceAtom } from '@/state/shell-tabs'
 import { allTabs, openTab } from '@/state/shell-workspace'
-import { addSpace } from '@/state/spaces'
 import { sessionKey } from '@/state/tab-descriptor'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 
@@ -55,63 +54,53 @@ describe('activeSurfaceIdAtom', () => {
   })
 })
 
-describe('a surface’s tabs across the spaces of a vault', () => {
-  /** Vault `o/a` with a terminal `t1` and the app `retro.app` open in its
-   *  first space, and a second, empty space in front. */
-  function storeWithSecondSpaceInFront() {
+describe('a surface’s tabs in a vault', () => {
+  /** Vault `o/a` with a terminal `t1` and the app `retro.app` open. */
+  function storeWithTabs() {
     const store = storeWith([])
     store.set(activeRemoteAtom, 'o/a')
     store.set(openSurfaceAtom, 'terminal', 't1')
     store.set(openSurfaceAtom, 'app', 'retro.app')
-    store.set(vaultSpacesAtom, (vs) => addSpace(vs, 'second', 'Second'))
     return store
   }
 
-  const tabsBySpace = (store: ReturnType<typeof createStore>) =>
-    store.get(vaultSpacesAtom).spaces.map((s) => allTabs(s.ws))
+  const tabs = (store: ReturnType<typeof createStore>) => allTabs(store.get(shellWorkspaceAtom))
 
-  test('a tab in a space that is not in front still counts as open', () => {
-    const store = storeWithSecondSpaceInFront()
+  test('are read by vault, the open one when none is named', () => {
+    const store = storeWithTabs()
 
     expect(store.get(surfaceTabIdsAtom('terminal'))).toEqual(['t1'])
     expect(store.get(surfaceTabIdsAtom('terminal', 'o/a'))).toEqual(['t1'])
     expect(store.get(surfaceTabIdsAtom('terminal', 'o/b'))).toEqual([])
-  })
-
-  test('a vault app open in two spaces is one of the app surface’s tabs', () => {
-    const store = storeWithSecondSpaceInFront()
-    store.set(openSurfaceAtom, 'app', 'retro.app')
-
     expect(store.get(surfaceTabIdsAtom('app'))).toEqual(['retro.app'])
   })
 
-  test('closing the tabs of things that are gone closes them in every space', () => {
-    const store = storeWithSecondSpaceInFront()
+  test('closing the tabs of things that are gone closes them', () => {
+    const store = storeWithTabs()
 
     store.set(closeSurfaceTabsAtom, 'terminal', [])
 
-    expect(tabsBySpace(store)).toEqual([['retro.app'], []])
+    expect(tabs(store)).toEqual(['retro.app'])
     expect(store.get(surfaceTabIdsAtom('terminal'))).toEqual([])
   })
 
   test('closing them for a vault that is not open leaves the open one alone', () => {
-    const store = storeWithSecondSpaceInFront()
-    store.set(updateSpacesAtom, 'o/b', (vs) => addSpace(vs, 'other', 'Other'))
+    const store = storeWithTabs()
+    store.set(updateWorkspaceAtom, 'o/b', (ws) => openTab(ws, 'holi:surface:terminal:t2'))
     store.set(activeRemoteAtom, 'o/b')
 
     store.set(closeSurfaceTabsAtom, 'terminal', [], 'o/a')
 
     expect(store.get(surfaceTabIdsAtom('terminal', 'o/a'))).toEqual([])
-    expect(store.get(vaultSpacesAtom).spaces.map((s) => s.name)).toEqual(['Main', 'Other'])
+    expect(store.get(surfaceTabIdsAtom('terminal'))).toEqual(['t2'])
   })
 
-  test('closing one tab closes it in every space that has it', () => {
-    const store = storeWithSecondSpaceInFront()
-    store.set(openSurfaceAtom, 'app', 'retro.app')
+  test('closing one tab closes it', () => {
+    const store = storeWithTabs()
 
     store.set(closeSurfaceTabAtom, 'app', 'retro.app')
 
-    expect(tabsBySpace(store)).toEqual([['holi:surface:terminal:t1'], []])
+    expect(tabs(store)).toEqual(['holi:surface:terminal:t1'])
   })
 })
 

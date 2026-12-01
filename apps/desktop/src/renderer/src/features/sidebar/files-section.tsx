@@ -55,7 +55,7 @@ import { trpc } from '@/lib/trpc'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
-import { everyWorkspaceAtom, openTabAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { closeTabsWhere } from '@/state/shell-workspace'
 import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
@@ -140,7 +140,7 @@ export function FilesSection({
   const createFolder = useSetAtom(createFolderAtom)
   const moveNotes = useSetAtom(moveNotesAtom)
   const deleteMany = useSetAtom(deleteManyAtom)
-  const updateEveryWorkspace = useSetAtom(everyWorkspaceAtom)
+  const updateWorkspace = useSetAtom(shellWorkspaceAtom)
   const importFiles = useSetAtom(importFilesAtom)
   const loadSnapshot = useSetAtom(loadSnapshotAtom)
   /** The row a menu's Delete is asking about, until it is confirmed. */
@@ -656,7 +656,7 @@ export function FilesSection({
       await deleteMany(
         folder ? { paths: files.allPaths.filter(inside), folders: [id] } : { paths: [id] },
       )
-      updateEveryWorkspace((ws) =>
+      updateWorkspace((ws) =>
         closeTabsWhere(ws, (key) => {
           const tab = parseTabKey(key)
           // A folder document's tab (a deck) holds its path as the surface's id.

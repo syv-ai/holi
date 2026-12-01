@@ -9,15 +9,26 @@
  *   (a permission prompt, a question), it offers Answer, which shows its
  *   terminal in the card.
  *
+ * - **A session that is not running** (Holi restarted since, or it was
+ *   stopped): what it said last, and Resume, which starts it again in the
+ *   background, so the card takes replies again.
+ *
  * Everything else (its terminal, restart, duplicate, rename, review the
- * turn…) is behind the card's ⋯, and a double press on its orb, or ⤢ here,
+ * turn…) is behind the card's ⋯, and a double press on its head, or ⤢ here,
  * opens it as a tab.
  *
- * A card sits just above the dock: a session's over the orb it opened from,
+ * A card sits just above the dock: a session's over the head it opened from,
  * a new task's over the tray.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { ArchiveIcon, EllipsisIcon, Maximize2Icon, SquareTerminalIcon, XIcon } from 'lucide-react'
+import {
+  ArchiveIcon,
+  EllipsisIcon,
+  Maximize2Icon,
+  PlayIcon,
+  SquareTerminalIcon,
+  XIcon,
+} from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -42,6 +53,7 @@ import {
   type SessionRow,
   type SessionRowState,
 } from '../state/session-list'
+import { respawnSessionAtom } from '../state/send'
 import { NEW_SESSION, agentSessionsAtom, type AgentSession } from '../state/sessions'
 import { AgentOrb } from './agent-orb'
 import { subline } from './rows'
@@ -195,6 +207,8 @@ export function SessionChatCard({
   const openRow = useSetAtom(openSessionRowAtom)
   const closeRow = useSetAtom(closeSessionRowAtom)
   const reply = useSetAtom(replyAtom)
+  const respawn = useSetAtom(respawnSessionAtom)
+  const [resuming, setResuming] = useState(false)
   const now = useNow()
   const [terminal, setTerminal] = useState(false)
   const [draft, setDraft] = useState('')
@@ -229,6 +243,19 @@ export function SessionChatCard({
   const working = state === 'working' || sent !== null
   const canReply = repliable(session)
   const finished = state === 'idle' || state === 'done'
+  /** Listed, but no session of the agent's runs it: nothing to reply to
+   *  until it is resumed. */
+  const ended = row !== undefined && session === undefined
+  const resume = async () => {
+    setResuming(true)
+    const res = await respawn(id)
+    setResuming(false)
+    if (!res.ok) toast.error(`Couldn't resume ${title}. ${res.message}`)
+  }
+  const openAsTab = () => {
+    onClose()
+    if (row !== undefined) void openRow(row.item)
+  }
 
   const archive = () => {
     if (row !== undefined) void closeRow(row.item)
@@ -282,6 +309,7 @@ export function SessionChatCard({
         {row !== undefined && (
           <CardMenu
             row={row}
+            canTerminal={!ended}
             terminal={terminal}
             onTerminal={() => setTerminal((t) => !t)}
             onArchive={archive}
@@ -292,10 +320,7 @@ export function SessionChatCard({
           variant="ghost"
           size="icon-xs"
           aria-label={`Open ${title} as a tab`}
-          onClick={() => {
-            onClose()
-            if (row !== undefined) void openRow(row.item)
-          }}
+          onClick={openAsTab}
         >
           <Maximize2Icon aria-hidden="true" />
         </Button>
@@ -337,7 +362,18 @@ export function SessionChatCard({
             ) : null}
           </div>
           <div data-slot="chat-foot" hidden={starting}>
-            {state === 'needs-you' || !canReply ? (
+            {ended ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                disabled={resuming}
+                onClick={() => void resume()}
+              >
+                <PlayIcon aria-hidden="true" />
+                {resuming ? 'Resuming…' : 'Resume'}
+              </Button>
+            ) : state === 'needs-you' || !canReply ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -374,15 +410,18 @@ export function SessionChatCard({
   )
 }
 
-/** The card's ⋯: its terminal, then the session's whole menu. */
+/** The card's ⋯: its terminal (while it runs), then the session's whole menu. */
 function CardMenu({
   row,
+  canTerminal,
   terminal,
   onTerminal,
   onArchive,
   onDelete,
 }: {
   row: SessionRow
+  /** Whether it has a terminal to show: a session that runs. */
+  canTerminal: boolean
   terminal: boolean
   onTerminal: () => void
   onArchive: () => void
@@ -400,11 +439,15 @@ function CardMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem onSelect={onTerminal}>
-          <SquareTerminalIcon aria-hidden="true" />
-          {terminal ? 'Hide terminal' : 'Show terminal'}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        {canTerminal && (
+          <>
+            <DropdownMenuItem onSelect={onTerminal}>
+              <SquareTerminalIcon aria-hidden="true" />
+              {terminal ? 'Hide terminal' : 'Show terminal'}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuActions actions={actions} />
       </DropdownMenuContent>
     </DropdownMenu>

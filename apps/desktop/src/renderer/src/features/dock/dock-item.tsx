@@ -6,7 +6,7 @@ import { IconButton } from '@/composites/icon-button'
 /**
  * One app or shortcut in the dock (docs/features/dock.md): its glyph, named
  * by its tooltip, filled while it is in front, with a dot under it while it
- * is open in this space behind another, and its count (the board's open
+ * is open behind another, and its count (the board's open
  * tasks) on its corner.
  */
 export function DockItem({

@@ -6,9 +6,8 @@ import { atom, createStore } from 'jotai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { installedPluginsAtom } from '@/state/plugins'
-import { openTabAtom, shellWorkspaceAtom, spacesOfAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom, workspaceOfAtom } from '@/state/shell-tabs'
 import { allTabs } from '@/state/shell-workspace'
-import { vaultTabs } from '@/state/spaces'
 import { activeRemoteAtom } from '@/state/vaults'
 import { applyVaultSwitchAtom, leavingVaultAtom, switchVaultAtom } from '@/state/vault-switch'
 
@@ -21,7 +20,7 @@ const busy = (store: ReturnType<typeof createStore>): void =>
     },
   ])
 
-// A vault's spaces are kept on this machine, so one test's tabs would open in the next.
+// A vault's tabs are kept on this machine, so one test's tabs would open in the next.
 beforeEach(() => localStorage.clear())
 
 describe('switching vault', () => {
@@ -47,7 +46,7 @@ describe('switching vault', () => {
     expect(allTabs(store.get(shellWorkspaceAtom))).toEqual([])
     expect(store.get(leavingVaultAtom)).toBeNull()
     await store.set(switchVaultAtom, 'o/a')
-    expect(vaultTabs(store.get(spacesOfAtom)('o/a'))).toEqual(['a.md'])
+    expect(allTabs(store.get(workspaceOfAtom)('o/a'))).toEqual(['a.md'])
     expect(allTabs(store.get(shellWorkspaceAtom))).toEqual(['a.md'])
   })
 

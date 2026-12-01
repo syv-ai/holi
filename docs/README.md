@@ -53,7 +53,7 @@ other rather than repeating each other.
 | [shortcuts](features/keyboard-shortcuts.md)        | The shell's keyboard shortcuts, their table and their dialog             |
 | [nav-menu](features/nav-menu.md)                   | The nav's items, their menu, and Home                                    |
 | [sidebar](features/sidebar.md)                     | The sidebar, its two modes, the seam and the profile                     |
-| [dock](features/dock.md)                           | The dock: every app, spaces with their agents, the status tray           |
+| [dock](features/dock.md)                           | The dock: every app, the agents' chat heads, the status tray             |
 | [status-bar](features/status-bar.md)               | The status tray, the bottom panel, its Terminal and Output               |
 | [home](features/home.md)                           | Home: the vault's library (recent, notes, tasks, activity)               |
 | [onboarding](features/onboarding.md)               | First run, creating or joining a vault                                   |

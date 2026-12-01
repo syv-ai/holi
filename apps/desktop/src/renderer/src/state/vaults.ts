@@ -6,7 +6,7 @@ import type { HeldBackFile } from '../../../main/vault/large-files'
 import type { RendererPlugin } from '@/state/plugin-types'
 import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
 import { flushSync } from 'react-dom'
-import { everyWorkspaceAtom, retargetTabsAtom } from './shell-tabs'
+import { retargetTabsAtom, shellWorkspaceAtom } from './shell-tabs'
 import { closeTabsWhere } from './shell-workspace'
 import { tabPath } from './tab-descriptor'
 import { trpc } from '@/lib/trpc'
@@ -442,7 +442,7 @@ export const deleteManyAtom = atom(
       await trpc.notes.deleteMany.mutate({ remote, paths, folders })
       const gone = new Set(paths)
       flushSync(() => {
-        set(everyWorkspaceAtom, (ws) => closeTabsWhere(ws, (key) => gone.has(tabPath(key) ?? '')))
+        set(shellWorkspaceAtom, (ws) => closeTabsWhere(ws, (key) => gone.has(tabPath(key) ?? '')))
       })
       await set(loadSnapshotAtom)
       await trpc.sync.commitNow.mutate()

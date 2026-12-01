@@ -5,8 +5,8 @@ Pi, or any CLI a person adds as a [harness](#harnesses), one **provider** each. 
 agent with a CLI can be one. Holi opens terminals onto sessions, reads what they are doing from
 signals rather than from their text, keeps its own git out of their way, shows what each turn
 changed, and hands them merge conflicts. Configuration is in [agent-config.md](agent-config.md).
-Where the sessions are in the window (an orb each, inside its space in the dock, with New task and
-the Inbox beside them) is in [the dock and spaces](dock.md).
+Where the sessions are in the window (a chat head each in the dock, with New task and
+the Inbox beside them) is in [the dock](dock.md).
 
 ## Providers
 

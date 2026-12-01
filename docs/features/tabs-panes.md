@@ -34,9 +34,8 @@ directory its claim still matches, and closes when the folder is deleted.
 seq, recent}`. An entry is a single view (its tab key) or a split `{id, views, shares, focused}`: two or
 three keys, each member's share of the width, and the focused member. A split's id is
 `holi:split:<n>`, a `holi:` key no tab kind parses, so it never meets a tab key; `active` is a
-tab's key or a split's id. A vault's tabs are split into **spaces**, each with a workspace of its own
-([the dock and spaces](dock.md)); `state/shell-tabs.ts` keeps each vault's spaces, and the dock's apps, the
-splits and every opener work on the active space's workspace (`shellWorkspaceAtom`):
+tab's key or a split's id. A vault has one workspace; `state/shell-tabs.ts` keeps each vault's,
+and the dock's apps, the splits and every opener work on the open vault's (`shellWorkspaceAtom`):
 switching vaults shows that vault's tabs and coming back finds them. `recent` is the open entries'
 ids, the active one first and then each by when it was last active: every write of the workspace
 goes through that atom, which brings it up to date (`trackRecent`), so whatever changes the active
@@ -79,13 +78,13 @@ sidebar away while it is the view in front; leaving it gives the sidebar back as
 
 The dock's apps (`features/dock/dock-apps.tsx`) show the **open apps**, each at its place; which
 apps stand there with nothing open, and what a press on one of those does, is in
-[the dock and spaces](dock.md). Which app a tab belongs to is one pure rule (`appOf` in
+[the dock](dock.md). Which app a tab belongs to is one pure rule (`appOf` in
 `state/app-groups.ts`): a document belongs to Files, and so does a New tab, which is Files with
 nothing chosen yet; a session and the Agents home belong to Agents, a surface's page to its
 surface (the browser's pages are one app), and every other view (the board, the graph, Apps,
 Settings, Mail, a vault app) is an app of its own, as a split is. The groups are worked out from
-the workspace on every render (`groupApps`) and stored nowhere, so the workspace, its spaces and
-what is kept across a restart are as they were. An open app with no place of its own in the dock
+the workspace on every render (`groupApps`) and stored nowhere, so the workspace and what is kept
+across a restart are as they were. An open app with no place of its own in the dock
 stands after those that have one, in the workspace's order (`dockApps`).
 
 **The app in front** is its filled icon, then one segmented pill holding its open items, to switch
@@ -249,10 +248,16 @@ already; dropped on the dock's apps it opens as a tab at that place. A file row 
 folders: the tab's type joins the tree's data in the same dragstart. A drop that would change
 nothing is refused. The menus and ⌥-click are the keyboard's way to the same places.
 
-**Persistence.** A vault's spaces and the tabs in them that still mean something after a restart
-(documents, vault apps, the board, Apps, the graph, an app, Settings; splits of them included) are
-kept on this machine and restored ([the dock and spaces](dock.md)). A session's or a terminal's tab
-is not: its process is gone by then. The widths a vault last had for a two-, three- and four-member
+**Persistence.** A vault's tabs that still mean something after a restart (documents, vault apps,
+the board, Apps, the graph, an app, Settings; splits of them included) and the view in front are
+kept on this machine (`localStorage`, `holi.tabs.<remote>`; `state/stored-tabs.ts`) and restored. A
+session's or a terminal's tab is not: its process is gone by then, and its chat head in the dock is
+what reopens a session. A New tab is not worth keeping. The tabs leave as closing them would: a
+split left with one view is that view's tab, and the tab in front hands over to its neighbour. What
+is read back is checked as outside input, and anything malformed starts the vault on an empty strip.
+They are machine-local, like the sidebar's width: how one person lays out their work is not a
+decision about the vault. What an older Holi kept as spaces (`holi.spaces.<remote>`) is read once
+into one strip, the space that was in front first and the others' tabs after it, and then removed. The widths a vault last had for a two-, three- and four-member
 split are kept on this machine (`localStorage`, `holi.panes.<remote>.<count>`), and a new split
 opens at them.
 
@@ -317,7 +322,7 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 - One pill per tab, as a browser's: ten notes were ten pills, the board and the sessions lost
   among them, and the window read as a browser.
 - The open apps as a strip in the title band, apart from the places that open them: an app then
-  stood in two rows, and the window had a band of chrome more ([the dock and spaces](dock.md)).
+  stood in two rows, and the window had a band of chrome more ([the dock](dock.md)).
 - A New tab as an app of its own: it is Files with nothing chosen yet, and what is opened from it
   takes its place in Files.
 - Every app's items shown at once, as a browser's tab groups: the row is then as long as a
@@ -347,7 +352,7 @@ play ranked live. Sign-in and adding a vault run the same board as background on
 ## Code
 
 - `apps/desktop/src/renderer/src/state/tab-descriptor.ts`, `shell-workspace.ts`, `app-groups.ts`,
-  `spaces.ts`, `shell-tabs.ts`, `alt-open.ts`
+  `shell-tabs.ts`, `stored-tabs.ts`, `alt-open.ts`
 - `apps/desktop/src/renderer/src/features/shell/`: `app-shell.tsx` (ReUI's `app-shell-21`),
   `tab-place-items.tsx`, `tab-switcher.tsx`, `tab-switch.ts`, `split-view.tsx`, `use-tab-drag.ts`,
   `tab-view.tsx`, `tab-look.tsx`, `use-shell-shortcuts.ts`, `new-tab-view.tsx`;

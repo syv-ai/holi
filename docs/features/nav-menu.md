@@ -1,7 +1,7 @@
 # Nav menu
 
 The nav's items: the places that are not files, each with its state (`useNavItems`). The dock
-shows the board, Apps and the plugins' apps from them ([the dock and spaces](dock.md)); the
+shows the board, Apps and the plugins' apps from them ([the dock](dock.md)); the
 rest are reached from the [command palette](command-palette.md). `NavMenu`, a dropdown menu of them, and `useNavItems` are not in the renderer today (the code is gone, see [not-built](../not-built.md)); the dock and ⌘K reach the same places. They are the surfaces that are not files: Home, Search, the vault's apps, the board,
 settings, and, once Google is connected, email and the agenda.
 

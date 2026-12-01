@@ -1,7 +1,8 @@
 /**
  * The state of what the agents open over the page: the small chat that is
- * open (a session's, or a new task's), the Inbox panel, the orb being
- * dragged to another space, and the verbs the dock adds to the agent's:
+ * open (a session's, or a new task's), the Inbox panel, the order of the
+ * chat heads, the head being dragged to Archive, the bubble over a head that
+ * finished or waits on you, and the verbs the dock adds to the agent's:
  * start a task from a description, and reply.
  */
 import { atom } from 'jotai'
@@ -36,15 +37,43 @@ export const dockPanelAtom = atom<DockPanelView | null>(null)
 /** Whether the agents are in the dock: the `dock` setting can turn it off. */
 export const dockMountedAtom = atom(false)
 
-/** The orb being dragged: its row, where the pointer is in the window, and
- *  the space under it, if any. */
-interface OrbDrag {
+/** The head being dragged: its row, where the press began and where the
+ *  pointer is now, in the window, and whether it is over Archive. */
+interface HeadDrag {
   key: string
+  startX: number
   x: number
   y: number
-  over: string | null
+  overArchive: boolean
 }
-export const orbDragAtom = atom<OrbDrag | null>(null)
+export const headDragAtom = atom<HeadDrag | null>(null)
+
+/** The open rows' keys in the order their heads stand (`keepOrder`). Kept
+ *  for the run of Holi only: after a restart the heads start in the
+ *  Sessions list's order. */
+export const headOrderAtom = atom<readonly string[]>([])
+
+/** The bubble over a head: what it says, for which session, and when it went
+ *  up (a new one for the same session is a new bubble). */
+export interface DockNotice {
+  key: string
+  id: string
+  kind: 'done' | 'needs-you'
+  at: number
+}
+export const dockNoticeAtom = atom<DockNotice | null>(null)
+
+/** The middle of a session's head across the window, when it is drawn: where
+ *  its chat or its bubble sits. */
+export function headCenter(id: string): number | undefined {
+  if (typeof document === 'undefined') return undefined
+  const el = document.querySelector(
+    `[data-slot="dock-head"][data-job="${id.replace(/["\\]/g, '\\$&')}"]`,
+  )
+  if (el === null) return undefined
+  const box = el.getBoundingClientRect()
+  return box.left + box.width / 2
+}
 
 /** The session an orb's menu asked to delete, while its dialog asks. */
 export const dockDeletingAtom = atom<SessionRow | null>(null)

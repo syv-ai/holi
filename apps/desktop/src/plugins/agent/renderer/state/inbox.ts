@@ -12,7 +12,15 @@ import {
   type PluginStore,
 } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
+import {
+  dockChatAtom,
+  dockMountedAtom,
+  dockNoticeAtom,
+  dockPanelAtom,
+  headCenter,
+} from '../dock/state'
 import { openSessionAtom } from './send'
+import { openSessionRowsAtom } from './session-list'
 
 /** The inbox as main tells it (`main/inbox/rules.ts`), read off its verb. */
 export type InboxView = Awaited<ReturnType<typeof agentCap.inbox>>
@@ -22,7 +30,8 @@ const EMPTY: InboxView = { entries: [], unread: 0 }
 
 export const inboxAtom = atom<InboxView>(EMPTY)
 
-/** Open what an entry points at: its note or file, else its session. */
+/** Open what an entry points at: its note or file, else its session: in its
+ *  chat over its head in the dock while it has one, else as a tab. */
 export const openInboxEntryAtom = atom(null, (get, set, entry: InboxEntry): void => {
   const remote = get(activeRemoteAtom)
   if (entry.path !== undefined) {
@@ -31,7 +40,16 @@ export const openInboxEntryAtom = atom(null, (get, set, entry: InboxEntry): void
     const path = shownPathOrNull(entry.path)
     if (remote !== null && path !== null) set(openPathAtom, path)
   } else if (entry.session !== undefined) {
-    void set(openSessionAtom, entry.session).then((res) => {
+    const id = entry.session
+    const headed =
+      get(dockMountedAtom) && get(openSessionRowsAtom).some((row) => row.item.jobId === id)
+    if (headed) {
+      set(dockPanelAtom, null)
+      set(dockNoticeAtom, null)
+      set(dockChatAtom, { kind: 'session', id, x: headCenter(id) })
+      return
+    }
+    void set(openSessionAtom, id).then((res) => {
       if (!res.ok) console.warn(`[agent] open ${entry.session} failed: ${res.message}`)
     })
   }

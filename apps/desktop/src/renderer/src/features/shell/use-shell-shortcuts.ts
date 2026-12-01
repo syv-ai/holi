@@ -9,8 +9,6 @@ import { runningPluginsAtom } from '@/state/plugins'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom, hasAgentsSideAtom } from '@/state/app-mode'
-import { vaultSpacesAtom } from '@/state/shell-tabs'
-import { stepSpace } from '@/state/spaces'
 import { BOARD_KEY } from '@/state/tab-descriptor'
 
 /** What the shell can do, for its keys (`lib/shortcuts.ts`). */
@@ -54,7 +52,6 @@ export function useShellShortcuts(shell: ShellActions): void {
   const newAgentSession = useSetAtom(newAgentSessionAtom)
   const showAgentsOverview = useSetAtom(showAgentsOverviewAtom)
   const ensureDaily = useSetAtom(ensureTodaysDailyAtom)
-  const changeSpaces = useSetAtom(vaultSpacesAtom)
   const hasAgents = useAtomValue(runningPluginsAtom).some(
     (plugin) => plugin.agentsMode !== undefined,
   )
@@ -132,9 +129,6 @@ export function useShellShortcuts(shell: ShellActions): void {
     'split.separate': shell.separate,
     'split.next': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(1),
     'split.previous': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(-1),
-    // The spaces, in the order the dock shows them, wrapping.
-    'space.next': () => changeSpaces((spaces) => stepSpace(spaces, 1)),
-    'space.previous': () => changeSpaces((spaces) => stepSpace(spaces, -1)),
     // ⌘N is the side's own new: a session on the Agents side (the mode's
     // `newSession`), a document on the Documents side.
     'document.new': () => {

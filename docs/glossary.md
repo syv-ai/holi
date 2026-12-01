@@ -60,12 +60,6 @@ A task's state: one of the vault's statuses in `.holi/statuses.yaml`, by default
 The vault itself, seen as one ongoing piece of work: `.holi/project.md` holds its name, status,
 lead, dates, milestones and About. There is one per vault. See [planning](features/planning.md).
 
-### Space
-
-One of the named groups a vault's open tabs are split into, each with open apps of its own in the
-dock; one is in front. An agent session sits in a space. Machine-local, never synced. Not a project: a project
-is the vault.
-
 ### Open app
 
 The open tabs that belong to one app, as one thing in the dock. Every open document is the app
@@ -85,8 +79,8 @@ it back. See [sidebar](features/sidebar.md).
 
 The band at the foot of the window, across its whole width: the account and Search, every app
 (open or not, the one in front with its open items beside it), the shortcuts a person keeps, the
-vault's spaces with their agents inside, and the status tray. See
-[the dock and spaces](features/dock.md).
+agents' chat heads, and the status tray. See
+[the dock](features/dock.md).
 
 ### Autosave commit
 

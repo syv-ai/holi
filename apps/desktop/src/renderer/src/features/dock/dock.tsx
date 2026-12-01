@@ -1,19 +1,20 @@
 import type { ComponentProps } from 'react'
+import { useAtomValue } from 'jotai'
 import { SearchIcon } from 'lucide-react'
 
 import { IconButton } from '@/composites/icon-button'
 import { AccountMenu } from '@/features/sidebar/account-menu'
 import { StatusTray } from '@/features/status-bar/status-bar'
+import { runningPluginsAtom } from '@/state/plugins'
 
 import { DockApps } from './dock-apps'
-import { SpaceSwitcher } from './space-switcher'
 
 /**
  * The dock (docs/features/dock.md): the one band at the window's foot, under
  * every view, split and the bottom panel, after a desktop's dock. From its
  * start: the account and Search; every app, open or not, the one in front
- * with its open items beside it; the vault's spaces, each with its agents
- * inside it; and the status tray (what plugins say, the branch and its sync,
+ * with its open items beside it; the agents' chat heads (the Agents mode's
+ * `dockAgents`); and the status tray (what plugins say, the branch and its sync,
  * the Terminal and Output toggles).
  */
 export function Dock({
@@ -25,6 +26,8 @@ export function Dock({
   compact: boolean
   onOpenSearch: () => void
 }) {
+  const DockAgents = useAtomValue(runningPluginsAtom).find((plugin) => plugin.agentsMode)
+    ?.agentsMode?.dockAgents
   return (
     <footer
       data-slot="app-chrome"
@@ -44,7 +47,7 @@ export function Dock({
         </IconButton>
       </div>
       <DockApps {...apps} />
-      <SpaceSwitcher />
+      {DockAgents === undefined ? null : <DockAgents />}
       <div
         role="group"
         aria-label="Status"

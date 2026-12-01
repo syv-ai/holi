@@ -48,7 +48,8 @@ the entry is enough there.
 each has a time, a title, a line, and optionally a path or a session. Main pushes it to the
 renderer as the agent's `inbox` event on every change (`state/inbox.ts`), which opens an entry's
 note or session: a note as any arrival main asks for does, beside the agent when it has the focus,
-and only when it passes the same `shownPathOrNull` check. A banner's click brings Holi forward and
+and only when it passes the same `shownPathOrNull` check; a session in its small chat over its
+head in the dock while it has one there ([dock](dock.md)), else as a tab. A banner's click brings Holi forward and
 opens the entry the same way. The Inbox at the top of the sidebar's Agents mode
 ([agent-sessions](agent-sessions.md)) lists them under **From your agents**, below the sessions
 waiting on the person (`agents/inbox-entries.tsx`): newest first, each opening its note or session,

@@ -42,7 +42,7 @@ import { startConversationViewAtom } from './state/session-view'
 import { TurnReview } from './turn-review'
 import { AgentDock } from './dock/agent-dock'
 import { AgentTray } from './dock/agent-tray'
-import { SpaceAgents } from './dock/space-agents'
+import { DockHeads } from './dock/dock-heads'
 import { showDockAtom } from './dock/state'
 
 /**
@@ -92,7 +92,7 @@ export const agentRenderer: RendererPlugin = {
     newSession: newSessionAtom,
     // No Agents side: the dock is where the agents live, and ⌘J opens it.
     overview: showDockAtom,
-    spaceAgents: SpaceAgents,
+    dockAgents: DockHeads,
   },
   drawers: [TurnReview],
   // The cards the orbs and the tray open, over the page above the dock.

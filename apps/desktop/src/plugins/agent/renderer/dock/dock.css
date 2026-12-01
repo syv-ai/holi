@@ -1,8 +1,9 @@
 /*
- * The agents in the dock (docs/features/dock.md): a session's orb inside its
- * space (space-agents.tsx), and what the agents open over the page
- * (agent-dock.tsx): the small chat an orb opens, the tray's panel, and the
- * orb under the pointer while it is dragged to another space. The glass and
+ * The agents in the dock (docs/features/dock.md): a chat head per session
+ * (dock-heads.tsx), and what the agents open over the page (agent-dock.tsx):
+ * the small chat a head opens, the bubble a head puts up when its session
+ * finishes or waits on you, the tray's panel, and, while a head is dragged,
+ * the head under the pointer and the Archive target. The glass and
  * pills are the design system's (`components/ui/liquid-metal.tsx`, Glass in
  * index.css); this file holds what is the agents' alone, hooked by
  * `data-slot` as shadcn's own components are.
@@ -267,47 +268,70 @@
   }
 }
 
-/* ── A space's agents (SpaceAgents) ────────────────────────────────────────
- * The orbs of the sessions that sit in a space, in a row inside its pill in
- * the dock. An orb rests only there: dragged, it leaves a faint copy behind
- * and every other space shows the place it would land. */
-[data-slot='space-agents'] {
+/* ── The chat heads (DockHeads) ───────────────────────────────────────────
+ * One orb per open session, in a row of their own in the dock. A head rests
+ * only there: dragged, it leaves a faint copy behind, and Archive shows
+ * above the dock for it to be dropped on. */
+[data-slot='dock-heads'] {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.25rem;
-  padding-inline-end: 0.125rem;
+  height: 2.5rem;
+  padding-inline: 0.125rem;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
 }
-[data-slot='space-orb'] {
+[data-slot='dock-head'] {
   display: flex;
 }
-[data-slot='space-orb'] > [data-shape='round'] {
+[data-slot='dock-head'] > [data-shape='round'] {
   width: 2.25rem;
   height: 2.25rem;
   touch-action: none;
 }
-[data-slot='space-orb'][data-dragging] {
+[data-slot='dock-head'][data-dragging] {
   opacity: 0.25;
 }
-/* Where a dragged orb would land in this space. */
-[data-slot='orb-landing'] {
-  box-sizing: border-box;
-  width: 2.25rem;
-  height: 2.25rem;
-  flex-shrink: 0;
+
+/* Where a dragged head is archived: just above the dock, over where the drag
+   began. Under the pointer it fills: state shows by ground, not border. */
+[data-slot='archive-target'] {
+  --size: 4rem;
+  position: absolute;
+  bottom: 0.75rem;
+  left: clamp(calc(var(--size) / 2 + 0.5rem), var(--cx), calc(100% - var(--size) / 2 - 0.5rem));
+  translate: -50% 0;
+  z-index: 260;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  width: var(--size);
+  height: var(--size);
   border: 1.5px dashed color-mix(in oklab, var(--foreground) 28%, transparent);
   border-radius: 9999px;
+  background: color-mix(in oklab, var(--background) 70%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--muted-foreground);
   animation: dock-in var(--motion-arrive) var(--ease-settle) both;
   transition:
     background-color var(--motion-respond),
+    color var(--motion-respond),
     scale var(--motion-respond) var(--ease-settle);
 }
-/* Under the pointer it fills: state shows by ground, not by its border. */
-[data-slot='orb-landing'][data-over] {
-  background: color-mix(in oklab, var(--primary) 16%, transparent);
-  scale: 1.1;
+[data-slot='archive-target'] > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+[data-slot='archive-target'][data-over] {
+  background: color-mix(in oklab, var(--primary) 18%, var(--background));
+  color: var(--foreground);
+  scale: 1.12;
 }
 
-/* An orb being dragged, under the pointer, wherever in the window that is. */
+/* A head being dragged, under the pointer, wherever in the window that is. */
 [data-slot='drag-ghost'] {
   position: fixed;
   left: var(--gx);
@@ -408,6 +432,32 @@
   border-radius: 0.75rem;
 }
 
+/* ── A head's bubble (HeadBubble) ─────────────────────────────────────────
+ * Over the head whose session just finished or waits on you, as a phone's
+ * chat head says a new message came; over the tray when the head is behind
+ * the count. */
+[data-slot='head-bubble'] {
+  --w: min(18rem, calc(100% - 1rem));
+  position: absolute;
+  bottom: 0.5rem;
+  z-index: 245;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  width: var(--w);
+  padding: 0.25rem 0.25rem 0.25rem 0.125rem;
+  border-radius: 1rem;
+  animation: dock-in 220ms var(--ease-settle) both;
+}
+[data-slot='head-bubble'][data-at='tray'] {
+  right: 0.5rem;
+}
+[data-slot='head-bubble'][data-at='orb'] {
+  left: clamp(calc(var(--w) / 2 + 0.5rem), var(--cx), calc(100% - var(--w) / 2 - 0.5rem));
+  translate: -50% 0;
+}
+
 /* ── The tray's panel ──────────────────────────────────────────────────────
  * Inbox, History and the rest, above the dock's tray. */
 [data-slot='dock-panel'] {
@@ -447,9 +497,9 @@
   [data-slot='agent-layer'] *,
   [data-slot='agent-layer'] *::before,
   [data-slot='agent-layer'] *::after,
-  [data-slot='space-agents'] *,
-  [data-slot='space-agents'] *::before,
-  [data-slot='space-agents'] *::after {
+  [data-slot='dock-heads'] *,
+  [data-slot='dock-heads'] *::before,
+  [data-slot='dock-heads'] *::after {
     animation: none !important;
     transition-duration: 0s !important;
   }

@@ -68,7 +68,7 @@ close. Everywhere else is one keystroke away in the [command menu](command-palet
   their own: on macOS the window is glass and `<main>` tints it as the vault's Transparency asks,
   so only controls, cards, menus and overlays inside them carry a background.
 - **The files side** is what you pinned, then the files. The places that are not files (Board,
-  Apps, Mail, Calendar) are apps in the dock ([the dock and spaces](dock.md)), and Search is
+  Apps, Mail, Calendar) are apps in the dock ([the dock](dock.md)), and Search is
   there too: a press that opens the [command menu](command-palette.md), so there is one search and
   not two.
   - **Pinned** is absent until something is pinned. A row's context menu in the tree pins or

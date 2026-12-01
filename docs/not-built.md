@@ -151,10 +151,6 @@ Copy to Folder and Move to Folder cover the need.
 
 **Tabs.** Dragging a tab to a new window or another vault, and vertical splits.
 
-**The rest of spaces.** An overview of every space with its tabs and agents at once (a desktop's
-activities view), reordering the pills by dragging, a space the whole team shares, and starting a
-task in a space other than the one in front. See [the dock and spaces](features/dock.md).
-
 **More of Holi links.** Joining a vault from a link to one this machine has not cloned (today a
 dialog says to add it first), a copy action in the editor itself (there is no editor context menu;
 the palette has it), and telling apart two headings with the same words, which GitHub does with a

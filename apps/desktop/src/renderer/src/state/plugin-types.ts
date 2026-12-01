@@ -428,10 +428,9 @@ export interface AgentsMode {
   newSession?: WritableAtom<null, [beside?: boolean], unknown>
   /** ⌘J: the sessions at a glance, ready to pick one or start one. */
   overview?: WritableAtom<null, [], unknown>
-  /** The agents that sit in a space, drawn inside that space's pill in the
-   *  dock (docs/features/dock.md). Each pill carries its id as `data-space`,
-   *  which is how an agent dragged over the dock finds the space under it. */
-  spaceAgents?: ComponentType<{ space: string }>
+  /** The agents' chat heads, drawn in the dock between the apps and the
+   *  status tray (docs/features/dock.md). */
+  dockAgents?: ComponentType
 }
 
 /** A session tab as the strip draws it: its title, the state its dot shows,

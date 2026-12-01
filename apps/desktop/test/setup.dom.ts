@@ -4,7 +4,7 @@ import { afterEach } from 'vitest'
 
 afterEach(() => {
   cleanup()
-  // What the app keeps on this machine (a vault's spaces and their tabs, what
+  // What the app keeps on this machine (a vault's tabs, what
   // is kept in the dock) is restored by the next store that asks, so one
   // test's tabs would open in the next. A test that swapped `localStorage`
   // for a stub of its own may have left one without `clear`.

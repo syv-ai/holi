@@ -19,10 +19,9 @@ import { differsBeyondTidy, type Normalizer } from '@holi/shared'
 
 import { trpc } from '@/lib/trpc'
 
-import { vaultSpacesAtom } from './shell-tabs'
+import { shellWorkspaceAtom } from './shell-tabs'
 import { activeEntry, entryViews, type ShellWorkspace } from './shell-workspace'
 import { claimsAtom } from './plugins'
-import { activeSpace } from './spaces'
 import { parseTabKey } from './tab-descriptor'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
 
@@ -78,11 +77,10 @@ function changedFromSeen(
 }
 
 /** Follows the open vault's document tabs and marks the hidden ones whose
- *  text changes. A tab in a space that is not in front is hidden too, and
- *  keeps its mark while that space is behind. Mounted once, in the app shell. */
+ *  text changes. Mounted once, in the app shell. */
 export function useDocChangeMarks(): void {
   const remote = useAtomValue(activeRemoteAtom)
-  const spaces = useAtomValue(vaultSpacesAtom)
+  const ws = useAtomValue(shellWorkspaceAtom)
   const snapshot = useAtomValue(snapshotAtom)
   const claims = useAtomValue(claimsAtom)
   const setChanged = useSetAtom(changedDocsAtom)
@@ -99,8 +97,7 @@ export function useDocChangeMarks(): void {
 
   useEffect(() => {
     if (remote === null) return
-    const { showing } = docTabs(activeSpace(spaces).ws)
-    const open = new Set(spaces.spaces.flatMap((space) => [...docTabs(space.ws).open]))
+    const { open, showing } = docTabs(ws)
     showingRef.current = showing
     setChanged((marked) => {
       const kept = [...marked].filter((p) => open.has(p) && !showing.has(p))
@@ -125,5 +122,5 @@ export function useDocChangeMarks(): void {
         })
         .catch(() => undefined)
     }
-  }, [remote, spaces, snapshot, claims, setChanged])
+  }, [remote, ws, snapshot, claims, setChanged])
 }

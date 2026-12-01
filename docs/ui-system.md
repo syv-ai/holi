@@ -93,7 +93,7 @@ Transparency choice (`state/window-glass.ts`, `data-glass`, `--glass-chrome`, `-
 **The traffic lights have a band of their own** (`features/shell/title-bar.tsx`): 36px at the
 window's top that hold nothing else and drag the window (`app-drag`). It is not drawn where there
 are no lights to hold, in fullscreen and on a platform that frames the window itself. Everything
-else that is chrome is in the dock ([the dock and spaces](features/dock.md)).
+else that is chrome is in the dock ([the dock](features/dock.md)).
 
 ## Focus
 

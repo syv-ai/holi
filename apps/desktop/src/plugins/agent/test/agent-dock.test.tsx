@@ -1,28 +1,30 @@
 /**
- * The agents in the dock: each open session is an orb inside its space. One
- * press shows a session's small chat, two open it as a tab; New task in the
- * tray describes one; a finished one is archived from its chat; the Inbox
- * holds the rest; and an orb dragged onto another space sits there.
+ * The agents in the dock: each open session is a chat head. One press shows a
+ * session's small chat, two open it as a tab; New task in the tray describes
+ * one; a finished one is archived from its chat, or by dragging its head onto
+ * Archive; one that finishes or waits on you puts up a bubble; and the Inbox
+ * holds the rest, opening a session in its chat.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
-import { Provider, createStore, useAtomValue } from 'jotai'
+import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { activeRemoteAtom, appModeAtom, spaceListAtom } from '@/plugin-api'
+import { activeRemoteAtom, appModeAtom } from '@/plugin-api'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { AgentDock } from '../renderer/dock/agent-dock'
 import { AgentTray } from '../renderer/dock/agent-tray'
 import { subline } from '../renderer/dock/rows'
-import { SpaceAgents } from '../renderer/dock/space-agents'
-import { spaceMembersAtom } from '../renderer/dock/space-members'
-import { dockChatAtom, dockPanelAtom, showDockAtom } from '../renderer/dock/state'
+import { DockHeads } from '../renderer/dock/dock-heads'
+import { dockChatAtom, dockNoticeAtom, dockPanelAtom, showDockAtom } from '../renderer/dock/state'
+import { openInboxEntryAtom, type InboxEntry } from '../renderer/state/inbox'
 import { agentsViewAtom } from '../renderer/state/agents-view'
 import { sessionsOpenAtom, type SessionRow } from '../renderer/state/session-list'
-import { agentSessionsAtom, type AgentSession } from '../renderer/state/sessions'
+import { agentHistoryAtom, agentSessionsAtom, type AgentSession } from '../renderer/state/sessions'
 
 const agentCap = vi.hoisted(() => ({
   stop: vi.fn(async () => ({ ok: true })),
   open: vi.fn(async () => ({ ok: true, terminalId: 't1' })),
+  respawn: vi.fn(async () => ({ ok: true, terminalId: 't1' })),
   detach: vi.fn(async () => ({ ok: true })),
   start: vi.fn(async () => ({ ok: true, sessionId: 'job-new', terminalId: 't-new' })),
   message: vi.fn(async () => ({ ok: true })),
@@ -46,33 +48,13 @@ function session(over: Partial<AgentSession> & { id: string }): AgentSession {
   return { provider: 'claude', name: over.id, state: 'idle', startedAt: NOW - 60_000, ...over }
 }
 
-/** The dock as core draws it around the agents: a pill per space with the
- *  space's agents inside, and the tray. */
+/** The dock as core draws it around the agents: their heads, and the tray. */
 function Dock() {
-  const { spaces } = useAtomValue(spaceListAtom)
   return (
     <footer>
-      {spaces.map((space) => (
-        <div key={space.id} role="group" aria-label={space.name} data-space={space.id}>
-          <SpaceAgents space={space.id} />
-        </div>
-      ))}
+      <DockHeads />
       <AgentTray />
     </footer>
-  )
-}
-
-/** The vault with two spaces, Main in front, as this machine stored them. */
-function storeTwoSpaces() {
-  localStorage.setItem(
-    `holi.spaces.${REMOTE}`,
-    JSON.stringify({
-      active: 'main',
-      spaces: [
-        { id: 'main', name: 'Main', active: null, entries: [] },
-        { id: 'research', name: 'Research', active: null, entries: [] },
-      ],
-    }),
   )
 }
 
@@ -93,7 +75,7 @@ function setup(sessions: AgentSession[]) {
 }
 
 const orb = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name},`) })
-const space = (name: string) => screen.getByRole('group', { name })
+const heads = () => screen.getByRole('group', { name: 'Agents' })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -105,12 +87,12 @@ afterEach(() => {
   Reflect.deleteProperty(document, 'elementsFromPoint')
 })
 
-test('the open sessions are orbs in the space in front, beside New task and the Inbox', () => {
+test('the open sessions are heads in the dock, beside New task and the Inbox', () => {
   setup([
     session({ id: 'a', name: 'Tidy the notes' }),
     session({ id: 'b', name: 'Fix the build', state: 'needs-you', waitingFor: 'permission' }),
   ])
-  const agents = within(space('Main')).getByRole('group', { name: 'Agents' })
+  const agents = heads()
   expect(within(agents).getAllByRole('button')).toHaveLength(2)
   expect(orb('Fix the build')).toHaveAccessibleName(/Needs you: permission/)
   expect(agents.querySelector('[data-mood="alert"]')).not.toBeNull()
@@ -118,12 +100,12 @@ test('the open sessions are orbs in the space in front, beside New task and the 
   expect(screen.getByRole('button', { name: 'Inbox, 1 need you' })).toBeInTheDocument()
 })
 
-test('a space shows four orbs; the rest are a count that opens History', async () => {
+test('the dock shows six heads; the rest are a count that opens History', async () => {
   const user = userEvent.setup()
-  const store = setup(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => session({ id })))
-  const agents = within(space('Main')).getByRole('group', { name: 'Agents' })
-  expect(agents.querySelectorAll('[data-slot="space-orb"]')).toHaveLength(4)
-  await user.click(within(agents).getByRole('button', { name: /^2 more here/ }))
+  const store = setup(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => session({ id })))
+  const agents = heads()
+  expect(agents.querySelectorAll('[data-slot="dock-head"]')).toHaveLength(6)
+  await user.click(within(agents).getByRole('button', { name: /^2 more/ }))
   expect(store.get(dockPanelAtom)).toBe('history')
 })
 
@@ -238,73 +220,120 @@ test('the Inbox holds what needs you, History and More; Memory opens as a tab', 
   expect(store.get(dockPanelAtom)).toBeNull()
 })
 
-describe('an orb and its space', () => {
-  /** Drag the orb called `name` to a point that is over `target`, or over
-   *  nothing of the dock's. */
-  function drag(name: string, target: Element | null) {
-    document.elementsFromPoint = () => (target === null ? [] : [target])
+test('a session that no longer runs opens its chat too, and resumes from it', async () => {
+  const user = userEvent.setup()
+  const store = setup([])
+  // Stopped (Holi restarted since), but still open in the dock.
+  act(() => {
+    store.set(agentHistoryAtom, [session({ id: 'a', name: 'Tidy the notes' })])
+    store.set(sessionsOpenAtom, { since: 0, opened: { 'agent:a': true }, closed: {} })
+  })
+  await user.click(orb('Tidy the notes'))
+  const chat = screen.getByRole('dialog', { name: 'Tidy the notes' })
+  await waitFor(() => expect(chat).toHaveTextContent('Done. I merged a.md into b.md.'))
+  expect(within(chat).queryByRole('textbox')).toBeNull()
+  await user.click(within(chat).getByRole('button', { name: 'Resume' }))
+  // Started again in the background: the chat stays, and no tab opens.
+  expect(agentCap.respawn).toHaveBeenCalledWith(REMOTE, { id: 'a' })
+  expect(agentCap.open).not.toHaveBeenCalled()
+  expect(store.get(dockChatAtom)).toMatchObject({ kind: 'session', id: 'a' })
+})
+
+describe('archiving by drag', () => {
+  /** Drag the head called `name` to a point; `onArchive` says whether that
+   *  point is over the Archive target. */
+  function drag(name: string, onArchive: boolean) {
+    document.elementsFromPoint = () => {
+      const target = document.querySelector('[data-slot="archive-target"]')
+      return onArchive && target !== null ? [target] : []
+    }
     // jsdom has no PointerEvent; a mouse event of that name carries the
     // button and the point the drag reads.
-    const pointer = (type: string, on: EventTarget, clientX: number) =>
+    const pointer = (type: string, on: EventTarget, clientY: number) =>
       act(() => {
-        on.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY: 10 }))
+        on.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: 10, clientY }))
       })
-    pointer('pointerdown', orb(name), 10)
-    pointer('pointermove', window, 80)
-    return () => pointer('pointerup', window, 80)
+    pointer('pointerdown', orb(name), 100)
+    // The first move makes it a drag and puts Archive up; the next finds it.
+    pointer('pointermove', window, 60)
+    pointer('pointermove', window, 40)
+    return () => pointer('pointerup', window, 40)
   }
 
-  test('a session first seen joins the space in front, and stays when another comes forward', () => {
-    storeTwoSpaces()
+  test('dragged, Archive shows above the dock; let go on it, the session is archived', () => {
     const store = setup([session({ id: 'a', name: 'Tidy' })])
-    expect(within(space('Main')).getByRole('button', { name: /^Tidy,/ })).toBeInTheDocument()
-    expect(within(space('Research')).queryByRole('group', { name: 'Agents' })).toBeNull()
-    expect(store.get(spaceMembersAtom)).toEqual({ 'agent:a': 'main' })
-  })
-
-  test('dragged, every other space shows where it would land; let go there, it moves', () => {
-    storeTwoSpaces()
-    const store = setup([session({ id: 'a', name: 'Tidy' })])
-    const drop = drag('Tidy', space('Research'))
-    expect(space('Research').querySelector('[data-slot="orb-landing"]')).toHaveAttribute(
-      'data-over',
-    )
-    expect(space('Main').querySelector('[data-slot="orb-landing"]')).toBeNull()
+    const drop = drag('Tidy', true)
+    expect(document.querySelector('[data-slot="archive-target"]')).toHaveAttribute('data-over')
     drop()
-    expect(within(space('Research')).getByRole('button', { name: /^Tidy,/ })).toBeInTheDocument()
-    expect(within(space('Main')).queryByRole('button', { name: /^Tidy,/ })).toBeNull()
-    expect(store.get(spaceMembersAtom)).toEqual({ 'agent:a': 'research' })
-    expect(document.querySelector('[data-slot="orb-landing"]')).toBeNull()
+    expect(store.get(sessionsOpenAtom).closed['agent:a']).toBeDefined()
+    expect(document.querySelector('[data-slot="archive-target"]')).toBeNull()
   })
 
-  test('let go anywhere else, it stays where it was, and no chat opens', () => {
-    storeTwoSpaces()
+  test('let go anywhere else, it stays, and no chat opens', () => {
     const store = setup([session({ id: 'a', name: 'Tidy' })])
-    const drop = drag('Tidy', null)
+    const drop = drag('Tidy', false)
+    expect(document.querySelector('[data-slot="archive-target"]')).not.toHaveAttribute('data-over')
     drop()
     fireEvent.click(orb('Tidy'))
-    expect(within(space('Main')).getByRole('button', { name: /^Tidy,/ })).toBeInTheDocument()
+    expect(orb('Tidy')).toBeInTheDocument()
+    expect(store.get(sessionsOpenAtom).closed['agent:a']).toBeUndefined()
     expect(store.get(dockChatAtom)).toBeNull()
   })
+})
 
-  test('its menu moves it to another space, too', async () => {
-    storeTwoSpaces()
+describe('the bubble over a head', () => {
+  test('one that finishes says so with the first line of its reply; a press opens its chat', async () => {
     const user = userEvent.setup()
-    const store = setup([session({ id: 'a', name: 'Tidy' })])
-    await user.pointer({ keys: '[MouseRight]', target: orb('Tidy') })
-    await user.click(screen.getByRole('menuitem', { name: 'Move to space' }))
-    // A plain click: moving the pointer there first would leave the
-    // submenu's trigger, and jsdom's pointer has no grace area to cross.
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Research' }))
-    expect(store.get(spaceMembersAtom)).toEqual({ 'agent:a': 'research' })
+    const store = setup([session({ id: 'a', name: 'Tidy the notes', state: 'working' })])
+    expect(screen.queryByRole('status', { name: /Open its chat/ })).toBeNull()
+    act(() => store.set(agentSessionsAtom, [session({ id: 'a', name: 'Tidy the notes' })]))
+    const open = await screen.findByRole('button', {
+      name: 'Tidy the notes: Done. I merged a.md into b.md.. Open its chat',
+    })
+    await user.click(open)
+    expect(store.get(dockChatAtom)).toMatchObject({ kind: 'session', id: 'a' })
+    expect(store.get(dockNoticeAtom)).toBeNull()
   })
 
-  test('one whose space was closed is drawn in the first space', () => {
-    localStorage.setItem('holi.agent-dock.spaces', JSON.stringify({ 'agent:a': 'closed' }))
-    storeTwoSpaces()
-    setup([session({ id: 'a', name: 'Tidy' })])
-    expect(within(space('Main')).getByRole('button', { name: /^Tidy,/ })).toBeInTheDocument()
+  test('one that comes to wait on you says what for', () => {
+    const store = setup([session({ id: 'a', name: 'Fix the build', state: 'working' })])
+    act(() =>
+      store.set(agentSessionsAtom, [
+        session({ id: 'a', name: 'Fix the build', state: 'needs-you', waitingFor: 'permission' }),
+      ]),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Fix the build: Needs you: permission. Open its chat' }),
+    ).toBeInTheDocument()
   })
+
+  test('nothing is said about sessions already there when the dock comes', () => {
+    setup([session({ id: 'a', name: 'Tidy the notes' })])
+    expect(screen.queryByRole('button', { name: /Open its chat/ })).toBeNull()
+  })
+
+  test('none while its chat is open: it is being watched', async () => {
+    const user = userEvent.setup()
+    const store = setup([session({ id: 'a', name: 'Tidy the notes', state: 'working' })])
+    await user.click(orb('Tidy the notes'))
+    act(() => store.set(agentSessionsAtom, [session({ id: 'a', name: 'Tidy the notes' })]))
+    expect(store.get(dockNoticeAtom)).toBeNull()
+  })
+})
+
+test('an Inbox entry or its banner opens the session in its chat, not a tab', () => {
+  const store = setup([session({ id: 'a', name: 'Fix the build', state: 'needs-you' })])
+  const entry = {
+    id: 'e1',
+    at: new Date(NOW).toISOString(),
+    title: 'Fix the build',
+    line: 'Waiting for permission',
+    session: 'a',
+  } as InboxEntry
+  act(() => store.set(openInboxEntryAtom, entry))
+  expect(screen.getByRole('dialog', { name: 'Fix the build' })).toBeInTheDocument()
+  expect(agentCap.open).not.toHaveBeenCalled()
+  expect(store.get(appModeAtom)).toBe('documents')
 })
 
 describe('rows', () => {
