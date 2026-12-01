@@ -103,6 +103,7 @@ export async function runIOSLifecycle(options, work) {
       return false
     }
     let timer
+    let timeoutError
     try {
       await Promise.race([
         action({
@@ -111,17 +112,15 @@ export async function runIOSLifecycle(options, work) {
           command: cleanupCommand,
         }),
         new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error(`${resource} cleanup exceeded finalization budget`))
-          }, budget)
+          timeoutError = new Error(`${resource} cleanup exceeded finalization budget`)
+          timer = setTimeout(() => reject(timeoutError), budget)
         }),
       ])
       entry.status = 'confirmed'
       entry.finishedAt = Date.now()
       return true
     } catch (error) {
-      entry.status =
-        Date.now() >= finalizationDeadline - receiptReserveMs ? 'unconfirmed' : 'failed'
+      entry.status = error === timeoutError ? 'unconfirmed' : 'failed'
       entry.error = String(error)
       entry.finishedAt = Date.now()
       return false
@@ -166,6 +165,7 @@ export async function runIOSLifecycle(options, work) {
       })
     } else {
       let timer
+      let timeoutError
       try {
         await Promise.race([
           options.finalize({
@@ -178,16 +178,14 @@ export async function runIOSLifecycle(options, work) {
             remaining: remainingForCleanup,
           }),
           new Promise((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error('finalization callback exceeded budget')),
-              budget,
-            )
+            timeoutError = new Error('finalization callback exceeded budget')
+            timer = setTimeout(() => reject(timeoutError), budget)
           }),
         ])
       } catch (error) {
         resources.push({
           resource: 'finalization',
-          status: Date.now() >= finalizationDeadline - receiptReserveMs ? 'unconfirmed' : 'failed',
+          status: error === timeoutError ? 'unconfirmed' : 'failed',
           error: String(error),
         })
       } finally {

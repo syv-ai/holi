@@ -973,6 +973,7 @@ await runIOSLifecycle(
           command,
           cleanupCommand,
           finalizationDeadline,
+          finalizationBudgetMs: finalizationBudgetMs - 2_000,
           signal: workSignal,
         })
         await writeFile(

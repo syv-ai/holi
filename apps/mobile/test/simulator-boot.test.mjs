@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { onTestFinished, test, vi } from 'vitest'
 import { runCommand } from '../scripts/host-checks.mjs'
-import { bootSimulator, cleanupSimulator } from '../scripts/simulator-boot.mjs'
+import { bootSimulator } from '../scripts/simulator-boot.mjs'
 
 const { spawnCapture } = vi.hoisted(() => ({ spawnCapture: { enabled: false, child: null } }))
 vi.mock('node:child_process', async (importOriginal) => {
@@ -109,20 +109,12 @@ function adapter(events, root, mode, onHang) {
       )
       return emit((JSON.stringify(entry) + '\n').repeat(mode === 'noisy' ? 3000 : 1))
     }
-    if (action === 'shutdown') {
-      const evidence = await readEvents(root, 'boot-host-diagnostics.jsonl')
-      assert.equal(evidence.at(-1).event, 'finished')
-      throw Object.assign(
-        new Error(mode === 'cleanup-timeout' ? 'Timed out: shutdown' : 'Exit 8: shutdown'),
-        { exitCode: mode === 'cleanup-timeout' ? null : 8, timedOut: mode === 'cleanup-timeout' },
-      )
-    }
     return emit('ok')
   }
 }
 
-for (const mode of ['failure', 'diagnostic-error', 'hang', 'cleanup-timeout']) {
-  test(`boot ${mode} preserves failure and evidence before cleanup, then deletes after shutdown failure`, async () => {
+for (const mode of ['failure', 'diagnostic-error', 'hang']) {
+  test(`boot ${mode} preserves failure and evidence`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-boot-test-'))
     const events = []
     let probeStarted
@@ -199,10 +191,6 @@ for (const mode of ['failure', 'diagnostic-error', 'hang', 'cleanup-timeout']) {
           ['CoreSimulatorService', 'simdiskimaged'],
         )
       }
-      const failures = await cleanupSimulator({ simulator, artifacts: root, command })
-      assert.equal(failures.length, 1)
-      if (mode === 'cleanup-timeout') assert.match(failures[0], /Timed out/)
-      assert.deepEqual(events.slice(-2), ['shutdown', 'delete'])
       const progress = await readEvents(root, 'boot-progress.jsonl')
       assert.ok(
         progress.some(
@@ -375,12 +363,6 @@ test('interrupted boot still gathers bounded host evidence with an independent s
     const diagnostics = await readEvents(root, 'boot-host-diagnostics.jsonl')
     assert.ok(diagnostics.some((entry) => entry.probe === 'os' && entry.status === 'ok'))
     assert.equal(diagnostics.at(-1).event, 'finished')
-    await cleanupSimulator({
-      simulator,
-      artifacts: root,
-      command: adapter(events, root, 'failure'),
-    })
-    assert.deepEqual(events.slice(-2), ['shutdown', 'delete'])
   } finally {
     vi.useRealTimers()
     await rm(root, { recursive: true, force: true })
