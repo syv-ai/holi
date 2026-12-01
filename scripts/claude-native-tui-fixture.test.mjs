@@ -40,7 +40,7 @@ test('failed package setup retains an incomplete receipt without launching a pro
 for (const scenario of ['incomplete selector', 'request before selector', 'deadline']) {
   test(
     `constructed producer cannot authorize input after ${scenario}`,
-    { skip: process.platform !== 'darwin', timeout: 20000 },
+    { skip: process.platform !== 'darwin', timeout: 25000 },
     async (t) => {
       const root = await mkdtemp(join(tmpdir(), 'holi-claude-controller-'))
       t.after(() => rm(root, { recursive: true, force: true }))
@@ -86,7 +86,9 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
         install: relative(process.cwd(), install),
         version: '2.1.319',
         artifactDirectory: join(root, 'artifacts'),
-        timeout: scenario === 'deadline' ? 2500 : 10000,
+        // The fixture's whole budget: on a loaded CI runner the sandboxed probes
+        // before the producer starts have taken over 10s, against under 1s locally.
+        timeout: scenario === 'deadline' ? 2500 : 15000,
       })
       // Which step stopped the run, and each process's receipt, for a failure on CI.
       const why = JSON.stringify({ detail: result.detail, cleanup: result.cleanup })
