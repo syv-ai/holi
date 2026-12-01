@@ -24,6 +24,9 @@ let frameIndex = 0
 let frameWrite = Promise.resolve()
 const frameManifest: { file: string; timestamp: number }[] = []
 const frameDir = join(evidence, 'recording')
+let collectingFrames = true
+let recordingFinalization: Promise<void> | undefined
+let finishing: Promise<void> | undefined
 
 async function git(args: string[]) {
   const { stdout } = await exec('git', args, {
@@ -103,14 +106,33 @@ async function dispatch(
 }
 
 ipcMain.handle('holi:trpc', dispatch)
-process.once('SIGTERM', () => {
-  void (async () => {
+async function finalizeRecording() {
+  if (recordingFinalization) return recordingFinalization
+  collectingFrames = false
+  recordingFinalization = (async () => {
+    try {
+      await windowRef?.webContents.debugger.sendCommand('Page.stopScreencast')
+    } catch (error) {
+      errors.push(`screencast stop failed: ${String(error)}`)
+    }
     await frameWrite.catch((error) => errors.push(`frame preservation failed: ${String(error)}`))
     await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2)).catch(
       (error) => errors.push(`frame manifest preservation failed: ${String(error)}`),
     )
-    app.quit()
   })()
+  return recordingFinalization
+}
+function finish(exitCode: 0 | 1) {
+  if (finishing) return finishing
+  finishing = (async () => {
+    await finalizeRecording()
+    if (exitCode === 0) app.quit()
+    else app.exit(1)
+  })()
+  return finishing
+}
+process.once('SIGTERM', () => {
+  void finish(0)
 })
 async function run() {
   app.setName('Holi history comparison smoke')
@@ -140,12 +162,17 @@ async function run() {
   await windowRef.webContents.debugger.sendCommand('Page.enable')
   windowRef.webContents.debugger.on('message', (_event, method, params: any) => {
     if (method !== 'Page.screencastFrame') return
-    const name = `frame-${String(frameIndex++).padStart(6, '0')}.jpg`
-    frameManifest.push({ file: name, timestamp: params.metadata.timestamp })
-    frameWrite = frameWrite.then(async () => {
-      await writeFile(join(frameDir, name), Buffer.from(params.data, 'base64'))
-      await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2))
-    })
+    if (collectingFrames) {
+      const name = `frame-${String(frameIndex++).padStart(6, '0')}.jpg`
+      frameWrite = frameWrite
+        .then(async () => {
+          await writeFile(join(frameDir, name), Buffer.from(params.data, 'base64'))
+          frameManifest.push({ file: name, timestamp: params.metadata.timestamp })
+        })
+        .catch((error: unknown) => {
+          errors.push(`frame preservation failed: ${String(error)}`)
+        })
+    }
     void windowRef?.webContents.debugger
       .sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId })
       .catch((error: unknown) => errors.push(`screencast acknowledgement failed: ${String(error)}`))
@@ -262,7 +289,9 @@ async function journey() {
       `document.documentElement.setAttribute('data-theme','light')`,
     )
     await click('File at this commit')
-    await waitFor(`document.body.innerText.includes('Third version')`)
+    await waitFor(
+      `document.body.innerText.includes('Third version') && !document.body.innerText.includes('First version') && !document.body.innerText.includes('Second version')`,
+    )
     checks.push('ordinary-commit-file-mode-works')
     windowRef!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
     windowRef!.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
@@ -279,8 +308,7 @@ async function journey() {
     const comparison = await compareRevisions(vault, 'archived.md', revisions.a, revisions.b)
     assert.deepEqual(comparison, { kind: 'unavailable', reason: 'missing' })
     checks.push('deleted-historical-path-renders-honest-unavailable')
-    await windowRef!.webContents.debugger.sendCommand('Page.stopScreencast')
-    await frameWrite
+    await finalizeRecording()
     assert.deepEqual(denied, [])
     assert.deepEqual(errors, [])
     const { writeFile } = await import('node:fs/promises')
@@ -299,17 +327,10 @@ async function journey() {
         2,
       ),
     )
-    await app.quit()
+    await finish(0)
   } catch (error) {
     errors.push(error instanceof Error ? (error.stack ?? error.message) : String(error))
     const { writeFile } = await import('node:fs/promises')
-    await frameWrite.catch((frameError: unknown) =>
-      errors.push(`frame preservation failed: ${String(frameError)}`),
-    )
-    await writeFile(join(frameDir, 'frames.json'), JSON.stringify(frameManifest, null, 2)).catch(
-      (frameError: unknown) =>
-        errors.push(`frame manifest preservation failed: ${String(frameError)}`),
-    )
     await writeFile(
       join(evidence, 'outcomes.json'),
       JSON.stringify(
@@ -318,7 +339,7 @@ async function journey() {
         2,
       ),
     )
-    app.exit(1)
+    await finish(1)
   }
 }
 
@@ -329,7 +350,7 @@ const revisions = JSON.parse(process.env.HOLI_HISTORY_REVISIONS!) as {
   d: string
 }
 
-void run().catch((error: unknown) => {
+void run().catch(async (error: unknown) => {
   console.error(error)
-  app.exit(1)
+  await finish(1)
 })

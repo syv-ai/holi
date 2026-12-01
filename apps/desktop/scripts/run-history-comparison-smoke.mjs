@@ -146,6 +146,75 @@ async function stopOwned(item, gracefulMs = 2500) {
   while (groupAlive() && Date.now() < killUntil) await settle(50, killUntil)
   return !groupAlive()
 }
+async function encodeRecordingBestEffort() {
+  const framesDir = join(evidence, 'recording')
+  let encoding
+  try {
+    const frameList = JSON.parse(await readFile(join(framesDir, 'frames.json'), 'utf8'))
+    const outcomesPath = join(evidence, 'outcomes.json')
+    const outcomes = JSON.parse(await readFile(outcomesPath, 'utf8'))
+    if (outcomes.value?.ok)
+      assert(frameList.length >= 2, 'Electron screencast did not record enough viewport frames')
+    if (frameList.length === 0) return
+    const concat =
+      frameList
+        .map((frame, index) => {
+          const path = join(framesDir, frame.file).replaceAll("'", "'\\''")
+          const next = frameList[index + 1]
+          const duration = next ? Math.max(0.001, next.timestamp - frame.timestamp) : 0.125
+          return `file '${path}'\nduration ${duration.toFixed(6)}`
+        })
+        .join('\n') + `\nfile '${join(framesDir, frameList.at(-1).file)}'\n`
+    await writeFile(join(root, 'frames.txt'), concat)
+    encoding = launch(
+      ffmpeg,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        join(root, 'frames.txt'),
+        '-fps_mode',
+        'vfr',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        join(evidence, 'history-journey.mp4'),
+      ],
+      { env, stdio: ['ignore', 'pipe', 'pipe'], label: 'video encoding' },
+    )
+    let encodingError = ''
+    encoding.proc.stderr.on('data', (chunk) => {
+      encodingError += chunk.toString()
+    })
+    const encoded = await bounded(
+      encoding.promise,
+      'video encoding',
+      Math.min(workDeadline, Date.now() + Math.min(10_000, remaining(workDeadline))),
+    )
+    if (encoded.code !== 0)
+      throw new Error(encodingError || `ffmpeg exited ${JSON.stringify(encoded)}`)
+    assert((await stat(join(evidence, 'history-journey.mp4'))).size > 0)
+    if (outcomes.value?.ok) {
+      outcomes.value.video = 'history-journey.mp4'
+      await writeFile(outcomesPath, JSON.stringify(outcomes, null, 2))
+    }
+  } catch (error) {
+    if (encoding) await stopOwned(encoding, Math.min(1500, remaining()))
+    console.error(
+      `Best-effort video encoding failed; raw frames remain in ${framesDir}: ${error.stack ?? error}`,
+    )
+  }
+}
+
 async function runBuild(kind) {
   const item = launch(
     process.execPath,
@@ -278,64 +347,8 @@ try {
   assert.deepEqual(outcomes.errors, [])
   for (const name of outcomes.value.captures) assert((await stat(join(evidence, name))).size > 0)
   assert.deepEqual(outcomes.value.revisions, { a, b, c, d })
-  const framesDir = join(evidence, 'recording')
-  const frameList = JSON.parse(await readFile(join(framesDir, 'frames.json'), 'utf8'))
+  const frameList = JSON.parse(await readFile(join(evidence, 'recording', 'frames.json'), 'utf8'))
   assert(frameList.length >= 2, 'Electron screencast did not record enough viewport frames')
-  const concat =
-    frameList
-      .map((frame, index) => {
-        const path = join(framesDir, frame.file).replaceAll("'", "'\\''")
-        const next = frameList[index + 1]
-        const duration = next ? Math.max(0.001, next.timestamp - frame.timestamp) : 0.125
-        return `file '${path}'\nduration ${duration.toFixed(6)}`
-      })
-      .join('\n') + `\nfile '${join(framesDir, frameList.at(-1).file)}'\n`
-  await writeFile(join(root, 'frames.txt'), concat)
-  const encoding = launch(
-    ffmpeg,
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-f',
-      'concat',
-      '-safe',
-      '0',
-      '-i',
-      join(root, 'frames.txt'),
-      '-fps_mode',
-      'vfr',
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      join(evidence, 'history-journey.mp4'),
-    ],
-    { env, stdio: ['ignore', 'pipe', 'pipe'], label: 'video encoding' },
-  )
-  let encodingError = ''
-  encoding.proc.stderr.on('data', (chunk) => {
-    encodingError += chunk.toString()
-  })
-  try {
-    const encoded = await bounded(
-      encoding.promise,
-      'video encoding',
-      Math.min(workDeadline, Date.now() + 10_000),
-    )
-    if (encoded.code !== 0)
-      throw new Error(encodingError || `ffmpeg exited ${JSON.stringify(encoded)}`)
-    assert((await stat(join(evidence, 'history-journey.mp4'))).size > 0)
-    outcomes.value.video = 'history-journey.mp4'
-  } catch (error) {
-    await stopOwned(encoding, Math.min(1500, remaining()))
-    console.error(
-      `Best-effort video encoding failed; raw frames remain in ${framesDir}: ${error.stack ?? error}`,
-    )
-  }
   await writeFile(join(evidence, 'outcomes.json'), JSON.stringify(outcomes, null, 2))
   console.log(`History comparison smoke completed; evidence: ${evidence}`)
 } catch (error) {
@@ -372,6 +385,8 @@ try {
     if (!stopped)
       receipt.remainingResources.push(`${item.label} process group ${item.proc.pid ?? 'unknown'}`)
   }
+  if (Date.now() < workDeadline) await encodeRecordingBestEffort()
+  else console.error('Video encoding skipped; raw frames remain because the work deadline expired')
   receipt.ownedGroupAbsent = launched.every((item) => {
     const pid = item.proc.pid
     return typeof pid !== 'number' || process.platform === 'win32'
@@ -383,7 +398,7 @@ try {
   if (child) {
     receipt.naturalExit = typeof child.exitCode === 'number'
     receipt.terminatingSignal = child.signalCode
-  } else receipt.ownedGroupAbsent = true
+  }
 
   const lsofBudget = Math.min(3000, remaining(cleanupUntil))
   if (lsofBudget > 1) {
