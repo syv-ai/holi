@@ -56,50 +56,93 @@ export async function createGitFixture(
     task.finally(() => commandTasks.delete(task)).catch(() => {})
     return task
   }
-  const stopChildren = async () => {
+  const stopChildren = async (deadline) => {
     const owned = [...children]
     for (const child of owned) signalChildGroup(child, 'SIGTERM')
     if (owned.length) await new Promise((resolve) => setTimeout(resolve, 250))
     for (const child of owned) signalChildGroup(child, 'SIGKILL')
-    await Promise.all(owned.map((child) => child.closed))
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('Git fixture process-drain budget expired')
+    let timer
+    try {
+      await Promise.race([
+        Promise.all(owned.map((child) => child.closed)),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Git fixture backend process drainage is unconfirmed')),
+            remaining,
+          )
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
-  const close = async () => {
+  const close = async ({ deadline = Date.now() + 5_000 } = {}) => {
     if (closed) return
     closed = true
-    try {
-      abortController.abort()
-      const stoppingChildren = stopChildren()
-      for (const request of activeRequests) request.destroy(new Error('Fixture shutting down'))
-      for (const socket of sockets) socket.destroy()
-      await Promise.all([...requestTasks, ...commandTasks].map((task) => task.catch(() => {})))
-      await stoppingChildren
-      await stopChildren()
-      await Promise.all(servers.map((server) => closeServer(server, sockets)))
-      await Promise.all([...requestTasks, ...commandTasks].map((task) => task.catch(() => {})))
-    } finally {
+    const failures = []
+    const attempt = async (label, action) => {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        failures.push(new Error(`${label}: Git fixture cleanup budget expired`))
+        return
+      }
+      let timer
       try {
-        if (manifestPath) {
-          await writeFile(
-            manifestPath,
-            JSON.stringify(
-              {
-                runId,
-                completed: !setupFailure && backendFailures === 0,
-                ...(setupFailure ? { failure: String(setupFailure) } : {}),
-                authChallenges,
-                remoteAdvanced: advanced,
-                backendFailures,
-                tlsChallengesOnlyOnSimulator: true,
-              },
-              null,
-              2,
-            ),
-          )
-        }
+        await Promise.race([
+          action(),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`${label}: Git fixture cleanup is unconfirmed`)),
+              remaining,
+            )
+          }),
+        ])
+      } catch (error) {
+        failures.push(error)
       } finally {
-        if (root) await rm(root, { recursive: true, force: true })
+        clearTimeout(timer)
       }
     }
+    abortController.abort()
+    for (const request of activeRequests) request.destroy(new Error('Fixture shutting down'))
+    for (const socket of sockets) socket.destroy()
+    await attempt('backend processes', () => stopChildren(deadline))
+    await attempt('fixture commands', () =>
+      Promise.all([...requestTasks, ...commandTasks].map((task) => task.catch(() => {}))),
+    )
+    await attempt('listeners', () =>
+      Promise.all(servers.map((server) => closeServer(server, sockets))),
+    )
+    await attempt('fixture requests', () =>
+      Promise.all([...requestTasks, ...commandTasks].map((task) => task.catch(() => {}))),
+    )
+    try {
+      if (manifestPath) {
+        await writeFile(
+          manifestPath,
+          JSON.stringify(
+            {
+              runId,
+              completed: !setupFailure && backendFailures === 0 && failures.length === 0,
+              ...(setupFailure ? { failure: String(setupFailure) } : {}),
+              ...(failures.length ? { cleanupFailures: failures.map(String) } : {}),
+              authChallenges,
+              remoteAdvanced: advanced,
+              backendFailures,
+              tlsChallengesOnlyOnSimulator: true,
+            },
+            null,
+            2,
+          ),
+        )
+      }
+    } catch (error) {
+      failures.push(error)
+    }
+    if (failures.length) throw new AggregateError(failures, 'Git fixture cleanup was unconfirmed')
+    if (root) await rm(root, { recursive: true, force: true })
   }
   try {
     root = await mkdtemp(join(artifacts, `git-${runId}-`))

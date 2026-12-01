@@ -37,6 +37,8 @@ async function preserveManagedIOSFailure({
   roots,
   http,
   stop,
+  closeFixture,
+  removeRequest,
 }) {
   const failures = []
   const attempt = async (name, action) => {
@@ -67,6 +69,8 @@ async function preserveManagedIOSFailure({
     ),
   )
   await attempt('stop', stop)
+  await attempt('fixture-cleanup', closeFixture)
+  await attempt('request-cleanup', removeRequest)
   await attempt('http', () =>
     writeFile(join(artifacts, 'managed-http.json'), JSON.stringify(http, null, 2)),
   )
@@ -224,9 +228,11 @@ export async function runManagedIOSScenarios({
   artifacts,
   runId,
   command,
+  cleanupCommand = command,
+  finalizationDeadline = Date.now() + 10_000,
   signal,
 }) {
-  const fixture = await createManagedGitFixture(artifacts)
+  let fixture
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
   const requestPath = join(documents, `managed-request-${runId}.json`)
@@ -238,12 +244,43 @@ export async function runManagedIOSScenarios({
   const ownedRoots = new Set()
   const cleanupFailures = []
   let primaryFailure = false
+  let fixtureClosed = false
+  let requestRemoved = false
   let proof
   let active,
     ordinal = 0
   const simctl = (...args) => command('xcrun', ['simctl', ...args])
-  const stop = async () => {
+  const withinFinalizationBudget = async (label, action) => {
+    const remaining = finalizationDeadline - Date.now()
+    if (remaining <= 0) throw new Error(`${label}: managed finalization budget expired`)
+    let timer
+    try {
+      return await Promise.race([
+        action(),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`${label}: managed cleanup is unconfirmed`)),
+            remaining,
+          )
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const closeFixture = async () => {
+    if (fixtureClosed || !fixture) return
+    await fixture.close({ deadline: finalizationDeadline })
+    fixtureClosed = true
+  }
+  const removeRequest = async () => {
+    if (requestRemoved) return
+    await rm(requestPath, { force: true })
+    requestRemoved = true
+  }
+  const stop = async ({ finalizing = false } = {}) => {
     if (!active) return
+    const deadline = finalizing ? finalizationDeadline : Date.now() + 5_000
     try {
       process.kill(active.pid, 0)
     } catch (error) {
@@ -253,8 +290,18 @@ export async function runManagedIOSScenarios({
       }
       throw error
     }
-    await simctl('terminate', simulator, bundleId)
-    for (let i = 0; i < 100; i++) {
+    // Finalization must remain usable after the work signal is aborted. The
+    // command adapter's options override the runner's aborted work signal.
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('Managed app cleanup budget expired')
+    if (finalizing) {
+      await cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
+        timeout: Math.min(3_000, remaining),
+      })
+    } else {
+      await simctl('terminate', simulator, bundleId)
+    }
+    while (Date.now() < deadline) {
       try {
         process.kill(active.pid, 0)
       } catch (error) {
@@ -264,9 +311,9 @@ export async function runManagedIOSScenarios({
         }
         throw error
       }
-      await sleep(50)
+      await sleep(Math.min(50, Math.max(1, deadline - Date.now())))
     }
-    throw new Error('Owned managed app did not drain')
+    throw new Error('Owned managed app did not drain before the cleanup budget')
   }
   const wait = async (path, matches = () => true) => {
     const deadline = Date.now() + 45000
@@ -390,6 +437,7 @@ export async function runManagedIOSScenarios({
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
   try {
+    fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
     const target = targetFor('selected')
     const unrelatedBefore = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main')
@@ -1675,40 +1723,74 @@ export async function runManagedIOSScenarios({
       ownedCleanup: false,
     }
     await writeFile(join(artifacts, 'managed-proof.json'), JSON.stringify(proof, null, 2))
-  } catch (error) {
+  } catch (caught) {
+    const error =
+      caught?.name === 'AbortError' && signal?.aborted && signal.reason ? signal.reason : caught
     primaryFailure = true
     try {
-      await preserveManagedIOSFailure({
-        error,
-        artifacts,
-        documents,
-        runId,
-        active,
-        outcomes,
-        interruptions,
-        reclamations,
-        metadataOnlyPaths,
-        deaths,
-        roots: [...ownedRoots],
-        http: { requests: fixture.requests, backendFailures: fixture.backendFailures },
-        stop,
-      })
+      await withinFinalizationBudget('Managed failure evidence', () =>
+        preserveManagedIOSFailure({
+          error,
+          artifacts,
+          documents,
+          runId,
+          active,
+          outcomes,
+          interruptions,
+          reclamations,
+          metadataOnlyPaths,
+          deaths,
+          roots: [...ownedRoots],
+          http: {
+            requests: fixture?.requests ?? [],
+            backendFailures: fixture?.backendFailures ?? 0,
+          },
+          stop: () => stop({ finalizing: true }),
+          closeFixture,
+          removeRequest,
+        }),
+      )
     } catch (secondary) {
       console.error('Managed failure capture failed:', secondary)
     }
     throw error
   } finally {
-    for (const cleanup of [stop, () => fixture.close(), () => rm(requestPath, { force: true })]) {
+    const cleanupResults = []
+    for (const [name, cleanup] of [
+      ['managed-app', () => stop({ finalizing: true })],
+      ['git-fixture', closeFixture],
+      ['request-file', removeRequest],
+    ]) {
       try {
-        await cleanup()
+        await withinFinalizationBudget(name, cleanup)
+        cleanupResults.push({ resource: name, status: 'confirmed', finishedAt: Date.now() })
       } catch (error) {
         cleanupFailures.push(error)
+        cleanupResults.push({
+          resource: name,
+          status: 'failed',
+          closure: 'unconfirmed',
+          finishedAt: Date.now(),
+          error: String(error),
+        })
       }
+    }
+    try {
+      await writeFile(
+        join(artifacts, 'managed-cleanup.json'),
+        JSON.stringify({ runId, finishedAt: Date.now(), resources: cleanupResults }, null, 2),
+      )
+    } catch (error) {
+      cleanupFailures.push(error)
     }
     if (primaryFailure && cleanupFailures.length)
       console.error('Managed cleanup failures after primary error:', cleanupFailures)
   }
-  if (cleanupFailures.length)
+  if (cleanupFailures.length) {
+    await rm(join(artifacts, 'managed-proof.json'), { force: true }).catch((error) =>
+      cleanupFailures.push(error),
+    )
     throw new AggregateError(cleanupFailures, 'Managed scenario cleanup failed')
+  }
   return proof
 }

@@ -434,7 +434,11 @@ export function runCommand(
 ) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new Error('Simulator check interrupted'))
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : Object.assign(new Error('Simulator check interrupted'), { interrupted: true }),
+      )
       return
     }
     const child = spawn(command, args, {
@@ -489,7 +493,9 @@ export function runCommand(
             signal: exitSignal,
             code: failure?.code,
             drainUnconfirmed,
-            timedOut: failure?.message.startsWith('Timed out:') ?? false,
+            timedOut:
+              Boolean(failure?.timedOut) || failure?.message.startsWith('Timed out:') || false,
+            interrupted: Boolean(failure?.interrupted),
           }),
         )
       } else resolve(stdout.trim())
@@ -521,7 +527,13 @@ export function runCommand(
       () => stop(new Error(`Timed out: ${command} ${args.join(' ')}`)),
       timeout,
     )
-    const abort = () => stop(new Error('Simulator check interrupted'))
+    const abort = () =>
+      stop(
+        signal?.reason ??
+          Object.assign(new Error('Simulator check interrupted'), {
+            interrupted: true,
+          }),
+      )
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) abort()
     const receive = (data, stream) => {
