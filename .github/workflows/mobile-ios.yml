@@ -85,8 +85,9 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # Pin Intel: the hosted ARM pool can cancel before acquiring a runner.
     runs-on: macos-26-intel
-    # Full cold-start matrices need up to 60 minutes; reserve two for cleanup and three for setup.
-    timeout-minutes: 65
+    # Full cold-start matrices need up to 60 minutes; reserve two for cleanup and eight
+    # for setup/artifact upload (hosted Intel setup alone measured nearly five minutes).
+    timeout-minutes: 70
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
