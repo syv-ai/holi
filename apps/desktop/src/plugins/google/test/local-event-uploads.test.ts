@@ -178,6 +178,25 @@ describe('local Calendar file uploads', () => {
     const restarted = createLocalEventUploads(userData, createPermissionReceipts(userData))
     const recovered = await restarted.status('owner/repo', target, api, validate, validate)
     expect(recovered?.upload).toBe('unknown')
+    await expect(
+      restarted.submit(
+        'owner/repo',
+        selection.operationId,
+        target,
+        api,
+        validate,
+        validate,
+        'revision-1',
+      ),
+    ).resolves.toMatchObject({ upload: 'unknown' })
+    const anotherSelection = await restarted.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      validate,
+    )
+    expect(anotherSelection).not.toBeNull()
     expect(uploadCount).toBe(1)
     await uploads.dispose()
     await restarted.dispose()
@@ -258,6 +277,15 @@ describe('local Calendar file uploads', () => {
         mimeType: 'application/octet-stream',
       },
     ])
+    const observed = await uploads.status(
+      'owner/repo',
+      target,
+      api,
+      async () => undefined,
+      async () => undefined,
+    )
+    expect(observed?.attachment).toEqual(result.attachment)
+    expect(observed?.accessCheck).toMatchObject({ attachmentStatus: 'attached' })
     await uploads.dispose()
   })
 
@@ -407,9 +435,152 @@ describe('local Calendar file uploads', () => {
       ),
     ).rejects.toThrow('already in progress')
     const disposing = uploads.dispose()
-    release(file)
-    await expect(choosing).rejects.toThrow('no longer available')
     await disposing
+    await expect(choosing).rejects.toThrow('no longer available')
+    release(file)
+    await Promise.resolve()
+  })
+
+  it('cancels a preflight operation terminally so its reserved selection cannot dispatch', async () => {
+    const userData = await temporaryDirectory()
+    const file = join(userData, 'notes.txt')
+    await writeFile(file, 'notes')
+    const uploads = createLocalEventUploads(userData, createPermissionReceipts(userData))
+    const selection = await uploads.choose(
+      'owner/repo',
+      target,
+      async () => file,
+      'revision-1',
+      async () => undefined,
+    )
+    if (!selection) throw new Error('native picker did not return the selected file')
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let postCount = 0
+    const api = new GoogleApi({
+      accessToken: async () => 'test-token',
+      fetch: async (input) => {
+        const url = String(input)
+        if (url.includes('/calendarList/')) return Response.json({ accessRole: 'owner' })
+        if (url.includes('/events/event-1'))
+          return Response.json({
+            id: 'event-1',
+            etag: '"v1"',
+            organizer: { self: true },
+            attachments: [],
+          })
+        if (url.includes('/generateIds')) {
+          entered()
+          await gate
+          return Response.json({ ids: ['reserved-id'] })
+        }
+        if (url.includes('/upload/drive/v3/files')) postCount++
+        throw new Error(`unexpected request: ${url}`)
+      },
+    })
+    const validate = async () => undefined
+    const submitted = uploads.submit(
+      'owner/repo',
+      selection.operationId,
+      target,
+      api,
+      validate,
+      validate,
+      'revision-1',
+    )
+    await started
+    await uploads.cancel('owner/repo', selection.operationId, target)
+    await expect(submitted).rejects.toThrow()
+    await expect(
+      uploads.submit(
+        'owner/repo',
+        selection.operationId,
+        target,
+        api,
+        validate,
+        validate,
+        'revision-1',
+      ),
+    ).rejects.toThrow('no longer available')
+    release()
+    expect(postCount).toBe(0)
+    await uploads.dispose()
+  })
+
+  it('keeps disk and memory blocked after reservation persistence failures', async () => {
+    for (const failedStage of ['before-write', 'before-rename', 'after-rename'] as const) {
+      const userData = await temporaryDirectory()
+      const file = join(userData, 'notes.txt')
+      await writeFile(file, 'notes')
+      let failNext = false
+      let failed = false
+      const uploads = createLocalEventUploads(
+        userData,
+        createPermissionReceipts(userData),
+        async (stage) => {
+          if (failNext && !failed && stage === failedStage) {
+            failed = true
+            throw new Error('injected storage failure')
+          }
+        },
+      )
+      const selection = await uploads.choose(
+        'owner/repo',
+        target,
+        async () => file,
+        'revision-1',
+        async () => undefined,
+      )
+      if (!selection) throw new Error('native picker did not return the selected file')
+      let postCount = 0
+      const api = new GoogleApi({
+        accessToken: async () => 'test-token',
+        fetch: async (input) => {
+          const url = String(input)
+          if (url.includes('/calendarList/')) return Response.json({ accessRole: 'owner' })
+          if (url.includes('/events/event-1'))
+            return Response.json({
+              id: 'event-1',
+              etag: '"v1"',
+              organizer: { self: true },
+              attachments: [],
+            })
+          if (url.includes('/generateIds')) {
+            failNext = true
+            return Response.json({ ids: [`reserved-${failedStage}`] })
+          }
+          if (url.includes('/drive/v3/files/')) return new Response('not found', { status: 404 })
+          if (url.includes('/upload/drive/v3/files')) postCount++
+          throw new Error(`unexpected request: ${url}`)
+        },
+      })
+      const validate = async () => undefined
+      await expect(
+        uploads.submit(
+          'owner/repo',
+          selection.operationId,
+          target,
+          api,
+          validate,
+          validate,
+          'revision-1',
+        ),
+      ).rejects.toThrow()
+      expect(failed).toBe(true)
+      expect(postCount).toBe(0)
+      await uploads.dispose()
+      const restarted = createLocalEventUploads(userData, createPermissionReceipts(userData))
+      const recovered = await restarted.status('owner/repo', target, api, validate, validate)
+      expect(recovered?.cancelled || recovered?.upload === 'unknown').toBe(true)
+      expect(postCount).toBe(0)
+      await restarted.dispose()
+    }
   })
 
   it('scopes journal lookup and cancellation to the trusted vault remote', async () => {

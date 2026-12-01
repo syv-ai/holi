@@ -263,13 +263,22 @@ export class GoogleApi {
     }
 
     if (!res.ok) {
-      const error = await classify(res, signal)
-      options?.signal?.throwIfAborted()
-      const uncertain =
+      const possiblyAccepted =
         isWrite &&
-        (error.status === 408 ||
-          error.status >= 500 ||
-          (method.toUpperCase() !== 'PATCH' && this.#deps.assertRequest && error.status === 404))
+        (res.status === 408 ||
+          res.status >= 500 ||
+          (method.toUpperCase() !== 'PATCH' && this.#deps.assertRequest && res.status === 404))
+      let error: GoogleApiError
+      try {
+        error = await classify(res, signal)
+      } catch (classificationError) {
+        if (possiblyAccepted) throw new GoogleWriteUncertainError(classificationError)
+        throw classificationError
+      }
+      if (options?.signal?.aborted && possiblyAccepted)
+        throw new GoogleWriteUncertainError(options.signal.reason)
+      options?.signal?.throwIfAborted()
+      const uncertain = possiblyAccepted
       try {
         this.#deps.assertRequest?.()
       } catch (ownershipError) {
