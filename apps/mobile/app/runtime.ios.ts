@@ -18,6 +18,8 @@ import {
 import { runManagedGitCheck } from './managed-git-check.ios'
 import { runCredentialCheck } from './credential-check.ios'
 import { foundationModelsAvailability } from './foundation-models.ios'
+import { createIOSAcceptanceMailbox } from './ios-acceptance-loop.ios'
+import type { IOSAcceptanceCommand, IOSAcceptanceRequest } from './ios-acceptance-protocol'
 
 // Foundation must encode the original spelling, not normalize NFC/NFD for us.
 function nativeUtf8(text: string): Uint8Array {
@@ -27,9 +29,40 @@ function nativeUtf8(text: string): Uint8Array {
 }
 
 /** The only iOS adapter: launch identity, native encoding and sandbox evidence. */
-export async function checkCompatibility(): Promise<string> {
+export async function checkCompatibility(context?: {
+  runId: string
+  command: IOSAcceptanceCommand
+}): Promise<string> {
   const startedAt = Date.now()
   const environment = NSProcessInfo.processInfo.environment
+  if (!context) {
+    const acceptanceRoot = environment.objectForKey('HOLI_ACCEPTANCE_ROOT')
+    const acceptanceRunId = environment.objectForKey('HOLI_ACCEPTANCE_RUN_ID')
+    const acceptanceGeneration = Number(environment.objectForKey('HOLI_ACCEPTANCE_GENERATION'))
+    if (
+      typeof acceptanceRoot === 'string' &&
+      typeof acceptanceRunId === 'string' &&
+      acceptanceGeneration > 0
+    ) {
+      const mailbox = createIOSAcceptanceMailbox(acceptanceRunId, acceptanceGeneration)
+      if (path.normalize(acceptanceRoot) !== path.normalize(mailbox.root))
+        throw new Error('Acceptance root does not match the app-private mailbox')
+      void mailbox.run(async (request: IOSAcceptanceRequest, credential?: string) => {
+        const command = {
+          ...request.command,
+          parameters: { ...request.command.parameters, ...(credential ? { credential } : {}) },
+        }
+        const status = await checkCompatibility({ runId: request.runId, command })
+        const report = JSON.parse(
+          File.fromPath(
+            path.join(knownFolders.documents().path, 'vault-format-report.json'),
+          ).readTextSync(),
+        )
+        return { status, report }
+      })
+      return 'Persistent iOS acceptance session ready'
+    }
+  }
   if (environment.objectForKey('HOLI_CREDENTIAL_DIAGNOSTIC') === '1') {
     if (HoliNativeCredentials.diagnosticsAvailable() !== true)
       throw new Error('Credential diagnostics require a Simulator acceptance build')
@@ -38,9 +71,10 @@ export async function checkCompatibility(): Promise<string> {
       environment.objectForKey('HOLI_CREDENTIAL_PHASE') ?? '',
     )
   }
-  const runId = environment.objectForKey('HOLI_COMPAT_RUN_ID') ?? 'manual'
+  const runId = context?.runId ?? environment.objectForKey('HOLI_COMPAT_RUN_ID') ?? 'manual'
+  const parameters = context?.command.parameters ?? {}
   const launchPhase =
-    NSProcessInfo.processInfo.environment.objectForKey('HOLI_STORAGE_PHASE') ?? 'normal'
+    context?.command.phase ?? environment.objectForKey('HOLI_STORAGE_PHASE') ?? 'normal'
   const persist = (value: Record<string, unknown>) =>
     File.fromPath(
       path.join(knownFolders.documents().path, 'vault-format-report.json'),
@@ -96,7 +130,11 @@ export async function checkCompatibility(): Promise<string> {
     if (launchPhase === 'managed-git') {
       phase = 'managed-git'
       operation = 'runManagedGitCheck'
-      const managedGit = await runManagedGitCheck(runId)
+      const managedGit = await runManagedGitCheck(
+        runId,
+        context?.command.managedRequest,
+        parameters.credential,
+      )
       persist({ managedGit })
       return managedGit.ok ? 'Managed Git request completed' : 'Managed Git request refused'
     }
@@ -128,7 +166,7 @@ export async function checkCompatibility(): Promise<string> {
       phase = launchPhase
       operation = 'runMoveRestart'
       const ordinal = Number(
-        NSProcessInfo.processInfo.environment.objectForKey('HOLI_MOVE_CASE') ?? '-1',
+        parameters.moveCase ?? environment.objectForKey('HOLI_MOVE_CASE') ?? '-1',
       )
       const moveRestart = await runMoveRestart(
         launchPhase === 'move-stage' ? 'stage' : 'recovery',
@@ -152,7 +190,8 @@ export async function checkCompatibility(): Promise<string> {
     phase = 'native-working-copy-status'
     operation = 'runWorkingCopyCheck'
     const gitEnvironment = NSProcessInfo.processInfo.environment
-    const manifestPath = gitEnvironment.objectForKey('HOLI_GIT_FIXTURE_MANIFEST')
+    const manifestPath =
+      parameters.fixtureManifest ?? gitEnvironment.objectForKey('HOLI_GIT_FIXTURE_MANIFEST')
     if (typeof manifestPath !== 'string') throw new Error('Missing working-copy fixture manifest')
     const manifestText = File.fromPath(manifestPath).readTextSync((error) => {
       if (error) throw error
@@ -172,7 +211,8 @@ export async function checkCompatibility(): Promise<string> {
     workingCopy = { ...results[0], cases: results }
     phase = 'native-working-copy-tree'
     operation = 'runWorkingCopyTreeCheck'
-    const treeManifestPath = gitEnvironment.objectForKey('HOLI_GIT_TREE_MANIFEST')
+    const treeManifestPath =
+      parameters.treeManifest ?? gitEnvironment.objectForKey('HOLI_GIT_TREE_MANIFEST')
     if (typeof treeManifestPath !== 'string') throw new Error('Missing working-copy tree manifest')
     const treeFixture = JSON.parse(
       File.fromPath(treeManifestPath).readTextSync((error) => {
