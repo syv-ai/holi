@@ -61,15 +61,18 @@ function recorder() {
     get count() {
       return count
     },
-    /** Resolves on the next fire, or rejects after `SETTLE`. */
+    /** Latches the next fire; the bounded wait starts when `withinSettle` is called. */
     next(): Promise<void> {
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('watcher never fired')), SETTLE)
-        wake = () => {
-          clearTimeout(timer)
-          resolve()
-        }
+      return new Promise((resolve) => {
+        wake = resolve
       })
+    },
+    withinSettle(fired: Promise<void>): Promise<void> {
+      let timer: ReturnType<typeof setTimeout>
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('watcher never fired')), SETTLE)
+      })
+      return Promise.race([fired, deadline]).finally(() => clearTimeout(timer))
     },
   }
 }
@@ -93,7 +96,7 @@ describe('watchVault', () => {
 
     const fired = rec.next()
     await writeFile(join(root, 'note.md'), 'hi\n', 'utf8')
-    await fired
+    await rec.withinSettle(fired)
     expect(rec.count).toBe(1)
   })
 
@@ -104,7 +107,7 @@ describe('watchVault', () => {
 
     const fired = rec.next()
     await writeFile(join(root, 'README.md'), '# Changed\n', 'utf8')
-    await fired
+    await rec.withinSettle(fired)
   })
 
   it('fires when a file is unlinked', async () => {
@@ -114,7 +117,7 @@ describe('watchVault', () => {
 
     const fired = rec.next()
     await rm(join(root, 'README.md'))
-    await fired
+    await rec.withinSettle(fired)
   })
 
   it('fires for a file in a new subdirectory', async () => {
@@ -125,7 +128,7 @@ describe('watchVault', () => {
     const fired = rec.next()
     await mkdir(join(root, 'projects', 'q2'), { recursive: true })
     await writeFile(join(root, 'projects/q2/roadmap.md'), 'plans\n', 'utf8')
-    await fired
+    await rec.withinSettle(fired)
   })
 
   it('coalesces a burst into ONE call', async () => {
@@ -133,19 +136,18 @@ describe('watchVault', () => {
     // one commit rather than ten. The coalescing is what makes that true.
     //
     // Runs at the PRODUCTION debounce rather than this file's 30 ms, because
-    // the value is the thing under test here. Measured: ten writes complete in
-    // ~3 ms but chokidar delivers them as 14 events in TWO batches ~50 ms
-    // apart, so a 30 ms debounce splits the burst and a 100 ms one does not.
-    // The shipped 200 ms has ~4x margin over that gap — which is the reason it
-    // is 200 and not 50.
+    // the value is the thing under test here. Delay the operation beyond the
+    // callback budget, then write the burst without artificial gaps that could
+    // split it. Latch first, but start the bounded wait only after the writes.
     const root = await vault()
     const rec = recorder()
     const w = await watchVault({ root, onChange: rec.onChange }) // default debounce
     open.push(w)
 
     const fired = rec.next()
+    await sleep(SETTLE + DEBOUNCE)
     for (let i = 0; i < 10; i++) await writeFile(join(root, `n${i}.md`), `${i}\n`, 'utf8')
-    await fired
+    await rec.withinSettle(fired)
     await sleep(SETTLE)
 
     expect(rec.count).toBe(1)
@@ -195,7 +197,7 @@ describe('watchVault', () => {
 
     const fired = rec.next()
     await writeFile(join(root, 'scratchpad.local.md'), 'private note\\n', 'utf8')
-    await fired
+    await rec.withinSettle(fired)
     expect(rec.count).toBeGreaterThan(0)
   })
 
