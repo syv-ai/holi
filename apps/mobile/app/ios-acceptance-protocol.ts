@@ -1,6 +1,6 @@
-export const IOS_ACCEPTANCE_PROTOCOL_VERSION = 1 as const
+const IOS_ACCEPTANCE_PROTOCOL_VERSION = 1 as const
 
-export type IOSAcceptancePhase =
+type IOSAcceptancePhase =
   'normal' | 'working-copy' | 'stage' | 'recovery' | 'move-stage' | 'move-recovery' | 'managed-git'
 
 export interface IOSAcceptanceCommand {
@@ -51,7 +51,8 @@ const phases: IOSAcceptancePhase[] = [
 ]
 
 export function validateAcceptanceRequest(value: unknown): IOSAcceptanceRequest {
-  if (!value || typeof value !== 'object') throw new Error('Invalid iOS acceptance request')
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid iOS acceptance request')
   const request = value as Partial<IOSAcceptanceRequest>
   if (
     request.version !== IOS_ACCEPTANCE_PROTOCOL_VERSION ||
@@ -67,9 +68,26 @@ export function validateAcceptanceRequest(value: unknown): IOSAcceptanceRequest 
     request.expectedPid! < 1 ||
     !request.command ||
     typeof request.command !== 'object' ||
+    Array.isArray(request.command) ||
     !phases.includes(request.command.phase)
   )
     throw new Error('Invalid iOS acceptance request identity')
+  const { parameters, managedRequest } = request.command
+  if (
+    parameters !== undefined &&
+    (!parameters ||
+      typeof parameters !== 'object' ||
+      Array.isArray(parameters) ||
+      Object.values(parameters).some((value) => typeof value !== 'string'))
+  )
+    throw new Error('Invalid iOS acceptance command parameters')
+  if (
+    managedRequest !== undefined &&
+    (!managedRequest || typeof managedRequest !== 'object' || Array.isArray(managedRequest))
+  )
+    throw new Error('Invalid managed Git request')
+  if (request.credentialFile !== undefined && typeof request.credentialFile !== 'string')
+    throw new Error('Invalid iOS acceptance credential path')
   return request as IOSAcceptanceRequest
 }
 
@@ -80,7 +98,8 @@ export function validateAcceptanceResponse(
     'runId' | 'generation' | 'sequence' | 'caseId' | 'expectedPid'
   >,
 ): IOSAcceptanceResponse {
-  if (!value || typeof value !== 'object') throw new Error('Invalid iOS acceptance response')
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid iOS acceptance response')
   const response = value as Partial<IOSAcceptanceResponse>
   if (
     response.version !== IOS_ACCEPTANCE_PROTOCOL_VERSION ||
@@ -100,9 +119,13 @@ export function validateAcceptanceReady(
   runId: string,
   generation: number,
 ): IOSAcceptanceReady {
-  if (!value || typeof value !== 'object') throw new Error('Invalid iOS acceptance readiness')
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Invalid iOS acceptance readiness')
   const ready = value as Partial<IOSAcceptanceReady>
   if (
+    !runIdPattern.test(runId) ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
     ready.version !== 1 ||
     ready.runId !== runId ||
     ready.generation !== generation ||
