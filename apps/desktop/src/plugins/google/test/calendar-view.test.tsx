@@ -152,6 +152,10 @@ const eventAttachmentsMock = vi.fn()
 const driveFilesMock = vi.fn()
 const attachEventFilesMock = vi.fn()
 const checkEventFileAccessMock = vi.fn()
+const chooseLocalEventFileMock = vi.fn()
+const submitLocalEventFileMock = vi.fn()
+const localEventFileStatusMock = vi.fn()
+const cancelLocalEventFileMock = vi.fn()
 const finishConsentMock = vi.fn()
 
 const google: Record<string, (params: Record<string, unknown>, remote: string) => unknown> = {
@@ -173,6 +177,10 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
   'google.driveFiles': (p, remote) => driveFilesMock(remote, p),
   'google.attachEventFiles': (p, remote) => attachEventFilesMock(remote, p),
   'google.checkEventFileAccess': (p, remote) => checkEventFileAccessMock(remote, p),
+  'google.chooseLocalEventFile': (p, remote) => chooseLocalEventFileMock(remote, p),
+  'google.submitLocalEventFile': (p, remote) => submitLocalEventFileMock(remote, p),
+  'google.localEventFileStatus': (p, remote) => localEventFileStatusMock(remote, p),
+  'google.cancelLocalEventFile': (p, remote) => cancelLocalEventFileMock(remote, p),
   'google.connect': () => ({ url: 'https://accounts.google.com/' }),
   'google.awaitConnect': () => finishConsentMock(),
   'google.client': () => ({ id: 'example.apps.googleusercontent.com', source: 'shipped' }),
@@ -248,6 +256,10 @@ beforeEach(async () => {
   driveFilesMock.mockReset()
   attachEventFilesMock.mockReset()
   checkEventFileAccessMock.mockReset()
+  chooseLocalEventFileMock.mockReset().mockResolvedValue(null)
+  submitLocalEventFileMock.mockReset()
+  localEventFileStatusMock.mockReset().mockResolvedValue(null)
+  cancelLocalEventFileMock.mockReset().mockResolvedValue(undefined)
   finishConsentMock.mockReset()
   store.set(activeRemoteAtom, NOTES)
   await vaultWorkflow(store).open(NOTES)
@@ -893,6 +905,95 @@ describe('the calendar view', () => {
       calendarId: 'team',
       eventId: SYNC.id,
     })
+  })
+
+  test('reviews a staged local file before uploading and discards it on dialog cancel', async () => {
+    const user = userEvent.setup()
+    const target: EventAttachmentTarget = {
+      expectedAccountSub: '1',
+      calendarId: ME,
+      eventId: SYNC.id,
+    }
+    eventAttachmentsMock.mockResolvedValue({ attachments: [], canAttach: true })
+    const selection = {
+      operationId: 'upload-operation',
+      name: 'minutes.pdf',
+      size: 1536,
+      mimeType: 'application/pdf',
+    }
+    chooseLocalEventFileMock.mockResolvedValue(selection)
+    localEventFileStatusMock.mockResolvedValue(null)
+
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const detail = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    const choose = await detail.findByRole('button', { name: 'Upload from this machine' })
+    await user.click(choose)
+    const reviewDialog = await screen.findByRole('dialog', { name: 'Upload and attach this file?' })
+    const review = within(reviewDialog)
+    expect(review.getByText('minutes.pdf')).toBeInTheDocument()
+    expect(reviewDialog).toHaveTextContent(/1[,.]536 bytes/)
+    expect(reviewDialog).toHaveTextContent(/current guests/i)
+    expect(reviewDialog).toHaveTextContent(/may email guests/i)
+    expect(submitLocalEventFileMock).not.toHaveBeenCalled()
+    const upload = review.getByRole('button', { name: 'Upload and attach' })
+    upload.focus()
+    await user.keyboard('{Enter}')
+    expect(submitLocalEventFileMock).not.toHaveBeenCalled()
+    await user.click(review.getByRole('button', { name: 'Cancel' }))
+    expect(cancelLocalEventFileMock).toHaveBeenCalledWith(NOTES, {
+      ...target,
+      operationId: selection.operationId,
+    })
+    expect(submitLocalEventFileMock).not.toHaveBeenCalled()
+    expect(choose).toHaveFocus()
+  })
+
+  test('a lost local-upload reply stays unknown and recovery only checks status', async () => {
+    const user = userEvent.setup()
+    const target: EventAttachmentTarget = {
+      expectedAccountSub: '1',
+      calendarId: ME,
+      eventId: SYNC.id,
+    }
+    eventAttachmentsMock.mockResolvedValue({ attachments: [], canAttach: true })
+    const selection = {
+      operationId: 'lost-operation',
+      name: 'notes.pdf',
+      size: 120,
+      mimeType: 'application/pdf',
+    }
+    chooseLocalEventFileMock.mockResolvedValue(selection)
+    submitLocalEventFileMock.mockRejectedValue(new Error('The reply was lost.'))
+    localEventFileStatusMock.mockResolvedValue(null)
+
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const detail = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    await user.click(await detail.findByRole('button', { name: 'Upload from this machine' }))
+    const review = within(
+      await screen.findByRole('dialog', { name: 'Upload and attach this file?' }),
+    )
+    await user.click(review.getByRole('button', { name: 'Upload and attach' }))
+    localEventFileStatusMock.mockResolvedValue({
+      operationId: selection.operationId,
+      name: selection.name,
+      size: selection.size,
+      upload: 'unknown',
+      phase: 'unknown',
+      pending: false,
+      cancelled: false,
+      reconnect: false,
+      attachment: null,
+      driveUrl: null,
+      message:
+        'Google may have received this file. Check Drive; this operation will not upload it again.',
+    })
+    expect(await detail.findByText(/outcome is unknown/i)).toBeInTheDocument()
+    await user.click(detail.getByRole('button', { name: 'Check upload status (read-only)' }))
+    expect(await detail.findByText(/will not upload it again/i)).toBeInTheDocument()
+    expect(submitLocalEventFileMock).toHaveBeenCalledTimes(1)
+    expect(localEventFileStatusMock).toHaveBeenCalledWith(NOTES, target)
   })
 
   test('attaches selected Drive search results only after confirming guest access', async () => {
