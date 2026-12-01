@@ -179,7 +179,9 @@ async function encodeRecordingBestEffort() {
   let outcomes
   try {
     const frameList = JSON.parse(await readFile(join(framesDir, 'frames.json'), 'utf8'))
-    outcomes = JSON.parse(await readFile(outcomesPath, 'utf8'))
+    outcomes = await readFile(outcomesPath, 'utf8')
+      .then(JSON.parse)
+      .catch(() => ({ value: { ok: false }, metadataUnavailable: true }))
     if (outcomes.value?.ok)
       assert(frameList.length >= 2, 'Electron screencast did not record enough viewport frames')
     assert(frameList.length > 0, 'Electron screencast did not record viewport frames')

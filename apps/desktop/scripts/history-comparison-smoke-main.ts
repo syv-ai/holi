@@ -249,7 +249,7 @@ async function journey() {
       `document.querySelector('section[aria-label="File record detail"] button[aria-label="History"]')`,
     )
     await click('History')
-    await waitFor(`document.body.innerText.includes('revision D')`)
+    await waitFor(`document.body.innerText.includes('later HEAD D')`)
     await click('revision C')
     await waitFor(`document.body.innerText.includes('All commits')`)
     await click('Compare revisions')
