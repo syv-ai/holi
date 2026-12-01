@@ -232,9 +232,22 @@ async function waitFor(expression: string, timeoutMs = 10_000) {
 }
 
 async function click(label: string) {
-  const target = await windowRef!.webContents.executeJavaScript(
-    `(()=>{const label=${JSON.stringify(label)};const candidates=label==='Archived file history'?[...document.querySelectorAll('section[aria-label="Archived file history"] button[aria-label="History"]')]:label==='History'?[...document.querySelectorAll('section[aria-label="File record detail"] button[aria-label="History"]')]:[...document.querySelectorAll('button,[role=button],[role=combobox],[role=option]')].filter(x=>x.getAttribute('aria-label')===label||x.innerText.trim()===label||x.innerText.includes(label));if(candidates.length!==1)throw Error('expected one click target '+label+', found '+candidates.length);const r=candidates[0].getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
-  )
+  const deadline = Date.now() + 10_000
+  let target: { x: number; y: number } | undefined
+  let candidateCount = 0
+  while (!target && Date.now() < deadline) {
+    if (!windowRef || windowRef.isDestroyed())
+      throw new Error('History smoke window is unavailable')
+    const result = await windowRef.webContents.executeJavaScript(
+      `(()=>{const label=${JSON.stringify(label)};const candidates=label==='Archived file history'?[...document.querySelectorAll('section[aria-label="Archived file history"] button[aria-label="History"]')]:label==='History'?[...document.querySelectorAll('section[aria-label="File record detail"] button[aria-label="History"]')]:[...document.querySelectorAll('button,[role=button],[role=combobox],[role=option]')].filter(x=>x.getAttribute('aria-label')===label||x.innerText.trim()===label||x.innerText.includes(label));const actionable=candidates.filter(x=>{const r=x.getBoundingClientRect();const style=getComputedStyle(x);if(!r.width||!r.height||style.visibility!=='visible'||style.display==='none'||style.pointerEvents==='none'||x.disabled||x.getAttribute('aria-disabled')==='true')return false;const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===x||x.contains(hit)});if(actionable.length!==1)return {candidateCount:candidates.length};const r=actionable[0].getBoundingClientRect();return {candidateCount:candidates.length,x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+    )
+    candidateCount = result.candidateCount
+    if (typeof result.x === 'number' && typeof result.y === 'number')
+      target = { x: result.x, y: result.y }
+    else await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  if (!target)
+    throw new Error(`Timed out waiting for actionable ${label} control; found ${candidateCount}`)
   windowRef!.webContents.sendInputEvent({ type: 'mouseMove', x: target.x, y: target.y })
   windowRef!.webContents.sendInputEvent({
     type: 'mouseDown',
@@ -396,6 +409,13 @@ async function journey() {
       `document.body.innerText.includes('Third version') && !document.body.innerText.includes('First version') && !document.body.innerText.includes('Second version')`,
     )
     checks.push('ordinary-commit-file-mode-works')
+    windowRef!.show()
+    windowRef!.focus()
+    const focusDeadline = Date.now() + 10_000
+    while (!windowRef!.isFocused() && Date.now() < focusDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    if (!windowRef!.isFocused())
+      throw new Error('History smoke window did not receive focus for Escape')
     windowRef!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
     windowRef!.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
     await waitFor(`!document.querySelector('[role="dialog"]')`)
