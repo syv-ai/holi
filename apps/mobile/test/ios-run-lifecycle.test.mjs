@@ -8,7 +8,7 @@ import { test } from 'vitest'
 import { runCommand } from '../scripts/host-checks.mjs'
 import { bootSimulator } from '../scripts/simulator-boot.mjs'
 import { runIOSLifecycle } from '../scripts/ios-run-lifecycle.mjs'
-import { runManagedIOSScenarios } from '../scripts/managed-ios-scenarios.mjs'
+import { runManagedIOSScenarios, stopManagedIOSProcess } from '../scripts/managed-ios-scenarios.mjs'
 
 const readyChild = async () => {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
@@ -22,6 +22,44 @@ const reap = async (child) => {
   await exited
 }
 const persist = (receipts) => async (receipt) => receipts.push(receipt)
+
+test('termination confirms an owned process that exits after the drain deadline', async () => {
+  const child = await readyChild()
+  const sentinel = await readyChild()
+  try {
+    await stopManagedIOSProcess({
+      pid: child.pid,
+      deadline: Date.now() + 5_000,
+      terminate: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5_100))
+        await reap(child)
+      },
+    })
+    assert.ok(child.exitCode !== null || child.signalCode !== null)
+    assert.equal(sentinel.exitCode, null)
+  } finally {
+    await Promise.all([reap(child), reap(sentinel)])
+  }
+}, 15_000)
+
+test('termination still rejects an owned process that remains alive after the deadline', async () => {
+  const child = await readyChild()
+  const sentinel = await readyChild()
+  try {
+    await assert.rejects(
+      stopManagedIOSProcess({
+        pid: child.pid,
+        deadline: Date.now() + 5_000,
+        terminate: async () => new Promise((resolve) => setTimeout(resolve, 5_100)),
+      }),
+      /Owned managed app did not drain before the cleanup budget/,
+    )
+    assert.equal(child.exitCode, null)
+    assert.equal(sentinel.exitCode, null)
+  } finally {
+    await Promise.all([reap(child), reap(sentinel)])
+  }
+}, 15_000)
 
 test('work deadline permits independent bounded cleanup and records the real child closure', async () => {
   const children = []

@@ -220,6 +220,31 @@ async function preserveManagedIOSFailure({
   if (failures.length) console.error('Managed evidence omissions:', JSON.stringify(failures))
 }
 
+/** Stop an owned process and confirm its exit, even if termination used the budget. */
+export async function stopManagedIOSProcess({ pid, deadline, terminate }) {
+  const isAlive = () => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      if (error.code === 'ESRCH') return false
+      throw error
+    }
+  }
+  if (!isAlive()) return
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) throw new Error('Managed app cleanup budget expired')
+  await terminate(remaining)
+  // Termination itself can take the whole budget on a loaded simulator. Always
+  // verify its result once before deciding whether the app drained in time.
+  if (!isAlive()) return
+  while (Date.now() < deadline) {
+    await sleep(Math.min(50, Math.max(1, deadline - Date.now())))
+    if (!isAlive()) return
+  }
+  throw new Error('Owned managed app did not drain before the cleanup budget')
+}
+
 /** Real app requests, with independent host Git/filesystem assertions. */
 export async function runManagedIOSScenarios({
   simulator,
@@ -284,39 +309,20 @@ export async function runManagedIOSScenarios({
   const stop = async ({ finalizing = false } = {}) => {
     if (!active) return
     const deadline = finalizing ? finalizationDeadline : Date.now() + 5_000
-    try {
-      process.kill(active.pid, 0)
-    } catch (error) {
-      if (error.code === 'ESRCH') {
-        active = undefined
-        return
-      }
-      throw error
-    }
     // Finalization must remain usable after the work signal is aborted. The
     // command adapter's options override the runner's aborted work signal.
-    const remaining = deadline - Date.now()
-    if (remaining <= 0) throw new Error('Managed app cleanup budget expired')
-    if (finalizing) {
-      await cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
-        timeout: Math.min(3_000, remaining),
-      })
-    } else {
-      await simctl('terminate', simulator, bundleId)
-    }
-    while (Date.now() < deadline) {
-      try {
-        process.kill(active.pid, 0)
-      } catch (error) {
-        if (error.code === 'ESRCH') {
-          active = undefined
-          return
-        }
-        throw error
-      }
-      await sleep(Math.min(50, Math.max(1, deadline - Date.now())))
-    }
-    throw new Error('Owned managed app did not drain before the cleanup budget')
+    const pid = active.pid
+    await stopManagedIOSProcess({
+      pid,
+      deadline,
+      terminate: (remaining) =>
+        finalizing
+          ? cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
+              timeout: Math.min(3_000, remaining),
+            })
+          : simctl('terminate', simulator, bundleId),
+    })
+    active = undefined
   }
   const wait = async (path, matches = () => true) => {
     const deadline = Date.now() + 45000
