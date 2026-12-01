@@ -1,3 +1,32 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+
+# Install scripts that may run: Electron's binary, esbuild's and node-pty's
+# native builds. Every other package's script stays off.
+allowBuilds:
+  electron: true
+  esbuild: true
+  node-pty: true
+  '@ast-grep/lang-python': false
+  '@nativescript/core': false
+  '@parcel/watcher': false
+  core-js-pure: false
+  electron-winstaller: false
+  nativescript: false
+  protobufjs: false
+  sharp: false
+  unrs-resolver: false
+
+# This exact fork release was reviewed with the deck-renderer migration.
+minimumReleaseAgeExclude:
+  - '@syv-ai/pptx-renderer@1.5.0'
+
+patchedDependencies:
+  'codemirror-markdown-tables@1.0.0': patches/codemirror-markdown-tables@1.0.0.patch
+  'docx-preview@0.4.1': patches/docx-preview@0.4.1.patch
+
+packageExtensions:
+  '@nativescript/webpack@5.0.41':
+    dependencies:
+      typescript: 5.9.3
