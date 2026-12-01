@@ -23,7 +23,7 @@ interface ArchiveLimits {
 
 const MB = 1024 * 1024
 
-/** `RECOMMENDED_ZIP_LIMITS` of `@aiden0z/pptx-renderer`. */
+/** `RECOMMENDED_ZIP_LIMITS` of `@syv-ai/pptx-renderer`. */
 const LIMITS: ArchiveLimits = { maxEntries: 4000, maxEntryBytes: 32 * MB, maxTotalBytes: 256 * MB }
 
 const UNREADABLE = 'It is not an archive that can be unpacked.'
