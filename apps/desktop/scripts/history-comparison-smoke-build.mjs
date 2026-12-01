@@ -12,6 +12,7 @@ if (!['main', 'renderer'].includes(kind) || !root)
 if (kind === 'renderer') {
   await build({
     configFile: false,
+    envDir: false,
     root: desktop,
     base: './',
     plugins: [react(), tailwindcss()],
@@ -28,6 +29,7 @@ if (kind === 'renderer') {
 } else {
   await build({
     configFile: false,
+    envDir: false,
     root: desktop,
     build: {
       ssr: true,
