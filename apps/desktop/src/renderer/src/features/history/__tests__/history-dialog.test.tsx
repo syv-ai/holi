@@ -6,11 +6,35 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openRepo } from '../../../../../main/git'
 import { render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
+import { Provider, createStore } from 'jotai'
+import { activeRemoteAtom } from '@/state/vaults'
 import { HistoryDialog } from '../history-dialog'
 import type { FileCommit, FileHistory } from '../use-file-history'
 
-const { commitQuery } = vi.hoisted(() => ({ commitQuery: vi.fn() }))
-vi.mock('@/lib/trpc', () => ({ trpc: { history: { commit: { query: commitQuery } } } }))
+type ComparisonResult =
+  | { kind: 'text'; before: string; after: string }
+  | { kind: 'unavailable'; reason: 'missing' | 'unsupported' | 'limit' | 'error' }
+
+const { commitQuery, compareQuery } = vi.hoisted(() => ({
+  commitQuery: vi.fn(),
+  compareQuery:
+    vi.fn<
+      (input: {
+        remote: string
+        path: string
+        before: string
+        after: string
+      }) => Promise<ComparisonResult>
+    >(),
+}))
+vi.mock('@/lib/trpc', () => ({
+  trpc: {
+    history: {
+      commit: { query: commitQuery },
+      compareRevisions: { query: compareQuery },
+    },
+  },
+}))
 vi.mock('../commit-view', () => ({
   CommitView: () => <div>Commit diff</div>,
   FolderCommitView: () => <div>Folder diff</div>,
@@ -33,11 +57,16 @@ const history: FileHistory = {
   })),
 }
 
-function dialog(path = 'Team/Retro.app', open = true, sha = target.sha) {
+function dialog(
+  path = 'Team/Retro.app',
+  open = true,
+  sha = target.sha,
+  commits: FileHistory = history,
+) {
   return (
     <HistoryDialog
       path={path}
-      history={history}
+      history={commits}
       authors={[]}
       onRetry={vi.fn()}
       open={open}
@@ -57,6 +86,7 @@ afterEach(async () => {
 beforeEach(() => {
   commitQuery.mockReset()
   commitQuery.mockResolvedValue(target)
+  compareQuery.mockReset()
 })
 
 it('renders metadata returned by a real Git lookup through the history query seam', async () => {
@@ -118,6 +148,91 @@ it('ignores a late lookup after the path changes', async () => {
   expect(await screen.findByRole('heading', { name: 'new path' })).toBeTruthy()
   resolveOld({ ...target, subject: 'stale path' })
   await waitFor(() => expect(screen.queryByRole('heading', { name: 'stale path' })).toBeNull())
+})
+
+it('opens a history entry, preserves its ordinary controls, and compares from a selected revision', async () => {
+  const revisions: FileCommit[] = [
+    { ...target, sha: 'c'.repeat(40), subject: 'selected revision' },
+    { ...target, sha: 'b'.repeat(40), subject: 'earlier revision' },
+  ]
+  const revisionHistory: FileHistory = { kind: 'ready', commits: revisions }
+  compareQuery.mockResolvedValue({ kind: 'text', before: 'old content', after: 'new content' })
+  const store = createStore()
+  store.set(activeRemoteAtom, 'owner/repo')
+  const user = userEvent.setup()
+  render(
+    <Provider store={store}>
+      <HistoryDialog
+        path="notes/readme.md"
+        history={revisionHistory}
+        authors={[]}
+        onRetry={vi.fn()}
+        open
+        onOpenChange={vi.fn()}
+      />
+    </Provider>,
+  )
+
+  await user.click(screen.getByRole('button', { name: /selected revision/ }))
+  expect(screen.getByRole('button', { name: 'Changes' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'File at this commit' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'File at this commit' }))
+  expect(screen.getByText('Commit diff')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Compare revisions' }))
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /earlier revision/ }))
+
+  expect(await screen.findByText('new content')).toBeTruthy()
+  expect(compareQuery).toHaveBeenCalledWith({
+    remote: 'owner/repo',
+    path: 'notes/readme.md',
+    before: revisions[1]!.sha,
+    after: revisions[0]!.sha,
+  })
+})
+
+it('discards a pending comparison when its history dialog closes', async () => {
+  const revisions: FileCommit[] = [
+    { ...target, sha: 'c'.repeat(40), subject: 'selected revision' },
+    { ...target, sha: 'b'.repeat(40), subject: 'earlier revision' },
+  ]
+  const revisionHistory: FileHistory = { kind: 'ready', commits: revisions }
+  let resolveComparison!: (result: ComparisonResult) => void
+  compareQuery.mockReturnValue(new Promise((resolve) => (resolveComparison = resolve)))
+  const store = createStore()
+  store.set(activeRemoteAtom, 'owner/repo')
+  const user = userEvent.setup()
+  const view = render(
+    <Provider store={store}>
+      <HistoryDialog
+        path="notes/readme.md"
+        history={revisionHistory}
+        authors={[]}
+        onRetry={vi.fn()}
+        open
+        onOpenChange={vi.fn()}
+      />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: /selected revision/ }))
+  await user.click(screen.getByRole('button', { name: 'Compare revisions' }))
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /earlier revision/ }))
+
+  view.rerender(
+    <Provider store={store}>
+      <HistoryDialog
+        path="notes/readme.md"
+        history={revisionHistory}
+        authors={[]}
+        onRetry={vi.fn()}
+        open={false}
+        onOpenChange={vi.fn()}
+      />
+    </Provider>,
+  )
+  resolveComparison({ kind: 'text', before: 'late result', after: 'late result' })
+  expect(screen.queryByText('late result')).toBeNull()
 })
 
 it('clears the selected target when closed and reopened', async () => {

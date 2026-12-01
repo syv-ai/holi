@@ -2,7 +2,21 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 
-const { compareQuery } = vi.hoisted(() => ({ compareQuery: vi.fn() }))
+type ComparisonResult =
+  | { kind: 'text'; before: string; after: string }
+  | { kind: 'unavailable'; reason: 'missing' | 'unsupported' | 'limit' | 'error' }
+
+const { compareQuery } = vi.hoisted(() => ({
+  compareQuery:
+    vi.fn<
+      (input: {
+        remote: string
+        path: string
+        before: string
+        after: string
+      }) => Promise<ComparisonResult>
+    >(),
+}))
 vi.mock('@/lib/trpc', () => ({ trpc: { history: { compareRevisions: { query: compareQuery } } } }))
 
 import { render, screen } from '@/test/render'
@@ -39,14 +53,15 @@ const commits: FileCommit[] = [
 
 beforeEach(() => compareQuery.mockReset())
 
-function renderCompare() {
+function renderCompare(path = 'notes/readme.md') {
   const store = createStore()
   store.set(activeRemoteAtom, 'owner/repo')
-  return render(
+  const view = render(
     <Provider store={store}>
-      <CompareView path="notes/readme.md" after={commits[2]!.sha} commits={commits} />
+      <CompareView path={path} after={commits[2]!.sha} commits={commits} />
     </Provider>,
   )
+  return { ...view, store }
 }
 
 it('compares the selected non-adjacent exact endpoints and renders their diff', async () => {
@@ -63,6 +78,21 @@ it('compares the selected non-adjacent exact endpoints and renders their diff', 
     before: commits[0]!.sha,
     after: commits[2]!.sha,
   })
+})
+
+it('keeps a valid empty file distinct from a missing revision', async () => {
+  const user = userEvent.setup()
+  compareQuery.mockResolvedValueOnce({ kind: 'text', before: '', after: 'restored text' })
+  renderCompare()
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Initial version/ }))
+  expect(await screen.findByText('restored text')).toBeTruthy()
+  expect(screen.queryByText('Comparison unavailable')).toBeNull()
+
+  compareQuery.mockResolvedValueOnce({ kind: 'unavailable', reason: 'missing' })
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Intermediate edit/ }))
+  expect(await screen.findByText('Comparison unavailable')).toBeTruthy()
 })
 
 it('distinguishes unchanged content, unavailable revisions, and retryable failures', async () => {
@@ -86,4 +116,54 @@ it('distinguishes unchanged content, unavailable revisions, and retryable failur
   await user.click(screen.getByRole('button', { name: /retry/i }))
   expect(await screen.findByText('new')).toBeTruthy()
   view.unmount()
+})
+
+it('ignores a prior endpoint response when the selected revision changes', async () => {
+  let resolveFirst!: (result: ComparisonResult) => void
+  compareQuery
+    .mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)))
+    .mockResolvedValueOnce({ kind: 'text', before: 'current before', after: 'current after' })
+  const user = userEvent.setup()
+  renderCompare()
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Initial version/ }))
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Intermediate edit/ }))
+  expect(await screen.findByText('current after')).toBeTruthy()
+
+  resolveFirst({ kind: 'text', before: 'stale before', after: 'stale after' })
+  expect(screen.queryByText('stale after')).toBeNull()
+  expect(screen.getByText('current after')).toBeTruthy()
+})
+
+it('rejects responses from an old path and an A-to-B-to-A vault transition', async () => {
+  let resolvePath!: (result: ComparisonResult) => void
+  let resolveVault!: (result: ComparisonResult) => void
+  compareQuery
+    .mockReturnValueOnce(new Promise((resolve) => (resolvePath = resolve)))
+    .mockResolvedValueOnce({ kind: 'text', before: 'new path', after: 'path result' })
+  const user = userEvent.setup()
+  const view = renderCompare()
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Initial version/ }))
+
+  view.rerender(
+    <Provider store={view.store}>
+      <CompareView path="notes/renamed.md" after={commits[2]!.sha} commits={commits} />
+    </Provider>,
+  )
+  expect(await screen.findByText('path result')).toBeTruthy()
+  resolvePath({ kind: 'text', before: 'stale path', after: 'stale path result' })
+  expect(screen.queryByText('stale path result')).toBeNull()
+
+  compareQuery
+    .mockReturnValueOnce(new Promise((resolve) => (resolveVault = resolve)))
+    .mockResolvedValueOnce({ kind: 'text', before: 'current vault', after: 'vault result' })
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Intermediate edit/ }))
+  view.store.set(activeRemoteAtom, 'other/repo')
+  view.store.set(activeRemoteAtom, 'owner/repo')
+  expect(await screen.findByText('vault result')).toBeTruthy()
+  resolveVault({ kind: 'text', before: 'stale vault', after: 'stale vault result' })
+  expect(screen.queryByText('stale vault result')).toBeNull()
 })
