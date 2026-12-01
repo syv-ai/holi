@@ -152,14 +152,16 @@ jobs:
         id: libgit2-prepare
         run: |
           started=$(node -p 'Date.now()')
-          node --input-type=module -e '
-            import { runCommand } from "./apps/mobile/scripts/host-checks.mjs";
+          mkdir -p "$HOLI_IOS_ARTIFACTS"
+          pnpm --filter @holi/mobile exec node --import tsx --input-type=module -e '
+            import { runCommand } from "./scripts/host-checks.mjs";
             const deadline = Number(process.env.HOLI_IOS_WORK_DEADLINE_MS);
             const remaining = deadline - Date.now();
             if (!Number.isFinite(deadline) || remaining <= 4000) throw new Error("Native work deadline expired before libgit2 preparation");
             delete process.env.HOLI_IOS_WORK_DEADLINE_MS;
-            await runCommand(process.execPath, ["apps/mobile/scripts/build-libgit2-ios.mjs"], {
+            await runCommand(process.execPath, ["scripts/build-libgit2-ios.mjs"], {
               cwd: process.cwd(),
+              log: `${process.env.HOLI_IOS_ARTIFACTS}/libgit2-prepare.log`,
               timeout: remaining - 4000,
               killGrace: 2000,
               drainProcessGroup: true,
