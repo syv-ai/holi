@@ -8,7 +8,7 @@ import { googleReconnectNeeded, isUncertainGoogleWrite, type GoogleApi } from '.
 import { attachEventFiles, checkEventFileAccess, eventAttachments } from './event-attachments'
 import { isDriveFileId } from '../shared/drive-files'
 import type { PermissionReceipts } from './permission-receipts'
-import type { EventAttachmentTarget } from '../shared/event-attachments'
+import type { AttachEventFilesResult, EventAttachmentTarget } from '../shared/event-attachments'
 
 const LIMIT = 5_000_000
 const DRIVE = 'https://www.googleapis.com/drive/v3/files'
@@ -47,6 +47,7 @@ export type LocalEventUploadStatus = {
   cancelled: boolean
   reconnect: boolean
   message: string | null
+  accessCheck?: AttachEventFilesResult
 }
 
 const targetKey = (target: EventAttachmentTarget, remote: string) =>
@@ -58,28 +59,50 @@ const secretPath = (path: string) => {
 
 /** Owns one explicitly staged file at a time per event. Upload dispatch is journaled first
  * and is never replayed; status only reads Drive and Calendar. */
-export function createLocalEventUploads(userData: string, receipts: PermissionReceipts) {
+export function createLocalEventUploads(
+  userData: string,
+  receipts: PermissionReceipts,
+  persistenceFault?: (stage: 'before-write' | 'before-rename' | 'after-rename') => Promise<void>,
+) {
   const journals = new Map<string, Journal>()
   const staged = new Map<string, Staged>()
   const busy = new Set<string>()
   const controllers = new Map<string, AbortController>()
   const cancelRequested = new Set<string>()
+  const activation = new AbortController()
   let retired = false
   const picking = new Set<string>()
   const inFlight = new Set<Promise<unknown>>()
   const journalPath = (id: string) => join(userData, `google-local-event-upload-${id}.json`)
+  const untilActive = <T>(work: Promise<T>) =>
+    Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        if (activation.signal.aborted)
+          reject(new Error('Google file uploads are no longer available.'))
+        else
+          activation.signal.addEventListener(
+            'abort',
+            () => reject(new Error('Google file uploads are no longer available.')),
+            { once: true },
+          )
+      }),
+    ])
 
   async function persist(journal: Journal) {
     const path = journalPath(journal.operationId)
     const temp = `${path}.${randomUUID()}.tmp`
     let file: Awaited<ReturnType<typeof open>> | undefined
     try {
+      await persistenceFault?.('before-write')
       file = await open(temp, 'wx', 0o600)
       await file.writeFile(JSON.stringify(journal))
       await file.sync()
       await file.close()
       file = undefined
+      await persistenceFault?.('before-rename')
       await rename(temp, path)
+      await persistenceFault?.('after-rename')
       if (process.platform !== 'win32') {
         const dir = await open(userData, 'r')
         try {
@@ -89,6 +112,14 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
         }
       }
       journals.set(journal.operationId, journal)
+    } catch (error) {
+      journals.delete(journal.operationId)
+      try {
+        await load(journal.operationId)
+      } catch {
+        // The disk record remains the only recovery authority.
+      }
+      throw error
     } finally {
       await file?.close().catch(() => undefined)
       await unlink(temp).catch(() => {})
@@ -181,23 +212,10 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
     try {
       await validate()
       if (retired) throw new Error('Google file uploads are no longer available.')
-      const selectedPath = await pick()
+      const selectedPath = await untilActive(pick())
       if (retired) throw new Error('Google file uploads are no longer available.')
       await validate()
       if (selectedPath === null) return null
-      const existing = await readdir(userData)
-      for (const name of existing.filter(
-        (entry) => entry.startsWith('google-local-event-upload-') && entry.endsWith('.json'),
-      )) {
-        const prior = await load(name.slice('google-local-event-upload-'.length, -'.json'.length))
-        if (
-          prior &&
-          targetKey(prior.target, prior.remote) === key &&
-          ['possible', 'unknown'].includes(prior.upload)
-        ) {
-          throw new Error('Resolve the earlier uncertain upload before choosing another file.')
-        }
-      }
       let canonicalPath: string
       try {
         canonicalPath = await realpath(selectedPath)
@@ -292,7 +310,7 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
     bindingRevision: string,
     validate: () => Promise<void>,
   ): Promise<{ operationId: string; name: string; size: number; mimeType: string } | null> {
-    const work = chooseImpl(remote, target, pick, bindingRevision, validate)
+    const work = untilActive(chooseImpl(remote, target, pick, bindingRevision, validate))
     inFlight.add(work)
     void work.finally(() => inFlight.delete(work)).catch(() => undefined)
     return work
@@ -319,6 +337,8 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       ? AbortSignal.any([requestSignal, controller.signal])
       : controller.signal
     let uploadResponseReceived = false
+    let dispatchReservationAttempted = false
+    let dispatchReservationPersisted = false
     try {
       let journal = await load(operationId)
       if (
@@ -332,7 +352,8 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
         )
       if (journal.upload === 'possible')
         return status({ ...journal, phase: 'unknown', upload: 'unknown' })
-      if (journal.upload === 'unknown') return status(journal)
+      if (journal.upload === 'unknown')
+        return (await statusFor(remote, target, api, validate, validateDrive)) ?? status(journal)
       if (journal.upload === 'confirmed') {
         return journal.attachment
           ? status(journal)
@@ -356,7 +377,9 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       if (!isDriveFileId(driveId))
         throw new Error('Google did not provide a valid Drive file ID; nothing was uploaded.')
       journal = { ...journal, driveId, phase: 'dispatching', upload: 'possible' }
+      dispatchReservationAttempted = true
       await persist(journal)
+      dispatchReservationPersisted = true
       const boundary = `holi-${randomUUID()}`
       const metadata = JSON.stringify({
         id: driveId,
@@ -416,6 +439,24 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       return status(journal)
     } catch (error) {
       const journal = await load(operationId).catch(() => null)
+      if (
+        journal?.upload === 'not-started' &&
+        (cancelRequested.has(operationId) || dispatchReservationAttempted)
+      ) {
+        await staged.get(operationId)?.close()
+        staged.delete(operationId)
+        try {
+          await persist({
+            ...journal,
+            phase: 'unknown',
+            upload: 'not-started',
+            cancelled: true,
+          })
+        } catch {
+          journals.set(operationId, { ...journal, phase: 'unknown', upload: 'unknown' })
+          throw new Error('Local upload storage is uncertain; this selection is blocked.')
+        }
+      }
       if (journal?.upload === 'possible') {
         if (isUncertainGoogleWrite(error) || uploadResponseReceived) {
           const uncertain = {
@@ -441,6 +482,16 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
             upload: 'not-started',
             cancelled: true,
           })
+        } else if (dispatchReservationAttempted && !dispatchReservationPersisted) {
+          const uncertain = { ...journal, phase: 'unknown' as const, upload: 'unknown' as const }
+          try {
+            await persist(uncertain)
+          } catch {
+            journals.set(operationId, uncertain)
+            await staged.get(operationId)?.close()
+            staged.delete(operationId)
+            throw new Error('Local upload storage is uncertain; this selection is blocked.')
+          }
         } else {
           await persist({ ...journal, driveId: undefined, phase: 'staged', upload: 'not-started' })
         }
@@ -510,10 +561,10 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       .sort((a, b) => b.createdAt - a.createdAt)[0]
     if (!journal) return null
     let current = journal
-    if (busy.has(targetKey(target, remote))) return status(current, undefined, undefined, true)
+    const active = busy.has(targetKey(target, remote))
+    if (active) return status(current, undefined, undefined, true)
     if (current.upload === 'possible') {
-      if (busy.has(targetKey(target, remote))) return status(current)
-      return status({ ...current, phase: 'unknown', upload: 'unknown' })
+      current = { ...current, phase: 'unknown', upload: 'unknown' }
     }
     if (current.upload === 'unknown' && current.driveId) {
       try {
@@ -539,33 +590,28 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
           return status(current, null, 'Reconnect Google to check whether the file reached Drive.')
       }
     }
-    if (current.upload === 'confirmed' && current.driveId && !current.attachment) {
+    if (current.upload === 'confirmed' && current.driveId) {
       try {
-        const attachment = await checkEventFileAccess(
+        const accessCheck = await checkEventFileAccess(
           api,
           current.target,
           [current.driveId],
           validate,
-          {
-            receipts,
-            validateDrive,
-          },
+          { receipts, validateDrive },
         )
-        return status({ ...current, attachment })
+        return status(current, undefined, accessCheck.message, false, accessCheck)
       } catch (error) {
         const reconnect = googleReconnectNeeded(error)
-        return status({
-          ...current,
-          attachment: {
-            attachments: [],
-            attachmentStatus: 'unknown',
-            sharing: [],
-            message: reconnect
-              ? 'Reconnect Google, then retry the read-only Calendar and Drive access check.'
-              : 'The read-only Calendar and Drive check failed; retry it before continuing.',
-            ...(reconnect ? { reconnect: true } : {}),
-          },
-        })
+        const accessCheck: AttachEventFilesResult = {
+          attachments: [],
+          attachmentStatus: 'unknown',
+          sharing: [],
+          message: reconnect
+            ? 'Reconnect Google, then retry the read-only Calendar and Drive access check.'
+            : 'The read-only Calendar and Drive check failed; retry it before continuing.',
+          ...(reconnect ? { reconnect: true } : {}),
+        }
+        return status(current, undefined, accessCheck.message, false, accessCheck)
       }
     }
     return status(current)
@@ -600,6 +646,7 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       : null,
     messageOverride?: string,
     pendingOverride?: boolean,
+    accessCheck?: AttachEventFilesResult,
   ): LocalEventUploadStatus {
     return {
       operationId: journal.operationId,
@@ -607,13 +654,14 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
       size: journal.size,
       upload: journal.upload,
       phase: journal.phase,
-      pending: pendingOverride ?? ['dispatching', 'attaching'].includes(journal.phase),
+      pending: pendingOverride ?? false,
       cancelled:
         journal.cancelled === true ||
         (journal.upload === 'not-started' && journal.phase === 'unknown'),
       reconnect: messageOverride?.startsWith('Reconnect') ?? false,
       attachment: journal.attachment ?? null,
       driveUrl,
+      ...(accessCheck ? { accessCheck } : {}),
       message:
         messageOverride ??
         (journal.upload === 'unknown'
@@ -647,6 +695,7 @@ export function createLocalEventUploads(userData: string, receipts: PermissionRe
   async function dispose() {
     if (retired) return
     retired = true
+    activation.abort()
     for (const controller of controllers.values())
       controller.abort(new Error('Google plugin stopped.'))
     await Promise.all([...inFlight].map((work) => work.catch(() => undefined)))
