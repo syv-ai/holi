@@ -39,10 +39,6 @@ vi.mock('@/lib/trpc', () => ({
     },
   },
 }))
-vi.mock('../commit-view', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../commit-view')>()
-  return { ...actual, FolderCommitView: () => <div>Folder diff</div> }
-})
 
 const target: FileCommit = {
   sha: 'a'.repeat(40),
@@ -280,7 +276,13 @@ it('keeps folder commits on the per-file folder presentation', async () => {
       />
     </Provider>,
   )
-  expect(await screen.findByText('Folder diff')).toBeTruthy()
+  expect(await screen.findByText('removed line')).toBeTruthy()
+  expect(screen.getByText('added line')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Compare revisions' })).toBeNull()
+  expect(fileDiffQuery).toHaveBeenCalledWith({
+    path: 'Team/Retro.app/README.md',
+    sha: target.sha,
+  })
 })
 
 it('clears the selected target when closed and reopened', async () => {
