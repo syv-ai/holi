@@ -259,22 +259,13 @@ async function capture(name: string, expectedTheme: 'light' | 'dark') {
       const rect = element.getBoundingClientRect()
       return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === 'visible'
     }
-    const contrast = (foreground, background) => {
+    const contrast = (foreground, background, backing = background) => {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
       const context = canvas.getContext('2d', { willReadFrequently: true })
       if (!context) throw Error('Unable to evaluate rendered color contrast')
-      context.fillStyle = background
+      context.fillStyle = backing
       context.fillRect(0, 0, 1, 1)
-      context.fillStyle = foreground
-      context.fillRect(0, 0, 1, 1)
-      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
-      const [r, g, b] = [red, green, blue].map((value) => {
-        const channel = value / 255
-        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
-      })
-      const foregroundLuminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-      context.clearRect(0, 0, 1, 1)
       context.fillStyle = background
       context.fillRect(0, 0, 1, 1)
       const [bgRed, bgGreen, bgBlue] = context.getImageData(0, 0, 1, 1).data
@@ -283,6 +274,14 @@ async function capture(name: string, expectedTheme: 'light' | 'dark') {
         return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
       })
       const backgroundLuminance = 0.2126 * br + 0.7152 * bg + 0.0722 * bb
+      context.fillStyle = foreground
+      context.fillRect(0, 0, 1, 1)
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
+      const [r, g, b] = [red, green, blue].map((value) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      const foregroundLuminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
       return (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) /
         (Math.min(foregroundLuminance, backgroundLuminance) + 0.05)
     }
@@ -328,7 +327,7 @@ async function capture(name: string, expectedTheme: 'light' | 'dark') {
         if (contrast(sample.dialog.foreground, sample.dialog.background) < 4.5)
           throw Error('Rendered dialog text is not readable against its background')
         for (const control of sample.controls) {
-          if (contrast(control.foreground, control.background) < 4.5)
+          if (contrast(control.foreground, control.background, sample.dialog.background) < 4.5)
             throw Error('Rendered dialog control text is not readable against its background')
         }
         await new Promise((resolve) => requestAnimationFrame(() => resolve()))
