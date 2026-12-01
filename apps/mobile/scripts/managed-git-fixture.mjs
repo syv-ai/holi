@@ -222,7 +222,32 @@ export async function createManagedGitFixture(parent) {
     listenerSockets.add(socket)
     socket.on('close', () => listenerSockets.delete(socket))
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    await new Promise((resolve, reject) => {
+      const onError = (error) => {
+        server.removeListener('listening', onListening)
+        reject(error)
+      }
+      const onListening = () => {
+        server.removeListener('error', onError)
+        resolve()
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(0, '127.0.0.1')
+    })
+  } catch (error) {
+    for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
+    try {
+      await new Promise((resolve, reject) =>
+        collector.close((closeError) => (closeError ? reject(closeError) : resolve())),
+      )
+      await rm(key, { force: true })
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Managed Git listener setup rollback failed')
+    }
+    throw error
+  }
   const port = server.address().port
   const origin = `https://127.0.0.1:${port}`
   let available = true
@@ -312,13 +337,46 @@ export async function createManagedGitFixture(parent) {
       return backendFailures
     },
     async close() {
-      for (const child of children) {
+      const owned = [...children]
+      for (const child of owned) {
         try {
           process.kill(-child.pid, 'SIGTERM')
         } catch (error) {
           if (error.code !== 'ESRCH') throw error
         }
       }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      const groupAlive = (child) => {
+        try {
+          process.kill(-child.pid, 0)
+          return true
+        } catch (error) {
+          if (error.code === 'ESRCH') return false
+          throw error
+        }
+      }
+      if (owned.some(groupAlive)) {
+        for (const child of owned) {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch (error) {
+            if (error.code !== 'ESRCH') throw error
+          }
+        }
+      }
+      await Promise.all(
+        owned.map(
+          (child) =>
+            new Promise((resolve) => {
+              if (child.exitCode !== null || child.signalCode !== null) return resolve()
+              child.once('close', resolve)
+            }),
+        ),
+      )
+      const drainDeadline = Date.now() + 1000
+      while (owned.some(groupAlive) && Date.now() < drainDeadline)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      if (owned.some(groupAlive)) throw new Error('Managed Git backend process group did not drain')
       for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
       await Promise.all(
         [...(available ? [server] : []), collector].map(

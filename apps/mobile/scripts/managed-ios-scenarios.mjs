@@ -230,7 +230,7 @@ export async function runManagedIOSScenarios({
   command,
   signal,
 }) {
-  const fixture = await createManagedGitFixture(artifacts)
+  let fixture
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
   const requestPath = join(documents, `managed-request-${runId}.json`)
@@ -251,7 +251,7 @@ export async function runManagedIOSScenarios({
     ordinal = 0
   const simctl = (...args) => command('xcrun', ['simctl', ...args])
   const closeFixture = async () => {
-    if (fixtureClosed) return
+    if (fixtureClosed || !fixture) return
     await fixture.close()
     fixtureClosed = true
   }
@@ -422,6 +422,7 @@ export async function runManagedIOSScenarios({
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
   try {
+    fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
     const target = targetFor('selected')
     const unrelatedBefore = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main')
@@ -1722,7 +1723,10 @@ export async function runManagedIOSScenarios({
         metadataOnlyPaths,
         deaths,
         roots: [...ownedRoots],
-        http: { requests: fixture.requests, backendFailures: fixture.backendFailures },
+        http: {
+          requests: fixture?.requests ?? [],
+          backendFailures: fixture?.backendFailures ?? 0,
+        },
         stop: () => stop({ finalizing: true }),
         closeFixture,
         removeRequest,
@@ -1763,7 +1767,11 @@ export async function runManagedIOSScenarios({
     if (primaryFailure && cleanupFailures.length)
       console.error('Managed cleanup failures after primary error:', cleanupFailures)
   }
-  if (cleanupFailures.length)
+  if (cleanupFailures.length) {
+    await rm(join(artifacts, 'managed-proof.json'), { force: true }).catch((error) =>
+      cleanupFailures.push(error),
+    )
     throw new AggregateError(cleanupFailures, 'Managed scenario cleanup failed')
+  }
   return proof
 }

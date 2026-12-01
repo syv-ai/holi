@@ -667,6 +667,27 @@ test('host command failures and timeouts cannot pass', async () => {
     runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { timeout: 50 }),
     /Timed out/,
   )
+  const deadline = new AbortController()
+  const timer = setTimeout(
+    () => deadline.abort(Object.assign(new Error('workflow deadline'), { timedOut: true })),
+    50,
+  )
+  try {
+    await assert.rejects(
+      runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        signal: deadline.signal,
+      }),
+      (error) => error.timedOut === true,
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+  const expired = new AbortController()
+  expired.abort(Object.assign(new Error('workflow deadline'), { timedOut: true }))
+  await assert.rejects(
+    runCommand(process.execPath, ['-e', 'process.exit(0)'], { signal: expired.signal }),
+    (error) => error.timedOut === true,
+  )
 })
 
 test.skipIf(process.platform === 'win32')(

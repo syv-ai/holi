@@ -52,15 +52,47 @@ const artifacts = process.env.HOLI_IOS_ARTIFACTS
   : await mkdtemp('/tmp/holi-265-ios-')
 await mkdir(artifacts, { recursive: true })
 const runId = randomUUID()
+const startedAt = Date.now()
+const workBudgetMs = 15 * 60_000
+const finalizationBudgetMs = 2 * 60_000
+const workDeadline = startedAt + workBudgetMs
 const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
 const controller = new AbortController()
-const interrupt = () => controller.abort()
+const deadlineController = new AbortController()
+let externalInterruption = false
+const interrupt = () => {
+  externalInterruption = true
+  controller.abort(Object.assign(new Error('iOS workflow interrupted'), { interrupted: true }))
+}
+const deadlineTimer = setTimeout(
+  () => {
+    deadlineController.abort(
+      Object.assign(new Error('iOS workflow work deadline expired'), { timedOut: true }),
+    )
+  },
+  Math.max(0, workDeadline - Date.now()),
+)
+deadlineTimer.unref()
 process.once('SIGINT', interrupt)
 process.once('SIGTERM', interrupt)
-const command = (exe, args, options = {}) =>
-  runCommand(exe, args, { cwd, signal: controller.signal, ...options })
+const workSignal = AbortSignal.any([controller.signal, deadlineController.signal])
+const command = (exe, args, options = {}) => {
+  const remaining = workDeadline - Date.now()
+  if (remaining <= 0) {
+    const error = Object.assign(new Error('iOS workflow work deadline expired'), { timedOut: true })
+    deadlineController.abort(error)
+    return Promise.reject(error)
+  }
+  const timeout = options.timeout === undefined ? remaining : Math.min(options.timeout, remaining)
+  return runCommand(exe, args, {
+    cwd,
+    ...options,
+    timeout,
+    signal: Object.hasOwn(options, 'signal') ? options.signal : workSignal,
+  })
+}
 const simctl = (...args) => command('xcrun', ['simctl', ...args])
 let simulator
 let canonicalContainer
@@ -69,6 +101,8 @@ const appPids = []
 const cleanupFailures = []
 const cleanupReceipt = []
 let managedScenariosStarted = false
+let primaryError
+let cleanupStartedAt
 try {
   await phaseReceipts.start('toolchain-setup')
   const xcode = await command('xcodebuild', ['-version'])
@@ -156,7 +190,7 @@ try {
     artifacts,
     runId,
     command,
-    signal: controller.signal,
+    signal: workSignal,
     metadata: { xcode, runtime: runtime.identifier, deviceType },
   })
   await phaseReceipts.finish()
@@ -196,7 +230,7 @@ try {
         )
       },
       5_000,
-      { signal: controller.signal },
+      { signal: workSignal },
     )
   }
   await simctl('status_bar', simulator, 'override', '--time', '9:41')
@@ -361,7 +395,7 @@ try {
       } catch (error) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
       }
-      await sleep(100, undefined, { signal: controller.signal })
+      await sleep(100, undefined, { signal: workSignal })
     }
     throw Object.assign(new Error(`Timed out waiting for owned evidence: ${path}`), {
       timedOut: true,
@@ -848,7 +882,7 @@ try {
       artifacts,
       runId,
       command,
-      signal: controller.signal,
+      signal: workSignal,
     })
     await writeFile(
       join(artifacts, 'acceptance.json'),
@@ -878,12 +912,17 @@ try {
   }
   await phaseReceipts.finish()
 } catch (error) {
-  const outcome = phaseOutcomeForError(error, controller.signal.aborted)
-  await phaseReceipts.failActive(outcome).catch(() => {})
+  primaryError = error
+  const outcome = phaseOutcomeForError(error, externalInterruption)
+  await phaseReceipts.failActive(outcome).catch((receiptError) => {
+    cleanupFailures.push(`Phase failure receipt: ${String(receiptError)}`)
+  })
   await writeFile(
     join(artifacts, 'failure.json'),
     JSON.stringify({ outcome, error: String(error), appPids }, null, 2),
-  )
+  ).catch((receiptError) => {
+    cleanupFailures.push(`iOS failure receipt: ${String(receiptError)}`)
+  })
   if (simulator && canonicalContainer) {
     try {
       await runCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], { timeout: 10_000 })
@@ -913,6 +952,8 @@ try {
       await writeFile(
         join(artifacts, 'console-capture-error.json'),
         JSON.stringify({ error: String(captureError) }),
+      ).catch((receiptError) =>
+        cleanupFailures.push(`Console diagnostic receipt: ${String(receiptError)}`),
       )
     }
   }
@@ -938,11 +979,15 @@ try {
         }),
       ],
       join(artifacts, 'failure-files.json'),
+    ).catch((captureError) =>
+      cleanupFailures.push(`Failure filesystem diagnostics: ${String(captureError)}`),
     )
   }
   console.error(`iOS compatibility failed. Evidence: ${artifacts}`)
   throw error
 } finally {
+  cleanupStartedAt = Date.now()
+  clearTimeout(deadlineTimer)
   // Never enumerate/delete other devices. Even an interrupted run cleans its own device.
   try {
     await phaseReceipts.start('cleanup')
@@ -966,7 +1011,21 @@ try {
   }
   if (simulator) {
     try {
-      const failures = await cleanupSimulator({ simulator, artifacts })
+      const failures = await cleanupSimulator({
+        simulator,
+        artifacts,
+        command: (exe, args, options = {}) => {
+          const remaining = Math.max(
+            1,
+            startedAt + workBudgetMs + finalizationBudgetMs - Date.now(),
+          )
+          return runCommand(exe, args, {
+            cwd,
+            ...options,
+            timeout: Math.min(options.timeout ?? remaining, remaining),
+          })
+        },
+      })
       cleanupFailures.push(...failures)
       cleanupReceipt.push({
         resource: 'simulator',
@@ -988,7 +1047,13 @@ try {
   process.removeListener('SIGINT', interrupt)
   process.removeListener('SIGTERM', interrupt)
   try {
-    await phaseReceipts.finish({ outcome: cleanupFailures.length ? 'failed' : 'completed' })
+    await phaseReceipts.finish({
+      outcome: primaryError
+        ? phaseOutcomeForError(primaryError, externalInterruption)
+        : cleanupFailures.length
+          ? 'failed'
+          : 'completed',
+    })
   } catch (error) {
     cleanupFailures.push(`Phase receipt cleanup: ${String(error)}`)
   }
@@ -997,13 +1062,18 @@ try {
       const managedCleanup = JSON.parse(
         await readFile(join(artifacts, 'managed-cleanup.json'), 'utf8'),
       )
+      const status = managedCleanup.resources.every(({ status }) => status === 'confirmed')
+        ? 'confirmed'
+        : managedCleanup.resources.some(({ status }) => status === 'failed')
+          ? 'failed'
+          : 'unconfirmed'
       cleanupReceipt.push({
         resource: 'managed-ios-resources',
-        status: managedCleanup.resources.every(({ status }) => status === 'confirmed')
-          ? 'confirmed'
-          : 'failed',
+        status,
         resources: managedCleanup.resources,
       })
+      if (status !== 'confirmed')
+        cleanupFailures.push('Managed iOS resource cleanup was not confirmed')
     } catch (error) {
       cleanupReceipt.push({
         resource: 'managed-ios-resources',
@@ -1012,10 +1082,49 @@ try {
       })
     }
   }
+  if (
+    cleanupFailures.length ||
+    primaryError ||
+    cleanupReceipt.some(({ status }) => status !== 'confirmed')
+  ) {
+    for (const name of ['acceptance.json', 'managed-proof.json']) {
+      try {
+        await rm(join(artifacts, name), { force: true })
+      } catch (error) {
+        cleanupFailures.push(`Could not remove success artifact ${name}: ${String(error)}`)
+      }
+    }
+  }
+  if (cleanupReceipt.some(({ status }) => status !== 'confirmed'))
+    cleanupFailures.push('Whole-run cleanup includes an unconfirmed resource')
   try {
     await writeFile(
       join(artifacts, 'whole-run-cleanup.json'),
-      JSON.stringify({ runId, finishedAt: Date.now(), resources: cleanupReceipt }, null, 2),
+      JSON.stringify(
+        {
+          runId,
+          startedAt,
+          finishedAt: Date.now(),
+          outcome: primaryError
+            ? phaseOutcomeForError(primaryError, externalInterruption)
+            : cleanupFailures.length
+              ? 'failed'
+              : 'completed',
+          budget: {
+            workMs: workBudgetMs,
+            finalizationMs: finalizationBudgetMs,
+            workDeadline,
+            cleanupStartedAt,
+            cleanupDeadline: startedAt + workBudgetMs + finalizationBudgetMs,
+            cleanupDurationMs: Date.now() - cleanupStartedAt,
+            exhausted: Date.now() > startedAt + workBudgetMs + finalizationBudgetMs,
+          },
+          cleanupFailures: cleanupFailures.map(String),
+          resources: cleanupReceipt,
+        },
+        null,
+        2,
+      ),
     )
   } catch (error) {
     cleanupFailures.push(`Whole-run cleanup receipt: ${String(error)}`)
@@ -1023,7 +1132,13 @@ try {
   if (cleanupFailures.length)
     console.error(`Simulator cleanup failed: ${cleanupFailures.join('\n')}`)
 }
-if (cleanupFailures.length) throw new Error('Simulator cleanup did not complete')
+if (cleanupFailures.length) {
+  const cleanupError = new Error('Simulator cleanup did not complete')
+  throw primaryError
+    ? new AggregateError([primaryError, cleanupError], 'iOS run failed and cleanup was incomplete')
+    : cleanupError
+}
+if (primaryError) throw primaryError
 
 if (!workingCopyOnly) {
   const managedProofPath = join(artifacts, 'managed-proof.json')
