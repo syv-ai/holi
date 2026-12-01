@@ -36,8 +36,24 @@ interface Recovery {
   submission: AttachmentSubmission | null
   accessCheck: AttachmentAccessCheck | null
   unconfirmedFiles: DriveFileChoice[]
-  pending?: 'submit' | 'check'
+  pending?: 'submit' | 'check' | 'local-choose' | 'local-review' | 'local-submit' | 'local-check'
+  localStatus?: LocalUploadStatus | null
+  localStatusError?: unknown
   checkError: { cause: unknown; files: readonly DriveFileChoice[] } | null
+}
+
+type LocalUploadStatus = {
+  operationId: string
+  name: string
+  size: number
+  upload: 'not-started' | 'possible' | 'confirmed' | 'unknown'
+  attachment?: AttachEventFilesResult | null
+  driveUrl: string | null
+  phase: 'staged' | 'dispatching' | 'uploaded' | 'attaching' | 'complete' | 'unknown'
+  pending: boolean
+  cancelled: boolean
+  reconnect: boolean
+  message: string | null
 }
 
 // Settings parks Calendar and unmounts the card content. Keep only recovery,
@@ -124,15 +140,25 @@ export function EventAttachments({
   const recovery = useAtomValue(recoveryAtom).get(key)
   const submission = recovery?.submission ?? null
   const accessCheck = recovery?.accessCheck ?? null
-  const busy = recovery?.pending === 'submit'
+  const busy = recovery?.pending === 'submit' || recovery?.pending === 'local-submit'
   const checking = recovery?.pending === 'check'
+  const localBusy =
+    recovery?.pending?.startsWith('local-') === true && recovery.pending !== 'local-review'
   const checkError = recovery?.checkError ?? null
   const saveRecovery = (next: Recovery) => {
     store.set(recoveryAtom, (previous) => new Map(previous).set(key, next))
   }
+  const finishLocalPending = () => {
+    const current = store.get(recoveryAtom).get(key)
+    if (!current?.pending?.startsWith('local-') || current.pending === 'local-review') return
+    const { pending: _pending, ...rest } = current
+    store.set(recoveryAtom, (previous) => new Map(previous).set(key, rest))
+  }
   // Guard against a second click or another view of the same event, including
   // while the original card is hidden and the request is still in flight.
-  const canStart = () => !recovery?.pending && store.get(recoveryAtom).get(key) === recovery
+  const canStart = (includeLocalReview = false) =>
+    (!recovery?.pending || (includeLocalReview && recovery.pending === 'local-review')) &&
+    store.get(recoveryAtom).get(key) === recovery
 
   const headingId = useId()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -152,25 +178,39 @@ export function EventAttachments({
     size: number
     mimeType: string
   } | null>(null)
-  const [localResult, setLocalResult] = useState<{
-    operationId: string
-    name: string
-    size: number
-    upload: 'not-started' | 'possible' | 'confirmed' | 'unknown'
-    attachment?: AttachEventFilesResult | null
-    driveUrl: string | null
-    message: string | null
-  } | null>(null)
-  const [localBusy, setLocalBusy] = useState(false)
+  const localResult = recovery?.localStatus ?? null
+  const [localStatusError, setLocalStatusError] = useState<unknown>(null)
+  const operationRef = useRef<string | null>(null)
+  const currentRevision = useRef(accountRevision)
+  const currentAccountRef = useRef(currentAccount)
+  currentAccountRef.current = currentAccount
+  const mounted = useRef(true)
 
   useEffect(() => {
     if (!currentAccount) return
     let current = true
     void googleCap.localEventFileStatus(remote, { expectedAccountSub, calendarId, eventId }).then(
       (status) => {
-        if (current && status) setLocalResult(status)
+        if (!current || store.get(googleAccountRevisionAtom) !== accountRevision) return
+        if (status) {
+          const previous = store.get(recoveryAtom).get(key)
+          store.set(recoveryAtom, (entries) =>
+            new Map(entries).set(key, {
+              ...previous,
+              submission: previous?.submission ?? null,
+              accessCheck: previous?.accessCheck ?? null,
+              unconfirmedFiles: previous?.unconfirmedFiles ?? [],
+              checkError: previous?.checkError ?? null,
+              localStatus: status,
+            } as Recovery),
+          )
+        }
+        setLocalStatusError(null)
       },
-      () => undefined,
+      (error: unknown) => {
+        if (current && store.get(googleAccountRevisionAtom) === accountRevision)
+          setLocalStatusError(error)
+      },
     )
     const accept = (read: Read) => {
       if (current) setSnapshot({ read, submission, accessCheck, checkError, accountRevision })
@@ -193,74 +233,244 @@ export function EventAttachments({
     checkError,
     currentAccount,
     accountRevision,
+    store,
+    key,
   ])
 
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    const operationId = operationRef.current
+    if (operationId && currentRevision.current !== accountRevision)
+      void googleCap
+        .cancelLocalEventFile(remote, {
+          expectedAccountSub,
+          calendarId,
+          eventId,
+          operationId,
+        })
+        .catch(() => undefined)
+    if (currentRevision.current !== accountRevision) {
+      setLocalSelection(null)
+      operationRef.current = null
+      const recovery = store.get(recoveryAtom).get(key)
+      if (recovery?.pending === 'local-review') {
+        const { pending: _pending, ...rest } = recovery
+        store.set(recoveryAtom, (previous) => new Map(previous).set(key, rest))
+      }
+    }
+    currentRevision.current = accountRevision
+  }, [accountRevision, remote, expectedAccountSub, calendarId, eventId, store, key])
+
+  useEffect(
+    () => () => {
+      const operationId = operationRef.current
+      if (!operationId) return
+      void googleCap
+        .cancelLocalEventFile(remote, {
+          expectedAccountSub,
+          calendarId,
+          eventId,
+          operationId,
+        })
+        .catch(() => undefined)
+      const current = store.get(recoveryAtom).get(key)
+      if (current?.pending === 'local-review') {
+        const { pending: _pending, ...rest } = current
+        store.set(recoveryAtom, (previous) => new Map(previous).set(key, rest))
+      }
+    },
+    [remote, expectedAccountSub, calendarId, eventId, accountRevision, store, key],
+  )
+
   const chooseLocal = async () => {
-    if (!canStart() || !data?.canAttach || localBusy) return
-    setLocalBusy(true)
+    if (!currentAccount || !canStart() || !data?.canAttach) return
+    saveRecovery({
+      submission,
+      accessCheck,
+      unconfirmedFiles,
+      pending: 'local-choose',
+      checkError,
+      localStatus: localResult,
+    })
+    const revisionAtStart = accountRevision
     try {
       const selection = await googleCap.chooseLocalEventFile(remote, target)
-      if (selection) setLocalSelection(selection)
+      if (
+        store.get(googleAccountRevisionAtom) !== revisionAtStart ||
+        !currentAccountRef.current ||
+        !mounted.current
+      ) {
+        if (selection)
+          void googleCap
+            .cancelLocalEventFile(remote, { ...target, operationId: selection.operationId })
+            .catch(() => undefined)
+        finishLocalPending()
+        return
+      }
+      if (selection) {
+        operationRef.current = selection.operationId
+        if (!mounted.current) {
+          operationRef.current = null
+          void googleCap
+            .cancelLocalEventFile(remote, { ...target, operationId: selection.operationId })
+            .catch(() => undefined)
+          return
+        }
+        setLocalSelection(selection)
+        saveRecovery({
+          submission,
+          accessCheck,
+          unconfirmedFiles,
+          pending: 'local-review',
+          checkError,
+          localStatus: localResult,
+        })
+      } else {
+        saveRecovery({
+          submission,
+          accessCheck,
+          unconfirmedFiles,
+          checkError,
+          localStatus: localResult,
+        })
+      }
     } catch (error) {
-      setLocalResult({
-        operationId: '',
-        name: '',
-        size: 0,
-        upload: 'not-started',
-        attachment: null,
-        driveUrl: null,
-        message: messageOf(error, 'The local file could not be staged.'),
+      if (store.get(googleAccountRevisionAtom) === revisionAtStart)
+        saveRecovery({
+          submission,
+          accessCheck,
+          unconfirmedFiles,
+          checkError,
+          localStatus: localResult,
+          localStatusError: error,
+        })
+      else finishLocalPending()
+    }
+  }
+  const cancelLocal = async () => {
+    if (!localSelection) return
+    const selection = localSelection
+    const submitting = recovery?.pending === 'local-submit'
+    operationRef.current = null
+    setLocalSelection(null)
+    try {
+      await googleCap.cancelLocalEventFile(remote, {
+        ...target,
+        operationId: selection.operationId,
       })
-    } finally {
-      setLocalBusy(false)
+      const status = await googleCap.localEventFileStatus(remote, target)
+      if (currentAccount && store.get(googleAccountRevisionAtom) === accountRevision)
+        saveRecovery({
+          submission,
+          accessCheck,
+          unconfirmedFiles,
+          pending: submitting ? 'local-submit' : undefined,
+          checkError,
+          localStatus: status,
+        })
+    } catch (error) {
+      if (currentAccount && store.get(googleAccountRevisionAtom) === accountRevision)
+        saveRecovery({
+          submission,
+          accessCheck,
+          unconfirmedFiles,
+          pending: submitting ? 'local-submit' : undefined,
+          checkError,
+          localStatus: localResult,
+          localStatusError: error,
+        })
     }
   }
   const submitLocal = async () => {
-    if (!localSelection || localBusy || !canStart()) return
-    setLocalBusy(true)
+    if (!localSelection || !currentAccount || !canStart(true)) return
+    const selection = localSelection
+    operationRef.current = null
+    const revisionAtStart = accountRevision
+    saveRecovery({
+      submission,
+      accessCheck,
+      unconfirmedFiles,
+      pending: 'local-submit',
+      checkError,
+      localStatus: localResult,
+    })
     try {
       const result = await googleCap.submitLocalEventFile(remote, {
         ...target,
-        operationId: localSelection.operationId,
+        operationId: selection.operationId,
       })
-      setLocalResult(result)
+      if (store.get(googleAccountRevisionAtom) !== revisionAtStart) {
+        finishLocalPending()
+        return
+      }
+      saveRecovery({ submission, accessCheck, unconfirmedFiles, checkError, localStatus: result })
       setLocalSelection(null)
       reload()
     } catch (error) {
-      const recovery = await googleCap.localEventFileStatus(remote, target).catch(() => null)
-      setLocalResult(
-        recovery ?? {
-          operationId: localSelection.operationId,
-          name: localSelection.name,
-          size: localSelection.size,
+      if (store.get(googleAccountRevisionAtom) !== revisionAtStart) {
+        finishLocalPending()
+        return
+      }
+      const result = await googleCap
+        .localEventFileStatus(remote, target)
+        .catch((statusError: unknown) => {
+          setLocalStatusError(statusError)
+          return null
+        })
+      if (store.get(googleAccountRevisionAtom) !== revisionAtStart) {
+        finishLocalPending()
+        return
+      }
+      saveRecovery({
+        submission,
+        accessCheck,
+        unconfirmedFiles,
+        checkError,
+        localStatus: result ?? {
+          operationId: selection.operationId,
+          name: selection.name,
+          size: selection.size,
           upload: 'unknown',
+          phase: 'unknown',
+          pending: false,
+          cancelled: false,
+          reconnect: attachmentConsentNeeded(error),
           attachment: null,
           driveUrl: null,
           message: messageOf(error, 'The upload outcome could not be confirmed.'),
         },
-      )
+      })
       setLocalSelection(null)
-    } finally {
-      setLocalBusy(false)
     }
   }
   const checkLocal = async () => {
-    if (localBusy || !currentAccount) return
-    setLocalBusy(true)
+    if (!currentAccount || !canStart()) return
+    const revisionAtStart = accountRevision
+    saveRecovery({
+      submission,
+      accessCheck,
+      unconfirmedFiles,
+      pending: 'local-check',
+      checkError,
+      localStatus: localResult,
+    })
+    setLocalStatusError(null)
     try {
       const result = await googleCap.localEventFileStatus(remote, target)
-      if (result) setLocalResult(result)
+      if (store.get(googleAccountRevisionAtom) !== revisionAtStart) {
+        finishLocalPending()
+        return
+      }
+      saveRecovery({ submission, accessCheck, unconfirmedFiles, checkError, localStatus: result })
     } catch (error) {
-      setLocalResult((previous) =>
-        previous
-          ? {
-              ...previous,
-              message: messageOf(error, 'Could not check the upload status.'),
-            }
-          : null,
-      )
-    } finally {
-      setLocalBusy(false)
+      if (store.get(googleAccountRevisionAtom) === revisionAtStart) setLocalStatusError(error)
+      else finishLocalPending()
     }
   }
 
@@ -286,7 +496,7 @@ export function EventAttachments({
   const unconfirmedFiles = recovery?.unconfirmedFiles ?? []
   const unconfirmedIds = new Set(unconfirmedFiles.map(({ id }) => id))
   const unavailable = (id: string) => attachedIds.has(id) || unconfirmedIds.has(id)
-  const canSubmit = data?.canAttach === true && !recovery?.pending
+  const canSubmit = currentAccount && data?.canAttach === true && !recovery?.pending
   const refused = submission?.result.attachmentStatus === 'failed'
   const latest = accessCheck ?? (refused ? null : submission)
   // Prefer the fresh Calendar set for checks. Without it, recover using IDs
@@ -385,15 +595,21 @@ export function EventAttachments({
           Attachments
         </h3>
         {data?.canAttach && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!canSubmit || localBusy}
-            onClick={() => void chooseLocal()}
-          >
-            Choose local file
-          </Button>
+          <div className="flex items-center gap-2">
+            <span className="text-muted-foreground text-xs">Up to 5 MB (5,000,000 bytes)</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canSubmit}
+              onClick={(event) => {
+                trigger.current = event.currentTarget
+                void chooseLocal()
+              }}
+            >
+              Upload from this machine
+            </Button>
+          </div>
         )}
         {data?.canAttach && data.attachments.length > 0 && (
           <Button
@@ -415,7 +631,7 @@ export function EventAttachments({
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy || checking}
+            disabled={!currentAccount || !canStart() || busy || checking}
             onClick={() => void check(filesToCheck)}
           >
             Check guest access
@@ -463,7 +679,7 @@ export function EventAttachments({
                 type="button"
                 size="sm"
                 variant="secondary"
-                disabled={!canSubmit}
+                disabled={!canSubmit || slots === 0}
                 onClick={(event) => {
                   trigger.current = event.currentTarget
                   setDialog('pick')
@@ -476,8 +692,36 @@ export function EventAttachments({
         ))}
       {localBusy && (
         <p role="status" className="text-muted-foreground text-sm">
-          Working with the selected file…
+          {recovery?.pending === 'local-choose'
+            ? 'Choose a file…'
+            : recovery?.pending === 'local-check'
+              ? 'Checking the upload status…'
+              : 'Working with the selected file…'}
         </p>
+      )}
+      {localStatusError != null && (
+        <Alert variant="destructive">
+          <AlertTitle>Could not read the local upload status</AlertTitle>
+          <AlertDescription>
+            <p>{messageOf(localStatusError, 'The saved upload status could not be read.')}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!currentAccount || localBusy || !canStart()}
+                onClick={() => void checkLocal()}
+              >
+                Retry read-only check
+              </Button>
+              {attachmentConsentNeeded(localStatusError) && (
+                <Button type="button" size="sm" variant="outline" onClick={onOpenConnections}>
+                  Open Connections
+                </Button>
+              )}
+            </div>
+          </AlertDescription>
+        </Alert>
       )}
       {localResult?.message && (
         <Alert variant={localResult.upload === 'unknown' ? 'destructive' : 'default'}>
@@ -486,12 +730,10 @@ export function EventAttachments({
           </AlertTitle>
           <AlertDescription>
             <p>{localResult.message}</p>
-            {localResult.attachment && (
-              <p>
-                Calendar attachment: {localResult.attachment.attachmentStatus}; guest sharing:{' '}
-                {localResult.attachment.sharingComplete ? 'confirmed' : 'incomplete or unknown'}.
-              </p>
+            {localResult.upload === 'not-started' && localResult.phase === 'staged' && (
+              <p>This file is selected but has not been uploaded or attached.</p>
             )}
+
             {localResult.name && (
               <p>
                 {localResult.name} · {localResult.size.toLocaleString()} bytes
@@ -507,19 +749,41 @@ export function EventAttachments({
                 Open in Drive
               </Button>
             )}
-            {localResult.upload === 'unknown' && (
+            {(localResult.upload === 'unknown' ||
+              (localResult.upload === 'confirmed' &&
+                (localResult.attachment?.attachmentStatus !== 'attached' ||
+                  localResult.attachment.sharingComplete !== true))) && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={localBusy}
+                disabled={!currentAccount || localBusy || !canStart()}
                 onClick={() => void checkLocal()}
               >
-                Check upload status
+                Check upload status (read-only)
               </Button>
             )}
           </AlertDescription>
         </Alert>
+      )}
+      {localResult?.attachment && (
+        <AttachmentOutcome
+          submission={{
+            files: driveAttachments(localResult.attachment.attachments),
+            result: localResult.attachment,
+          }}
+          accessCheck={null}
+          checkFailed={false}
+          calendar={calendar}
+          canCheck={currentAccount && !recovery?.pending}
+          onCheck={filesToCheck.length > 0 ? () => void check(filesToCheck) : undefined}
+          onOpenConnections={onOpenConnections}
+        />
+      )}
+      {localResult?.reconnect && (
+        <Button type="button" size="sm" variant="outline" onClick={onOpenConnections}>
+          Open Connections
+        </Button>
       )}
       {data?.canAttach && slots === 0 && (
         <p className="text-muted-foreground text-xs">
@@ -551,7 +815,7 @@ export function EventAttachments({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!currentAccount || checking}
+                disabled={!currentAccount || !canStart() || checking}
                 onClick={() => void check(filesToCheck.length ? filesToCheck : checkError.files)}
               >
                 Retry check
@@ -585,20 +849,19 @@ export function EventAttachments({
           }
           onOpenConnections={onOpenConnections}
         />
-      )}
+      )}{' '}
       <Dialog
-        open={localSelection !== null}
+        open={localSelection !== null && currentAccount}
         onOpenChange={(open) => {
-          if (!open && localSelection) {
-            void googleCap.cancelLocalEventFile(remote, {
-              ...target,
-              operationId: localSelection.operationId,
-            })
-            setLocalSelection(null)
-          }
+          if (!open && localSelection) void cancelLocal()
         }}
       >
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            ;(trigger.current?.isConnected ? trigger.current : heading.current)?.focus()
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Upload and attach this file?</DialogTitle>
             <DialogDescription>
@@ -607,30 +870,29 @@ export function EventAttachments({
                   <strong>{localSelection.name}</strong> · {localSelection.size.toLocaleString()}{' '}
                   bytes will be uploaded to Drive and attached to <strong>{eventTitle}</strong>{' '}
                   using <strong>{account?.email ?? 'the connected Google account'}</strong>.{' '}
-                  Existing private guest access will be checked; no public access is added.
+                  Existing private access for current guests will be checked; no public access is
+                  added. Google may email guests when sharing changes. Files must be no larger than
+                  5 MB (5,000,000 bytes).
                 </>
               )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                if (localSelection)
-                  void googleCap.cancelLocalEventFile(remote, {
-                    ...target,
-                    operationId: localSelection.operationId,
-                  })
-                setLocalSelection(null)
-              }}
-            >
+            <Button type="button" variant="outline" onClick={() => void cancelLocal()}>
               {localBusy ? 'Stop remaining work' : 'Cancel'}
             </Button>
             <Button
               type="button"
-              disabled={localBusy || !canSubmit}
+              disabled={
+                !currentAccount ||
+                localBusy ||
+                (recovery?.pending !== 'local-review' && !canSubmit) ||
+                !data?.canAttach
+              }
               onClick={() => void submitLocal()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.preventDefault()
+              }}
             >
               Upload and attach
             </Button>
