@@ -85,6 +85,7 @@ test('the CLI keys the cache by builder, toolchain, SDK and host inputs', async 
     { TEST_SDK_PATH: '/another/sdk' },
     { TEST_SDK_VERSION: '27.0' },
     { TEST_XCODE_VERSION: 'Xcode 27.0' },
+    { CFLAGS: '-O0' },
   ])
     expect(getKey(change)).not.toBe(baseline)
   const changedBuilder = join(dirname(script), 'changed-builder.mjs')
@@ -144,9 +145,10 @@ test('the CLI invalidates missing, damaged, corrupt or mismatched cache data', a
   }
 })
 
-test('the CLI never treats an interrupted forced rebuild as a cache hit', async (t) => {
+test('the CLI invalidates the previous install before a forced rebuild that fails', async (t) => {
   const { script, install, env } = await setup(t)
   const { receiptPath } = await seedInstall(script, install, env)
   expectOfflineFailure(runBuilder(script, ['--rebuild'], env))
   expect(await readFile(receiptPath, 'utf8').catch(() => null)).toBe(null)
+  expectOfflineFailure(runBuilder(script, [], env))
 })

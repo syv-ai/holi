@@ -190,6 +190,18 @@ const identity = async () => {
     hostVersion: release(),
     architectures: 'arm64;x86_64',
     deploymentTarget: '26.0',
+    buildEnvironment: Object.fromEntries(
+      [
+        'CC',
+        'CXX',
+        'CFLAGS',
+        'CXXFLAGS',
+        'CPPFLAGS',
+        'LDFLAGS',
+        'SDKROOT',
+        'SOURCE_DATE_EPOCH',
+      ].map((name) => [name, process.env[name] ?? null]),
+    ),
   }
 }
 
@@ -236,10 +248,7 @@ if (simulator && !rebuild && (await validSimulatorInstall())) {
   console.log(`Reused validated libgit2 simulator install ${identityHash}`)
   process.exit(0)
 }
-if (simulator) {
-  await rm(receiptPath, { force: true })
-  await rm(prefix, { recursive: true, force: true })
-}
+if (simulator) await rm(prefix, { recursive: true, force: true })
 if ((await checksum(archive).catch(() => null)) !== sha256) {
   await rm(archive, { force: true })
   const temporary = `${archive}.${process.pid}.${randomUUID()}.tmp`
