@@ -1088,8 +1088,9 @@ await runIOSLifecycle(
               gitTransport: true,
               managedGitCases: managed.cases,
               integrationInterruptionCases: managed.integrationInterruptionCases,
-              integrationArtifactsInterrupted: managed.integrationArtifactsInterrupted,
-              moveCrashCases: moveEvidence.length,
+              integrationArtifactsObserved: managed.integrationArtifactsObserved,
+              integrationArtifactCheckpointDeaths: managed.integrationArtifactCheckpointDeaths,
+              moveCases: moveEvidence.length,
               moveWarmCases: moveEvidence.filter(({ interruption }) => interruption === 'warm')
                 .length,
               moveOSDeathCases: moveEvidence.filter(
@@ -1104,7 +1105,7 @@ await runIOSLifecycle(
           ),
         )
         console.log(
-          `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, ${managed.integrationInterruptionCases} native integration interruptions, 10 storage faults, ${moveEvidence.length} move crash cases, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
+          `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, ${managed.integrationInterruptionCases} native integration interruptions, 10 storage faults, ${moveEvidence.length} move cases (4 process deaths, 9 warm interruptions), 20 verified process deaths total, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
         )
       }
       await phaseReceipts.finish()

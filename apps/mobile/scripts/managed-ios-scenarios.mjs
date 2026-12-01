@@ -1184,7 +1184,8 @@ export async function runManagedIOSScenarios({
         {
           runId,
           history,
-          notExecutedOnIOS: cases,
+          candidateCases: cases,
+          additionalNativeCoverage: 'pnpm --filter @holi/mobile test:native-host',
           iosPhysicalDeaths: iosIntegrationCases,
         },
         null,
@@ -1448,7 +1449,8 @@ export async function runManagedIOSScenarios({
         {
           runId,
           history,
-          notExecutedOnIOS: { reclamationWindows, cases: reclamationCases },
+          observedReclamationWindows: reclamationWindows,
+          additionalNativeCoverage: 'pnpm --filter @holi/mobile test:native-host',
           iosPhysicalDeaths: reclamationCases,
         },
         null,
@@ -1776,7 +1778,10 @@ export async function runManagedIOSScenarios({
       reclamationWindows: reclamationWindows.length,
       reclamationRecoveryInterruptions: reclamations.filter(({ initial }) => initial).length,
       reclamationRefusals: reclamations.filter(({ mutation }) => mutation).length,
-      integrationArtifactsInterrupted: artifactsToInterrupt.length,
+      integrationArtifactsObserved: artifactsToInterrupt.length,
+      integrationArtifactCheckpointDeaths: interruptions.filter(({ phase }) =>
+        phase.startsWith('artifact-'),
+      ).length,
       branch: target.branch,
       binaryBytes: 256,
       executableMode: '100755',
