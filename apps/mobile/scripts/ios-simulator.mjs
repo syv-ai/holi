@@ -83,6 +83,7 @@ const cleanupCommand = (exe, args, options = {}) => {
     signal: options.signal ?? lifecycleFinalizationSignal,
   })
 }
+const diagnosticCommand = (exe, args, options = {}) => runCommand(exe, args, { cwd, ...options })
 const withinFinalizationBudget = async (label, action) => {
   const remaining = finalizationDeadline - Date.now()
   if (remaining <= 0) throw new Error(`${label}: iOS finalization budget expired`)
@@ -112,6 +113,14 @@ const cleanupReceipt = []
 let managedScenariosStarted = false
 let primaryError
 let cleanupStartedAt
+const beginFinalization = () => {
+  cleanupStartedAt ??= Date.now()
+  finalizationDeadline = Math.min(
+    startedAt + workBudgetMs + finalizationBudgetMs - 2_000,
+    cleanupStartedAt + finalizationBudgetMs - 2_000,
+  )
+  return { startedAt: cleanupStartedAt, deadline: finalizationDeadline }
+}
 await runIOSLifecycle(
   {
     runId,
@@ -245,6 +254,7 @@ await runIOSLifecycle(
         artifacts,
         runId,
         command,
+        diagnosticCommand,
         signal: workSignal,
         metadata: { xcode, runtime: runtime.identifier, deviceType },
       })
@@ -974,6 +984,7 @@ await runIOSLifecycle(
           cleanupCommand,
           finalizationDeadline,
           finalizationBudgetMs: finalizationBudgetMs - 2_000,
+          beginFinalization,
           signal: workSignal,
         })
         await writeFile(
@@ -1004,11 +1015,7 @@ await runIOSLifecycle(
       }
       await phaseReceipts.finish()
     } catch (caught) {
-      cleanupStartedAt = Date.now()
-      finalizationDeadline = Math.min(
-        startedAt + workBudgetMs + finalizationBudgetMs - 2_000,
-        cleanupStartedAt + finalizationBudgetMs - 2_000,
-      )
+      beginFinalization()
       const error = caught?.name === 'AbortError' && workSignal.aborted ? workSignal.reason : caught
       primaryError = error
       const outcome = phaseOutcomeForError(error, externalInterruption)
@@ -1088,11 +1095,7 @@ await runIOSLifecycle(
       console.error(`iOS compatibility failed. Evidence: ${artifacts}`)
       throw error
     } finally {
-      cleanupStartedAt ??= Date.now()
-      finalizationDeadline ??= Math.min(
-        startedAt + workBudgetMs + finalizationBudgetMs - 2_000,
-        cleanupStartedAt + finalizationBudgetMs - 2_000,
-      )
+      beginFinalization()
       // Never enumerate/delete other devices. Even an interrupted run cleans its own device.
       try {
         await phaseReceipts.start('cleanup')

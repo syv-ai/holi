@@ -231,6 +231,7 @@ export async function runManagedIOSScenarios({
   cleanupCommand = command,
   finalizationDeadline: finalizationDeadlineLimit,
   finalizationBudgetMs = 10_000,
+  beginFinalization,
   signal,
 }) {
   let finalizationDeadline
@@ -1726,10 +1727,14 @@ export async function runManagedIOSScenarios({
     }
     await writeFile(join(artifacts, 'managed-proof.json'), JSON.stringify(proof, null, 2))
   } catch (caught) {
-    finalizationDeadline = Math.min(
-      finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
-      Date.now() + finalizationBudgetMs,
-    )
+    const finalization = beginFinalization?.() ?? {
+      startedAt: Date.now(),
+      deadline: Math.min(
+        finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
+        Date.now() + finalizationBudgetMs,
+      ),
+    }
+    finalizationDeadline = finalization.deadline
     const error =
       caught?.name === 'AbortError' && signal?.aborted && signal.reason ? signal.reason : caught
     primaryFailure = true
@@ -1761,10 +1766,16 @@ export async function runManagedIOSScenarios({
     }
     throw error
   } finally {
-    finalizationDeadline ??= Math.min(
-      finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
-      Date.now() + finalizationBudgetMs,
-    )
+    if (finalizationDeadline === undefined) {
+      const finalization = beginFinalization?.() ?? {
+        startedAt: Date.now(),
+        deadline: Math.min(
+          finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
+          Date.now() + finalizationBudgetMs,
+        ),
+      }
+      finalizationDeadline = finalization.deadline
+    }
     const cleanupResults = []
     for (const [name, cleanup] of [
       ['managed-app', () => stop({ finalizing: true })],

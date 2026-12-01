@@ -289,6 +289,7 @@ export async function bootSimulator({
   runId,
   metadata,
   command = runCommand,
+  diagnosticCommand = command,
   signal,
   diagnosticBudget = 18_000,
   diagnosticTimeout = 3_000,
@@ -345,7 +346,7 @@ export async function bootSimulator({
         artifacts,
         runId,
         metadata,
-        command,
+        command: diagnosticCommand,
         diagnosticBudget,
         diagnosticTimeout,
       })

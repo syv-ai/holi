@@ -46,15 +46,22 @@ export async function runIOSLifecycle(options, work) {
   let finalizationStartedAt
   let finalizationDeadline
   let finalizationController
+  const activeCleanupCommands = new Set()
   const cleanupCommand = (exe, args, commandOptions = {}) => {
     const remaining = finalizationDeadline - Date.now() - receiptReserveMs
     if (remaining <= 0) return Promise.reject(new Error('iOS finalization budget exhausted'))
-    return (options.runCommand ?? runCommand)(exe, args, {
+    const commandPromise = (options.runCommand ?? runCommand)(exe, args, {
       cwd: options.cwd,
       ...commandOptions,
       timeout: Math.min(commandOptions.timeout ?? 120_000, remaining),
-      signal: finalizationController.signal,
+      drainProcessGroup: true,
+      signal: commandOptions.signal
+        ? AbortSignal.any([finalizationController.signal, commandOptions.signal])
+        : finalizationController.signal,
     })
+    activeCleanupCommands.add(commandPromise)
+    commandPromise.finally(() => activeCleanupCommands.delete(commandPromise)).catch(() => {})
+    return commandPromise
   }
   try {
     result = await work({
@@ -104,13 +111,26 @@ export async function runIOSLifecycle(options, work) {
     }
     let timer
     let timeoutError
+    const actionController = new AbortController()
+    const actionSignal = AbortSignal.any([finalizationController.signal, actionController.signal])
+    const actionCommand = (exe, args, commandOptions = {}) =>
+      cleanupCommand(exe, args, {
+        ...commandOptions,
+        signal: commandOptions.signal
+          ? AbortSignal.any([actionSignal, commandOptions.signal])
+          : actionSignal,
+      })
+    let actionPromise
     try {
-      await Promise.race([
+      actionPromise = Promise.resolve(
         action({
-          signal: finalizationController.signal,
+          signal: actionSignal,
           deadline: finalizationDeadline,
-          command: cleanupCommand,
+          command: actionCommand,
         }),
+      )
+      await Promise.race([
+        actionPromise,
         new Promise((_, reject) => {
           timeoutError = new Error(`${resource} cleanup exceeded finalization budget`)
           timer = setTimeout(() => reject(timeoutError), budget)
@@ -120,7 +140,13 @@ export async function runIOSLifecycle(options, work) {
       entry.finishedAt = Date.now()
       return true
     } catch (error) {
-      entry.status = error === timeoutError ? 'unconfirmed' : 'failed'
+      if (error === timeoutError) {
+        actionController.abort(timeoutError)
+        await Promise.allSettled([...activeCleanupCommands])
+        entry.status = 'unconfirmed'
+      } else {
+        entry.status = 'failed'
+      }
       entry.error = String(error)
       entry.finishedAt = Date.now()
       return false
@@ -183,6 +209,10 @@ export async function runIOSLifecycle(options, work) {
           }),
         ])
       } catch (error) {
+        if (error === timeoutError) {
+          finalizationController.abort(timeoutError)
+          await Promise.allSettled([...activeCleanupCommands])
+        }
         resources.push({
           resource: 'finalization',
           status: error === timeoutError ? 'unconfirmed' : 'failed',
