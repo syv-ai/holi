@@ -119,7 +119,7 @@ export async function runMoveRestart(
       path?: string
     }) => {
       const checkpoint =
-        event.phase === 'file-before' && event.path === 'to.md'
+        ordinal === 12 && event.phase === 'file-before' && event.path === 'to.md'
           ? { ...event, phase: 'recovery-file-before' }
           : event
       markerFor(checkpoint)
