@@ -17,10 +17,11 @@ no value can reach `claude attach` as a flag). Run from a background session, th
 fills `--session` from `$CLAUDE_JOB_DIR` itself, as the status line does, so the agent never
 passes its own id, and refuses a different one there (a `job` param is always the calling
 session's, the rule [meetings](meetings.md) relies on); a `--path` is still what the entry opens first. It answers `notified`,
-`added to the inbox`, or `already in the inbox, not repeated`. It needs Holi to have the vault
-open: the `holi` command finds Holi through the vault's bridge file, which Holi deletes when it
-leaves the vault, and a notice for a vault that is not the open one is refused (`UNAVAILABLE: vault-not-open`), so
-a run's results have to wait in the vault itself. The seed allows it without a prompt ([agent-config](agent-config.md)):
+`added to the inbox`, or `already in the inbox, not repeated`. It needs that vault’s runtime
+to be open, not displayed: the `holi` command finds Holi through the owning vault’s bridge
+file. Switching views keeps the runtime and bridge alive, so background sessions can
+continue notifying and logging for their own vault. Closing the runtime removes its
+bridge file; a notice for a stopped runtime is refused (`UNAVAILABLE: vault-not-open`). The seed allows it without a prompt ([agent-config](agent-config.md)):
 asking would stop an unattended run at a prompt nobody sees.
 
 **`holi agent log <line>`** appends one line to the day's work log and does nothing else: what is

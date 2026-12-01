@@ -64,10 +64,11 @@ all `holi-signal --conversation` takes.
 
 **The rest of the inbox.** A banner clicked while Holi had no window open opens Holi, but not the
 entry: the renderer is not listening yet when the click lands, so the entry waits in the inbox. A
-needs-you entry stays after the session is answered, until dismissed. A session that outlives a
-switch away from its vault loses its notices: `holi agent notify` and `holi agent log` reach Holi
-only through the open vault's bridge, so they fail, and nothing queues the notice or the log line
-for when the vault is open again. See
+needs-you entry stays after the session is answered, until dismissed. A closed runtime
+cannot receive `holi agent notify` or `holi agent log`, and nothing queues those calls for
+when it opens again. Merely switching the displayed vault does not close its runtime or
+remove its bridge: background sessions keep their own vault’s notification and logging
+access. See
 [agent-inbox](features/agent-inbox.md).
 
 **Memory tooling.** Per-directory indexes. See

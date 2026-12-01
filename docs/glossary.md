@@ -129,8 +129,9 @@ agent" is the set of a vault's sessions.
 One Claude Code background session in a vault, named by its job id: one conversation, run
 by the supervisor whether or not a window shows it. Holi's **agent tabs** are terminals onto
 sessions: the agent list, or one session attached. Its name and its state (`needs-you`, `working`,
-`idle`) come from Claude Code itself. Closing a tab detaches; Stop, a vault switch or quitting stops
-it, and it stays in the agent list. Holi adds a **message** to a running session through its inbox
+`idle`) come from Claude Code itself. Closing a tab detaches; switching the displayed
+vault leaves it running. Stop, removal of its vault or quitting stops it, and it stays in
+the agent list. Holi adds a **message** to a running session through its inbox
 socket, never through a terminal. See [agent-sessions](features/agent-sessions.md).
 
 ### Schedule
