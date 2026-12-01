@@ -253,9 +253,89 @@ async function click(label: string) {
 }
 
 async function capture(name: string, expectedTheme: 'light' | 'dark') {
-  const stamp = await windowRef!.webContents.executeJavaScript(`(() => {
-    const background = getComputedStyle(document.querySelector('main')).backgroundColor
-    return { theme: document.documentElement.getAttribute('data-theme'), background }
+  const stamp = await windowRef!.webContents.executeJavaScript(`(async () => {
+    const deadline = performance.now() + 5000
+    const visible = (element) => {
+      const rect = element.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === 'visible'
+    }
+    const contrast = (foreground, background) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      if (!context) throw Error('Unable to evaluate rendered color contrast')
+      context.fillStyle = background
+      context.fillRect(0, 0, 1, 1)
+      context.fillStyle = foreground
+      context.fillRect(0, 0, 1, 1)
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
+      const [r, g, b] = [red, green, blue].map((value) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      const foregroundLuminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = background
+      context.fillRect(0, 0, 1, 1)
+      const [bgRed, bgGreen, bgBlue] = context.getImageData(0, 0, 1, 1).data
+      const [br, bg, bb] = [bgRed, bgGreen, bgBlue].map((value) => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      const backgroundLuminance = 0.2126 * br + 0.7152 * bg + 0.0722 * bb
+      return (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) /
+        (Math.min(foregroundLuminance, backgroundLuminance) + 0.05)
+    }
+    const visual = () => {
+      const dialog = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
+        .find((element) => visible(element) && element.innerText.includes('All commits'))
+      if (!dialog) return null
+      const dialogStyle = getComputedStyle(dialog)
+      const controls = [...dialog.querySelectorAll('button, [role="button"], [role="combobox"]')]
+        .filter(visible)
+      if (!controls.length) return null
+      const dialogBackground = dialogStyle.backgroundColor
+      if (dialogBackground === 'rgba(0, 0, 0, 0)') return null
+      const controlStyles = controls.map((control) => {
+        const style = getComputedStyle(control)
+        const background = style.backgroundColor === 'rgba(0, 0, 0, 0)'
+          ? dialogBackground
+          : style.backgroundColor
+        return { background, foreground: style.color }
+      })
+      return {
+        theme: document.documentElement.getAttribute('data-theme'),
+        dialog: { background: dialogBackground, foreground: dialogStyle.color },
+        controls: controlStyles,
+        animations: dialog.getAnimations({ subtree: true })
+          .filter((animation) => animation.playState === 'running' || animation.playState === 'pending').length,
+      }
+    }
+    let stableFrames = 0
+    let previous = ''
+    while (performance.now() < deadline) {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()))
+      const sample = visual()
+      if (!sample || sample.theme !== ${JSON.stringify(expectedTheme)} || sample.animations) {
+        stableFrames = 0
+        previous = ''
+        continue
+      }
+      const current = JSON.stringify(sample)
+      stableFrames = current === previous ? stableFrames + 1 : 0
+      previous = current
+      if (stableFrames >= 3) {
+        if (contrast(sample.dialog.foreground, sample.dialog.background) < 4.5)
+          throw Error('Rendered dialog text is not readable against its background')
+        for (const control of sample.controls) {
+          if (contrast(control.foreground, control.background) < 4.5)
+            throw Error('Rendered dialog control text is not readable against its background')
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()))
+        return sample
+      }
+    }
+    throw Error('Timed out waiting for settled, readable production dialog theme')
   })()`)
   assert.equal(stamp.theme, expectedTheme)
   const { writeFile } = await import('node:fs/promises')
@@ -283,7 +363,9 @@ async function journey() {
       `document.documentElement.setAttribute('data-theme','dark')`,
     )
     const darkStamp = await capture('history-empty-from-dark.png', 'dark')
-    assert.notEqual(darkStamp.background, lightStamp.background)
+    assert.notEqual(darkStamp.dialog.background, lightStamp.dialog.background)
+    assert.notEqual(darkStamp.dialog.foreground, lightStamp.dialog.foreground)
+    assert.notDeepEqual(darkStamp.controls, lightStamp.controls)
     captures.push('history-empty-from-dark.png')
     await windowRef!.webContents.executeJavaScript(
       `document.documentElement.setAttribute('data-theme','light')`,
