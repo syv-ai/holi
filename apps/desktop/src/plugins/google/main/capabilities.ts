@@ -106,6 +106,22 @@ const ATTACHMENT_READ_SCOPES = [GOOGLE_CALENDAR_READ_SCOPE]
 const ATTACHMENT_DRIVE_SCOPES = [...ATTACHMENT_READ_SCOPES, GOOGLE_DRIVE_SCOPE]
 const ATTACHMENT_WRITE_SCOPES = [...ATTACHMENT_DRIVE_SCOPES, GOOGLE_CALENDAR_WRITE_SCOPE]
 
+const eventWriteLocks = new Set<string>()
+async function withEventWrite<T>(
+  target: EventAttachmentTarget,
+  work: () => Promise<T>,
+): Promise<T> {
+  const key = JSON.stringify([target.expectedAccountSub, target.calendarId, target.eventId])
+  if (eventWriteLocks.has(key))
+    throw new CapabilityError('CONFLICT', 'An event attachment write is already in progress.')
+  eventWriteLocks.add(key)
+  try {
+    return await work()
+  } finally {
+    eventWriteLocks.delete(key)
+  }
+}
+
 const attachmentTarget = (raw: unknown): EventAttachmentTarget => {
   const p = paramsObject(raw)
   const expectedAccountSub = expectedAccountParam(p)
@@ -1716,11 +1732,13 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           return attachmentUpdateRefused(error)
         }
         return attachmentRequest(() =>
-          attachEventFiles(bound.api, target, fileIds, bound.validate, {
-            receipts,
-            signal,
-            validateDrive: bound.validateFor(ATTACHMENT_WRITE_SCOPES),
-          }),
+          withEventWrite(target, () =>
+            attachEventFiles(bound.api, target, fileIds, bound.validate, {
+              receipts,
+              signal,
+              validateDrive: bound.validateFor(ATTACHMENT_WRITE_SCOPES),
+            }),
+          ),
         )
       },
     }),
@@ -1739,11 +1757,25 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           ATTACHMENT_WRITE_SCOPES,
           signal,
         )
-        await bound.validate()
-        const path = await choose(deps.getWindow?.() ?? null)
-        if (path === null) return null
-        await bound.validateFor(ATTACHMENT_WRITE_SCOPES)()
-        return uploads.choose(target, path, bound.bindingRevision)
+        const window = deps.getWindow?.() ?? null
+        const validateLease = async () => {
+          await bound.validateFor(ATTACHMENT_WRITE_SCOPES)()
+          if (!window || window.isDestroyed() || deps.getWindow?.() !== window)
+            throw new CapabilityError(
+              'UNAVAILABLE',
+              'The file picker window is no longer available.',
+            )
+        }
+        return uploads.choose(
+          ctx.remote,
+          target,
+          async () => {
+            await validateLease()
+            return choose(window)
+          },
+          bound.bindingRevision,
+          validateLease,
+        )
       },
     }),
     'google.submitLocalEventFile': cap({
@@ -1763,14 +1795,17 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           signal,
         )
         await bound.validate()
-        return uploads.submit(
-          operationId,
-          target,
-          bound.api,
-          bound.validate,
-          bound.validateFor(ATTACHMENT_WRITE_SCOPES),
-          bound.bindingRevision,
-          signal,
+        return withEventWrite(target, () =>
+          uploads.submit(
+            ctx.remote,
+            operationId,
+            target,
+            bound.api,
+            bound.validate,
+            bound.validateFor(ATTACHMENT_WRITE_SCOPES),
+            bound.bindingRevision,
+            signal,
+          ),
         )
       },
     }),
@@ -1787,7 +1822,13 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           ATTACHMENT_READ_SCOPES,
           signal,
         )
-        return uploads.status(target, bound.api, bound.validateFor(ATTACHMENT_DRIVE_SCOPES))
+        return uploads.status(
+          ctx.remote,
+          target,
+          bound.api,
+          bound.validate,
+          bound.validateFor(ATTACHMENT_DRIVE_SCOPES),
+        )
       },
     }),
     'google.cancelLocalEventFile': cap({
@@ -1796,8 +1837,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         ...attachmentTarget(raw),
         operationId: stringParam(paramsObject(raw), 'operationId'),
       }),
-      run: async (_ctx, { operationId, ...target }) => {
-        await deps.localEventUploads?.cancel(operationId, target)
+      run: async (ctx, { operationId, ...target }) => {
+        await deps.localEventUploads?.cancel(ctx.remote, operationId, target)
         return ok
       },
     }),
