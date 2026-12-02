@@ -1,6 +1,7 @@
 import { Provider, atom, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { installedPluginsAtom } from '@/state/plugins'
+import { activeSurfaceIdAtom } from '@/state/surfaces'
 import { render, within } from '@/test/render'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { expect, test, vi } from 'vitest'
@@ -19,9 +20,10 @@ vi.mock('../files-section', () => ({
     </div>
   ),
 }))
-function renderSidebar(collapsed = false) {
+function renderSidebar(collapsed = false, activeId: string | null = null) {
   const onOpenSearch = vi.fn()
   const store = createStore()
+  if (activeId !== null) store.set(activeSurfaceIdAtom('agent'), activeId)
   store.set(installedPluginsAtom, [
     {
       info: { id: 'agent', label: 'Agent', default: true, builtIn: true },
@@ -37,7 +39,7 @@ function renderSidebar(collapsed = false) {
     <Provider store={store}>
       <SidebarProvider>
         <AppSidebar
-          activeId={null}
+          activeId={activeId}
           collapsed={collapsed}
           onOpenSearch={onOpenSearch}
           onOpen={() => undefined}
@@ -70,4 +72,22 @@ test('Search stays reachable from the collapsed rail', async () => {
   const { container, onOpenSearch } = renderSidebar(true)
   await userEvent.setup().click(within(container).getByRole('button', { name: 'Search' }))
   expect(onOpenSearch).toHaveBeenCalledOnce()
+})
+
+test('New document tooltip omits its shortcut while an agent tab is active', async () => {
+  const { container } = renderSidebar(true, 'session:abc')
+  const user = userEvent.setup()
+  await user.hover(within(container).getByRole('button', { name: 'New document' }))
+
+  const tooltip = await within(document.body).findByRole('tooltip')
+  expect(tooltip).toHaveTextContent('New document')
+  expect(tooltip).not.toHaveTextContent('⌘N')
+})
+
+test('New document tooltip shows its shortcut outside an agent tab', async () => {
+  const { container } = renderSidebar(true)
+  const user = userEvent.setup()
+  await user.hover(within(container).getByRole('button', { name: 'New document' }))
+
+  expect(await within(document.body).findByRole('tooltip')).toHaveTextContent('⌘N')
 })
