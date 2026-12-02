@@ -132,13 +132,19 @@ function InputGroupInput({
 
 function InputGroupTextarea({
   className,
+  size = "default",
   ...props
-}: React.ComponentProps<"textarea">) {
+}: React.ComponentProps<"textarea"> & {
+  // Holi: `line` starts at one line and grows with its text, for a search
+  // that wraps rather than a field for paragraphs.
+  size?: "default" | "line"
+}) {
   return (
     <Textarea
       data-slot="input-group-control"
       className={cn(
         "flex-1 resize-none rounded-none border-0 bg-transparent py-2 shadow-none ring-0 focus-visible:ring-0 disabled:bg-transparent aria-invalid:ring-0 dark:bg-transparent dark:disabled:bg-transparent",
+        size === "line" && "min-h-0 py-1.5",
         className
       )}
       {...props}

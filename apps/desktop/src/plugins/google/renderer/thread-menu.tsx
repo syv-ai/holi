@@ -20,11 +20,12 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 
-/** What a thread can have done to it. Named as a bundle because the row menu
- *  and the selection bar both want the same set. */
+/** What a thread can have done to it, from its row in the list. */
 export interface ThreadActions {
   setRead: (id: string, read: boolean) => void
-  setStarred: (id: string, starred: boolean) => void
+  /** Star or unstar from `starred`, the row's state now, the way the row's
+   *  own star does (it also sets or clears the marker). */
+  toggleStar: (id: string, starred: boolean) => void
   archive: (id: string) => void
   trash: (id: string) => void
   /** Takes the two fields a task link is built from, rather than a whole
@@ -73,7 +74,7 @@ export function ThreadMenu({
         <ContextMenuItem onSelect={() => actions.setRead(thread.id, thread.unread)}>
           {thread.unread ? 'Mark read' : 'Mark unread'}
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => actions.setStarred(thread.id, !thread.starred)}>
+        <ContextMenuItem onSelect={() => actions.toggleStar(thread.id, thread.starred)}>
           {thread.starred ? 'Unstar' : 'Star'}
         </ContextMenuItem>
 

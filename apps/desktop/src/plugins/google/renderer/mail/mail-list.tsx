@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   CalendarDaysIcon,
   ChevronDownIcon,
@@ -11,7 +11,6 @@ import {
   SearchIcon,
   SquarePenIcon,
   SquarePlusIcon,
-  SparklesIcon,
   StarIcon,
   XIcon,
 } from 'lucide-react'
@@ -39,14 +38,16 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupInput,
+  InputGroupTextarea,
 } from '@/components/ui/input-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { MailPartialAlert } from './mail-partial-alert'
 import { cn } from '@/plugin-api'
+import { ThreadMenu, type ThreadActions } from '../thread-menu'
+import { useErrorToast } from '../use-error-toast'
+import { CatchUpButton, type CatchUpControl } from './catch-up-button'
 import { listStamp } from '../mail-stamp'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
@@ -66,10 +67,21 @@ const TABS: { id: FilterTab; label: string }[] = [
   { id: 'starred', label: 'Starred' },
 ]
 
-/** A Gmail tab's label for a row chip; Primary and no tab say nothing. */
-function categoryChip(category: ThreadSummary['category']): string | null {
+/** Each Gmail tab's badge: a solid variant per tab, so a tab reads by its
+ *  colour before its word. Primary and no tab say nothing. */
+const CATEGORY_BADGES = {
+  social: 'success',
+  promotions: 'warning',
+  updates: 'info',
+  forums: 'focus',
+} as const
+
+function categoryChip(
+  category: ThreadSummary['category'],
+): { label: string; variant: (typeof CATEGORY_BADGES)[keyof typeof CATEGORY_BADGES] } | null {
   if (category === null || category === 'primary') return null
-  return CATEGORIES.find((c) => c.value === category)?.label ?? null
+  const label = CATEGORIES.find((c) => c.value === category)?.label
+  return label === undefined ? null : { label, variant: CATEGORY_BADGES[category] }
 }
 
 // ── Mail Preview Item ──
@@ -228,7 +240,7 @@ function MailItem({
             )}
             {thread.hasInvite && (
               <CalendarDaysIcon
-                className="text-muted-foreground/50 size-3"
+                className="text-info size-3"
                 role="img"
                 aria-label="Meeting invite"
               />
@@ -256,26 +268,23 @@ function MailItem({
           </p>
         </div>
 
-        {/* Preview */}
-        <div className="mb-1 grid">
-          <p className="text-muted-foreground truncate text-xs leading-snug">{thread.snippet}</p>
+        {/* Preview, with Gmail's tab and the person's own labels at its end:
+            one line a badge's height, so every card is as tall as the next. */}
+        <div className="flex h-5 min-w-0 items-center gap-2">
+          <p className="text-muted-foreground min-w-0 flex-1 truncate text-xs leading-snug">
+            {thread.snippet}
+          </p>
+          {(chip !== null || thread.labels.length > 0) && (
+            <div className="flex max-w-1/2 shrink-0 items-center gap-1 overflow-hidden">
+              {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
+              {thread.labels.map((label) => (
+                <Badge key={label} variant="secondary">
+                  {label}
+                </Badge>
+              ))}
+            </div>
+          )}
         </div>
-
-        {/* Gmail's tab, outlined, and the person's own labels */}
-        {(chip !== null || thread.labels.length > 0) && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {chip !== null && (
-              <Badge variant="secondary" size="sm">
-                {chip}
-              </Badge>
-            )}
-            {thread.labels.map((label) => (
-              <Badge key={label} variant="secondary" size="sm">
-                {label}
-              </Badge>
-            ))}
-          </div>
-        )}
       </div>
     </MailRow>
   )
@@ -383,15 +392,9 @@ interface MailListProps {
   onCompose: () => void
   onOpenDraft: (draft: DraftSummary) => void
   onOpenConnections: () => void
-  onCatchUp: () => void
-  catchUpPending: boolean
-  catchUpError: string | null
-  catchUpRetryable: boolean
-  catchUpRecovery: boolean
-  catchUpCleanupPending: boolean
-  catchUpCleanupFailed: boolean
-  onCatchUpCleanup: () => void
-  onCatchUpRecovery: () => void
+  catchUp: CatchUpControl
+  /** What a row's context menu does to its thread. */
+  threadActions: ThreadActions
   visible: boolean
 }
 
@@ -403,18 +406,20 @@ export function MailList({
   onCompose,
   onOpenDraft,
   onOpenConnections,
-  onCatchUp,
-  catchUpPending,
-  catchUpError,
-  catchUpRetryable,
-  catchUpRecovery,
-  catchUpCleanupPending,
-  catchUpCleanupFailed,
-  onCatchUpCleanup,
-  onCatchUpRecovery,
+  catchUp,
+  threadActions,
   visible,
 }: MailListProps) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(mail.searchQuery)
+  // A search sent from elsewhere (an address's Filter inbox to) shows in the
+  // field, adjusted while rendering rather than in an effect.
+  const [shownSearch, setShownSearch] = useState(mail.searchQuery)
+  if (shownSearch !== mail.searchQuery) {
+    setShownSearch(mail.searchQuery)
+    setQuery(mail.searchQuery)
+  }
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchId = useId()
   /** Starred is a pill on the inbox, so the title still says Inbox. */
   const mailbox = MAILBOXES.find((m) => m.id === mail.folder) ?? MAILBOXES[0]!
   const inbox = mail.folder === 'inbox' && !mail.searching
@@ -439,6 +444,39 @@ export function MailList({
     setQuery('')
     mail.search('')
   }
+  /** The field stays while it holds a query or a search is showing. */
+  const searchShown = searchOpen || query !== '' || mail.searching
+  const toggleSearch = () => {
+    if (!searchShown) return setSearchOpen(true)
+    setSearchOpen(false)
+    if (query !== '' || mail.searching) clearSearch()
+  }
+
+  // Why the last write did not stick, and why some threads are missing: a
+  // toast each, not a line above the list (docs/ui-system.md, States).
+  useErrorToast('mail-write', mail.writeError, { onClose: mail.dismissWriteError })
+  const partial =
+    mail.list.kind === 'ready' && !mail.showsDrafts
+      ? mail.list.recoveryError !== undefined
+        ? {
+            message: mail.list.recoveryError,
+            tone: 'error' as const,
+            label: 'Try again',
+            retry: mail.refreshList,
+          }
+        : mail.list.unreadableThreadIds?.length
+          ? {
+              message: 'Some threads couldn’t be loaded.',
+              tone: 'warning' as const,
+              label: 'Retry',
+              retry: mail.retryPartial,
+            }
+          : null
+      : null
+  useErrorToast('mail-partial', partial?.message ?? null, {
+    tone: partial?.tone,
+    action: partial === null ? undefined : { label: partial.label, onClick: partial.retry },
+  })
 
   const body = (() => {
     if (mail.showsDrafts) {
@@ -551,14 +589,6 @@ export function MailList({
       )
     return (
       <>
-        {(list.recoveryError !== undefined || !!list.unreadableThreadIds?.length) && (
-          <MailPartialAlert
-            busy={mail.listWorking !== null}
-            retrying={mail.listWorking === 'retry'}
-            recoveryError={list.recoveryError}
-            onRetry={list.recoveryError === undefined ? mail.retryPartial : mail.refreshList}
-          />
-        )}
         <div role="list" aria-label={title}>
           {list.threads.map((thread) => {
             const intent = mail.markerActions.get(thread.id)
@@ -570,18 +600,24 @@ export function MailList({
                   ? { kind: 'error' as const }
                   : { kind: 'ready' as const, marker: intent.marker }
             return (
-              <MailItem
+              <ThreadMenu
                 key={thread.id}
                 thread={displayed}
-                isSelected={mail.openId === thread.id}
-                marker={marker}
-                onRetryMarker={() => {
-                  mail.markers.invalidate([thread.id])
-                  void mail.retryMarker(thread.id)
-                }}
-                onClick={() => mail.openThread(thread)}
-                onPrimaryMarker={() => mail.activateMarker(thread.id, displayed.starred)}
-              />
+                actions={threadActions}
+                onOpen={() => mail.openThread(thread)}
+              >
+                <MailItem
+                  thread={displayed}
+                  isSelected={mail.openId === thread.id}
+                  marker={marker}
+                  onRetryMarker={() => {
+                    mail.markers.invalidate([thread.id])
+                    void mail.retryMarker(thread.id)
+                  }}
+                  onClick={() => mail.openThread(thread)}
+                  onPrimaryMarker={() => mail.activateMarker(thread.id, displayed.starred)}
+                />
+              </ThreadMenu>
             )
           })}
         </div>
@@ -614,69 +650,23 @@ export function MailList({
       {/* ── Account ── */}
       <div className="border-border shrink-0 border-b p-2">{account}</div>
 
-      {catchUpPending && (
-        <div role="status" className="text-muted-foreground px-3 py-2 text-sm">
-          Starting catch-up conversation…
-        </div>
-      )}
-      {catchUpCleanupPending && (
-        <div role="status" className="text-muted-foreground px-3 py-2 text-sm">
-          Confirming that the surviving session has stopped…
-        </div>
-      )}
-      {catchUpError !== null && (
-        <div
-          role="alert"
-          className="text-destructive flex items-center justify-between gap-2 px-3 py-2 text-sm"
-        >
-          <span>{catchUpError}</span>
-          {catchUpRecovery ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={onCatchUpRecovery}
-                disabled={catchUpCleanupPending}
-              >
-                Open surviving session
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={onCatchUpCleanup}
-                disabled={catchUpCleanupPending}
-              >
-                {catchUpCleanupPending
-                  ? 'Confirming stop…'
-                  : catchUpCleanupFailed
-                    ? 'Retry cleanup'
-                    : 'Stop surviving session'}
-              </Button>
-            </div>
-          ) : (
-            catchUpRetryable && (
-              <Button variant="outline" size="xs" onClick={onCatchUp}>
-                Retry
-              </Button>
-            )
-          )}
-        </div>
-      )}
       {/* ── Header: the mailbox is the title's menu ── */}
       <div className="border-border flex h-(--header-height) shrink-0 items-center justify-between border-b px-3">
         <div className="flex min-w-0 items-center gap-2">
           <DropdownMenu key={`mailbox-${visible ? 'visible' : 'hidden'}`}>
             <DropdownMenuTrigger asChild>
               <Button
-                variant="ghost"
-                size="sm"
+                variant="secondary"
+                size="lg"
                 aria-label={`Mailbox: ${mailbox.label}`}
-                className="-ml-2 min-w-0 font-semibold"
+                className="min-w-0"
               >
                 <span className="truncate">{mail.searching ? 'Search' : mailbox.label}</span>
-                <ChevronDownIcon className="text-muted-foreground" aria-hidden="true" />
+                <ChevronDownIcon
+                  data-icon="inline-end"
+                  className="text-muted-foreground"
+                  aria-hidden="true"
+                />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-48">
@@ -701,22 +691,23 @@ export function MailList({
 
         {/* Header tools */}
         <div className="flex items-center gap-0.5">
-          {inbox && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={catchUpPending ? 'Starting catch-up' : 'Catch me up'}
-                  disabled={catchUpPending || !catchUpRetryable}
-                  onClick={onCatchUp}
-                >
-                  <SparklesIcon aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              {visible && <TooltipContent>Catch me up</TooltipContent>}
-            </Tooltip>
-          )}
+          {inbox && <CatchUpButton control={catchUp} visible={visible} />}
+          {/* Search: Gmail's own grammar, in a field that opens below */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Search"
+                aria-expanded={searchShown}
+                aria-controls={searchShown ? searchId : undefined}
+                onClick={toggleSearch}
+              >
+                <SearchIcon aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            {visible && <TooltipContent>Search</TooltipContent>}
+          </Tooltip>
           {/* Refresh */}
           <Tooltip>
             <TooltipTrigger asChild>
@@ -806,49 +797,19 @@ export function MailList({
         </div>
       </div>
 
-      {/* ── Search: Gmail's own grammar, sent on Enter ── */}
-      <div className="border-border/60 border-b px-3 py-2">
-        <InputGroup>
-          <InputGroupAddon>
-            <SearchIcon aria-hidden="true" />
-          </InputGroupAddon>
-          <InputGroupInput
-            placeholder="Search mail..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') mail.search(query.trim())
-              if (e.key === 'Escape' && query !== '') clearSearch()
-            }}
-            aria-label="Search mail"
-          />
-          {(query !== '' || mail.searching) && (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton size="icon-xs" onClick={clearSearch} aria-label="Clear search">
-                <XIcon aria-hidden="true" />
-              </InputGroupButton>
-            </InputGroupAddon>
-          )}
-        </InputGroup>
-      </div>
-
-      {/* Why the last write did not stick: above the list, since archive
-          and trash close the reader that raised it. */}
-      {mail.writeError !== null && (
-        <div
-          role="alert"
-          className="border-border/60 text-destructive flex shrink-0 items-center gap-2 border-b py-1.5 pr-1.5 pl-3 text-xs"
-        >
-          <span className="min-w-0 flex-1 text-pretty">{mail.writeError}</span>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Dismiss"
-            onClick={mail.dismissWriteError}
-          >
-            <XIcon aria-hidden="true" />
-          </Button>
-        </div>
+      {searchShown && (
+        <MailSearchField
+          id={searchId}
+          query={query}
+          onChange={setQuery}
+          onSubmit={() => mail.search(query.trim())}
+          onClear={() => {
+            if (query === '' && !mail.searching) setSearchOpen(false)
+            else clearSearch()
+          }}
+          clearable={query !== '' || mail.searching}
+          focus={searchOpen}
+        />
       )}
 
       {/* ── Filter Tabs + Mail Content ── */}
@@ -872,6 +833,80 @@ export function MailList({
           </ScrollArea>
         </TabsContent>
       </Tabs>
+    </div>
+  )
+}
+
+/**
+ * The search field, opened from the header's Search. It wraps to show the
+ * whole query and grows to fit it: its box follows the text's measured
+ * height through `motion-grow`, so a new line opens rather than jumps.
+ * Enter sends Gmail's grammar; Escape clears, then closes.
+ */
+function MailSearchField({
+  id,
+  query,
+  onChange,
+  onSubmit,
+  onClear,
+  clearable,
+  focus,
+}: {
+  id: string
+  query: string
+  onChange: (query: string) => void
+  onSubmit: () => void
+  onClear: () => void
+  clearable: boolean
+  /** Opened by Search, so the caret goes there; not when a search arrives
+   *  from elsewhere. */
+  focus: boolean
+}) {
+  const field = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const element = field.current
+    if (element === null || typeof ResizeObserver === 'undefined') return
+    const measure = () => setHeight(element.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div id={id} className="border-border/60 motion-in-fade border-b px-3 py-2">
+      <div
+        className="motion-grow h-(--search-height) overflow-hidden"
+        style={{ '--search-height': height === null ? 'auto' : `${height}px` } as CSSProperties}
+      >
+        <InputGroup ref={field}>
+          <InputGroupAddon>
+            <SearchIcon aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupTextarea
+            autoFocus={focus}
+            size="line"
+            placeholder="Search mail..."
+            value={query}
+            onChange={(e) => onChange(e.target.value.replace(/\n/g, ' '))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                onSubmit()
+              }
+              if (e.key === 'Escape') onClear()
+            }}
+            aria-label="Search mail"
+          />
+          {clearable && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton size="icon-xs" onClick={onClear} aria-label="Clear search">
+                <XIcon aria-hidden="true" />
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+      </div>
     </div>
   )
 }

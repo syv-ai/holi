@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import type { PanelImperativeHandle } from 'react-resizable-panels'
 
+import { readStoredSize, writeStoredSize } from '@/lib/stored-size'
 import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
 import { leadWidth } from './title-bar'
 
@@ -16,22 +17,8 @@ const WIDTH_KEY = 'holi.sidebar.width'
 /** Matches the panel transition, so state lands after the motion finishes. */
 const SETTLE_MS = 280
 
-function readSidebarWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(WIDTH_KEY))
-    return raw >= SIDEBAR_MIN_WIDTH && raw <= SIDEBAR_MAX_WIDTH ? raw : SIDEBAR_WIDTH
-  } catch {
-    return SIDEBAR_WIDTH
-  }
-}
-
-function writeSidebarWidth(width: number): void {
-  try {
-    localStorage.setItem(WIDTH_KEY, String(Math.round(width)))
-  } catch {
-    // Storage off (a private window): the width lasts the session only.
-  }
-}
+const readSidebarWidth = () =>
+  readStoredSize(WIDTH_KEY, SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
 
 /**
  * The sidebar's panel: open or folded to its rail, its width, and the
@@ -133,7 +120,7 @@ export function useSidebarFold(app: string | null) {
    *  is saved: mounting and the animated toggle report too, and would
    *  overwrite the width they chose. */
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
-    if (meta.isUserInteraction) writeSidebarWidth(widthRef.current)
+    if (meta.isUserInteraction) writeStoredSize(WIDTH_KEY, widthRef.current)
   }
 
   useEffect(() => {
