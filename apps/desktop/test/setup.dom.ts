@@ -93,7 +93,7 @@ globalThis.matchMedia ??= ((query: string) => ({
  * dispatches at `(0, 0)`: every click anywhere inside a panel group scores as a
  * hit. Most clicks survive it, because `click` fires regardless — but anything
  * that opens on `pointerdown` does not, so Radix menus inside a group silently
- * stopped opening the moment MailView gained a split.
+ * stopped opening the moment Mail gained a split.
  *
  * Every rect in jsdom is a fiction; this only picks a more useful one. Real
  * dragging is not testable here either way (it needs measured geometry), so the
