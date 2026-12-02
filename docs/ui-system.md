@@ -145,9 +145,11 @@ would only fight them.
 - **A rail icon** (`SidebarMenuButton size="rail"`) is muted at rest and, under the pointer, grows
   a little and brightens (`motion-respond`, transform and colour), settling back on leave. Its count
   (`SidebarMenuBadge placement="rail"`) sits on the icon's top-right corner in the brand's fill.
-- **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
-  (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
-  speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
+- **File icons are VS Code's.** `FileType` (`components/ui/file-type.tsx`) draws Material Icon
+  Theme's icon for a type by default (`variant="icon"`, the icons in `file-type-icons.ts`), the
+  set a vault's developers know from their editor, and a folder (`open` or shut) comes from the
+  same set. ReUI's page variants (`outline`, `solid`, `light`, `mono`) remain for a larger,
+  labelled form. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
   plugs into: a brand's own mark where there is a brand (Claude, Google, a PDF page), a lucide
   glyph where the thing is Holi's own, `Plug` for anything without one; `pluginMark(id)` is keyed
   by plugin id. A mark sits on an `IconTile` (`components/ui/icon-tile.tsx`).
