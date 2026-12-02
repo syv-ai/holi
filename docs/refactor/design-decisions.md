@@ -49,6 +49,7 @@ Plan/spec: [`agent-first.md`](agent-first.md)
 - **Alternatives:** delete them as superseded — changes what the app does, which a structural refactor must not.
 - **Basis:** a refactor keeps behaviour.
 - **Cost if wrong:** cheap; deleting later is easy.
+- **Outcome:** both were later deleted as product decisions: the old Agenda, then the old Mail view.
 
 ## D7. Bugs the review found are reported, not fixed
 
