@@ -362,6 +362,8 @@ describe('console capture', () => {
     [{ access_token: 'synthetic-record-secret' }],
     ['%j', { api_key: 'synthetic-record-secret' }],
     ['PASSWORD=%s', 'synthetic-record-secret'],
+    ['PASSWORD="%s"', 'synthetic-record-secret'.repeat(20)],
+    ['{"access_token":"%s"}', 'synthetic-record-secret'.repeat(20)],
     ['PASSWORD=%s', `"prefix ${'synthetic-record-secret'.repeat(20)}"`],
     ['PASSWORD=%s', `'prefix ${'synthetic-record-secret'.repeat(20)}'`],
     ['{"api_key":%s}', `"prefix ${'synthetic-record-secret'.repeat(20)}"`],
@@ -377,6 +379,24 @@ describe('console capture', () => {
     const text = `${entry.message}\n${entry.detail ?? ''}`
     expect(text).toContain('***')
     expect(text).not.toContain('synthetic-record-secret')
+  })
+
+  it('omits oversized format inputs without detaching credentials from their context', () => {
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+
+    target.error(`[plugins] ${'x'.repeat(20_000)} PASSWORD=%s`, 'synthetic-omitted-secret')
+    target.error('PASSWORD=%s', `"prefix ${'synthetic-omitted-secret'.repeat(1000)}"`)
+
+    const entries = log.entries()
+    expect(entries[0]?.scope).toBe('plugins')
+    for (const entry of entries) {
+      const output = `${entry.message}\n${entry.detail ?? ''}`
+      expect(output).not.toContain('synthetic-omitted-secret')
+      expect(output).toContain('truncated')
+      expect(output.length).toBeLessThanOrEqual(8000)
+    }
   })
 
   it('does not log what the log itself prints while writing', () => {

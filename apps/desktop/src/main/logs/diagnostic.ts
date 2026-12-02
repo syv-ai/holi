@@ -10,6 +10,7 @@ const MAX_ERROR_FIELD = 180
 type DiagnosticRecord = { value: unknown; depth: number; path: string }
 const MAX_ARGS = 32
 const MAX_PRIMITIVE = 160
+const MAX_FORMAT_STRING = MAX_TEXT * 2
 const MAX_OBJECT_FIELDS = 8
 
 function isError(value: unknown): value is Error {
@@ -83,16 +84,7 @@ function errorSummary(error: Error): string {
 function safeValue(value: unknown, depth = 0, seen = new Set<object>()): string {
   if (isError(value)) return errorSummary(value)
   const primitive = scalar(value)
-  if (primitive !== undefined) {
-    const text = scrubCap(primitive, MAX_PRIMITIVE)
-    // Keep clipped strings syntactically complete in a printf credential
-    // context. A missing closing quote would leave the secret tail unmasked.
-    return typeof value === 'string' &&
-      value.length > MAX_PRIMITIVE &&
-      text.endsWith('…[truncated]')
-      ? JSON.stringify(text)
-      : text
-  }
+  if (primitive !== undefined) return scrubCap(primitive, MAX_PRIMITIVE)
   if (typeof value !== 'object' || value === null) return '[Object]'
   if (seen.has(value)) return '[cycle]'
   if (depth >= 2) return Array.isArray(value) ? '[Array]' : '[Object]'
@@ -144,13 +136,22 @@ function safeValue(value: unknown, depth = 0, seen = new Set<object>()): string 
 function boundedFormat(args: unknown[], limit = MAX_TEXT): string {
   const selected = args.slice(0, MAX_ARGS)
   if (selected.length === 0) return ''
-  // Only strings reach Node's formatter: even %j cannot traverse objects or
-  // invoke their hooks. Scrub after substitution, before clipping, or a
-  // template such as PASSWORD=%s can lose its placeholder and leak its value.
-  const values = selected.map((value, index) =>
-    index === 0 && typeof value === 'string' ? value : safeValue(value),
-  )
-  const suffix = args.length > selected.length ? ' …[arguments truncated]' : ''
+  // Only complete bounded strings reach Node's formatter: even %j cannot
+  // traverse objects or invoke their hooks. Never clip a substitution before
+  // context-aware scrubbing: a missing quote can expose a credential's tail.
+  // Oversized strings are omitted wholesale instead of partially serialized.
+  if (typeof selected[0] === 'string' && selected[0].length > MAX_FORMAT_STRING) {
+    const scope = /^\[[\w:./@-]{1,48}\]/.exec(selected[0])?.[0] ?? ''
+    return scrubCap(`${scope} [format truncated]`, limit)
+  }
+  let omitted = args.length > selected.length
+  const values = selected.map((value) => {
+    const text = typeof value === 'string' ? value : safeValue(value)
+    if (text.length <= MAX_FORMAT_STRING) return text
+    omitted = true
+    return '[oversized argument omitted]'
+  })
+  const suffix = omitted ? ' …[arguments truncated]' : ''
   return scrubCap(format(...values) + suffix, limit)
 }
 
