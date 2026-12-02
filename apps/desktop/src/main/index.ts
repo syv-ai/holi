@@ -1299,6 +1299,8 @@ async function main(): Promise<void> {
   /** Everything a quit does before the process goes: by ⌘Q, the tray, or an
    *  update's restart. */
   async function teardown(): Promise<boolean> {
+    // A retry must not undo the pause retained by an earlier partial teardown.
+    const admissionWasPaused = mdxShuttingDown
     let channel: ReturnType<typeof createRendererFlushChannel> | undefined
     try {
       return await withMdxConsentQuit({
@@ -1307,6 +1309,7 @@ async function main(): Promise<void> {
           mdxShuttingDown = true
         },
         resumeAdmission: () => {
+          if (admissionWasPaused) return
           mdxShuttingDown = false
           const active = host.active()
           if (active) notifyMdxResourcesChanged(canonicalGitHubRemote(active.remote))
