@@ -215,6 +215,56 @@ describe('createRadar', () => {
     radar.dispose()
   })
 
+  it('keeps what the person said as they closed an item, and records it', async () => {
+    const s = await store()
+    const task: Signal = {
+      id: 'tasks:t',
+      source: 'tasks',
+      kind: 'task',
+      title: 'Call the bank',
+      at: '2026-11-30T09:00:00Z',
+      version: '1',
+    }
+    const lines: DoneLine[] = []
+    const radar = createRadar({
+      store: s,
+      collectors: [
+        { source: 'tasks', everyMs: 60_000, sweep: async () => ({ ok: true, signals: [task] }) },
+      ],
+      triage: {
+        kick: vi.fn(),
+        retry: vi.fn(),
+        verdict: vi.fn(),
+        turnEnded: vi.fn(),
+        status: () => ({ state: 'idle' as const }),
+        dispose: vi.fn(),
+      },
+      now: () => NOW,
+      emit: () => undefined,
+      notify: () => undefined,
+      morningHour: async () => -1,
+      logDone: async (l) => void lines.push(...l),
+      log: () => undefined,
+    })
+    await radar.sweep()
+    const item = [...(await radar.payload()).view.now, ...(await radar.payload()).view.next][0]!
+    await radar.noteClose(item, { why: 'elsewhere', note: 'Anna has it in her board' })
+    expect(lines).toEqual([
+      expect.objectContaining({
+        event: 'noted',
+        id: 'tasks:t',
+        by: 'you',
+        why: 'elsewhere',
+        note: 'Anna has it in her board',
+        said: item.reason,
+      }),
+    ])
+    expect((await s.read()).closeNotes).toEqual([
+      expect.objectContaining({ id: 'tasks:t', why: 'elsewhere', title: 'Call the bank' }),
+    ])
+    radar.dispose()
+  })
+
   it('sweeps each source, sends the view, and tells about urgent work once', async () => {
     const s = await store()
     let urgent = false

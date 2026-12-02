@@ -3,9 +3,10 @@
  * passed the ball there, why, and how far it is. Its items keep their own
  * cards, each tagged with the case (`CaseTag`), so a task carries the
  * context of the larger work it serves. The title opens the case whole
- * (`case-sheet.tsx`). A case can be minimized to one line, and on the board
- * its items fold into it (`withoutFolded`), so a column holds what is
- * going on at a glance; which ones is kept per vault on this machine.
+ * (`case-sheet.tsx`). A case starts minimized to one line, and on the
+ * board its items fold into it (`withoutFolded`), so a column holds what
+ * is going on at a glance; the ones expanded are kept per vault on this
+ * machine.
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Briefcase, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
@@ -26,7 +27,7 @@ import { IconButton } from '@/composites/icon-button'
 import type { CaseView } from '../shared/cases'
 import type { Item as RadarItem } from '../shared/rank'
 import { CasePass, shortDate } from './case-visual'
-import { minimizedCasesAtom, radarAtom, shownCaseAtom } from './state'
+import { expandedCasesAtom, radarAtom, shownCaseAtom } from './state'
 
 export function TurnBadge({ c }: { c: CaseView }): React.JSX.Element {
   const variant = c.done
@@ -48,25 +49,26 @@ export function TurnBadge({ c }: { c: CaseView }): React.JSX.Element {
 
 const NONE: readonly string[] = []
 
-/** The cases minimized in this vault, by path, and how to minimize or
- *  expand one. A case gone from Radar drops out of the list on the next
- *  change, so the list does not grow with closed work. */
-export function useMinimizedCases(): {
-  minimized: ReadonlySet<string>
+/** The cases expanded in this vault, by path (every other one is
+ *  minimized), and how to expand or minimize one. A case gone from Radar
+ *  drops out of the list on the next change, so it does not grow with
+ *  closed work. */
+export function useExpandedCases(): {
+  expanded: ReadonlySet<string>
   toggle: (path: string) => void
 } {
   const remote = useAtomValue(activeRemoteAtom)
   const radar = useAtomValue(radarAtom)
-  const [all, setAll] = useAtom(minimizedCasesAtom)
+  const [all, setAll] = useAtom(expandedCasesAtom)
   const mine = remote === null ? NONE : (all[remote] ?? NONE)
-  const minimized = useMemo(() => new Set(mine), [mine])
+  const expanded = useMemo(() => new Set(mine), [mine])
   const toggle = (path: string) => {
     if (remote === null) return
     const known = new Set((radar?.cases ?? []).map((c) => c.path))
     const next = mine.includes(path) ? mine.filter((p) => p !== path) : [...mine, path]
     setAll((prev) => ({ ...prev, [remote]: next.filter((p) => known.has(p)) }))
   }
-  return { minimized, toggle }
+  return { expanded, toggle }
 }
 
 /** The items without those folded into a minimized case: an item in a
@@ -74,12 +76,12 @@ export function useMinimizedCases(): {
 export function withoutFolded(
   items: readonly RadarItem[],
   cases: readonly CaseView[],
-  minimized: ReadonlySet<string>,
+  expanded: ReadonlySet<string>,
 ): readonly RadarItem[] {
   const folded = new Set<string>()
   const shown = new Set<string>()
   for (const c of cases) {
-    for (const l of c.items) (minimized.has(c.path) ? folded : shown).add(l.id)
+    for (const l of c.items) (expanded.has(c.path) ? shown : folded).add(l.id)
   }
   if (folded.size === 0) return items
   const has = (set: Set<string>, i: RadarItem) => set.has(i.id) || set.has(i.signalId)
@@ -88,7 +90,8 @@ export function withoutFolded(
 
 export function CaseCard({ c }: { c: CaseView }): React.JSX.Element {
   const show = useSetAtom(shownCaseAtom)
-  const { minimized, toggle } = useMinimizedCases()
+  const { expanded, toggle } = useExpandedCases()
+  const small = !expanded.has(c.path)
   const { done, total } = c.progress
   const meta = [total === 0 ? '' : `${done} of ${total} done`, `${c.open.length} open`].filter(
     (t) => t !== '',
@@ -102,22 +105,22 @@ export function CaseCard({ c }: { c: CaseView }): React.JSX.Element {
         onClick={() => show(c.path)}
         className="min-w-0 text-start font-medium hover:text-primary"
       >
-        <span className={minimized.has(c.path) ? 'truncate' : 'line-clamp-2'}>{c.title}</span>
+        <span className={small ? 'truncate' : 'line-clamp-2'}>{c.title}</span>
       </Button>
     </ItemTitle>
   )
   const fold = (
     <IconButton
-      label={`${minimized.has(c.path) ? 'Expand' : 'Minimize'} ${c.title}`}
-      tooltip={minimized.has(c.path) ? 'Expand' : 'Minimize'}
-      aria-expanded={!minimized.has(c.path)}
+      label={`${small ? 'Expand' : 'Minimize'} ${c.title}`}
+      tooltip={small ? 'Expand' : 'Minimize'}
+      aria-expanded={!small}
       onClick={() => toggle(c.path)}
     >
-      {minimized.has(c.path) ? <ChevronsUpDown aria-hidden /> : <ChevronsDownUp aria-hidden />}
+      {small ? <ChevronsUpDown aria-hidden /> : <ChevronsDownUp aria-hidden />}
     </IconButton>
   )
 
-  if (minimized.has(c.path)) {
+  if (small) {
     // One line: what it is, whose turn, how much is in it. Its items wait
     // inside it until it is expanded.
     return (

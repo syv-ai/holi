@@ -188,13 +188,13 @@ describe('the projects file', () => {
 })
 
 describe('the curator run', () => {
-  function setup() {
-    let value: RadarState = EMPTY_STATE
+  function setup(start: RadarState = EMPTY_STATE) {
+    let value: RadarState = start
     const store: JsonFileStore<RadarState> = {
       read: async () => value,
       update: async (change) => (value = await change(value)),
     }
-    const launches: { allow: string[]; deny: string[] }[] = []
+    const launches: { allow: string[]; deny: string[]; prompt: string }[] = []
     let now = NOW
     const curator = createCurator({
       store,
@@ -222,6 +222,29 @@ describe('the curator run', () => {
     await vi.waitFor(() => expect(launches).toHaveLength(1))
     expect(launches[0]!.allow).toContain('Bash(holi google search:*)')
     expect(launches[0]!.deny).toEqual(expect.arrayContaining(['Edit', 'Write', 'WebFetch']))
+    curator.dispose()
+  })
+
+  it('reads what the person said as they closed items', async () => {
+    const { curator, launches } = setup({
+      ...EMPTY_STATE,
+      closeNotes: [
+        {
+          id: 'mail:9',
+          title: 'Reply to the newsletter',
+          source: 'mail',
+          kind: 'message',
+          why: 'not-a-task',
+          note: 'Newsletters are never work',
+          at: '2026-11-30T09:00:00Z',
+        },
+      ],
+    })
+    curator.kick(true)
+    await vi.waitFor(() => expect(launches).toHaveLength(1))
+    expect(launches[0]!.prompt).toContain(
+      '2026-11-30 closed "Reply to the newsletter" (mail/message): Not a task: Newsletters are never work',
+    )
     curator.dispose()
   })
 

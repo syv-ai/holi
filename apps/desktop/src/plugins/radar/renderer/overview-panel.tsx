@@ -25,6 +25,7 @@ import { CaseCard } from './case-card'
 import { CaseSheet } from './case-sheet'
 import { useOpenItem } from './open-item'
 import { FocusBlock } from './focus-block'
+import { DoneNoteDialog } from './done-note-dialog'
 import { ItemSheet } from './item-sheet'
 import { StartDialog } from './start-dialog'
 import { NewProjectDialog } from './new-project-dialog'
@@ -272,6 +273,7 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
       <NewTaskDialog projects={projectChoices(radar)} />
       <NewProjectDialog />
       <ItemSheet />
+      <DoneNoteDialog />
       <CaseSheet />
       <StartDialog />
     </div>

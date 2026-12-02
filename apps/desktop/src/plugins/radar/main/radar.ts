@@ -37,7 +37,15 @@ import {
   type SourceHealth,
   type SourceId,
 } from '../shared/signal'
-import { closedLine, newCloses, type DoneLine } from '../shared/done-log'
+import {
+  closedLine,
+  CLOSE_NOTES_KEPT,
+  newCloses,
+  notedLine,
+  type CloseNote,
+  type CloseWhy,
+  type DoneLine,
+} from '../shared/done-log'
 import { mergeAttention } from './attention'
 import type { Collector } from './collectors/types'
 import type { Writing } from './task-writer'
@@ -173,6 +181,9 @@ export interface Radar {
   settle(key: string, declined: boolean): Promise<RadarPayload>
   /** Radar started a Dash task for an item: the item shows its state. */
   linkDash(itemId: string, task: string): Promise<RadarPayload>
+  /** What the person said as they closed an item (Done with a note): kept
+   *  for the tidy-up and written into the record of finished work. */
+  noteClose(item: Item, said: { why?: CloseWhy; note?: string }): Promise<void>
   /** Something outside a sweep changed (a verdict, triage's state). */
   changed(): void
   dispose(): void
@@ -608,6 +619,27 @@ export function createRadar(deps: RadarDeps): Radar {
         ...s,
         dashLinks: { ...s.dashLinks, [itemId]: { task, at: new Date(deps.now()).toISOString() } },
       })),
+    async noteClose(item, said) {
+      const note: CloseNote = {
+        id: item.id,
+        title: item.title,
+        source: item.source,
+        kind: item.kind,
+        at: new Date(deps.now()).toISOString(),
+        ...(item.project === undefined ? {} : { project: item.project }),
+        ...(said.why === undefined ? {} : { why: said.why }),
+        ...(said.note === undefined ? {} : { note: said.note }),
+      }
+      await deps.store.update((s) => ({
+        ...s,
+        closeNotes: [note, ...s.closeNotes].slice(0, CLOSE_NOTES_KEPT),
+      }))
+      await deps.logDone?.([notedLine(note, item)]).catch((e: unknown) => {
+        deps.log(
+          `Radar: the record of finished work: ${e instanceof Error ? e.message : String(e)}`,
+        )
+      })
+    },
     plan(ids) {
       const plan: DayPlan = { date: localDate(deps.now()), ids: [...new Set(ids)] }
       return update((s) => ({ ...s, today: plan }))

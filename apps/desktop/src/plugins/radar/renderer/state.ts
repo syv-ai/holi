@@ -63,13 +63,22 @@ export const shownItemAtom = atom<string | null>(null)
 /** The case open in its side sheet, by its file's path. */
 export const shownCaseAtom = atom<string | null>(null)
 
-/** The cases folded to one line, by path, per vault (`case-card.tsx`):
- *  kept on this machine, since it is how this person looks at the board,
- *  not anything about the case. */
-export const minimizedCasesAtom = atomWithStorage<Readonly<Record<string, readonly string[]>>>(
-  'holi:radar:minimizedCases',
+/** The cases opened out of their one line, by path, per vault
+ *  (`case-card.tsx`): every case starts minimized. Kept on this machine,
+ *  since it is how this person looks at the board, not anything about the
+ *  case. */
+export const expandedCasesAtom = atomWithStorage<Readonly<Record<string, readonly string[]>>>(
+  'holi:radar:expandedCases',
   {},
 )
+
+/** How far the board is zoomed (`projects-board.tsx`), 1 for full size:
+ *  kept on this machine, like the expanded cases. */
+export const boardZoomAtom = atomWithStorage('holi:radar:boardZoom', 1)
+
+/** The item Done with a note is open on (`done-note-dialog.tsx`); null
+ *  closed. */
+export const doneNoteAtom = atom<Item | null>(null)
 
 /** Whether New project's dialog is open. */
 export const newProjectAtom = atom(false)

@@ -12,6 +12,7 @@
  *
  * Pure and browser-safe: main keeps the state, the renderer draws it.
  */
+import type { CloseNote } from './done-log'
 import type { Progress } from './progress'
 
 /** Where a signal came from. */
@@ -346,6 +347,9 @@ export interface RadarState {
   progress: Record<string, Progress>
   /** How far each transcript was read for progress, by file, in bytes. */
   progressRead: Record<string, number>
+  /** What the person said as they closed items, newest first
+   *  (`shared/done-log.ts`). */
+  closeNotes: CloseNote[]
 }
 
 export const EMPTY_STATE: RadarState = {
@@ -369,6 +373,7 @@ export const EMPTY_STATE: RadarState = {
   casePrints: {},
   progress: {},
   progressRead: {},
+  closeNotes: [],
 }
 
 /** A short, stable hash of text, for a signal's id or version. FNV-1a, so it

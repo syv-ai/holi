@@ -62,7 +62,14 @@ import { useStartDash } from './work-on'
 import { useOpenItem } from './open-item'
 import { radarCap } from './radar-cap'
 import { SourceMark } from './source-mark'
-import { message, projectChoices, radarAtom, radarTabAtom, shownItemAtom } from './state'
+import {
+  doneNoteAtom,
+  message,
+  projectChoices,
+  radarAtom,
+  radarTabAtom,
+  shownItemAtom,
+} from './state'
 
 const KIND_ICON: Readonly<Record<SignalKind, LucideIcon>> = {
   review: GitPullRequest,
@@ -295,6 +302,7 @@ function subline(item: RadarItem): string {
  *  menu. On its card and in its sheet. */
 export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element {
   const act = useAct()
+  const doneNote = useSetAtom(doneNoteAtom)
   const focus = useStartFocus()
   const startDash = useStartDash()
   const inDash = item.kind === 'dash-task'
@@ -344,6 +352,7 @@ export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element 
               ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+          <DropdownMenuItem onSelect={() => doneNote(item)}>Done with a note…</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void focus(item)}>Focus on this</DropdownMenuItem>
           <MoveTo item={item} />
           <CaseMenu item={item} />

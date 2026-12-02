@@ -173,6 +173,7 @@ export function createCurator(deps: CuratorDeps): Curator {
           known,
           new Date(deps.now()).toISOString().slice(0, 10),
           cases,
+          (await deps.store.read()).closeNotes,
         ),
         allow: CURATE_ALLOW,
         deny: CURATE_DENY,

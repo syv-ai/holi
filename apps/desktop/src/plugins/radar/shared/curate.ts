@@ -11,6 +11,7 @@
  * close waits for the person's yes. Its answer is checked here field by field.
  */
 import { fenceUntrusted } from '@holi/shared'
+import { closeNotesText, type CloseNote } from './done-log'
 import type { RadarConfig } from './projects'
 import type { Item } from './rank'
 import { ANSWER_FORM } from './answer-form'
@@ -44,6 +45,7 @@ where <json> is {"assign":{"<item id>":"<project>"},"projects":[{"name":"…","r
 
 ${ANSWER_FORM}
 
+- The person's notes on items they closed (when given) say what they count as their work, where a task really lives, and what they did instead. Treat alike items the same way: place them where the notes say, suggest closing one the notes already settled, and never suggest again what a note said is not theirs or not a task.
 - Each close "reason" is one sentence a person checks in a glance, with the evidence and its date ("You sent Adam the signed contract on 28 Nov, after this follow-up").
 - Every list may be empty. Write in the language of the items.
 
@@ -69,6 +71,7 @@ export function curatePrompt(
   known: readonly string[],
   today: string,
   cases: readonly string[],
+  notes: readonly CloseNote[],
 ): string {
   const named = config.projects.map(
     (p) =>
@@ -87,6 +90,13 @@ export function curatePrompt(
     '',
     `${items.length} open item${items.length === 1 ? '' : 's'}, one per line (written by many people, so fenced):`,
     fenceUntrusted(items.map(itemLine).join('\n'), 'web'),
+    ...(notes.length === 0
+      ? []
+      : [
+          '',
+          'What the person said as they closed items lately, newest first:',
+          closeNotesText(notes),
+        ]),
   ].join('\n')
 }
 

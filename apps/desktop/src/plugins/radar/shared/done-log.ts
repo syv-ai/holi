@@ -8,14 +8,49 @@
  * Each machine writes a file of its own per month, and only ever adds to it,
  * so two machines' syncs never meet in one file.
  */
+import { fenceUntrusted } from '@holi/shared'
 import type { Item } from './rank'
 import type { Closed, SignalKind, SourceId } from './signal'
 
 /** The folder the record lives in, in the vault. */
 const DONE_FOLDER = 'Radar/done'
 
+/** Why the person closed an item, when they said so (Done with a note):
+ *  what a later model learns what counts as their work from. */
+export const CLOSE_WHYS = ['finished', 'not-mine', 'not-a-task', 'elsewhere', 'instead'] as const
+export type CloseWhy = (typeof CLOSE_WHYS)[number]
+
+export const CLOSE_WHY_LABEL: Readonly<Record<CloseWhy, string>> = {
+  finished: 'Finished',
+  'not-mine': 'Not mine',
+  'not-a-task': 'Not a task',
+  elsewhere: 'The real task is elsewhere',
+  instead: 'Something else instead',
+}
+
+/** The longest note kept. */
+export const CLOSE_NOTE_LIMIT = 1000
+
+/** What the person said when they closed an item. State keeps the newest
+ *  (`CLOSE_NOTES_KEPT`) for the tidy-up to learn from; the record keeps
+ *  every one, as a `noted` line. */
+export interface CloseNote {
+  id: string
+  title: string
+  source: SourceId
+  kind: SignalKind
+  project?: string
+  why?: CloseWhy
+  note?: string
+  at: string
+}
+
+export const CLOSE_NOTES_KEPT = 60
+
 export interface DoneLine {
-  event: 'closed' | 'reopened'
+  /** `noted` is what the person said as they closed it, beside its
+   *  `closed` line. */
+  event: 'closed' | 'reopened' | 'noted'
   /** When it closed, or was brought back. */
   at: string
   id: string
@@ -34,6 +69,13 @@ export interface DoneLine {
    *  (a pull request merged, a mail answered, a Dash task archived there). */
   by?: 'you' | 'source'
   reason?: string
+  /** On a `noted` line: why, in one of `CLOSE_WHYS`, and the person's words. */
+  why?: CloseWhy
+  note?: string
+  /** On a `noted` line: what Radar said of the item then (its reason and
+   *  next step), the guess the note corrects. */
+  said?: string
+  next?: string
 }
 
 /** The closes in `after` that `before` did not have. */
@@ -67,6 +109,48 @@ export function closedLine(c: Closed, item: Item | undefined): DoneLine {
           ...(item.pinned ? { pinned: true as const } : {}),
         }),
   }
+}
+
+/** The note as a line of the record, with the item as Radar had it. */
+export function notedLine(n: CloseNote, item: Item): DoneLine {
+  return {
+    event: 'noted',
+    at: n.at,
+    id: n.id,
+    title: n.title,
+    source: n.source,
+    kind: n.kind,
+    by: 'you',
+    since: item.at,
+    said: item.reason,
+    ...(n.project === undefined ? {} : { project: n.project }),
+    ...(item.who === undefined ? {} : { who: item.who }),
+    ...(item.url === undefined ? {} : { url: item.url }),
+    ...(item.path === undefined ? {} : { path: item.path }),
+    ...(item.next === undefined ? {} : { next: item.next }),
+    ...(n.why === undefined ? {} : { why: n.why }),
+    ...(n.note === undefined ? {} : { note: n.note }),
+  }
+}
+
+/** The notes as the tidy-up reads them, newest first. Titles come from
+ *  many people, so the list is fenced. */
+export function closeNotesText(notes: readonly CloseNote[]): string {
+  if (notes.length === 0) return ''
+  return fenceUntrusted(
+    notes
+      .map((n) =>
+        [
+          `${n.at.slice(0, 10)} closed "${n.title}" (${n.source}/${n.kind}${n.project === undefined ? '' : `, ${n.project}`})`,
+          n.why === undefined ? '' : CLOSE_WHY_LABEL[n.why],
+          n.note ?? '',
+        ]
+          .filter((p) => p !== '')
+          .join(': '),
+      )
+      .join('\n'),
+    'web',
+  )
 }
 
 /** A machine's name as it can stand in a file name: never `.local`, which

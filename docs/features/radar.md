@@ -185,7 +185,10 @@ Each item's mark is coloured by where it came from (`renderer/source-mark.tsx`),
 at a glance as mostly mail, code or meetings: GitHub purple, Dash black, Claude Code branches
 orange, mail blue, meetings yellow, calendar green, Holi tasks and notes teal, Discord indigo,
 connected tools pink. The source strip carries the same colours and is the legend. The board keeps
-its own width and scrolls sideways; dragging anywhere on it, cards included, pans it.
+its own width and scrolls sideways; dragging anywhere on it, cards included, pans it. ⌘ with the
+scroll wheel, or a pinch, zooms it out to every column at once and back in, the spot under the
+pointer held still; Reset zoom, at the bottom while it is zoomed, puts it back to full size. The
+zoom is kept on this machine.
 
 A project's score (`shared/project-rank.ts`) is a rule a person can read: each item of mine to act
 on adds by its tier (pinned 10, due or urgent 8, somebody held up 5, my work stopped 4, in flight
@@ -277,11 +280,11 @@ a pass of the ball is one face, an arrow and another. On the board a project's c
 top of its column, filled and badged Case so they read as a different kind of card: whose turn, the
 pass that put it there, why, and how many steps are done and items open. The case's items keep
 their own cards, each with a badge in the case colour naming the case, which opens it: a task in a
-case is spotted at a glance and carries the context of the work it serves. A case can be
-minimized to one line (its title, whose turn, how many steps are done and items open): on the board
-its items then fold into it and leave the column, unless an expanded case holds them too, so a
-column shows what is going on rather than every step of it. Which cases are minimized is kept per
-vault on this machine, as a way of looking, not part of the case. All items lists the open cases
+case is spotted at a glance and carries the context of the work it serves. Every case starts minimized to one line (its title, whose turn, how many steps are done and items
+open): on the board its items fold into it and leave the column, unless an expanded case holds
+them too, so a column shows what is going on rather than every step of it. Expand opens it out to
+the whole card with its items in the column. Which cases are expanded is kept per vault on this
+machine, as a way of looking, not part of the case. All items lists the open cases
 above Now. A case opens whole in a side sheet: where the ball is (the pass, since when,
 why, and how Radar knows), Who waits on whom (one row per person in its open items, waiting on you
 or you on them, and for how long), How it got here (the log's last passes as a timeline), what is
@@ -370,6 +373,16 @@ its own file per month (`2026-12.<machine>.jsonl`, the machine's name with `.loc
 file is never machine-local) and only adds to the end of it, so two machines' syncs never meet in
 one file; together they are the whole record.
 
+**Done with a note** (an item's menu, `renderer/done-note-dialog.tsx`) closes it as Done does and
+keeps what the person says about it: why, as one of Finished, Not mine, Not a task, The real task
+is elsewhere or Something else instead, and in their own words where the real task is or what
+they did instead. It is a `noted` line beside the close, with what Radar said of the item then
+(its reason and next step), so the record pairs Radar's guess with the person's correction for a
+later task model to learn from. State keeps the newest sixty notes, and the tidy-up reads them with
+the open items: it places, cases and closes alike items the way the notes say, and does not
+suggest again what a note says is not the person's or not a task. `holi radar done` takes the
+same `why` and `note`.
+
 ## Time and the week
 
 Attention is read from the prompts the person types into Claude Code, wherever it runs (a
@@ -456,7 +469,7 @@ curator's placements, waiting suggestions and the ones declined, the
 person's own placements, and what each case's items were when the keeper last read it. Local by its name and inside machine
 state, where no vault app may read it, since it holds message text until triage has read it. A
 broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and
-pins. Conversations keep their last reading by session and how far each transcript was read, in
+pins. The newest notes the person left as they closed items stay for the tidy-up. Conversations keep their last reading by session and how far each transcript was read, in
 bytes, so a broken file reads the last two weeks' conversations again. The Discord token is `userData/radar-discord-token.enc`.
 
 ## Settings

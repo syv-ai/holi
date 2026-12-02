@@ -24,6 +24,7 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
+import { CLOSE_NOTE_LIMIT, CLOSE_WHYS, type CloseWhy } from '../shared/done-log'
 import { viewItems, type Item } from '../shared/rank'
 import { addProject, PROJECTS_FILE, PROJECTS_TEMPLATE } from '../shared/projects'
 import type { ItemDetails } from './details'
@@ -217,10 +218,10 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
    *  task archived, anything else hidden until something new happens there. */
   async function doneItem(
     ctx: CapabilityContext,
-    id: string,
+    item: Item,
     reason?: string,
   ): Promise<RadarPayload> {
-    const item = await itemOf(id)
+    const id = item.id
     if (
       (item.kind === 'task' || item.kind === 'follow-up') &&
       item.source === 'tasks' &&
@@ -368,15 +369,33 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       cli: {
         args: ['id'],
         summary:
-          'mark an item done: ticks a note checkbox, completes a task, else hides it until something new happens there',
+          'mark an item done: ticks a note checkbox, completes a task, else hides it until something new happens there; --why finished|not-mine|not-a-task|elsewhere|instead and --note text say why, for the record and the tidy-up',
       },
       writes: true,
       params: (raw) => {
+        const p = paramsObject(raw)
         // Why, when Radar closes it itself (its Dash task archived).
-        const reason = optionalStringParam(paramsObject(raw), 'reason')?.trim().slice(0, 300)
-        return { ...idParams(raw), ...(reason === undefined || reason === '' ? {} : { reason }) }
+        const reason = optionalStringParam(p, 'reason')?.trim().slice(0, 300)
+        // What the person says as they close it (Done with a note).
+        const why = optionalStringParam(p, 'why')
+        if (why !== undefined && !(CLOSE_WHYS as readonly string[]).includes(why)) {
+          throw new CapabilityError('BAD_REQUEST', `why is one of ${CLOSE_WHYS.join(', ')}`)
+        }
+        const note = optionalStringParam(p, 'note')?.trim().slice(0, CLOSE_NOTE_LIMIT)
+        return {
+          ...idParams(raw),
+          ...(reason === undefined || reason === '' ? {} : { reason }),
+          ...(why === undefined ? {} : { why: why as CloseWhy }),
+          ...(note === undefined || note === '' ? {} : { note }),
+        }
       },
-      run: (ctx, { id, reason }) => doneItem(ctx, id, reason),
+      run: async (ctx, { id, reason, why, note }) => {
+        const item = await itemOf(id)
+        const closed = await doneItem(ctx, item, reason)
+        if (why === undefined && note === undefined) return closed
+        await deps.radar.noteClose(item, { why, note })
+        return deps.radar.payload()
+      },
       text: () => 'done',
     }),
 
@@ -517,7 +536,9 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         const focus = before.focus
         if (focus === null) throw new CapabilityError('BAD_REQUEST', 'no focus block is running')
         if (outcome === 'done' && focus.itemId !== undefined) {
-          await doneItem(ctx, focus.itemId).catch(() => undefined)
+          await itemOf(focus.itemId)
+            .then((item) => doneItem(ctx, item))
+            .catch(() => undefined)
         }
         if (outcome === 'blocked' && who !== undefined) {
           const folder = await deps.taskFolder()
@@ -705,7 +726,7 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       run: async (ctx, { key }) => {
         const p = await proposalOf(key)
         if (p.kind === 'close') {
-          await doneItem(ctx, p.id, `Closed on Radar’s suggestion: ${p.reason}`)
+          await doneItem(ctx, await itemOf(p.id), `Closed on Radar’s suggestion: ${p.reason}`)
         } else if (p.kind === 'case') {
           const path = casePathFor(p.title)
           await deps.cases.create(

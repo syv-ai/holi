@@ -5,7 +5,7 @@
  * urgency and people, Ask Radar starting an assistant, and the
  * status tray naming a source that stopped or the block's time.
  */
-import { act, render, screen, within } from '@/test/render'
+import { act, fireEvent, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -177,6 +177,37 @@ test('Done goes to main, and the view shows what main answers', async () => {
     remote: 'syv/vault',
     name: 'radar.done',
     paramsJson: JSON.stringify({ id: 'a' }),
+  })
+  expect(s.get(radarAtom)?.view.now).toEqual([])
+})
+
+test('Done with a note sends why and what Radar should know along with the close', async () => {
+  const s = store(payload({ now: [item('a')] }))
+  run.mockResolvedValueOnce(payload())
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'More' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Done with a note…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Done, with a note' })
+  const done = within(dialog).getByRole('button', { name: 'Done' })
+  expect(done).toBeDisabled()
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'The real task is elsewhere' }))
+  await userEvent.type(
+    within(dialog).getByRole('textbox', { name: 'What should Radar know?' }),
+    'It is the Dash task on outlook-addin',
+  )
+  await userEvent.click(done)
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.done',
+    paramsJson: JSON.stringify({
+      id: 'a',
+      why: 'elsewhere',
+      note: 'It is the Dash task on outlook-addin',
+    }),
   })
   expect(s.get(radarAtom)?.view.now).toEqual([])
 })
@@ -567,6 +598,7 @@ test('Enlarging the start keeps what was written, and shows the whole prompt', a
 })
 
 test('a case stands at the top of its column with where the ball is, and its items carry it', async () => {
+  localStorage.clear()
   const inCase = item('a', {
     project: 'Memoctopus',
     title: 'Login via Intra?',
@@ -618,6 +650,7 @@ test('a case stands at the top of its column with where the ball is, and its ite
     </Provider>,
   )
   const column = screen.getByRole('region', { name: 'Memoctopus' })
+  await userEvent.click(within(column).getByRole('button', { name: 'Expand Rollekatalog' }))
   const card = within(column).getByRole('listitem', { name: 'Case: Rollekatalog' })
   expect(card).toHaveTextContent('On you')
   expect(within(card).getByRole('img', { name: 'Brian to you' })).toBeInTheDocument()
@@ -652,7 +685,7 @@ test('a case stands at the top of its column with where the ball is, and its ite
   })
 })
 
-test('a minimized case is one line, its items fold into it, and it stays so', async () => {
+test('a case starts minimized with its items folded in, and stays as it was left', async () => {
   localStorage.clear()
   const inCase = item('a', { project: 'Memoctopus', title: 'Login via Intra?' })
   const kase = caseViews(
@@ -675,13 +708,14 @@ test('a minimized case is one line, its items fold into it, and it stays so', as
     </Provider>,
   )
   let column = screen.getByRole('region', { name: 'Memoctopus' })
-  await userEvent.click(within(column).getByRole('button', { name: 'Minimize Rollekatalog' }))
   const card = within(column).getByRole('listitem', { name: 'Case: Rollekatalog' })
   expect(card).toHaveTextContent('1 open')
   expect(within(column).queryByText('Login via Intra?')).toBeNull()
   expect(within(column).getByText('Not in it')).toBeInTheDocument()
+  await userEvent.click(within(column).getByRole('button', { name: 'Expand Rollekatalog' }))
+  expect(within(column).getByText('Login via Intra?')).toBeInTheDocument()
 
-  // Kept on this machine: the board drawn again still has it minimized.
+  // Kept on this machine: the board drawn again still has it expanded.
   first.unmount()
   render(
     <Provider store={store(radar, 'overview', 'project')}>
@@ -689,9 +723,27 @@ test('a minimized case is one line, its items fold into it, and it stays so', as
     </Provider>,
   )
   column = screen.getByRole('region', { name: 'Memoctopus' })
-  expect(within(column).queryByText('Login via Intra?')).toBeNull()
-  await userEvent.click(within(column).getByRole('button', { name: 'Expand Rollekatalog' }))
   expect(within(column).getByText('Login via Intra?')).toBeInTheDocument()
+  await userEvent.click(within(column).getByRole('button', { name: 'Minimize Rollekatalog' }))
+  expect(within(column).queryByText('Login via Intra?')).toBeNull()
+})
+
+test('⌘ with the scroll wheel zooms the board, and Reset zoom puts it back', async () => {
+  localStorage.clear()
+  render(
+    <Provider
+      store={store(payload({ now: [item('a', { project: 'Memoctopus' })] }), 'overview', 'project')}
+    >
+      <RadarView />
+    </Provider>,
+  )
+  const board = screen.getByRole('group', { name: 'Projects' })
+  fireEvent.wheel(board, { deltaY: 200 })
+  expect(screen.queryByRole('button', { name: /Reset zoom/ })).toBeNull()
+  fireEvent.wheel(board, { deltaY: 200, metaKey: true })
+  expect(screen.getByRole('button', { name: /Reset zoom/ })).toHaveTextContent('67%')
+  await userEvent.click(screen.getByRole('button', { name: /Reset zoom/ }))
+  expect(screen.queryByRole('button', { name: /Reset zoom/ })).toBeNull()
 })
 
 test('Ask Radar starts an assistant, set up to ask before it changes anything', async () => {

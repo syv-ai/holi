@@ -8,14 +8,16 @@
  * an item moves to another project from its menu (`radar.place`). Columns do
  * not move: ranked when the board first shows in an app session, they are
  * held there (`nextOrder`), so closing work does not shift them; Tidy up now
- * ranks them again. Dragging anywhere on the board pans it sideways. Each column's + asks an
+ * ranks them again. Dragging anywhere on the board pans it sideways, and
+ * ⌘ with the scroll wheel (or a pinch) zooms it out to see every column at
+ * once and back in, keeping the spot under the pointer in place. Each column's + asks an
  * agent to write a task into that project; while it writes, the column
  * shows the note. A project with nothing open is a column too, so a new one
  * can be filled.
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { FolderKanban, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -35,9 +37,9 @@ import {
 } from '../shared/project-rank'
 import type { CaseView } from '../shared/cases'
 import type { Item } from '../shared/rank'
-import { CaseCard, useMinimizedCases, withoutFolded } from './case-card'
+import { CaseCard, useExpandedCases, withoutFolded } from './case-card'
 import { RadarRow } from './radar-row'
-import { newTaskAtom, projectOrderAtom } from './state'
+import { boardZoomAtom, newTaskAtom, projectOrderAtom } from './state'
 import { WritingCard } from './writing-card'
 
 /** Pointer handlers that scroll the board sideways while it is dragged,
@@ -67,6 +69,61 @@ function usePan(): Pick<
     onPointerUp: stop,
     onPointerCancel: stop,
   }
+}
+
+const ZOOM_MIN = 0.3
+const ZOOM_MAX = 1.5
+
+const clampZoom = (z: number): number =>
+  Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : 1
+
+/** ⌘ + scroll (and a trackpad pinch, which arrives as a wheel with Ctrl)
+ *  zooms the board: `ref` is the board, the zoom is its CSS `zoom`, so the
+ *  scroll area measures the zoomed width. The spot under the pointer stays
+ *  put. A plain scroll is left alone. */
+function useZoom(): {
+  ref: React.RefObject<HTMLDivElement | null>
+  zoom: number
+  reset: () => void
+} {
+  const ref = useRef<HTMLDivElement>(null)
+  const [stored, setStored] = useAtom(boardZoomAtom)
+  const zoom = clampZoom(stored)
+  const now = useRef(zoom)
+  now.current = zoom
+  // The scroll to restore once the new zoom has laid out.
+  const [anchor, setAnchor] = useState<number | null>(null)
+
+  useEffect(() => {
+    const board = ref.current
+    if (board === null) return
+    const onWheel = (e: WheelEvent) => {
+      if (!e.metaKey && !e.ctrlKey) return
+      // Not passive: the window would otherwise scroll, or zoom itself.
+      e.preventDefault()
+      const from = now.current
+      const to = clampZoom(from * Math.exp(-e.deltaY * 0.002))
+      if (to === from) return
+      const viewport = board.closest('[data-slot="scroll-area-viewport"]')
+      if (viewport !== null) {
+        const box = viewport.getBoundingClientRect()
+        const x = e.clientX - box.left
+        setAnchor(((viewport.scrollLeft + x) * to) / from - x)
+      }
+      setStored(to)
+    }
+    board.addEventListener('wheel', onWheel, { passive: false })
+    return () => board.removeEventListener('wheel', onWheel)
+  }, [setStored])
+
+  useEffect(() => {
+    if (anchor === null) return
+    const viewport = ref.current?.closest('[data-slot="scroll-area-viewport"]')
+    if (viewport !== null && viewport !== undefined) viewport.scrollLeft = anchor
+    setAnchor(null)
+  }, [anchor])
+
+  return { ref, zoom, reset: () => setStored(1) }
 }
 
 /** The rows in the order held for this session (`nextOrder`), the order
@@ -176,29 +233,44 @@ export function ProjectsBoard({ radar }: { radar: RadarPayload }): React.JSX.Ele
   )
   const rows = useHeldOrder(ranked, radar.curator.at ?? '')
   const pan = usePan()
-  const { minimized } = useMinimizedCases()
+  const { expanded } = useExpandedCases()
+  const { ref, zoom, reset } = useZoom()
 
   return (
     // The page around it is a scroll area too, which grows to fit its widest
     // child: without a width of its own the board would widen the page and
     // its last columns fall off the window, out of reach.
-    <ScrollArea className="w-full min-w-0 contain-inline-size">
-      <div
-        className="flex min-w-full cursor-grab items-start gap-3 p-1 active:cursor-grabbing"
-        {...pan}
-      >
-        {rows.map((row) => (
-          <Column
-            key={row.name}
-            row={row}
-            cases={open.filter((c) => (c.project ?? NO_PROJECT) === row.name)}
-            items={withoutFolded(row.items, open, minimized)}
-            writing={radar.writing.filter((w) => (w.project ?? NO_PROJECT) === row.name)}
-            limit={radar.projectItems}
-          />
-        ))}
-      </div>
-      <ScrollBar orientation="horizontal" />
-    </ScrollArea>
+    <div>
+      <ScrollArea className="w-full min-w-0 contain-inline-size">
+        <div
+          ref={ref}
+          role="group"
+          aria-label="Projects"
+          className="flex min-w-full cursor-grab items-start gap-3 p-1 active:cursor-grabbing"
+          style={{ zoom }}
+          {...pan}
+        >
+          {rows.map((row) => (
+            <Column
+              key={row.name}
+              row={row}
+              cases={open.filter((c) => (c.project ?? NO_PROJECT) === row.name)}
+              items={withoutFolded(row.items, open, expanded)}
+              writing={radar.writing.filter((w) => (w.project ?? NO_PROJECT) === row.name)}
+              limit={radar.projectItems}
+            />
+          ))}
+        </div>
+        <ScrollBar orientation="horizontal" />
+      </ScrollArea>
+      {zoom !== 1 && (
+        <div className="sticky bottom-4 z-10 flex justify-end pt-2 pr-2">
+          <Button size="sm" variant="outline" onClick={reset}>
+            <span className="tabular-nums">{Math.round(zoom * 100)}%</span>
+            Reset zoom
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }
