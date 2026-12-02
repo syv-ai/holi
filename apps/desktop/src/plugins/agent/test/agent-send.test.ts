@@ -382,7 +382,12 @@ test('starting a session opens its window', async () => {
   const store = storeWith()
   await store.set(startSessionAtom, { name: 'Tidy' })
 
-  expect(start).toHaveBeenCalledWith({ name: 'Tidy', cols: 80, rows: 24 })
+  expect(start).toHaveBeenCalledWith({
+    name: 'Tidy',
+    provider: 'claude',
+    cols: 80,
+    rows: 24,
+  })
   expect(store.get(viewTerminalsAtom)).toEqual({ p0123456789ab: 'started' })
   expect(store.get(agentsViewAtom)).toEqual({ kind: 'session', id: 'p0123456789ab' })
   expect(store.get(agentsSelectionAtom)).toEqual({ owner: 'agent', id: 'session:p0123456789ab' })

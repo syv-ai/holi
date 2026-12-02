@@ -648,6 +648,9 @@ export function FilesSection({
       // finds the view where this put it.
       if (event.altKey) openingBeside()
       event.preventDefault()
+      // Its own modified-click handler selects the row and sets the range
+      // anchor. Start empty so it selects rather than toggling the row off.
+      tree.setSelectedItems([])
       item.setFocused()
       tree.updateDomFocus()
       // A view is open once: the file in front has no pane to move to, and
@@ -1004,7 +1007,7 @@ export function FilesSection({
   return (
     <SidebarGroup className="min-h-0 flex-1">
       <div className="flex items-center">
-        <SidebarGroupLabel>Files</SidebarGroupLabel>
+        <SidebarGroupLabel variant="eyebrow">Files</SidebarGroupLabel>
         <div className="ms-auto flex items-center gap-1">
           {files.remote !== null && subscriptionData?.remote === files.remote ? (
             <Tooltip>

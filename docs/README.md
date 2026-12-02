@@ -32,7 +32,7 @@ other rather than repeating each other.
 | [holi-links](features/holi-links.md)               | `holi://` links that open a note or heading from chat or email           |
 | [graph](features/graph.md)                         | The vault's notes and links as a graph                                   |
 | [tasks](features/tasks.md)                         | Task files, the board, dates, recurrence, reminders                      |
-| [planning](features/planning.md)                   | The vault as one project: Overview, Board, List and Table                |
+| [planning](features/planning.md)                   | The vault as one project: Board, List, Table and Stats                   |
 | [daily-notes](features/daily-notes.md)             | Idempotent daily notes and their archive                                 |
 | [agent-sessions](features/agent-sessions.md)       | Background sessions, the Agents view, turn review, reconcile             |
 | [agent-config](features/agent-config.md)           | Config layering, the per-vault silo, seeded files, tools, permissions    |

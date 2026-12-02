@@ -10,8 +10,8 @@
  * line numbers. It saves like a note: shortly after the last
  * keystroke, the file whole. A json or yaml file that does not parse is not
  * saved until it does (`syntaxValid`; the editor's own strip says why), so a
- * half-typed settings file never reaches the vault. Its header carries the
- * latest commit and History, the same as a document's (`FileHistoryButton`).
+ * half-typed settings file never reaches the vault. Its header is a
+ * document's: the breadcrumb, the save state and History (`FileHistoryButton`).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fileKind, readableDoc } from '@holi/shared'
@@ -23,6 +23,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { FileTextIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
+import { SaveStatus, type SaveStatusKind } from '@/composites/save-status'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { plainTextExtensions } from '@/editor/extensions'
@@ -46,56 +47,52 @@ import { CodeFindBar } from './code-find-bar'
 import { codeLook } from './code-look'
 import { MdxTrustControl } from './mdx-trust-control'
 import { MdxResourcesControl } from './mdx-resources-control'
+import { MdxDowngradeButton } from './mdx-downgrade-button'
 import { useMdxDiagnostics } from './use-mdx-diagnostics'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
 import { basename } from '@/lib/tree-paths'
+import { mdxOnlySyntax, type MdxOnlySyntax } from '../documents/upgrade-mdx'
+
+/** An MDX source: inert, checked, and Markdown's way back (`MdxDowngradeButton`). */
+const isMdxPath = (path: string) => /\.mdx$/i.test(path)
 
 function FileHeader({
   path,
-  status,
+  saveState,
   editorMode,
   actions,
 }: {
   path: string
-  status?: string
+  saveState?: SaveState
   editorMode?: string
   actions?: ReactNode
 }) {
-  const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : null
   return (
     <ViewHeader>
       <ViewHeaderTitle
+        path={path}
         title={basename(path)}
-        meta={
-          folder === null && status === undefined && editorMode === undefined ? undefined : (
-            <>
-              {folder !== null ? <span className="truncate">{folder}</span> : null}
-              {folder !== null && status !== undefined ? (
-                <span
-                  aria-hidden="true"
-                  className="bg-muted-foreground/40 size-1 shrink-0 rounded-full"
-                />
-              ) : null}
-              {status !== undefined ? (
-                <span aria-live="polite" className="shrink-0">
-                  {status}
-                </span>
-              ) : null}
-              {editorMode !== undefined ? (
-                <Badge variant="secondary" aria-label={`Vim ${editorMode} mode`}>
-                  {editorMode.toUpperCase()}
-                </Badge>
-              ) : null}
-            </>
-          )
+        badge={
+          editorMode !== undefined ? (
+            <Badge variant="secondary" aria-label={`Vim ${editorMode} mode`}>
+              {editorMode.toUpperCase()}
+            </Badge>
+          ) : undefined
         }
       />
-      {actions}
+      {saveState === undefined && actions === undefined ? null : (
+        <div className="flex shrink-0 items-center gap-1">
+          {saveState !== undefined ? (
+            <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={basename(path)} />
+          ) : null}
+          {actions}
+        </div>
+      )}
     </ViewHeader>
   )
 }
 
-type SaveState = 'saved' | 'saving' | 'held' | 'error'
+type SaveState = SaveStatusKind
 
 /** How long after the last keystroke a text file is written. */
 const SAVE_DELAY_MS = 600
@@ -115,7 +112,7 @@ type Load =
 export function isCoreTextFilePath(path: string, claims: readonly PathClaim[]): boolean {
   if (/\.md$/i.test(path)) return false
   // MDX remains an inert source file even if a future file-kind or plugin claims it.
-  if (/\.mdx$/i.test(path)) return true
+  if (isMdxPath(path)) return true
   if (claims.some((claim) => claim.view !== undefined && claim.match(path))) return false
   const kind = fileKind(path)
   return kind !== 'image' && kind !== 'doc' && kind !== 'pdf'
@@ -177,6 +174,10 @@ function TextEditor({
   /** The find bar, open while set; a new request refocuses it. */
   const [find, setFind] = useState<FindRequest | null>(null)
   const [count, setCount] = useState<FindCount>({ total: 0, current: null })
+  /** What keeps an MDX file from going back to Markdown, as typed. */
+  const [mdxOnly, setMdxOnly] = useState<MdxOnlySyntax | null>(() =>
+    isMdxPath(path) ? mdxOnlySyntax(text) : null,
+  )
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
@@ -264,10 +265,15 @@ function TextEditor({
         selection:
           spot === undefined ? undefined : { anchor: clamp(spot.anchor), head: clamp(spot.head) },
         extensions: [
-          // The code block's look: no soft wrap, as in the block.
-          ...plainTextExtensions(path).filter((extension) => extension !== EditorView.lineWrapping),
+          // The code block's look: no soft wrap, as in the block. MDX is
+          // prose, so it keeps the wrap a note has.
+          ...(isMdxPath(path)
+            ? plainTextExtensions(path)
+            : plainTextExtensions(path).filter(
+                (extension) => extension !== EditorView.lineWrapping,
+              )),
           lineNumbers(),
-          ...(path.toLowerCase().endsWith('.mdx') ? [lintGutter()] : []),
+          ...(isMdxPath(path) ? [lintGutter()] : []),
           highlightActiveLineGutter(),
           ...codeLook(path),
           codeFind(),
@@ -290,7 +296,9 @@ function TextEditor({
               if (focusState.current) publishCurrentSelection(update.view)
             }
             if (!update.docChanged) return
-            mdxSourceChanged(update.view, update.state.doc.toString())
+            const source = update.state.doc.toString()
+            mdxSourceChanged(update.view, source)
+            if (isMdxPath(path)) setMdxOnly(mdxOnlySyntax(source))
             if (update.transactions.some((tr) => tr.annotation(externalReload))) return
             dirty.current = true
             window.clearTimeout(saveTimer.current)
@@ -407,7 +415,7 @@ function TextEditor({
       onKeyDownCapture={vim.onKeyDownCapture}
       onKeyDown={vim.onKeyDown}
     >
-      {/\.mdx$/i.test(path) ? (
+      {isMdxPath(path) ? (
         <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 px-4 py-1 text-sm">
           <span aria-live="polite">
             {mdx.state.kind === 'checking'
@@ -421,6 +429,11 @@ function TextEditor({
           {mdx.resources ? (
             <MdxResourcesControl resources={mdx.resources} onRun={mdx.retry} />
           ) : null}
+          <MdxDowngradeButton
+            path={path}
+            syntax={mdxOnly}
+            source={() => viewRef.current?.state.doc.toString() ?? null}
+          />
         </div>
       ) : null}
       {view && find ? (
@@ -528,11 +541,11 @@ function TextFileView({
     <div className="flex min-h-0 flex-1 flex-col">
       <FileHeader
         path={path}
-        status={ready ? SAVE_LABEL[saveState] : undefined}
+        saveState={ready ? saveState : undefined}
         editorMode={vimMode || undefined}
         actions={<FileHistoryButton path={path} visible={visible} />}
       />
-      {/\.mdx$/i.test(path) && remote !== null ? (
+      {isMdxPath(path) && remote !== null ? (
         <div data-testid="mdx-trust-region" className="min-w-0 shrink-0 border-b px-4 py-2">
           <MdxTrustControl
             remote={remote}
@@ -623,7 +636,7 @@ export function FileView({
   focused?: boolean
 }) {
   const claims = useAtomValue(claimsAtom)
-  const isMdxSource = /\.mdx$/i.test(path)
+  const isMdxSource = isMdxPath(path)
   const Claimed = isMdxSource
     ? undefined
     : claims.find((claim) => claim.view !== undefined && claim.match(path))?.view

@@ -76,9 +76,12 @@ an opt-in still unmount when left.
 session tab, and the view in front writes the selection back, so inside a split the selection
 follows the focused member. A tab's title, mark and state dot come from the mode's `tabLook`.
 
-**Apps are tabs.** Mail and Calendar open as tabs and keep their own behaviour: while one is the
-view in front the files sidebar folds to its rail, and leaving it gives the sidebar back as it was.
-`foldSidebarForApps` (Settings, Appearance; on, machine-local) turns the fold off.
+**Apps are tabs.** Mail, Calendar and Meetings open as tabs and keep their own behaviour. The
+files sidebar stays put while one is in front: a person who wants the room turns on
+`foldSidebarForApps` (Settings, Appearance, "Fold the sidebar when an app opens"; off,
+machine-local), and then an app in front folds the sidebar to its rail and leaving it gives the
+sidebar back as it was. It is machine-local because it is how one person's window is laid out,
+not the vault's content.
 
 ## The strip
 
