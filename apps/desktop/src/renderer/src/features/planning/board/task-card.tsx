@@ -98,9 +98,7 @@ function DueChip({
 
 function AssigneeLine({ logins }: { logins: readonly string[] }) {
   const [login] = logins
-  if (login === undefined) {
-    return <div className="text-muted-foreground min-w-0 truncate text-xs">Unassigned</div>
-  }
+  if (login === undefined) return null
   const rest = logins.length - 1
   return (
     <div className="flex min-w-0 items-center gap-1.5" aria-label={logins.join(', ')}>
@@ -185,12 +183,14 @@ function TaskItem({
         </ItemContent>
       </ItemHeader>
 
-      <ItemFooter className="min-w-0 items-center">
-        <AssigneeLine logins={task.assignees} />
-        {task.due !== undefined ? (
-          <DueChip due={task.due} state={state} today={context.today} className="ml-auto" />
-        ) : null}
-      </ItemFooter>
+      {task.assignees.length > 0 || task.due !== undefined ? (
+        <ItemFooter className="min-w-0 items-center">
+          <AssigneeLine logins={task.assignees} />
+          {task.due !== undefined ? (
+            <DueChip due={task.due} state={state} today={context.today} className="ml-auto" />
+          ) : null}
+        </ItemFooter>
+      ) : null}
     </Item>
   )
 }

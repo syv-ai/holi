@@ -6,12 +6,12 @@ import { Button } from '@/components/ui/button'
 import { ignoredPathsAtom } from '@/state/vaults'
 
 import { HistoryDialog } from './history-dialog'
-import { commitAge, shortSha } from './commit-format'
+import { commitAge } from './commit-format'
 import { useFileAuthors, useFileHistory } from './use-file-history'
 
 /**
- * A file header's history, as GitHub puts it above a file: its latest
- * commit (`4a14110 · 2 months ago`) and History, which opens the commits
+ * A file header's history, as GitHub puts it above a file: when it last
+ * changed (`2 months ago`) and History, which opens the commits
  * dialog. The same for a document and for code. A local file with no
  * commits shows Local instead.
  */
@@ -35,11 +35,13 @@ export function FileHistoryButton({ path, visible = true }: { path: string; visi
   return (
     <div className="flex shrink-0 items-center gap-2">
       {latest !== undefined ? (
-        // The commit line is the first to give way, below a 768px header.
-        <span className="text-muted-foreground hidden text-xs whitespace-nowrap tabular-nums @3xl/view-header:inline">
-          <span className="font-mono">{shortSha(latest.sha)}</span> ·{' '}
-          <time dateTime={latest.date}>{commitAge(latest.date)}</time>
-        </span>
+        // The commit's age is the first to give way, below a 768px header.
+        <time
+          dateTime={latest.date}
+          className="text-muted-foreground hidden text-xs whitespace-nowrap tabular-nums @3xl/view-header:inline"
+        >
+          {commitAge(latest.date)}
+        </time>
       ) : null}
       {/* Its label gives way below a 512px header; the name stays. */}
       <Button variant="ghost" size="sm" aria-label="History" onClick={() => setOpen(true)}>

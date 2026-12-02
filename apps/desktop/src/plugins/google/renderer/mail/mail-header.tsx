@@ -28,7 +28,8 @@ import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, openExternal } from '@/plugin-api'
 import { MailMarkerStatus } from '../mail-marker-icon'
-import type { MailState } from './use-mail'
+import { isNoReply } from './data'
+import { replyTarget, type MailState } from './use-mail'
 
 // ── App Header ──
 
@@ -57,6 +58,8 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
   const thread = reader.kind === 'ready' ? reader.thread : null
   const row = mail.openRow
   const subject = thread?.subject ?? row?.subject ?? ''
+  const sender = thread === null ? undefined : replyTarget(thread, mail.sendAs)?.from.email
+  const repliesAll = sender === undefined || !isNoReply(sender)
   const openId = mail.openId
   const intent = openId === null ? undefined : mail.markerActions.get(openId)
   const starred = intent === undefined ? row?.starred === true : intent.starred
@@ -126,21 +129,25 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
           aria-label="Thread actions"
           className="ml-auto flex shrink-0 items-center gap-0.5"
         >
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="Reply all"
-            disabled={thread === null}
-            onClick={() => commands.reply(true)}
-            className="hidden sm:flex"
-          >
-            <CornerUpLeftIcon aria-hidden="true" />
-            Reply all
-          </Button>
+          {repliesAll && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label="Reply all"
+                disabled={thread === null}
+                onClick={() => commands.reply(true)}
+                className="hidden sm:flex"
+              >
+                <CornerUpLeftIcon aria-hidden="true" />
+                Reply all
+              </Button>
 
-          <div className="me-0.5 ml-2 hidden items-center sm:flex">
-            <Separator orientation="vertical" className="h-5" />
-          </div>
+              <div className="me-0.5 ml-2 hidden items-center sm:flex">
+                <Separator orientation="vertical" className="h-5" />
+              </div>
+            </>
+          )}
 
           <Tooltip>
             <TooltipTrigger asChild>
