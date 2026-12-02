@@ -682,7 +682,7 @@ export function MailList({
                 />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
+            <DropdownMenuContent align="start" size="roomy">
               <DropdownMenuRadioGroup
                 value={mail.searching ? '' : mailbox.id}
                 onValueChange={(value) => onSelectFolder(value as MailFolder)}
@@ -749,7 +749,7 @@ export function MailList({
                   <FilterIcon aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuContent align="end" size="roomy">
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className="text-muted-foreground text-xs">
                     Gmail tab
