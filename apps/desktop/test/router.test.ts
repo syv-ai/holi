@@ -1,7 +1,17 @@
 import { parse as parseYaml } from 'yaml'
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +23,7 @@ import { seedVault } from './helpers/seed'
 import { makeClone, makeNonVaultRemote, makeRemote, plainGit } from './helpers/git-fixtures'
 import { cap } from '../src/main/capabilities/registry'
 import { createRouter } from '../src/main/router'
+import { toEnvelope } from '../src/main/trpc-call'
 import { withFileLock } from '../src/main/vault/vault-files'
 import { exactPath } from '@holi/shared/path-safety-node'
 
@@ -543,6 +554,25 @@ describe('notes', () => {
   })
 
   describe('existing-document writes', () => {
+    it('keeps host paths out of read failures sent across IPC', async () => {
+      const { caller, root } = await rig({ 'read-error.md': '# Private fixture\n' })
+      const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0
+      const path = canDenyRead ? 'read-error.md' : 'directory.md'
+      if (canDenyRead) await chmod(join(root, path), 0o000)
+      else await mkdir(join(root, path))
+      try {
+        const envelope = await toEnvelope(caller.notes.read({ remote: REMOTE, path }))
+        expect(envelope).toMatchObject({
+          ok: false,
+          code: 'INTERNAL_SERVER_ERROR',
+          message: expect.stringContaining(path),
+        })
+        expect(JSON.stringify(envelope)).not.toContain(root)
+      } finally {
+        if (canDenyRead) await chmod(join(root, path), 0o644)
+      }
+    })
+
     it('replaces an existing document while preserving ordinary upserts', async () => {
       const { caller, root } = await rig({ 'a.md': '# A\n' })
       await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n', mustExist: true })

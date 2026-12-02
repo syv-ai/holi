@@ -1524,10 +1524,10 @@ export function createRouter(deps: RouterDeps) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             throw new TRPCError({ code: 'NOT_FOUND', message: `not found: ${rel}` })
           }
-          const detail = error instanceof Error ? error.message : String(error)
+          const code = (error as NodeJS.ErrnoException).code
           throw new TRPCError({
             code: 'INTERNAL_SERVER_ERROR',
-            message: `cannot read ${rel}: ${detail}`,
+            message: `cannot read ${rel}${typeof code === 'string' ? ` (${code})` : ''}`,
             cause: error,
           })
         }
