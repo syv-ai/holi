@@ -103,8 +103,8 @@ the note as it was, in a session the person can watch and add to ([editor](edito
   `window.holi` bridge script. Every other file is served byte for byte. The one document not
   read from the bundle is a slash command's runner (below), made from the manifest.
 - **The bridge** is `postMessage` from the frame to `AppFrame`, which answers `holi.open` itself
-  (the shim sends `{target}`: a view registered in this vault by name wins, such as board,
-  agenda, mail, settings or history; else a vault file, or an app's bundle as that app; a bare
+  (the shim sends `{target}`: `mail` and `calendar` (or the older `agenda`) open Google's apps;
+  a view registered in this vault by name wins, such as board, settings or history; else a vault file, or an app's bundle as that app; a bare
   name that is neither answers "no such view"; a file is held to what `holi docs open` may show,
   `shownPathOrNull`, so never `.holi/state/` or a secret file) and
   forwards every other method to `apps.call` in main with the bundle it mounted. Reads:

@@ -83,6 +83,9 @@ export function useSidebarFold(app: string | null) {
     settling.current = true
     settleTimer.current = window.setTimeout(() => {
       settling.current = false
+      if (next && sidebarPanel.current) {
+        widthRef.current = sidebarPanel.current.getSize().inPixels
+      }
       setSidebarWidth(widthRef.current)
       setSidebarOpen(next)
     }, SETTLE_MS)

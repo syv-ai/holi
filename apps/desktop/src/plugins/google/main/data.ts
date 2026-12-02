@@ -75,7 +75,7 @@ export interface GoogleData {
    * The address book, fetched **once per connected account**.
    *
    * In memory rather than on disk, and single-flighted: the renderer asks on
-   * every `MailView` mount, and each ask costs up to four People requests
+   * every Mail mount, and each ask costs up to four People requests
    * against a rate-limited API. Cleared on disconnect.
    */
   contacts(): Promise<MailAddress[]>
