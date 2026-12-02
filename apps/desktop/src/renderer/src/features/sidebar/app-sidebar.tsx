@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/sidebar'
 import { runningPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
+import { activeSurfaceIdAtom } from '@/state/surfaces'
 import type { Move } from '@/lib/tree-actions'
 import { SidebarApps } from './sidebar-apps'
 import { railTooltip } from './rail-tooltip'
@@ -49,6 +50,7 @@ export function AppSidebar({
   onOpenApp: (id: string) => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
+  const activeAgentTabId = useAtomValue(activeSurfaceIdAtom('agent'))
   const { isMobile } = useSidebar()
   const running = useAtomValue(runningPluginsAtom)
   const agentsMode = running.find((plugin) => plugin.agentsMode)?.agentsMode
@@ -62,7 +64,11 @@ export function AppSidebar({
             <SidebarMenu className="mt-2">
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  tooltip={railTooltip('New document', undefined, 'document.new')}
+                  tooltip={railTooltip(
+                    'New document',
+                    undefined,
+                    activeAgentTabId !== null ? undefined : 'document.new',
+                  )}
                   onClick={onNewDocument}
                   aria-label="New document"
                   variant="fill"
