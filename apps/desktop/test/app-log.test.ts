@@ -208,9 +208,55 @@ describe('console capture', () => {
     const entry = log.entries()[0]!
     const output = `${entry.scope} ${entry.message}\n${entry.detail ?? ''}`
     expect(entry.scope).toBe('plugins')
-    expect(output.indexOf('[plugins]')).toBeLessThan(output.indexOf('useful nested message'))
+    expect(entry.message).toContain('starting failed:')
+    expect(entry.detail).toContain('useful nested message')
     expect(output).toContain('E_OFFLINE')
     expect(output).toContain('starting failed:')
+  })
+
+  it('keeps native error stacks and causal summaries ahead of verbose context', () => {
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+    target.error('x'.repeat(9000), new Error('wrapper', { cause: new Error('distinctive leaf') }))
+
+    const output = log
+      .entries()
+      .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
+      .join('\n')
+    expect(output).toContain('distinctive leaf')
+    expect(output).toContain('at ')
+    expect(output.indexOf('distinctive leaf')).toBeLessThan(output.indexOf('at '))
+  })
+
+  it('scrubs complete quoted credentials before clipping captured console output', () => {
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+    const credential = `synthetic-${'s'.repeat(2500)}`
+    target.error(`${'x'.repeat(100)} {"access_token": "${credential}"}`)
+    target.error(`${'x'.repeat(7990)} access_token=${credential}`)
+
+    const output = log
+      .entries()
+      .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
+      .join('\n')
+    expect(output).not.toContain('synthetic-')
+    expect(output).toContain('"access_token": "***"')
+  })
+
+  it('keeps bounded ordinary record context in captured console output', () => {
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+    target.error('work state', { remote: 'owner/repo', state: 'failed' })
+
+    const output = log
+      .entries()
+      .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
+      .join('\n')
+    expect(output).toContain('remote: owner/repo')
+    expect(output).toContain('state: failed')
   })
 
   it('keeps bounded sibling causes visible when another primitive cause is huge', () => {
@@ -242,6 +288,12 @@ describe('console capture', () => {
       get() {
         hooks++
         throw new Error('hostile getter')
+      },
+    })
+    Object.defineProperty(error, 'stack', {
+      get() {
+        hooks++
+        throw new Error('hostile stack getter')
       },
     })
     Object.defineProperty(error, 'toJSON', {
