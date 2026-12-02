@@ -354,6 +354,41 @@ describe('connection ownership during raw requests', () => {
     },
   )
 
+  it('marks a dispatched write uncertain when ownership changes during successful body reading', async () => {
+    let current = true
+    let body!: ReadableStreamDefaultController<Uint8Array>
+    let atBodyRead!: () => void
+    const bodyStarted = new Promise<void>((resolve) => {
+      atBodyRead = resolve
+    })
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          body = controller
+        },
+        pull() {
+          atBodyRead()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const changed = new GoogleApiError('reconnect', 401, 'fixture connection changed')
+    const api = new GoogleApi({
+      accessToken: async () => 'fixture-token',
+      assertRequest: () => {
+        if (!current) throw changed
+      },
+      fetch: async () => new Response(stream),
+    })
+    const pending = api.request('POST', SEND, { raw: 'synthetic mail' })
+    await bodyStarted
+    current = false
+    // Finish a valid body only after the account ownership changes.
+    body.enqueue(new TextEncoder().encode('{"id":"accepted"}'))
+    body.close()
+    await expect(pending).rejects.toMatchObject({ name: 'GoogleWriteUncertainError' })
+  })
+
   it('preserves an accepted raw write receipt when its connection changes during transport', async () => {
     let current = true
     let atTransport!: () => void

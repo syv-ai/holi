@@ -86,6 +86,30 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   time zone. A series and a separately invited occurrence have distinct cards:
   Accept, Maybe and Decline apply only to the eligible invitation on that card.
   A verified meeting without a response to make can still offer a link, but not RSVP.
+  An `.ics` attachment is a calendar part like an inline one (its filename or the
+  `application/ics` type finds it), so it reaches the same cards.
+- **Events in a mail's calendar files** that are not an invitation to the person
+  get a card with **Add to calendar** (`main/mail-events.ts`). An invitation to the
+  person is a `REQUEST` that lists their address as a guest and that someone else
+  organises; it keeps the invitation card above. Every other live event in a
+  `REQUEST`, a `PUBLISH` or a methodless calendar (an event someone shared, a booking
+  confirmation, a forwarded invite) is one card each, at most ten a thread, and its
+  card replaces the invitation card of the same UID. A cancellation makes none.
+  Adding is `events.import` on the primary calendar (`google.addMailEvent`, UI door
+  only), not `events.insert`: import keeps the file's UID as the event's `iCalUID`,
+  so the card finds the person's copy again by it (`events.list?iCalUID=`) and adding
+  twice updates one event rather than making two. Main reads the thread again for the
+  event rather than taking it from the renderer. Import mails nobody, and the copy
+  carries no guests or organizer: it is the person's own event. A timed event keeps
+  its instant and its IANA zone (a zone the file defines counts only when it matches
+  the IANA zone of its name); a floating time takes this machine's zone, as the
+  calendar view's writes do; an all-day event keeps its dates. A series keeps its
+  `RRULE`, `RDATE` and `EXDATE` lines; one that repeats in a zone Google can't use,
+  that changes some of its occurrences, or a lone occurrence is refused, and the card
+  says why instead of offering Add. Once the event is there, the card says **In your
+  calendar** and opens the copy in Google Calendar (and its meeting, when the copy
+  has one). A failure is a toast, and the Add icon stays destructive until it next
+  works.
 - **Mail RSVP** updates only the attendee's entry on a verified, writable Calendar
   copy, using the selected series or original occurrence. Only when Calendar
   verifies that no matching copy exists does Holi send an iTIP reply through Gmail to
@@ -195,4 +219,5 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - `main/invite.ts` provides the legacy meeting-hint wrapper. `main/mail-invitation.ts`
   and `main/mail-invitation-*.ts` own calendar MIME discovery, provider reconciliation,
   response authorization, and durable RSVP recovery.
+  `main/mail-events.ts` reads the same calendar parts for events to add.
 - `renderer/`: the Mail and Calendar sidebar app registrations (a vault app's `holi.open('mail')` and `holi.open('calendar')` open them) and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.

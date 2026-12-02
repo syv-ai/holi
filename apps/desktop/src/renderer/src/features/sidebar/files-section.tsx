@@ -88,6 +88,7 @@ import {
   ignoredPathsAtom,
   importFilesAtom,
   loadSnapshotAtom,
+  keepInVaultAtom,
   moveNotesAtom,
   resolveHeldBackAtom,
   snapshotAtom,
@@ -207,6 +208,7 @@ export function FilesSection({
   const createNote = useSetAtom(createNoteAtom)
   const createFolder = useSetAtom(createFolderAtom)
   const moveNotes = useSetAtom(moveNotesAtom)
+  const keepInVault = useSetAtom(keepInVaultAtom)
   const deleteMany = useSetAtom(deleteManyAtom)
   const setWorkspace = useSetAtom(shellWorkspaceAtom)
   const importFiles = useSetAtom(importFilesAtom)
@@ -883,6 +885,11 @@ export function FilesSection({
           void attempt(`keep “${basename(path)}” local`, () =>
             resolveHeldBack({ path, action: 'keep' }),
           ),
+        keepInVault: (path) => {
+          const remote = files.remote
+          if (remote !== null)
+            void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
+        },
       },
     })
   }

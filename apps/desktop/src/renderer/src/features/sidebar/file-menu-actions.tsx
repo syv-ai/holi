@@ -1,6 +1,6 @@
 import type { ItemInstance } from '@headless-tree/core'
 import type { VaultSnapshot } from '@holi/shared'
-import { isHoliLinkable } from '@holi/shared'
+import { isHoliLinkable, keptInVaultPath } from '@holi/shared'
 
 import type { MenuAction } from '@/composites/menu-actions'
 import type { TreeItemData } from '@/lib/tree-data'
@@ -55,6 +55,7 @@ export function rowActions({
     createVaultApp: (id: string) => void
     commitAnyway: (id: string) => void
     keepLocal: (id: string) => void
+    keepInVault: (id: string) => void
   }
 }): MenuAction[] {
   const id = item.getId()
@@ -75,6 +76,8 @@ export function rowActions({
   // none (docs/features/holi-links.md).
   const linkable = remote !== null && isHoliLinkable(id)
   const note = openable && /\.md$/i.test(id)
+  const keepable =
+    remote !== null && item.getItemData()?.isFolder !== true && keptInVaultPath(id) !== null
   const { copyLink, createVaultApp } = NOTE_ACTIONS
   return [
     ...(heldBack
@@ -146,6 +149,15 @@ export function rowActions({
         ] satisfies MenuAction[])
       : []),
     { kind: 'separator' },
+    ...(keepable
+      ? ([
+          {
+            kind: 'item',
+            label: 'Keep in vault',
+            run: () => on.keepInVault(id),
+          },
+        ] satisfies MenuAction[])
+      : []),
     {
       kind: 'item',
       label: 'Rename',
