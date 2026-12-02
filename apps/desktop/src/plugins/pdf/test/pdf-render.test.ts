@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { init } from '@embedpdf/pdfium'
 import { PdfiumNative } from '@embedpdf/engines/pdfium'
 import { writeMarkdownCaptionEnvelope } from '@holi/shared'
@@ -316,8 +316,27 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
   it.each(scenarios.filter(({ name }) => !name.includes('paired-backslashes')))(
     'renders table reference URI scenario: $name',
     async (scenario) => {
+      const started = performance.now()
+      let phase = 'resolve typst'
+      const completed: { phase: string; elapsedMs: number }[] = []
+      const begin = (next: string) => {
+        completed.push({ phase, elapsedMs: Math.round(performance.now() - started) })
+        phase = next
+      }
+      onTestFailed(() => {
+        const { rss, heapUsed } = process.memoryUsage()
+        console.error('[pdf-table-reference]', {
+          scenario: scenario.name,
+          phase,
+          elapsedMs: Math.round(performance.now() - started),
+          completed,
+          rssBytes: rss,
+          heapUsedBytes: heapUsed,
+        })
+      })
       const typst = await resolveTypstBin()
       if (typst === null) return
+      begin('prepare fixture')
       const root = await work()
       const templateDir = join(root, '.holi/document-templates/plain')
       await mkdir(join(templateDir, 'assets'), { recursive: true })
@@ -325,6 +344,7 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
       const notePath = join(root, `${scenario.name}.md`)
       const outPath = join(root, `${scenario.name}.pdf`)
       await writeFile(notePath, scenario.source)
+      begin('render pdf')
       await renderPdf({
         typstBin: typst,
         vaultRoot: root,
@@ -334,11 +354,14 @@ describeTypst('renderPdf (integration — needs typst; first run fetches cmarker
         fields: [],
         meta: {},
       })
+      begin('inspect pdf bytes')
       expect(await readFile(notePath, 'utf8'), scenario.name).toBe(scenario.source)
       const pdf = (await readFile(outPath)).toString('latin1')
       const uris = [...pdf.matchAll(/\/URI\s*\((.*?)\)/g)].map((match) => match[1])
       expect(uris, scenario.name).toEqual(scenario.uris)
+      begin('extract pdf text')
       const pages = await readPdfPages(outPath)
+      begin('assert pdf text')
       const text = pages.flatMap((page) => page.runs.map((run) => run.text)).join(' ')
       if (!scenario.name.startsWith('ordinary-')) {
         expect(text.replace(/\s+/g, ' ').match(/Edge caption\./g), scenario.name).toHaveLength(1)

@@ -18,7 +18,7 @@ export type InvitationCardSource = {
   joinOnly: boolean
   calendar: Pick<
     VerifiedCopy,
-    keyof InvitationLinks | 'title' | 'start' | 'end' | 'allDay' | 'location'
+    keyof InvitationLinks | 'title' | 'start' | 'end' | 'allDay' | 'location' | 'supersedesMail'
   > | null
 }
 
@@ -72,7 +72,9 @@ export function projectMailInvitation({
     start: calendar?.start ?? details.start,
     end: calendar?.end ?? details.end,
     allDay: calendar?.start ? calendar.allDay : details.allDay,
-    location: calendar?.location ?? details.location,
+    location: calendar?.supersedesMail
+      ? (calendar.location ?? null)
+      : (calendar?.location ?? details.location),
     ...(navigation.kind === 'withheld'
       ? {
           conferenceUrl: null,
@@ -83,12 +85,18 @@ export function projectMailInvitation({
       : {
           conferenceUrl: calendarLinksOnly
             ? (verifiedLinks?.conferenceUrl ?? null)
-            : (calendar?.conferenceUrl ?? details.conferenceUrl),
+            : calendar?.supersedesMail
+              ? (calendar.conferenceUrl ?? null)
+              : (calendar?.conferenceUrl ?? details.conferenceUrl),
           conferenceLinkSource: calendarLinksOnly
             ? (verifiedLinks?.conferenceLinkSource ?? null)
-            : calendar?.conferenceUrl
-              ? calendar.conferenceLinkSource
-              : details.conferenceLinkSource,
+            : calendar?.supersedesMail
+              ? calendar.conferenceUrl
+                ? calendar.conferenceLinkSource
+                : null
+              : calendar?.conferenceUrl
+                ? calendar.conferenceLinkSource
+                : details.conferenceLinkSource,
           htmlLink: htmlLink ?? (calendarLinksOnly ? null : details.htmlLink),
           htmlLinkSource: htmlLink
             ? ('calendar' as const)

@@ -139,22 +139,15 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
 
   return (
     <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
-      {busy === 'reading' &&
-        (cards.length === 0 ? (
-          <div
-            role="status"
-            aria-label="Loading calendar invitation"
-            className="flex flex-col gap-2"
-          >
-            <Skeleton className="h-5 w-1/2" />
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-7 w-1/3" />
-          </div>
-        ) : (
-          <p role="status" className="text-muted-foreground text-sm">
-            Checking invitation status…
-          </p>
-        ))}
+      {/* A re-read keeps the cards in place with their actions disabled; only a
+          first read has nothing to show yet. */}
+      {busy === 'reading' && cards.length === 0 && (
+        <div role="status" aria-label="Loading calendar invitation" className="flex flex-col gap-2">
+          <Skeleton className="h-5 w-1/2" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-7 w-1/3" />
+        </div>
+      )}
       {cards.map((card) => (
         <InvitationCard
           key={card.key}

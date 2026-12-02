@@ -306,6 +306,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   `SidebarMenuButton` variant `fill` and size `rail` (muted, growing under the pointer);
   `SidebarMenuBadge` `placement="rail"` (a brand count on the icon's corner); `SidebarGroupLabel`
   variant `eyebrow`; `Avatar` `shape="square"`;
+  `TooltipProvider`'s 700ms open delay and 300ms skip window (stock opens at once);
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab`, `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `ResizableHandle` variant `primary`
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `TooltipContent`'s rich form (`title`, `shortcut`, `body`) and its `text-sm` padding;
