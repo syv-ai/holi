@@ -9,7 +9,7 @@
  * Main keeps them; the renderer gets bytes and sends keystrokes and sizes,
  * each naming the vault and the terminal, and one about any other vault is
  * dropped. They live until their × or until Holi leaves the vault
- * (`closeAll`, from the vault host's leave hook) or quits: closing the panel
+ * (`closeRemote`, from the vault host's leave hook) or quits: closing the panel
  * only hides them.
  *
  * Each also reports where it is and the git work there (`context` pushes),
@@ -70,9 +70,10 @@ export interface Terminals {
   resize(remote: string, id: string, cols: number, rows: number): void
   /** Stop one (its ×), and forget it. Resolves once it is gone. */
   kill(remote: string, id: string): Promise<void>
-  /** Stop the terminals belonging to one vault. */
+  /** Stop this vault's terminals and permanently seal its current runtime identity.
+   *  Creation needs a fresh runtime and confirmed cleanup of the previous shells. */
   closeRemote(remote: string): Promise<void>
-  /** Stop every one: quitting. */
+  /** Stop every terminal for quit and permanently disable creation. */
   closeAll(): Promise<void>
 }
 
