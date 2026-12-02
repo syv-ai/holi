@@ -154,6 +154,19 @@ describe('terminals', () => {
     expect(events.filter((e) => e.kind === 'exit')).toEqual([])
   })
 
+  it('does not report a non-exiting shell as stopped and retries it on closeAll', async () => {
+    const { terminals, ptys } = rig()
+    terminals.create({ remote: 'o/r', root: '/r', cols: 80, rows: 24 })
+    ptys[0]!.kill = (signal) => {
+      ptys[0]!.signals.push(signal ?? 'SIGHUP')
+    }
+    await expect(terminals.kill('o/r', 't1')).rejects.toThrow()
+    await expect(terminals.closeAll()).rejects.toThrow()
+    expect(ptys[0]!.signals.filter((signal) => signal === 'SIGHUP')).toHaveLength(2)
+    ptys[0]!.exit(0)
+    await terminals.closeAll()
+  })
+
   it('closeAll stops every shell, in every vault', async () => {
     const { terminals, ptys } = rig()
     terminals.create({ remote: 'o/r', root: '/r', cols: 80, rows: 24 })

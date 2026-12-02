@@ -159,6 +159,7 @@ interface Live {
   /** Whether it has ever reported its cwd itself (OSC 7). */
   integrated: boolean
   timers: Set<ReturnType<typeof setTimeout>>
+  stopping?: Promise<void>
 }
 
 export function createTerminals(deps: TerminalsDeps): Terminals {
@@ -174,6 +175,7 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
   const isDirectory = deps.isDirectory ?? defaultIsDirectory
   const delayMs = deps.contextDelayMs ?? 150
   const live = new Map<string, Live>()
+  const draining = new Map<string, Live>()
   let counter = 0
 
   const info = (t: Live): TerminalInfo => ({
@@ -248,19 +250,32 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     return t !== undefined && t.remote === remote ? t : null
   }
 
-  async function stop(t: Live): Promise<void> {
+  function stop(t: Live): Promise<void> {
     live.delete(t.id)
     for (const timer of t.timers) clearTimeout(timer)
     t.timers.clear()
-    if (t.exitCode !== null) return
+    if (t.exitCode !== null) return Promise.resolve()
+    if (t.stopping) return t.stopping
+    draining.set(t.id, t)
     // SIGHUP is what a closing terminal sends, and what a shell passes to
     // its jobs; a shell ignoring it gets SIGKILL.
     signalPty(t.pty, 'SIGHUP', probe)
     const timer = setTimeout(() => {
       if (t.exitCode === null) signalPty(t.pty, 'SIGKILL', probe)
     }, graceMs)
-    await Promise.race([t.exited, new Promise((r) => setTimeout(r, graceMs + 1_000))])
-    clearTimeout(timer)
+    let deadline: ReturnType<typeof setTimeout>
+    t.stopping = Promise.race([
+      t.exited,
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('Terminal did not exit')), graceMs + 1_000)
+      }),
+    ]).finally(() => {
+      clearTimeout(timer)
+      clearTimeout(deadline!)
+      if (t.exitCode !== null) draining.delete(t.id)
+      else t.stopping = undefined
+    })
+    return t.stopping
   }
 
   return {
@@ -345,6 +360,7 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
       })
       pty.onExit(({ exitCode }) => {
         t.exitCode = exitCode
+        if (!live.has(id)) draining.delete(id)
         resolveExit()
         for (const timer of t.timers) clearTimeout(timer)
         t.timers.clear()
@@ -379,11 +395,15 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     },
 
     async closeRemote(remote) {
-      await Promise.all([...live.values()].filter((t) => t.remote === remote).map((t) => stop(t)))
+      await Promise.all(
+        [...new Set([...live.values(), ...draining.values()])]
+          .filter((t) => t.remote === remote)
+          .map((t) => stop(t)),
+      )
     },
 
     async closeAll() {
-      await Promise.all([...live.values()].map((t) => stop(t)))
+      await Promise.all([...new Set([...live.values(), ...draining.values()])].map((t) => stop(t)))
     },
   }
 }
