@@ -2,6 +2,7 @@ import { createStore, Provider } from 'jotai'
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { activeRemoteAtom } from '@/plugin-api'
 import { googleCap } from '../renderer/google-cap'
+import { googleAccountRevisionAtom } from '../renderer/account'
 import { useAttachmentActions, type AttachmentRef } from '../renderer/mail/use-attachment-actions'
 import { vi, expect, test } from 'vitest'
 
@@ -68,6 +69,37 @@ test.each(['open', 'session'] as const)(
       screen.getByRole('button', { name: action === 'open' ? 'Open' : 'Start session' }),
     )
     act(() => store.set(activeRemoteAtom, 'owner/second'))
+    await act(async () => result.resolve({ path: 'attachments/private.local.pdf' }))
+
+    await waitFor(() => expect(onError).toHaveBeenCalled())
+    expect(mocks.openDocument).not.toHaveBeenCalled()
+    expect(mocks.agentStart).not.toHaveBeenCalled()
+  },
+)
+
+test.each(['open', 'session'] as const)(
+  'an account change invalidates a delayed save even when the account changes back (%s)',
+  async (action) => {
+    const result = deferred<{ path: string }>()
+    vi.mocked(googleCap.saveAttachment).mockReturnValue(result.promise)
+    mocks.openDocument.mockClear()
+    mocks.agentStart.mockClear()
+    const store = createStore()
+    store.set(activeRemoteAtom, 'owner/first')
+    const onError = vi.fn()
+    render(
+      <Provider store={store}>
+        <Harness onError={onError} />
+      </Provider>,
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', { name: action === 'open' ? 'Open' : 'Start session' }),
+    )
+    act(() => {
+      store.set(googleAccountRevisionAtom, (revision) => revision + 1)
+      store.set(googleAccountRevisionAtom, (revision) => revision + 1)
+    })
     await act(async () => result.resolve({ path: 'attachments/private.local.pdf' }))
 
     await waitFor(() => expect(onError).toHaveBeenCalled())

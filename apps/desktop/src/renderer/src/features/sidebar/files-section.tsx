@@ -885,8 +885,11 @@ export function FilesSection({
           void attempt(`keep “${basename(path)}” local`, () =>
             resolveHeldBack({ path, action: 'keep' }),
           ),
-        keepInVault: (path) =>
-          void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path)),
+        keepInVault: (path) => {
+          const remote = files.remote
+          if (remote !== null)
+            void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
+        },
       },
     })
   }
