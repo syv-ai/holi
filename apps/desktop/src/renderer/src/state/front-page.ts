@@ -21,6 +21,7 @@ import { readyVaultAtom, snapshotAtom, snapshotLoadedAtom } from './vaults'
 
 /** The front page a tab would make, or null for a tab that cannot be one.
  *  A file is kept by its path, whatever surface shows it (a deck). */
+/** @public */
 export function frontPageFor(key: string): string | null {
   const tab = parseTabKey(key)
   switch (tab?.kind) {
@@ -41,6 +42,7 @@ export function frontPageFor(key: string): string | null {
 }
 
 /** Yours, else the vault's, else none: the first answer that still opens. */
+/** @public */
 export function resolveFrontPage(
   layers: SettingLayers,
   opens: (value: string) => boolean,
