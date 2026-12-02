@@ -309,12 +309,12 @@ async function run() {
   }
   const installTrustedClickRecorder = () =>
     js(
-      `window.smokeTrustedClicks=[]; document.addEventListener('click', event=>{const target=event.target instanceof Element ? event.target.closest('[aria-label="Star thread"],[aria-label="Unstar thread"],[aria-label="Unstar this thread"]') : null; if(target)window.smokeTrustedClicks.push({at:event.timeStamp,trusted:event.isTrusted,label:target.getAttribute('aria-label')})},true)`,
+      `window.smokeTrustedClicks=[]; document.addEventListener('click', event=>{const target=event.target instanceof Element ? event.target.closest('[aria-label="Star thread"],[aria-label="Unstar thread"]') : null; if(target)window.smokeTrustedClicks.push({at:event.timeStamp,trusted:event.isTrusted,label:target.getAttribute('aria-label')})},true)`,
     )
   const ready = () =>
     waitFor(
       win,
-      `document.querySelector('[aria-label="Enable Red star"]') && document.querySelectorAll('[aria-label="Red star"]').length === 2`,
+      `document.querySelector('[aria-label="Enable Red star"]') && document.querySelectorAll('[aria-label="Red star"]').length === 1`,
     )
   const capture = async (name: string) => {
     await pause(250)
@@ -324,18 +324,17 @@ async function run() {
   }
   await win.loadFile(join(root, 'renderer.html'))
   await ready()
-  await waitFor(win, `document.querySelectorAll('[aria-label="Yellow star"]').length === 2`)
+  await waitFor(win, `document.querySelectorAll('[aria-label="Yellow star"]').length === 1`)
   await installTrustedClickRecorder()
   assert.equal(apiRequests, 0)
-  mark('both-production-mail-lists-three-marker-types-and-zero-google-reads')
+  mark('production-mail-list-three-marker-types-and-zero-google-reads')
   const rendererState = await js(
     `({body:document.body.innerText, calls:window.smokeCalls, symbols:[...document.querySelectorAll('[aria-label]')].map(n=>n.getAttribute('aria-label')), sections:[...document.querySelectorAll('section[aria-label]')].map(n=>n.getAttribute('aria-label'))})`,
   )
-  assert.equal(await js(`document.querySelectorAll('[aria-label="Starred"]').length`), 2)
+  assert.equal(await js(`document.querySelectorAll('[aria-label="Starred"]').length`), 1)
   mark('ordinary-external-gmail-stars-retain-ordinary-star')
   for (const [view, section, id] of [
     ['shell', 'Production app-shell mail', 'thread-unstarred-shell'],
-    ['surface', 'Production legacy mail reader', 'thread-unstarred-surface'],
   ] as const) {
     await markersA.set(id, 'blue-question')
     fakeStarred.delete(id)
@@ -359,13 +358,12 @@ async function run() {
     await markersA.set(id, null)
     fakeStarred.delete(id)
   }
-  mark('native-stale-annotation-does-not-prevent-first-star-in-both-mail-lists')
+  mark('native-stale-annotation-does-not-prevent-first-star-in-the-mail-list')
   await win.loadFile(join(root, 'renderer.html'))
   await waitFor(win, `document.querySelector('[aria-label="Enable Red star"]')`)
   await installTrustedClickRecorder()
   for (const [view, section, id] of [
     ['shell', 'Production app-shell mail', 'thread-unstarred-shell'],
-    ['surface', 'Production legacy mail reader', 'thread-unstarred-surface'],
   ] as const) {
     await js(`window.smokeShow('${view}')`)
     await pause(150)
@@ -406,7 +404,7 @@ async function run() {
     )
     assert.deepEqual(await markersA.read([id]), { [id]: null })
   }
-  mark('native-single-marker-star-then-delayed-unstar-in-both-mail-surfaces')
+  mark('native-single-marker-star-then-delayed-unstar-in-the-mail-list')
   let frame = 0
   let recording = false
   const recorder = setInterval(() => {
@@ -455,7 +453,6 @@ async function run() {
     mark('native-keyboard-enable-disable-reorder-persists-through-production-capabilities')
     for (const [view, section, id] of [
       ['shell', 'Production app-shell mail', 'thread-unstarred-shell'],
-      ['surface', 'Production legacy mail reader', 'thread-unstarred-surface'],
     ] as const) {
       await js(`window.smokeShow('${view}')`)
       const selector = `section[aria-label="${section}"] #${id} [aria-label="Star thread"]`
@@ -468,7 +465,7 @@ async function run() {
       await markersA.set(id, null)
       fakeStarred.delete(id)
     }
-    mark('mounted-mail-surfaces-observe-preference-reorder-without-remount')
+    mark('mounted-mail-observes-preference-reorder-without-remount')
     for (const value of data.values()) value.forget()
     data = new Map([subA, subB].map((sub) => [sub, newData(sub)]))
     await win.loadFile(join(root, 'renderer.html'))
@@ -485,15 +482,10 @@ async function run() {
         `document.documentElement.setAttribute('data-theme', '${theme}'); window.smokeShow('connections')`,
       )
       await capture(`connections-${theme}.png`)
-      for (const view of ['shell', 'surface']) {
-        await js(`window.smokeShow('${view}')`)
-        await capture(`${view}-${theme}.png`)
-      }
+      await js(`window.smokeShow('shell')`)
+      await capture(`shell-${theme}.png`)
     }
-    for (const [view, section] of [
-      ['shell', 'Production app-shell mail'],
-      ['surface', 'Production legacy mail reader'],
-    ] as const) {
+    for (const [view, section] of [['shell', 'Production app-shell mail']] as const) {
       await js(
         `window.smokeShow('${view}'); const scope=document.querySelector('section[aria-label="${section}"]'); const row=[...scope.querySelectorAll('[role="listitem"],button')].find(n=>n.textContent.includes('Red marker fixture')); if(!row)throw Error('Missing reader row'); row.click()`,
       )
@@ -505,7 +497,7 @@ async function run() {
         win,
         `document.querySelector('section[aria-label="${section}"]').querySelectorAll('[aria-label="Red star"]').length >= 2`,
       )
-      const action = view === 'shell' ? 'Unstar thread' : 'Unstar this thread'
+      const action = 'Unstar thread'
       assert(
         await js(
           `!!document.querySelector('section[aria-label="${section}"] [aria-label="${action}"] [aria-label="Red star"]')`,
@@ -513,10 +505,7 @@ async function run() {
         'reader action must show the actual marker',
       )
       await capture(`${view}-reader-dark.png`)
-      const readerAction =
-        view === 'shell'
-          ? `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="${action}"]`
-          : `section[aria-label="${section}"] button[aria-label="${action}"]`
+      const readerAction = `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="${action}"]`
       const markerWrites = await js(
         `window.smokeCalls.filter(call=>call.input?.name==='google.setMailMarker').length`,
       )
@@ -536,7 +525,7 @@ async function run() {
       assert.deepEqual(await markersA.read(['thread-red']), { 'thread-red': null })
       await markersA.set('thread-red', 'red-star')
     }
-    mark('both-production-readers-render-and-natively-unstar-stored-marker')
+    mark('production-reader-renders-and-natively-unstar-stored-marker')
     await registry.run('google.useAccount', 'ui', context, { sub: subB })
     const accountB = await registry.run('google.status', 'ui', context, {})
     assert(accountB.value && typeof accountB.value === 'object' && 'account' in accountB.value)
@@ -554,7 +543,6 @@ async function run() {
     mark('native-account-context-switch-and-marker-store-isolation')
     for (const [view, section, id] of [
       ['shell', 'Production app-shell mail', 'thread-unstarred-shell'],
-      ['surface', 'Production legacy mail reader', 'thread-unstarred-surface'],
     ] as const) {
       await js(`window.smokeShow('${view}')`)
       const cycleSelector = `section[aria-label="${section}"] #${id} [aria-label="Star thread"]`
@@ -610,13 +598,12 @@ async function run() {
       }
     }
     mark('native-four-click-production-cycle-wraps-through-configured-markers')
-    mark('both-production-mail-lists-star-without-opening-or-marking-read')
+    mark('production-mail-list-star-without-opening-or-marking-read')
 
     // Exercise reader-header annotation recovery after a marker write while
     // the thread remains open. The write succeeds; only its reconciliation read fails.
     for (const [view, section, id] of [
       ['shell', 'Production app-shell mail', 'thread-unstarred-shell'],
-      ['surface', 'Production legacy mail reader', 'thread-unstarred-surface'],
     ] as const) {
       await markersA.set(id, null)
       fakeStarred.delete(id)
@@ -627,16 +614,13 @@ async function run() {
       )
       await waitFor(
         win,
-        `document.querySelector('[aria-label="Enable Blue question mark"][aria-checked="true"]') && document.querySelectorAll('[aria-label="Blue question mark"]').length === 2 && !document.querySelector('[aria-label="Loading marker"]')`,
+        `document.querySelector('[aria-label="Enable Blue question mark"][aria-checked="true"]') && document.querySelectorAll('[aria-label="Blue question mark"]').length === 1 && !document.querySelector('[aria-label="Loading marker"]')`,
       )
       await installTrustedClickRecorder()
       await js(`window.smokeShow('${view}')`)
       const row = `section[aria-label="${section}"] #${id}`
       await nativeClick(row)
-      const readerAction =
-        view === 'shell'
-          ? `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="Star thread"]`
-          : `section[aria-label="${section}"] button[aria-label="Star this thread"]`
+      const readerAction = `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="Star thread"]`
       await waitFor(
         win,
         `document.querySelector('section[aria-label="${section}"]').textContent.includes('Synthetic message body for smoke-account-a.') && document.querySelector(${JSON.stringify(readerAction)})`,
@@ -674,10 +658,7 @@ async function run() {
           : expectedMarker === 'red-star'
             ? 'Red star'
             : 'Yellow star'
-      const starredHeader =
-        view === 'shell'
-          ? `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="Unstar thread"][aria-pressed="true"] [aria-label="${markerLabel}"]`
-          : `section[aria-label="${section}"] button[aria-label="Unstar this thread"] [aria-label="${markerLabel}"]`
+      const starredHeader = `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="Unstar thread"][aria-pressed="true"] [aria-label="${markerLabel}"]`
       await waitFor(
         win,
         `!document.querySelector('section[aria-label="${section}"] [data-smoke-target="reader-retry"]') && document.querySelector(${JSON.stringify(starredHeader)})`,
@@ -686,7 +667,7 @@ async function run() {
       await markersA.set(id, null)
       fakeStarred.delete(id)
     }
-    mark('native-reader-header-retry-recovers-action-reconciliation-in-both-surfaces')
+    mark('native-reader-header-retry-recovers-action-reconciliation')
 
     const listId = 'thread-red'
     await markersA.set(listId, null)
@@ -735,11 +716,10 @@ async function run() {
     failAnnotations = 0
     mark('native-shell-list-retry-recovers-refused-unstar-without-replay')
 
-    // Gmail refuses both reader implementations' unstar writes. The personal marker
+    // Gmail refuses the reader's unstar write. The personal marker
     // remains absent while the synthetic Gmail summary remains starred.
     for (const [view, section, unstarLabel] of [
       ['shell', 'Production app-shell mail', 'Unstar thread'],
-      ['surface', 'Production legacy mail reader', 'Unstar this thread'],
     ] as const) {
       const id = 'thread-red'
       await markersA.set(id, null)
@@ -758,10 +738,7 @@ async function run() {
         win,
         `document.querySelector('section[aria-label="${section}"]').textContent.includes('Synthetic message body for smoke-account-a.')`,
       )
-      const headerAction =
-        view === 'shell'
-          ? `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="Unstar thread"]`
-          : `section[aria-label="${section}"] button[aria-label="Unstar this thread"]`
+      const headerAction = `section[aria-label="${section}"] [role="toolbar"][aria-label="Thread actions"] button[aria-label="Unstar thread"]`
       await waitFor(win, `document.querySelectorAll(${JSON.stringify(headerAction)}).length === 1`)
       const writesBefore = await js(
         `window.smokeCalls.filter(call=>call.input?.name==='google.setMailMarker').length`,
@@ -769,7 +746,7 @@ async function run() {
       const searchesBefore = await js(
         `window.smokeCalls.filter(call=>call.input?.name==='google.search' && JSON.parse(call.input.paramsJson).query==='is:starred').length`,
       )
-      const pressedSelector = `${headerAction}${view === 'shell' ? '[aria-pressed="true"]' : ''}`
+      const pressedSelector = `${headerAction}[aria-pressed="true"]`
       failAnnotations = 1
       await nativeClick(pressedSelector)
       await waitFor(
@@ -809,7 +786,7 @@ async function run() {
       assert.deepEqual(await markersA.read([id]), { [id]: null })
       assert.equal(
         await js(
-          `(()=>{const action=document.querySelector(${JSON.stringify(headerAction)}); const glyph=action?.querySelector('[aria-label="Starred"]'); return action?.getAttribute('aria-label')===${JSON.stringify(unstarLabel)} && ${view === 'shell' ? `action.getAttribute('aria-pressed')==='true'` : '!!glyph'}})()`,
+          `(()=>{const action=document.querySelector(${JSON.stringify(headerAction)}); return action?.getAttribute('aria-label')===${JSON.stringify(unstarLabel)} && action.getAttribute('aria-pressed')==='true'})()`,
         ),
         true,
         `${view} reader must preserve its actual starred state after refusal`,
@@ -954,7 +931,7 @@ async function run() {
     }
     await ready()
     mark('native-enter-space-marker-retry-does-not-open-or-mark-read')
-    mark('native-marker-failure-and-retry-recover-both-lists')
+    mark('native-marker-failure-and-retry-recover-the-list')
     let release!: () => void
     let started!: () => void
     const pending = new Promise<void>((resolve) => {
@@ -980,7 +957,7 @@ async function run() {
     await switchAccount(subA)
     await waitFor(
       win,
-      `document.querySelectorAll('[aria-label="Blue question mark"]').length === 4 && document.querySelectorAll('[aria-label="Red star"]').length === 0`,
+      `document.querySelectorAll('[aria-label="Blue question mark"]').length === 2 && document.querySelectorAll('[aria-label="Red star"]').length === 0`,
     )
     release()
     await pause(600)
