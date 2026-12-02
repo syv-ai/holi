@@ -161,8 +161,9 @@ function boundedFormat(args: unknown[], limit = MAX_TEXT): string {
  * Native stack formatting is guarded but may invoke Error.prepareStackTrace or
  * error metadata accessors; proxy reflection is not sandboxed. Error
  * traversal is breadth-first (12 total records, 8 levels), with 180-character
- * error fields, 160-character primitive values, 32 arguments and an
- * 8000-character final line. Summaries precede stacks, and shortened output is marked.
+ * error fields, 160-character primitive causes and 32 arguments. Format inputs
+ * over 16000 characters are omitted whole; the final line is at most 8000.
+ * Summaries precede stacks, and shortened output is marked.
  */
 export function formatAppLogDiagnostic(...args: unknown[]): string {
   const roots = args.slice(0, MAX_ARGS).filter(isError)
