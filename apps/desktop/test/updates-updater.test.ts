@@ -257,6 +257,23 @@ describe('updater channel switching', () => {
     }
   })
 
+  it('does not install when beforeInstall rejects directly', async () => {
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: async () => {
+        throw new Error('preflight failed')
+      },
+      installFailed: vi.fn(),
+    })
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded')
+
+    await expect(updater.install()).resolves.toBe(false)
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    updater.dispose()
+  })
+
   it('does not install after shared quit coordination reports unconfirmed cleanup', async () => {
     const coordinator = createQuitCoordinator({
       confirm: async () => true,
@@ -278,6 +295,53 @@ describe('updater channel switching', () => {
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
     updater.dispose()
   })
+
+  it.each(['ordinary quit', 'update restart'] as const)(
+    'gives only the first %s caller the terminal handoff',
+    async (firstCaller) => {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      const confirm = vi.fn(async () => {
+        await gate
+        return true
+      })
+      const teardown = vi.fn(async () => true)
+      const coordinator = createQuitCoordinator({
+        confirm,
+        teardown,
+        recover: vi.fn(async () => {}),
+      })
+      const updater = createUpdater({
+        send: vi.fn(),
+        beforeInstall: coordinator.request,
+        installFailed: vi.fn(),
+      })
+      await tick()
+      mocks.updater.emit('update-available', { version: '1.1.0' })
+      mocks.updater.emit('update-downloaded')
+      let ordinaryQuit = 0
+      const ordinary = () =>
+        coordinator.request().then((allowed) => {
+          if (allowed) ordinaryQuit++
+          return allowed
+        })
+      let first: Promise<boolean>
+      if (firstCaller === 'ordinary quit') first = ordinary()
+      else first = updater.install()
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+      const second = firstCaller === 'ordinary quit' ? updater.install() : ordinary()
+      release()
+      await expect(first).resolves.toBe(true)
+      await expect(second).resolves.toBe(false)
+
+      expect(teardown).toHaveBeenCalledOnce()
+      expect(ordinaryQuit + Number(mocks.updater.quitAndInstall.mock.calls.length > 0)).toBe(1)
+      expect(mocks.updater.quitAndInstall).toHaveBeenCalledTimes(
+        firstCaller === 'update restart' ? 1 : 0,
+      )
+      updater.dispose()
+    },
+  )
 
   it('waits for the guarded install outcome before reporting success', async () => {
     let allowInstall!: (go: boolean) => void

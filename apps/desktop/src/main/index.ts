@@ -1238,11 +1238,16 @@ async function main(): Promise<void> {
       message: questions.map((q) => q.message).join(' '),
       detail: questions.map((q) => q.detail).join('\n\n'),
     }
-    const { response } =
-      mainWindow === null
-        ? await dialog.showMessageBox(options)
-        : await dialog.showMessageBox(mainWindow, options)
-    return response === 0
+    try {
+      const { response } =
+        mainWindow === null
+          ? await dialog.showMessageBox(options)
+          : await dialog.showMessageBox(mainWindow, options)
+      return response === 0
+    } catch (error) {
+      console.error('[quit] confirmation failed; quit cancelled:', formatAppLogDiagnostic(error))
+      throw error
+    }
   }
   const quitCoordinator = createQuitCoordinator({
     confirm: confirmQuit,
@@ -1259,6 +1264,10 @@ async function main(): Promise<void> {
         detail:
           'Some features may have stopped, and cleanup is unconfirmed. Keep this window open and preserve any editor work. Check that the affected local files and processes are available, save or copy your work, then try quitting again. Do not restart Holi until you have preserved your work. Copy diagnostics to share the cleanup failure.',
       }
+      // The window may have been closed before a tray-initiated quit failed.
+      // Reopen the app so the person can preserve their work; this is not a
+      // claim that restoring partially stopped services is safe.
+      openWindow()
       const result =
         mainWindow === null
           ? await dialog.showMessageBox(options)

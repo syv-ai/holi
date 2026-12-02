@@ -221,18 +221,42 @@ const turn = (root: string, on: boolean) =>
 describe('quit coordination with plugin shutdown', () => {
   it('keeps a partial PluginHost.stopAll failure fail-closed', async () => {
     const root = await tempDir()
-    let cleanupCalls = 0
-    const plugin: MainPlugin = {
-      info: { id: 'partial', label: 'Partial', default: true },
-      activate() {
-        return () => {
-          cleanupCalls++
-          throw new Error('plugin resources could not be released')
-        }
+    let successfulStops = 0
+    let failedStops = 0
+    let successfulStarts = 0
+    const cleanupResults: string[] = []
+    const plugins: MainPlugin[] = [
+      {
+        info: { id: 'partial', label: 'Partial', default: true },
+        activate(ctx) {
+          failedStops = 0
+          ctx.register(['partial'], {
+            'partial.ping': cap({ doors: ['ui'], params: noParams, run: async () => 'pong' }),
+          })
+          return () => {
+            cleanupResults.push('failed cleanup')
+            failedStops++
+            throw new Error('plugin resources could not be released')
+          }
+        },
       },
-    }
-    const { host } = rig({ plugins: [plugin] })
-    await host.reconcile(openVault('o/r', root), 'open')
+      {
+        info: { id: 'stopped', label: 'Stopped', default: true },
+        activate(ctx) {
+          successfulStarts++
+          ctx.register(['stopped'], {
+            'stopped.ping': cap({ doors: ['ui'], params: noParams, run: async () => 'pong' }),
+          })
+          return () => {
+            cleanupResults.push('successful cleanup')
+            successfulStops++
+          }
+        },
+      },
+    ]
+    const { host, capabilities } = rig({ plugins })
+    const vault = openVault('o/r', root)
+    await host.reconcile(vault, 'open')
     const recover = vi.fn(async () => {})
     const coordinator = createQuitCoordinator({
       confirm: async () => true,
@@ -246,16 +270,34 @@ describe('quit coordination with plugin shutdown', () => {
     await expect(coordinator.request()).resolves.toBe(false)
     expect(recover).toHaveBeenCalledOnce()
     expect(recover.mock.calls[0]?.[0]).toMatchObject({
-      message: 'plugins in o/r failed to stop',
+      message: 'one or more plugin lifetimes failed to stop',
       errors: [
         expect.objectContaining({
-          message: 'plugin partial teardown failed',
-          errors: [expect.objectContaining({ message: 'plugin resources could not be released' })],
+          message: 'plugins in o/r failed to stop',
+          errors: [
+            expect.objectContaining({
+              message: 'plugin partial teardown failed',
+              errors: [
+                expect.objectContaining({ message: 'plugin resources could not be released' }),
+              ],
+            }),
+          ],
         }),
       ],
     })
-    await expect(host.stopAll()).rejects.toThrow('plugins in o/r failed to stop')
-    expect(cleanupCalls).toBe(1)
+    expect(successfulStops).toBe(1)
+    expect(cleanupResults).toEqual(['successful cleanup', 'failed cleanup'])
+    await expect(
+      capabilities.dispatch({ door: 'ui', remote: 'o/r', name: 'stopped.ping', params: {} }),
+    ).rejects.toThrow()
+    await expect(host.stopAll()).rejects.toThrow('one or more plugin lifetimes failed to stop')
+    await host.reconcile(vault, 'snapshot')
+    expect(successfulStops).toBe(1)
+    expect(successfulStarts).toBe(1)
+    expect(failedStops).toBe(1)
+    await expect(
+      capabilities.dispatch({ door: 'ui', remote: 'o/r', name: 'stopped.ping', params: {} }),
+    ).rejects.toThrow()
   })
 })
 

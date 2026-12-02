@@ -22,7 +22,7 @@ describe('quit coordination', () => {
     expect(recover).not.toHaveBeenCalled()
   })
 
-  it('shares concurrent requests and completes successfully once', async () => {
+  it('grants one caller a single-use successful shutdown authorization', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
     const confirm = vi.fn(async () => true)
@@ -39,13 +39,14 @@ describe('quit coordination', () => {
     const first = coordinator.request()
     const second = coordinator.request()
     expect(confirm).toHaveBeenCalledOnce()
+    await expect(second).resolves.toBe(false)
     release()
-    await expect(Promise.all([first, second])).resolves.toEqual([true, true])
-    await expect(coordinator.request()).resolves.toBe(true)
+    await expect(first).resolves.toBe(true)
+    await expect(coordinator.request()).resolves.toBe(false)
     expect(teardown).toHaveBeenCalledOnce()
   })
 
-  it('fails closed and waits for recovery before another request', async () => {
+  it('rejects concurrent callers through recovery and permits a later retry', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
     const recover = vi.fn(async () => gate)
@@ -62,8 +63,10 @@ describe('quit coordination', () => {
     const second = coordinator.request()
     await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce())
     expect(teardown).toHaveBeenCalledOnce()
+    await expect(second).resolves.toBe(false)
     release()
-    await expect(Promise.all([first, second])).resolves.toEqual([false, false])
+    await expect(first).resolves.toBe(false)
+    expect(teardown).toHaveBeenCalledOnce()
     await expect(coordinator.request()).resolves.toBe(false)
     expect(teardown).toHaveBeenCalledTimes(2)
   })
