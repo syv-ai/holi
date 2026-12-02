@@ -98,6 +98,18 @@ changes with each new step, so the case it is in is read again. A Dash task Rada
 item carries its conversation to that item. A conversation on no such branch, or on a default branch such as `main`, which many pieces of work share, is an item of its own;
 what it says I wait on is a follow-up on that person.
 
+One piece of work often runs over several conversations: a pull request closed in one is opened
+again as a new one in the next, on another branch or in another worktree. So the run also gets,
+beside each conversation, the other readings of the same repository (the same folder, with none)
+from the last two weeks, at most six, and those read in the same run, and says which are this same
+piece of work (`same`): the same pull request, feature or deliverable, never merely the same
+repository. The older of two then went on in the newer (`Progress.into`): it makes no signal any
+more, so its step stops feeding the item it was on, and its own card and follow-ups close at once
+(`wentOnCloses`, through `Radar.overtaken`) into the item the newer one is on, with "Went on in a
+later conversation" and its date and topic as the reason. They are under Closed this week, where
+Restore brings them back, and the newer item's sheet lists them under Earlier in this work. When the
+older conversation moves again, its new reading stands on its own until a run says otherwise.
+
 A reading with no next step says the work is finished. When it is the newest reading on a Dash
 task's branch and no agent is at work on the task or waiting for the person there (Dash says idle
 or stopped), Radar suggests closing the task (`finishedCloses`), beside the curator's suggestions
@@ -227,12 +239,20 @@ agents. It answers once, with `holi radar curate`:
 - **Cases**: a larger piece of work two or more open items serve (see Cases below), with its
   project, its items, two to six steps that together say when it is done, and why. Each waits for
   the person; yes writes the case's note.
-- **Closes**: an item something later settled, each with its evidence and date ("You sent Adam the
-  signed contract on 28 Nov"), never for age alone, and never a pull request, review, branch,
-  issue or Dash task, whose sources close them. Each waits for the person; yes closes it as Done
-  does, with the reason kept under Closed this week, where Restore brings it back. A Dash task
-  whose conversation says it is finished is suggested by Radar itself (Conversations), not by
-  the curator.
+- **Closes**: an item later work settled or overtook, each with its evidence and date ("You sent
+  Adam the signed contract on 1 Dec"), never for age alone, and never a pull request, review,
+  branch, issue or Dash task, whose sources close them. Work has a timeline: each item is read
+  against what came after its date (`shared/curate.ts`, `latelyOf`): the later items, what the
+  person's conversations got done in the last three weeks, what closed in that time, and their
+  sent mail and meetings, which the run searches. So a step to decide what goes in a contract is
+  closed once the contract went out, wherever that shows. When the same work goes on as another
+  open item, the close names it (`into`), and that item's sheet lists the ones before it under
+  Earlier in this work. What Radar read itself (`settlesItself`: a conversation's next step and
+  follow-ups, an ask triage read from a message, a meeting's action point) closes at once
+  (`Radar.overtaken`), its evidence as the reason; anything else a source or the person keeps
+  waits for a yes, which closes it as Done does. Either way it is under Closed this week, where
+  Restore brings it back. A Dash task whose conversation says it is finished is suggested by
+  Radar itself (Conversations), not by the curator.
 
 A no is remembered: that suggestion is not made again. The run reads untrusted text (mail,
 minutes), so it can be talked into a wrong suggestion, which the person sees with its reason
@@ -367,8 +387,9 @@ sweep (five minutes): Holi has no server for GitHub's webhooks to reach.
 Everything that closes is also kept for good, in the vault, for the person to study
 (`shared/done-log.ts`, `main/done-log.ts`): one JSON line per close in `Radar/done/`, saying what
 the item was (its title, source, kind, project, who, link, due date), since when Radar had it, when
-it closed, and whether the person closed it (Done, or yes to a suggestion, with its reason) or its
-source did. Undo or Restore adds a `reopened` line rather than editing one. Each machine writes
+it closed, and whether the person closed it (Done, or yes to a suggestion, with its reason), its
+source did, or Radar did as later work settled it (`radar`, with its evidence and the item it went
+on as). Undo or Restore adds a `reopened` line rather than editing one. Each machine writes
 its own file per month (`2026-12.<machine>.jsonl`, the machine's name with `.local` dropped so the
 file is never machine-local) and only adds to the end of it, so two machines' syncs never meet in
 one file; together they are the whole record.

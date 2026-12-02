@@ -8,8 +8,11 @@ import {
   excerpt,
   finishedCloses,
   parseProgress,
+  progressPrompt,
   progressSignals,
   turnsOf,
+  wentOnCloses,
+  type ConversationRead,
   type Progress,
 } from '../shared/progress'
 import { rank, viewItems } from '../shared/rank'
@@ -94,6 +97,7 @@ describe('parseProgress', () => {
             next: { on: 'me', title: 'Deploy the outlook-addin branch', who: 'ignored' },
             waiting: [{ title: 'Calendar read access', who: 'the admin' }, { title: 'no who' }],
             done: ['Built the button'],
+            same: ['4a1b2c3d', 'c1', 7],
           },
           { key: 'c1', topic: 'twice' },
           { key: 'c9', topic: 'not asked' },
@@ -110,9 +114,19 @@ describe('parseProgress', () => {
         waiting: [{ title: 'Calendar read access', who: 'the admin' }],
         done: ['Built the button'],
         decisions: [],
+        // Not itself, and only keys.
+        same: ['4a1b2c3d'],
       },
       // A step with no words is no step.
-      { key: 'c2', topic: 'Finished', next: { on: 'none' }, waiting: [], done: [], decisions: [] },
+      {
+        key: 'c2',
+        topic: 'Finished',
+        next: { on: 'none' },
+        waiting: [],
+        done: [],
+        decisions: [],
+        same: [],
+      },
     ])
     expect(() => parseProgress('nope', new Set())).toThrow(/not JSON/)
   })
@@ -257,5 +271,84 @@ describe('a finished conversation', () => {
       ['chats:s5', 'Test it on localhost:3005'],
       ['dash:t1', undefined],
     ])
+  })
+})
+
+describe('the same work in two conversations', () => {
+  const nav = reading({
+    session: '461cfc0e-old',
+    repo: 'o/flows',
+    branch: 'projects-workflows',
+    topic: 'Navigation overhaul PR (#1604)',
+    next: { on: 'me', title: 'Reopen PR #1604 next week' },
+    waiting: [{ title: 'Design sign-off', who: 'Maja' }],
+    at: '2026-11-18T15:00:00Z',
+  })
+  const later = reading({
+    session: '96e70c3f-new',
+    repo: 'o/flows',
+    branch: 'nav-overhaul',
+    topic: 'Navigation overhaul, draft PR 1631',
+    next: { on: 'me', title: 'Decide the three open questions in PR 1631' },
+    at: '2026-11-25T15:00:00Z',
+  })
+
+  it('shows a run the other readings of the repository, and those in the same run', () => {
+    const read = (session: string, repo: string, others?: Progress[]): ConversationRead => ({
+      session,
+      file: `/p/${session}.jsonl`,
+      cwd: '/w/flows',
+      repo,
+      turns: [{ who: 'me', text: 'Open the draft PR' }],
+      at: at(1),
+      readTo: 10,
+      ...(others === undefined ? {} : { others }),
+    })
+    const prompt = progressPrompt(
+      [read('96e70c3f-new', 'o/flows', [nav]), read('abc', 'o/other'), read('def', 'o/flows')],
+      '2026-12-02',
+    )
+    const first = prompt.slice(prompt.indexOf('### c1'), prompt.indexOf('### c2'))
+    expect(first).toContain('other readings here:')
+    expect(first).toContain('- c3: read in this run')
+    expect(first).toContain(
+      '- 461cfc0e: 2026-11-18, branch projects-workflows: Navigation overhaul PR (#1604); next mine: Reopen PR #1604 next week',
+    )
+    expect(first).not.toContain('c2:')
+    // Alone in its repository: nothing to compare.
+    const second = prompt.slice(prompt.indexOf('### c2'), prompt.indexOf('### c3'))
+    expect(second).not.toContain('other readings here')
+  })
+
+  it('closes the older card and what it waited on into the item the newer one is on', () => {
+    const pr: Signal = {
+      id: 'github:pr:o/flows#1631',
+      source: 'github',
+      kind: 'pull-request',
+      title: 'Navigation overhaul',
+      at: at(60),
+      version: 'v1',
+      repo: 'o/flows',
+      branch: 'nav-overhaul',
+    }
+    const talk = progressSignals({ [nav.session]: nav, [later.session]: later }, NOW)
+    const items = viewItems(rank(withSignals([pr, ...talk]), NOW))
+    const closes = wentOnCloses(items, [{ older: nav, newer: later }])
+    expect(closes.map((c) => [c.item.id, c.into])).toEqual([
+      ['chats:461cfc0e-old', 'github:pr:o/flows#1631'],
+      ['chats:461cfc0e-old~0', 'github:pr:o/flows#1631'],
+    ])
+    expect(closes[0]!.reason).toBe(
+      'Went on in a later conversation (2026-11-25): Navigation overhaul, draft PR 1631',
+    )
+    // With no item of its own branch, the newer reading's own card.
+    expect(
+      wentOnCloses(viewItems(rank(withSignals(talk), NOW)), [{ older: nav, newer: later }])[0]!
+        .into,
+    ).toBe('chats:96e70c3f-new')
+  })
+
+  it('makes no signal for a reading whose work went on in a later one', () => {
+    expect(progressSignals({ [nav.session]: { ...nav, into: later.session } }, NOW)).toEqual([])
   })
 })

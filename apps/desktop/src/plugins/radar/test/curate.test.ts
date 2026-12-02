@@ -188,17 +188,18 @@ describe('the projects file', () => {
 })
 
 describe('the curator run', () => {
-  function setup(start: RadarState = EMPTY_STATE) {
+  function setup(start: RadarState = EMPTY_STATE, items: Item[] = [item('a')]) {
     let value: RadarState = start
     const store: JsonFileStore<RadarState> = {
       read: async () => value,
       update: async (change) => (value = await change(value)),
     }
     const launches: { allow: string[]; deny: string[]; prompt: string }[] = []
+    const overtaken: { item: Item; reason: string; into?: string }[] = []
     let now = NOW
     const curator = createCurator({
       store,
-      input: async () => ({ items: [item('a')], config: EMPTY_CONFIG, known: [], cases: [] }),
+      input: async () => ({ items, config: EMPTY_CONFIG, known: [], cases: [] }),
       launch: async (args) => {
         launches.push(args)
         return { ok: true, sessionId: 'run1' }
@@ -208,9 +209,16 @@ describe('the curator run', () => {
       model: async () => 'sonnet',
       now: () => now,
       changed: () => undefined,
+      overtaken: async (closes) => void overtaken.push(...closes),
       log: () => undefined,
     })
-    return { curator, launches, state: () => value, tick: (ms: number) => (now += ms) }
+    return {
+      curator,
+      launches,
+      overtaken,
+      state: () => value,
+      tick: (ms: number) => (now += ms),
+    }
   }
 
   it('waits for the sources by itself, runs at once when asked, and reads but never writes', async () => {
@@ -245,6 +253,66 @@ describe('the curator run', () => {
     expect(launches[0]!.prompt).toContain(
       '2026-11-30 closed "Reply to the newsletter" (mail/message): Not a task: Newsletters are never work',
     )
+    curator.dispose()
+  })
+
+  it('reads each item against what came after it, and closes what Radar read itself at once', async () => {
+    const step = item('chats:s1', {
+      source: 'chats',
+      kind: 'conversation',
+      title: 'Contract for the Harald game',
+      reason: 'Next: say whether to add the logging clause',
+      at: '2026-11-30T14:00:00Z',
+    })
+    const issue = item('github:i1', { source: 'github', kind: 'issue', title: 'Clause wording' })
+    const sent = item('chats:s2', { source: 'chats', kind: 'conversation', title: 'Harald demo' })
+    const { curator, launches, overtaken, state } = setup(
+      {
+        ...EMPTY_STATE,
+        closed: [
+          {
+            id: 'mail:x',
+            title: 'Send Adam the demo link',
+            source: 'mail',
+            at: '2026-12-01T09:00:00Z',
+          },
+        ],
+        progress: {
+          s2: {
+            session: 's2',
+            file: '/t/s2.jsonl',
+            cwd: '/r',
+            topic: 'Harald demo',
+            next: { on: 'none' },
+            waiting: [],
+            done: ['Sent the signed contract to Adam'],
+            decisions: [],
+            at: '2026-12-01T10:00:00Z',
+            read: '2026-12-01T10:02:00Z',
+          },
+        },
+      },
+      [step, issue, sent],
+    )
+    curator.kick(true)
+    await vi.waitFor(() => expect(launches).toHaveLength(1))
+    expect(launches[0]!.prompt).toContain(
+      '2026-12-01 Harald demo: Sent the signed contract to Adam',
+    )
+    expect(launches[0]!.prompt).toContain('2026-12-01 mail: Send Adam the demo link')
+    await curator.answer(
+      'run1',
+      JSON.stringify({
+        close: [
+          { item: 'chats:s1', reason: 'You sent Adam the contract on 1 Dec', into: 'chats:s2' },
+          { item: 'github:i1', reason: 'The contract went out on 1 Dec' },
+        ],
+      }),
+    )
+    expect(overtaken).toEqual([
+      { item: step, reason: 'You sent Adam the contract on 1 Dec', into: 'chats:s2' },
+    ])
+    expect(state().curation.proposals.map((p) => p.key)).toEqual(['close:github:i1@v1'])
     curator.dispose()
   })
 

@@ -18,6 +18,7 @@ import {
   applyOverride,
   applyPlacement,
   applySweep,
+  broughtBack,
   type OverrideChange,
 } from '../shared/merge'
 import { caseViews, type CaseFile, type CaseView } from '../shared/cases'
@@ -184,6 +185,9 @@ export interface Radar {
   /** What the person said as they closed an item (Done with a note): kept
    *  for the tidy-up and written into the record of finished work. */
   noteClose(item: Item, said: { why?: CloseWhy; note?: string }): Promise<void>
+  /** Close items of Radar's own reading that later work settled (the
+   *  tidy-up), each with its evidence and the item it goes on as. */
+  overtaken(closes: readonly { item: Item; reason: string; into?: string }[]): Promise<RadarPayload>
   /** Something outside a sweep changed (a verdict, triage's state). */
   changed(): void
   dispose(): void
@@ -490,7 +494,7 @@ export function createRadar(deps: RadarDeps): Radar {
     const was = before
     const closes = newCloses(was.closed, after.closed)
     const reopened = was.closed.filter(
-      (c) => c.byPerson === true && !after.closed.some((a) => a.id === c.id && a.at === c.at),
+      (c) => broughtBack(c) && !after.closed.some((a) => a.id === c.id && a.at === c.at),
     )
     // What a month's pruning drops is not brought back: only a person's
     // close that went while its override did.
@@ -619,6 +623,26 @@ export function createRadar(deps: RadarDeps): Radar {
         ...s,
         dashLinks: { ...s.dashLinks, [itemId]: { task, at: new Date(deps.now()).toISOString() } },
       })),
+    overtaken: (closes) =>
+      update((s) =>
+        closes.reduce(
+          (state, c) =>
+            applyOverride(
+              state,
+              c.item.id,
+              {
+                kind: 'done',
+                version: c.item.version,
+                title: c.item.title,
+                source: c.item.source,
+                reason: c.reason,
+                settled: c.into === undefined ? {} : { into: c.into },
+              },
+              deps.now(),
+            ),
+          s,
+        ),
+      ),
     async noteClose(item, said) {
       const note: CloseNote = {
         id: item.id,

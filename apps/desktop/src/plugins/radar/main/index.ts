@@ -25,6 +25,7 @@ import {
 import { RADAR_INFO } from '../info'
 import { machineName } from '../shared/done-log'
 import { PROJECTS_FILE, parseRadarConfig } from '../shared/projects'
+import { wentOnCloses } from '../shared/progress'
 import { viewItems } from '../shared/rank'
 import { taskNotePrompt } from '../shared/task-note'
 import { attentionReader } from './attention'
@@ -186,6 +187,11 @@ async function activate(ctx: PluginCtx) {
     model: () => setting<string>(ctx.root, 'triageModel'),
     now: Date.now,
     swept: () => void radar?.sweep('chats'),
+    async wentOn(links) {
+      if (radar === null) return
+      const closes = wentOnCloses(viewItems((await radar.payload()).view), links)
+      if (closes.length > 0) await radar.overtaken(closes)
+    },
     log,
   })
 
@@ -210,6 +216,7 @@ async function activate(ctx: PluginCtx) {
     model: () => setting<string>(ctx.root, 'curateModel'),
     now: Date.now,
     changed: () => radar?.changed(),
+    overtaken: async (closes) => void (await radar?.overtaken(closes)),
     log,
   })
 

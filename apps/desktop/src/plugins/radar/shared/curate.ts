@@ -12,6 +12,8 @@
  */
 import { fenceUntrusted } from '@holi/shared'
 import { closeNotesText, type CloseNote } from './done-log'
+import type { Progress } from './progress'
+import type { Closed } from './signal'
 import type { RadarConfig } from './projects'
 import type { Item } from './rank'
 import { ANSWER_FORM } from './answer-form'
@@ -28,7 +30,7 @@ export const CURATE_SYSTEM = `You keep one person's work list tidy. Radar, a too
 1. Place each item in a project. Use a project already named when one fits; code items in an unnamed repository belong to a project named after the repository. A mail, message or meeting belongs where its people, subject and customer point. Leave out an item you cannot place with some confidence.
 2. Suggest projects for the projects file, so Radar places future items by itself: a short name a person would say ("Memoctopus", "Nationalmuseet", not "OS2sandbox/memoctopus-mvp"), its GitHub repositories (owner/name), the mail domains or addresses of its customer or partner, and a few distinctive words that appear in its meetings' and items' titles. Suggest one for each group of related items the file does not name yet, a group named only after its repository included; when you suggest one, place its items under that name. Never one the file already names.
 3. Suggest cases. A case is a larger piece of work that takes many back-and-forths over weeks (several meetings, mails, tasks and agent runs towards one outcome: a feature for a customer, an integration, a rollout), not one task. Suggest one when two or more open items clearly serve the same outcome and no case listed below covers it. Give it a short title a person would say, its project, the ids of the items that belong to it, two to six steps that together say when it is done (each an outcome someone can check: "Chris confirms login only via Intra", not "work on login"), a line on what it is, and why you suggest it. An item may be in a case and still be placed in a project.
-4. Suggest closing an item only when you found concrete evidence that it is settled or overtaken: a later mail the person sent that does what it asks, a meeting held since with the person it concerns, a reply that answers it, or another item that is the same piece of work (say which). Age alone is never a reason. Do not suggest closing pull requests, reviews, branches, issues or Dash tasks: their sources close them.
+4. Close what later work settled or overtook. Each item has a date ("since"), and work moves on: a step to decide what goes in a contract is over once the contract went out; "review before it goes out" is over once it went out; a next step a conversation named is over when a later conversation, mail or meeting shows it done or replaced. Read each item against what came after its date: the later items in its project, what got done lately in the person's conversations and what closed lately (both listed below), and the person's sent mail and meetings. Close an item when you found concrete evidence dated after it: a mail the person sent that does what it asks, a meeting held since with the person it concerns, a reply that answers it, a later conversation that did it or moved past it, or another item that is the same piece of work further on. When the same work goes on as another open item, give that item's id as "into", so the two are linked. Age alone is never a reason. Do not close pull requests, reviews, branches, issues or Dash tasks: their sources close them.
 
 Look before you suggest a close. You may run, as often as you need:
 - holi google search '<gmail query>' --mailbox sent   (what the person sent: e.g. 'to:anna@example.com newer_than:21d')
@@ -41,7 +43,9 @@ Answer once, at the end, with one command:
 
 holi radar curate '<json>'
 
-where <json> is {"assign":{"<item id>":"<project>"},"projects":[{"name":"…","repos":["owner/name"],"mail":["example.com"],"keywords":["…"],"reason":"…"}],"cases":[{"title":"…","project":"…","items":["<item id>"],"steps":["…"],"summary":"…","reason":"…"}],"close":[{"item":"<item id>","reason":"…"}]}.
+where <json> is {"assign":{"<item id>":"<project>"},"projects":[{"name":"…","repos":["owner/name"],"mail":["example.com"],"keywords":["…"],"reason":"…"}],"cases":[{"title":"…","project":"…","items":["<item id>"],"steps":["…"],"summary":"…","reason":"…"}],"close":[{"item":"<item id>","reason":"…","into":"<item id, optional>"}]}.
+
+Radar closes at once what it read itself (a conversation's next step, what a conversation, mail, chat or meeting asked); anything else waits for the person's yes. Both can be brought back.
 
 ${ANSWER_FORM}
 
@@ -58,11 +62,90 @@ export function itemLine(i: Item): string {
     `${i.source}/${i.kind}: ${i.title}`,
     i.who === undefined ? '' : `who: ${i.who}`,
     `why: ${i.reason}`,
+    i.next === undefined || i.reason.includes(i.next) ? '' : `next: ${i.next}`,
     i.detail === undefined ? '' : `state: ${i.detail}`,
     `since: ${i.at.slice(0, 10)}`,
     i.project === undefined ? '' : `project now: ${i.project}`,
   ]
   return parts.filter((p) => p !== '').join(' | ')
+}
+
+/** What happened lately, for reading the items against what came after
+ *  them: what the person's conversations got done, and what closed. */
+export interface Lately {
+  done: readonly Pick<Progress, 'topic' | 'done' | 'decisions' | 'at' | 'repo'>[]
+  closed: readonly Closed[]
+}
+
+/** How far back the timeline reaches, and how much of it a run reads. */
+const LATELY_MS = 21 * 24 * 60 * 60_000
+const LATELY_DONE = 40
+const LATELY_CLOSED = 60
+
+function latelyLines(lately: Lately): string[] {
+  const done = lately.done.filter((p) => p.done.length > 0 || p.decisions.length > 0)
+  return [
+    ...(done.length === 0
+      ? []
+      : [
+          '',
+          "What got done lately in the person's conversations, newest first (fenced):",
+          fenceUntrusted(
+            done
+              .map(
+                (p) =>
+                  `- ${p.at.slice(0, 10)} ${p.topic}${p.repo === undefined ? '' : ` (${p.repo})`}: ${[...p.done, ...p.decisions.map((d) => `decided: ${d}`)].join('; ')}`,
+              )
+              .join('\n'),
+            'chat',
+          ),
+        ]),
+    ...(lately.closed.length === 0
+      ? []
+      : [
+          '',
+          'What closed lately, newest first (fenced):',
+          fenceUntrusted(
+            lately.closed
+              .map(
+                (c) =>
+                  `- ${c.at.slice(0, 10)} ${c.source}: ${c.title}${c.reason === undefined ? '' : ` (${c.reason})`}`,
+              )
+              .join('\n'),
+            'web',
+          ),
+        ]),
+  ]
+}
+
+/** The timeline a run reads from Radar's state, newest first. */
+export function latelyOf(
+  progress: Readonly<Record<string, Progress>>,
+  closed: readonly Closed[],
+  now: number,
+): Lately {
+  const recent = (at: string) => now - Date.parse(at) <= LATELY_MS
+  return {
+    done: Object.values(progress)
+      .filter((p) => recent(p.at))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, LATELY_DONE),
+    closed: closed
+      .filter((c) => recent(c.at))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, LATELY_CLOSED),
+  }
+}
+
+/** Whether Radar closes the item itself when later work settled it: what it
+ *  read itself (a conversation's step, an ask triage read from a message, a
+ *  meeting's action point), not what a source or the person keeps. */
+export function settlesItself(i: Item): boolean {
+  if (i.source === 'chats') return true
+  return (
+    i.source !== 'tasks' &&
+    (i.kind === 'message' || i.kind === 'follow-up' || i.kind === 'action-point')
+  )
 }
 
 export function curatePrompt(
@@ -72,6 +155,7 @@ export function curatePrompt(
   today: string,
   cases: readonly string[],
   notes: readonly CloseNote[],
+  lately: Lately,
 ): string {
   const named = config.projects.map(
     (p) =>
@@ -90,6 +174,7 @@ export function curatePrompt(
     '',
     `${items.length} open item${items.length === 1 ? '' : 's'}, one per line (written by many people, so fenced):`,
     fenceUntrusted(items.map(itemLine).join('\n'), 'web'),
+    ...latelyLines(lately),
     ...(notes.length === 0
       ? []
       : [
@@ -123,7 +208,7 @@ export interface Curation {
   assign: Record<string, string>
   projects: SuggestedProject[]
   cases: SuggestedCase[]
-  close: { item: string; reason: string }[]
+  close: { item: string; reason: string; into?: string }[]
 }
 
 const MAX_STEPS = 8
@@ -204,7 +289,11 @@ export function parseCuration(json: string, ids: ReadonlySet<string>): Curation 
     const item = typeof o['item'] === 'string' ? o['item'] : ''
     const reason = text(o['reason'], MAX_REASON)
     if (!ids.has(item) || reason === undefined || close.some((x) => x.item === item)) continue
-    close.push({ item, reason })
+    const into =
+      typeof o['into'] === 'string' && ids.has(o['into']) && o['into'] !== item
+        ? o['into']
+        : undefined
+    close.push({ item, reason, ...(into === undefined ? {} : { into }) })
   }
   return { assign, projects, cases, close }
 }

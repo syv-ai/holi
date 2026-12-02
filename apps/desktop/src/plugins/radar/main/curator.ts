@@ -14,7 +14,14 @@
  * the person asks. Claude Code only, as triage.
  */
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
-import { CURATE_ITEMS, curatePrompt, CURATE_SYSTEM, parseCuration } from '../shared/curate'
+import {
+  CURATE_ITEMS,
+  curatePrompt,
+  CURATE_SYSTEM,
+  latelyOf,
+  parseCuration,
+  settlesItself,
+} from '../shared/curate'
 import { applyCuration } from '../shared/merge'
 import type { RadarConfig } from '../shared/projects'
 import type { Item } from '../shared/rank'
@@ -78,6 +85,10 @@ export interface CuratorDeps {
   model(): Promise<string>
   now(): number
   changed(): void
+  /** Close items of Radar's own reading that later work settled
+   *  (`Radar.overtaken`): through Radar, so the record of finished work has
+   *  them. */
+  overtaken(closes: { item: Item; reason: string; into?: string }[]): Promise<void>
   log(message: string): void
 }
 
@@ -162,6 +173,7 @@ export function createCurator(deps: CuratorDeps): Curator {
       }
       const given = items.slice(0, CURATE_ITEMS)
       const model = (await deps.model()).trim()
+      const state = await deps.store.read()
       lastStart = deps.now()
       lastPrint = print
       const res = await deps.launch({
@@ -173,7 +185,8 @@ export function createCurator(deps: CuratorDeps): Curator {
           known,
           new Date(deps.now()).toISOString().slice(0, 10),
           cases,
-          (await deps.store.read()).closeNotes,
+          state.closeNotes,
+          latelyOf(state.progress, state.closed, deps.now()),
         ),
         allow: CURATE_ALLOW,
         deny: CURATE_DENY,
@@ -215,7 +228,20 @@ export function createCurator(deps: CuratorDeps): Curator {
       } catch (e) {
         throw new CapabilityError('BAD_REQUEST', (e as Error).message)
       }
-      await deps.store.update((s) => applyCuration(s, parsed, r.items, r.config, deps.now()))
+      // What Radar read itself closes at once; the rest waits for a yes.
+      const byId = new Map(r.items.map((i) => [i.id, i]))
+      const settled = parsed.close.flatMap((c) => {
+        const item = byId.get(c.item)
+        return item !== undefined && settlesItself(item)
+          ? [{ item, reason: c.reason, ...(c.into === undefined ? {} : { into: c.into }) }]
+          : []
+      })
+      const asked = {
+        ...parsed,
+        close: parsed.close.filter((c) => !settled.some((s) => s.item.id === c.item)),
+      }
+      await deps.store.update((s) => applyCuration(s, asked, r.items, r.config, deps.now()))
+      if (settled.length > 0) await deps.overtaken(settled)
       r.answered = true
       void finish(r)
       deps.changed()

@@ -18,15 +18,19 @@ import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import {
+  OTHERS_MAX,
+  othersOf,
   parseProgress,
   progressPrompt,
   progressSignals,
   PROGRESS_BATCH,
   PROGRESS_KEEP_MS,
   PROGRESS_SYSTEM,
+  samePlace,
   turnsOf,
   type ConversationRead,
   type Progress,
+  type WentOn,
 } from '../shared/progress'
 import type { RadarState } from '../shared/signal'
 import { githubRepo } from './collectors/sessions'
@@ -101,6 +105,9 @@ export interface ConversationsDeps {
   /** Radar reads the source again: a reading landed, or the run's state
    *  changed, which the source's health shows. */
   swept(): void
+  /** Readings found to be the same work: Radar closes the older's cards
+   *  into the item the newer is on. */
+  wentOn(links: readonly WentOn[]): Promise<void>
   log(message: string): void
 }
 
@@ -229,6 +236,7 @@ export function createConversations(deps: ConversationsDeps) {
 
   async function batchOf(state: RadarState, files: readonly string[]): Promise<ConversationRead[]> {
     const before = new Map(Object.values(state.progress).map((p) => [p.file, p]))
+    const now = deps.now()
     const batch: ConversationRead[] = []
     for (const file of files) {
       if (batch.length >= PROGRESS_BATCH) break
@@ -250,6 +258,17 @@ export function createConversations(deps: ConversationsDeps) {
       }
       const repo = (await repoOf(cwd)) ?? prior?.repo
       const branch = t.branch ?? prior?.branch
+      const here = { cwd, ...(repo === undefined ? {} : { repo }) }
+      const others = Object.values(state.progress)
+        .filter(
+          (p) =>
+            p.session !== session &&
+            p.into === undefined &&
+            now - Date.parse(p.at) <= PROGRESS_KEEP_MS &&
+            samePlace(p, here),
+        )
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+        .slice(0, OTHERS_MAX)
       batch.push({
         session,
         file,
@@ -260,6 +279,7 @@ export function createConversations(deps: ConversationsDeps) {
         ...(repo === undefined ? {} : { repo }),
         ...(branch === undefined || branch === '' || branch === 'HEAD' ? {} : { branch }),
         ...(prior === undefined ? {} : { before: prior }),
+        ...(others.length === 0 ? {} : { others }),
       })
     }
     return batch
@@ -412,7 +432,10 @@ export function createConversations(deps: ConversationsDeps) {
       }
       const now = deps.now()
       const read = new Date(now).toISOString()
+      const batch = [...r.batch.values()]
+      const links: WentOn[] = []
       await deps.store.update((s) => {
+        links.length = 0
         const progress: Record<string, Progress> = Object.fromEntries(
           Object.entries(s.progress).filter(([, p]) => now - Date.parse(p.at) <= PROGRESS_KEEP_MS),
         )
@@ -437,8 +460,29 @@ export function createConversations(deps: ConversationsDeps) {
             read,
           }
         }
+        // What the run says is the same work: the older reading went on in
+        // the newer, and its step is the newer's now.
+        for (const v of parsed) {
+          const c = r.batch.get(v.key)!
+          const shown = othersOf(batch, Number(v.key.slice(1)) - 1)
+          for (const key of v.same) {
+            const other = shown.find((o) => o.key === key)
+            const a = progress[c.session]
+            const b = other === undefined ? undefined : progress[other.session]
+            if (a === undefined || b === undefined) continue
+            const [older, newer] = Date.parse(a.at) <= Date.parse(b.at) ? [a, b] : [b, a]
+            if (older.into !== undefined || newer.into === older.session) continue
+            progress[older.session] = { ...older, into: newer.session }
+            links.push({ older, newer })
+          }
+        }
         return { ...s, progress, progressRead }
       })
+      // Closed before the sweep drops the older's signals, so each close
+      // carries why and where the work went on.
+      if (links.length > 0) {
+        await deps.wentOn(links).catch((e) => deps.log(`Radar conversations: ${why(e)}`))
+      }
       deps.swept()
       const left = r.batch.size - r.answered.size
       if (left === 0) void finish(r)

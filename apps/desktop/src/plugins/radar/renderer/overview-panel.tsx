@@ -18,6 +18,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { EmptyState } from '@/composites/empty-state'
 import { SectionLabel } from '@/composites/section-label'
 import type { RadarPayload } from '../main/radar'
+import { broughtBack } from '../shared/merge'
 import type { Item, SetAside } from '../shared/rank'
 import { SOURCE_LABELS, type Closed } from '../shared/signal'
 import { AskRadar } from './ask-radar'
@@ -139,7 +140,7 @@ function ClosedRow({ item }: { item: Closed }): React.JSX.Element {
           ].join(' · ')}
         </span>
       </div>
-      {item.byPerson && (
+      {broughtBack(item) && (
         <Button variant="ghost" size="sm" onClick={() => void restore()}>
           Restore
         </Button>

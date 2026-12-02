@@ -69,8 +69,10 @@ describe('the Stop hook in the settings', () => {
 })
 
 /** The state in memory. */
-function memoryStore(): JsonFileStore<RadarState> & { value(): RadarState } {
-  let value: RadarState = EMPTY_STATE
+function memoryStore(start: RadarState = EMPTY_STATE): JsonFileStore<RadarState> & {
+  value(): RadarState
+} {
+  let value: RadarState = start
   return {
     value: () => value,
     read: async () => value,
@@ -138,6 +140,7 @@ describe('reading a conversation', () => {
       swept: () => {
         swept++
       },
+      wentOn: async () => undefined,
       log: () => undefined,
     })
 
@@ -185,6 +188,94 @@ describe('reading a conversation', () => {
     expect(launched[1]!.prompt).toContain('Looks good, ship it')
     expect(launched[1]!.prompt).not.toContain('Up on :3005.')
     expect(launched[1]!.prompt).toContain('known before')
+    conv.dispose()
+  })
+
+  it('closes an earlier reading the run says is the same work, into the newer one', async () => {
+    const projects = join(dir, 'projects')
+    const folder = join(projects, '-w-flows')
+    await mkdir(folder, { recursive: true })
+    const file = join(folder, 'new.jsonl')
+    const clock = Date.now()
+    const daysAgo = (n: number) => new Date(clock - n * 24 * 3_600_000).toISOString()
+    const line = (o: Record<string, unknown>) =>
+      `${JSON.stringify({ sessionId: '96e70c3f-new', cwd: '/w/flows', gitBranch: 'nav-overhaul', timestamp: daysAgo(0.1), ...o })}\n`
+    await writeFile(
+      file,
+      line({ type: 'user', message: { content: 'Push it as a draft PR' } }) +
+        line({
+          type: 'assistant',
+          message: { content: [{ type: 'text', text: 'Opened draft PR 1631.' }] },
+        }),
+    )
+    const old = (Date.now() - 10 * 60_000) / 1000
+    await utimes(file, old, old)
+
+    const earlier = {
+      session: '461cfc0e-old',
+      file: join(folder, 'old.jsonl'),
+      cwd: '/w/flows-worktree',
+      repo: 'o/flows',
+      branch: 'projects-workflows',
+      topic: 'Navigation overhaul PR (#1604)',
+      next: { on: 'me' as const, title: 'Reopen PR #1604 next week' },
+      waiting: [],
+      done: [],
+      decisions: [],
+      at: daysAgo(7),
+      read: daysAgo(0.2),
+    }
+    const store = memoryStore({ ...EMPTY_STATE, progress: { [earlier.session]: earlier } })
+    const launched: { prompt: string }[] = []
+    const wentOn: { older: string; newer: string }[] = []
+    const conv = createConversations({
+      store,
+      projectsDir: projects,
+      hook: { spool: join(dir, 'heard'), heard: async (since) => ({ files: [], latest: since }) },
+      git: async () => 'git@github.com:o/flows.git',
+      exists: async () => true,
+      watch: () => () => undefined,
+      async launch(args) {
+        launched.push(args)
+        return { ok: true, sessionId: 'run-1' }
+      },
+      stop: async () => undefined,
+      provider: async () => 'claude',
+      model: async () => '',
+      now: () => clock,
+      swept: () => undefined,
+      async wentOn(links) {
+        wentOn.push(...links.map((l) => ({ older: l.older.session, newer: l.newer.session })))
+      },
+      log: () => undefined,
+    })
+
+    await conv.collector.sweep({ previous: [], now: clock })
+    await settle()
+    expect(launched[0]!.prompt).toContain(
+      `- 461cfc0e: ${daysAgo(7).slice(0, 10)}, branch projects-workflows`,
+    )
+
+    await conv.answer(
+      'run-1',
+      JSON.stringify({
+        conversations: [
+          {
+            key: 'c1',
+            topic: 'Navigation overhaul, draft PR 1631',
+            next: { on: 'me', title: 'Decide the open questions' },
+            same: ['461cfc0e', 'not-shown'],
+          },
+        ],
+      }),
+    )
+    expect(wentOn).toEqual([{ older: '461cfc0e-old', newer: '96e70c3f-new' }])
+    const progress = store.value().progress
+    expect(progress['461cfc0e-old']!.into).toBe('96e70c3f-new')
+    expect(progress['96e70c3f-new']!.into).toBeUndefined()
+    // The older reading says nothing any more; the newer one carries the work.
+    const after = await conv.collector.sweep({ previous: [], now: clock })
+    expect(after).toMatchObject({ ok: true, signals: [{ id: 'chats:96e70c3f-new' }] })
     conv.dispose()
   })
 })

@@ -19,6 +19,7 @@ import {
   overviewGroupAtom,
   radarAtom,
   radarTabAtom,
+  shownItemAtom,
   type OverviewGroup,
   type RadarTab,
 } from '../renderer/state'
@@ -210,6 +211,33 @@ test('Done with a note sends why and what Radar should know along with the close
     }),
   })
   expect(s.get(radarAtom)?.view.now).toEqual([])
+})
+
+test('an item shows the earlier ones later work settled into it', async () => {
+  const s = store({
+    ...payload({ now: [item('b', { title: 'Harald demo' })] }),
+    closed: [
+      {
+        id: 'a',
+        title: 'Add the logging clause to the contract',
+        source: 'chats',
+        at: '2026-12-01T10:00:00Z',
+        byRadar: true,
+        into: 'b',
+        reason: 'You sent Adam the contract on 1 Dec',
+      },
+    ],
+  })
+  s.set(shownItemAtom, 'b')
+  run.mockResolvedValue(null)
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  const earlier = await screen.findByRole('region', { name: 'Earlier in this work' })
+  expect(earlier).toHaveTextContent('Add the logging clause to the contract')
+  expect(earlier).toHaveTextContent('You sent Adam the contract on 1 Dec')
 })
 
 test("a project's New task asks for a note, and main writes it in that project", async () => {

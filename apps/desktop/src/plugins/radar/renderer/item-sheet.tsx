@@ -27,7 +27,8 @@ import { MarkdownText } from '@/composites/markdown-text'
 import { SectionLabel } from '@/composites/section-label'
 import type { ItemDetails } from '../main/details'
 import { viewItems, type Item } from '../shared/rank'
-import { SOURCE_LABELS } from '../shared/signal'
+import { SOURCE_LABELS, type Closed } from '../shared/signal'
+import { shortDate } from './case-visual'
 import { badgesOf } from './item-badges'
 import { radarCap } from './radar-cap'
 import { DashStatus } from './dash-status'
@@ -132,6 +133,45 @@ function Text({ item }: { item: Item }): React.JSX.Element {
   )
 }
 
+/** The items later work settled into this one, and those settled into
+ *  them, newest first: how the work got here. */
+function earlierOf(id: string, closed: readonly Closed[]): Closed[] {
+  const out: Closed[] = []
+  const ids = new Set([id])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const c of closed) {
+      if (c.into !== undefined && ids.has(c.into) && !ids.has(c.id)) {
+        ids.add(c.id)
+        out.push(c)
+        grew = true
+      }
+    }
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at))
+}
+
+function Earlier({ item }: { item: Item }): React.JSX.Element | null {
+  const radar = useAtomValue(radarAtom)
+  const earlier = earlierOf(item.id, radar?.closed ?? [])
+  if (earlier.length === 0) return null
+  return (
+    <section className="flex flex-col gap-1" aria-label="Earlier in this work">
+      <SectionLabel>Earlier in this work</SectionLabel>
+      <ol className="flex flex-col gap-2">
+        {earlier.map((c) => (
+          <li key={`${c.id}@${c.at}`} className="flex flex-col text-sm">
+            <span>{c.title}</span>
+            <span className="text-xs text-muted-foreground">
+              {[shortDate(c.at.slice(0, 10)), c.reason].filter((p) => p !== undefined).join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
 function Body({ item }: { item: Item }): React.JSX.Element {
   const now = useNow(60_000)
   const badges = badgesOf(item, now)
@@ -173,6 +213,7 @@ function Body({ item }: { item: Item }): React.JSX.Element {
           {item.dash !== undefined && (
             <DashStatus dash={item.dash} onOpen={() => void startDash(item)} />
           )}
+          <Earlier item={item} />
           <Text item={item} />
         </div>
       </ScrollArea>

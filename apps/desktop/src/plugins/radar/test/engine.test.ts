@@ -265,6 +265,55 @@ describe('createRadar', () => {
     radar.dispose()
   })
 
+  it('closes what later work overtook as its own close, linked, and brings it back', async () => {
+    const s = await store()
+    const step: Signal = {
+      id: 'tasks:t',
+      source: 'tasks',
+      kind: 'task',
+      title: 'Add the clause to the contract',
+      at: '2026-11-30T09:00:00Z',
+      version: '1',
+    }
+    const lines: DoneLine[] = []
+    const radar = createRadar({
+      store: s,
+      collectors: [
+        { source: 'tasks', everyMs: 60_000, sweep: async () => ({ ok: true, signals: [step] }) },
+      ],
+      triage: {
+        kick: vi.fn(),
+        retry: vi.fn(),
+        verdict: vi.fn(),
+        turnEnded: vi.fn(),
+        status: () => ({ state: 'idle' as const }),
+        dispose: vi.fn(),
+      },
+      now: () => NOW,
+      emit: () => undefined,
+      notify: () => undefined,
+      morningHour: async () => -1,
+      logDone: async (l) => void lines.push(...l),
+      log: () => undefined,
+    })
+    await radar.sweep()
+    const p = await radar.payload()
+    const item = [...p.view.now, ...p.view.next, ...p.view.later][0]!
+    const after = await radar.overtaken([
+      { item, reason: 'The contract went out on 1 Dec', into: 'chats:s2' },
+    ])
+    expect([...after.view.now, ...after.view.next, ...after.view.later]).toEqual([])
+    expect(after.closed).toEqual([
+      expect.objectContaining({ id: 'tasks:t', byRadar: true, into: 'chats:s2' }),
+    ])
+    await radar.override('tasks:t', { kind: 'restore' })
+    expect(lines).toEqual([
+      expect.objectContaining({ event: 'closed', id: 'tasks:t', by: 'radar', into: 'chats:s2' }),
+      expect.objectContaining({ event: 'reopened', id: 'tasks:t' }),
+    ])
+    radar.dispose()
+  })
+
   it('sweeps each source, sends the view, and tells about urgent work once', async () => {
     const s = await store()
     let urgent = false

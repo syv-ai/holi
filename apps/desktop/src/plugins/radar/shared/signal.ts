@@ -248,8 +248,13 @@ export interface Closed {
   /** The person closed it (Done, or yes to a suggestion), so it can be
    *  brought back; else its source stopped reporting it. */
   byPerson?: true
-  /** Why, when a suggestion closed it. */
+  /** Radar closed it itself, as later work settled it (the tidy-up), so it
+   *  can be brought back too. */
+  byRadar?: true
+  /** Why, when a suggestion or later work closed it. */
   reason?: string
+  /** The open item the same work goes on as, when later work settled it. */
+  into?: string
 }
 
 /** Something the curator suggests that waits for the person's yes. `key` is

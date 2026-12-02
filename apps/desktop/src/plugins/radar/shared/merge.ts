@@ -177,13 +177,20 @@ export type OverrideChange =
       version: string
       title?: string
       source?: Signal['source']
-      /** Why, when the person said yes to the curator's suggestion. */
+      /** Why, when the person said yes to the curator's suggestion, or
+       *  later work settled it. */
       reason?: string
+      /** Radar closes it itself: later work settled it, going on as
+       *  `into` when that is given. */
+      settled?: { into?: string }
     }
   | { kind: 'snooze'; until: string }
   | { kind: 'drop' }
   | { kind: 'pin'; pinned: boolean }
   | { kind: 'restore' }
+
+/** A close the person can undo: theirs, or Radar's own. */
+export const broughtBack = (c: Closed): boolean => c.byPerson === true || c.byRadar === true
 
 export function applyOverride(
   state: RadarState,
@@ -207,7 +214,12 @@ export function applyOverride(
               title: change.title,
               source: change.source,
               at,
-              byPerson: true,
+              ...(change.settled === undefined
+                ? { byPerson: true as const }
+                : {
+                    byRadar: true as const,
+                    ...(change.settled.into === undefined ? {} : { into: change.settled.into }),
+                  }),
               ...(change.reason === undefined ? {} : { reason: change.reason }),
             },
           ],
@@ -229,7 +241,7 @@ export function applyOverride(
     case 'restore':
       next = null
       // Back on the list: it did not get done.
-      closed = closed.filter((c) => !(c.id === itemId && c.byPerson === true))
+      closed = closed.filter((c) => !(c.id === itemId && broughtBack(c)))
       break
   }
   const { [itemId]: _old, ...others } = state.overrides

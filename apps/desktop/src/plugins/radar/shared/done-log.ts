@@ -65,9 +65,12 @@ export interface DoneLine {
   since?: string
   due?: string
   pinned?: true
-  /** Who closed it: the person (Done, or yes to a suggestion), or its source
-   *  (a pull request merged, a mail answered, a Dash task archived there). */
-  by?: 'you' | 'source'
+  /** Who closed it: the person (Done, or yes to a suggestion), its source
+   *  (a pull request merged, a mail answered, a Dash task archived there), or
+   *  Radar, as later work settled one of its own readings. */
+  by?: 'you' | 'source' | 'radar'
+  /** The open item the same work went on as, when later work settled it. */
+  into?: string
   reason?: string
   /** On a `noted` line: why, in one of `CLOSE_WHYS`, and the person's words. */
   why?: CloseWhy
@@ -94,7 +97,8 @@ export function closedLine(c: Closed, item: Item | undefined): DoneLine {
     id: c.id,
     title: c.title,
     source: c.source,
-    by: c.byPerson === true ? 'you' : 'source',
+    by: c.byPerson === true ? 'you' : c.byRadar === true ? 'radar' : 'source',
+    ...(c.into === undefined ? {} : { into: c.into }),
     ...(c.reason === undefined ? {} : { reason: c.reason }),
     ...(project === undefined ? {} : { project }),
     ...(item === undefined
