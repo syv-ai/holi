@@ -45,6 +45,14 @@ line, path and session) is a repeat and raises nothing. Banners are at least 30 
 burst lands in the inbox with only its first on screen. A banner never shows over a focused Holi;
 the entry is enough there.
 
+**Disabled Inbox.** A notification requested while Inbox is off is refused without
+adding an entry, logging the notice or raising a banner. This ordinary settings
+refusal does not poison teardown: stopping and reopening the vault still work.
+Turning Inbox off before a pending publication commits cancels that publication;
+turning it back on does not replay the cancelled notice. Genuine admitted inbox
+persistence failures still veto teardown and reopening, even while Inbox is off.
+Work-log appends remain best-effort; teardown must still wait for admitted work.
+
 **The inbox.** `.holi/state/inbox.local.json`, machine-local, newest first, at most 50 entries:
 each has a time, a title, a line, and optionally a path or a session. Main pushes it to the
 renderer as the agent's `inbox` event on every change (`state/inbox.ts`), which opens an entry's

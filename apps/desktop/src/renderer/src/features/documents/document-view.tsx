@@ -59,8 +59,9 @@ import {
   RichTextTable,
   RichTextTableBubble,
 } from '@/features/documents/rich-text/rich-text-table'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
 import {
   Dialog,
   DialogContent,
@@ -89,7 +90,7 @@ import { agentProviderSettingAtom } from '@/state/settings'
 import { claimsAtom } from '@/state/plugins'
 import { activeVaultSettingsAtom, useAppSetting } from '@/state/settings'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { closeTab, entryOf, focusedTab } from '@/state/shell-workspace'
+import { closeTab, entryOf, focusedTab, type ShellWorkspace } from '@/state/shell-workspace'
 import { tabKey, tabPath } from '@/state/tab-descriptor'
 import { activeRemoteAtom, moveNotesAtom, snapshotAtom } from '@/state/vaults'
 
@@ -315,6 +316,17 @@ function DocumentEditor({
   const upgrades = useAtomValue(documentUpgradesAtom)
   const upgradePending = upgrades.has(path)
   const [saveState, setSaveState] = useState<SaveState>('saved')
+  const [saveFailure, setSaveFailure] = useState<{
+    operation: 'read' | 'write'
+    message: string
+  } | null>(null)
+  const [discardIntent, setDiscardIntent] = useState<{
+    remote: string
+    workspace: ShellWorkspace
+  } | null>(null)
+  const discardRequested = useRef(false)
+  const discardCommitted = useRef(false)
+  const discardFreeze = useRef(false)
   const [donePending, setDonePending] = useState(false)
   const upgradeInFlight = useRef(false)
   const [doneError, setDoneError] = useState<string | null>(null)
@@ -374,6 +386,7 @@ function DocumentEditor({
   /** Writes are serialized so each one compares against the prior completed write. */
   const writing = useRef<Promise<void>>(Promise.resolve())
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
+  const reloadGeneration = useRef(0)
   const reloadFailed = useRef(false)
   const frozen = useRef(false)
   const doneFreeze = useRef(false)
@@ -434,7 +447,10 @@ function DocumentEditor({
         addProseMirrorPlugins: () => [
           new Plugin({
             filterTransaction: (transaction) =>
-              (!frozen.current && !doneFreeze.current && !batchFreeze.current) ||
+              (!frozen.current &&
+                !doneFreeze.current &&
+                !batchFreeze.current &&
+                !discardFreeze.current) ||
               !transaction.docChanged ||
               transaction.getMeta('preventUpdate') === true,
           }),
@@ -591,7 +607,12 @@ function DocumentEditor({
   function freezeBatch(value: boolean) {
     batchFreeze.current = value
     applyEditorEditability(
-      !value && !lockedRef.current && visibleRef.current && !frozen.current && !doneFreeze.current,
+      !value &&
+        !lockedRef.current &&
+        visibleRef.current &&
+        !frozen.current &&
+        !doneFreeze.current &&
+        !discardFreeze.current,
     )
   }
 
@@ -600,44 +621,59 @@ function DocumentEditor({
     return editor ? joinDocument(head.current, editor.getMarkdown()) : lastText.current
   }
 
-  /** Write what is pending. `editHead` changes the frontmatter too, applied to
-   *  the head as it is once pending reads are in, so it edits the latest. */
+  /** Write pending body and metadata after queued reloads have settled. */
   function save(editHead?: (head: string) => string): Promise<void> {
+    if (discardRequested.current) {
+      if (
+        discardCommitted.current &&
+        entryOf(store.get(shellWorkspaceAtom), tabKey({ kind: 'doc', path })) === null
+      )
+        return Promise.resolve()
+      return Promise.reject(new Error(`Discard of ${path} is still pending`))
+    }
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
-    // Capture the body while the editor is alive, but take frontmatter after
-    // pending disk reads: task properties may have changed independently.
+    // Capture a dirty body while the editor is alive. Metadata-only changes
+    // must use the body after any pending disk reload has been applied.
     const capturedBodyDirty = bodyDirty.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
+    const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
     const done = writing.current
       .then(async () => {
-        if (reloadFailed.current) {
-          const failed = reloadPending.current
-          const text = await trpc.notes.read.query({ remote, path })
-          if (reloadPending.current === failed) {
-            setHead(splitDocument(text).head)
-            reloadFailed.current = false
-            reloadPending.current = Promise.resolve()
-          }
+        if (discardRequested.current) {
+          if (
+            discardCommitted.current &&
+            entryOf(store.get(shellWorkspaceAtom), tabKey({ kind: 'doc', path })) === null
+          )
+            return
+          throw new Error(`Discard of ${path} is still pending`)
         }
+        if (!hasPendingWork) return
+        if (reloadFailed.current) await requestReload()
         let pending: Promise<void>
         do {
           pending = reloadPending.current
           await pending
         } while (pending !== reloadPending.current)
+        if (discardRequested.current) {
+          if (
+            discardCommitted.current &&
+            entryOf(store.get(shellWorkspaceAtom), tabKey({ kind: 'doc', path })) === null
+          )
+            return
+          throw new Error(`Discard of ${path} is still pending`)
+        }
         if (editHead !== undefined) {
           setHead(editHead(head.current))
           metadataDirty.current = true
           dirty.current = true
         }
-        // A metadata-only edit must use the body from after pending reloads.
-        // A captured dirty body still wins over an external change.
         const bodyToWrite = capturedBodyDirty
           ? body
           : editor && !editor.isDestroyed
             ? editor.getMarkdown()
             : splitDocument(lastText.current).body
-        if (capturedBodyDirty || metadataDirty.current) {
+        if (bodyDirty.current || metadataDirty.current) {
           await write(joinDocument(head.current, bodyToWrite), true)
           metadataDirty.current = false
         }
@@ -671,12 +707,15 @@ function DocumentEditor({
             )
           : false
       setSaveState(dirty.current ? 'saving' : 'saved')
+      if (!dirty.current)
+        setSaveFailure((failure) => (failure?.operation === 'write' ? null : failure))
       return
     }
     setSaveState('saving')
     try {
-      await trpc.notes.write.mutate({ remote, path, text })
+      await trpc.notes.write.mutate({ remote, path, text, mustExist: true })
       lastText.current = text
+      setSaveFailure(null)
       dirty.current =
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
@@ -694,8 +733,158 @@ function DocumentEditor({
       if (mounted.current) placeRef.current()
     } catch (error) {
       setSaveState('error')
+      setSaveFailure({ operation: 'write', message: errorMessage(error) })
       throw error
     }
+  }
+
+  function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  function reconcileReload(text: string) {
+    if (!editor || editor.isDestroyed || !mounted.current) {
+      head.current = splitDocument(text).head
+      return
+    }
+    if (text === lastText.current) {
+      reloadFailed.current = false
+      const hasUnsavedWork =
+        dirty.current && differsBeyondTidy(text, markdown(), path, claimsRef.current)
+      if (!hasUnsavedWork) {
+        dirty.current = metadataDirty.current
+        setSaveFailure(null)
+        setSaveState(metadataDirty.current ? 'saving' : 'saved')
+      }
+      return
+    }
+    if (!differsBeyondTidy(lastText.current, text, path, claimsRef.current)) {
+      lastText.current = text
+      const hasUnsavedWork =
+        dirty.current && differsBeyondTidy(text, markdown(), path, claimsRef.current)
+      if (!hasUnsavedWork) {
+        dirty.current = metadataDirty.current
+        setSaveFailure(null)
+        setSaveState(metadataDirty.current ? 'saving' : 'saved')
+      }
+      return
+    }
+    const next = splitDocument(text)
+    if (bodyDirty.current && !lockedRef.current) {
+      if (!metadataDirty.current) {
+        head.current = next.head
+        setHeadText(next.head)
+      }
+      lastText.current = text
+      dirty.current = true
+      return
+    }
+    const changed = applyReload(editor, next.body)
+    if (!metadataDirty.current) {
+      head.current = next.head
+      setHeadText(next.head)
+    }
+    lastText.current = text
+    if (changed) placeRef.current()
+    reloadFailed.current = false
+    setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
+    setSaveState('saved')
+  }
+
+  function requestReload(reconcile = reconcileReload): Promise<void> {
+    const generation = ++reloadGeneration.current
+    const pending = trpc.notes.read.query({ remote, path }).then(
+      (text) => {
+        if (generation !== reloadGeneration.current) return
+        reconcile(text)
+      },
+      (error: unknown) => {
+        if (generation !== reloadGeneration.current) return reloadPending.current
+        reloadFailed.current = true
+        setSaveState('error')
+        setSaveFailure({ operation: 'read', message: errorMessage(error) })
+        throw error
+      },
+    )
+    reloadPending.current = pending
+    reloadFailed.current = false
+    return pending
+  }
+
+  async function retrySaveFailure() {
+    if (saveFailure?.operation === 'read') {
+      try {
+        await requestReload()
+        if (dirty.current) await saveRef.current()
+      } catch {
+        // requestReload owns the error state and only its current read may set it.
+      }
+      return
+    }
+    await saveRef.current().catch(() => undefined)
+  }
+
+  async function copyMarkdown() {
+    try {
+      await navigator.clipboard.writeText(markdown())
+    } catch (error) {
+      toast.error('Could not copy Markdown.', { description: errorMessage(error) })
+    }
+  }
+
+  async function discardAndClose() {
+    const intent = discardIntent
+    if (
+      !intent ||
+      store.get(activeRemoteAtom) !== intent.remote ||
+      store.get(shellWorkspaceAtom) !== intent.workspace ||
+      entryOf(intent.workspace, tabKey({ kind: 'doc', path })) === null
+    )
+      return false
+
+    discardRequested.current = true
+    discardFreeze.current = true
+    applyEditorEditability(false)
+    window.clearTimeout(saveTimer.current)
+    saveTimer.current = undefined
+    await writing.current
+    if (
+      store.get(activeRemoteAtom) !== intent.remote ||
+      store.get(shellWorkspaceAtom) !== intent.workspace ||
+      entryOf(store.get(shellWorkspaceAtom), tabKey({ kind: 'doc', path })) === null
+    ) {
+      discardRequested.current = false
+      discardFreeze.current = false
+      applyEditorEditability(
+        !lockedRef.current &&
+          visibleRef.current &&
+          !frozen.current &&
+          !doneFreeze.current &&
+          !discardFreeze.current,
+      )
+      return false
+    }
+    const key = tabKey({ kind: 'doc', path })
+    const proposed = closeTab(intent.workspace, key, true)
+    if (entryOf(proposed, key) !== null) {
+      discardRequested.current = false
+      discardFreeze.current = false
+      applyEditorEditability(
+        !lockedRef.current &&
+          visibleRef.current &&
+          !frozen.current &&
+          !doneFreeze.current &&
+          !discardFreeze.current,
+      )
+      return false
+    }
+    sawText(remote, path, lastText.current)
+    store.set(shellWorkspaceAtom, (workspace) =>
+      workspace === intent.workspace ? proposed : workspace,
+    )
+    discardCommitted.current = true
+    dirty.current = false
+    return true
   }
 
   /** The latest `save`, for the flush, which outlives the render that made it. */
@@ -720,8 +909,9 @@ function DocumentEditor({
               !lockedRef.current,
           )
         },
+        { remote, path },
       ),
-    [editor, applyEditorEditability],
+    [editor, applyEditorEditability, remote, path],
   )
 
   // Leaving the document writes what is pending, and leaves what it showed
@@ -753,48 +943,14 @@ function DocumentEditor({
   // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
     if (!editor || mtime === undefined) return
-    let live = true
-    const reload: Promise<void> = trpc.notes.read.query({ remote, path }).then((text) => {
-      if (!live || editor.isDestroyed) {
-        // A queued save outlives the editor too. Its captured body still needs
-        // the latest metadata; a superseded read must never supply it.
-        if (reloadPending.current === reload) setHead(splitDocument(text).head)
-        return
-      }
-      if (text === lastText.current) return
-      // The commit's tidy (`normalize-md`) rewrote what was saved: nothing
-      // new, so the buffer stays, and with it a space just typed under the
-      // caret. The next save compares against the tidied file.
-      if (!differsBeyondTidy(lastText.current, text, path, claimsRef.current)) {
-        lastText.current = text
-        return
-      }
-      const next = splitDocument(text)
-      if (bodyDirty.current && !locked) {
-        setHead(next.head)
-        lastText.current = text
-        return
-      }
+    void requestReload((text) => {
       try {
-        const changed = applyReload(editor, next.body)
-        setHead(next.head)
-        lastText.current = text
-        if (changed) placeRef.current()
-        setSaveState('saved')
+        reconcileReload(text)
       } catch {
-        // Keep the last-known file snapshot unchanged so a later disk update
-        // can retry; dispatch failures must not be mistaken for a successful reload.
+        // Keep the last-known snapshot so a later disk update can retry.
         setSaveState('error')
       }
-    })
-    reloadPending.current = reload
-    reloadFailed.current = false
-    void reload.catch(() => {
-      if (reloadPending.current === reload) reloadFailed.current = true
-    })
-    return () => {
-      live = false
-    }
+    }).catch(() => undefined)
     // Only a new mtime means the file may have changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mtime, editor])
@@ -808,7 +964,8 @@ function DocumentEditor({
         visible &&
         !frozen.current &&
         !doneFreeze.current &&
-        !batchFreeze.current,
+        !batchFreeze.current &&
+        !discardFreeze.current,
     )
   }, [applyEditorEditability, editor, locked, upgradePending, visible, focused, vimEnabled])
 
@@ -982,7 +1139,11 @@ function DocumentEditor({
       })
       upgradeInFlight.current = false
       applyEditorEditability(
-        !lockedRef.current && visibleRef.current && !frozen.current && !doneFreeze.current,
+        !lockedRef.current &&
+          visibleRef.current &&
+          !frozen.current &&
+          !doneFreeze.current &&
+          !discardFreeze.current,
       )
     }
   }
@@ -1080,7 +1241,7 @@ function DocumentEditor({
   )
 
   return (
-    <TooltipProvider delayDuration={300}>
+    <>
       <div
         ref={viewRef}
         className="text-foreground @container/document relative flex h-full min-h-0 w-full flex-col"
@@ -1142,6 +1303,42 @@ function DocumentEditor({
                 : null
             }
           />
+          {saveFailure ? (
+            <div className="mx-4 my-2">
+              <Alert variant="destructive">
+                <AlertTitle className="min-w-0 wrap-anywhere">Could not save {path}</AlertTitle>
+                <AlertDescription className="min-w-0 wrap-anywhere">
+                  <p>{saveFailure.message}</p>
+                  <p>
+                    Your editor text is still here. Retry the {saveFailure.operation} or copy it.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" onClick={() => void retrySaveFailure()}>
+                      Retry
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void copyMarkdown()}
+                    >
+                      Copy Markdown
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() =>
+                        setDiscardIntent({ remote, workspace: store.get(shellWorkspaceAtom) })
+                      }
+                    >
+                      Discard changes and close
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            </div>
+          ) : null}
           <div inert={donePending} className="flex min-h-0 flex-1">
             <div className="@container/rewrite relative flex min-h-0 min-w-0 flex-1">
               <div
@@ -1400,7 +1597,18 @@ function DocumentEditor({
           </div>
         ) : null}
       </div>
+      <ConfirmDialog
+        open={discardIntent !== null}
+        onOpenChange={(open) => {
+          if (!open) setDiscardIntent(null)
+        }}
+        title={`Discard changes to ${path}?`}
+        description="This permanently loses the unsaved editor text. The note will close only if it is still in the workspace where you opened this confirmation."
+        confirmLabel="Discard changes and close"
+        destructive
+        onConfirm={discardAndClose}
+      />
       <DeleteTableDialog editor={editor} open={deleteTableOpen} onOpenChange={setDeleteTableOpen} />
-    </TooltipProvider>
+    </>
   )
 }

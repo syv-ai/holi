@@ -12,8 +12,8 @@
  * Pure Node, no Electron: the composition root hands it the push and wires
  * the window's console in.
  */
-import { format } from 'node:util'
 import { scrubSecrets } from '../activity/log'
+import { formatAppLogDiagnostic } from './diagnostic'
 
 export type AppLogLevel = 'debug' | 'info' | 'warn' | 'error'
 
@@ -77,7 +77,7 @@ export function createAppLog(
 
   return {
     write({ level, source, text }) {
-      const clean = scrubSecrets(text.slice(0, MAX_TEXT)).trimEnd()
+      const clean = scrubSecrets(text).slice(0, MAX_TEXT).trimEnd()
       if (clean.trim() === '') return
       const newline = clean.indexOf('\n')
       const head = newline < 0 ? clean : clean.slice(0, newline)
@@ -151,7 +151,7 @@ export function captureConsole(
       if (writing) return
       writing = true
       try {
-        log.write({ level: LEVELS[method], source, text: format(...args) })
+        log.write({ level: LEVELS[method], source, text: formatAppLogDiagnostic(...args) })
       } finally {
         writing = false
       }

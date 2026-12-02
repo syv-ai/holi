@@ -33,7 +33,7 @@ import {
   PopoverTitle,
 } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { IconButton } from '@/composites/icon-button'
 import {
@@ -413,7 +413,7 @@ function EventView({
   const data = draft.data
   const editable = data?.editable === true
   return (
-    <TooltipProvider>
+    <>
       {/* Header: title + state badges share one line. The calendar color is
           shown in the Calendar detail row below, not repeated here. */}
       <div className="flex shrink-0 items-center gap-2.5 border-b px-5 py-3">
@@ -595,7 +595,7 @@ function EventView({
           </Button>
         )}
       </div>
-    </TooltipProvider>
+    </>
   )
 }
 
@@ -720,7 +720,7 @@ function EventForm({
     })
   }
   return (
-    <TooltipProvider>
+    <>
       {/* Header */}
       <div className="flex shrink-0 items-center gap-3 border-b px-5 py-3">
         <PopoverTitle className="flex-1 text-base font-semibold">
@@ -1036,7 +1036,7 @@ function EventForm({
           </Button>
         )}
       </div>
-    </TooltipProvider>
+    </>
   )
 }
 
