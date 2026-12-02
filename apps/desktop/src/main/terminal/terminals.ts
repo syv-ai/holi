@@ -390,8 +390,8 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     },
 
     async kill(remote, id) {
-      const t = find(remote, id)
-      if (t !== null) await stop(t)
+      const t = live.get(id) ?? draining.get(id)
+      if (t !== undefined && t.remote === remote) await stop(t)
     },
 
     async closeRemote(remote) {

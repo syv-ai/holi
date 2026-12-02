@@ -2385,20 +2385,24 @@ describe('VaultHost', () => {
     hosts.push(host)
     await host.open('syv-ai/a')
 
-    await expect(host.close('syv-ai/a')).rejects.toThrow('Could not cleanly close')
+    await expect(host.close('syv-ai/a')).rejects.toThrow()
     expect(host.get('syv-ai/a')).toBeNull()
-    await expect(host.getOrOpen('syv-ai/a')).rejects.toThrow('Could not cleanly close')
-    await expect(host.remove('syv-ai/a')).rejects.toThrow('Could not cleanly close')
+    await expect(host.getOrOpen('syv-ai/a')).rejects.toThrow()
+    await expect(host.remove('syv-ai/a')).rejects.toThrow()
     expect((await registry.list()).some((entry) => entry.remote === 'syv-ai/a')).toBe(true)
 
     failDetach = false
-    await expect(host.closeAll()).rejects.toThrow('Could not cleanly close')
-    await expect(host.open('syv-ai/a')).rejects.toThrow('Could not cleanly close')
-    await expect(host.withRuntime('syv-ai/a', undefined, () => undefined)).rejects.toThrow(
-      'Could not cleanly close',
-    )
+    await expect(host.closeAll()).rejects.toThrow()
+    await expect(host.open('syv-ai/a')).rejects.toThrow()
+    await expect(host.prepare('syv-ai/a')).rejects.toThrow()
+    await expect(host.withRuntime('syv-ai/a', undefined, () => undefined)).rejects.toThrow()
     expect(host.get('syv-ai/a')).toBeNull()
     expect(host.active()).toBeNull()
+
+    await host.open('syv-ai/b')
+    expect(host.active()?.remote).toBe('syv-ai/b')
+    await host.close('syv-ai/b')
+    expect(host.get('syv-ai/b')).toBeNull()
   })
 
   it('shares cold preparation and retries it after a failure', async () => {

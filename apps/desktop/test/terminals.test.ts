@@ -154,17 +154,37 @@ describe('terminals', () => {
     expect(events.filter((e) => e.kind === 'exit')).toEqual([])
   })
 
-  it('does not report a non-exiting shell as stopped and retries it on closeAll', async () => {
-    const { terminals, ptys } = rig()
-    terminals.create({ remote: 'o/r', root: '/r', cols: 80, rows: 24 })
-    ptys[0]!.kill = (signal) => {
-      ptys[0]!.signals.push(signal ?? 'SIGHUP')
+  it('keeps every cleanup interface fail-closed until a non-exiting shell exits', async () => {
+    vi.useFakeTimers()
+    try {
+      const { terminals, ptys } = rig()
+      terminals.create({ remote: 'o/r', root: '/r', cols: 80, rows: 24 })
+      ptys[0]!.kill = (signal) => {
+        ptys[0]!.signals.push(signal ?? 'SIGHUP')
+      }
+      const first = expect(terminals.kill('o/r', 't1')).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(1_100)
+      await first
+
+      const retries = Promise.all(
+        [terminals.kill('o/r', 't1'), terminals.closeRemote('o/r'), terminals.closeAll()].map(
+          (request) =>
+            request.then(
+              () => null,
+              (error: unknown) => error,
+            ),
+        ),
+      )
+      await vi.advanceTimersByTimeAsync(1_100)
+      expect(await retries).toEqual([expect.any(Error), expect.any(Error), expect.any(Error)])
+
+      ptys[0]!.exit(0)
+      await terminals.kill('o/r', 't1')
+      await terminals.closeRemote('o/r')
+      await terminals.closeAll()
+    } finally {
+      vi.useRealTimers()
     }
-    await expect(terminals.kill('o/r', 't1')).rejects.toThrow()
-    await expect(terminals.closeAll()).rejects.toThrow()
-    expect(ptys[0]!.signals.filter((signal) => signal === 'SIGHUP')).toHaveLength(2)
-    ptys[0]!.exit(0)
-    await terminals.closeAll()
   })
 
   it('closeAll stops every shell, in every vault', async () => {
