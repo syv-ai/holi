@@ -539,6 +539,18 @@
   transition-duration: var(--motion-leave);
   transition-timing-function: linear;
 }
+/* A box that follows its content's measured height (a search field gaining a
+   line), so a new line opens rather than jumps. */
+@utility motion-grow {
+  transition-property: height;
+  transition-duration: var(--motion-respond);
+  transition-timing-function: var(--ease-settle);
+}
+/* The foot of a scrolling list fades out under its last rows. */
+@utility fade-foot {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3rem), transparent calc(100% - 1rem));
+}
+
 /* Arriving and leaving. A popup grows out of its trigger and shrinks back
    (`origin`); anything else fades, or fades and rises a few pixels. */
 @utility motion-in-origin {

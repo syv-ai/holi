@@ -60,6 +60,7 @@ export { /** @public */ vaultAssetUrl } from '@/lib/vault-asset'
 export { useAck } from '@/hooks/use-ack'
 export { useNow } from '@/hooks/use-now'
 export { DRAWER_WIDTH } from '@/lib/drawer'
+export { readStoredSize, writeStoredSize } from '@/lib/stored-size'
 export {
   activeRemoteAtom,
   readyVaultAtom,

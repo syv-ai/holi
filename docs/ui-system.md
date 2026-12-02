@@ -175,8 +175,9 @@ would only fight them.
     the side it was paged towards (`motion-in-from-end`, `motion-in-from-start`; their fade alone
     under reduced motion), as the Calendar does on a swipe, once the next period is drawn so
     the slide never plays on the old one. An animation, not a transition,
-    because Radix `Presence` waits for `animationend`. One exception is a transition, so a second
-    press mid-way reverses from where it is: a drawer's width.
+    because Radix `Presence` waits for `animationend`. Two exceptions are transitions, so a second
+    press mid-way reverses from where it is: a drawer's width, and a field that grows to its
+    wrapped text (`motion-grow`, Mail's search).
   - **K, acknowledge**: one beat, once, for an act the user committed (`motion-ack-bloom|tick|flash|nudge`
     through `hooks/use-ack.ts`). Never blocks or queues; a repeat replays.
   - **F, in flight**: the only loops (`motion-pulse`, `motion-shimmer`, `motion-orbit`), bound to a
@@ -249,6 +250,8 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
 ### States
 
 Every region that loads has all three, in the region, not as an overlay: loading (`Skeleton` rows the height of the real rows, `role="status"`), empty (`composites/empty-state`: a muted icon, one sentence, at most one action, saying why it is empty), and error (inline, where the data would be, `role="alert"`, with Retry; the user's place is kept).
+
+That inline error is for a region with nothing else to show. Any other failure (an action that did not land, a refresh, a part of a view that did load) is an error toast, never a box printed where it failed: such a box pushes the content and cannot be dismissed. The control that failed may keep the failure as a destructive icon, with the message in its tooltip, until it next succeeds (Mail's Catch me up does).
 
 ## Drawers
 

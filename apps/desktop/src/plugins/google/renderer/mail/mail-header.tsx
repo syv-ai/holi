@@ -100,9 +100,7 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
         <Separator orientation="vertical" className="h-5" />
       </div>
 
-      <h3 className="text-foreground w-0 flex-1 truncate text-sm leading-snug font-semibold">
-        {subject}
-      </h3>
+      <h3 className="type-title w-0 flex-1 truncate">{subject}</h3>
       {openId !== null && marker !== null && marker.kind !== 'ready' && (
         <MailMarkerStatus
           state={marker}

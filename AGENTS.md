@@ -309,7 +309,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   `SidebarMenuBadge` `placement="rail"` (a brand count on the icon's corner); `SidebarGroupLabel`
   variant `eyebrow`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour);
   `TooltipProvider`'s 700ms open delay and 300ms skip window (stock opens at once);
-  `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab` (as wide as its label, 112 to 240px), `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `ResizableHandle` variant `grip` (its line darkens to `ring`, never the accent)
+  `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab` (as wide as its label, 112 to 240px), `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `InputGroupTextarea` size `line` (one line that grows with its text); `ResizableHandle` variant `grip` (its line darkens to `ring`, never the accent)
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `TooltipContent`'s rich form (`title`, `shortcut`, `body`) and its `text-sm` padding;
   the `Toaster`'s status-coloured icons, padding and borderless surface;
