@@ -192,8 +192,9 @@ export function createUpdater(deps: {
       try {
         go = await deps.beforeInstall()
       } catch (err) {
-        console.error('[updates] teardown before install failed:', err)
-        go = true
+        // A rejected shared quit preflight is never authorization to install.
+        console.error('[updates] quit preflight failed; install cancelled:', err)
+        go = false
       }
       if (!go || switching || status.state !== 'ready' || installChannel !== status.channel)
         return false
