@@ -36,14 +36,18 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* The sidebar's tokens point at the page's, which a vault theme can set:
+     published shadcn hard-codes them, so a themed vault kept shadcn's blue
+     `sidebar-primary` on every resize rail and active row, and a grey sidebar
+     beside its near-black page. The sidebar is flat with the page. */
+  --sidebar: var(--background);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 [data-theme='dark'] {
   --background: oklch(0.145 0 0);
@@ -65,14 +69,6 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 /* ReUI's status colours (Badge, Alert). */
@@ -222,6 +218,34 @@
   --text-lg--line-height: 1.5rem;
 }
 
+/* Type roles: what a piece of text IS, with its size, weight and colour in
+   one name. Text picks a role rather than assembling `text-xs font-medium
+   text-muted-foreground` by hand, which is how six near-identical captions
+   came about. A role's colour is a default: a parent that sets the colour
+   (a destructive menu row, a selected item) still wins with its own class.
+   docs/ui-system.md#type has the rule and its exceptions. */
+@utility type-title {
+  @apply text-lg font-semibold tracking-tight text-foreground;
+}
+@utility type-heading {
+  @apply text-base font-semibold text-foreground;
+}
+/* A section's name above its rows: Files, Sessions, a settings group. */
+@utility type-eyebrow {
+  @apply text-xs font-semibold text-muted-foreground;
+}
+@utility type-body {
+  @apply text-sm text-foreground;
+}
+/* Secondary text in a row or a field's label: a path, a count, a hint. */
+@utility type-label {
+  @apply text-sm text-muted-foreground;
+}
+/* Meta: a timestamp, a size, a footnote. */
+@utility type-caption {
+  @apply text-xs text-muted-foreground;
+}
+
 @theme inline {
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -283,8 +307,10 @@
  * before: `main/liquid-glass.ts`), so nothing between it and the page may
  * paint a ground: not the root, and not shadcn's sidebar wrapper, whose
  * `bg-background` otherwise hides the glass entirely. The chrome (sidebar and
- * title band) and the view then lay their own colour over it, as much as the
- * vault's Transparency asks (`state/window-glass.ts`, `data-glass`). */
+ * title band) and the view then lay one ground over it, the page's colour at
+ * one strength, as much as the vault's Transparency asks
+ * (`state/window-glass.ts`, `data-glass`): the sidebar is flat with the page
+ * at every level, never a lighter pane beside it. */
 [data-platform='mac'] :is(html, body, #root),
 [data-platform='mac'] [data-slot='sidebar-wrapper'] {
   background: transparent;
@@ -293,20 +319,17 @@
    bright and dark desktop backdrops. Frosted is the default until the vault's
    choice is stamped, including during startup before that choice is loaded. */
 [data-platform='mac'] {
-  --glass-chrome: 90%;
-  --glass-view: 95%;
+  --glass-ground: 95%;
   --muted-foreground: oklch(0.44 0 0);
 }
 [data-platform='mac'][data-theme='dark'] {
   --muted-foreground: oklch(0.8 0 0);
 }
 [data-platform='mac'][data-glass='clear'] {
-  --glass-chrome: 82%;
-  --glass-view: 85%;
+  --glass-ground: 85%;
 }
 [data-platform='mac'][data-glass='solid'] {
-  --glass-chrome: 100%;
-  --glass-view: 100%;
+  --glass-ground: 100%;
   --muted-foreground: oklch(0.54 0 0);
 }
 [data-platform='mac'][data-theme='dark'][data-glass='solid'] {
@@ -314,7 +337,7 @@
 }
 [data-platform='mac'] [data-slot='sidebar'],
 [data-platform='mac'] [data-slot='app-chrome'] {
-  background: color-mix(in oklab, var(--sidebar) var(--glass-chrome), transparent);
+  background: color-mix(in oklab, var(--sidebar) var(--glass-ground), transparent);
 }
 /* The sidebar's divider sits between the chrome and the view, on neither's
    ground: with only the translucent --border it is a window onto the desktop,
@@ -328,18 +351,18 @@
   > div {
   background:
     linear-gradient(var(--border), var(--border)),
-    color-mix(in oklab, var(--sidebar) var(--glass-chrome), transparent);
+    color-mix(in oklab, var(--sidebar) var(--glass-ground), transparent);
 }
 /* A screen that is its own glass ground (sign-in, adding a vault) carries
    the tint once; a <main> inside it must not stack a second. */
 [data-platform='mac'] main:not([data-glass-ground] *),
 [data-platform='mac'] [data-glass-ground] {
-  background: color-mix(in oklab, var(--background) var(--glass-view), transparent);
+  background: color-mix(in oklab, var(--background) var(--glass-ground), transparent);
 }
 /* Drawers outside main need their own glass ground. Inside it, they share the
    view's ground instead of stacking a second translucent layer. */
 [data-platform='mac'] [data-drawer][data-glass-ground]:not(main *) {
-  background: color-mix(in oklab, var(--background) var(--glass-view), transparent);
+  background: color-mix(in oklab, var(--background) var(--glass-ground), transparent);
 }
 [data-platform='mac'] [data-drawer][data-glass-ground] {
   background: transparent;

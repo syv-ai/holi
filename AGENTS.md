@@ -303,9 +303,13 @@ Gotchas of a fresh checkout or worktree that no file states.
   you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section` and sizes `row`, `field`, `inline`, `media` (document image sizing); `DialogContent`, `PopoverContent`, `HoverCardContent` variant `flush`;
   `DialogContent` `size` (the width of a dialog chosen at runtime); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents); `FileType`'s `deck`
   extension (a community plugin's presentation);
-  `SidebarMenuButton` variant `fill` and size `rail`; `Avatar` `shape="square"`;
+  `SidebarMenuButton` variant `fill` and size `rail` (muted, growing under the pointer);
+  `SidebarMenuBadge` `placement="rail"` (a brand count on the icon's corner); `SidebarGroupLabel`
+  variant `eyebrow`; `Avatar` `shape="square"`;
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab`, `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `ResizableHandle` variant `primary`
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
+  `TooltipContent`'s rich form (`title`, `shortcut`, `body`) and its `text-sm` padding;
+  the `Toaster`'s status-coloured icons, padding and borderless surface;
   `motion-reduce` on `Skeleton` and `Spinner`; the scroll fade on `CommandList`; ReUI
   `KanbanBoard` variant `row`, `FramePanel` `flush`, `TreeItem` `arrived`, the data grid's
   `tableLayout.edgeInset`; the event calendar's gridlines, one `--ec-grid-line` token (the
