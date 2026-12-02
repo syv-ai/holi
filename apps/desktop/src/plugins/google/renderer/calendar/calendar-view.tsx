@@ -285,14 +285,20 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       anchor?: EventCardAnchor | null,
       guests: MailAddress[] = [],
     ) => {
-      if (pending.current || !accountReady) return
+      if (pending.current || !accountReady || card !== null) return false
       cardIdentity.current += 1
       cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
       const startDay = localDate(start)
       // Slot ends are exclusive; store the inclusive last day so multi-day
-      // drag-creates keep their span.
-      const lastDay = end && end > start ? localDate(allDay ? subDays(end, 1) : end) : startDay
+      // drag-creates keep their span. A default timed end may cross midnight.
+      const effectiveEnd = allDay ? undefined : (end ?? addMinutes(start, 30))
+      const lastDay =
+        end && end > start
+          ? localDate(allDay ? subDays(end, 1) : end)
+          : effectiveEnd
+            ? localDate(effectiveEnd)
+            : startDay
       const draft: EventDraft = {
         title: '',
         location: '',
@@ -301,7 +307,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         dateEnd: lastDay < startDay ? startDay : lastDay,
         start: allDay ? '09:00' : hhmm(start),
         // A timed quick-add defaults to 30 min so Save passes on the first try.
-        end: allDay ? '10:00' : hhmm(end ?? addMinutes(start, 30)),
+        end: allDay ? '10:00' : hhmm(effectiveEnd!),
         allDay,
         calendarName: ownCalendar?.name ?? account?.email ?? 'Your calendar',
         color: ownCalendar?.color ?? FALLBACK_COLOR,
@@ -312,8 +318,9 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         identity: cardIdentity.current,
         draft,
       })
+      return true
     },
-    [ownCalendar, account, accountReady],
+    [ownCalendar, account, accountReady, card],
   )
 
   // Mail's New event with: once this account is ready and the view shows,
@@ -322,19 +329,35 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
   useEffect(() => {
     if (newEventRequest === null || !visible || !accountReady) return
-    consumeNewEventRequest(newEventRequest.id)
-    if (newEventRequest.remote !== remote) return
+    if (newEventRequest.remote !== remote) {
+      consumeNewEventRequest(newEventRequest.id)
+      return
+    }
+    if (card !== null || saving || pending.current) {
+      toast.info('Finish or close the current event before opening this request.')
+      return
+    }
     const trigger = newEventTrigger.current
     const start = nextHalfHour(new Date())
     setDate(start)
-    openCreate(
+    const accepted = openCreate(
       start,
       false,
       undefined,
       trigger === null ? null : { rect: trigger.getBoundingClientRect(), element: trigger },
       [newEventRequest.guest],
     )
-  }, [newEventRequest, consumeNewEventRequest, visible, accountReady, remote, openCreate])
+    if (accepted) consumeNewEventRequest(newEventRequest.id)
+  }, [
+    newEventRequest,
+    consumeNewEventRequest,
+    visible,
+    accountReady,
+    remote,
+    openCreate,
+    card,
+    saving,
+  ])
 
   const openView = useCallback(
     (occurrence: Occurrence, event?: React.MouseEvent | PointerEvent) => {
