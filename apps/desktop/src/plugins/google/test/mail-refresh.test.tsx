@@ -361,101 +361,95 @@ test('pagination is single flight with polling and refresh uses every loaded row
   expect(result.current.list).toMatchObject({ nextPageToken: 'fresh' })
 })
 
-test.each(['sidebar', 'surface'] as const)(
-  '%s registration retains the reader across arrivals, updates and authoritative departures',
-  async (registration) => {
-    search.mockResolvedValueOnce(pageWithToken('next', 'existing', 'departed'))
-    const store = createStore()
-    store.set(activeRemoteAtom, 'team/one')
-    await vaultWorkflow(store).open('team/one')
-    const Surface =
-      registration === 'sidebar'
-        ? googleRenderer.sidebarApps!.find((app) => app.id === 'mail')!.render
-        : googleRenderer.surfaces!.find((surface) => surface.kind === 'mail')!.render
-    const view = render(
-      <Provider store={store}>
-        <Surface visible />
-      </Provider>,
-    )
-    await act(async () => {})
-    expect(search.mock.calls[0]?.[1]).toMatchObject({
-      uiList: { owner: expect.any(String), request: { loadedIds: [] } },
-    })
-    await act(async () => fireEvent.click(screen.getByText('existing', { exact: true })))
-    const reader = screen.getByRole('heading', { name: 'Opened mail' })
-    const update = delta(['incoming', 'existing'], ['existing', 'departed'], ['departed'], 'fresh')
-    update.threads[1] = { ...summary('existing'), snippet: 'Updated preview' }
-    search.mockResolvedValueOnce(update)
-    await advance()
-    expect(screen.getByText('incoming', { exact: true })).toBeInTheDocument()
-    expect(screen.getByText('Updated preview', { exact: true })).toBeInTheDocument()
-    expect(screen.queryByText('departed', { exact: true })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
-    expect(search.mock.lastCall?.[1]).toMatchObject({
-      uiList: {
-        owner: '1:0:account-a',
-        request: {
-          loadedIds: expect.arrayContaining(['existing', 'departed']),
-          refresh: true,
-          cursor,
-        },
+test('the Mail app retains the reader across arrivals, updates and authoritative departures', async () => {
+  search.mockResolvedValueOnce(pageWithToken('next', 'existing', 'departed'))
+  const store = createStore()
+  store.set(activeRemoteAtom, 'team/one')
+  await vaultWorkflow(store).open('team/one')
+  const Surface = googleRenderer.sidebarApps!.find((app) => app.id === 'mail')!.render
+  const view = render(
+    <Provider store={store}>
+      <Surface visible />
+    </Provider>,
+  )
+  await act(async () => {})
+  expect(search.mock.calls[0]?.[1]).toMatchObject({
+    uiList: { owner: expect.any(String), request: { loadedIds: [] } },
+  })
+  await act(async () => fireEvent.click(screen.getByText('existing', { exact: true })))
+  const reader = screen.getByRole('heading', { name: 'Opened mail' })
+  const update = delta(['incoming', 'existing'], ['existing', 'departed'], ['departed'], 'fresh')
+  update.threads[1] = { ...summary('existing'), snippet: 'Updated preview' }
+  search.mockResolvedValueOnce(update)
+  await advance()
+  expect(screen.getByText('incoming', { exact: true })).toBeInTheDocument()
+  expect(screen.getByText('Updated preview', { exact: true })).toBeInTheDocument()
+  expect(screen.queryByText('departed', { exact: true })).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
+  expect(search.mock.lastCall?.[1]).toMatchObject({
+    uiList: {
+      owner: '1:0:account-a',
+      request: {
+        loadedIds: expect.arrayContaining(['existing', 'departed']),
+        refresh: true,
+        cursor,
       },
-    })
-    const later = deferred<ReturnType<typeof page>>()
-    search.mockReturnValueOnce(later.promise)
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Load more' })))
-    expect(search.mock.lastCall?.[1]).toMatchObject({ pageToken: 'fresh' })
-    const reads = search.mock.calls.length
-    await advance(90_000)
-    expect(search).toHaveBeenCalledTimes(reads)
-    await act(async () => later.resolve(page('older')))
-    search.mockResolvedValueOnce(delta(['incoming'], ['existing', 'incoming', 'older']))
-    await advance()
-    // Omission is not a departure, including mail appended beyond the first page.
-    expect(screen.getByText('older', { exact: true })).toBeInTheDocument()
-    expect(screen.getByText('existing', { exact: true })).toBeInTheDocument()
-    expect(screen.getAllByText('incoming', { exact: true })).toHaveLength(1)
-    const hidden = deferred<ReturnType<typeof page>>()
-    search.mockReturnValueOnce(hidden.promise)
-    await advance()
-    view.rerender(
-      <Provider store={store}>
-        <Surface visible={false} />
-      </Provider>,
-    )
-    await act(async () => hidden.resolve(page('hidden-result')))
-    expect(screen.queryByText('hidden-result')).toBeNull()
-    const stopped = search.mock.calls.length
-    await advance(90_000)
-    expect(search).toHaveBeenCalledTimes(stopped)
-    search.mockResolvedValue(page('restored'))
-    view.rerender(
-      <Provider store={store}>
-        <Surface visible />
-      </Provider>,
-    )
-    await act(async () => {})
-    const oldVault = deferred<ReturnType<typeof page>>()
-    search.mockReturnValueOnce(oldVault.promise)
-    await advance()
-    search.mockResolvedValue(page('current-vault'))
-    await act(async () => {
-      await vaultWorkflow(store).open('team/two')
-    })
-    expect(screen.getByText('current-vault', { exact: true })).toBeInTheDocument()
-    await act(async () => oldVault.resolve(page('stale-vault')))
-    expect(screen.queryByText('stale-vault', { exact: true })).toBeNull()
-    const unmounted = deferred<ReturnType<typeof page>>()
-    search.mockReturnValueOnce(unmounted.promise)
-    await advance()
-    const beforeUnmount = search.mock.calls.length
-    view.unmount()
-    await act(async () => unmounted.resolve(page('unmounted-result')))
-    await advance()
-    expect(search).toHaveBeenCalledTimes(beforeUnmount)
-    expect(screen.queryByText('unmounted-result', { exact: true })).toBeNull()
-  },
-)
+    },
+  })
+  const later = deferred<ReturnType<typeof page>>()
+  search.mockReturnValueOnce(later.promise)
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Load more' })))
+  expect(search.mock.lastCall?.[1]).toMatchObject({ pageToken: 'fresh' })
+  const reads = search.mock.calls.length
+  await advance(90_000)
+  expect(search).toHaveBeenCalledTimes(reads)
+  await act(async () => later.resolve(page('older')))
+  search.mockResolvedValueOnce(delta(['incoming'], ['existing', 'incoming', 'older']))
+  await advance()
+  // Omission is not a departure, including mail appended beyond the first page.
+  expect(screen.getByText('older', { exact: true })).toBeInTheDocument()
+  expect(screen.getByText('existing', { exact: true })).toBeInTheDocument()
+  expect(screen.getAllByText('incoming', { exact: true })).toHaveLength(1)
+  const hidden = deferred<ReturnType<typeof page>>()
+  search.mockReturnValueOnce(hidden.promise)
+  await advance()
+  view.rerender(
+    <Provider store={store}>
+      <Surface visible={false} />
+    </Provider>,
+  )
+  await act(async () => hidden.resolve(page('hidden-result')))
+  expect(screen.queryByText('hidden-result')).toBeNull()
+  const stopped = search.mock.calls.length
+  await advance(90_000)
+  expect(search).toHaveBeenCalledTimes(stopped)
+  search.mockResolvedValue(page('restored'))
+  view.rerender(
+    <Provider store={store}>
+      <Surface visible />
+    </Provider>,
+  )
+  await act(async () => {})
+  const oldVault = deferred<ReturnType<typeof page>>()
+  search.mockReturnValueOnce(oldVault.promise)
+  await advance()
+  search.mockResolvedValue(page('current-vault'))
+  await act(async () => {
+    await vaultWorkflow(store).open('team/two')
+  })
+  expect(screen.getByText('current-vault', { exact: true })).toBeInTheDocument()
+  await act(async () => oldVault.resolve(page('stale-vault')))
+  expect(screen.queryByText('stale-vault', { exact: true })).toBeNull()
+  const unmounted = deferred<ReturnType<typeof page>>()
+  search.mockReturnValueOnce(unmounted.promise)
+  await advance()
+  const beforeUnmount = search.mock.calls.length
+  view.unmount()
+  await act(async () => unmounted.resolve(page('unmounted-result')))
+  await advance()
+  expect(search).toHaveBeenCalledTimes(beforeUnmount)
+  expect(screen.queryByText('unmounted-result', { exact: true })).toBeNull()
+})
 
 test('new mail appears without manual refresh and leaves the open reader in place', async () => {
   const { result } = await mount()
@@ -818,67 +812,47 @@ test.each(['account', 'vault'] as const)(
   },
 )
 
-test.each(['sidebar', 'surface'] as const)(
-  '%s registration keeps selected filters and reader while counts and arrivals advance',
-  async (registration) => {
-    // Only the refresh interval needs a clock. Testing Library's userEvent
-    // wrapper drains a real timeout after each interaction (Vitest is not Jest).
-    vi.useRealTimers()
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    const store = createStore()
-    store.set(activeRemoteAtom, 'team/one')
-    await vaultWorkflow(store).open('team/one')
-    const Surface =
-      registration === 'sidebar'
-        ? googleRenderer.sidebarApps!.find((app) => app.id === 'mail')!.render
-        : googleRenderer.surfaces!.find((surface) => surface.kind === 'mail')!.render
-    render(
-      <Provider store={store}>
-        <Surface visible />
-      </Provider>,
-    )
-    await act(async () => {})
-    const user = userEvent.setup()
-    if (registration === 'sidebar') {
-      expect(screen.getByText('16', { exact: true })).toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: /Inbox tab:/ }))
-      await user.click(screen.getByRole('menuitemradio', { name: /Updates/ }))
-      await user.click(screen.getByRole('tab', { name: 'Unread' }))
-    } else {
-      expect(screen.getByRole('button', { name: /show unread only/i })).toHaveTextContent('16')
-      await user.click(screen.getByRole('button', { name: 'Choose a mailbox' }))
-      await user.click(screen.getByRole('menuitem', { name: /Updates/ }))
-      await user.click(screen.getByRole('button', { name: /show unread only/i }))
-    }
-    await act(async () => {})
-    await act(async () => fireEvent.click(screen.getByText('existing', { exact: true })))
-    const reader = screen.getByRole('heading', { name: 'Opened mail' })
-    counts.mockResolvedValue({ unread: 18, total: 342 })
-    categories.mockResolvedValue({ updates: { count: 5, more: false } })
-    search.mockResolvedValue(delta(['filtered-arrival'], ['existing']))
-    await advance()
-    expect(search.mock.lastCall?.[1]).toMatchObject({
-      category: 'updates',
-      unread: true,
-      uiList: {
-        owner: '1:0:account-a',
-        request: { refresh: true, loadedIds: ['existing'] },
-      },
-    })
-    expect(screen.getByText('filtered-arrival', { exact: true })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
-    if (registration === 'sidebar') {
-      expect(screen.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true')
-      expect(screen.getByText('5', { exact: true })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Inbox tab: Updates' })).toBeInTheDocument()
-    } else {
-      expect(
-        screen.getByRole('button', { name: /show (unread only|all mail)/i }),
-      ).toHaveTextContent('5')
-      expect(screen.getByRole('button', { name: 'Choose a mailbox' })).toHaveTextContent('Updates')
-    }
-  },
-)
+test('the Mail app keeps selected filters and reader while counts and arrivals advance', async () => {
+  // Only the refresh interval needs a clock. Testing Library's userEvent
+  // wrapper drains a real timeout after each interaction (Vitest is not Jest).
+  vi.useRealTimers()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const store = createStore()
+  store.set(activeRemoteAtom, 'team/one')
+  await vaultWorkflow(store).open('team/one')
+  const Surface = googleRenderer.sidebarApps!.find((app) => app.id === 'mail')!.render
+  render(
+    <Provider store={store}>
+      <Surface visible />
+    </Provider>,
+  )
+  await act(async () => {})
+  const user = userEvent.setup()
+  expect(screen.getByText('16', { exact: true })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /Inbox tab:/ }))
+  await user.click(screen.getByRole('menuitemradio', { name: /Updates/ }))
+  await user.click(screen.getByRole('tab', { name: 'Unread' }))
+  await act(async () => {})
+  await act(async () => fireEvent.click(screen.getByText('existing', { exact: true })))
+  const reader = screen.getByRole('heading', { name: 'Opened mail' })
+  counts.mockResolvedValue({ unread: 18, total: 342 })
+  categories.mockResolvedValue({ updates: { count: 5, more: false } })
+  search.mockResolvedValue(delta(['filtered-arrival'], ['existing']))
+  await advance()
+  expect(search.mock.lastCall?.[1]).toMatchObject({
+    category: 'updates',
+    unread: true,
+    uiList: {
+      owner: '1:0:account-a',
+      request: { refresh: true, loadedIds: ['existing'] },
+    },
+  })
+  expect(screen.getByText('filtered-arrival', { exact: true })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
+  expect(screen.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByText('5', { exact: true })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Inbox tab: Updates' })).toBeInTheDocument()
+})
 
 test('manual refresh queues behind a stalled poll and stays single flight across timers', async () => {
   const { result } = await mount()

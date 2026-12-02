@@ -68,7 +68,7 @@ export function MailMarkerStatus({
 }
 
 /** A standalone retry control, for rows whose primary action is a button. */
-export function MailMarkerRetry({ onRetry }: { onRetry: () => void }) {
+function MailMarkerRetry({ onRetry }: { onRetry: () => void }) {
   return (
     <Button
       type="button"
