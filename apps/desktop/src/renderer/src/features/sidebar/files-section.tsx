@@ -994,7 +994,7 @@ export function FilesSection({
   return (
     <SidebarGroup className="min-h-0 flex-1">
       <div className="flex items-center">
-        <SidebarGroupLabel>Files</SidebarGroupLabel>
+        <SidebarGroupLabel variant="eyebrow">Files</SidebarGroupLabel>
         <div className="ms-auto flex items-center gap-1">
           {files.remote !== null && subscriptionData?.remote === files.remote ? (
             <Tooltip>

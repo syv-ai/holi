@@ -379,8 +379,13 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarGroupLabel({
   className,
   asChild = false,
+  variant = "default",
   ...props
-}: React.ComponentProps<"div"> & { asChild?: boolean }) {
+}: React.ComponentProps<"div"> & {
+  asChild?: boolean
+  /** `eyebrow`: Holi's section-name type role (`type-eyebrow`). */
+  variant?: "default" | "eyebrow"
+}) {
   const Comp = asChild ? Slot.Root : "div"
 
   return (
@@ -388,7 +393,10 @@ function SidebarGroupLabel({
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       className={cn(
-        "flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+        "flex h-8 shrink-0 items-center rounded-md px-2 ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+        variant === "eyebrow"
+          ? "type-eyebrow"
+          : "text-xs font-medium text-sidebar-foreground/70",
         className
       )}
       {...props}
@@ -482,10 +490,10 @@ const sidebarMenuButtonVariants = cva(
         sm: "h-7 text-xs",
         lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
         // A square icon button for a rail that is always narrow: the label
-        // stays for assistive tech and is hidden on screen. Its glyph rests
-        // muted and brightens and grows a little under the pointer, as an
-        // icon-only `Button`'s does.
-        rail: "size-8 p-2 text-sm text-muted-foreground [&>span:last-child]:sr-only [&_svg]:motion-respond motion-safe:hover:[&_svg]:scale-110",
+        // stays for assistive tech and is hidden on screen.
+        // Muted at rest; under the pointer the icon grows a little and
+        // brightens, and settles back when the pointer leaves.
+        rail: "size-8 p-2 text-sm text-muted-foreground hover:text-foreground data-active:text-foreground [&>span:last-child]:sr-only [&>svg]:motion-respond motion-safe:hover:[&>svg]:scale-110",
       },
     },
     defaultVariants: {
@@ -516,7 +524,9 @@ function SidebarMenuButton({
       data-slot="sidebar-menu-button"
       data-sidebar="menu-button"
       data-size={size}
-      data-active={isActive}
+      // Absent, not "false", when inactive: `data-active:` matches the
+      // attribute's presence, so "false" drew every row as the current one.
+      data-active={isActive || undefined}
       className={cn(sidebarMenuButtonVariants({ variant, size }), className)}
       {...props}
     />
@@ -581,8 +591,11 @@ function SidebarMenuBadge({
       data-slot="sidebar-menu-badge"
       data-sidebar="menu-badge"
       className={cn(
-        "pointer-events-none absolute right-1 flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-xs font-medium text-sidebar-foreground tabular-nums select-none peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=lg]/menu-button:top-2.5 peer-data-[size=sm]/menu-button:top-1 peer-data-active/menu-button:text-sidebar-accent-foreground",
-        placement === 'rail' ? 'right-0 -top-2 h-4 min-w-4 rounded-full bg-sidebar-accent text-sidebar-accent-foreground group-data-[collapsible=icon]:flex' : 'group-data-[collapsible=icon]:hidden',
+        "pointer-events-none absolute flex items-center justify-center px-1 text-xs font-medium tabular-nums select-none",
+        placement === 'rail'
+          ? // A count on a rail icon's top-right corner, in the brand's fill.
+            'top-0 right-0 h-4 min-w-4 rounded-full bg-primary text-primary-foreground group-data-[collapsible=icon]:flex'
+          : 'right-1 h-5 min-w-5 rounded-md text-sidebar-foreground peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=lg]/menu-button:top-2.5 peer-data-[size=sm]/menu-button:top-1 peer-data-active/menu-button:text-sidebar-accent-foreground group-data-[collapsible=icon]:hidden',
         className
       )}
       {...props}
@@ -674,7 +687,7 @@ function SidebarMenuSubButton({
       data-slot="sidebar-menu-sub-button"
       data-sidebar="menu-sub-button"
       data-size={size}
-      data-active={isActive}
+      data-active={isActive || undefined}
       className={cn(
         "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:text-sm data-[size=sm]:text-xs data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
         className
