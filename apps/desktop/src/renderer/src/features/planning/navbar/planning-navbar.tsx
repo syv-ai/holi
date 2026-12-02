@@ -6,24 +6,10 @@ import { Tabs } from '@/components/ui/tabs'
 import { PlanningPeopleStack } from '../planning-visibility'
 import { NavbarTabs, type TabItem } from './navbar-tabs'
 
-// ── Navbar project (title + status) ──
-
-function NavbarProject({ title, status }: { title: string; status?: ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>
-      {status}
-    </div>
-  )
-}
-
-// ── Navbar (title row over a tab row, then the tab content panels) ──
+// ── Navbar (people and actions over a tab row, then the tab content panels) ──
 
 export type NavbarProps = {
-  title: string
-  /** Beside the title: the project's status. */
-  status?: ReactNode
-  /** Right of the title row, after the people. */
+  /** After the people. */
   actions?: ReactNode
   tabs: TabItem[]
   value: string
@@ -33,27 +19,15 @@ export type NavbarProps = {
   children: ReactNode
 }
 
-export function Navbar({
-  title,
-  status,
-  actions,
-  tabs,
-  value,
-  onValueChange,
-  people,
-  children,
-}: NavbarProps) {
+export function Navbar({ actions, tabs, value, onValueChange, people, children }: NavbarProps) {
   return (
     <Tabs value={value} onValueChange={onValueChange} className="min-h-0 flex-1">
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="border-border flex w-full shrink-0 flex-col gap-3 border-b px-4 pt-4 lg:px-6">
-          {/* Row 1: title + status | people + actions */}
-          <div className="flex min-h-8 items-center justify-between gap-2">
-            <NavbarProject title={title} status={status} />
-            <div className="flex shrink-0 items-center gap-2">
-              <PlanningPeopleStack logins={people} max={4} />
-              {actions}
-            </div>
+          {/* Row 1: people + actions */}
+          <div className="flex min-h-8 items-center justify-end gap-2">
+            <PlanningPeopleStack logins={people} max={4} />
+            {actions}
           </div>
           {/* Row 2: the tabs, on the header's bottom edge */}
           <div className="flex h-9 items-end">
