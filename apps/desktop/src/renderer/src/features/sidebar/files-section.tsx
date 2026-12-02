@@ -61,6 +61,7 @@ import {
 import { canMoveInto } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
+import { openingBeside } from '@/state/alt-open'
 import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -622,17 +623,24 @@ export function FilesSection({
     { catchUp: true },
   )
 
-  /** A deck's row: its chevron expands it, the rest opens it, where the
-   *  tree's own press would do both. */
+  /** ⌘-, ⌃- or ⌥-click opens the row beside what is in front. A deck's row:
+   *  its chevron expands it, the rest opens it, where the tree's own press
+   *  would do both. */
   function onLabelClick(item: ItemInstance<TreeItemData>, event: MouseEvent<HTMLElement>) {
     const path = item.getId()
     const openable = !item.isFolder() || browsable.has(path)
-    const primaryModifier = event.metaKey || event.ctrlKey
-    if (openable && !event.shiftKey && primaryModifier) {
+    const beside = !event.shiftKey && (event.metaKey || event.ctrlKey || event.altKey)
+    if (openable && beside) {
+      // Spent here, so the tree's own open that follows is a plain one and
+      // finds the view where this put it.
+      if (event.altKey) openingBeside()
       event.preventDefault()
       item.setFocused()
       tree.updateDomFocus()
-      openTab(tabForPath(path), { beside: true })
+      // A view is open once: the file in front has no pane to move to, and
+      // a split of it would put a New tab beside it instead.
+      const tab = tabForPath(path)
+      if (tabKey(tab) !== activeId) openTab(tab, { beside: true })
       return
     }
     if (!browsable.has(path) || event.shiftKey || event.metaKey || event.ctrlKey) return
