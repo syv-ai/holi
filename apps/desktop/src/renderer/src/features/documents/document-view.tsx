@@ -726,12 +726,12 @@ function DocumentEditor({
     setSaveState('saved')
   }
 
-  function requestReload(): Promise<void> {
+  function requestReload(reconcile = reconcileReload): Promise<void> {
     const generation = ++reloadGeneration.current
     const pending = trpc.notes.read.query({ remote, path }).then(
       (text) => {
         if (generation !== reloadGeneration.current) return
-        reconcileReload(text)
+        reconcile(text)
       },
       (error: unknown) => {
         if (generation === reloadGeneration.current) {
@@ -879,32 +879,14 @@ function DocumentEditor({
   // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
     if (!editor || mtime === undefined) return
-    const generation = ++reloadGeneration.current
-    const reload = trpc.notes.read.query({ remote, path }).then(
-      (text) => {
-        if (generation !== reloadGeneration.current) return
-        try {
-          reconcileReload(text)
-        } catch {
-          // Keep the last-known snapshot so a later disk update can retry.
-          setSaveState('error')
-        }
-      },
-      (error: unknown) => {
-        if (generation === reloadGeneration.current) {
-          reloadFailed.current = true
-          setSaveState('error')
-          setSaveFailure({ operation: 'read', message: errorMessage(error) })
-        }
-        throw error
-      },
-    )
-    reloadPending.current = reload
-    reloadFailed.current = false
-    void reload.catch(() => undefined)
-    return () => {
-      // A newer mtime/read owns all subsequent success and failure state.
-    }
+    void requestReload((text) => {
+      try {
+        reconcileReload(text)
+      } catch {
+        // Keep the last-known snapshot so a later disk update can retry.
+        setSaveState('error')
+      }
+    }).catch(() => undefined)
     // Only a new mtime means the file may have changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mtime, editor])
