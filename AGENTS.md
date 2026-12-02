@@ -304,6 +304,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   `DialogContent` `size` (the width of a dialog chosen at runtime, and `tall`, a palette's fixed height that `CommandDialog`'s `size` and `CommandList` fill); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents); `FileType`'s `deck`
   extension (a community plugin's presentation);
   `SidebarMenuButton` variant `fill` and size `rail`; `Avatar` `shape="square"`;
+  `TooltipProvider`'s 700ms open delay and 300ms skip window (stock opens at once);
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab` (as wide as its label, 112 to 240px), `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `ResizableHandle` variant `grip` (its line darkens to `ring`, never the accent)
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `motion-reduce` on `Skeleton` and `Spinner`; the house `motion-*` arrive and leave utilities on the dialog, alert dialog, menu, popover and hover card contents in place of upstream's 100ms `tw-animate-css` classes; `Button`'s `motion-respond`, press scale, a step more side padding on `default`, `xs`, `sm` and `lg`, and the icon sizes' growing glyph (muted at rest on `ghost` and `quiet`), the same glyph on `SidebarMenuButton` size `rail`; the `tab` trigger's active fill that beats a `line` list's transparent one; the scroll fade on `CommandList`; ReUI

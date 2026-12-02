@@ -74,9 +74,12 @@ registration, which the running app made, on uninstall.
 
 **The updater** is `electron-updater` in main (`src/main/updates/updater.ts`), for packaged apps
 only. It checks ten seconds after launch, every four hours, on focus and on wake. `shouldCheck`
-(`src/main/updates/state.ts`) enforces a five-minute cooldown and stops checks once an update is
-held. electron-updater downloads it automatically; main pushes status through `updates:status` and
-`trpc.updates.*`.
+(`src/main/updates/state.ts`) enforces a five-minute cooldown and pauses checks while an update
+downloads. electron-updater downloads it automatically; main pushes status through `updates:status`
+and `trpc.updates.*`. Checks go on once an update is ready: a newer release found then supersedes
+it, its download starts at once, and the ready prompt returns for the newer version. electron-updater
+installs only its latest finished download, which nothing hands to Squirrel on macOS until the
+install (`autoInstallOnAppQuit` is off), so the version the prompt names is the one installed.
 
 **A ready update asks once.** When the window is visible and no other dialog is open, Holi shows a confirmation with **Restart now** and **Later**. The prompt waits behind another dialog and appears when it closes. Restart uses the guarded install path and stays pending while it runs; if the guard declines, the prompt stays open. **Later** dismisses this version on this release channel on this machine (`localStorage`). Escape closes the prompt temporarily; Holi offers it again the next time its native window becomes visible, or immediately for a newly ready candidate.
 

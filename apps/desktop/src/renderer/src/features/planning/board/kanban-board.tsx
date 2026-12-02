@@ -4,7 +4,7 @@
  * kanban-board-6's cards. The block's column grip is left out, since the
  * columns' order is `.holi/statuses.yaml`'s and the board does not write it.
  */
-import { type ComponentProps, useEffect, useRef } from 'react'
+import { type ComponentProps } from 'react'
 import type { StatusDef, Task } from '@holi/shared'
 
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +19,6 @@ import {
 } from '@/components/ui/kanban'
 
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
-import { captureBoardScroll, restoreBoardScroll, type BoardScrollPosition } from '../board-scroll'
 import { InlineAdd, type InlineAddState } from '../inline-add'
 import { StatusIcon } from '../task-bits'
 import { TaskCard, type CardContext } from './task-card'
@@ -101,8 +100,6 @@ export interface KanbanBoardProps {
   inlineAddState: Record<string, InlineAddState>
   onInlineAddStateChange: (status: string, state: InlineAddState) => void
   focused: boolean
-  scrollPosition: BoardScrollPosition
-  onScrollPositionChange: (position: BoardScrollPosition) => void
 }
 
 export function KanbanBoard({
@@ -118,19 +115,7 @@ export function KanbanBoard({
   inlineAddState,
   onInlineAddStateChange,
   focused,
-  scrollPosition,
-  onScrollPositionChange,
 }: KanbanBoardProps) {
-  const scrollArea = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const viewport = scrollArea.current?.querySelector<HTMLElement>(
-      '[data-radix-scroll-area-viewport]',
-    )
-    if (!viewport) return
-    const frame = requestAnimationFrame(() => restoreBoardScroll(viewport, scrollPosition))
-    return () => cancelAnimationFrame(frame)
-  }, [onScrollPositionChange, scrollPosition])
-
   const find = (path: string) => {
     for (const [column, tasks] of Object.entries(value)) {
       const task = tasks.find((item) => item.path === path)
@@ -153,15 +138,7 @@ export function KanbanBoard({
       // holds the pane's foot however tall a column grows mid-drag.
       className="flex min-h-0 w-full flex-1 flex-col"
     >
-      <ScrollArea
-        ref={scrollArea}
-        className="min-h-0 w-full min-w-0 flex-1"
-        onScrollCapture={(event) => {
-          if (event.target instanceof HTMLElement) {
-            onScrollPositionChange(captureBoardScroll(event.target))
-          }
-        }}
-      >
+      <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
         <KanbanBoardPrimitive variant="row">
           {statuses.map((status) => (
             <StatusColumn
