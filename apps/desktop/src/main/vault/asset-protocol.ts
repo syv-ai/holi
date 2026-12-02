@@ -61,7 +61,6 @@ export function webMimeFor(path: string): string {
  * parser normalizes raw `../` (clamped to the host root), and `vaultRelPath`
  * rejects any residual `..` / absolute / empty path — the same boundary
  * `notes.read` enforces. `root` is the ACTIVE vault's root.
- * @public exported for its test
  */
 function assetRelPath(requestUrl: string) {
   let rel: string
@@ -85,6 +84,7 @@ function assetRelPath(requestUrl: string) {
   }
 }
 
+/** @public Exported for the lexical path tests. */
 export function assetAbsPath(root: string, requestUrl: string): string | null {
   const rel = assetRelPath(requestUrl)
   return rel === null ? null : absPathFor(root, rel)
