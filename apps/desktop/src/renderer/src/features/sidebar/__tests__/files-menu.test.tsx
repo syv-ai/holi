@@ -196,7 +196,6 @@ function mount({
         create: {
           id: 'app',
           label: 'New app',
-          icon: () => null,
           placeholder: 'App name',
           run,
         },
@@ -210,7 +209,6 @@ function mount({
         create: {
           id: 'link',
           label: 'New Link',
-          icon: () => null,
           placeholder: 'Paste a web address',
           asksName: true as const,
           fromUrl: true as const,

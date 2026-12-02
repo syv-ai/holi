@@ -12,20 +12,7 @@
  * Archive.
  */
 import { useEffect, useRef, useState, type ComponentType } from 'react'
-import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
-  ArrowRightIcon,
-  CopyIcon,
-  FolderIcon,
-  FolderTreeIcon,
-  ImageIcon,
-  LockIcon,
-  RefreshCwIcon,
-  SparklesIcon,
-  SquareSplitHorizontalIcon,
-  UsersIcon,
-} from 'lucide-react'
+import { ArrowRightIcon, FolderIcon, LockIcon, RefreshCwIcon, UsersIcon } from 'lucide-react'
 import { isLocalOnlyPath } from '@holi/shared'
 
 import { Badge } from '@/components/ui/badge'
@@ -243,44 +230,21 @@ export function AppCard({
             leaving.current = false
           }}
         >
-          <ContextMenuItem onSelect={away(onOpen)}>
-            <ArrowRightIcon aria-hidden="true" />
-            Open
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={away(actions.onOpenBeside)}>
-            <SquareSplitHorizontalIcon aria-hidden="true" />
-            Open beside
-          </ContextMenuItem>
+          <ContextMenuItem onSelect={away(onOpen)}>Open</ContextMenuItem>
+          <ContextMenuItem onSelect={away(actions.onOpenBeside)}>Open beside</ContextMenuItem>
           {actions.onAsk !== undefined ? (
-            <ContextMenuItem onSelect={away(actions.onAsk)}>
-              <SparklesIcon aria-hidden="true" />
-              Ask about this app
-            </ContextMenuItem>
+            <ContextMenuItem onSelect={away(actions.onAsk)}>Ask about this app</ContextMenuItem>
           ) : null}
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={away(actions.onReveal)}>
-            <FolderTreeIcon aria-hidden="true" />
-            Reveal in Files
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={actions.onCopyPath}>
-            <CopyIcon aria-hidden="true" />
-            Copy path
-          </ContextMenuItem>
+          <ContextMenuItem onSelect={away(actions.onReveal)}>Reveal in Files</ContextMenuItem>
+          <ContextMenuItem onSelect={actions.onCopyPath}>Copy path</ContextMenuItem>
           {actions.onRefreshPreview !== undefined ? (
-            <ContextMenuItem onSelect={actions.onRefreshPreview}>
-              <ImageIcon aria-hidden="true" />
-              Refresh preview
-            </ContextMenuItem>
+            <ContextMenuItem onSelect={actions.onRefreshPreview}>Refresh preview</ContextMenuItem>
           ) : null}
           {actions.onArchive !== undefined ? (
             <>
               <ContextMenuSeparator />
               <ContextMenuItem onSelect={actions.onArchive}>
-                {archived ? (
-                  <ArchiveRestoreIcon aria-hidden="true" />
-                ) : (
-                  <ArchiveIcon aria-hidden="true" />
-                )}
                 {archived ? 'Unarchive' : 'Archive'}
               </ContextMenuItem>
             </>
