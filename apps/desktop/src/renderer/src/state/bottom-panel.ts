@@ -6,6 +6,7 @@
  * The height is this machine's (localStorage); open and tab last the session.
  */
 import { atom } from 'jotai'
+import { readStoredSize, writeStoredSize } from '@/lib/stored-size'
 
 export type PanelTab = 'terminal' | 'output' | 'logs'
 
@@ -56,18 +57,9 @@ export function clampPanelHeight(height: number, available: number): number {
 }
 
 export function readPanelHeight(): number {
-  try {
-    const raw = Number(localStorage.getItem(HEIGHT_KEY))
-    return Number.isFinite(raw) && raw >= PANEL_MIN_HEIGHT ? raw : PANEL_DEFAULT_HEIGHT
-  } catch {
-    return PANEL_DEFAULT_HEIGHT
-  }
+  return readStoredSize(HEIGHT_KEY, PANEL_DEFAULT_HEIGHT, PANEL_MIN_HEIGHT)
 }
 
 export function writePanelHeight(height: number): void {
-  try {
-    localStorage.setItem(HEIGHT_KEY, String(Math.round(height)))
-  } catch {
-    // Storage off (a private window): the height lasts the session only.
-  }
+  writeStoredSize(HEIGHT_KEY, height)
 }

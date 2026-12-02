@@ -68,6 +68,7 @@ import { canMoveInto } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { openingBeside } from '@/state/alt-open'
+import { canStartConversationAtom, startSessionWithFilesAtom } from '@/state/agents-slots'
 import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -180,6 +181,8 @@ export function FilesSection({
   const openDialog = useSetAtom(openDialogAtom)
   const vaultAppOffer = useAtomValue(vaultAppOfferAtom)
   const startVaultApp = useSetAtom(startVaultAppAtom)
+  const canStartSession = useAtomValue(canStartConversationAtom)
+  const startSession = useSetAtom(startSessionWithFilesAtom)
   const openTab = useSetAtom(openTabAtom)
   /** The tab a row opens as: a plugin's folder document (a deck) is its
    *  surface, so the row, its drag and its highlight all go by that. */
@@ -822,6 +825,14 @@ export function FilesSection({
     land([id])
   }
 
+  /** What a session started from a row takes as its context: the whole
+   *  selection when the row is part of it, else that row. */
+  function sessionFiles(id: string) {
+    const item = tree.getItemInstance(id)
+    const rows = item.isSelected() ? tree.getSelectedItems() : [item]
+    return rows.map((row) => ({ path: row.getId(), folder: snapshot.dirs.includes(row.getId()) }))
+  }
+
   /** The actions on one row: what right-click on it, or ⋯ with it focused, offers. */
   function rowActionsOf(id: string): MenuAction[] {
     return rowActions({
@@ -830,6 +841,7 @@ export function FilesSection({
       remote: files.remote,
       vaultApp: vaultAppOffer,
       heldBack: heldBack.some((file) => file.path === id),
+      session: canStartSession ? sessionFiles(id).length : 0,
       pluginActions: pluginRowActions({
         id,
         remote: files.remote,
@@ -839,6 +851,7 @@ export function FilesSection({
       }),
       on: {
         openBeside: (path) => openTab(tabForPath(path), { beside: true }),
+        startSession: (path) => void startSession(sessionFiles(path)),
         reveal: (path) => {
           const remote = files.remote
           if (remote !== null)

@@ -501,6 +501,16 @@ way (the agent's slot `start`), the ask as its first turn and an app named ahead
 folder, or a selected passage quoted with its document's path; with only an app or a passage, its
 lines go in unsent for the person to finish.
 
+**Start a session with files as context.** **Start session with this context** (**Start session
+with these files** for several) is on a file or folder's row menu in the file tree, a document's
+menu and a tab's right-click menu. It starts a session the same way and sends its first message
+at once, with no further click: the vault paths (a whole tree selection when the row is part of
+it; a folder, or a vault app's bundle, marked to look inside), which of them are binary (PDFs,
+images, office documents, by `fileKind`) for the agent to extract with its own tools, and an ask
+that the agent find out what to do with them and offer an idea or two (`contextLine` in
+`renderer/state/session-view.ts`). Holi converts nothing and sends no contents: the agent opens
+each path in the clone, under its own permission prompts.
+
 **Stop, restart, duplicate.** A row's **Stop** runs `claude stop <id>`. An idle session stops at
 once; one mid-turn or waiting on you asks first. Its context menu adds **Restart** (`claude
 respawn`, a fresh process for the same conversation, which re-reads settings and `AGENTS.md`) and

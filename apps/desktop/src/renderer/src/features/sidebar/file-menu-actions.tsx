@@ -6,6 +6,7 @@ import type { MenuAction } from '@/composites/menu-actions'
 import type { TreeItemData } from '@/lib/tree-data'
 import { fileManagerName } from '@/lib/platform'
 import { parentOf } from '@/lib/tree-paths'
+import { startSessionLabel } from '@/state/agents-slots'
 import type { ActiveDialog } from '@/state/dialogs'
 import { NOTE_ACTIONS } from '@/state/document-runs'
 import type { ClaimCreate, PathClaim } from '@/state/plugin-types'
@@ -24,6 +25,7 @@ export function rowActions({
   remote,
   vaultApp,
   heldBack,
+  session,
   pluginActions,
   on,
 }: {
@@ -35,10 +37,14 @@ export function rowActions({
   /** The row is a file the large-file gate held back: it offers the gate's
    *  two ways out. */
   heldBack: boolean
+  /** How many files a session started from this row takes as its context
+   *  (the selection, when the row is in it); 0 when no agent can start one. */
+  session: number
   /** What plugin claims add (`pluginRowActions`). */
   pluginActions: MenuAction[]
   on: {
     openBeside: (id: string) => void
+    startSession: (id: string) => void
     reveal: (id: string) => void
     copyPath: (id: string, form: 'relative' | 'absolute') => void
     copyLink: (id: string) => void
@@ -105,6 +111,12 @@ export function rowActions({
                 { kind: 'separator' },
               ] satisfies MenuAction[])
             : []),
+        ] satisfies MenuAction[])
+      : []),
+    ...(session > 0
+      ? ([
+          { kind: 'item', label: startSessionLabel(session), run: () => on.startSession(id) },
+          { kind: 'separator' },
         ] satisfies MenuAction[])
       : []),
     {
