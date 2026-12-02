@@ -343,7 +343,7 @@ it('Close parks a durable operation; Done clears it for the next editor', async 
   const user = userEvent.setup()
   const first = card()
   expect(await screen.findByText(/Delivery is uncertain/)).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Close' }))
+  await user.click(screen.getByText('Close', { selector: 'button' }))
   expect(cap.finishMeeting).not.toHaveBeenCalled()
   first.unmount()
 

@@ -678,7 +678,6 @@ function EventForm({
   }, [meeting.resolved, meeting.loading, meeting.operation, onInitialOptions])
   useEffect(() => {
     if (!restored) return
-    if (initialRef.current.title === '' && guestsRef.current.length > 0) return
     const start = new Date(restored.start)
     const end = new Date(restored.end)
     const time = (date: Date) =>

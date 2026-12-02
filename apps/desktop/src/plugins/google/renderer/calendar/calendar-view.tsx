@@ -220,6 +220,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       : null
   const newEventTrigger = useRef<HTMLButtonElement>(null)
   const requestCardIdentity = useRef<number | null>(null)
+  const requestHadRecovery = useRef(false)
   const pausedRequestId = useRef<number | null>(null)
   const [requestResume, setRequestResume] = useState(0)
   // The visible date, shared by the rail's mini calendar and the grid. One
@@ -359,7 +360,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       trigger === null ? null : { rect: trigger.getBoundingClientRect(), element: trigger },
       [newEventRequest.guest],
     )
-    if (accepted) requestCardIdentity.current = cardIdentity.current
+    if (accepted) {
+      requestCardIdentity.current = cardIdentity.current
+      requestHadRecovery.current = false
+    }
   }, [
     newEventRequest,
     consumeNewEventRequest,
@@ -440,7 +444,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         newEventRequest.sub !== currentSub
       )
         return
-      if (!hasRecovery) {
+      requestHadRecovery.current ||= hasRecovery
+      if (!requestHadRecovery.current) {
         consumeNewEventRequest(newEventRequest.id)
         requestCardIdentity.current = null
       }
