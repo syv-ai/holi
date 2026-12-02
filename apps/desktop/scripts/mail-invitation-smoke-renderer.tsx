@@ -1,13 +1,10 @@
 import { Provider } from 'jotai'
 import { createStore } from 'jotai/vanilla'
-import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { resolveVaultSettings } from '@holi/shared'
-import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { activeRemoteAtom } from '@/plugin-api'
 import { vaultSettingsAtom } from '@/state/settings'
-import { MailView } from '../src/plugins/google/renderer/mail-view'
 import { MailShell } from '../src/plugins/google/renderer/mail/mail-shell'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -54,40 +51,13 @@ declare global {
 }
 
 function App() {
-  const [view, setView] = useState<'shell' | 'surface'>('shell')
   return (
     <Provider store={store}>
       <TooltipProvider>
         <main className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-          <nav className="flex gap-2 p-2" aria-label="Fixture surfaces">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-pressed={view === 'shell'}
-              onClick={() => setView('shell')}
-            >
-              Sidebar mail
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-pressed={view === 'surface'}
-              onClick={() => setView('surface')}
-            >
-              Mail surface
-            </Button>
-          </nav>
-          {view === 'shell' ? (
-            <section aria-label="Production MailShell" className="min-h-0 flex-1">
-              <MailShell />
-            </section>
-          ) : (
-            <section aria-label="Production MailView" className="min-h-0 flex-1">
-              <MailView />
-            </section>
-          )}
+          <section aria-label="Production MailShell" className="min-h-0 flex-1">
+            <MailShell />
+          </section>
         </main>
       </TooltipProvider>
     </Provider>

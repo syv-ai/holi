@@ -107,11 +107,8 @@ try {
   assert(result.captures.includes('connections-light.png'))
   assert(result.captures.includes('connections-dark.png'))
   assert(result.captures.includes('shell-reader-dark.png'))
-  assert(result.captures.includes('surface-reader-dark.png'))
   assert(result.captures.includes('shell-marker-action-light.png'))
   assert(result.captures.includes('shell-marker-action-dark.png'))
-  assert(result.captures.includes('surface-marker-action-light.png'))
-  assert(result.captures.includes('surface-marker-action-dark.png'))
   assert(
     result.checks.includes(
       'native-keyboard-enable-disable-reorder-persists-through-production-capabilities',
@@ -120,11 +117,7 @@ try {
   assert(
     result.checks.includes('delayed-native-a-b-a-marker-result-does-not-resurrect-old-annotation'),
   )
-  assert(
-    result.checks.includes(
-      'native-reader-header-retry-recovers-action-reconciliation-in-both-surfaces',
-    ),
-  )
+  assert(result.checks.includes('native-reader-header-retry-recovers-action-reconciliation'))
   assert(result.checks.includes('native-reader-retains-unstar-state-after-refused-gmail-unstar'))
   assert(
     result.checks.includes('native-shell-click-during-secondary-refetch-advances-marker-sequence'),
@@ -168,22 +161,18 @@ try {
     'recorded video must contain an inspected key frame',
   )
   assert(
-    result.checks.includes(
-      'native-stale-annotation-does-not-prevent-first-star-in-both-mail-lists',
-    ),
+    result.checks.includes('native-stale-annotation-does-not-prevent-first-star-in-the-mail-list'),
   )
   assert(
     result.checks.includes('native-refused-unstar-error-retries-reconciliation-without-replay'),
   )
   assert(result.checks.includes('native-shell-list-retry-recovers-refused-unstar-without-replay'))
-  assert(result.checks.includes('both-production-mail-lists-star-without-opening-or-marking-read'))
+  assert(result.checks.includes('production-mail-list-star-without-opening-or-marking-read'))
   assert(
     result.checks.includes('native-four-click-production-cycle-wraps-through-configured-markers'),
   )
-  assert(
-    result.checks.includes('native-single-marker-star-then-delayed-unstar-in-both-mail-surfaces'),
-  )
-  assert(result.checks.includes('mounted-mail-surfaces-observe-preference-reorder-without-remount'))
+  assert(result.checks.includes('native-single-marker-star-then-delayed-unstar-in-the-mail-list'))
+  assert(result.checks.includes('mounted-mail-observes-preference-reorder-without-remount'))
   assert(result.checks.includes('production-account-local-marker-store-and-restart-persistence'))
   assert(result.checks.includes('native-account-context-switch-and-marker-store-isolation'))
   assert(result.checks.includes('native-electron-production-connections-section-mounted'))
@@ -192,7 +181,6 @@ try {
   assert.deepEqual(result.mountedSections, [
     'Production connections settings',
     'Production app-shell mail',
-    'Production legacy mail reader',
   ])
   assert.match(result.rendererText, /Personal markers/)
   assert.match(result.rendererText, /Yellow star/)
@@ -201,8 +189,8 @@ try {
   for (const marker of ['Yellow star', 'Red star', 'Blue question mark']) {
     assert.equal(
       result.rendererSymbols.filter((label) => label === marker).length,
-      2,
-      `${marker} must appear in both mail lists`,
+      1,
+      `${marker} must appear in the mail list`,
     )
   }
 } finally {
