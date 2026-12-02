@@ -2752,7 +2752,7 @@ describe('the calendar view', () => {
         }
         requestBob()
         if (entry === 'retry') {
-          await user.click(await screen.findByRole('button', { name: 'Retry', exact: true }))
+          await user.click(await screen.findByRole('button', { name: 'Retry' }))
         }
         await waitFor(() =>
           expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting'),
