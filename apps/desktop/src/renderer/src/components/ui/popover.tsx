@@ -61,7 +61,7 @@ function PopoverContent({
           'z-50 flex w-72 origin-(--radix-popover-content-transform-origin) flex-col gap-2.5 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden data-open:motion-in-origin data-closed:motion-out-origin',
           variant === 'flush' && 'gap-0 p-0',
           size === 'calendar' &&
-            'w-[min(32rem,calc(100vw-2rem))] max-h-[min(42rem,calc(100dvh-2rem),var(--radix-popover-content-available-height))] min-h-0 overflow-hidden',
+            'w-[min(32rem,calc(100vw-2rem))] max-h-[min(52rem,calc(100dvh-2rem),var(--radix-popover-content-available-height))] min-h-0 overflow-hidden',
           className,
         )}
         {...props}

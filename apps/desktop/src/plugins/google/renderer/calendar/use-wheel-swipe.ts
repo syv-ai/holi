@@ -6,9 +6,16 @@
  * Built on the calendar's own API (`useEventCalendar()`: `api.next`,
  * `api.prev` and the root element), so the stock ReUI files stay as installed.
  * Call it from a component inside `<EventCalendar>`.
+ *
+ * The slide starts once the next period is drawn, not when the wheel pages:
+ * paging only asks React for the next range, so a slide started at once played
+ * on the old period and the new one replaced it part-way through.
  */
-import { useEffect } from 'react'
-import { useEventCalendar } from '@/components/ui/event-calendar/event-calendar'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  useEventCalendar,
+  useEventCalendarSelector,
+} from '@/components/ui/event-calendar/event-calendar'
 
 /** Horizontal wheel travel (px) a swipe needs before it pages. */
 const SWIPE_THRESHOLD = 50
@@ -40,7 +47,8 @@ function horizontalTravel(event: SwipeWheel): number {
 
 /**
  * One wheel event of a swipe: whether it pages (1 forward, -1 back, 0 not)
- * and whether the calendar claims it. A swipe pages once, when its travel *  passes the threshold, and swallows the rest of its burst, so one gesture
+ * and whether the calendar claims it. A swipe pages once, when its travel
+ *  passes the threshold, and swallows the rest of its burst, so one gesture
  *  is one period however long its momentum runs. Gesture boundaries use wheel
  *  event timestamps, not a timer: a busy renderer may dispatch queued momentum
  *  after a timer has expired even though those events belong to the same burst.
@@ -86,6 +94,24 @@ const CONTENT = '[data-slot="event-calendar-content"]'
 
 export function useWheelSwipe(): void {
   const instance = useEventCalendar()
+  /** The direction of a page the wheel asked for and the view has not drawn. */
+  const pending = useRef<-1 | 1 | null>(null)
+  const shownFrom = useEventCalendarSelector((state) => state.visibleRange.start.getTime())
+
+  // After the commit that draws the next period and before it paints, so the
+  // slide plays on the new period from its first frame.
+  useLayoutEffect(() => {
+    const direction = pending.current
+    pending.current = null
+    if (direction === null) return
+    const content = instance.internals.getRootEl()?.querySelector<HTMLElement>(CONTENT)
+    if (!content) return
+    content.classList.remove(...SWIPE_CLASSES)
+    // A reflow between remove and add restarts the slide when a swipe lands
+    // mid-way through the last one.
+    void content.offsetWidth
+    content.classList.add(SWIPE_CLASSES[direction > 0 ? 0 : 1])
+  }, [shownFrom, instance])
 
   useEffect(() => {
     // Listen on the root: a loading view takes no pointer events, and the
@@ -113,15 +139,9 @@ export function useWheelSwipe(): void {
       state = read.state
       if (read.claim) event.preventDefault()
       if (read.page === 0) return
+      pending.current = read.page
       if (read.page > 0) instance.api.next()
       else instance.api.prev()
-      const content = root.querySelector<HTMLElement>(CONTENT)
-      if (!content) return
-      content.classList.remove(...SWIPE_CLASSES)
-      // A reflow between remove and add restarts the slide when a swipe
-      // lands mid-way through the last one.
-      void content.offsetWidth
-      content.classList.add(SWIPE_CLASSES[read.page > 0 ? 0 : 1])
     }
     // The slide's transform must not outlive it: it would make the view a
     // containing block for anything fixed inside.

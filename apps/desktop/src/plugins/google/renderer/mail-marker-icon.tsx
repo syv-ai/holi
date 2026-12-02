@@ -1,6 +1,7 @@
 import { CircleHelp, RefreshCw, Star } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { MailMarker } from '../shared/mail-markers'
 
 const MARKER_LABELS: Record<MailMarker, string> = {
@@ -45,7 +46,9 @@ export function MailMarkerStatus({
             aria-label="Starred"
           />
         )}
-        <span className="text-destructive text-xs">Marker unavailable</span>
+        {/* Said by the retry's destructive icon and tooltip, not a line of
+            red text in the row (docs/ui-system.md, States). */}
+        <span className="sr-only">Marker unavailable</span>
         {onRetry !== undefined && <MailMarkerRetry onRetry={onRetry} />}
       </span>
     )
@@ -70,17 +73,22 @@ export function MailMarkerStatus({
 /** A standalone retry control, for rows whose primary action is a button. */
 function MailMarkerRetry({ onRetry }: { onRetry: () => void }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-xs"
-      aria-label="Retry marker"
-      onClick={(event) => {
-        event.stopPropagation()
-        onRetry()
-      }}
-    >
-      <RefreshCw aria-hidden="true" />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Retry marker"
+          onClick={(event) => {
+            event.stopPropagation()
+            onRetry()
+          }}
+        >
+          <RefreshCw aria-hidden="true" className="text-destructive" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent title="Marker unavailable" body="Click to try reading it again." />
+    </Tooltip>
   )
 }
