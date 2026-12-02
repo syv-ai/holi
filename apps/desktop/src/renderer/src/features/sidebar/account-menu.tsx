@@ -35,22 +35,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { ColorSchemeToggle } from '@/composites/color-scheme-toggle'
 import { isMac } from '@/lib/platform'
-import {
-  UserIcon,
-  SlidersHorizontalIcon,
-  SettingsIcon,
-  KeyboardIcon,
-  PaletteIcon,
-  BlendIcon,
-  SquareDashedIcon,
-  SquareIcon,
-  LogOutIcon,
-  BugIcon,
-  HelpCircleIcon,
-  MoreHorizontalIcon,
-  RefreshCwIcon,
-  SparklesIcon,
-} from 'lucide-react'
+import { BlendIcon, SquareDashedIcon, SquareIcon, MoreHorizontalIcon } from 'lucide-react'
 import { openExternal } from '@/lib/open-external'
 
 // ── Transparency Toggle ──
@@ -138,20 +123,17 @@ function UpdateItems() {
         </DropdownMenuLabel>
         {offers.app === 'ready' ? (
           <DropdownMenuItem onSelect={() => void install()}>
-            <RefreshCwIcon aria-hidden="true" />
             Restart to update
             <DropdownMenuShortcut>{holi}</DropdownMenuShortcut>
           </DropdownMenuItem>
         ) : offers.app === 'failed' ? (
           <DropdownMenuItem onSelect={() => void retry()}>
-            <RefreshCwIcon aria-hidden="true" />
             {holi} could not download: try again
           </DropdownMenuItem>
         ) : null}
         {offers.skills !== null ? (
           <>
             <DropdownMenuItem onSelect={() => void updateSkills()}>
-              <SparklesIcon aria-hidden="true" />
               Update skills
               <DropdownMenuShortcut>
                 {offers.skills.length} {offers.skills.length === 1 ? 'file' : 'files'}
@@ -162,7 +144,6 @@ function UpdateItems() {
         ) : null}
         {offers.notice !== null ? (
           <DropdownMenuItem onSelect={() => openSection('updates')}>
-            <SparklesIcon aria-hidden="true" />
             {offers.notice.conflicts !== null
               ? 'Skills updated, with files to merge'
               : 'Skills updated'}
@@ -205,22 +186,14 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
         <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
           Account
         </DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => openSection('account')}>
-          <UserIcon aria-hidden="true" />
-          Profile
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openSection('account')}>Profile</DropdownMenuItem>
         {/* Preferences are how Holi looks to you: Settings' Appearance. */}
-        <DropdownMenuItem onSelect={() => openSection('appearance')}>
-          <SlidersHorizontalIcon aria-hidden="true" />
-          Preferences
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openSection('appearance')}>Preferences</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openSettings()}>
-          <SettingsIcon aria-hidden="true" />
           Settings
           <DropdownMenuShortcut>⌘,</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openShortcuts(true)}>
-          <KeyboardIcon aria-hidden="true" />
           Keyboard shortcuts
           <DropdownMenuShortcut>?</DropdownMenuShortcut>
         </DropdownMenuItem>
@@ -234,7 +207,6 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
           onSelect={(event) => event.preventDefault()}
           className="cursor-default focus:bg-transparent!"
         >
-          <PaletteIcon aria-hidden="true" />
           Theme
           <div className="ml-auto">
             <ColorSchemeToggle />
@@ -245,7 +217,6 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
             onSelect={(event) => event.preventDefault()}
             className="cursor-default focus:bg-transparent!"
           >
-            <BlendIcon aria-hidden="true" />
             Transparency
             <div className="ml-auto">
               <GlassSegmentedToggle />
@@ -260,13 +231,11 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
         <DropdownMenuItem
           onSelect={() => openExternal('https://github.com/syv-ai/holi/issues/new')}
         >
-          <BugIcon aria-hidden="true" />
           File issue
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => openExternal('https://github.com/syv-ai/holi/tree/main/docs')}
         >
-          <HelpCircleIcon aria-hidden="true" />
           Help
         </DropdownMenuItem>
       </DropdownMenuGroup>
@@ -274,10 +243,7 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       <DropdownMenuSeparator />
 
       <DropdownMenuGroup>
-        <DropdownMenuItem onSelect={() => void signOut()}>
-          <LogOutIcon aria-hidden="true" />
-          Sign out
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void signOut()}>Sign out</DropdownMenuItem>
       </DropdownMenuGroup>
     </DropdownMenuContent>
   )
