@@ -238,11 +238,7 @@ export function createTaskColumns(
       accessorFn: (row) => (isTaskRow(row) ? row.task.assignees.join(',') : ''),
       header: header(COLUMN_LABELS.assignee),
       cell: onTask((row) =>
-        row.task.assignees.length > 0 ? (
-          <PlanningPeopleStack logins={row.task.assignees} />
-        ) : (
-          <span className="text-muted-foreground text-xs">Unassigned</span>
-        ),
+        row.task.assignees.length > 0 ? <PlanningPeopleStack logins={row.task.assignees} /> : null,
       ),
       size: 110,
       enableSorting: false,
