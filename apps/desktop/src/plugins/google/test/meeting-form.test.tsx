@@ -272,7 +272,12 @@ it('retains restored event fields after status clears a refusal and the card is 
   await user.click(screen.getByRole('button', { name: 'Check status' }))
   await waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled())
   expect(screen.getByRole('button', { name: 'Create and send invitations' })).toBeEnabled()
-  await user.type(screen.getByLabelText('Guests'), 'not-an-address')
+  const guests = screen.getByLabelText('Guests')
+  expect(guests).toBeEnabled()
+  await user.click(guests)
+  expect(guests).toHaveFocus()
+  await user.type(guests, 'not-an-address')
+  expect(guests).toHaveValue('not-an-address')
   await user.click(screen.getByRole('button', { name: 'Park Calendar' }))
   await user.click(screen.getByRole('button', { name: 'Return to Calendar' }))
 
@@ -288,6 +293,16 @@ it('retains restored event fields after status clears a refusal and the card is 
   await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
   expect(toastError).toHaveBeenCalledWith('Enter a valid email address for each guest.')
   expect(cap.createMeeting).not.toHaveBeenCalled()
+
+  await user.clear(screen.getByLabelText('Guests'))
+  await user.type(screen.getByLabelText('Guests'), 'corrected@example.com')
+  await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
+  await waitFor(() => expect(cap.createMeeting).toHaveBeenCalledTimes(1))
+  expect(cap.createMeeting.mock.calls[0]![1]).toMatchObject({
+    title: 'Recovered planning',
+    guests: ['guest@example.com', 'corrected@example.com'],
+    meet: true,
+  })
 })
 
 it('allows corrected submission after a definitive refusal with no unresolved operation', async () => {
