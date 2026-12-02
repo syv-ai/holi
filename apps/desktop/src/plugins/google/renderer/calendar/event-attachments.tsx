@@ -48,6 +48,7 @@ type LocalUploadStatus = {
   size: number
   upload: 'not-started' | 'possible' | 'confirmed' | 'unknown'
   attachment?: AttachEventFilesResult | null
+  accessCheck?: AttachEventFilesResult
   driveUrl: string | null
   phase: 'staged' | 'dispatching' | 'uploaded' | 'attaching' | 'complete' | 'unknown'
   pending: boolean
@@ -148,9 +149,14 @@ export function EventAttachments({
   const saveRecovery = (next: Recovery) => {
     store.set(recoveryAtom, (previous) => new Map(previous).set(key, next))
   }
-  const finishLocalPending = () => {
+  const finishLocalPending = (reservation?: Recovery) => {
     const current = store.get(recoveryAtom).get(key)
-    if (!current?.pending?.startsWith('local-') || current.pending === 'local-review') return
+    if (
+      !current?.pending?.startsWith('local-') ||
+      current.pending === 'local-review' ||
+      (reservation && current !== reservation)
+    )
+      return
     const { pending: _pending, ...rest } = current
     store.set(recoveryAtom, (previous) => new Map(previous).set(key, rest))
   }
@@ -179,8 +185,15 @@ export function EventAttachments({
     mimeType: string
   } | null>(null)
   const localResult = recovery?.localStatus ?? null
-  const [localStatusError, setLocalStatusError] = useState<unknown>(null)
+  const localFreshAccessCheck = localResult?.accessCheck
+    ? {
+        files: driveAttachments(localResult.accessCheck.attachments),
+        ...reconcileAccess(localResult.accessCheck, accessCheck ?? submission),
+      }
+    : null
+  const localStatusError = recovery?.localStatusError ?? null
   const operationRef = useRef<string | null>(null)
+  const cancellingRef = useRef<string | null>(null)
   const currentRevision = useRef(accountRevision)
   const currentAccountRef = useRef(currentAccount)
   currentAccountRef.current = currentAccount
@@ -205,11 +218,22 @@ export function EventAttachments({
             } as Recovery),
           )
         }
-        setLocalStatusError(null)
       },
       (error: unknown) => {
-        if (current && store.get(googleAccountRevisionAtom) === accountRevision)
-          setLocalStatusError(error)
+        if (current && store.get(googleAccountRevisionAtom) === accountRevision) {
+          const latest = store.get(recoveryAtom).get(key)
+          store.set(recoveryAtom, (previous) =>
+            new Map(previous).set(key, {
+              ...latest,
+              submission: latest?.submission ?? null,
+              accessCheck: latest?.accessCheck ?? null,
+              unconfirmedFiles: latest?.unconfirmedFiles ?? [],
+              checkError: latest?.checkError ?? null,
+              localStatus: latest?.localStatus ?? null,
+              localStatusError: error,
+            }),
+          )
+        }
       },
     )
     const accept = (read: Read) => {
@@ -259,9 +283,16 @@ export function EventAttachments({
       setLocalSelection(null)
       operationRef.current = null
       const recovery = store.get(recoveryAtom).get(key)
-      if (recovery?.pending === 'local-review') {
+      if (recovery?.pending?.startsWith('local-') && recovery.pending !== 'local-review') {
         const { pending: _pending, ...rest } = recovery
-        store.set(recoveryAtom, (previous) => new Map(previous).set(key, rest))
+        store.set(recoveryAtom, (previous) =>
+          previous.get(key) === recovery ? new Map(previous).set(key, rest) : previous,
+        )
+      } else if (recovery?.pending === 'local-review') {
+        const { pending: _pending, ...rest } = recovery
+        store.set(recoveryAtom, (previous) =>
+          previous.get(key) === recovery ? new Map(previous).set(key, rest) : previous,
+        )
       }
     }
     currentRevision.current = accountRevision
@@ -356,35 +387,47 @@ export function EventAttachments({
   const cancelLocal = async () => {
     if (!localSelection) return
     const selection = localSelection
-    const submitting = recovery?.pending === 'local-submit'
+    if (cancellingRef.current === selection.operationId) return
+    cancellingRef.current = selection.operationId
     operationRef.current = null
     setLocalSelection(null)
+    const reservation: Recovery = {
+      submission,
+      accessCheck,
+      unconfirmedFiles,
+      pending: 'local-check',
+      checkError,
+      localStatus: localResult,
+    }
+    saveRecovery(reservation)
     try {
       await googleCap.cancelLocalEventFile(remote, {
         ...target,
         operationId: selection.operationId,
       })
       const status = await googleCap.localEventFileStatus(remote, target)
-      if (currentAccount && store.get(googleAccountRevisionAtom) === accountRevision)
-        saveRecovery({
-          submission,
-          accessCheck,
-          unconfirmedFiles,
-          pending: submitting ? 'local-submit' : undefined,
-          checkError,
-          localStatus: status,
-        })
+      if (
+        currentAccount &&
+        store.get(googleAccountRevisionAtom) === accountRevision &&
+        store.get(recoveryAtom).get(key) === reservation
+      )
+        saveRecovery({ submission, accessCheck, unconfirmedFiles, checkError, localStatus: status })
     } catch (error) {
-      if (currentAccount && store.get(googleAccountRevisionAtom) === accountRevision)
+      if (
+        currentAccount &&
+        store.get(googleAccountRevisionAtom) === accountRevision &&
+        store.get(recoveryAtom).get(key) === reservation
+      )
         saveRecovery({
           submission,
           accessCheck,
           unconfirmedFiles,
-          pending: submitting ? 'local-submit' : undefined,
           checkError,
           localStatus: localResult,
           localStatusError: error,
         })
+    } finally {
+      if (cancellingRef.current === selection.operationId) cancellingRef.current = null
     }
   }
   const submitLocal = async () => {
@@ -420,7 +463,18 @@ export function EventAttachments({
       const result = await googleCap
         .localEventFileStatus(remote, target)
         .catch((statusError: unknown) => {
-          setLocalStatusError(statusError)
+          const latest = store.get(recoveryAtom).get(key)
+          store.set(recoveryAtom, (previous) =>
+            new Map(previous).set(key, {
+              ...latest,
+              submission: latest?.submission ?? null,
+              accessCheck: latest?.accessCheck ?? null,
+              unconfirmedFiles: latest?.unconfirmedFiles ?? [],
+              checkError: latest?.checkError ?? null,
+              localStatus: latest?.localStatus ?? null,
+              localStatusError: statusError,
+            }),
+          )
           return null
         })
       if (store.get(googleAccountRevisionAtom) !== revisionAtStart) {
@@ -452,25 +506,50 @@ export function EventAttachments({
   const checkLocal = async () => {
     if (!currentAccount || !canStart()) return
     const revisionAtStart = accountRevision
-    saveRecovery({
+    const reservation: Recovery = {
       submission,
       accessCheck,
       unconfirmedFiles,
       pending: 'local-check',
       checkError,
       localStatus: localResult,
-    })
-    setLocalStatusError(null)
+    }
+    saveRecovery(reservation)
     try {
       const result = await googleCap.localEventFileStatus(remote, target)
-      if (store.get(googleAccountRevisionAtom) !== revisionAtStart) {
-        finishLocalPending()
+      if (
+        store.get(googleAccountRevisionAtom) !== revisionAtStart ||
+        store.get(recoveryAtom).get(key) !== reservation
+      )
         return
-      }
-      saveRecovery({ submission, accessCheck, unconfirmedFiles, checkError, localStatus: result })
+      const freshAccessCheck = (result as typeof result & { accessCheck?: AttachEventFilesResult })
+        .accessCheck
+      saveRecovery({
+        submission,
+        accessCheck: freshAccessCheck
+          ? {
+              files: driveAttachments(freshAccessCheck.attachments),
+              ...reconcileAccess(freshAccessCheck, accessCheck ?? submission),
+            }
+          : accessCheck,
+        unconfirmedFiles,
+        checkError,
+        localStatus: result,
+        localStatusError: null,
+      })
     } catch (error) {
-      if (store.get(googleAccountRevisionAtom) === revisionAtStart) setLocalStatusError(error)
-      else finishLocalPending()
+      if (
+        store.get(googleAccountRevisionAtom) === revisionAtStart &&
+        store.get(recoveryAtom).get(key) === reservation
+      )
+        saveRecovery({
+          submission,
+          accessCheck,
+          unconfirmedFiles,
+          checkError,
+          localStatus: localResult,
+          localStatusError: error,
+        })
     }
   }
 
@@ -749,10 +828,7 @@ export function EventAttachments({
                 Open in Drive
               </Button>
             )}
-            {(localResult.upload === 'unknown' ||
-              (localResult.upload === 'confirmed' &&
-                (localResult.attachment?.attachmentStatus !== 'attached' ||
-                  localResult.attachment.sharingComplete !== true))) && (
+            {(localResult.upload === 'unknown' || localResult.upload === 'confirmed') && (
               <Button
                 type="button"
                 variant="outline"
@@ -772,7 +848,7 @@ export function EventAttachments({
             files: driveAttachments(localResult.attachment.attachments),
             result: localResult.attachment,
           }}
-          accessCheck={null}
+          accessCheck={localFreshAccessCheck}
           checkFailed={false}
           calendar={calendar}
           canCheck={currentAccount && !recovery?.pending}
@@ -869,10 +945,10 @@ export function EventAttachments({
                 <>
                   <strong>{localSelection.name}</strong> · {localSelection.size.toLocaleString()}{' '}
                   bytes will be uploaded to Drive and attached to <strong>{eventTitle}</strong>{' '}
-                  using <strong>{account?.email ?? 'the connected Google account'}</strong>.{' '}
-                  Existing private access for current guests will be checked; no public access is
-                  added. Google may email guests when sharing changes. Files must be no larger than
-                  5 MB (5,000,000 bytes).
+                  using <strong>{account?.email ?? 'the connected Google account'}</strong>. Holi
+                  will try to give current eligible guests private viewer access, while preserving
+                  existing stronger access. No public access will be granted. Google may email
+                  guests when sharing changes. Files must be no larger than 5 MB (5,000,000 bytes).
                 </>
               )}
             </DialogDescription>
@@ -894,7 +970,7 @@ export function EventAttachments({
                 if (event.key === 'Enter') event.preventDefault()
               }}
             >
-              Upload and attach
+              Upload, attach and share
             </Button>
           </DialogFooter>
         </DialogContent>

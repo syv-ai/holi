@@ -64,6 +64,16 @@ const selection = {
   size: 2_048,
   mimeType: 'application/pdf',
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 const unknownStatus = {
   operationId: selection.operationId,
   name: selection.name,
@@ -126,11 +136,14 @@ describe('local event file upload flow', () => {
     const review = await screen.findByRole('dialog', { name: 'Upload and attach this file?' })
     expect(review).toHaveTextContent(selection.name)
     expect(review).toHaveTextContent(/2[,.]048 bytes/)
-    expect(review).toHaveTextContent(/current guests/i)
+    expect(review).toHaveTextContent(/current eligible guests/i)
+    expect(review).toHaveTextContent(/private viewer access/i)
+    expect(review).toHaveTextContent(/preserving existing stronger access/i)
+    expect(review).toHaveTextContent(/no public access will be granted/i)
     expect(review).toHaveTextContent(/may email guests/i)
     expect(caps.submit).not.toHaveBeenCalled()
 
-    const upload = screen.getByRole('button', { name: 'Upload and attach' })
+    const upload = screen.getByRole('button', { name: 'Upload, attach and share' })
     upload.focus()
     await user.keyboard('{Enter}')
     expect(caps.submit).not.toHaveBeenCalled()
@@ -143,6 +156,53 @@ describe('local event file upload flow', () => {
     await waitFor(() => expect(screen.getByText(/will not upload it again/i)).toBeInTheDocument())
     expect(caps.submit).toHaveBeenCalledTimes(1)
     expect(caps.uploadStatus).toHaveBeenCalledWith(remote, target)
+  })
+
+  test('a failed read-only status check stays visible and can be retried after remount', async () => {
+    const user = userEvent.setup()
+    caps.submit.mockResolvedValue(unknownStatus)
+    const first = renderAttachments()
+    await user.click(await screen.findByRole('button', { name: 'Upload from this machine' }))
+    await user.click(await screen.findByRole('button', { name: 'Upload, attach and share' }))
+    await screen.findByText(/outcome is unknown/i)
+
+    caps.uploadStatus.mockRejectedValueOnce(new Error('Status is unavailable.'))
+    await user.click(await screen.findByRole('button', { name: 'Check upload status (read-only)' }))
+    expect(await screen.findByText('Status is unavailable.')).toBeInTheDocument()
+    first.unmount()
+
+    renderAttachments()
+    const retry = await screen.findByRole('button', { name: 'Retry read-only check' })
+    expect(retry).toBeEnabled()
+    caps.uploadStatus.mockResolvedValueOnce(unknownStatus)
+    await user.click(retry)
+    expect(await screen.findByText(/will not upload it again/i)).toBeInTheDocument()
+    expect(caps.submit).toHaveBeenCalledTimes(1)
+  })
+
+  test('late cancellation status cannot resurrect a settled upload operation', async () => {
+    const user = userEvent.setup()
+    const submitted = deferred<typeof unknownStatus>()
+    const cancelled = deferred<void>()
+    const status = deferred<typeof unknownStatus>()
+    caps.submit.mockReturnValueOnce(submitted.promise)
+    caps.cancel.mockReturnValueOnce(cancelled.promise)
+    caps.uploadStatus.mockReturnValueOnce(status.promise)
+    renderAttachments()
+    await user.click(await screen.findByRole('button', { name: 'Upload from this machine' }))
+    await user.click(await screen.findByRole('button', { name: 'Upload, attach and share' }))
+    await user.click(await screen.findByRole('button', { name: 'Stop remaining work' }))
+    await waitFor(() => expect(caps.cancel).toHaveBeenCalledTimes(1))
+
+    await act(async () => submitted.resolve(unknownStatus))
+    expect(await screen.findByText(/outcome is unknown/i)).toBeInTheDocument()
+    await act(async () => cancelled.resolve())
+    await act(async () =>
+      status.resolve({ ...unknownStatus, message: 'Stale cancellation result.' }),
+    )
+    expect(screen.queryByText('Stale cancellation result.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Upload from this machine' })).toBeEnabled()
+    expect(caps.submit).toHaveBeenCalledTimes(1)
   })
 
   test('a second event view cannot start another write while local selection is staged', async () => {
