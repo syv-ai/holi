@@ -13,6 +13,7 @@ import { runningPluginsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/pl
 import { taskDueAttentionAtom } from '@/state/tasks'
 import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
+import { railLabel, railTooltip } from './rail-tooltip'
 
 /** Every running plugin's apps (Mail, Calendar), in their order. */
 export function useSidebarApps(): readonly SidebarApp[] {
@@ -26,10 +27,10 @@ export function useSidebarApps(): readonly SidebarApp[] {
 const LISTED = atom(true)
 const NO_UNREAD = atom<number | null>(null)
 
-function appLabel(label: string, unread: number | null): string {
-  if (unread === null) return label
-  if (unread === 0) return `${label}, no unread threads`
-  return `${label}, ${unread} unread ${unread === 1 ? 'thread' : 'threads'}`
+function unreadStatus(unread: number | null): string | undefined {
+  if (unread === null) return undefined
+  if (unread === 0) return 'no unread threads'
+  return `${unread} unread ${unread === 1 ? 'thread' : 'threads'}`
 }
 
 /** One app's row: hidden while its `visible` says no (no account, say). */
@@ -46,11 +47,13 @@ function SidebarAppItem({
   const unread = useAtomValue(app.unreadAtom ?? NO_UNREAD)
   if (!visible) return null
   const Icon = app.icon
-  const label = appLabel(app.label, unread)
+  const status = unreadStatus(unread)
+  const label = railLabel(app.label, status)
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        tooltip={{ children: label, hidden: false }}
+        // A sidebar app's key is `app.<id>` in the shortcut table.
+        tooltip={railTooltip(app.label, status, `app.${app.id}`)}
         isActive={active}
         aria-current={active ? 'page' : undefined}
         aria-label={label}
@@ -90,9 +93,12 @@ export function SidebarApps({
   const appsOn = useAtomValue(surfacesAtom).has('app')
   const tabDrag = useTabDrag()
   const tasksOn = enabled.has('tasks')
-  const boardLabel = attention?.due
-    ? `Board, ${attention.overdue} overdue, ${attention.dueToday} due today, ${attention.open} open tasks`
-    : `Board${attention?.open ? `, ${attention.open} open tasks` : ''}`
+  const boardStatus = attention?.due
+    ? `${attention.overdue} overdue, ${attention.dueToday} due today, ${attention.open} open tasks`
+    : attention?.open
+      ? `${attention.open} open tasks`
+      : undefined
+  const boardLabel = railLabel('Board', boardStatus)
   const appByName = new Map(apps.map((app) => [app.label, app]))
 
   return (
@@ -113,7 +119,7 @@ export function SidebarApps({
           return (
             <SidebarMenuItem key={name}>
               <SidebarMenuButton
-                tooltip={{ children: boardLabel, hidden: false }}
+                tooltip={railTooltip('Board', boardStatus, 'board.open')}
                 isActive={activeId === BOARD_KEY}
                 aria-current={activeId === BOARD_KEY ? 'page' : undefined}
                 aria-label={boardLabel}
@@ -137,7 +143,7 @@ export function SidebarApps({
           return (
             <SidebarMenuItem key={name}>
               <SidebarMenuButton
-                tooltip={{ children: 'Apps', hidden: false }}
+                tooltip={railTooltip('Apps', undefined)}
                 isActive={activeId === APPS_KEY}
                 aria-current={activeId === APPS_KEY ? 'page' : undefined}
                 aria-label="Apps"

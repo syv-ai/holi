@@ -128,6 +128,12 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A tooltip carries content, not only a word.** `TooltipContent` is `text-sm` on the popover
+  surface in two forms: plain children for a one-line tip, or the rich form, `title` with optional
+  `shortcut` key caps (`shortcutCaps(id, isMac())` from `lib/shortcuts.ts`, so a key shown is the
+  key that runs it) and a `body` status line. A rich tip passes `aria-label` with the sentence a
+  screen reader should hear, as the sidebar's rail buttons do (`railTooltip` in
+  `features/sidebar/rail-tooltip.ts`).
 - **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
   (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
   speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
@@ -212,7 +218,9 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
 - **Copy** is short, plain and specific: a button is a verb and its object; a lede says why, not
   what; reassurance appears once per screen; British spelling in the interface, as in the docs.
 - **A toast** is `toast()` from `sonner`, shown by the one `<Toaster />`
-  (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. A dialog is
+  (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. Its status is
+  the icon alone (`text-success`, `-info`, `-warning`, `destructive`) on the neutral popover
+  surface with foreground text: no tinted toast, no `richColors`. A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
 
 ### States
