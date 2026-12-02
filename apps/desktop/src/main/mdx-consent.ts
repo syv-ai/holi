@@ -396,6 +396,9 @@ export async function withMdxConsentQuit(options: {
       resume = false
       throw error
     }
+    // A successful proceed may already have stopped admission-dependent
+    // services; only an explicit, non-destructive refusal is recoverable.
+    resume = !proceeded
     return proceeded
   } finally {
     if (resume) options.resumeAdmission()

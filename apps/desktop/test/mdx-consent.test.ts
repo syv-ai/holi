@@ -44,6 +44,48 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+it.each([
+  ['successful teardown', async () => true, true],
+  ['non-destructive refusal', async () => false, false],
+] as const)('keeps admission state correct after %s', async (_label, proceed, shouldResume) => {
+  let admitted = true
+  const quit = withMdxConsentQuit({
+    consent: { drain: async () => {} },
+    pauseAdmission: () => {
+      admitted = false
+    },
+    resumeAdmission: () => {
+      admitted = true
+    },
+    reportBlocked: async () => {},
+    proceed,
+  })
+
+  await expect(quit()).resolves.toBe(shouldResume)
+  expect(admitted).toBe(shouldResume)
+})
+
+it('keeps admission paused when teardown throws because it may be partial', async () => {
+  let admitted = true
+  const failure = new Error('cleanup unconfirmed')
+  const quit = withMdxConsentQuit({
+    consent: { drain: async () => {} },
+    pauseAdmission: () => {
+      admitted = false
+    },
+    resumeAdmission: () => {
+      admitted = true
+    },
+    reportBlocked: async () => {},
+    proceed: async () => {
+      throw failure
+    },
+  })
+
+  await expect(quit()).rejects.toBe(failure)
+  expect(admitted).toBe(false)
+})
+
 it('reopens a grant only for the exact vault root, remote, account and HTTPS origin', async () => {
   const store = createMdxConsentStore(file)
   await store.grant(scope)

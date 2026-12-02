@@ -1,16 +1,16 @@
-/** Coordinates the one confirmed shutdown path shared by ordinary quit and updates. */
+/** Coordinates a single-use shutdown authorization shared by quit and updates. */
 export function createQuitCoordinator(options: {
   confirm(): Promise<boolean>
   teardown(): Promise<boolean>
   recover(error: unknown): Promise<void>
 }): { request(): Promise<boolean> } {
-  let inFlight: Promise<boolean> | null = null
+  let inProgress = false
   let completed = false
 
   return {
     request() {
-      if (completed) return Promise.resolve(true)
-      if (inFlight) return inFlight
+      if (completed || inProgress) return Promise.resolve(false)
+      inProgress = true
       const request = (async () => {
         let confirmed: boolean
         try {
@@ -32,9 +32,8 @@ export function createQuitCoordinator(options: {
           return false
         }
       })()
-      inFlight = request
       void request.finally(() => {
-        if (inFlight === request) inFlight = null
+        inProgress = false
       })
       return request
     },
