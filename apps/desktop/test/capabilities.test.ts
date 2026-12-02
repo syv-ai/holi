@@ -520,7 +520,11 @@ describe('docs CLI writes', () => {
     await expect(readText(join(root, 'unscanned.md'), 'utf8')).rejects.toThrow()
   })
 
-  it('rechecks update and delete revisions after a competing editor save', async () => {
+  it('rejects stale update and delete after an editor save through an aliased vault root', async () => {
+    const aliasedRoot = join(root, 'vault-alias')
+    await symlink(root, aliasedRoot)
+    const aliasedContext = { ...cliCtx(), root: aliasedRoot }
+
     for (const operation of ['docs.update', 'docs.delete'] as const) {
       const path = `${operation.split('.')[1]}.md`
       await writeFile(join(root, path), 'base')
@@ -528,13 +532,13 @@ describe('docs CLI writes', () => {
       let release!: () => void
       const locked = new Promise<void>((resolve) => (entered = resolve))
       const gate = new Promise<void>((resolve) => (release = resolve))
-      const editorSave = withFileLock(await lockPath(root, vaultRelPath(path)), async () => {
+      const editorSave = withFileLock(await lockPath(aliasedRoot, vaultRelPath(path)), async () => {
         entered()
         await gate
         await writeFile(join(root, path), 'editor save')
       })
       await locked
-      const mutation = runCapability('docs.' + operation.split('.')[1], 'cli', cliCtx(), {
+      const mutation = runCapability('docs.' + operation.split('.')[1], 'cli', aliasedContext, {
         path,
         revision: createHash('sha256').update('base').digest('hex'),
         ...(operation === 'docs.update' ? { body: 'CLI update' } : {}),
