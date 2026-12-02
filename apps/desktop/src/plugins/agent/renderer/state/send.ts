@@ -165,7 +165,11 @@ export const startSessionAtom = atom(
     const remote = get(activeRemoteAtom)
     const revision = get(activeRemoteRevisionValueAtom)
     const res = await inVault(get, (origin) =>
-      agentCap.start(origin, { ...opts, ...geometry(get) }),
+      agentCap.start(origin, {
+        ...opts,
+        provider: get(newSessionProviderAtom),
+        ...geometry(get),
+      }),
     )
     if (!res.ok) return res
     if (
