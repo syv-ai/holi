@@ -1256,6 +1256,9 @@ async function main(): Promise<void> {
     confirm: confirmQuit,
     teardown,
     recover: async (error) => {
+      // Cleanup did not complete as a whole. A renderer may reopen vaults for
+      // presentation, but it must not reactivate stopped lifetimes or work.
+      plugins.preventActivation()
       const diagnostics = formatAppLogDiagnostic(error)
       console.error('[quit] cleanup unconfirmed; keeping Holi open:', diagnostics)
       const options: Electron.MessageBoxOptions = {

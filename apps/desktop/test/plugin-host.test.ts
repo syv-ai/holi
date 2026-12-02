@@ -219,6 +219,74 @@ const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
 
 describe('quit coordination with plugin shutdown', () => {
+  it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {
+    const root = await tempDir()
+    let starts = 0
+    let backgroundStarts = 0
+    let backgroundStops = 0
+    const backgroundChanged = vi.fn()
+    const plugin: MainPlugin = {
+      info: { id: 'fake', label: 'Fake', default: true },
+      activate() {
+        starts++
+        return () => {}
+      },
+      background: {
+        why: 'scheduled work',
+        start() {
+          backgroundStarts++
+          return () => backgroundStops++
+        },
+      },
+    }
+    const host = createPluginHost({
+      plugins: [plugin],
+      registry: createCapabilityRegistry(),
+      userData: '/nowhere',
+      coreSeeds: [],
+      release: 'test',
+      active: () => null,
+      rootFor: async () => root,
+      events: { send() {}, listen: () => () => {}, liveRemote: () => null },
+      openAppDoor: () => ({ close() {} }),
+      route: () => () => {},
+      binDir: async () => '/holi/bin',
+      githubToken: () => null,
+      frameOrigin: () => () => {},
+      background: {
+        registered: async () => [{ remote: 'o/r', root }],
+        scan: async () => ({}) as never,
+        open() {},
+        viewerLogin: () => null,
+        notify() {},
+        onChange: backgroundChanged,
+      },
+    })
+    const vault = openVault('o/r', root)
+    await host.reconcile(vault, 'open')
+    await host.syncBackground()
+    expect(starts).toBe(1)
+    expect(backgroundStarts).toBe(1)
+
+    const quit = createQuitCoordinator({
+      confirm: async () => true,
+      teardown: async () => {
+        await host.stopBackground()
+        await host.stopAll()
+        throw new Error('later shutdown step failed')
+      },
+      recover: async () => host.preventActivation(),
+    })
+    await expect(quit.request()).resolves.toBe(false)
+
+    // A recovery renderer opens the same vault through the normal open path.
+    await host.reconcile(vault, 'open')
+    await host.syncBackground()
+    expect(starts).toBe(1)
+    expect(backgroundStarts).toBe(1)
+    expect(backgroundStops).toBe(1)
+  })
+
   it('keeps a partial PluginHost.stopAll failure fail-closed', async () => {
     const root = await tempDir()
     let successfulStops = 0
