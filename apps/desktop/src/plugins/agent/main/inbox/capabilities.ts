@@ -94,14 +94,15 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
       },
       run: async (ctx, notice): Promise<RaiseResult> => {
         requireOpen(ctx)
-        return trackMutation(async () => {
+        const result = await trackMutation(async () => {
           const link = notice.path === undefined ? '' : ` [[${notice.path}]]`
           const line = `${notice.title}: ${notice.line}${link}`
-          const result = await deps.inbox.raise(notice)
-          if (result === 'disabled') throw new CapabilityError('FORBIDDEN', NOTIFY_TEXT.disabled)
-          if (result !== 'repeat') await logQuietly(ctx.root, line)
-          return result
+          const raised = await deps.inbox.raise(notice)
+          if (raised !== 'disabled' && raised !== 'repeat') await logQuietly(ctx.root, line)
+          return raised
         })
+        if (result === 'disabled') throw new CapabilityError('FORBIDDEN', NOTIFY_TEXT.disabled)
+        return result
       },
       text: (result) => NOTIFY_TEXT[result],
     }),

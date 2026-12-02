@@ -17,7 +17,7 @@ import {
 } from '@holi/shared'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@/test/render'
 import { useDocumentAgent } from '@/features/documents/document-agent'
-import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
+import { flushAllBuffers, freezeBuffers, registerBuffer } from '@/lib/buffer-registry'
 import { activeRemoteAtom, openedRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -47,13 +47,30 @@ const TWO = 'notes/two.md'
 const REMOTE = 'owner/repo'
 const TEXT = '# Note\n\nFirst passage\n\nSecond passage\n'
 const disk = new Map<string, string>()
-const read = vi.fn(
-  async ({ remote, path }: { remote: string; path: string }) =>
-    disk.get(`${remote}:${path}`) ?? TEXT,
+const read = vi.fn(async ({ remote, path }: { remote: string; path: string }) => {
+  const text = disk.get(`${remote}:${path}`)
+  if (text !== undefined) return text
+  throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+})
+const write = vi.fn(
+  async ({
+    remote,
+    path,
+    text,
+    mustExist,
+  }: {
+    remote: string
+    path: string
+    text: string
+    mustExist?: boolean
+  }) => {
+    const key = `${remote}:${path}`
+    if (mustExist && !disk.has(key))
+      throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+    disk.set(key, text)
+    return { ok: true }
+  },
 )
-const write = vi.fn(async (_input: { remote: string; path: string; text: string }) => ({
-  ok: true,
-}))
 const move = vi.fn(async (input: { moves: { from: string; to: string }[] }) => {
   for (const pair of input.moves) {
     const text = disk.get(`${REMOTE}:${pair.from}`)
@@ -155,11 +172,16 @@ const { AppShell } = await import('@/features/shell/app-shell')
 
 beforeEach(() => {
   disk.clear()
-  read
-    .mockReset()
-    .mockImplementation(async ({ remote, path }) => disk.get(`${remote}:${path}`) ?? TEXT)
-  write.mockReset().mockImplementation(async ({ remote, path, text }) => {
-    disk.set(`${remote}:${path}`, text)
+  read.mockReset().mockImplementation(async ({ remote, path }) => {
+    const text = disk.get(`${remote}:${path}`)
+    if (text !== undefined) return text
+    throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+  })
+  write.mockReset().mockImplementation(async ({ remote, path, text, mustExist }) => {
+    const key = `${remote}:${path}`
+    if (mustExist && !disk.has(key))
+      throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+    disk.set(key, text)
     return { ok: true }
   })
   move.mockReset().mockImplementation(async (input) => {
@@ -184,14 +206,21 @@ beforeEach(() => {
     }
   })
 })
+let unownedBufferCleanup: (() => void) | null = null
 afterEach(() => {
+  unownedBufferCleanup?.()
+  unownedBufferCleanup = null
   cleanup()
   vi.restoreAllMocks()
   vi.useRealTimers()
+  Reflect.deleteProperty(window, 'holi')
 })
 
 function fixture(paths = [ONE, TWO], strict = false) {
   const store = createStore()
+  for (const path of paths) {
+    if (!disk.has(`${REMOTE}:${path}`)) disk.set(`${REMOTE}:${path}`, TEXT)
+  }
   store.set(vimCodeEditingAtom, false)
   store.set(activeRemoteAtom, REMOTE)
   store.set(openedRemoteAtom, REMOTE)
@@ -246,10 +275,12 @@ function change(
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
     resolve = done
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 function passage(ed: Editor) {
   let from = 1
@@ -261,6 +292,319 @@ function passage(ed: Editor) {
 async function openActions() {
   await userEvent.setup().click(within(host()).getByRole('button', { name: 'Document actions' }))
 }
+function nativeMenuCommand() {
+  const listeners = new Set<(id: string) => void>()
+  Object.defineProperty(window, 'holi', {
+    configurable: true,
+    value: {
+      menu: {
+        onCommand: (listener: (id: string) => void) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      },
+    },
+  })
+  return (id: string) => listeners.forEach((listener) => listener(id))
+}
+
+test.each(['tab strip', 'native menu command'])(
+  'a deleted retained note does not block closing another dirty note through %s',
+  async (route) => {
+    let menuCommand: (id: string) => void = () => {}
+    if (route === 'native menu command') menuCommand = nativeMenuCommand()
+    const store = fixture()
+    const first = await editor(ONE)
+    select(store, TWO)
+    const second = await editor(TWO)
+    select(store, ONE)
+    vi.useFakeTimers()
+    act(() => first.commands.insertContentAt(first.state.doc.content.size, ' retained draft'))
+    write.mockRejectedValueOnce(new Error('temporarily offline'))
+    await act(async () => {
+      select(store, TWO)
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+    })
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write.mock.calls[0]?.[0].path).toBe(ONE)
+    act(() => {
+      disk.delete(`${REMOTE}:${ONE}`)
+      store.set(snapshotAtom, (snapshot) => ({
+        ...snapshot,
+        docs: snapshot.docs.filter((doc) => doc.path !== ONE),
+      }))
+    })
+    act(() => second.commands.insertContentAt(second.state.doc.content.size, ' second draft'))
+    const pendingWrite = deferred<{ ok: boolean }>()
+    write.mockImplementationOnce(async ({ remote, path, text, mustExist }) => {
+      const key = `${remote}:${path}`
+      if (mustExist && !disk.has(key))
+        throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+      const result = await pendingWrite.promise
+      disk.set(key, text)
+      return result
+    })
+
+    select(store, TWO)
+    await act(async () => {
+      if (route === 'tab strip') fireEvent.click(screen.getByRole('button', { name: 'Close two' }))
+      else menuCommand('tab.close')
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+    })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write.mock.calls[1]?.[0].path).toBe(TWO)
+    expect(store.get(shellWorkspaceAtom).entries).toContain(TWO)
+    await act(async () => {
+      pendingWrite.resolve({ ok: true })
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+    })
+    expect(store.get(shellWorkspaceAtom).entries).not.toContain(TWO)
+    expect(disk.has(`${REMOTE}:${ONE}`)).toBe(false)
+    expect(disk.get(`${REMOTE}:${TWO}`)).toContain('second draft')
+    expect(write.mock.calls.map(([input]) => input.path)).toEqual([ONE, TWO])
+    expect(write.mock.calls[1]?.[0].mustExist).toBe(true)
+    expect(host(ONE).querySelector('.tiptap')).toBe(first.view.dom)
+    expect(first.getMarkdown()).toContain('retained draft')
+  },
+)
+
+test('a failed close of a deleted dirty note keeps its draft available for retry', async () => {
+  const store = fixture()
+  const one = await editor(ONE)
+  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' retained draft'))
+  disk.delete(`${REMOTE}:${ONE}`)
+  act(() =>
+    store.set(snapshotAtom, (snapshot) => ({
+      ...snapshot,
+      docs: snapshot.docs.filter((doc) => doc.path !== ONE),
+    })),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Close one' }))
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(ONE))
+  expect(store.get(shellWorkspaceAtom).entries).toContain(ONE)
+  expect(one.getMarkdown()).toContain('retained draft')
+
+  disk.set(`${REMOTE}:${ONE}`, '# Recovered file\n')
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(disk.get(`${REMOTE}:${ONE}`)).toContain('retained draft'))
+  expect(one.getMarkdown()).toContain('retained draft')
+})
+
+test('bulk close reports the actual failing note and only opens that note', async () => {
+  const errorToast = vi.spyOn(toast, 'error')
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  const one = await editor(ONE)
+  select(store, TWO)
+  const two = await editor(TWO)
+  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' draft A'))
+  act(() => two.commands.insertContentAt(two.state.doc.content.size, ' draft B'))
+  select(store, ONE)
+  write.mockImplementation(async (input) => {
+    if (input.path === TWO) throw new Error('B disk is full')
+    disk.set(`${input.remote}:${input.path}`, input.text)
+    return { ok: true }
+  })
+
+  menuCommand('tab.closeAll')
+  await waitFor(() => expect(errorToast).toHaveBeenCalled())
+  expect(errorToast).toHaveBeenCalledWith(
+    expect.stringContaining(TWO),
+    expect.objectContaining({ description: expect.stringContaining('B disk is full') }),
+  )
+  const recovery = errorToast.mock.calls.at(-1)?.[1]
+  expect(recovery).toHaveProperty('action.onClick', expect.any(Function))
+  act(() => (recovery?.action as unknown as { onClick: () => void }).onClick())
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).toContain(TWO))
+  expect(store.get(shellWorkspaceAtom).active).toBe(TWO)
+  expect(disk.get(`${REMOTE}:${TWO}`)).not.toContain('draft B')
+  expect(two.getMarkdown()).toContain('draft B')
+  act(() => store.set(activeRemoteAtom, 'another/repo'))
+  const otherWorkspace = store.get(shellWorkspaceAtom)
+  act(() => (recovery?.action as unknown as { onClick: () => void }).onClick())
+  expect(store.get(shellWorkspaceAtom)).toBe(otherWorkspace)
+})
+
+test('a confirmed split close reports the failing path and its write reason', async () => {
+  const errorToast = vi.spyOn(toast, 'error')
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  const one = await editor(ONE)
+  act(() => store.set(shellWorkspaceAtom, (workspace) => openInSplit(workspace, TWO)))
+  const two = await editor(TWO)
+  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' draft A'))
+  act(() => two.commands.insertContentAt(two.state.doc.content.size, ' draft B'))
+  write.mockImplementation(async (input) => {
+    if (input.path === TWO) throw new Error('B disk is full')
+    disk.set(`${input.remote}:${input.path}`, input.text)
+    return { ok: true }
+  })
+  menuCommand('tab.closeAll')
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Close tabs' }))
+  await waitFor(() => expect(errorToast).toHaveBeenCalled())
+  expect(errorToast).toHaveBeenCalledWith(
+    expect.stringContaining(TWO),
+    expect.objectContaining({ description: expect.stringContaining('B disk is full') }),
+  )
+  expect(store.get(shellWorkspaceAtom).entries.length).toBeGreaterThan(0)
+  expect(one.getMarkdown()).toContain('draft A')
+  expect(two.getMarkdown()).toContain('draft B')
+})
+
+test('an unowned bulk-close failure does not guess an open note', async () => {
+  const errorToast = vi.spyOn(toast, 'error')
+  const menuCommand = nativeMenuCommand()
+  fixture()
+  await editor(ONE)
+  const off = registerBuffer(async () => {
+    throw new Error('plugin buffer unavailable')
+  })
+  unownedBufferCleanup = off
+  menuCommand('tab.closeAll')
+  await waitFor(() => expect(errorToast).toHaveBeenCalled())
+  expect(errorToast).toHaveBeenCalledWith(
+    expect.stringContaining('Could not close tabs.'),
+    expect.objectContaining({ description: expect.stringContaining('plugin buffer unavailable') }),
+  )
+  expect(errorToast.mock.calls.at(-1)?.[1]).not.toHaveProperty('action')
+  expect(screen.getByRole('textbox', { name: 'one document' })).toBeInTheDocument()
+  off()
+})
+
+test('does not promise markdown recovery for other buffers', async () => {
+  const errorToast = vi.spyOn(toast, 'error')
+  const menuCommand = nativeMenuCommand()
+  fixture()
+  await editor(ONE)
+  const off = registerBuffer(async () => {
+    throw new Error('composer save unavailable')
+  })
+  unownedBufferCleanup = off
+  menuCommand('tab.closeAll')
+
+  await waitFor(() => expect(errorToast).toHaveBeenCalled())
+  const options = errorToast.mock.calls.at(-1)?.[1]
+  const description = String((options as { description?: unknown } | undefined)?.description)
+  expect(description).not.toMatch(/markdown/i)
+  expect(description).toContain('composer save unavailable')
+  expect(options).not.toHaveProperty('action')
+  off()
+})
+
+test('bulk close refusal preserves a deleted dirty note and every open draft', async () => {
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  const one = await editor(ONE)
+  select(store, TWO)
+  const two = await editor(TWO)
+  select(store, ONE)
+  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' draft A'))
+  act(() => two.commands.insertContentAt(two.state.doc.content.size, ' draft B'))
+  disk.delete(`${REMOTE}:${ONE}`)
+  menuCommand('tab.closeAll')
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(ONE))
+  expect(store.get(shellWorkspaceAtom).entries).toContain(ONE)
+  expect(store.get(shellWorkspaceAtom).entries).toContain(TWO)
+  expect(one.getMarkdown()).toContain('draft A')
+  expect(two.getMarkdown()).toContain('draft B')
+  expect(disk.has(`${REMOTE}:${ONE}`)).toBe(false)
+})
+
+test('confirmed discard removes a sticky deleted note without resurrecting it after unmount', async () => {
+  const store = fixture([ONE])
+  act(() => store.set(shellWorkspaceAtom, (workspace) => ({ ...workspace, sticky: [ONE] })))
+  const one = await editor(ONE)
+  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' unsaved draft'))
+  read.mockRejectedValueOnce(new Error('temporary read failure'))
+  change(store, ONE, disk.get(`${REMOTE}:${ONE}`)!, 'changed')
+  await screen.findByRole('button', { name: 'Discard changes and close' })
+  disk.delete(`${REMOTE}:${ONE}`)
+  act(() =>
+    store.set(snapshotAtom, (snapshot) => ({
+      ...snapshot,
+      docs: snapshot.docs.filter((doc) => doc.path !== ONE),
+    })),
+  )
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await waitFor(() => expect(host(ONE)?.querySelector('.tiptap')).toBeFalsy())
+  await act(() => flushAllBuffers())
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 650))
+  })
+  await act(() => flushAllBuffers())
+  expect(disk.has(`${REMOTE}:${ONE}`)).toBe(false)
+  expect(write.mock.calls.every(([input]) => input.path !== ONE)).toBe(true)
+})
+
+test('a pending discard keeps dirty status and blocks global flush after context changes', async () => {
+  const store = fixture()
+  const one = await editor(ONE)
+  act(() => one.commands.insertContentAt(one.state.doc.content.size, ' safe draft'))
+  expect(one.getMarkdown()).toContain('safe draft')
+  const pendingWrite = deferred<{ ok: boolean }>()
+  write.mockImplementationOnce(() => pendingWrite.promise)
+  const firstFlush = flushAllBuffers().then(
+    () => 'flushed',
+    () => 'blocked',
+  )
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  read.mockRejectedValueOnce(new Error('temporary read failure'))
+  change(store, ONE, disk.get(`${REMOTE}:${ONE}`)!, 'changed')
+  await screen.findByRole('button', { name: 'Retry' })
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  const confirmation = userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /Discard changes and close/ })).toBeDisabled(),
+  )
+  select(store, TWO)
+  const globalFlush = flushAllBuffers().then(
+    () => 'flushed',
+    () => 'blocked',
+  )
+  expect(write).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    pendingWrite.reject(new Error('write failed during discard'))
+    expect(await firstFlush).toBe('blocked')
+  })
+  await confirmation
+  expect(await globalFlush).toBe('blocked')
+  expect(host(ONE)?.querySelector('.tiptap')).toBe(one.view.dom)
+  select(store, ONE)
+  expect(await editor(ONE)).toBe(one)
+  expect(one.getMarkdown()).toContain('safe draft')
+  expect(disk.get(`${REMOTE}:${ONE}`)).not.toContain('safe draft')
+  await act(() => flushAllBuffers())
+  expect(disk.get(`${REMOTE}:${ONE}`)).toContain('safe draft')
+})
+
+test.each(['tab strip', 'native menu command'])(
+  'a failed %s close keeps the dirty document open and offers recovery',
+  async (route) => {
+    const errorToast = vi.spyOn(toast, 'error')
+    let menuCommand: (id: string) => void = () => {}
+    if (route === 'native menu command') menuCommand = nativeMenuCommand()
+    const store = fixture()
+    const one = await editor(ONE)
+    act(() => one.commands.insertContentAt(one.state.doc.content.size, ' retained draft'))
+    write.mockRejectedValueOnce(new Error('disk full'))
+    if (route === 'tab strip') {
+      fireEvent.click(screen.getByRole('button', { name: 'Close one' }))
+    } else {
+      menuCommand('tab.close')
+    }
+    await waitFor(() => expect(errorToast).toHaveBeenCalled())
+    expect(store.get(shellWorkspaceAtom).entries).toContain(ONE)
+    expect(await editor(ONE)).toBe(one)
+    expect(one.getMarkdown()).toContain('retained draft')
+    expect(errorToast).toHaveBeenCalledWith(
+      expect.stringContaining(ONE),
+      expect.objectContaining({ description: expect.stringContaining('disk full') }),
+    )
+  },
+)
 
 test('upgrading a note preserves source text and transitions its retained tab to CodeMirror', async () => {
   const source = "---\ntitle: Source\n---\n\nimport Thing from 'thing'\n\n<Thing />  \n"
@@ -1028,6 +1372,7 @@ test('task field portals close in the background and their project, label and es
 
 test('Done awaiting a save never closes a task after leaving and returning', async () => {
   const taskPath = 'tasks/task.work.md'
+  disk.set(`${REMOTE}:${taskPath}`, '---\nstatus: todo\n---\n\n# Work\n')
   const store = fixture([taskPath, TWO])
   const task = await editor(taskPath)
   act(() => task.commands.insertContent('pending edit'))
