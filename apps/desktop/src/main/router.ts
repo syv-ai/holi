@@ -68,7 +68,7 @@ import {
 import { GitHubApiError, type Contributor, type Repo } from './github/api'
 import type { DeviceFlow } from './github/device-flow'
 import { createMembersCache, type MembersCache } from './github/members-cache'
-import { createCommitAuthors } from './github/commit-authors'
+import { createCommitAuthors, type CommitAuthors } from './github/commit-authors'
 import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
@@ -287,6 +287,9 @@ export interface RouterDeps {
   /** The collaborator lists the capability services read too, so Settings
    *  and an app share one. Optional: absent, the router keeps its own. */
   members?: MembersCache
+  /** The accounts behind commit emails, shared with a task mention's author.
+   *  Optional: absent, the router keeps its own. */
+  commitAuthors?: CommitAuthors
   /** Where the renderer's report of what the person is looking at lands (the
    *  agent's focus file, the bridge's recents). Optional like the rest:
    *  absent, a report is dropped. */
@@ -507,7 +510,8 @@ export function createRouter(deps: RouterDeps) {
     })
   const members =
     deps.members ?? createMembersCache((remote) => deps.session.api.collaborators(remote))
-  const commitAuthors = createCommitAuthors((remote) => deps.session.api.commitAccounts(remote))
+  const commitAuthors =
+    deps.commitAuthors ?? createCommitAuthors((remote) => deps.session.api.commitAccounts(remote))
   const subscriptions =
     deps.userData === undefined
       ? null

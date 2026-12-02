@@ -51,6 +51,7 @@ import { IconButton } from '@/composites/icon-button'
 import { toast } from 'sonner'
 import {
   activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
   cn,
   openDocumentAtom,
   openSettingsSectionAtom,
@@ -58,7 +59,7 @@ import {
   openExternal,
 } from '@/plugin-api'
 import { localDate } from '@holi/shared'
-import { addMinutes, setHours, startOfDay, subDays } from 'date-fns'
+import { addMinutes, roundToNearestMinutes, setHours, startOfDay, subDays } from 'date-fns'
 import {
   CalendarDaysIcon,
   MapPinIcon,
@@ -69,7 +70,7 @@ import {
   RepeatIcon,
   UsersIcon,
 } from 'lucide-react'
-import { useGoogleAccount } from '../account'
+import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import {
   FALLBACK_COLOR,
   midnightAfter,
@@ -78,6 +79,8 @@ import {
   type GoogleEventData,
 } from '../calendar-data'
 import { messageOf } from '../google-errors'
+import type { MailAddress } from '../mail-types'
+import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { CalendarRail } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
@@ -105,6 +108,10 @@ function WheelSwipe(): null {
  *  own real time and never go through here. */
 const QUICK_ADD_HOUR = 9
 const quickAddStart = (day: Date) => setHours(startOfDay(day), QUICK_ADD_HOUR)
+/** An event asked for from elsewhere (Mail's New event with) is for now:
+ *  the next half-hour. */
+const nextHalfHour = (now: Date) =>
+  roundToNearestMinutes(now, { nearestTo: 30, roundingMethod: 'ceil' })
 
 /** Why an event cannot be moved, in the words its card uses. */
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
@@ -140,6 +147,8 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
+  const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const {
     account,
     currentSub,
@@ -210,6 +219,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       ? { remote, sub: currentSub, openConnections }
       : null
   const newEventTrigger = useRef<HTMLButtonElement>(null)
+  const requestCardIdentity = useRef<number | null>(null)
+  const recoveredCardIdentity = useRef<number | null>(null)
+  const pausedRequestId = useRef<number | null>(null)
+  const [requestResume, setRequestResume] = useState(0)
   // The visible date, shared by the rail's mini calendar and the grid. One
   // source of truth: the mini calendar and grid nav both write it, both read it.
   const [date, setDate] = useState<Date>(() => new Date())
@@ -272,15 +285,27 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   // ---- Card open helpers -------------------------------------------------
   const openCreate = useCallback(
-    (start: Date, allDay = false, end?: Date, anchor?: EventCardAnchor | null) => {
-      if (pending.current || !accountReady) return
+    (
+      start: Date,
+      allDay = false,
+      end?: Date,
+      anchor?: EventCardAnchor | null,
+      guests: MailAddress[] = [],
+    ) => {
+      if (pending.current || !accountReady || card !== null) return false
       cardIdentity.current += 1
-      cardMeetingDraft.current = { guests: [], meet: false }
+      cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
       const startDay = localDate(start)
       // Slot ends are exclusive; store the inclusive last day so multi-day
-      // drag-creates keep their span.
-      const lastDay = end && end > start ? localDate(allDay ? subDays(end, 1) : end) : startDay
+      // drag-creates keep their span. A default timed end may cross midnight.
+      const effectiveEnd = allDay ? undefined : (end ?? addMinutes(start, 30))
+      const lastDay =
+        end && end > start
+          ? localDate(allDay ? subDays(end, 1) : end)
+          : effectiveEnd
+            ? localDate(effectiveEnd)
+            : startDay
       const draft: EventDraft = {
         title: '',
         location: '',
@@ -289,7 +314,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         dateEnd: lastDay < startDay ? startDay : lastDay,
         start: allDay ? '09:00' : hhmm(start),
         // A timed quick-add defaults to 30 min so Save passes on the first try.
-        end: allDay ? '10:00' : hhmm(end ?? addMinutes(start, 30)),
+        end: allDay ? '10:00' : hhmm(effectiveEnd!),
         allDay,
         calendarName: ownCalendar?.name ?? account?.email ?? 'Your calendar',
         color: ownCalendar?.color ?? FALLBACK_COLOR,
@@ -300,9 +325,59 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         identity: cardIdentity.current,
         draft,
       })
+      return true
     },
-    [ownCalendar, account, accountReady],
+    [ownCalendar, account, accountReady, card],
   )
+
+  // Mail's New event with: once this account is ready and the view shows,
+  // a create card for the next half-hour, anchored as New event's own.
+  const newEventRequest = useAtomValue(newEventRequestAtom)
+  const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
+  useEffect(() => {
+    if (newEventRequest === null || !visible || !accountReady) return
+    if (
+      newEventRequest.remote !== remote ||
+      newEventRequest.remoteRevision !== remoteRevision ||
+      newEventRequest.accountRevision !== accountRevision ||
+      newEventRequest.sub !== currentSub
+    ) {
+      consumeNewEventRequest(newEventRequest.id)
+      return
+    }
+    if (pausedRequestId.current === newEventRequest.id) return
+    if (card !== null || saving || pending.current) {
+      toast.info('Finish or close the current event before opening this request.')
+      return
+    }
+    const trigger = newEventTrigger.current
+    const start = nextHalfHour(new Date())
+    setDate(start)
+    const accepted = openCreate(
+      start,
+      false,
+      undefined,
+      trigger === null ? null : { rect: trigger.getBoundingClientRect(), element: trigger },
+      [newEventRequest.guest],
+    )
+    if (accepted) {
+      requestCardIdentity.current = cardIdentity.current
+      recoveredCardIdentity.current = null
+    }
+  }, [
+    newEventRequest,
+    consumeNewEventRequest,
+    visible,
+    accountReady,
+    remote,
+    remoteRevision,
+    accountRevision,
+    currentSub,
+    openCreate,
+    card,
+    saving,
+    requestResume,
+  ])
 
   const openView = useCallback(
     (occurrence: Occurrence, event?: React.MouseEvent | PointerEvent) => {
@@ -344,13 +419,62 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     setCard((prev) => (prev ? { ...prev, mode: 'edit', draft: prev.draft } : prev))
   }, [])
 
-  const closeCard = useCallback((open: boolean) => {
-    if (!open && !pending.current) {
-      cardIdentity.current += 1
-      setCard(null)
-      setCardAnchor(null)
-    }
-  }, [])
+  const closeCard = useCallback(
+    (open: boolean) => {
+      if (!open && !pending.current) {
+        if (
+          newEventRequest !== null &&
+          (recoveredCardIdentity.current === cardIdentity.current ||
+            requestCardIdentity.current === cardIdentity.current)
+        )
+          pausedRequestId.current = newEventRequest.id
+        cardIdentity.current += 1
+        setCard(null)
+        setCardAnchor(null)
+      }
+    },
+    [newEventRequest],
+  )
+
+  const acknowledgeRequestOptions = useCallback(
+    (identity: number, hasRecovery: boolean) => {
+      if (identity !== cardIdentity.current) return
+      if (hasRecovery) recoveredCardIdentity.current = identity
+      if (
+        identity !== cardIdentity.current ||
+        identity !== requestCardIdentity.current ||
+        !newEventRequest ||
+        newEventRequest.remote !== remote ||
+        newEventRequest.remoteRevision !== remoteRevision ||
+        newEventRequest.accountRevision !== accountRevision ||
+        newEventRequest.sub !== currentSub
+      )
+        return
+      if (recoveredCardIdentity.current !== identity) {
+        consumeNewEventRequest(newEventRequest.id)
+        requestCardIdentity.current = null
+      }
+    },
+    [newEventRequest, consumeNewEventRequest, remote, remoteRevision, accountRevision, currentSub],
+  )
+
+  const finishRecovery = useCallback(
+    (identity: number) => {
+      if (
+        identity !== cardIdentity.current ||
+        !newEventRequest ||
+        newEventRequest.remote !== remote ||
+        newEventRequest.remoteRevision !== remoteRevision ||
+        newEventRequest.accountRevision !== accountRevision ||
+        newEventRequest.sub !== currentSub
+      )
+        return
+      requestCardIdentity.current = null
+      recoveredCardIdentity.current = null
+      pausedRequestId.current = null
+    },
+    [newEventRequest, remote, remoteRevision, accountRevision, currentSub],
+  )
 
   const saveDraft = async (draft: EventDraft): Promise<boolean> => {
     if (!card || card.mode !== 'edit' || pending.current) return false
@@ -771,12 +895,19 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
               <Button
                 ref={newEventTrigger}
                 className="flex-1 @min-[48rem]/calendar:flex-none"
-                onClick={(event) =>
+                onClick={(event) => {
+                  const resumesRequest =
+                    newEventRequest !== null && pausedRequestId.current === newEventRequest.id
+                  pausedRequestId.current = null
+                  if (resumesRequest) {
+                    setRequestResume((revision) => revision + 1)
+                    return
+                  }
                   openCreate(quickAddStart(date), false, undefined, {
                     rect: event.currentTarget.getBoundingClientRect(),
                     element: event.currentTarget,
                   })
-                }
+                }}
               >
                 <PlusIcon className="size-4" aria-hidden="true" />
                 New event
@@ -791,6 +922,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           meetingIdentity={remote && currentSub ? { remote, sub: currentSub } : null}
           attachmentContext={attachmentContext}
           onCreated={calendar.reload}
+          onInitialOptions={acknowledgeRequestOptions}
+          onRecoveryFinished={finishRecovery}
           meetingDraft={cardMeetingDraft.current}
           onMeetingDraftChange={updateMeetingDraft}
           state={

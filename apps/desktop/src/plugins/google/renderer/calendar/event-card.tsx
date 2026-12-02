@@ -133,6 +133,8 @@ interface EventCardProps {
   meetingDraft: MeetingFormDraft
   onMeetingDraftChange: (draft: MeetingFormDraft) => void
   onCreated: () => void
+  onInitialOptions?: (identity: number, hasRecovery: boolean) => void
+  onRecoveryFinished?: (identity: number) => void
   state: EventCardState | null
   anchor: EventCardAnchor | null
   saving: boolean
@@ -250,6 +252,8 @@ export function EventCard({
   meetingDraft,
   onMeetingDraftChange,
   onCreated,
+  onInitialOptions,
+  onRecoveryFinished,
   state,
   anchor,
   saving,
@@ -314,6 +318,14 @@ export function EventCard({
             else escapeClose.current = true
           }}
           onCloseAutoFocus={(event) => {
+            // A queued card may already be open when the old focus scope settles.
+            if (
+              activeCardIdentity.current !== null &&
+              activeCardIdentity.current !== state.identity
+            ) {
+              event.preventDefault()
+              return
+            }
             const origin = anchor.element
             const target =
               origin?.isConnected &&
@@ -340,6 +352,8 @@ export function EventCard({
               key={`${meetingIdentity?.remote}:${meetingIdentity?.sub}:${state.identity}`}
               identity={state.mode === 'create' ? meetingIdentity : null}
               onCreated={onCreated}
+              onInitialOptions={(hasRecovery) => onInitialOptions?.(state.identity, hasRecovery)}
+              onRecoveryFinished={() => onRecoveryFinished?.(state.identity)}
               onOpenExternal={onOpenExternal}
               draft={state.draft}
               onDraftChange={onDraftChange}
@@ -624,6 +638,8 @@ function EventView({
 function EventForm({
   identity,
   onCreated,
+  onInitialOptions,
+  onRecoveryFinished,
   onOpenExternal,
   draft: initial,
   onDraftChange,
@@ -642,6 +658,8 @@ function EventForm({
   mode: 'edit' | 'create'
   identity: MeetingIdentity | null
   onCreated: () => void
+  onInitialOptions?: (hasRecovery: boolean) => void
+  onRecoveryFinished?: () => void
   onOpenExternal: (url: string) => void
   saving: boolean
   onSave: (draft: EventDraft) => Promise<boolean>
@@ -660,6 +678,12 @@ function EventForm({
   const contacts = useContacts(identity?.remote ?? null)
   const meeting = useMeetingCreation(identity, onCreated)
   const restored = meeting.operation?.input
+  const optionsReported = useRef(false)
+  useEffect(() => {
+    if (!meeting.resolved || meeting.loading || optionsReported.current) return
+    optionsReported.current = true
+    onInitialOptions?.(meeting.operation !== null)
+  }, [meeting.resolved, meeting.loading, meeting.operation, onInitialOptions])
   useEffect(() => {
     if (!restored) return
     const start = new Date(restored.start)
@@ -1028,7 +1052,16 @@ function EventForm({
           {meeting.submitted ? 'Close' : 'Cancel'}
         </Button>
         {meeting.operation?.accepted ? (
-          <Button type="button" disabled={disabled} onClick={() => void meeting.finish(onClose)}>
+          <Button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void meeting.finish(() => {
+                onRecoveryFinished?.()
+                onClose()
+              })
+            }
+          >
             Done
           </Button>
         ) : mode === 'create' && meeting.failed && !meeting.submitted ? (

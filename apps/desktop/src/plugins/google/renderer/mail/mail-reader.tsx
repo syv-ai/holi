@@ -50,6 +50,8 @@ import { cn, openExternal } from '@/plugin-api'
 export interface AddressActions {
   compose: (address: MailAddress) => void
   filter: (email: string) => void
+  /** A new calendar event with this person as its guest. */
+  newEvent: (address: MailAddress) => void
   /** Null while no plugin provides an agent. */
   startSession: ((address: MailAddress) => void) | null
 }
@@ -371,6 +373,9 @@ function AddressMenu({
             Filter inbox to {name}
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onSelect={() => actions.newEvent(address)}>
+          New event with {name}
+        </DropdownMenuItem>
         {plain && actions.startSession !== null && (
           <DropdownMenuItem onSelect={() => actions.startSession?.(address)}>
             Start session about {name}
