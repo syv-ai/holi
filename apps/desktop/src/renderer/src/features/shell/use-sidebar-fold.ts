@@ -5,11 +5,33 @@ import type { PanelImperativeHandle } from 'react-resizable-panels'
 import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
 import { leadWidth } from './title-bar'
 
-/** Expanded width in pixels, and the drag point below which the rail takes over. */
-export const SIDEBAR_WIDTH = 248
+/** Expanded width in pixels, its drag bounds, and the drag point below which
+ *  the rail takes over. */
+const SIDEBAR_WIDTH = 248
+export const SIDEBAR_MIN_WIDTH = 208
+export const SIDEBAR_MAX_WIDTH = 360
 const RAIL_THRESHOLD = 190
+/** This machine's dragged width, the way the bottom panel keeps its height. */
+const WIDTH_KEY = 'holi.sidebar.width'
 /** Matches the panel transition, so state lands after the motion finishes. */
 const SETTLE_MS = 280
+
+function readSidebarWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(WIDTH_KEY))
+    return raw >= SIDEBAR_MIN_WIDTH && raw <= SIDEBAR_MAX_WIDTH ? raw : SIDEBAR_WIDTH
+  } catch {
+    return SIDEBAR_WIDTH
+  }
+}
+
+function writeSidebarWidth(width: number): void {
+  try {
+    localStorage.setItem(WIDTH_KEY, String(Math.round(width)))
+  } catch {
+    // Storage off (a private window): the width lasts the session only.
+  }
+}
 
 /**
  * The sidebar's panel: open or folded to its rail, its width, and the
@@ -24,10 +46,15 @@ const SETTLE_MS = 280
  * An app in front (`app`: Mail, Calendar) folds the files to the rail, unless
  * this machine's `foldSidebarForApps` is off; leaving it for any other tab
  * gives them back as they were.
+ *
+ * The width a person drags to is this machine's: it is saved when the drag
+ * ends and is the panel's starting width on the next load.
  */
 export function useSidebarFold(app: string | null) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_WIDTH)
+  /** Read once: the panel takes its default size only on mount. */
+  const [defaultWidth] = useState(readSidebarWidth)
+  const [sidebarWidth, setSidebarWidth] = useState(defaultWidth)
   /** Armed on the first resize: any earlier and the first layout animates in. */
   const [animate, setAnimate] = useState(false)
   const sidebarPanel = useRef<PanelImperativeHandle>(null)
@@ -35,7 +62,7 @@ export function useSidebarFold(app: string | null) {
   const pinRef = useRef<HTMLDivElement>(null)
   /** The title band's sidebar half, kept to the sidebar's width the same way. */
   const leadRef = useRef<HTMLDivElement>(null)
-  const widthRef = useRef(SIDEBAR_WIDTH)
+  const widthRef = useRef(defaultWidth)
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
   const foldForApps = useAtomValue(foldSidebarForAppsAtom)
@@ -102,6 +129,13 @@ export function useSidebarFold(app: string | null) {
     setAnimate(true)
   }
 
+  /** The group's `onLayoutChanged`, once a gesture ends. Only a person's drag
+   *  is saved: mounting and the animated toggle report too, and would
+   *  overwrite the width they chose. */
+  function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
+    if (meta.isUserInteraction) writeSidebarWidth(widthRef.current)
+  }
+
   useEffect(() => {
     const was = appBefore.current
     appBefore.current = app
@@ -119,6 +153,7 @@ export function useSidebarFold(app: string | null) {
   return {
     sidebarOpen,
     sidebarWidth,
+    defaultWidth,
     animate,
     sidebarPanel,
     fadeRef,
@@ -127,5 +162,6 @@ export function useSidebarFold(app: string | null) {
     toggleSidebar,
     showSidebar,
     onPanelResize,
+    onLayoutChanged,
   }
 }
