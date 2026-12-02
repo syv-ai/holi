@@ -90,7 +90,7 @@ test('New document tooltip omits its shortcut while an agent tab is active', asy
 
   const tooltip = await within(document.body).findByRole('tooltip')
   expect(tooltip).toHaveTextContent('New document')
-  for (const key of shortcutCaps('document.new', isMac())) {
+  for (const key of shortcutCaps('document.new', isMac())!) {
     expect(within(document.body).queryByText(key)).not.toBeInTheDocument()
   }
 })
@@ -101,7 +101,7 @@ test('New document tooltip shows its shortcut outside an agent tab', async () =>
   await user.hover(within(container).getByRole('button', { name: 'New document' }))
 
   await within(document.body).findByRole('tooltip')
-  for (const key of shortcutCaps('document.new', isMac())) {
+  for (const key of shortcutCaps('document.new', isMac())!) {
     expect(within(document.body).getByText(key)).toBeVisible()
   }
 })
