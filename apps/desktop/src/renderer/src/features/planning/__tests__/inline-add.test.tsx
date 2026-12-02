@@ -20,7 +20,11 @@ function ControlledInlineAdd({ onAdd }: { onAdd: (title: string) => Promise<void
 }
 
 function RetainedControlledInlineAdd({ onAdd }: { onAdd: (title: string) => Promise<void> }) {
-  const [state, setState] = useState<InlineAddState>({ open: true, title: '', busy: false })
+  const [state, setState] = useState<InlineAddState>({
+    open: true,
+    title: 'Retained draft',
+    busy: false,
+  })
   const [mounted, setMounted] = useState(true)
   return (
     <>
@@ -35,6 +39,20 @@ function RetainedControlledInlineAdd({ onAdd }: { onAdd: (title: string) => Prom
 }
 
 describe('InlineAdd', () => {
+  it('focuses the field when Add task is explicitly opened', () => {
+    render(<InlineAdd label="Add task" onAdd={async () => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+    expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveFocus()
+  })
+
+  it('does not steal focus when restoring an existing draft', () => {
+    render(<RetainedControlledInlineAdd onAdd={async () => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle editor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle editor' }))
+    expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue('Retained draft')
+    expect(screen.getByRole('textbox', { name: 'Add task' })).not.toHaveFocus()
+  })
+
   it('clears an uncontrolled draft after a successful add', async () => {
     const saving = deferred<void>()
     render(<InlineAdd label="Add task" onAdd={() => saving.promise} />)

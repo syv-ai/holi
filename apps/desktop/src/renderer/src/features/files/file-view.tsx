@@ -344,6 +344,7 @@ function TextEditor({
           ]),
         })
       },
+      { remote, path },
     )
     return () => {
       unregister()

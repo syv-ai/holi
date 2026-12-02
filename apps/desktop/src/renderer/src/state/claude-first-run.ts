@@ -1,13 +1,11 @@
 /**
  * Claude Code's first run in a vault this machine just onboarded.
  *
- * Each vault has its own Claude Code config directory, so a new one has not
- * been trusted or signed in, and a background session there is refused
- * ("Workspace not trusted") until an interactive `claude` has asked. The
+ * Each vault has its own Claude Code config directory, so a new one is not
+ * signed in. Holi marks the clone a trusted workspace there itself
+ * (`docs/features/agent-config.md`), but the login is the person's. The
  * onboarding asks for that run here; the shell answers once the vault is open
- * and its agent is running, with a terminal on `claude /login` in the vault,
- * where Claude Code shows its own trust prompt and then its login. Holi never
- * answers either question for the person.
+ * and its agent is running, with a terminal on `claude /login` in the vault.
  */
 import { atom } from 'jotai'
 

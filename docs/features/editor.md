@@ -43,7 +43,20 @@ or rewritten on rename or move. Use [wiki-links](wiki-links.md) for those featur
 
 **Ask the agent.** The message is your instruction, then `[From <path>, lines 12-18]` and the passage quoted with `> ` (`askPrompt` in `lib/ask-agent.ts`, which the plugin api re-exports).
 
-**Saving.** Written after 600 ms of quiet and when the window loses focus, flushed on tab close, a rename, move or delete, a branch or vault switch, and quit. ⌘S saves every buffer, commits and pushes. Invalid frontmatter YAML or file syntax holds the save, on blur too; a flush writes anyway.
+**Saving.** Written after 600 ms of quiet and when the window loses focus.
+Ordinary tab closes flush only the documents they remove and conservatively flush
+unowned buffers; a retained deleted note does not block closing an unrelated tab.
+A rename, move or delete, a branch or vault switch, and quit still flush globally
+and stop if any required save fails. ⌘S saves every buffer, commits and pushes.
+Invalid frontmatter YAML or file syntax holds the save, on blur too; a flush writes
+anyway.
+
+An intentionally deleted Markdown file is not recreated by a retained editor’s
+save. A failed close identifies the affected document and leaves unsaved text
+mounted. Its recovery actions are Retry, Copy Markdown (including frontmatter),
+and Discard and close, which requires confirmation. Cancelling discard preserves
+the draft. Confirmed discard drains pending writes and prevents later cleanup
+from saving the discarded text; it does not weaken global flush protection.
 
 **External writes.** In a document, a change on disk (a pull, the agent) is read back in unless local edits are still pending, which win (`document-view.tsx`). It comes in as a co-author's edit (`apply-reload.ts`): only the range from the first difference to the last is replaced, so a caret outside it stays on its text rather than landing at the end, and the reload is no undo step. Edits on both sides of the caret still move it, and so does an outside edit above a trailing space the tidy stripped from the file but the buffer still holds: the two count as both sides, so the caret goes to the edit's start and the space is dropped. Empty paragraphs at the end of the page, which the file cannot hold, are not a difference. The commit's own tidy (`normalize-md`) is not a change at all: a file that differs from what was saved only by what the tidy strips leaves the buffer alone, so a space typed before a pause survives the commit, and a buffer that differs only that way is not written back (`differsBeyondTidy`). A file edited while a tab is not shown is compared the same way (`differsBeyondTidy`, `state/doc-changes.ts`) so the tidy alone is not reported as a change. **Not built:** the 3-way reload that merged a dirty buffer with the file (`merge3`, a conflict banner with Keep mine and Use the file on disk); `merge3` stays in `packages/shared` and the agent's turn review uses it. See [not-built](../not-built.md).
 
