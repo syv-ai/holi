@@ -216,9 +216,9 @@ the [planning](planning.md) view shows every task in the vault by them.
 - Time-bucket views, per-user columns, presence, task ids, `related[]`.
 - Assignees by account id: stable across a rename, but unreadable in the file and unknown to the
   agent and to GitHub's own `@mentions`.
-- People in the editor's `@` popup: picking one would only type their name, which on a task looks
-  like an assignment that is not one, and a team's names would push every note down the list.
-  They belong there once `@login` does something.
+- People in a note's `@` popup: picking one would only type their name, and a team's names would
+  push every note down the list. They belong there once `@login` does something. New task's
+  description offers them on their own (`@`, [planning](planning.md)), as text for the reader.
 - Collapsing lanes by depth: a collapsed lane has no single folder to drop into.
 - A floating dock at the board's foot for its controls: it covered the last cards and hid what
   the board was narrowed by; a toolbar across the top shows both.
