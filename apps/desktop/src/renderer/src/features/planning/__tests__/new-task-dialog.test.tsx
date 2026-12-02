@@ -12,6 +12,17 @@ import { snapshotAtom } from '@/state/vaults'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { NewTaskDialog } from '../new-task-dialog'
 
+// ProseMirror measures the caret; jsdom has no layout.
+Range.prototype.getBoundingClientRect ??= () => new DOMRect()
+Range.prototype.getClientRects ??= () =>
+  ({
+    length: 0,
+    item: () => null,
+    [Symbol.iterator]: [][Symbol.iterator],
+  }) as unknown as DOMRectList
+Element.prototype.scrollIntoView ??= () => undefined
+document.elementFromPoint ??= () => null
+
 function setup() {
   const store = createStore()
   store.set(snapshotAtom, emptyVaultSnapshot())
@@ -79,7 +90,10 @@ test('Vim Escape leaves the description in normal mode without dismissing the di
       />
     </Provider>,
   )
-  await userEvent.type(screen.getByPlaceholderText('Task title'), 'Keep the draft')
+  fireEvent.change(screen.getByPlaceholderText('Task title'), {
+    target: { value: 'Keep the draft' },
+  })
+  expect(screen.getByPlaceholderText('Task title')).toHaveValue('Keep the draft')
   const description = screen.getByRole('textbox', { name: 'Description' })
   await userEvent.click(description)
   await userEvent.keyboard('i')
