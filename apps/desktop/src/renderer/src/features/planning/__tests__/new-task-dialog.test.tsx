@@ -9,6 +9,7 @@ import { createStore, Provider } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@/test/render'
 import { snapshotAtom } from '@/state/vaults'
+import { vimCodeEditingAtom } from '@/state/preferences'
 import { NewTaskDialog } from '../new-task-dialog'
 
 function setup() {
@@ -40,6 +41,54 @@ test('a new task is private until it is shared', async () => {
       expect.objectContaining({ title: 'Write the brief', shared: false }),
     ),
   )
+})
+
+test('task creation preserves description headings after adding the task title', async () => {
+  const { onCreate } = setup()
+  await userEvent.type(screen.getByPlaceholderText('Task title'), 'Ship release')
+  await userEvent.click(screen.getByRole('textbox', { name: 'Description' }))
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Description' }),
+    '## Acceptance criteria{Enter}Ready to ship',
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Create task' }))
+
+  await waitFor(() =>
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Ship release',
+        description: expect.stringContaining('## Acceptance criteria'),
+      }),
+    ),
+  )
+})
+
+test('Vim Escape leaves the description in normal mode without dismissing the dialog', async () => {
+  const store = createStore()
+  store.set(snapshotAtom, emptyVaultSnapshot())
+  store.set(vimCodeEditingAtom, true)
+  render(
+    <Provider store={store}>
+      <NewTaskDialog
+        open
+        onOpenChange={() => {}}
+        statuses={DEFAULT_STATUSES}
+        defaultStatus="todo"
+        today="2026-10-25"
+        onCreate={vi.fn(() => Promise.resolve())}
+      />
+    </Provider>,
+  )
+  await userEvent.type(screen.getByPlaceholderText('Task title'), 'Keep the draft')
+  const description = screen.getByRole('textbox', { name: 'Description' })
+  await userEvent.click(description)
+  await userEvent.keyboard('i')
+  await userEvent.type(description, 'Description text')
+  await userEvent.keyboard('{Escape}')
+
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(screen.getByPlaceholderText('Task title')).toHaveValue('Keep the draft')
+  expect(description).toHaveAttribute('data-vim-mode', 'normal')
 })
 
 test('Shared with vault makes a committed task', async () => {
