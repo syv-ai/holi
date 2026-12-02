@@ -21,7 +21,7 @@
  * input is unchanged. It matters because MJML puts column widths in media
  * queries: without the sheet, multi-column mail renders permanently stacked.
  *
- * `target` is stripped: `MailView` intercepts clicks and hands the URL to
+ * `target` is stripped: the reader intercepts clicks and hands the URL to
  * `window.holi.openExternal`, the only way a mail link may open.
  */
 import DOMPurify from 'dompurify'
