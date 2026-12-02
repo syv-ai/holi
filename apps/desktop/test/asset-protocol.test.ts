@@ -31,10 +31,9 @@ describe('assetAbsPath', () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-asset-'))
     try {
       await writeFile(join(root, '.env'), 'API_KEY=private')
-      const response = await vaultScheme.handle(
-        new Request('holi-vault://vault/.env'),
-        { active: () => ({ root }) } as never,
-      )
+      const response = await vaultScheme.handle(new Request('holi-vault://vault/.env'), {
+        active: () => ({ root }),
+      } as never)
       expect(response.status).toBe(403)
       expect(await response.text()).toBe('')
     } finally {

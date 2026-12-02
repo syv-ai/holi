@@ -93,6 +93,7 @@ test('switching a dirty html source to rendered keeps edits available after a fa
   historyList.mockResolvedValue([])
   write.mockRejectedValue(new Error('read-only'))
   setup('site/index.html')
+  await userEvent.click(screen.getByRole('button', { name: 'Source' }))
   await waitFor(() => expect(document.querySelector('.cm-content')).toBeInTheDocument())
 
   await typeInto('<h1>unsaved</h1>')
@@ -100,7 +101,7 @@ test('switching a dirty html source to rendered keeps edits available after a fa
   expect(await screen.findByText('Not saved')).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('button', { name: 'Source' }))
-  expect(screen.getByRole('iframe', { name: 'index.html' })).toBeInTheDocument()
+  expect(screen.getByTitle('index.html')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Source' }))
   expect(document.querySelector('.cm-content')).toHaveTextContent('unsaved')
 
@@ -132,7 +133,8 @@ test('code opens straight into the editor, with its latest commit', async () => 
   )
   expect(document.querySelector('.cm-lineNumbers')).not.toBeNull()
   await userEvent.hover(await screen.findByRole('button', { name: 'History' }))
-  expect(await screen.findByText('2 hours ago by Ana')).toBeInTheDocument()
+  const age = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(-2, 'hour')
+  expect(await screen.findByText(age + ' by Ana')).toBeInTheDocument()
 })
 
 test("code wears the code block's colours, Vue included", async () => {
