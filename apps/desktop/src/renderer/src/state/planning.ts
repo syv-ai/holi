@@ -1,7 +1,6 @@
 /**
- * The vault as a project (docs/features/planning.md): its two committed
- * files, `.holi/statuses.yaml` (the board's columns) and `.holi/project.md`
- * (name, status, lead, dates, milestones, About).
+ * The vault's statuses (docs/features/planning.md): its committed
+ * `.holi/statuses.yaml`, the board's columns.
  *
  * Read through main like any vault file and re-read whenever the snapshot
  * says the file changed, so a teammate's edit, the agent's, or one made in
@@ -14,24 +13,15 @@
 import {
   DEFAULT_STATUSES,
   isClosedStatus,
-  parseProjectFile,
   parseStatusesFile,
-  PROJECT_FILE,
-  serializeProjectFile,
   STATUSES_FILE,
-  type Project,
   type StatusDef,
 } from '@holi/shared'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 import { EMPTY_PLANNING_FILTER, type PlanningFilter, type PlanningSort } from '@/lib/planning'
 import { trpc } from '@/lib/trpc'
-import {
-  activeRemoteAtom,
-  activeRemoteRevisionValueAtom,
-  loadSnapshotAtom,
-  snapshotAtom,
-} from './vaults'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom, snapshotAtom } from './vaults'
 
 /** A file read through main: not yet, read (with what in it was not
  *  understood), or failed. */
@@ -53,7 +43,6 @@ const statusesReadAtom = atom<StatusesRead | null>(null)
 export const recordStatusesReadAtom = atom(null, (_get, set, read: StatusesRead) =>
   set(statusesReadAtom, read),
 )
-export const projectFileAtom = atom<Loadable<Project>>({ state: 'loading' })
 
 /** The vault's statuses, in board order: the defaults until the file is read,
  *  or when it could not be. */
@@ -68,16 +57,11 @@ export const isClosedAtom = atom((get) => {
   return (status: string) => isClosedStatus(statuses, status)
 })
 
-/** When each file last changed on disk, or null when it is not there: what
- *  a re-read keys on. `.holi/project.md` is markdown, so a doc; the statuses
- *  file is not. */
-const fileStampsAtom = atom((get) => {
-  const snapshot = get(snapshotAtom)
-  return {
-    project: snapshot.docs.find((d) => d.path === PROJECT_FILE)?.updatedAt ?? null,
-    statuses: snapshot.files.find((f) => f.path === STATUSES_FILE)?.updatedAt ?? null,
-  }
-})
+/** When the statuses file last changed on disk, or null when it is not
+ *  there: what a re-read keys on. */
+const statusesStampAtom = atom(
+  (get) => get(snapshotAtom).files.find((f) => f.path === STATUSES_FILE)?.updatedAt ?? null,
+)
 
 /** Bumped by Retry, so a failed read is asked again with nothing changed. */
 const retryAtom = atom(0)
@@ -87,7 +71,7 @@ export const retryPlanningFilesAtom = atom(null, (_get, set) => set(retryAtom, (
 export const activeStatusesAtom = atom<readonly StatusDef[] | null>((get) => {
   const remote = get(activeRemoteAtom)
   const revision = get(activeRemoteRevisionValueAtom)
-  const stamp = get(fileStampsAtom).statuses
+  const stamp = get(statusesStampAtom)
   const retry = get(retryAtom)
   const read = get(statusesReadAtom)
   if (
@@ -112,16 +96,15 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Read both files whenever the vault, or either file, changes. Mounted once,
- *  in the app shell. */
+/** Read the statuses file whenever the vault, or the file, changes. Mounted
+ *  once, in the app shell. */
 export function usePlanningFiles(): void {
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
-  const stamps = useAtomValue(fileStampsAtom)
+  const stamp = useAtomValue(statusesStampAtom)
   const retry = useAtomValue(retryAtom)
   const setStatuses = useSetAtom(statusesFileAtom)
   const recordStatusesRead = useSetAtom(recordStatusesReadAtom)
-  const setProject = useSetAtom(projectFileAtom)
 
   useEffect(() => {
     if (remote === null) return
@@ -129,7 +112,7 @@ export function usePlanningFiles(): void {
     recordStatusesRead({
       remote,
       revision: remoteRevision,
-      stamp: stamps.statuses,
+      stamp,
       retry,
       file: { state: 'loading' },
     })
@@ -139,12 +122,12 @@ export function usePlanningFiles(): void {
       recordStatusesRead({
         remote,
         revision: remoteRevision,
-        stamp: stamps.statuses,
+        stamp,
         retry,
         file,
       })
     }
-    readText(remote, STATUSES_FILE, stamps.statuses !== null)
+    readText(remote, STATUSES_FILE, stamp !== null)
       .then((text) => {
         const { statuses, warnings } = parseStatusesFile(text)
         settle({ state: 'ready', value: statuses, warnings })
@@ -153,45 +136,18 @@ export function usePlanningFiles(): void {
     return () => {
       live = false
     }
-  }, [remote, remoteRevision, stamps.statuses, retry, setStatuses, recordStatusesRead])
-
-  useEffect(() => {
-    if (remote === null) return
-    let live = true
-    readText(remote, PROJECT_FILE, stamps.project !== null)
-      .then((text) => {
-        const { project, warnings } = parseProjectFile(text)
-        if (live) setProject({ state: 'ready', value: project, warnings })
-      })
-      .catch((err: unknown) => live && setProject({ state: 'error', message: message(err) }))
-    return () => {
-      live = false
-    }
-  }, [remote, stamps.project, retry, setProject])
+  }, [remote, remoteRevision, stamp, retry, setStatuses, recordStatusesRead])
 }
-
-/** Write the project file whole, then re-read the vault: the file on disk is
- *  the truth, as for a task. Autosave commits it like any other edit. */
-export const saveProjectAtom = atom(null, async (get, set, project: Project) => {
-  const remote = get(activeRemoteAtom)
-  if (!remote) return
-  await trpc.notes.write.mutate({
-    remote,
-    path: PROJECT_FILE,
-    text: serializeProjectFile(project),
-  })
-  set(projectFileAtom, { state: 'ready', value: project, warnings: [] })
-  await set(loadSnapshotAtom)
-})
 
 // ------------------------------------------------------------- view state
 //
 // Kept here rather than in the view, so leaving the Board tab and coming back
-// finds the same tab, search, filter and order. Per session, not per vault:
+// finds the same layout, search, filter and order. Per session, not per vault:
 // a filter by person still means that person in the next vault.
 
-export type PlanningTab = 'overview' | 'board' | 'list' | 'table'
+/** How the view draws the tasks; Stats is the counts over them. */
+export type PlanningLayout = 'board' | 'list' | 'table' | 'stats'
 
-export const planningTabAtom = atom<PlanningTab>('board')
+export const planningLayoutAtom = atom<PlanningLayout>('board')
 export const planningFilterAtom = atom<PlanningFilter>(EMPTY_PLANNING_FILTER)
 export const planningSortAtom = atom<PlanningSort>('manual')

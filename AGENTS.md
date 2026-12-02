@@ -303,7 +303,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section` and sizes `row`, `field`, `inline`, `media` (document image sizing); `DialogContent`, `PopoverContent`, `HoverCardContent` variant `flush`;
   `DialogContent` `size` (the width of a dialog chosen at runtime); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents); `FileType`'s `deck`
   extension (a community plugin's presentation);
-  `SidebarMenuButton` variant `fill` and size `rail`; `Avatar` `shape="square"`;
+  `SidebarMenuButton` variant `fill` and size `rail`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour);
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab`, `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `ResizableHandle` variant `primary`
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `TooltipContent`'s rich form (`title`, `shortcut`, `body`) and its `text-sm` padding;

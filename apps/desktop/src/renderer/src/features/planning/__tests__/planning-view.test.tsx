@@ -1,7 +1,7 @@
 /**
  * The planning view against a vault held in a store: the board draws the
  * vault's statuses as columns, shows a task whose status the vault does not
- * list, and every tab reaches the same tasks.
+ * list, and every layout reaches the same tasks.
  */
 import { DEFAULT_STATUSES, emptyVaultSnapshot, type Task, type VaultSnapshot } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
@@ -11,7 +11,7 @@ import { fireEvent, render, screen, waitFor, within } from '@/test/render'
 import type { KanbanCommitMeta } from '@/components/ui/kanban'
 import { nowAtom } from '@/state/clock'
 import { shortDate } from '@/lib/planning'
-import { planningTabAtom, projectFileAtom, statusesFileAtom } from '@/state/planning'
+import { planningLayoutAtom, statusesFileAtom, type PlanningLayout } from '@/state/planning'
 import { activeRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 import { PlanningView } from '../planning-view'
 import { PlanningVisibilityContext } from '../planning-visibility'
@@ -24,7 +24,6 @@ Element.prototype.getAnimations ??= () => []
 const activity = vi.fn()
 const update = vi.fn()
 let createRequest = () => Promise.resolve({ path: 'task.new.md' })
-let projectWrite = () => Promise.resolve(null)
 let snapshotTasks: Task[] = []
 
 vi.mock('@/lib/trpc', () => ({
@@ -49,7 +48,6 @@ vi.mock('@/lib/trpc', () => ({
         },
       },
     },
-    notes: { write: { mutate: () => projectWrite() } },
     vaults: { snapshot: { query: () => Promise.resolve(snapshotOf(snapshotTasks)) } },
     github: {
       collaborators: { query: () => Promise.resolve({ collaborators: [] }) },
@@ -89,7 +87,7 @@ function snapshotOf(tasks: Task[]): VaultSnapshot {
 }
 
 function setup(
-  tab: 'board' | 'list' | 'overview' = 'board',
+  layout: PlanningLayout = 'board',
   options: { visible?: boolean; focused?: boolean; tasks?: Task[] } = {},
   statuses = [...DEFAULT_STATUSES],
 ) {
@@ -111,19 +109,7 @@ function setup(
     value: statuses,
     warnings: [],
   })
-  store.set(projectFileAtom, {
-    state: 'ready',
-    value: {
-      name: 'Website relaunch',
-      status: 'active',
-      lead: 'ada',
-      due: '2026-12-15',
-      milestones: [{ name: 'Launch', date: '2026-12-01' }],
-      about: 'Rebuild the site.',
-    },
-    warnings: [],
-  })
-  store.set(planningTabAtom, tab)
+  store.set(planningLayoutAtom, layout)
   const onOpenTask = vi.fn()
   const view = render(
     <Provider store={store}>
@@ -138,7 +124,6 @@ afterEach(() => {
   activity.mockReset()
   update.mockReset()
   createRequest = () => Promise.resolve({ path: 'task.new.md' })
-  projectWrite = () => Promise.resolve(null)
 })
 
 test('the board has a column per status, and a card in each task’s column', () => {
@@ -185,7 +170,6 @@ test('due chips distinguish today, exact-minute urgency, invalid dates and compl
   const tomorrowDate = shortDate('2026-10-24', '2026-10-23')
   const todayChip = screen.getByLabelText(`Due today, ${todayDate}`)
   expect(within(todayChip).getByText('Due today')).toBeVisible()
-  expect(todayChip.closest('[data-task]')).toHaveClass('border-warning/40')
   expect(within(screen.getByLabelText(/11:59, overdue/)).getByText('Overdue')).toBeVisible()
   expect(within(screen.getByLabelText('Due not-a-date')).queryByText('Overdue')).toBeNull()
   expect(document.querySelector('[data-task="task.ship.md"] [aria-label^="Due"]')).toBeNull()
@@ -265,6 +249,8 @@ test('a card title opens by pointer', async () => {
 test('search narrows the board', async () => {
   activity.mockResolvedValue([])
   setup('board')
+  await userEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
+  expect(screen.getByRole('textbox', { name: 'Search tasks' })).toHaveFocus()
   await userEvent.type(screen.getByRole('textbox', { name: 'Search tasks' }), 'legal')
   expect(screen.queryByText('Write the brief')).not.toBeInTheDocument()
   expect(screen.getByText('Waiting on legal')).toBeInTheDocument()
@@ -273,12 +259,12 @@ test('search narrows the board', async () => {
 test('a search that hides every task says so, and clears', async () => {
   activity.mockResolvedValue([])
   setup('list')
-  const search = screen.getByRole('textbox', { name: 'Search tasks' })
-  await userEvent.type(search, 'zebra')
+  await userEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
+  await userEvent.type(screen.getByRole('textbox', { name: 'Search tasks' }), 'zebra')
   expect(screen.getByText('No matching tasks')).toBeInTheDocument()
   expect(screen.getByText(/Nothing matches “zebra”/)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-  expect(search).toHaveValue('')
+  expect(screen.getByRole('textbox', { name: 'Search tasks' })).toHaveValue('')
   expect(screen.getByText('Write the brief')).toBeInTheDocument()
 })
 
@@ -302,7 +288,7 @@ test('the list groups by status, and a status menu moves a task', async () => {
   )
 })
 
-test('the overview counts progress by status and lists recent activity', async () => {
+test('stats count progress by status and list recent activity', async () => {
   activity.mockResolvedValue([
     {
       commit: {
@@ -317,12 +303,10 @@ test('the overview counts progress by status and lists recent activity', async (
       total: 2,
     },
   ])
-  setup('overview')
-  expect(screen.getByText('Rebuild the site.')).toBeInTheDocument()
+  setup('stats')
   // One of three tasks is done.
   expect(screen.getByText('33%')).toBeInTheDocument()
   expect(screen.getByText('1 overdue')).toBeInTheDocument()
-  expect(screen.getByText('Launch')).toBeInTheDocument()
   expect(await screen.findByText('Ada Holm')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Ship it' })).toBeInTheDocument()
 })
@@ -383,50 +367,6 @@ test('unfocused task dialog keeps its draft when a sibling pane receives focus',
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New task' })).toBeNull())
 })
 
-test('an unfocused project dialog keeps its draft when a sibling pane receives focus', async () => {
-  activity.mockResolvedValue([])
-  setup('board', { focused: false })
-  await userEvent.click(screen.getByRole('button', { name: 'Edit project' }))
-  const name = screen.getByRole('textbox', { name: 'Name' })
-  await userEvent.clear(name)
-  await userEvent.type(name, 'Draft project name')
-  const external = screen.getByRole('textbox', { name: 'Foreground input' })
-  external.focus()
-  await waitFor(() => {
-    expect(external).toHaveFocus()
-    expect(screen.getByRole('dialog', { name: 'Edit project' })).toBeInTheDocument()
-    expect(name).toHaveValue('Draft project name')
-  })
-  await userEvent.click(external)
-  expect(screen.getByRole('dialog', { name: 'Edit project' })).toBeInTheDocument()
-  await userEvent.keyboard('{Escape}')
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit project' })).toBeNull())
-})
-
-test('a project save completing while hidden closes its dialog', async () => {
-  activity.mockResolvedValue([])
-  let resolveSave!: () => void
-  projectWrite = () => new Promise((resolve) => (resolveSave = () => resolve(null)))
-  const { view, store } = setup('board')
-  await userEvent.click(screen.getByRole('button', { name: 'Edit project' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Save project' }))
-  await waitFor(() => expect(resolveSave).toBeDefined())
-
-  view.rerender(
-    <Provider store={store}>
-      <PlanningView onOpenTask={() => {}} visible={false} focused={false} />
-    </Provider>,
-  )
-  resolveSave()
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit project' })).toBeNull())
-  view.rerender(
-    <Provider store={store}>
-      <PlanningView onOpenTask={() => {}} visible focused={false} />
-    </Provider>,
-  )
-  expect(screen.queryByRole('dialog', { name: 'Edit project' })).not.toBeInTheDocument()
-})
-
 test('a task save completing while hidden closes its dialog', async () => {
   activity.mockResolvedValue([])
   let resolveCreate!: (value: { path: string }) => void
@@ -450,18 +390,6 @@ test('a task save completing while hidden closes its dialog', async () => {
     </Provider>,
   )
   expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument()
-})
-
-test('project save errors clear on a new logical dialog session', async () => {
-  activity.mockResolvedValue([])
-  projectWrite = () => Promise.reject(new Error('Write failed'))
-  setup('board')
-  await userEvent.click(screen.getByRole('button', { name: 'Edit project' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Save project' }))
-  expect(await screen.findByText('Write failed')).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Edit project' }))
-  await waitFor(() => expect(screen.queryByText('Write failed')).not.toBeInTheDocument())
 })
 
 test('callbacks captured before hiding cannot restore a drag preview or commit a task move', async () => {
@@ -640,7 +568,7 @@ test('releasing a board drag after its view is hidden does not commit a status',
   expect(update).not.toHaveBeenCalled()
 })
 
-test('narrow view menu and people overflow portal close when planning is hidden', async () => {
+test('layout menu and people overflow portal close when planning is hidden', async () => {
   activity.mockResolvedValue([])
   const tasks = TASKS.map((item) =>
     item.path === 'task.write-brief.md'
@@ -649,8 +577,8 @@ test('narrow view menu and people overflow portal close when planning is hidden'
   )
   const { view, store } = setup('board', { tasks })
 
-  await userEvent.click(screen.getByRole('button', { name: 'Choose a view' }))
-  expect(await screen.findByRole('menuitemradio', { name: 'Overview' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Layout: Board' }))
+  expect(await screen.findByRole('menuitemradio', { name: 'Stats' })).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
 
   await userEvent.click(screen.getByRole('button', { name: '1 more: eve' }))
@@ -661,15 +589,5 @@ test('narrow view menu and people overflow portal close when planning is hidden'
     </Provider>,
   )
   await waitFor(() => expect(screen.queryByText('Members')).not.toBeInTheDocument())
-  expect(screen.queryByRole('menuitemradio', { name: 'Overview' })).not.toBeInTheDocument()
-})
-
-test('without the project file the overview still renders, and a load error offers Retry', () => {
-  activity.mockReturnValue(new Promise(() => {}))
-  const { store } = setup('overview')
-  store.set(projectFileAtom, { state: 'error', message: 'EACCES' })
-  return waitFor(() => {
-    expect(screen.getAllByText('The project file could not be read').length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0)
-  })
+  expect(screen.queryByRole('menuitemradio', { name: 'Stats' })).not.toBeInTheDocument()
 })
