@@ -12,6 +12,9 @@
  * saved until it does (`syntaxValid`; the editor's own strip says why), so a
  * half-typed settings file never reaches the vault. Its header is a
  * document's: the breadcrumb, the save state and History (`FileHistoryButton`).
+ *
+ * An html file opens rendered (`HtmlPage`, its scripts running in a sandboxed
+ * frame), and the header's Source toggle shows the same editor instead.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fileKind, readableDoc } from '@holi/shared'
@@ -20,14 +23,16 @@ import { lintGutter } from '@codemirror/lint'
 import { findNext, findPrevious } from '@codemirror/search'
 import { EditorView, highlightActiveLineGutter, lineNumbers } from '@codemirror/view'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { FileTextIcon } from 'lucide-react'
+import { CodeXmlIcon, FileTextIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
 import { SaveStatus, type SaveStatusKind } from '@/composites/save-status'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Toggle } from '@/components/ui/toggle'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plainTextExtensions } from '@/editor/extensions'
-import { syntaxValid } from '@/editor/languages'
+import { languageIdForPath, syntaxValid } from '@/editor/languages'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { trpc } from '@/lib/trpc'
 import { vaultAssetUrl } from '@/lib/vault-asset'
@@ -45,16 +50,14 @@ import type { FindCount, FindRequest } from '../../composites/find-bar'
 import { codeFind, codeFindCount } from './code-find'
 import { CodeFindBar } from './code-find-bar'
 import { codeLook } from './code-look'
+import { HtmlPage } from './html-page'
 import { MdxTrustControl } from './mdx-trust-control'
 import { MdxResourcesControl } from './mdx-resources-control'
 import { MdxDowngradeButton } from './mdx-downgrade-button'
+import { mdxOnlySyntax, type MdxOnlySyntax } from '../documents/upgrade-mdx'
 import { useMdxDiagnostics } from './use-mdx-diagnostics'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
 import { basename } from '@/lib/tree-paths'
-import { mdxOnlySyntax, type MdxOnlySyntax } from '../documents/upgrade-mdx'
-
-/** An MDX source: inert, checked, and Markdown's way back (`MdxDowngradeButton`). */
-const isMdxPath = (path: string) => /\.mdx$/i.test(path)
 
 function FileHeader({
   path,
@@ -94,6 +97,9 @@ function FileHeader({
 
 type SaveState = SaveStatusKind
 
+/** An MDX source: inert, checked, and Markdown's way back (`MdxDowngradeButton`). */
+const isMdxPath = (path: string) => /\.mdx$/i.test(path)
+
 /** How long after the last keystroke a text file is written. */
 const SAVE_DELAY_MS = 600
 const externalReload = Annotation.define<boolean>()
@@ -103,6 +109,43 @@ const SAVE_LABEL: Record<SaveState, string> = {
   saving: 'Saving…',
   held: 'Not saved until it parses',
   error: 'Not saved',
+}
+
+/** What a text file's tab shows: the page it renders to, or its text. */
+type FileMode = 'rendered' | 'source'
+
+/** An html file opens as the page it is; every other text file as its text. */
+/** @public */
+export function initialFileMode(path: string): FileMode {
+  // Vault-app source is an explicit editing surface, not another rendered app.
+  if (/\.app\/index\.html$/i.test(path)) return 'source'
+  return languageIdForPath(path) === 'html' ? 'rendered' : 'source'
+}
+
+/** The header's switch between an html file's page and its text. */
+function SourceToggle({
+  mode,
+  onModeChange,
+}: {
+  mode: FileMode
+  onModeChange: (mode: FileMode) => void
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Toggle
+          size="sm"
+          pressed={mode === 'source'}
+          onPressedChange={(source) => onModeChange(source ? 'source' : 'rendered')}
+          aria-label="Source"
+          className="shrink-0"
+        >
+          <CodeXmlIcon aria-hidden="true" />
+        </Toggle>
+      </TooltipTrigger>
+      <TooltipContent>Source</TooltipContent>
+    </Tooltip>
+  )
 }
 
 type Load =
@@ -467,6 +510,8 @@ function TextFileView({
   const [attempt, setAttempt] = useState(0)
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [vimMode, setVimMode] = useState('')
+  const [mode, setMode] = useState(() => initialFileMode(path))
+  const renders = initialFileMode(path) === 'rendered'
   const [mdxTrust, setMdxTrust] = useState<{ context: string | null; trusted: boolean }>({
     context: null,
     trusted: false,
@@ -542,10 +587,15 @@ function TextFileView({
       <FileHeader
         path={path}
         saveState={ready ? saveState : undefined}
-        editorMode={vimMode || undefined}
-        actions={<FileHistoryButton path={path} visible={visible} />}
+        editorMode={mode === 'source' && vimMode ? vimMode : undefined}
+        actions={
+          <>
+            {renders ? <SourceToggle mode={mode} onModeChange={setMode} /> : null}
+            <FileHistoryButton path={path} visible={visible} />
+          </>
+        }
       />
-      {isMdxPath(path) && remote !== null ? (
+      {/\.mdx$/i.test(path) && remote !== null ? (
         <div data-testid="mdx-trust-region" className="min-w-0 shrink-0 border-b px-4 py-2">
           <MdxTrustControl
             remote={remote}
@@ -556,34 +606,37 @@ function TextFileView({
           />
         </div>
       ) : null}
-      {load.kind === 'error' ? (
-        <ErrorState
-          title="This file could not be opened"
-          message={load.message}
-          onRetry={() => setAttempt((n) => n + 1)}
-        />
-      ) : load.kind === 'loading' ? (
-        <FileLoading label="Loading file" />
-      ) : (
-        <TextEditor
-          path={path}
-          text={load.text}
-          onSaved={(text) => {
-            // A read begun before this write cannot replace its durable result.
-            writeGeneration.current++
-            setLoad({ kind: 'ready', text })
-            setSourceRevision((revision) => revision + 1)
-          }}
-          onSaveState={setSaveState}
-          vimEnabled={vimEnabled}
-          onVimModeChange={setVimMode}
-          visible={visible}
-          focused={focused}
-          mdxTrustContext={mdxTrust.context}
-          mdxTrusted={mdxTrust.trusted}
-          sourceRevision={sourceRevision}
-        />
-      )}
+      {mode === 'rendered' ? <HtmlPage path={path} version={mtime} /> : null}
+      <div className="flex min-h-0 flex-1 flex-col" hidden={mode === 'rendered'}>
+        {load.kind === 'error' ? (
+          <ErrorState
+            title="This file could not be opened"
+            message={load.message}
+            onRetry={() => setAttempt((n) => n + 1)}
+          />
+        ) : load.kind === 'loading' ? (
+          <FileLoading label="Loading file" />
+        ) : (
+          <TextEditor
+            path={path}
+            text={load.text}
+            onSaved={(text) => {
+              // A read begun before this write cannot replace its durable result.
+              writeGeneration.current++
+              setLoad({ kind: 'ready', text })
+              setSourceRevision((revision) => revision + 1)
+            }}
+            onSaveState={setSaveState}
+            vimEnabled={vimEnabled}
+            onVimModeChange={setVimMode}
+            visible={visible && mode === 'source'}
+            focused={focused && mode === 'source'}
+            mdxTrustContext={mdxTrust.context}
+            mdxTrusted={mdxTrust.trusted}
+            sourceRevision={sourceRevision}
+          />
+        )}
+      </div>
     </div>
   )
 }
