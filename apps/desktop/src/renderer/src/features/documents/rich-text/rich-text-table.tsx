@@ -32,8 +32,6 @@ import {
   BetweenVerticalEndIcon,
   PanelTopIcon,
   Trash2Icon,
-  Rows3Icon,
-  Columns3Icon,
 } from 'lucide-react'
 
 /** Tables with draggable column edges; the header row comes from insertTable. */
@@ -282,20 +280,17 @@ export function RichTextTableBubble({ editor, onDeleteTable }: RichTextTableBubb
                 disabled={!table.canDeleteRow}
                 onClick={() => editor.chain().focus().deleteRow().run()}
               >
-                <Rows3Icon aria-hidden="true" />
                 Delete Row
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!table.canDeleteColumn}
                 onClick={() => editor.chain().focus().deleteColumn().run()}
               >
-                <Columns3Icon aria-hidden="true" />
                 Delete Column
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={onDeleteTable}>
-              <Trash2Icon aria-hidden="true" />
               Delete Table
             </DropdownMenuItem>
           </DropdownMenuContent>
