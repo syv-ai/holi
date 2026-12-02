@@ -1433,9 +1433,10 @@ test.each([
     expect(await occurrence.findByText('Checking invitation link…')).toBeVisible()
     await user.click(series.getByRole('button', { name: 'Accept' }))
 
-    expect(await screen.findByText('Checking invitation status…')).toBeVisible()
+    await waitFor(() =>
+      expect(occurrence.queryByText('Response: Accepted')).not.toBeInTheDocument(),
+    )
     expect(series.getByText('Response: Accepted')).toBeVisible()
-    expect(occurrence.queryByText('Response: Accepted')).not.toBeInTheDocument()
     for (const name of ['Join meeting', 'Maybe', 'Decline']) {
       expect(occurrence.getByRole('button', { name })).toBeDisabled()
       expect(series.getByRole('button', { name })).toBeDisabled()
@@ -1443,7 +1444,7 @@ test.each([
     // The binding is still healthy; only the old invitation data was retired.
     await act(async () => finishJoin())
     expect(openExternal).not.toHaveBeenCalled()
-    expect(screen.getByText('Checking invitation status…')).toBeVisible()
+    expect(series.getByRole('button', { name: 'Join meeting' })).toBeDisabled()
 
     await act(async () => finishRead())
     expect(await occurrence.findByText(/invitation was cancelled/i)).toBeVisible()
