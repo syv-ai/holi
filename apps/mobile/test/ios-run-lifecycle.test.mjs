@@ -181,7 +181,7 @@ test('lifecycle boot failure still runs bounded diagnostic commands independentl
 })
 
 test('naturally completed drain-tracked work keeps its success artifact', async () => {
-  const base = await mkdtemp('/tmp/holi-one-20261202h-builder1-tmp/ios-drain-success-')
+  const base = await mkdtemp(join(tmpdir(), 'ios-drain-success-'))
   const artifacts = join(base, 'artifacts')
   const receipts = []
   await mkdir(artifacts)
@@ -205,7 +205,7 @@ test('naturally completed drain-tracked work keeps its success artifact', async 
 })
 
 test('unconfirmed forced work-command drain preserves failure and withholds success artifacts', async () => {
-  const base = await mkdtemp('/tmp/holi-one-20261202h-builder1-tmp/ios-drain-timeout-')
+  const base = await mkdtemp(join(tmpdir(), 'ios-drain-timeout-'))
   const artifacts = join(base, 'artifacts')
   const receipts = []
   const sentinel = await readyChild()
