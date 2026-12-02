@@ -34,16 +34,17 @@ function ResizableHandle({
   ...props
 }: ResizablePrimitive.SeparatorProps & {
   withHandle?: boolean
-  /** `primary` is a wider hit area whose line turns primary on hover and drag. */
-  variant?: "default" | "primary"
+  /** Holi: `grip` is a wider hit area whose line darkens to the theme's quiet
+   *  neutral (`ring`) on hover and drag, never the accent. */
+  variant?: "default" | "grip"
 }) {
   return (
     <ResizablePrimitive.Separator
       data-slot="resizable-handle"
       className={cn(
         "relative flex w-px items-center justify-center bg-border ring-offset-background after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden aria-[orientation=horizontal]:h-px aria-[orientation=horizontal]:w-full aria-[orientation=horizontal]:after:left-0 aria-[orientation=horizontal]:after:h-1 aria-[orientation=horizontal]:after:w-full aria-[orientation=horizontal]:after:translate-x-0 aria-[orientation=horizontal]:after:-translate-y-1/2 [&[aria-orientation=horizontal]>div]:rotate-90",
-        variant === "primary" &&
-          "relative z-10 cursor-col-resize motion-respond after:w-3 hover:bg-primary data-[separator=active]:bg-primary data-[separator=hover]:bg-primary hover:[&>div]:bg-primary [&[data-separator=active]>div]:bg-primary [&[data-separator=hover]>div]:bg-primary [&>div]:motion-respond",
+        variant === "grip" &&
+          "relative z-10 cursor-col-resize motion-respond after:w-3 hover:bg-ring data-[separator=active]:bg-ring data-[separator=hover]:bg-ring hover:[&>div]:bg-ring [&[data-separator=active]>div]:bg-ring [&[data-separator=hover]>div]:bg-ring [&>div]:motion-respond",
         className
       )}
       {...props}
