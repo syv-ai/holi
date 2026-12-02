@@ -1,8 +1,9 @@
 /**
  * Tell main what the person is looking at: the focused note, the lines selected
  * in it, and the open ones (main writes the agent's per-turn focus file, the one thing the agent cannot
- * discover itself), and the recents (`holi vault recents`, and a vault app's
- * `holi.recents()`). One report to main whenever any of it changes.
+ * discover itself), the ones in view (which main marks read, `state/unread.ts`),
+ * and the recents (`holi vault recents`, and a vault app's `holi.recents()`).
+ * One report to main whenever any of it changes.
  *
  * Set up once beside the vault's push subscriptions, not in a component, so it
  * keeps reporting whatever is mounted.
@@ -86,6 +87,8 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
         focusedPath: focusedNote,
         selection: selection !== null && selection.path === focusedNote ? selection.lines : null,
         openPaths,
+        // In view: the active tab's panes. Main marks them read.
+        shownPaths: beside,
         // Only what `holi.open` can open: an unlisted surface's tabs (a
         // terminal) are opened by their plugin's own controls.
         recents: store
