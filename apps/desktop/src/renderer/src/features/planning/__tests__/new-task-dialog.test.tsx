@@ -97,7 +97,11 @@ test('Vim Escape leaves the description in normal mode without dismissing the di
   const description = screen.getByRole('textbox', { name: 'Description' })
   await userEvent.click(description)
   await userEvent.keyboard('i')
-  await userEvent.type(description, 'Description text')
+  await userEvent.type(description, 'Description text', { skipClick: true })
+  expect(description).toHaveFocus()
+  expect(description).toHaveAttribute('data-vim-mode', 'insert')
+  expect(description).toHaveTextContent('Description text')
+  expect(screen.getByPlaceholderText('Task title')).toHaveValue('Keep the draft')
   await userEvent.keyboard('{Escape}')
 
   expect(screen.getByRole('dialog')).toBeInTheDocument()
