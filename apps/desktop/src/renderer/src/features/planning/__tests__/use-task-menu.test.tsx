@@ -55,8 +55,9 @@ describe('useTaskMenu', () => {
 
       await act(async () => ada?.toggle())
 
-      const update = holi!.calls.find((call) => call.path === 'tasks.update')
-      expect(update?.input).toMatchObject({
+      const update = holi!.calls.find((call) => call.path === 'cap.run')
+      expect(update?.input).toMatchObject({ remote: 'syv-ai/notes', name: 'tasks.update' })
+      expect(JSON.parse((update!.input as { paramsJson: string }).paramsJson)).toMatchObject({
         path: task.path,
         patch: { assignees: [] },
       })
