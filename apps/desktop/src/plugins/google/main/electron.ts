@@ -3,13 +3,31 @@
  * for the same reason as `github/electron.ts` (the test suite runs under plain
  * Node).
  */
-import { app, safeStorage, shell } from 'electron'
+import {
+  app,
+  dialog,
+  safeStorage,
+  shell,
+  type BrowserWindow,
+  type OpenDialogOptions,
+} from 'electron'
 import { join } from 'node:path'
 import { createGoogleAccounts, type GoogleAccountsManager } from './accounts'
 import { GoogleTokenStore } from './token-store'
 import { createVaultAccounts } from './vault-accounts'
 import { listenLoopback } from './loopback-server'
 import { createClientStore } from './credentials'
+
+export async function chooseLocalEventFile(window: BrowserWindow | null): Promise<string | null> {
+  const options: OpenDialogOptions = {
+    title: 'Choose a file for this Calendar event',
+    properties: ['openFile'],
+  }
+  if (!window || window.isDestroyed()) throw new Error('The Google file picker is unavailable.')
+  const result = await dialog.showOpenDialog(window, options)
+  if (window.isDestroyed()) throw new Error('The Google file picker is unavailable.')
+  return result.canceled ? null : (result.filePaths[0] ?? null)
+}
 
 /**
  * Build the Google accounts manager against the real OS keychain and a real
