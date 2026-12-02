@@ -265,9 +265,10 @@ export const RichTextSlashCommand = Extension.create<RichTextSlashOptions>({
         command: ({ editor, range, props }) => {
           if (editorActivity(editor).focused) props.run(editor, range)
         },
-        render: createRichTextSuggestionRender((props) => (
-          <SlashMenu {...props} labelSource={labelSource} />
-        )),
+        render: createRichTextSuggestionRender(
+          (props) => <SlashMenu {...props} labelSource={labelSource} />,
+          RICH_TEXT_SLASH_KEY,
+        ),
       }),
     ]
   },

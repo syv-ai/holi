@@ -1,5 +1,6 @@
 /**
- * New task, from the toolbar or a column's +: a title, a description, and the
+ * New task, from the toolbar or a column's +: a title, a description written
+ * as a note is (`NoteField`: its markdown is the task file's body), and the
  * task's fields as a row of chips (`TaskFields`). Written in one create, one
  * file, in the chosen project's folder (the vault root without one). Private
  * unless Sharing says otherwise, as every new task is (docs/features/tasks.md).
@@ -18,7 +19,7 @@ import {
 } from '@/components/ui/dialog'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
+import { NoteField } from '@/features/documents/note-field'
 import { TaskFields, type TaskFieldValues } from './task-fields'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
@@ -60,6 +61,8 @@ export function NewTaskDialog({
   const [title, setTitle] = useState('')
   const vim = useVimField('new-task-title', title)
   const [description, setDescription] = useState('')
+  // A cleared draft starts a new description editor, which holds its own text.
+  const [draft, setDraft] = useState(0)
   const [fields, setFields] = useState(() => emptyDraft(defaultStatus, defaultFolder))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -79,6 +82,7 @@ export function NewTaskDialog({
     if (open && !wasOpen.current) {
       setTitle('')
       setDescription('')
+      setDraft((current) => current + 1)
       setFields(emptyDraft(defaultStatus, defaultFolder))
       setError(null)
       edited.current = false
@@ -91,12 +95,13 @@ export function NewTaskDialog({
   const reset = () => {
     setTitle('')
     setDescription('')
+    setDraft((current) => current + 1)
     setFields(emptyDraft(defaultStatus, defaultFolder))
     setError(null)
   }
 
   const submit = async () => {
-    if (title.trim() === '') return
+    if (busy || title.trim() === '') return
     setBusy(true)
     setError(null)
     const { status, folder, assignees, tags, priority, due, start, estimate, shared } = fields
@@ -181,19 +186,16 @@ export function NewTaskDialog({
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="new-task-description" className="sr-only">
-                Description
-              </FieldLabel>
-              <Textarea
-                id="new-task-description"
-                value={description}
-                {...vim.vimFieldProps}
-                onChange={(event) => {
+              <NoteField
+                key={draft}
+                label="Description"
+                defaultValue={description}
+                placeholder="Add a description, @ to mention someone"
+                onChange={(markdown) => {
                   edited.current = true
-                  setDescription(event.target.value)
+                  setDescription(markdown)
                 }}
-                placeholder="Add a description (optional)"
-                className="min-h-24"
+                onSubmit={() => void submit()}
               />
             </Field>
             <TaskFields

@@ -67,7 +67,13 @@ needs two projects is two vaults.
   takes focus; Filter and Sort open their menus, and once either is set its icon is followed by
   its value (`Due date`, `ada +1`). On the right are the people tasks are assigned to, the layout
   menu and **New task**: a title, a description and the task's fields as a row of chips; the new
-  task opens beside the board. The layout, search, filter and sort are kept for the session, so
+  task opens beside the board. The description is written as a note is: a small note editor
+  (`NoteField`) with the note's formatting, its markdown and `[[wiki-links]]`, and `@` to name a
+  vault member, without the slash menu or block handles. It grows with its text up to a cap,
+  then scrolls. Enter is a new line and ⌘Enter creates. Its markdown is the task file's body,
+  the same text a note would write. A name written there is text for the reader: it does not
+  assign the task, and it notifies no one, since mentions reach people only from
+  [comments](note-comments.md). The layout, search, filter and sort are kept for the session, so
   leaving the Board and coming back finds them as they were.
 - **A task's fields** (`task-fields.tsx`): status, assignees, priority, start and due date,
   labels (`tags`), project, estimate and sharing, one list drawn as a row of chips in New task and
@@ -109,6 +115,9 @@ needs two projects is two vaults.
 - `apps/desktop/src/renderer/src/state/planning.ts`: the statuses file, loaded once; the view's
   layout, filter and sort; the Board's hidden columns, per vault.
 - `apps/desktop/src/renderer/src/lib/planning.ts`: filtering, sorting, grouping, progress.
+- `apps/desktop/src/renderer/src/features/documents/note-field.tsx`: the description's editor,
+  the note editor's preset (`createNoteFieldExtensions`) with `@` for a member
+  (`member-mention.tsx`).
 - `apps/desktop/src/renderer/src/features/planning/`: the view (`planning-view.tsx`), Stats
   (`planning-stats.tsx`, `progress-stats.tsx`, `activity-timeline.tsx`), the toolbar, the New task
   dialog, the task field chips (`task-fields.tsx`) and a card's menu (`use-task-menu.tsx`); `board/` (ReUI's `kanban-board-4`) and

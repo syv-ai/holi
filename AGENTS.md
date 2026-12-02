@@ -312,7 +312,8 @@ Gotchas of a fresh checkout or worktree that no file states.
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `TooltipContent`'s rich form (`title`, `shortcut`, `body`) and its `text-sm` padding;
   the `Toaster`'s status-coloured icons, padding and borderless surface;
-  `motion-reduce` on `Skeleton` and `Spinner`; the scroll fade on `CommandList`; ReUI
+  `motion-reduce` on `Skeleton` and `Spinner`; the scroll fade on `CommandList`; `InputGroup`'s
+  height following a `contenteditable` control as it follows a textarea (`NoteField`); ReUI
   `KanbanBoard` variant `row`, `FramePanel` `flush`, `TreeItem` `arrived`, the data grid's
   `tableLayout.edgeInset`; the event calendar's gridlines, one `--ec-grid-line` token (the
   theme's `--divider`, muted) set on its root and read by the time grid, month and resource
