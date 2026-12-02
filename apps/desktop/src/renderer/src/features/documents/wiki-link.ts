@@ -53,7 +53,7 @@ export const WikiLink = Node.create<WikiLinkOptions>({
       mergeAttributes(HTMLAttributes, {
         'data-wiki-link': node.attrs.target,
         class:
-          'text-primary cursor-pointer rounded-sm underline decoration-current/30 underline-offset-2 hover:decoration-current',
+          'text-brand cursor-pointer rounded-sm underline decoration-current/30 underline-offset-2 hover:decoration-current',
       }),
       node.attrs.label ?? node.attrs.target,
     ]
@@ -119,7 +119,7 @@ export const WikiLink = Node.create<WikiLinkOptions>({
       const dom = document.createElement('span')
       dom.dataset.wikiLink = node.attrs.target
       dom.className =
-        'text-primary cursor-pointer rounded-sm underline decoration-current/30 underline-offset-2 hover:decoration-current'
+        'text-brand cursor-pointer rounded-sm underline decoration-current/30 underline-offset-2 hover:decoration-current'
       dom.textContent = node.attrs.label ?? node.attrs.target
       dom.addEventListener('mousedown', (event) => {
         event.preventDefault()
