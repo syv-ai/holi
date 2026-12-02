@@ -49,3 +49,12 @@ export function fileSize(bytes: number): string {
   }
   return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
 }
+
+/** A local part that takes no replies: no-reply, do-not-reply, a mailer daemon, notifications. */
+const NO_REPLY = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|notifications?)$/i
+
+/** Whether an address is one nobody reads, so a reply to everyone on it is pointless. */
+export function isNoReply(email: string): boolean {
+  const at = email.lastIndexOf('@')
+  return NO_REPLY.test(at === -1 ? email : email.slice(0, at))
+}
