@@ -9,8 +9,8 @@ describe('Google Calendar shell registration', () => {
     expect(googleRenderer.sidebarApps?.find(({ id }) => id === 'calendar')?.render).toBe(
       CalendarView,
     )
-    expect(googleRenderer.surfaces?.map(({ kind }) => kind)).not.toContain('agenda')
-    expect(googleRenderer.rail?.map(({ surface }) => surface)).not.toContain('agenda')
+    expect((googleRenderer.surfaces ?? []).map(({ kind }) => kind)).not.toContain('agenda')
+    expect((googleRenderer.rail ?? []).map(({ surface }) => surface)).not.toContain('agenda')
     expect(googleRenderer.info.settings?.map(({ key }) => key)).not.toContain('agendaView')
   })
 })
