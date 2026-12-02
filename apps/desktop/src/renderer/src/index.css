@@ -37,13 +37,16 @@
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
   --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* The sidebar's other tokens point at the page's, which a vault theme can
+     set: published shadcn hard-codes them, so a themed vault kept shadcn's
+     blue `sidebar-primary` on every resize rail and active row. */
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 [data-theme='dark'] {
   --background: oklch(0.145 0 0);
@@ -66,13 +69,6 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
   --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 /* ReUI's status colours (Badge, Alert). */
@@ -220,6 +216,34 @@
   --text-base--line-height: 1.375rem;
   --text-lg: 1rem;
   --text-lg--line-height: 1.5rem;
+}
+
+/* Type roles: what a piece of text IS, with its size, weight and colour in
+   one name. Text picks a role rather than assembling `text-xs font-medium
+   text-muted-foreground` by hand, which is how six near-identical captions
+   came about. A role's colour is a default: a parent that sets the colour
+   (a destructive menu row, a selected item) still wins with its own class.
+   docs/ui-system.md#type has the rule and its exceptions. */
+@utility type-title {
+  @apply text-lg font-semibold tracking-tight text-foreground;
+}
+@utility type-heading {
+  @apply text-base font-semibold text-foreground;
+}
+/* A section's name above its rows: Files, Sessions, a settings group. */
+@utility type-eyebrow {
+  @apply text-xs font-semibold text-muted-foreground;
+}
+@utility type-body {
+  @apply text-sm text-foreground;
+}
+/* Secondary text in a row or a field's label: a path, a count, a hint. */
+@utility type-label {
+  @apply text-sm text-muted-foreground;
+}
+/* Meta: a timestamp, a size, a footnote. */
+@utility type-caption {
+  @apply text-xs text-muted-foreground;
 }
 
 @theme inline {
