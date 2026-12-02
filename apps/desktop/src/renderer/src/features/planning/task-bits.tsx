@@ -4,14 +4,7 @@
  * table say a task's facts the same way.
  */
 import type { ComponentProps } from 'react'
-import {
-  isPrivateTask,
-  PROJECT_STATUSES,
-  type Priority,
-  type Project,
-  type StatusCategory,
-  type StatusDef,
-} from '@holi/shared'
+import { isPrivateTask, type Priority, type StatusCategory, type StatusDef } from '@holi/shared'
 import {
   CalendarDaysIcon,
   CircleCheckIcon,
@@ -26,6 +19,7 @@ import {
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/cn'
 import { priorityName, shortDate } from '@/lib/planning'
 
@@ -61,9 +55,11 @@ const PRIORITY_VARIANT: Record<Priority, ComponentProps<typeof Badge>['variant']
   low: 'secondary',
 }
 
-export function PriorityBadge({ priority }: { priority: Priority }) {
+type BadgeSize = ComponentProps<typeof Badge>['size']
+
+export function PriorityBadge({ priority, size }: { priority: Priority; size?: BadgeSize }) {
   return (
-    <Badge variant={PRIORITY_VARIANT[priority]}>
+    <Badge variant={PRIORITY_VARIANT[priority]} size={size}>
       <FlagIcon aria-hidden="true" />
       {priorityName(priority)}
     </Badge>
@@ -110,11 +106,21 @@ export function EstimateBadge({ estimate }: { estimate: string }) {
   )
 }
 
-export function TagBadges({ tags }: { tags: readonly string[] }) {
+/** A label's colour: categorical identity, the same for a label wherever it
+ *  shows and on every machine, because it follows from the name. */
+const TAG_HUES = ['amber', 'lime', 'teal', 'cyan', 'indigo', 'purple', 'fuchsia', 'rose'] as const
+
+function tagHue(tag: string): (typeof TAG_HUES)[number] {
+  let hash = 0
+  for (const char of tag) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return TAG_HUES[hash % TAG_HUES.length]!
+}
+
+export function TagBadges({ tags, size }: { tags: readonly string[]; size?: BadgeSize }) {
   return (
     <>
       {tags.map((tag) => (
-        <Badge key={tag} variant="secondary">
+        <Badge key={tag} size={size} hue={tagHue(tag)}>
           {tag}
         </Badge>
       ))}
@@ -124,28 +130,23 @@ export function TagBadges({ tags }: { tags: readonly string[] }) {
 
 /** A private task's mark beside its title: the file is `.local.`, on this
  *  machine only (docs/features/tasks.md). Nothing for a shared one. */
-export function PrivateMark({ path }: { path: string }) {
+export function PrivateMark({ path, className }: { path: string; className?: string }) {
   if (!isPrivateTask(path)) return null
   return (
-    <span data-private-task className="text-muted-foreground inline-flex shrink-0">
-      <LockIcon className="size-3.5" aria-hidden="true" />
-      <span className="sr-only">, private</span>
-    </span>
-  )
-}
-
-const PROJECT_STATUS_VARIANT = {
-  planning: 'secondary',
-  active: 'info',
-  'at-risk': 'warning',
-  'on-hold': 'secondary',
-  complete: 'success',
-} as const
-
-export function ProjectStatusBadge({ status }: { status: Project['status'] }) {
-  return (
-    <Badge variant={PROJECT_STATUS_VARIANT[status]}>
-      {PROJECT_STATUSES.find((s) => s.id === status)?.name ?? status}
-    </Badge>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          data-private-task
+          className={cn('text-muted-foreground inline-flex shrink-0', className)}
+        >
+          <LockIcon className="size-3.5" aria-hidden="true" />
+          <span className="sr-only">, private</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent
+        title="Private"
+        body="On this machine only: it never syncs, so teammates do not see it."
+      />
+    </Tooltip>
   )
 }

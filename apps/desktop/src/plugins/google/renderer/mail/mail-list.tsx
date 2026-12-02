@@ -473,9 +473,21 @@ export function MailList({
             }
           : null
       : null
-  useErrorToast('mail-partial', partial?.message ?? null, {
+  const showPartialError = useErrorToast('mail-partial', partial?.message ?? null, {
     tone: partial?.tone,
-    action: partial === null ? undefined : { label: partial.label, onClick: partial.retry },
+    action:
+      partial === null
+        ? undefined
+        : {
+            label: partial.label,
+            onClick: () => {
+              void Promise.resolve(partial.retry()).finally(() => {
+                // Sonner dismisses action toasts. Re-show the still-current
+                // warning after the retry has published its result.
+                showPartialError()
+              })
+            },
+          },
   })
 
   const body = (() => {
@@ -605,6 +617,7 @@ export function MailList({
                 thread={displayed}
                 actions={threadActions}
                 onOpen={() => mail.openThread(thread)}
+                visible={visible}
               >
                 <MailItem
                   thread={displayed}

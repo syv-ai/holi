@@ -44,6 +44,7 @@ import { createCapabilityRegistry } from './capabilities/registry'
 import { noCoreServices, type UiReport } from './capabilities/services'
 import { buildLinkGraph, scanBackrefs, scanBackrefsMany, scanLinks } from './vault/backrefs'
 import { fileHistory, type FileHistory } from './vault/file-facts'
+import { existingFiles, feedEntries, readActivityLog, type FeedEntry } from './vault/activity-feed'
 import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
 import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
 import { subscriptionChanges } from './vault/subscription-changes'
@@ -65,6 +66,7 @@ import {
 import { GitHubApiError, type Contributor, type Repo } from './github/api'
 import type { DeviceFlow } from './github/device-flow'
 import { createMembersCache, type MembersCache } from './github/members-cache'
+import { createCommitAuthors } from './github/commit-authors'
 import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
@@ -305,6 +307,9 @@ export interface RouterDeps {
   /** The bottom panel's shells (`terminal/terminals.ts`). Optional: absent,
    *  a terminal cannot be opened. */
   terminals?: Terminals
+  /** GitHub named the account behind more of `remote`'s commits: the activity
+   *  feed reads differently now. Optional: absent, nobody is told. */
+  onCommitAuthors?: (remote: string) => void
 }
 
 /** Whether a clone carries the `.holi/vault` marker — i.e. it is a Holi vault
@@ -454,6 +459,8 @@ function deleteManyInput(raw: unknown): { remote: string; paths: string[]; folde
 /** Home's feed: this many commits, and this many of each one's files. */
 const ACTIVITY_LIMIT = 12
 const ACTIVITY_FILES = 5
+/** Commits the activity popover reads: a day or two of a busy vault. */
+const FEED_COMMITS = 100
 
 export function createRouter(deps: RouterDeps) {
   const now = deps.now ?? (() => new Date().toISOString())
@@ -486,6 +493,7 @@ export function createRouter(deps: RouterDeps) {
     })
   const members =
     deps.members ?? createMembersCache((remote) => deps.session.api.collaborators(remote))
+  const commitAuthors = createCommitAuthors((remote) => deps.session.api.commitAccounts(remote))
   const subscriptions =
     deps.userData === undefined
       ? null
@@ -816,6 +824,7 @@ export function createRouter(deps: RouterDeps) {
       await deps.session.signOut()
       // Another account may see other members, or none.
       members.forget()
+      commitAuthors.forget()
       return { ok: true as const }
     }),
   })
@@ -1518,9 +1527,19 @@ export function createRouter(deps: RouterDeps) {
         const rel = safe(input.path)
         await guardScratchpadLink(root, rel)
         const abs = absPathFor(root, rel)
-        const text = await readFile(abs, 'utf8').catch(() => null)
-        if (text === null) throw new TRPCError({ code: 'NOT_FOUND', message: input.path })
-        return text
+        try {
+          return await readFile(abs, 'utf8')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            throw new TRPCError({ code: 'NOT_FOUND', message: `not found: ${rel}` })
+          }
+          const code = (error as NodeJS.ErrnoException).code
+          throw new TRPCError({
+            code: 'INTERNAL_SERVER_ERROR',
+            message: `cannot read ${rel}${typeof code === 'string' ? ` (${code})` : ''}`,
+            cause: error,
+          })
+        }
       }),
 
     /**
@@ -1588,7 +1607,7 @@ export function createRouter(deps: RouterDeps) {
       }),
 
     write: vaultMutation
-      .input(fields({ remote: 'string', path: 'string', text: 'string' }))
+      .input(fields({ remote: 'string', path: 'string', text: 'string', mustExist: 'boolean?' }))
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
@@ -1598,7 +1617,19 @@ export function createRouter(deps: RouterDeps) {
         await withFileLock(await lockPath(root, rel), async () => {
           await guardScratchpadLink(root, rel)
           mdxDiagnostics.invalidatePath(input.remote, rel)
-          await writeAtomic(root, rel, input.text)
+          const assertExists = async () => {
+            if (!input.mustExist) return
+            try {
+              await lstat(absPathFor(root, rel))
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+              throw new TRPCError({
+                code: 'NOT_FOUND',
+                message: `document no longer exists; not recreated: ${rel}`,
+              })
+            }
+          }
+          await writeAtomic(root, rel, input.text, assertExists)
         })
         return { ok: true as const }
       }),
@@ -2053,6 +2084,30 @@ export function createRouter(deps: RouterDeps) {
         )
       },
     ),
+
+    /** Who changed what lately, for the sidebar's activity popover
+     *  (docs/features/activity.md). Answers at once with the accounts already
+     *  known; when GitHub then names more, `onCommitAuthors` says so. */
+    feed: t.procedure.query(async (): Promise<FeedEntry[]> => {
+      const active = activeOrThrow()
+      const { remote, repo } = active
+      const commits = await readActivityLog(repo.root, FEED_COMMITS)
+      if (deps.session.token() !== null) {
+        const wanted = commits.flatMap((c) => c.people.map((p) => ({ sha: c.sha, email: p.email })))
+        void commitAuthors.learn(remote, wanted).then((learned) => {
+          if (learned) deps.onCommitAuthors?.(remote)
+        })
+      }
+      const present = await existingFiles(
+        repo.root,
+        commits.flatMap((c) => c.files.map((f) => f.path)),
+      )
+      return feedEntries(
+        commits,
+        (sha, email) => commitAuthors.identify(remote, sha, email),
+        (path) => present.has(path),
+      )
+    }),
 
     /** The paths one commit changed — the file list beside a commit's diff. */
     changed: t.procedure

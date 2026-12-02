@@ -1,6 +1,7 @@
 /**
  * Pure updater state and check scheduling (docs/features/updates.md).
- * Keep a found or downloading update when checks overlap.
+ * Keep a found or downloading update when checks overlap; a newer release
+ * found while one is ready supersedes it.
  */
 
 type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready'
@@ -43,7 +44,8 @@ export interface UpdateStatus {
   /** The running version. */
   version: string
   state: UpdateState
-  /** The version found, from `available` until it is installed. */
+  /** The version found, from `available` until it is installed; once `ready`,
+   *  the version downloaded, which is the one an install installs. */
   availableVersion: string | null
   /** 0-100 while downloading, else null. */
   percent: number | null
@@ -59,7 +61,7 @@ export type UpdateEvent =
   | { type: 'available'; version: string }
   | { type: 'not-available' }
   | { type: 'progress'; percent: number }
-  | { type: 'downloaded' }
+  | { type: 'downloaded'; version: string }
   | { type: 'error'; message: string }
 
 /**
@@ -96,6 +98,11 @@ function settled(state: UpdateState): boolean {
   return state === 'available' || state === 'downloading' || state === 'ready'
 }
 
+/** An update is being fetched: a check would only re-announce it. */
+function fetching(state: UpdateState): boolean {
+  return state === 'available' || state === 'downloading'
+}
+
 function clampPercent(percent: number): number {
   if (!Number.isFinite(percent)) return 0
   return Math.max(0, Math.min(100, Math.round(percent)))
@@ -112,16 +119,24 @@ export function reduce(status: UpdateStatus, event: UpdateEvent, now: number): U
         lastError: null,
       }
 
-    case 'available':
+    case 'available': {
+      // electron-updater re-announces a release it is already downloading or
+      // holds. A different one while ready supersedes the held download: it is
+      // fetched at once, and an install installs only the latest download.
+      const superseded = status.state === 'ready' && event.version !== status.availableVersion
       return {
         ...status,
-        // electron-updater re-announces a release it is already downloading.
-        state:
-          status.state === 'downloading' || status.state === 'ready' ? status.state : 'available',
+        state: superseded
+          ? 'downloading'
+          : status.state === 'downloading' || status.state === 'ready'
+            ? status.state
+            : 'available',
         availableVersion: event.version,
+        percent: superseded ? null : status.percent,
         lastCheckAt: now,
         checkStartedAt: null,
       }
+    }
 
     case 'not-available':
       if (settled(status.state)) return { ...status, lastCheckAt: now, checkStartedAt: null }
@@ -143,7 +158,14 @@ export function reduce(status: UpdateStatus, event: UpdateEvent, now: number): U
       }
 
     case 'downloaded':
-      return { ...status, state: 'ready', percent: 100, checkStartedAt: null, lastError: null }
+      return {
+        ...status,
+        state: 'ready',
+        availableVersion: event.version,
+        percent: 100,
+        checkStartedAt: null,
+        lastError: null,
+      }
 
     case 'error':
       return {
@@ -166,7 +188,8 @@ export function reduce(status: UpdateStatus, event: UpdateEvent, now: number): U
 
 /**
  * Whether to run a check now. A person's "Check now" skips the cooldown, since
- * someone is waiting on it; nothing skips an update already in hand.
+ * someone is waiting on it. Nothing checks over an update being fetched; a
+ * ready one keeps checking, so a newer release replaces it before install.
  */
 export function shouldCheck(
   status: UpdateStatus,
@@ -175,10 +198,9 @@ export function shouldCheck(
 ): boolean {
   if (!status.supported) return false
   if (source === 'background' && !status.enabled) return false
-  if (settled(status.state)) return false
-  if (status.state === 'checking') {
-    return status.checkStartedAt !== null && now - status.checkStartedAt >= CHECK_STALE_MS
-  }
+  if (fetching(status.state)) return false
+  // A check in flight, over a ready update too, blocks another until stale.
+  if (status.checkStartedAt !== null) return now - status.checkStartedAt >= CHECK_STALE_MS
   if (source === 'user') return true
   return status.lastCheckAt === null || now - status.lastCheckAt >= CHECK_COOLDOWN_MS
 }

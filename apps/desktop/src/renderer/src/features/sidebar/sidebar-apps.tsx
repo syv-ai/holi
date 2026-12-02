@@ -1,5 +1,5 @@
 import { atom, useAtomValue } from 'jotai'
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { AppWindowIcon, SquareKanbanIcon } from 'lucide-react'
 
 import {
@@ -75,13 +75,16 @@ function SidebarAppItem({
 
 const APP_ORDER = ['Mail', 'Calendar', 'Board', 'Apps', 'Meetings'] as const
 
-/** The app destinations and tab views, in one stable order in either sidebar mode. */
+/** The app destinations and tab views, in one stable order in either sidebar
+ *  mode, after `lead` (the front page). */
 export function SidebarApps({
+  lead,
   activeId,
   activeApp,
   onOpen,
   onOpenApp,
 }: {
+  lead?: ReactNode
   activeId: string | null
   activeApp: string | null
   onOpen: (id: string) => void
@@ -103,6 +106,7 @@ export function SidebarApps({
 
   return (
     <SidebarMenu layout="wrap">
+      {lead}
       {APP_ORDER.map((name) => {
         const app = appByName.get(name)
         if (app !== undefined) {

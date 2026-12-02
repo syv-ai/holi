@@ -142,6 +142,20 @@ export function groupByStatus(
   return groups
 }
 
+/**
+ * The board's columns: the vault's statuses, less the ones this person hid,
+ * in the vault's order. An id the vault no longer lists hides nothing, and a
+ * set that would hide every column shows them all: a board is never empty
+ * because of a preference.
+ */
+export function boardColumns(
+  statuses: readonly StatusDef[],
+  hidden: readonly string[],
+): readonly StatusDef[] {
+  const shown = statuses.filter((s) => !hidden.includes(s.id))
+  return shown.length > 0 ? shown : statuses
+}
+
 export interface ProgressSummary {
   total: number
   done: number
@@ -191,6 +205,13 @@ export function comingUp(
 
 /** Whole days from `today` to the day of `stamp`: negative once past, null
  *  for a stamp that is not a date. */
+/** A stamp's day as a local Date, for a calendar. */
+export function stampDay(stamp: string | undefined): Date | undefined {
+  const match = stamp?.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!match) return undefined
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+}
+
 export function daysUntil(today: string, stamp: string): number | null {
   const from = parseDate(today)
   const day = stampDate(stamp)

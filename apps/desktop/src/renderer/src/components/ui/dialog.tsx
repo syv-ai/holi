@@ -42,7 +42,8 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        // Holi: fades on the house motion (docs/ui-system.md, Motion).
+        "fixed inset-0 isolate z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs data-open:motion-in-fade data-closed:motion-out-fade",
         className
       )}
       {...props}
@@ -63,8 +64,9 @@ function DialogContent({
   /** `flush` drops the padding and gap, for content that draws its own edges. */
   variant?: "default" | "flush"
   /** The width from `sm` up, for a dialog whose width is chosen at runtime
-   *  (a plugin's, by the size it asked for). */
-  size?: "default" | "md" | "lg" | "3xl" | "6xl" | "media"
+   *  (a plugin's, by the size it asked for). `tall` is a palette's: a fixed
+   *  height near two thirds of the window, which its column fills. */
+  size?: "default" | "md" | "lg" | "3xl" | "6xl" | "media" | "tall"
   /** Keep the header visible while a constrained body scrolls. */
   scrollable?: boolean
 }) {
@@ -75,8 +77,10 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        data-size={size}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          // Holi: grows from its centre and shrinks back on the house motion (docs/ui-system.md, Motion).
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm data-open:motion-in-origin data-closed:motion-out-origin",
           variant === "flush" && "gap-0 p-0",
           size === "md" && "sm:max-w-md",
           size === "lg" && "sm:max-w-lg",
@@ -84,7 +88,9 @@ function DialogContent({
           size === "6xl" && "sm:max-w-6xl",
           size === "media" &&
             "sm:max-w-6xl max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden",
-          scrollable && "h-[min(40rem,calc(100dvh-2rem))] grid-rows-[auto_minmax(0,1fr)] overflow-hidden",
+          size === "tall" &&
+            "flex h-[clamp(20rem,65dvh,48rem)] max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-xl",
+          scrollable && "max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden",
           className
         )}
         {...props}

@@ -33,16 +33,6 @@ import {
 } from './document-figure'
 import { RICH_TEXT_TABLE_SLASH_ITEM } from './rich-text-table'
 import { useShortcutLabel } from '@/composites/shortcut-keys'
-import {
-  RefreshCwIcon,
-  CopyIcon,
-  ArrowUpIcon,
-  ArrowDownIcon,
-  Trash2Icon,
-  CheckIcon,
-  HashIcon,
-  CaptionsIcon,
-} from 'lucide-react'
 import { useCopied } from '../use-copied'
 
 const TURN_INTO_IDS = new Set([
@@ -198,34 +188,27 @@ export function RichTextBlockMenuItems({
         <DropdownMenuLabel>{BLOCK_TITLES.get(menu.kind) ?? 'Block'}</DropdownMenuLabel>
         {menu.kind === 'image' ? (
           <DropdownMenuItem onClick={() => addImageCaption(editor, menu.pos)}>
-            <CaptionsIcon aria-hidden="true" />
             Add caption
           </DropdownMenuItem>
         ) : null}
         {menu.kind === 'code-block' ? (
           <DropdownMenuItem onClick={() => addCodeCaption(editor, menu.pos)}>
-            <CaptionsIcon aria-hidden="true" />
             Add caption
           </DropdownMenuItem>
         ) : null}
         {menu.kind === 'documentFigure' ? (
           <>
             <DropdownMenuItem onClick={() => focusCodeCaption(editor, menu.pos)}>
-              <CaptionsIcon aria-hidden="true" />
               Edit caption
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => removeCodeCaption(editor, menu.pos)}>
-              <CaptionsIcon aria-hidden="true" />
               Remove caption
             </DropdownMenuItem>
           </>
         ) : null}
         {menu.allowed.length ? (
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <RefreshCwIcon aria-hidden="true" />
-              Turn Into
-            </DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger>Turn Into</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               <DropdownMenuRadioGroup
                 value={menu.kind}
@@ -251,17 +234,14 @@ export function RichTextBlockMenuItems({
           </DropdownMenuSub>
         ) : null}
         <DropdownMenuItem onClick={() => runOnBlock(duplicateBlock)}>
-          <CopyIcon aria-hidden="true" />
           Duplicate
           <MenuShortcut keys={['shift', 'alt', '↓']} />
         </DropdownMenuItem>
         <DropdownMenuItem disabled={!menu.canUp} onClick={() => runOnBlock(moveBlockUp)}>
-          <ArrowUpIcon aria-hidden="true" />
           Move Up
           <MenuShortcut keys={['mod', 'shift', '↑']} />
         </DropdownMenuItem>
         <DropdownMenuItem disabled={!menu.canDown} onClick={() => runOnBlock(moveBlockDown)}>
-          <ArrowDownIcon aria-hidden="true" />
           Move Down
           <MenuShortcut keys={['mod', 'shift', '↓']} />
         </DropdownMenuItem>
@@ -271,18 +251,12 @@ export function RichTextBlockMenuItems({
             onSelect={(event) => event.preventDefault()}
             onClick={() => void copy('heading-link', headingLink())}
           >
-            {copied === 'heading-link' ? (
-              <CheckIcon aria-hidden="true" />
-            ) : (
-              <HashIcon aria-hidden="true" />
-            )}
             {copied === 'heading-link' ? 'Copied' : 'Copy link to heading'}
           </DropdownMenuItem>
         ) : null}
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuItem variant="destructive" onClick={removeBlock}>
-        <Trash2Icon aria-hidden="true" />
         Delete
       </DropdownMenuItem>
     </>

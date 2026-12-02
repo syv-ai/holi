@@ -71,6 +71,9 @@ const BY_EXT: Record<string, Lang> = {
   kt: lang('kotlin'),
   kts: lang('kotlin'),
   less: lang('less'),
+  // Coloured by Shiki, as the file editor colours everything (`code-look.ts`):
+  // its grammar reads MDX's components and imports, CodeMirror's markdown does not.
+  mdx: lang('mdx'),
   mjs: lang('javascript', 'javascript'),
   mts: lang('typescript'),
   patch: lang('diff'),

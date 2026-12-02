@@ -12,8 +12,10 @@ import {
 } from '@/components/ui/sidebar'
 import { runningPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
+import { activeSurfaceIdAtom } from '@/state/surfaces'
 import type { Move } from '@/lib/tree-actions'
 import { SidebarApps } from './sidebar-apps'
+import { FrontPageButton } from './front-page-button'
 import { railTooltip } from './rail-tooltip'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
@@ -34,6 +36,7 @@ export function AppSidebar({
   onToggle,
   activeApp,
   onOpenApp,
+  onOpenFrontPage,
 }: {
   /** The open tab: a vault path, or the board. */
   activeId: string | null
@@ -47,8 +50,11 @@ export function AppSidebar({
   onToggle: () => void
   activeApp: string | null
   onOpenApp: (id: string) => void
+  /** The front page forward, or beside what is in front (`useFrontPage`). */
+  onOpenFrontPage: (beside: boolean) => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
+  const activeAgentTabId = useAtomValue(activeSurfaceIdAtom('agent'))
   const { isMobile } = useSidebar()
   const running = useAtomValue(runningPluginsAtom)
   const agentsMode = running.find((plugin) => plugin.agentsMode)?.agentsMode
@@ -62,7 +68,11 @@ export function AppSidebar({
             <SidebarMenu className="mt-2">
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  tooltip={railTooltip('New document', undefined, 'document.new')}
+                  tooltip={railTooltip(
+                    'New document',
+                    undefined,
+                    activeAgentTabId !== null ? undefined : 'document.new',
+                  )}
                   onClick={onNewDocument}
                   aria-label="New document"
                   variant="fill"
@@ -89,6 +99,7 @@ export function AppSidebar({
         </SidebarContent>
         <SidebarFooter>
           <SidebarApps
+            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
             activeId={activeId}
             activeApp={activeApp}
             onOpen={onOpen}
@@ -116,7 +127,9 @@ export function AppSidebar({
         </SidebarHeader>
       ) : null}
       <SidebarContent className="min-h-0">
-        <div className="flex shrink-0 flex-col gap-3 px-2 py-3">
+        {/* 4px around the 48px vault row: 56px, the document header's
+            height, so the two centre on one line. */}
+        <div className="flex shrink-0 flex-col gap-3 px-2 py-1">
           <VaultSwitcher onAddVault={onAddVault} />
           {agentsMode?.navigation ? <agentsMode.navigation /> : null}
         </div>
@@ -140,7 +153,7 @@ export function AppSidebar({
                     />
                   </div>
                 </ResizablePanel>
-                <ResizableHandle variant="primary" />
+                <ResizableHandle variant="grip" />
                 <ResizablePanel id="sessions" minSize={96} className="min-h-0">
                   <div className="flex h-full min-h-0 flex-col overflow-hidden">
                     <agentsMode.sidebar />
@@ -163,6 +176,7 @@ export function AppSidebar({
       </SidebarContent>
       <SidebarFooter>
         <SidebarApps
+          lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
           activeId={activeId}
           activeApp={activeApp}
           onOpen={onOpen}

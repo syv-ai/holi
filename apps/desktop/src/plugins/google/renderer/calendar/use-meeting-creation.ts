@@ -3,6 +3,7 @@
  * exclusively an explicit button action, with the submitted payload frozen. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { googleCap } from '../google-cap'
+import { toast } from 'sonner'
 import { messageOf } from '../google-errors'
 
 type MeetingInput = Parameters<typeof googleCap.createMeeting>[1]
@@ -20,7 +21,8 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
   const [supported, setSupported] = useState(false)
   const [operation, setOperation] = useState<MeetingOperation | null>(null)
   const [submitted, setSubmitted] = useState<MeetingInput | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  /** Reading the options failed: the form offers Retry, the toast says why. */
+  const [failed, setFailed] = useState(false)
   const live = useRef(false)
   const flight = useRef(false)
   const loadEpoch = useRef(0)
@@ -35,7 +37,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
     const epoch = ++loadEpoch.current
     const current = () => live.current && epoch === loadEpoch.current
     setLoading(true)
-    setError(null)
+    setFailed(false)
     try {
       const state = await googleCap.meetingState(remote, { sub })
       if (!current()) return
@@ -45,7 +47,10 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
       setSubmitted(state.operation?.input ?? null)
       operationId.current = state.operation?.input.operation ?? null
     } catch (err) {
-      if (current()) setError(messageOf(err, 'Could not read meeting options.'))
+      if (current()) {
+        setFailed(true)
+        toast.error(messageOf(err, 'Could not read meeting options.'))
+      }
     } finally {
       if (current()) setLoading(false)
     }
@@ -65,7 +70,6 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
     flight.current = true
     loadEpoch.current += 1
     setBusy(true)
-    setError(null)
     operationId.current ??= crypto.randomUUID()
     const input = submitted ?? { ...fields, sub, operation: operationId.current }
     setSubmitted(input)
@@ -76,7 +80,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
       if (result.accepted) onCreatedRef.current()
     } catch (err) {
       if (!live.current) return
-      setError(messageOf(err, 'Could not create the meeting. Check status before retrying.'))
+      toast.error(messageOf(err, 'Could not create the meeting. Check status before retrying.'))
       // A refusal before journalling may be edited; a persisted intent may not.
       try {
         const state = await googleCap.meetingState(remote, { sub })
@@ -99,7 +103,6 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
     flight.current = true
     loadEpoch.current += 1
     setBusy(true)
-    setError(null)
     try {
       const result = await googleCap.checkMeeting(remote, { sub })
       if (!live.current) return
@@ -108,7 +111,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
       setSubmitted(result?.input ?? null)
       if (result?.accepted) onCreatedRef.current()
     } catch (err) {
-      if (live.current) setError(messageOf(err, 'Could not check the meeting.'))
+      if (live.current) toast.error(messageOf(err, 'Could not check the meeting.'))
     } finally {
       flight.current = false
       if (live.current) setBusy(false)
@@ -124,7 +127,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
       await googleCap.finishMeeting(remote, { sub, operation: operation.input.operation })
       if (live.current) close()
     } catch (err) {
-      if (live.current) setError(messageOf(err, 'Could not dismiss the meeting.'))
+      if (live.current) toast.error(messageOf(err, 'Could not dismiss the meeting.'))
     } finally {
       flight.current = false
       if (live.current) setBusy(false)
@@ -137,7 +140,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
     supported,
     operation,
     submitted,
-    error,
+    failed,
     load,
     submit,
     check,

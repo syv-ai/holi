@@ -21,6 +21,7 @@ other rather than repeating each other.
 | -------------------------------------------------- | ------------------------------------------------------------------------ |
 | [vaults-sync](features/vaults-sync.md)             | Managed clones, autosave commits, pull, push, reconcile, vault git hooks |
 | [history](features/history.md)                     | A file's and a vault's history, and restoring from it                    |
+| [activity](features/activity.md)                   | Who changed what lately: the sidebar's popover of recent commits         |
 | [settings](features/settings.md)                   | `.holi/settings/app.yaml`, its schema, the settings tab                  |
 | [file-tree](features/file-tree.md)                 | The tree, folders, hidden and local files, icons                         |
 | [auth](features/auth.md)                           | GitHub sign-in, the token, collaborators, access                         |
@@ -32,7 +33,7 @@ other rather than repeating each other.
 | [holi-links](features/holi-links.md)               | `holi://` links that open a note or heading from chat or email           |
 | [graph](features/graph.md)                         | The vault's notes and links as a graph                                   |
 | [tasks](features/tasks.md)                         | Task files, the board, dates, recurrence, reminders                      |
-| [planning](features/planning.md)                   | The vault as one project: Overview, Board, List and Table                |
+| [planning](features/planning.md)                   | The vault as one project: Board, List, Table and Stats                   |
 | [daily-notes](features/daily-notes.md)             | Idempotent daily notes and their archive                                 |
 | [agent-sessions](features/agent-sessions.md)       | Background sessions, the Agents view, turn review, reconcile             |
 | [agent-config](features/agent-config.md)           | Config layering, the per-vault silo, seeded files, tools, permissions    |

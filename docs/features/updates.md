@@ -74,21 +74,38 @@ registration, which the running app made, on uninstall.
 
 **The updater** is `electron-updater` in main (`src/main/updates/updater.ts`), for packaged apps
 only. It checks ten seconds after launch, every four hours, on focus and on wake. `shouldCheck`
-(`src/main/updates/state.ts`) enforces a five-minute cooldown and stops checks once an update is
-held. electron-updater downloads it automatically; main pushes status through `updates:status` and
-`trpc.updates.*`.
+(`src/main/updates/state.ts`) enforces a five-minute cooldown and pauses checks while an update
+downloads. electron-updater downloads it automatically; main pushes status through `updates:status`
+and `trpc.updates.*`. Checks go on once an update is ready: a newer release found then supersedes
+it, its download starts at once, and the ready prompt returns for the newer version. electron-updater
+installs only its latest finished download, which nothing hands to Squirrel on macOS until the
+install (`autoInstallOnAppQuit` is off), so the version the prompt names is the one installed.
 
-**A ready update asks once.** When the window is visible and no other dialog is open, Holi shows a confirmation with **Restart now** and **Later**. The prompt waits behind another dialog and appears when it closes. Restart uses the guarded install path and stays pending while it runs; if the guard declines, the prompt stays open. **Later** dismisses this version on this release channel on this machine (`localStorage`). Escape closes the prompt temporarily; Holi offers it again the next time its native window becomes visible, or immediately for a newly ready candidate.
+**A ready update asks once.** When the window is visible and no other dialog is open, Holi shows a dialog naming the version, with its release notes under **What's new** (the same notes, loading state and Retry as Settings → Updates, in a scrolling region), a link to the release on GitHub, and **Restart now** and **Later** (`features/shell/ready-update-dialog.tsx`). Nothing is focused on open, so a stray Enter restarts nothing. The prompt waits behind another dialog and appears when it closes. Restart uses the guarded install path and stays pending while it runs; if the guard declines, the prompt stays open, and if the install fails a toast says so. **Later** dismisses this version on this release channel on this machine (`localStorage`). Escape, its close button or a click outside closes the prompt temporarily; Holi offers it again the next time its native window becomes visible, or immediately for a newly ready candidate.
 
 **Installing is a quit.** A downloaded update installs on any quit. **Restart to update** runs the
 same path as ⌘Q first: the plugins' quit questions (a busy agent session asks), then the teardown
 that flushes, commits and pushes the vault, and only then `quitAndInstall`. Declining the question
 keeps Holi open and the update ready.
 
-**Where you meet it.** The account menu (the avatar at the sidebar's foot) gains an **Updates**
-group only when there is something to do, and the avatar a dot in the brand colour while it does:
-**Restart to update** when an update is ready, try again when a download failed, the skills offer,
-and what the update on open did (`features/sidebar/account-menu.tsx`). It stays until acted on; a toast would be missed. Settings →
+**Unconfirmed cleanup keeps Holi open.** Ordinary quit and update restart share a
+single-use shutdown authorization. If teardown fails after some plugins stop, a
+native notice explains that features may be unavailable and cleanup is unconfirmed.
+**Keep Holi open** preserves the window; **Copy diagnostics** copies bounded,
+credential-redacted nested causes for investigation. Preserve editor work and check
+affected local files and processes before trying quit again. Holi neither force-exits
+nor reactivates plugins or resets ownership latches; restarting is not a proven
+repair. MDX admission stays paused after uncertain teardown, and the updater never
+installs without confirmed cleanup.
+
+**Where you meet it.** While an update is ready, the avatar at the sidebar's foot carries a dot in
+the brand colour, and its account menu opens on the version and **Restart to update**, the menu's
+one item filled in the brand (`DropdownMenuItem` `variant="primary"`). The menu also gains an
+**Updates** group when there is something else to do: try again when a download failed, the skills
+offer, and what the update on open did (`features/sidebar/account-menu.tsx`). Those do not earn the
+dot: one mark that could mean any of them would not say which, and only the ready update waits on
+a click to take effect; a failed download is tried again by the next check, and the skills offer
+waits harmlessly in the menu and in Settings → Updates. It stays until acted on; a toast would be missed. Settings →
 **Updates** shows the running version, where the updater has got to, **Check now**, and **Update
 automatically**, which turns the background checks off (stored in `userData/updates.json`). A
 person's own check ignores the cooldown and the preference. **Dev prereleases** opts this app into
@@ -99,11 +116,11 @@ version. **Release notes** are each release's GitHub notes, for the version foun
 running, shown in a dialog from their row and fetched from GitHub's releases API by tag (`v<version>`) when first shown
 (`src/main/updates/release-notes.ts`, `trpc.updates.notes`). They are Markdown, rendered as formatted
 text (headings, lists, emphasis, code, links) from `marked`'s tokens straight into React elements
-(the `MarkdownText` composite), so nothing in them ever becomes HTML: raw HTML shows as its text. A link opens
+(the `MarkdownText` composite, inside `ReleaseNotes`, which the ready dialog shares), so nothing in them ever becomes HTML: raw HTML shows as its text. A link opens
 in the browser and only when it is `http:` or `https:`; any other is shown as its words. Below them
 is a link to the release built from the tag; a version with no release, such as a local build, has
 none. GitHub not answering (offline, rate
-limited, down) is said as such and asked again on the next showing. Beside them, **Open at login**,
+limited, down) is said as such, with **Retry**, and asked again on the next showing. Beside them, **Open at login**,
 this machine's login item and the one place it is asked: Holi starts with its window loaded but out
 of sight, so the vault opens, syncs and fires its reminders from the start.
 
@@ -178,8 +195,10 @@ A dev build reports updates as unsupported.
 - `apps/desktop/src/main/updates/`: the state machine, the `electron-updater` wiring and the
   release notes
 - `apps/desktop/src/renderer/src/state/updates.ts`: the status mirror and its actions
-- `apps/desktop/src/renderer/src/features/sidebar/account-menu.tsx`: the update mark on the avatar, for the app and the
-  vault's skills
+- `apps/desktop/src/renderer/src/features/sidebar/account-menu.tsx`: the dot on the avatar for a ready update,
+  Restart to update, and the vault's skills offer
+- `apps/desktop/src/renderer/src/features/shell/ready-update-dialog.tsx`: the ready update's dialog;
+  `composites/release-notes.tsx` and `hooks/use-release-notes.ts`: the notes it shares with Settings
 - `apps/desktop/src/main/vault/seed/update.ts` (`pendingShipped`), `seed/state.ts` (`release`),
   `seed/update-on-open.ts`, `state/skills.ts`: the skills offer, the update on open and its notice
 - `apps/desktop/src/renderer/src/features/settings/pages/updates-page.tsx`: Settings → Updates

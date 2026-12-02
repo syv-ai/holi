@@ -12,21 +12,13 @@ import {
   type ReactNode,
 } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { toast } from 'sonner'
-import { keptInVaultPath } from '@holi/shared'
 import {
   CheckIcon,
   CircleAlertIcon,
-  CloudUploadIcon,
-  Columns2Icon,
   EllipsisVerticalIcon,
   FileTextIcon,
   PencilIcon,
-  PanelRightCloseIcon,
   PlusIcon,
-  RotateCcwIcon,
-  SquareSplitHorizontalIcon,
-  UngroupIcon,
   XIcon,
 } from 'lucide-react'
 
@@ -52,13 +44,19 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsEntry, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ContextMenuActions } from '@/composites/menu-actions'
 import { cn } from '@/lib/cn'
-import { basename } from '@/lib/tree-paths'
-import { parseTabKey } from '@/state/tab-descriptor'
 import type { IconGlyph } from '@/lib/icon-glyph'
+import {
+  canStartConversationAtom,
+  startSessionLabel,
+  startSessionWithFilesAtom,
+} from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { useFrontPageMenu } from './use-front-page'
+import { tabContextFile } from '@/state/tab-descriptor'
 import { openingBeside } from '@/state/alt-open'
-import { activeRemoteAtom, activeRemoteRevisionValueAtom, keepInVaultAtom } from '@/state/vaults'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 import {
   activeSplit,
   tabIsOpen,
@@ -140,6 +138,8 @@ export function TabStrip({
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const setDrag = useSetAtom(tabDragAtom)
+  const canStartSession = useAtomValue(canStartConversationAtom)
+  const startSession = useSetAtom(startSessionWithFilesAtom)
   const stripGeometry = useRef<{
     list: HTMLElement
     scrollLeft: number
@@ -183,7 +183,6 @@ export function TabStrip({
   /** The member of a split's pill that was right-clicked, whose own
    *  actions its menu offers: a member has no header of its own. */
   const [menuMember, setMenuMember] = useState<string | null>(null)
-  const keepInVault = useSetAtom(keepInVaultAtom)
   /** Radix also changes the controlled value on pointer press and focus.
    *  Only keyboard interaction may select before the click handler. */
   const keyboardNavigation = useRef(false)
@@ -457,20 +456,18 @@ export function TabStrip({
                 const previewMembers =
                   changed && isSplit(presented) ? presented.views.map(look) : null
                 const previewTab = changed && typeof presented === 'string' ? look(presented) : null
+                // A session from the menu: the right-clicked member of a
+                // split, else every file the entry shows.
+                const menuFiles = (
+                  isSplit(entry)
+                    ? menuMember !== null && entry.views.includes(menuMember)
+                      ? [menuMember]
+                      : entry.views
+                    : [id]
+                ).flatMap((key) => tabContextFile(key) ?? [])
                 const label = isSplit(presented)
                   ? `Split view: ${presented.views.map((key) => spoken(look(key))).join(', ')}`
                   : spoken(look(presented))
-                // The view the menu acts on: the right-clicked member of a
-                // split, else the entry itself.
-                const menuKey =
-                  menuMember !== null && isSplit(entry) && entry.views.includes(menuMember)
-                    ? menuMember
-                    : id
-                const menuTab = isSplit(entry) && menuKey === id ? null : parseTabKey(menuKey)
-                const keepPath =
-                  menuTab?.kind === 'doc' && keptInVaultPath(menuTab.path) !== null
-                    ? menuTab.path
-                    : null
                 return (
                   <ContextMenu key={id} onOpenChange={captureMenu}>
                     <ContextMenuTrigger asChild>
@@ -628,6 +625,11 @@ export function TabStrip({
                       </TabsEntry>
                     </ContextMenuTrigger>
                     <EntryMenu
+                      view={
+                        menuMember !== null && isSplit(entry) && entry.views.includes(menuMember)
+                          ? menuMember
+                          : id
+                      }
                       split={isSplit(entry) ? entry : null}
                       member={
                         isSplit(entry) && menuMember !== null && entry.views.includes(menuMember)
@@ -639,18 +641,19 @@ export function TabStrip({
                       onCloseMember={(key) =>
                         menuClose({ kind: 'member', id: key, explicit: true })
                       }
-                      sticky={isSticky(ws, menuKey)}
-                      onSticky={() => menuAct((w) => setSticky(w, menuKey, !isSticky(w, menuKey)))}
-                      onKeepInVault={
-                        keepPath === null
-                          ? null
-                          : () =>
-                              void keepInVault(keepPath).catch(() =>
-                                toast.error(
-                                  `Couldn't keep “${basename(keepPath)}” in the vault. Check that the vault is reachable, then try again.`,
-                                ),
-                              )
-                      }
+                      sticky={isSticky(
+                        ws,
+                        menuMember !== null && isSplit(entry) && entry.views.includes(menuMember)
+                          ? menuMember
+                          : id,
+                      )}
+                      onSticky={() => {
+                        const key =
+                          menuMember !== null && isSplit(entry) && entry.views.includes(menuMember)
+                            ? menuMember
+                            : id
+                        menuAct((w) => setSticky(w, key, !isSticky(w, key)))
+                      }}
                       last={index === count - 1}
                       only={count < 2}
                       onOpenInSplit={() => menuAct((w) => openInSplit(w, id))}
@@ -659,6 +662,10 @@ export function TabStrip({
                       onCloseOthers={() => menuClose({ kind: 'others', id })}
                       onCloseRight={() => menuClose({ kind: 'right', id })}
                       onReopen={() => menuAct(reopenClosed)}
+                      sessionCount={canStartSession ? menuFiles.length : 0}
+                      onStartSession={() => {
+                        if (menuCurrent()) void startSession(menuFiles)
+                      }}
                     />
                   </ContextMenu>
                 )
@@ -720,25 +727,21 @@ export function TabStrip({
               disabled={ws.active === null || (split !== null && split.views.length >= MAX_SPLIT)}
               onSelect={() => menuAct(splitActive)}
             >
-              <Columns2Icon aria-hidden="true" />
               Split view
               <DropdownMenuShortcut>⌘\</DropdownMenuShortcut>
             </DropdownMenuItem>
             {split !== null ? (
               <DropdownMenuItem onSelect={() => menuAct((w) => separate(w, split.id))}>
-                <UngroupIcon aria-hidden="true" />
                 Separate
                 <DropdownMenuShortcut>⇧⌘\</DropdownMenuShortcut>
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => menuAct(reopenClosed)}>
-              <RotateCcwIcon aria-hidden="true" />
               Reopen closed tab
               <DropdownMenuShortcut>⇧⌘T</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem disabled={count === 0} onSelect={() => menuClose({ kind: 'all' })}>
-              <XIcon aria-hidden="true" />
               Close all tabs
               <DropdownMenuShortcut>⌥⌘W</DropdownMenuShortcut>
             </DropdownMenuItem>
@@ -789,12 +792,12 @@ function SplitMembers({
 
 /** A strip entry's right-click menu. */
 function EntryMenu({
+  view,
   split,
   member,
   onMoveOut,
   sticky,
   onSticky,
-  onKeepInVault,
   onReplace,
   onCloseMember,
   last,
@@ -805,14 +808,16 @@ function EntryMenu({
   onCloseOthers,
   onCloseRight,
   onReopen,
+  sessionCount,
+  onStartSession,
 }: {
+  /** The view the menu is about: the tab, or the right-clicked member. */
+  view: string
   split: ShellSplit | null
   /** The right-clicked member of a split's pill, if any. */
   member: HeaderTab | null
   sticky: boolean
   onSticky: () => void
-  /** Null unless the tab shows a file local by its `.local.` marker. */
-  onKeepInVault: (() => void) | null
   onMoveOut: (key: string) => void
   onReplace: (key: string) => void
   onCloseMember: (key: string) => void
@@ -824,59 +829,51 @@ function EntryMenu({
   onCloseOthers: () => void
   onCloseRight: () => void
   onReopen: () => void
+  /** How many files Start session takes as its context; 0 hides it. */
+  sessionCount: number
+  onStartSession: () => void
 }) {
+  const frontPage = useFrontPageMenu(view)
   return (
     <ContextMenuContent className="w-56">
       <ContextMenuItem onSelect={onSticky}>
         {sticky ? 'Make non-sticky' : 'Make sticky'}
       </ContextMenuItem>
+      {frontPage !== null ? <ContextMenuActions actions={[frontPage]} /> : null}
       <ContextMenuSeparator />
       {member !== null ? (
         <>
           <ContextMenuLabel className="text-muted-foreground truncate text-xs font-normal">
             {member.title}
           </ContextMenuLabel>
-          <ContextMenuItem onSelect={() => onMoveOut(member.id)}>
-            <PanelRightCloseIcon aria-hidden="true" />
-            Move out of split
-          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => onMoveOut(member.id)}>Move out of split</ContextMenuItem>
           <ContextMenuItem onSelect={() => onReplace(member.id)}>
-            <PlusIcon aria-hidden="true" />
             Replace with New tab
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => onCloseMember(member.id)}>
-            <XIcon aria-hidden="true" />
             Close {member.title}
           </ContextMenuItem>
           <ContextMenuSeparator />
         </>
       ) : null}
       {split === null ? (
-        <ContextMenuItem onSelect={onOpenInSplit}>
-          <SquareSplitHorizontalIcon aria-hidden="true" />
-          Open in split view
-        </ContextMenuItem>
+        <ContextMenuItem onSelect={onOpenInSplit}>Open in split view</ContextMenuItem>
       ) : (
         <ContextMenuItem onSelect={onSeparate}>
-          <UngroupIcon aria-hidden="true" />
           Separate
           <ContextMenuShortcut>⇧⌘\</ContextMenuShortcut>
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
-      {onKeepInVault !== null ? (
+      {sessionCount > 0 ? (
         <>
-          <ContextMenuItem onSelect={onKeepInVault}>
-            <CloudUploadIcon aria-hidden="true" />
-            Keep in vault
+          <ContextMenuItem onSelect={onStartSession}>
+            {startSessionLabel(sessionCount)}
           </ContextMenuItem>
           <ContextMenuSeparator />
         </>
       ) : null}
-      <ContextMenuItem onSelect={onClose}>
-        <XIcon aria-hidden="true" />
-        Close
-      </ContextMenuItem>
+      <ContextMenuItem onSelect={onClose}>Close</ContextMenuItem>
       <ContextMenuItem disabled={only} onSelect={onCloseOthers}>
         Close others
       </ContextMenuItem>
@@ -885,7 +882,6 @@ function EntryMenu({
       </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={onReopen}>
-        <RotateCcwIcon aria-hidden="true" />
         Reopen closed tab
         <ContextMenuShortcut>⇧⌘T</ContextMenuShortcut>
       </ContextMenuItem>

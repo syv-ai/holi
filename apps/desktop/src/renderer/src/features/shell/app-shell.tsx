@@ -3,6 +3,8 @@ import { advanceNavigationEpochAtom } from '@/state/navigation'
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
+import { toast } from 'sonner'
+import { BufferWriteError } from '@/lib/buffer-registry'
 
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useClaudeFirstRun } from '@/hooks/use-claude-first-run'
@@ -92,11 +94,13 @@ import { claimsAtom } from '@/state/plugins'
 import { TabStrip } from './tab-strip'
 import { TabView } from './tab-view'
 import { TitleBar } from './title-bar'
+import { useActivityFeedSync } from '../activity/use-activity-feed-sync'
 import { placedByDrop } from './use-tab-drag'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useSidebarFold } from './use-sidebar-fold'
 import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
+import { useFrontPage } from './use-front-page'
 
 /** Split tabs: the view slot of an empty strip, which shows the New tab's
  *  view. No tab key reads this way (`holi:` keys name a known kind). */
@@ -111,6 +115,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const snapshotLoaded = useAtomValue(snapshotLoadedAtom)
   const revealRequest = useAtomValue(revealInFilesRequestAtom)
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
+  // The sidebar's activity popover reads it; kept here so it is live and ready.
+  useActivityFeedSync()
   const showFilesForReveal =
     revealRequest?.directory === true &&
     revealRequest.remote === remote &&
@@ -261,12 +267,47 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       setPendingClose(intent)
       return
     }
-    void saveEntryClose(store, intent).catch(() => {})
+    void saveEntryClose(store, intent).catch(showCloseFailure)
+  }
+
+  function showCloseFailure(error: unknown) {
+    let current = error
+    while (current instanceof Error) {
+      if (current instanceof BufferWriteError) {
+        const owner = current.owner
+        const path = owner.remote === store.get(activeRemoteAtom) ? owner.path : null
+        toast.error(
+          path ? `Could not close ${path}. Your changes are still open.` : 'Could not close tabs.',
+          {
+            description: `${current.message} Resolve the save issue in the editor before closing.`,
+            ...(path
+              ? {
+                  action: {
+                    label: 'Open file',
+                    onClick: () => {
+                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(path)
+                    },
+                  },
+                }
+              : {}),
+          },
+        )
+        return
+      }
+      if (current.cause === undefined) break
+      current = current.cause
+    }
+    toast.error('Could not close tabs. Your changes are still open.', {
+      description: `${error instanceof Error ? error.message : String(error)} Resolve the save issue before closing.`,
+    })
   }
 
   function confirmPendingClose() {
     if (pendingClose === null) return
-    return saveEntryClose(store, pendingClose)
+    return saveEntryClose(store, pendingClose).catch((error: unknown) => {
+      showCloseFailure(error)
+      throw error
+    })
   }
 
   /** Open a vault path, the board, or any tab key: as a tab, or in the
@@ -283,6 +324,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setWs((w) => (beside ? openInSplit(w, key) : openTabIn(w, key)))
     setMobileNavOpen(false)
   }
+
+  const openFrontPage = useFrontPage({
+    open: (key, beside) => (beside ? setWs((w) => openInSplit(w, keyFor(key))) : openTabKey(key)),
+    openNewTab: (beside) => setWs(beside ? splitActive : openNewTabIn),
+  })
 
   /** A moved file's tab follows it to its new path, splits included. */
   function retargetTabs(moves: Move[]) {
@@ -388,6 +434,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         onAddVault={onAddVault}
         activeApp={app}
         onOpenApp={openApp}
+        onOpenFrontPage={openFrontPage}
       />
     )
 
@@ -403,6 +450,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onAddVault={onAddVault}
       activeApp={app}
       onOpenApp={openApp}
+      onOpenFrontPage={openFrontPage}
     />
   )
 
@@ -474,7 +522,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 isFocused && settingsActive && !showFilesForReveal && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
-              onOpenBeside={(id) => setWs((w) => openInSplit(w, keyFor(id)))}
+              onOpenBeside={(id) =>
+                setWs((w) =>
+                  openInSplit(w, keyFor(id), parseTabKey(key)?.kind === 'board' ? key : undefined),
+                )
+              }
               reading={
                 tab === null
                   ? null
@@ -653,7 +705,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 if (moved > 4) return
                 toggleSidebar()
               }}
-              variant="primary"
+              variant="grip"
             />
 
             <ResizablePanel minSize={360} className="min-h-0">

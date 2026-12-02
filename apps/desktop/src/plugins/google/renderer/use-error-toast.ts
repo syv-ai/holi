@@ -56,6 +56,7 @@ export function useErrorToast(
       id,
       // One with a fix stays until it is used, dismissed or no longer true.
       duration: action === undefined ? undefined : Number.POSITIVE_INFINITY,
+      closeButton: true,
       action:
         action === undefined
           ? undefined

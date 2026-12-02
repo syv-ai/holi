@@ -1,8 +1,44 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isLocalOnlyPath } from '@holi/shared'
-import { attachmentPath } from '../main/attachment-save'
+import { attachmentPath, saveAttachment } from '../main/attachment-save'
+
+let root: string
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'holi-mail-attachment-'))
+  await mkdir(join(root, 'attachments'))
+})
+afterEach(async () => rm(root, { recursive: true, force: true }))
 
 const none = () => false
+
+describe('saveAttachment', () => {
+  it('keeps a concurrent writer’s file and retries the next numbered name', async () => {
+    let publishAttempts = 0
+    const result = await saveAttachment(
+      root,
+      { filename: 'report.pdf', mimeType: 'application/pdf', bytes: Buffer.from('mail') },
+      async (path, bytes) => {
+        publishAttempts++
+        if (publishAttempts === 1) {
+          await writeFile(path, 'another writer', { flag: 'wx' })
+          const error = new Error('destination exists') as NodeJS.ErrnoException
+          error.code = 'EEXIST'
+          throw error
+        }
+        await writeFile(path, bytes, { flag: 'wx' })
+      },
+    )
+
+    expect(result).toBe('attachments/report 2.local.pdf')
+    expect(await readFile(join(root, 'attachments/report.local.pdf'), 'utf8')).toBe(
+      'another writer',
+    )
+    expect(await readFile(join(root, result))).toEqual(Buffer.from('mail'))
+  })
+})
 
 describe('attachmentPath', () => {
   it('puts the local marker before the extension', () => {
