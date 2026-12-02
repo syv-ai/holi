@@ -129,12 +129,15 @@ function ContextMenuSubContent({
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
   return (
-    <ContextMenuPrimitive.SubContent
-      data-slot="context-menu-sub-content"
-      // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
-      className={cn("z-50 min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg data-open:motion-in-origin data-closed:motion-out-origin", className )}
-      {...props}
-    />
+    // Holi: portalled, so a parent menu's overflow cannot clip it.
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.SubContent
+        data-slot="context-menu-sub-content"
+        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
+        className={cn("z-50 min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg data-open:motion-in-origin data-closed:motion-out-origin", className )}
+        {...props}
+      />
+    </ContextMenuPrimitive.Portal>
   )
 }
 
