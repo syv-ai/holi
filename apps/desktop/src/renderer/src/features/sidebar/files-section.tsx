@@ -800,7 +800,7 @@ export function FilesSection({
   function sessionFiles(id: string) {
     const item = tree.getItemInstance(id)
     const rows = item.isSelected() ? tree.getSelectedItems() : [item]
-    return rows.map((row) => ({ path: row.getId(), folder: row.isFolder() }))
+    return rows.map((row) => ({ path: row.getId(), folder: snapshot.dirs.includes(row.getId()) }))
   }
 
   /** The actions on one row: what right-click on it, or ⋯ with it focused, offers. */

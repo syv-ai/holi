@@ -661,7 +661,9 @@ export function TabStrip({
                       onCloseRight={() => menuClose({ kind: 'right', id })}
                       onReopen={() => menuAct(reopenClosed)}
                       sessionCount={canStartSession ? menuFiles.length : 0}
-                      onStartSession={() => void startSession(menuFiles)}
+                      onStartSession={() => {
+                        if (menuCurrent()) void startSession(menuFiles)
+                      }}
                     />
                   </ContextMenu>
                 )

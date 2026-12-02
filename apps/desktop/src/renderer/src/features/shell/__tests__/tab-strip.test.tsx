@@ -1,5 +1,5 @@
 import { saveEntryClose } from '@/state/shell-close'
-import { Provider, createStore } from 'jotai'
+import { atom, Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { TabsEntry } from '@/components/ui/tabs'
@@ -15,6 +15,8 @@ import {
   setSticky,
 } from '@/state/shell-workspace'
 import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/state/vaults'
+import { installedPluginsAtom } from '@/state/plugins'
+import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
 
 vi.mock('@/lib/trpc', () => {
@@ -781,6 +783,56 @@ test('a menu opened in one vault cannot mark the matching tab in the next vault'
   const item = screen.queryByRole('menuitem', { name: 'Make sticky' })
   if (item !== null) fireEvent.click(item)
   expect(store.get(shellWorkspaceAtom).sticky).toEqual([])
+})
+
+test('a split-member context session uses only the member that opened its menu', async () => {
+  const { store } = setup(openInSplit(openTab(emptyWorkspace(), 'A.md'), 'B.md'))
+  const started: ConversationStart[] = []
+  store.set(installedPluginsAtom, [
+    {
+      info: { id: 'agent', label: 'Agent', default: true },
+      agentsSlot: {
+        start: atom(null, async (_get, _set, args: ConversationStart) => {
+          started.push(args)
+          return { ok: true as const }
+        }),
+      },
+    },
+  ] as never)
+  fireEvent.contextMenu(screen.getByRole('tab').querySelector('[data-member="B.md"]')!)
+
+  const action = screen.getByRole('menuitem', { name: 'Start session with this context' })
+  fireEvent.click(action)
+  await waitFor(() => expect(started).toHaveLength(1))
+  expect(started[0]).toMatchObject({
+    text: '',
+    context: [{ kind: 'files', files: [{ path: 'B.md', folder: false }] }],
+  })
+})
+
+test('a stale tab menu cannot start a context session in a different vault', async () => {
+  const { store } = setup()
+  const started: ConversationStart[] = []
+  store.set(installedPluginsAtom, [
+    {
+      info: { id: 'agent', label: 'Agent', default: true },
+      agentsSlot: {
+        start: atom(null, async (_get, _set, args: ConversationStart) => {
+          started.push(args)
+          return { ok: true as const }
+        }),
+      },
+    },
+  ] as never)
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'A' }))
+  const action = screen.getByRole('menuitem', { name: 'Start session with this context' })
+  act(() => {
+    store.set(updateWorkspaceAtom, 'other/vault', openTab(emptyWorkspace(), 'A.md'))
+    store.set(activeRemoteAtom, 'other/vault')
+  })
+  fireEvent.click(action)
+  await Promise.resolve()
+  expect(started).toEqual([])
 })
 
 test('switching away and back cannot commit the old strip preview', () => {
