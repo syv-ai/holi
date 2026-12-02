@@ -60,8 +60,8 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   tab (a solid badge per tab) and the person's labels sit at the end of the preview
   line, and a meeting invite has its own coloured icon. Right-clicking a card opens
   its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
-  Open in Gmail, Unsubscribe), so triage does not open, and so mark read, the
-  thread. The thread's header keeps its subject as the view's title and Star,
+  Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
+  header keeps its subject as the view's title and Star,
   Archive and Trash on the row; Reply, Forward, Continue your draft, Mark as unread,
   Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
   **More actions**. An open message lists From, To, Cc and Bcc, and each address

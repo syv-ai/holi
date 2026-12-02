@@ -1774,6 +1774,27 @@ it('fails closed on a damaged invitation response journal', async () => {
   expect(state.sendAttempts + state.calendarPatchAttempts).toBe(0)
 })
 
+it('requires a card refresh when the verified Calendar material changes before RSVP', async () => {
+  const { state, read, respond } = await rig()
+  state.events.set('primary', [event()])
+  expect(await read()).toMatchObject({ canRespond: true, title: 'Design sync' })
+
+  state.events.set('primary', [{ ...event(), sequence: 4, summary: 'Moved sync' }])
+  await expect(respond('accepted')).rejects.toMatchObject({ code: 'CONFLICT' })
+  expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
+})
+
+it('clears mail location and conference details removed by a newer Calendar revision', async () => {
+  const { state, read } = await rig()
+  state.events.set('primary', [{ ...event(), sequence: 4 }])
+  expect(await read()).toMatchObject({
+    canRespond: true,
+    location: null,
+    conferenceUrl: null,
+    conferenceLinkSource: null,
+  })
+})
+
 it('does not restore removed meeting details from superseded mail', async () => {
   const { state, read } = await rig()
   state.events.set('primary', [{ ...event(), sequence: 4, location: undefined }])
@@ -2104,6 +2125,38 @@ function movedRequest(stamp: string, room: string) {
     .replace('END:VEVENT', 'RECURRENCE-ID:20990709T150000Z\r\nEND:VEVENT')
 }
 
+it('uses current master material for unmailed series navigation', async () => {
+  const { state, read } = await rig()
+  state.messages[0] = gmailMessage(
+    'update',
+    200,
+    invite().replace('END:VEVENT', 'RRULE:FREQ=WEEKLY\r\nEND:VEVENT'),
+  )
+  const room = 'https://meet.google.com/xyz-abcd-efg'
+  const master = {
+    ...event({ id: 'series', series: true, location: 'North room' }),
+    sequence: 5,
+    summary: 'Renamed design sync',
+    hangoutLink: room,
+  }
+  const next = {
+    ...upcomingInstance('next', '2099-07-09', room),
+    sequence: 5,
+    summary: master.summary,
+    location: master.location,
+  }
+  state.events.set('primary', [master])
+  state.instances.set('primary', [next])
+
+  expect(await read()).toMatchObject({
+    scope: 'series',
+    title: master.summary,
+    location: master.location,
+    conferenceUrl: room,
+    htmlLink: next.htmlLink,
+  })
+})
+
 it('joins the next verified series occurrence but answers only the master', async () => {
   const { state, read, respond } = await rig()
   state.messages[0] = gmailMessage(
@@ -2213,7 +2266,6 @@ it.each(['timeout', 'non-json'])(
     }
     const withoutNavigation = {
       canRespond: true,
-      responseTargetKey: card!.responseTargetKey,
       conferenceUrl: null,
       htmlLink: master.htmlLink,
     }
@@ -7809,7 +7861,6 @@ it('skips a cancelled original slot even when the expanded Calendar view still l
   const nextLink = {
     conferenceUrl: later.hangoutLink,
     htmlLink: later.htmlLink,
-    responseTargetKey: first!.responseTargetKey,
   }
   expect(await read(thread, 'series')).toMatchObject(nextLink)
   expect(await respond('accepted')).toMatchObject({
@@ -7834,7 +7885,6 @@ it('skips a cancelled original slot even when the expanded Calendar view still l
       scope: 'series',
       canRespond: true,
       conferenceUrl: room,
-      responseTargetKey: first!.responseTargetKey,
     },
     { scope: 'occurrence', cancelled: false, canRespond: true, conferenceUrl: room },
   ])

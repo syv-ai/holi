@@ -51,6 +51,23 @@ test('confirmed closure waits for buffers to save and keeps the split in closed 
   expect(buffer.freeze).toHaveBeenLastCalledWith(false)
 })
 
+test('closing one split member saves only that removed document', async () => {
+  const { store, intent } = splitIntent()
+  const unrelatedFailure = vi.fn(async () => {
+    throw new Error('unrelated document failed')
+  })
+  cleanups.push(
+    registerBuffer(unrelatedFailure, undefined, undefined, {
+      remote: intent.remote!,
+      path: 'Plan.md',
+    }),
+  )
+  const request = { kind: 'member', id: 'Ideas.md' } as const
+  await expect(saveEntryClose(store, { ...intent, request })).resolves.toBeUndefined()
+  expect(unrelatedFailure).not.toHaveBeenCalled()
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(['Plan.md'])
+})
+
 test('a failed save leaves the approved workspace intact and unfreezes its buffers', async () => {
   const { store, intent } = splitIntent()
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})

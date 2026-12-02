@@ -19,8 +19,9 @@ test('an actionable error toast can be dismissed without taking its action', asy
   const toast = message.closest('[data-sonner-toast]')
   expect(toast).not.toBeNull()
   const dismiss = toast!.querySelector('button[aria-label*="close" i]')
-  expect(dismiss).not.toBeNull()
-  dismiss!.focus()
+  expect(dismiss).toBeInstanceOf(HTMLButtonElement)
+  if (!(dismiss instanceof HTMLButtonElement)) throw new Error('Toast has no dismiss button')
+  dismiss.focus()
   await user.keyboard('{Enter}')
 
   expect(screen.queryByText('Could not save this message.')).not.toBeInTheDocument()
