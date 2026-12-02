@@ -21,7 +21,7 @@ design system on top of the stock one.
   to its file in `components/ui`, so every caller gets it.
 - **Composites** (`composites/`) are Holi's reusable pieces, built only from `components/*`:
   `icon-button`, `confirm-dialog`, `empty-state`, `setting-card`, `pane-toolbar`, `panel-header`,
-  `drawer-shell`, `section-label`, `person-avatar`, `find-bar`. One concept, one file; see
+  `drawer-shell`, `section-label`, `person-avatar`, `find-bar`, `vault-breadcrumb`, `save-status`. One concept, one file; see
   [renderer](renderer.md#where-does-it-go) for how to decide.
 - **A ReUI block is a layout, not a design.** It is installed with the CLI and moved into the
   feature it becomes; its markup and classes stay as published, and its first line

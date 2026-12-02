@@ -97,8 +97,8 @@ test('code opens straight into the editor, with its latest commit', async () => 
     expect(document.querySelector('.cm-content')).toHaveTextContent('body { color: red; }'),
   )
   expect(document.querySelector('.cm-lineNumbers')).not.toBeNull()
-  expect(await screen.findByText('4a14110')).toBeInTheDocument()
-  expect(document.querySelector('time')).toBeInTheDocument()
+  await userEvent.hover(await screen.findByRole('button', { name: 'History' }))
+  expect(await screen.findByText('2 hours ago by Ana')).toBeInTheDocument()
 })
 
 test("code wears the code block's colours, Vue included", async () => {
