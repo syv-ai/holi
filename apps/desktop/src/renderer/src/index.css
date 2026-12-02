@@ -344,7 +344,7 @@
    ground: with only the translucent --border it is a window onto the desktop,
    and whatever is behind Holi tints the line. It lays the chrome's ground
    under its line, so it is exactly as clear as the sidebar beside it.
-   Hovered or dragged, its primary fill is opaque already. */
+   Hovered or dragged, its grip fill is opaque already. */
 [data-platform='mac']
   [data-shell-divider]:not(:hover, [data-separator='hover'], [data-separator='active']),
 [data-platform='mac']
@@ -556,22 +556,47 @@
    (`origin`); anything else fades, or fades and rises a few pixels. */
 @utility motion-in-origin {
   animation: motion-in-origin var(--motion-pop) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 @utility motion-out-origin {
   animation: motion-out-origin var(--motion-pop) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-out-fade 150ms var(--ease-settle) both;
+  }
 }
 @utility motion-in-fade {
   animation: motion-in-fade var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 150ms;
+  }
+}
+/* A dialog's backdrop leaves as its dialog shrinks away. */
+@utility motion-out-fade {
+  animation: motion-out-fade var(--motion-leave) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 150ms;
+  }
 }
 @utility motion-in-rise {
   animation: motion-in-rise var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 /* A view paged sideways comes in from the side it was paged towards. */
 @utility motion-in-from-end {
   animation: motion-in-from-end var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 @utility motion-in-from-start {
   animation: motion-in-from-start var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 
 /* Acknowledging an act the user committed: one beat, once (`hooks/use-ack.ts`
@@ -621,6 +646,11 @@
 }
 @keyframes motion-in-fade {
   from {
+    opacity: 0;
+  }
+}
+@keyframes motion-out-fade {
+  to {
     opacity: 0;
   }
 }
@@ -703,16 +733,6 @@
   .motion-ack-tick,
   .motion-ack-nudge {
     animation: none;
-  }
-  .motion-in-origin,
-  .motion-in-fade,
-  .motion-out-origin {
-    animation-duration: 1ms;
-  }
-  .motion-in-rise,
-  .motion-in-from-end,
-  .motion-in-from-start {
-    animation-name: motion-in-fade;
   }
 }
 
