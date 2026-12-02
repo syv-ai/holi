@@ -542,6 +542,60 @@ describe('notes', () => {
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
   })
 
+  describe('existing-document writes', () => {
+    it('replaces an existing document while preserving ordinary upserts', async () => {
+      const { caller, root } = await rig({ 'a.md': '# A\n' })
+      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n', mustExist: true })
+      expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
+
+      await caller.notes.write({ remote: REMOTE, path: 'fresh.md', text: 'created\n' })
+      expect(await readFile(join(root, 'fresh.md'), 'utf8')).toBe('created\n')
+    })
+
+    it('does not recreate a deleted document on read or protected write', async () => {
+      const { caller, root } = await rig({ 'a.md': 'unsaved text\n' })
+      await caller.notes.delete({ remote: REMOTE, path: 'a.md' })
+
+      await expect(caller.notes.read({ remote: REMOTE, path: 'a.md' })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      })
+      await expect(
+        caller.notes.write({
+          remote: REMOTE,
+          path: 'a.md',
+          text: 'unsaved text\n',
+          mustExist: true,
+        }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      await expect(readFile(join(root, 'a.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it('checks existence after a queued delete and reports directory reads as I/O failures', async () => {
+      const { caller, root } = await rig({ 'a.md': 'before\n' })
+      let release!: () => void
+      const held = withFileLock((await exactPath(root, 'a.md'))!, async () => {
+        await new Promise<void>((resolve) => (release = resolve))
+        await rm(join(root, 'a.md'))
+      })
+      const save = caller.notes.write({
+        remote: REMOTE,
+        path: 'a.md',
+        text: 'after\n',
+        mustExist: true,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      release()
+      await held
+      await expect(save).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      await expect(readFile(join(root, 'a.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+      await mkdir(join(root, 'directory.md'))
+      await expect(
+        caller.notes.read({ remote: REMOTE, path: 'directory.md' }),
+      ).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR' })
+    })
+  })
+
   it("waits for an app's write to the same note before saving", async () => {
     // An app's `docs.write` checks the text it read and writes under the
     // file's lock; a save landing between the two would be written over.
