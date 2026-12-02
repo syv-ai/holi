@@ -2395,7 +2395,13 @@ describe('VaultHost', () => {
     await expect(host.closeAll()).rejects.toThrow()
     await expect(host.open('syv-ai/a')).rejects.toThrow()
     await expect(host.prepare('syv-ai/a')).rejects.toThrow()
-    await expect(host.withRuntime('syv-ai/a', undefined, () => undefined)).rejects.toThrow()
+    await expect(
+      host.withRuntime(
+        'syv-ai/a',
+        async () => {},
+        async () => undefined,
+      ),
+    ).rejects.toThrow()
     expect(host.get('syv-ai/a')).toBeNull()
     expect(host.active()).toBeNull()
 

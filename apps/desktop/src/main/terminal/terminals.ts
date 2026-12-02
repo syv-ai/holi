@@ -267,7 +267,10 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     t.stopping = Promise.race([
       t.exited,
       new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error('Terminal did not exit')), graceMs + 1_000)
+        deadline = setTimeout(
+          () => reject(new Error(`Terminal ${t.id} in ${t.remote} did not exit`)),
+          graceMs + 1_000,
+        )
       }),
     ]).finally(() => {
       clearTimeout(timer)
