@@ -605,6 +605,45 @@ export async function tryGit(cwd: string, args: string[], opts: RunOpts = {}): P
   }
 }
 
+/**
+ * The files under `pathspec` that were added, changed or renamed between two
+ * commits (a pull's before and after), each with the path it had at `from`
+ * (`was`, the same path unless renamed). With rename detection, so a file that
+ * only moved is compared with itself at its old path.
+ */
+export async function changedBetween(
+  root: string,
+  from: string,
+  to: string,
+  pathspec: string,
+): Promise<{ was: string; path: string }[]> {
+  const raw = await runGit(root, [
+    'diff',
+    '--name-status',
+    '-M',
+    '--diff-filter=AMR',
+    '-z',
+    from,
+    to,
+    '--',
+    pathspec,
+  ])
+  // `-z` name-status: a status, then one path, or two (old, new) for a rename.
+  const fields = raw.split('\0').filter((p) => p !== '')
+  const changes: { was: string; path: string }[] = []
+  for (let i = 0; i < fields.length;) {
+    const status = fields[i++]!
+    if (status.startsWith('R')) {
+      changes.push({ was: fields[i]!, path: fields[i + 1]! })
+      i += 2
+    } else {
+      changes.push({ was: fields[i]!, path: fields[i]! })
+      i += 1
+    }
+  }
+  return changes
+}
+
 async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<GitOutcome> {
   const gitPath = opts.gitPath ?? 'git'
   const askpass = await ensureAskpass()

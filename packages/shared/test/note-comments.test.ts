@@ -7,7 +7,6 @@ import {
   formatCommentsFile,
   formatNoteComments,
   locateAnchor,
-  mentionedLogins,
   mergeCommentsText,
   newMentions,
   notePathOfComments,
@@ -18,6 +17,7 @@ import {
   type CommentsFile,
   type NoteComment,
 } from '../src/note-comments'
+import { mentionedLogins } from '../src/logins'
 
 const comment = (id: string, body: string, author = 'ada', at = '2026-10-21T10:00:00.000Z') =>
   ({ id, author, at, body }) satisfies NoteComment

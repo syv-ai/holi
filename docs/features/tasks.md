@@ -163,6 +163,15 @@ the [planning](planning.md) view shows every task in the vault by them.
   this machine is signed in as one of them (`remindsViewer`, case-insensitive), and does not mark
   it delivered, so handing the task to this person later still fires its reminder. A task with
   no assignees reminds every member running Holi.
+- **`@login` in a task's description reaches the person**, the way a comment's mention does
+  ([note-comments](note-comments.md)): after a pull merges, Holi diffs the task files it changed
+  (with rename detection, so a moved task is compared with itself) and finds those whose
+  description now names the person signed in and did not before (`taskMentionAdded`, the
+  comment's `@login` grammar; a frontmatter key is never read). A mention that was already there,
+  or was taken out, is no news. The agent's inbox gets "_name_ mentioned you in _title_" with the
+  line that names them, opening the task ([agent-inbox](agent-inbox.md)). A task has no author
+  of its own, so _name_ is the author on the pull's latest commit to the file, as git records it.
+  Naming someone does not assign the task: `assignees` does.
 - **Between machines** shared tasks sync like any file ([vaults and sync](vaults-sync.md)); a
   private one never leaves its machine. The archive-done transform dates a task by its last
   commit, so it never archives a private one.
@@ -217,8 +226,9 @@ the [planning](planning.md) view shows every task in the vault by them.
 - Assignees by account id: stable across a rename, but unreadable in the file and unknown to the
   agent and to GitHub's own `@mentions`.
 - People in a note's `@` popup: picking one would only type their name, and a team's names would
-  push every note down the list. They belong there once `@login` does something. New task's
-  description offers them on their own (`@`, [planning](planning.md)), as text for the reader.
+  push every note down the list. They belong there once `@login` in a note does something. New
+  task's description offers them on their own (`@`, [planning](planning.md)), since there a name
+  reaches the person.
 - Collapsing lanes by depth: a collapsed lane has no single folder to drop into.
 - A floating dock at the board's foot for its controls: it covered the last cards and hid what
   the board was narrowed by; a toolbar across the top shows both.
@@ -243,6 +253,8 @@ the [planning](planning.md) view shows every task in the vault by them.
   ([scheduled-agents](scheduled-agents.md)); `renderer/index.ts`, the task-file claim whose
   `create` is New task in the [file tree](file-tree.md)'s New menu, asking the title first.
 - `apps/desktop/src/main/tray.ts`: the tray, core's.
+- `apps/desktop/src/main/vault/task-mentions.ts`: a pull's task mentions (`pulledTaskMentions`),
+  core's like the comments' and handed to the plugins by `main/index.ts`.
 - `apps/desktop/src/renderer/src/state/tasks.ts`: task set, filter, drops, writes.
 - `apps/desktop/src/renderer/src/state/clock.ts`: `nowAtom` and `todayAtom`, the minute the overdue labels and the daily note read.
 - `apps/desktop/src/renderer/src/features/planning/`: the board, the task dialogs and

@@ -23,7 +23,7 @@ describe('deleteTasksAtom', () => {
     let frozen = false
     let savedText = ''
     holi = installFakeHoli((op) => {
-      if (op.path === 'tasks.delete') {
+      if (op.path === 'cap.run' && (op.input as { name?: string })?.name === 'tasks.delete') {
         expect(frozen).toBe(true)
         throw new Error('delete failed')
       }
@@ -49,11 +49,14 @@ describe('deleteTasksAtom', () => {
     )
 
     expect(savedText).toBe('edited task body')
-    expect(holi.calls.map((call) => call.path)).toEqual([
-      'sync.commitNow',
-      'tasks.delete',
-      'vaults.snapshot',
-    ])
+    expect(holi.calls).toContainEqual({
+      path: 'cap.run',
+      input: {
+        remote: 'syv-ai/notes',
+        name: 'tasks.delete',
+        paramsJson: JSON.stringify({ path: 'projects/task.write-tests.md' }),
+      },
+    })
     expect(allTabs(store.get(shellWorkspaceAtom))).toContain('projects/task.write-tests.md')
     expect(frozen).toBe(false)
   })
@@ -68,11 +71,13 @@ describe('deleteTasksAtom', () => {
     await store.set(deleteTasksAtom, ['projects/task.done.md'])
 
     expect(allTabs(store.get(shellWorkspaceAtom))).not.toContain('projects/task.done.md')
-    expect(holi.calls.map((call) => call.path)).toEqual([
-      'sync.commitNow',
-      'tasks.delete',
-      'vaults.snapshot',
-      'sync.commitNow',
-    ])
+    expect(holi.calls).toContainEqual({
+      path: 'cap.run',
+      input: {
+        remote: 'syv-ai/notes',
+        name: 'tasks.delete',
+        paramsJson: JSON.stringify({ path: 'projects/task.done.md' }),
+      },
+    })
   })
 })

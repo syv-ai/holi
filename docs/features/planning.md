@@ -56,10 +56,10 @@ needs two projects is two vaults.
   (`NoteField`) with the note's formatting, its markdown and `[[wiki-links]]`, and `@` to name a
   vault member, without the slash menu or block handles. It grows with its text up to a cap,
   then scrolls. Enter is a new line and ⌘Enter creates. Its markdown is the task file's body,
-  the same text a note would write. A name written there is text for the reader: it does not
-  assign the task, and it notifies no one, since mentions reach people only from
-  [comments](note-comments.md). The layout, search, filter and sort are kept for the session, so
-  leaving the Board and coming back finds them as they were.
+  the same text a note would write. A name written there reaches the person with their next
+  pull, as a mention in their inbox ([tasks](tasks.md)), but does not assign the task. The
+  layout, search, filter and sort are kept for the session, so leaving the Board and coming back
+  finds them as they were.
 - **A task's fields** (`task-fields.tsx`): status, assignees, priority, start and due date,
   labels (`tags`), project, estimate and sharing, one list drawn as a row of chips in New task and
   as labelled properties on an open task ([editor](editor.md)), where each change writes the file
