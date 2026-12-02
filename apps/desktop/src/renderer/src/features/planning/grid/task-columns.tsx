@@ -122,7 +122,7 @@ function TaskTitleCell({
           data-slot="task-title"
           className={cn(
             'motion-respond group-hover/task-title:text-primary text-foreground min-w-0 flex-1 truncate py-0.25',
-            isDone && 'text-muted-foreground line-through',
+            isDone && 'text-muted-foreground',
           )}
         >
           {task.title}
