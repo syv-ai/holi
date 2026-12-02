@@ -24,7 +24,7 @@ export interface Updater {
   /** Retry a download that failed. */
   download(): Promise<UpdateStatus>
   /** Quit and install the downloaded update after the normal quit teardown. */
-  installOnQuit(): boolean
+  installOnQuit(): Promise<boolean>
   /** Quit and install the downloaded update after explicit restart confirmation. */
   install(): Promise<boolean>
   setEnabled(enabled: boolean): Promise<UpdateStatus>
@@ -106,6 +106,7 @@ export function createUpdater(deps: {
    * when the installer took over the quit.
    */
   const quitAndInstall = (): boolean => {
+    if (installHandoff) return true
     let failure: Error | null = null
     const onError = (err: Error): void => {
       failure = err
@@ -201,18 +202,21 @@ export function createUpdater(deps: {
       await active
       return status
     },
-    installOnQuit() {
+    async installOnQuit() {
+      await initialization
       if (!status.supported || status.state !== 'ready' || installChannel !== status.channel)
         return false
-      // A renderer install may already be finishing its guarded teardown. Do
-      // not race it with a second native handoff; it now owns the quit.
-      if (installing) return true
-      if (switching || activeOperations > 0) return false
+      // An install started in the renderer can be waiting for this same quit
+      // coordinator. Treat installing as a feed lock, not terminal ownership:
+      // the ordinary quit takes over after draining feeds and its teardown.
+      await channelQueue
+      await operation
+      if (installHandoff) return true
+      if (switching || status.state !== 'ready' || installChannel !== status.channel) return false
       installing = true
       // macOS returns before native staging finishes. Keep feed operations
       // frozen after the call; a synchronous failure releases the lock above.
-      quitAndInstall()
-      return true
+      return quitAndInstall()
     },
     async install() {
       if (!status.supported || installing || status.state !== 'ready') return false

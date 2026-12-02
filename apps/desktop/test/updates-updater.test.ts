@@ -52,6 +52,7 @@ vi.mock('../src/main/json-file-store', () => ({
 import { createUpdater } from '../src/main/updates/updater'
 import { createMdxConsentStore, withMdxConsentQuit } from '../src/main/mdx-consent'
 import { createQuitCoordinator } from '../src/main/quit-coordination'
+import { finishQuit } from '../src/main/quit-tail'
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -134,7 +135,7 @@ describe('updater channel switching', () => {
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     expect(mocks.updater.autoInstallOnAppQuit).toBe(false)
     expect(updater.status()).toMatchObject({ state: 'ready', availableVersion: '1.1.0' })
-    expect(updater.installOnQuit()).toBe(true)
+    await expect(updater.installOnQuit()).resolves.toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     updater.dispose()
   })
@@ -150,7 +151,7 @@ describe('updater channel switching', () => {
     mocks.updater.emit('update-available', { version: '1.1.0' })
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
-    expect(updater.installOnQuit()).toBe(true)
+    await expect(updater.installOnQuit()).resolves.toBe(true)
     expect(await updater.install()).toBe(false)
     await updater.check()
     await updater.download()
@@ -372,6 +373,42 @@ describe('updater channel switching', () => {
     },
   )
 
+  it('transfers an ordinary quit to a renderer install after draining its held feed operation', async () => {
+    let releaseFeed!: () => void
+    const feed = new Promise<void>((resolve) => {
+      releaseFeed = resolve
+    })
+    mocks.updater.checkForUpdates.mockResolvedValue({ downloadPromise: feed })
+    const coordinator = createQuitCoordinator({
+      confirm: async () => true,
+      teardown: async () => true,
+      recover: vi.fn(async () => {}),
+    })
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: coordinator.request,
+      installFailed: vi.fn(),
+    })
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
+    const check = updater.check()
+    await tick()
+    const rendererInstall = updater.install()
+    const quit = coordinator.request().then(async (authorized) => {
+      if (authorized) await finishQuit({ installOnQuit: updater.installOnQuit, quit: vi.fn() })
+      return authorized
+    })
+    await tick()
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    releaseFeed()
+    await expect(quit).resolves.toBe(true)
+    await check
+    await expect(rendererInstall).resolves.toBe(false)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    updater.dispose()
+  })
+
   it('drains a replacement download before teardown and blocks checks until install', async () => {
     let finishDownload!: () => void
     const downloadPromise = new Promise<void>((resolve) => {
@@ -418,7 +455,7 @@ describe('updater channel switching', () => {
     updater.dispose()
   })
 
-  it('waits for the guarded install outcome before reporting success', async () => {
+  it('transfers terminal ownership to an authorized quit while renderer preflight is pending', async () => {
     let allowInstall!: (go: boolean) => void
     const beforeInstall = vi.fn(
       () =>
@@ -434,8 +471,8 @@ describe('updater channel switching', () => {
     const installing = updater.install()
     await tick()
     expect(beforeInstall).toHaveBeenCalledOnce()
-    expect(updater.installOnQuit()).toBe(true)
-    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    await expect(updater.installOnQuit()).resolves.toBe(true)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     allowInstall(true)
     await expect(installing).resolves.toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
@@ -472,7 +509,7 @@ describe('updater channel switching', () => {
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     failingInstall()
 
-    expect(updater.installOnQuit()).toBe(true)
+    await expect(updater.installOnQuit()).resolves.toBe(true)
 
     expect(installFailed).toHaveBeenCalledExactlyOnceWith('pkexec: authorization dismissed')
     updater.dispose()
@@ -485,7 +522,7 @@ describe('updater channel switching', () => {
     mocks.updater.emit('update-available', { version: '1.1.0' })
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
-    expect(updater.installOnQuit()).toBe(true)
+    await expect(updater.installOnQuit()).resolves.toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     expect(installFailed).not.toHaveBeenCalled()
 
@@ -496,7 +533,7 @@ describe('updater channel switching', () => {
     updater.dispose()
   })
 
-  it('does not hand off a ready update while its check is still active', async () => {
+  it('drains an active check before handing off the latest ready update', async () => {
     let finishCheck!: (result: { downloadPromise: Promise<void> }) => void
     mocks.updater.checkForUpdates.mockReturnValue(
       new Promise((resolve) => {
@@ -514,17 +551,18 @@ describe('updater channel switching', () => {
     mocks.updater.emit('update-available', { version: '1.1.0' })
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
-    expect(updater.installOnQuit()).toBe(false)
+    const installing = updater.installOnQuit()
+    await tick()
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
 
     finishCheck({ downloadPromise: Promise.resolve() })
     await check
-    expect(updater.installOnQuit()).toBe(true)
+    await expect(installing).resolves.toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     updater.dispose()
   })
 
-  it('does not hand off a ready update while its explicit download is still active', async () => {
+  it('drains an active explicit download before handing off the ready update', async () => {
     let finishDownload!: () => void
     mocks.updater.downloadUpdate.mockReturnValue(
       new Promise<void>((resolve) => {
@@ -542,12 +580,13 @@ describe('updater channel switching', () => {
     await tick()
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
-    expect(updater.installOnQuit()).toBe(false)
+    const installing = updater.installOnQuit()
+    await tick()
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
 
     finishDownload()
     await download
-    expect(updater.installOnQuit()).toBe(true)
+    await expect(installing).resolves.toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     updater.dispose()
   })
@@ -571,7 +610,7 @@ describe('updater channel switching', () => {
       state: 'checking',
       availableVersion: null,
     })
-    expect(updater.installOnQuit()).toBe(false)
+    await expect(updater.installOnQuit()).resolves.toBe(false)
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
     expect(mocks.updater.autoInstallOnAppQuit).toBe(false)
     updater.dispose()
@@ -623,7 +662,7 @@ describe('updater channel switching', () => {
     })
     await switching
     expect(updater.status().channel).toBe('dev')
-    expect(updater.installOnQuit()).toBe(false)
+    await expect(updater.installOnQuit()).resolves.toBe(false)
     updater.dispose()
   })
 })

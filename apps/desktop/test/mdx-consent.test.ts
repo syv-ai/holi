@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMdxConsentStore, withMdxConsentQuit } from '../src/main/mdx-consent'
+import { createMdxAdmission } from '../src/main/mdx-admission'
 
 const storage = vi.hoisted(() => ({
   syncDirectory: undefined as ((sync: () => Promise<void>) => Promise<void>) | undefined,
@@ -42,6 +43,32 @@ beforeEach(async () => {
 afterEach(async () => {
   storage.syncDirectory = undefined
   await rm(dir, { recursive: true, force: true })
+})
+
+it('keeps admission paused when a retry refuses after uncertain teardown', async () => {
+  const admission = createMdxAdmission()
+  let drains = 0
+  const consent = {
+    drain: async () => {
+      drains += 1
+    },
+  }
+  const quit = (proceed: () => Promise<boolean>) =>
+    admission.quit({ consent, reportBlocked: async () => {}, proceed })
+
+  await expect(quit(async () => false)).resolves.toBe(false)
+  expect(admission.isPaused()).toBe(false)
+
+  await expect(
+    quit(async () => {
+      throw new Error('plugin stop failed')
+    }),
+  ).rejects.toThrow('plugin stop failed')
+  expect(admission.isPaused()).toBe(true)
+
+  await expect(quit(async () => false)).resolves.toBe(false)
+  expect(drains).toBe(3)
+  expect(admission.isPaused()).toBe(true)
 })
 
 it.each([
