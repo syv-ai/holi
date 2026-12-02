@@ -6,13 +6,18 @@
  * **gated save** for ⌘S, which must not write a half-typed `tags: [` into a
  * file the parsers will then refuse.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   flushAllBuffers,
   freezeBuffers,
   registerBuffer,
   saveAllBuffers,
 } from '@/lib/buffer-registry'
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
 
 describe('flushAllBuffers', () => {
   it('waits for every buffer and rejects when any write fails', async () => {
@@ -26,6 +31,77 @@ describe('flushAllBuffers', () => {
     expect(calls.sort()).toEqual(['bad', 'good'])
     bad()
     good()
+  })
+})
+
+describe('scoped flushes', () => {
+  it('flushes matching and unowned buffers without waiting on unrelated owned failures', async () => {
+    const writes: string[] = []
+    const matching = registerBuffer(
+      async () => void writes.push('matching'),
+      undefined,
+      undefined,
+      {
+        remote: 'demo/first',
+        path: 'Notes/keep.md',
+      },
+    )
+    const unrelated = registerBuffer(
+      async () => {
+        writes.push('unrelated')
+        throw new Error('unrelated failure')
+      },
+      undefined,
+      undefined,
+      { remote: 'demo/first', path: 'Notes/other.md' },
+    )
+    const unowned = registerBuffer(async () => void writes.push('unowned'))
+    cleanups.push(matching, unrelated, unowned)
+    await expect(
+      flushAllBuffers({ remote: 'demo/first', paths: new Set(['Notes/keep.md']) }),
+    ).resolves.toBeUndefined()
+    expect(writes.sort()).toEqual(['matching', 'unowned'])
+    matching()
+    unrelated()
+    unowned()
+  })
+
+  it('does not close around a failed included owned buffer', async () => {
+    const failure = new Error('disk is full')
+    const included = registerBuffer(
+      async () => {
+        throw failure
+      },
+      undefined,
+      undefined,
+      { remote: 'demo/first', path: 'Notes/keep.md' },
+    )
+    cleanups.push(included)
+    await expect(
+      flushAllBuffers({ remote: 'demo/first', paths: new Set(['Notes/keep.md']) }),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('Notes/keep.md'),
+      cause: failure,
+    })
+    included()
+  })
+
+  it('keeps global flushes fail-closed and identifies failed owned documents', async () => {
+    const failure = new Error('disk is full')
+    const owned = registerBuffer(
+      async () => {
+        throw failure
+      },
+      undefined,
+      undefined,
+      { remote: 'demo/first', path: 'Notes/keep.md' },
+    )
+    cleanups.push(owned)
+    await expect(flushAllBuffers()).rejects.toMatchObject({
+      message: expect.stringContaining('Notes/keep.md'),
+      cause: failure,
+    })
+    owned()
   })
 })
 

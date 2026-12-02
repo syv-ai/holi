@@ -7,6 +7,9 @@
 
 type Flusher = () => Promise<void>
 
+export type BufferOwner = { remote: string; path: string }
+export type BufferScope = { remote: string | null; paths: ReadonlySet<string> }
+
 /** The two ways a buffer can be asked to write itself. */
 interface Buffer {
   /** Unconditional (quit, vault switch, a rename, move or delete): losing
@@ -16,6 +19,7 @@ interface Buffer {
    *  is never the saved state. */
   save: Flusher
   freeze?: (frozen: boolean) => void
+  owner?: BufferOwner
   frozen: boolean
 }
 
@@ -48,8 +52,9 @@ export function registerBuffer(
   flush: Flusher,
   save: Flusher = flush,
   freeze?: (frozen: boolean) => void,
+  owner?: BufferOwner,
 ): () => void {
-  const entry: Buffer = { flush, save, freeze, frozen: false }
+  const entry: Buffer = { flush, save, freeze, owner, frozen: false }
   buffers.add(entry)
   if (freezeDepth > 0) {
     entry.frozen = true
@@ -64,13 +69,17 @@ export function registerBuffer(
  * Waits for every buffer and rejects if any write fails, so a caller can stop
  * a destructive lifecycle operation rather than discard dirty text.
  */
-export async function flushAllBuffers(): Promise<void> {
-  await writeAll((b) => b.flush, 'flush', true)
+export async function flushAllBuffers(scope?: BufferScope): Promise<void> {
+  await writeAll((b) => b.flush, 'flush', true, scope)
 }
 
 /** Keep editors mounted and stable until closing can preserve their text. */
-export async function saveBeforeClosing(close: () => void, rejectErrors = false): Promise<void> {
-  await withSavedBuffers(async () => close(), rejectErrors)
+export async function saveBeforeClosing(
+  close: () => void,
+  rejectErrors = false,
+  scope?: BufferScope,
+): Promise<void> {
+  await withSavedBuffers(async () => close(), rejectErrors, scope)
 }
 
 /** Persist every editor before an asynchronous operation can invalidate its context.
@@ -78,10 +87,11 @@ export async function saveBeforeClosing(close: () => void, rejectErrors = false)
 export async function withSavedBuffers<T>(
   operation: () => Promise<T>,
   rejectErrors = true,
+  scope?: BufferScope,
 ): Promise<T | undefined> {
   const release = freezeBuffers()
   try {
-    await flushAllBuffers()
+    await flushAllBuffers(scope)
     return await operation()
   } catch (error) {
     console.error('[buffer] guarded operation failed:', error)
@@ -116,8 +126,24 @@ async function writeAll(
   pick: (b: Buffer) => Flusher,
   what: string,
   rejectErrors = false,
+  scope?: BufferScope,
 ): Promise<void> {
-  const results = await Promise.allSettled([...buffers].map(async (b) => pick(b)()))
+  const selected = [...buffers].filter((buffer) => {
+    if (scope === undefined || buffer.owner === undefined) return true
+    return buffer.owner.remote === scope.remote && scope.paths.has(buffer.owner.path)
+  })
+  const results = await Promise.allSettled(
+    selected.map(async (b) => {
+      try {
+        await pick(b)()
+      } catch (error) {
+        if (b.owner !== undefined) {
+          throw new Error(`Failed to ${what} ${b.owner.path}`, { cause: error })
+        }
+        throw error
+      }
+    }),
+  )
   const errors = results.flatMap((result) =>
     result.status === 'rejected' ? [result.reason as unknown] : [],
   )
