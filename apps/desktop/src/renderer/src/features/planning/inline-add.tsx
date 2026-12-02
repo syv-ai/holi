@@ -40,6 +40,7 @@ export function InlineAdd({
   const current = state ?? localState
   const currentRef = useRef(current)
   currentRef.current = current
+  const focusOnOpen = useRef(false)
   const { open, title, busy } = current
   const vim = useVimField('planning-inline-add', title)
   const update = (patch: Partial<InlineAddState>) => {
@@ -57,7 +58,10 @@ export function InlineAdd({
         size="lg"
         className="w-full"
         aria-label={label}
-        onClick={() => update({ open: true })}
+        onClick={() => {
+          focusOnOpen.current = true
+          update({ open: true })
+        }}
       >
         <PlusIcon data-icon="inline-start" aria-hidden="true" />
         Add task
@@ -72,7 +76,10 @@ export function InlineAdd({
         size="sm"
         className="text-muted-foreground justify-start"
         aria-label={label}
-        onClick={() => update({ open: true })}
+        onClick={() => {
+          focusOnOpen.current = true
+          update({ open: true })
+        }}
       >
         <PlusIcon data-icon="inline-start" aria-hidden="true" />
         Add task
@@ -99,7 +106,7 @@ export function InlineAdd({
   return (
     <div className="flex min-w-0 items-center gap-1">
       <Input
-        autoFocus={visible && focused}
+        autoFocus={visible && focused && focusOnOpen.current}
         aria-label={label}
         placeholder="Task title"
         value={title}

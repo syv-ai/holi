@@ -192,8 +192,8 @@ target drawn inline and the hover preview card ([wiki-links](features/wiki-links
 **Merging an outside write into a dirty note.** A change on disk is read back unless local edits are
 pending, which win; the 3-way merge and the conflict banner are not built for notes ([editor](features/editor.md)).
 
-**A vault's theme on screen.** `.holi/settings/theme.css` is seeded, parsed and written, but the
-renderer runs on shadcn's neutral theme and the settings have no Appearance page
+**Editing a vault's theme in Settings.** The theme is applied, but Appearance has no token editor
+and no reset to Holi's theme: a person (or the agent) edits `.holi/settings/theme.css`
 ([ui-system](ui-system.md#per-vault-theming)).
 
 **A shell picker for the Terminal.** The panel runs `$SHELL`, else `pwsh` or Windows PowerShell on
