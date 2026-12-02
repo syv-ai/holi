@@ -420,7 +420,7 @@ describe('createGoogleData', () => {
   /**
    * The address book is fetched once, not once per mount.
    *
-   * `MailView` asks on every mount, and the People API is paged — so without a
+   * Mail asks on every mount, and the People API is paged — so without a
    * hold, opening and closing the mail tab three times spent a dozen requests
    * against a rate-limited API to populate a dropdown. An address book is also
    * the least time-sensitive thing this connector holds: a contact saved today
