@@ -40,6 +40,15 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   `google.untrash` (Gmail's `/untrash`), UI-door only, and re-reads the list;
   nothing is put back into the cache, because `history.list` brings both changes back.
   Mail RSVP does not paint an unconfirmed answer.
+- **Mail's panes** share one left edge: the toolbar, selection bar, find bar and
+  reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
+  Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
+  whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
+  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
+  the row fits the reader at its 280px floor. A row's checkbox shows on hover and
+  keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
+  “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
+- **Meeting invitations in Mail** use the same cards in both readers. A calendar
 - **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
   account and the thread list, whose title switches mailbox (Inbox, Sent, Drafts;
   Starred is a pill beside All and Unread), beside the open thread. The list column
