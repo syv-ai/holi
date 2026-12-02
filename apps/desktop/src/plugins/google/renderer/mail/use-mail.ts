@@ -2,7 +2,7 @@
  * The mail view's state and every Gmail call it makes, through Google's
  * capabilities at the UI door (`googleCap`), for the open vault.
  *
- * The rules are the ones `MailView` follows (docs/features/google.md): writes
+ * The rules are the ones docs/features/google.md sets out: writes
  * paint first and revert on refusal, archive and trash raise one toast with
  * Undo, a search escapes the place it was started from, and "unread only" is a
  * state that survives it. Nothing here touches main beyond those calls.
