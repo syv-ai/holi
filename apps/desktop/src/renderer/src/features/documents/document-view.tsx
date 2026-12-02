@@ -719,7 +719,7 @@ function DocumentEditor({
       dirty.current =
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
-          : dirty.current && !captured
+          : dirty.current
       bodyDirty.current =
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(
@@ -728,7 +728,7 @@ function DocumentEditor({
               path,
               claimsRef.current,
             )
-          : bodyDirty.current && !captured
+          : bodyDirty.current
       setSaveState(dirty.current ? 'saving' : 'saved')
       if (mounted.current) placeRef.current()
     } catch (error) {

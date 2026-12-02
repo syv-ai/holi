@@ -623,7 +623,7 @@ test('frontmatter YAML drafts flush immediately and remain retryable after a fai
   const field = await screen.findByRole('textbox', { name: 'Frontmatter YAML' })
   await user.click(field)
   await user.keyboard('{Control>}a{/Control}')
-  await user.type(field, 'tags: [new]')
+  await user.keyboard('tags: [new]')
   write.mockRejectedValueOnce(new Error('still offline'))
   await expect(act(() => flushAllBuffers())).rejects.toThrow('still offline')
   expect(files.get(PATH)).toContain('tags: [old]')
@@ -640,7 +640,7 @@ test('a metadata save waits for disk reload without restoring its older body', a
   const field = await screen.findByRole('textbox', { name: 'Frontmatter YAML' })
   await user.click(field)
   await user.keyboard('{Control>}a{/Control}')
-  await user.type(field, 'tags: [new]')
+  await user.keyboard('tags: [new]')
   const disk = deferred<string>()
   let reads = 0
   readOverride = () => {
