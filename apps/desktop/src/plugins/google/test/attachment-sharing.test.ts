@@ -157,6 +157,59 @@ describe('ensureGuestViewers', () => {
     expect(notified).toEqual([firstGuest])
   })
 
+  it('keeps a successful grant body ownership loss unknown and does not replay after reopening receipts', async () => {
+    const notified: string[] = []
+    let current = true
+    let body!: ReadableStreamDefaultController<Uint8Array>
+    let readStarted!: () => void
+    const reading = new Promise<void>((resolve) => {
+      readStarted = resolve
+    })
+    const api = new GoogleApi({
+      accessToken: async () => 'fixture-token',
+      assertRequest: () => {
+        if (!current) throw new Error('account changed')
+      },
+      fetch: async (_input, init) => {
+        if (init?.method === 'GET') return ok({ permissions: [] })
+        notified.push(JSON.parse(String(init?.body)).emailAddress)
+        return new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              start(controller) {
+                body = controller
+              },
+              pull() {
+                readStarted()
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        )
+      },
+    })
+    const pending = ensureGuestViewers(api, ['file'], ['guest@example.com'], share())
+    await reading
+    current = false
+    body.enqueue(new TextEncoder().encode('{"id":"accepted"}'))
+    body.close()
+    await expect(pending).resolves.toMatchObject({
+      sharing: [{ guest: 'guest@example.com', status: 'unknown' }],
+    })
+
+    current = true
+    const reopened = createPermissionReceipts(userData)
+    await expect(
+      ensureGuestViewers(api, ['file'], ['guest@example.com'], {
+        ...share(),
+        receipts: reopened,
+      }),
+    ).resolves.toMatchObject({
+      sharing: [{ guest: 'guest@example.com', status: 'unknown' }],
+    })
+    expect(notified).toEqual(['guest@example.com'])
+  })
+
   it('does not send a grant if it cannot first save a receipt', async () => {
     const writes: unknown[] = []
     const api = setup((_url, req) => {
