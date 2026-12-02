@@ -4,12 +4,8 @@
  * credentials as it is written.
  */
 import { describe, expect, it, vi } from 'vitest'
-import {
-  captureConsole,
-  createAppLog,
-  formatAppLogDiagnostic,
-  rendererLevel,
-} from '../src/main/logs/app-log'
+import { captureConsole, createAppLog, rendererLevel } from '../src/main/logs/app-log'
+import { formatAppLogDiagnostic } from '../src/main/logs/diagnostic'
 
 const AT = '2026-10-24T10:00:00.000Z'
 
@@ -255,8 +251,8 @@ describe('console capture', () => {
       .entries()
       .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
       .join('\n')
-    expect(output).toContain('remote: owner/repo')
-    expect(output).toContain('state: failed')
+    expect(output).toMatch(/remote"?:\s*"?owner\/repo/)
+    expect(output).toMatch(/state"?:\s*"?failed/)
   })
 
   it('keeps bounded sibling causes visible when another primitive cause is huge', () => {
@@ -344,6 +340,24 @@ describe('console capture', () => {
     expect(forwarded[0]).toBe(args[0])
     expect(forwarded[1]).toBe(error)
     expect(forwarded[2]).toBe(args[2])
+  })
+
+  it.each([
+    [{ access_token: 'synthetic-record-secret' }],
+    ['%j', { api_key: 'synthetic-record-secret' }],
+    ['PASSWORD=%s', 'synthetic-record-secret'],
+    ['{"access_token":"%s"}', 'synthetic-record-secret'],
+  ])('scrubs structured and substituted credentials before capture: %j', (...args) => {
+    const log = createAppLog()
+    const target = fakeConsole()
+    captureConsole(log, target)
+
+    target.error(...args)
+
+    const entry = log.entries()[0]!
+    const text = `${entry.message}\n${entry.detail ?? ''}`
+    expect(text).toContain('***')
+    expect(text).not.toContain('synthetic-record-secret')
   })
 
   it('does not log what the log itself prints while writing', () => {
