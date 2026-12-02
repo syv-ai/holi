@@ -59,7 +59,7 @@ import { Input } from '@/components/ui/input'
 import { PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/cn'
 import { parentOf } from '@/lib/tree-paths'
-import { PRIORITIES, shortDate } from '@/lib/planning'
+import { PRIORITIES, shortDate, stampDay } from '@/lib/planning'
 import { memberLoginsAtom } from '@/state/members'
 import { taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotAtom } from '@/state/vaults'
@@ -102,13 +102,6 @@ function useProjects(): string[] {
     if (folder !== '') all.add(folder)
   }
   return [...all].sort((a, b) => a.localeCompare(b))
-}
-
-/** A stamp's day as a local Date, for the calendar. */
-function stampDay(stamp: string | undefined): Date | undefined {
-  const match = stamp?.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (!match) return undefined
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
 }
 
 /** A picked day as a stamp, keeping the time an existing stamp had. */
