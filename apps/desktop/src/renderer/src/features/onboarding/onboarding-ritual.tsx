@@ -159,7 +159,7 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
 
   const requestFirstRun = useSetAtom(claudeFirstRunAtom)
   // A new vault has never run Claude Code: the shell opens it once, so its
-  // trust prompt and login come now rather than as a refused agent later.
+  // login comes now rather than as a refused agent later.
   const open = () => {
     if (createdRemote !== null) requestFirstRun(createdRemote)
     void actions.open(createdRemote)

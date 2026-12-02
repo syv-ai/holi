@@ -77,9 +77,23 @@ design system on top of the stock one.
 Geist and Geist Mono (`@fontsource-variable`, loaded in `main.tsx`), antialiased. A number that
 counts or aligns is `tabular-nums`; a path, a slug or a code is Geist Mono.
 
+**Text picks a type role, not a size.** Six `@utility` roles in `index.css` set size, weight and
+colour together: `type-title` (a view's or dialog's name), `type-heading` (a section in a view),
+`type-eyebrow` (a section's name above its rows: Files, Sessions), `type-body`, `type-label`
+(secondary text in a row, a field's label) and `type-caption` (meta: a time, a size). Hand-assembling
+`text-xs font-medium text-muted-foreground` is how the app came to have a dozen near-identical
+captions. Exceptions, each with its reason:
+
+1. Stock `components/ui` files keep upstream's classes, so a re-install stays a clean diff.
+2. A role's colour yields to a parent that colours its row (destructive, selected, disabled).
+
 ### Colour
 
-The palette is shadcn's neutral ramp, monotone: the brand is the grey ramp itself. **Hue identifies, it does not decorate:** a brand mark, a file type, a task status, the destructive red. State is a `Badge` solid variant or an `Alert` variant. Solid badge text uses a neutral foreground with at least 4.5:1 contrast against its fill in both default themes. Solid destructive
+The palette is a neutral ramp with one accent, the brand (sky in Holi's seeded theme; a vault
+sets its own as `primary` for fills and `brand` for text). **Every view has at least one coloured
+element and at most three** that carry the brand; contextual colour (a destructive action, a
+status) does not count. **Status is an icon, not text:** a toast, an alert or a dot carries its
+state in one coloured icon or dot, and its text stays the foreground. **Hue identifies, it does not decorate:** a brand mark, a file type, a task status, the destructive red. State is a `Badge` solid variant or an `Alert` variant. Solid badge text uses a neutral foreground with at least 4.5:1 contrast against its fill in both default themes. Solid destructive
 badges and buttons use `destructive` with `destructive-solid-foreground`; Alerts retain the
 distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. Never pair coloured text with a same-hue tinted background.
 
@@ -227,13 +241,16 @@ motion, header and edge through the injected stylesheet and cannot resize.
   only a colour, so it cannot reach spacing or size. A theme injects no CSS: no `url()`, comments or
   rule-breaking punctuation, so "no layout change" is structural.
 - Seeded once, then the vault's: Holi never fills the file in again, and a token the file leaves
-  out shows the built-in value. Appearance resets one token or a whole mode.
+  out shows the built-in value.
 - A third-party UI in a shadow root is themed by a token map, not restyled: the PDF viewer's
   palette is `var(--token)` strings (`plugins/pdf/renderer/pdf-viewer-config.ts`), which inherit
   across the shadow boundary.
-- **Not built:** the renderer does not apply a vault's theme file today. `features/shell/vault-host.tsx`
-  runs on shadcn's neutral theme, and the Appearance page that edited tokens is not in the fresh
-  settings; see [not-built](not-built.md).
+- The renderer applies the resolved theme as custom properties on `<html>`
+  (`state/vault-theme.ts`). Tokens outside the whitelist that a stock component reads, such as
+  shadcn's `sidebar-*` set, point at whitelisted ones in `index.css`, so a theme reaches them too.
+- Holi's seeded dark theme holds contrast well above AA, because thin grey text on a near-black
+  ground reads fainter than its ratio: `foreground` is about 18:1 on `background`,
+  `muted-foreground` about 10:1, and neither drops under 8:1 on any surface.
 
 ## Rules
 

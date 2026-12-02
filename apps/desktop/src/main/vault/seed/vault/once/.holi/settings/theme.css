@@ -22,20 +22,20 @@
 [data-theme='dark'] {
 
   /* Surfaces — The page and the things that sit on it. */
-  --background: #121212;
+  --background: #0a0a0b;
   --foreground: var(--color-zinc-100);
-  --card: color-mix(in oklab, var(--background) 96%, var(--color-white));
+  --card: color-mix(in oklab, var(--background) 96.5%, var(--color-white));
   --card-foreground: var(--color-zinc-100);
   --popover: color-mix(in oklab, var(--background) 93%, var(--color-white));
   --popover-foreground: var(--color-zinc-100);
 
   /* Brand and action — The colour this vault is, and the things you can press. */
   /* The brand as a FILL, with primary-foreground on top of it. */
-  --primary: var(--color-zinc-100);
-  --primary-foreground: var(--color-zinc-900);
+  --primary: var(--color-sky-700);
+  --primary-foreground: #ffffff;
   /* The same brand as TEXT. A fill dark enough to carry pale text is too dark to be text. */
-  --brand: var(--color-zinc-300);
-  --ring: var(--color-zinc-400);
+  --brand: var(--color-sky-400);
+  --ring: var(--color-sky-500);
   /* Highlighted text. Follows the brand unless you set it. */
   --selection: color-mix(in srgb, var(--brand) 35%, transparent);
 
@@ -43,7 +43,7 @@
   --secondary: var(--color-zinc-800);
   --secondary-foreground: var(--color-zinc-100);
   --muted: var(--color-zinc-800);
-  --muted-foreground: color-mix(in oklab, var(--color-zinc-400) 45%, var(--color-zinc-300));
+  --muted-foreground: color-mix(in oklab, var(--color-zinc-300) 60%, var(--color-zinc-400));
   /* The subtle hover surface, not the brand. */
   --accent: color-mix(in oklab, var(--background) 89%, var(--color-white));
   --accent-foreground: var(--color-zinc-100);
@@ -94,11 +94,11 @@
 
   /* Brand and action — The colour this vault is, and the things you can press. */
   /* The brand as a FILL, with primary-foreground on top of it. */
-  --primary: var(--color-zinc-900);
+  --primary: var(--color-sky-700);
   --primary-foreground: #ffffff;
   /* The same brand as TEXT. A fill dark enough to carry pale text is too dark to be text. */
-  --brand: var(--color-zinc-700);
-  --ring: var(--color-zinc-500);
+  --brand: var(--color-sky-700);
+  --ring: var(--color-sky-600);
   /* Highlighted text. Follows the brand unless you set it. */
   --selection: color-mix(in srgb, var(--primary) 30%, transparent);
 
@@ -112,7 +112,7 @@
   --accent-foreground: var(--color-neutral-900);
 
   /* Warnings — Destructive actions, and anything that has gone wrong. */
-  --destructive: var(--color-red-600);
+  --destructive: var(--color-red-700);
   --destructive-foreground: #ffffff;
   --destructive-solid-foreground: #fafafa;
 

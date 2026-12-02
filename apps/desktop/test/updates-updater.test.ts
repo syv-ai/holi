@@ -131,11 +131,40 @@ describe('updater channel switching', () => {
     expect(mocks.updater.autoDownload).toBe(true)
     expect(mocks.updater.autoInstallOnAppQuit).toBe(false)
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     expect(mocks.updater.autoInstallOnAppQuit).toBe(false)
     expect(updater.status()).toMatchObject({ state: 'ready', availableVersion: '1.1.0' })
     expect(updater.installOnQuit()).toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    updater.dispose()
+  })
+
+  it('keeps update operations frozen until the asynchronous native install handoff fails', async () => {
+    const installFailed = vi.fn()
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: async () => true,
+      installFailed,
+    })
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
+
+    expect(updater.installOnQuit()).toBe(true)
+    expect(await updater.install()).toBe(false)
+    await updater.check()
+    await updater.download()
+    await updater.setChannel('dev')
+
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    expect(mocks.updater.checkForUpdates).not.toHaveBeenCalled()
+    expect(mocks.updater.downloadUpdate).not.toHaveBeenCalled()
+    expect(mocks.updater.channel).toBe('latest')
+    expect(updater.status()).toMatchObject({ channel: 'stable', state: 'ready' })
+
+    // electron-updater forwards the later native Squirrel failure as an error.
+    mocks.updater.emit('error', new Error('native staging cancelled'))
+    expect(installFailed).toHaveBeenCalledExactlyOnceWith('native staging cancelled')
     updater.dispose()
   })
 
@@ -239,7 +268,7 @@ describe('updater channel switching', () => {
 
       await tick()
       mocks.updater.emit('update-available', { version: '1.1.0' })
-      mocks.updater.emit('update-downloaded')
+      mocks.updater.emit('update-downloaded', { version: '1.1.0' })
       await expect(updater.install()).resolves.toBe(false)
       expect(reportBlocked).toHaveBeenCalledOnce()
       expect(teardown).not.toHaveBeenCalled()
@@ -343,6 +372,52 @@ describe('updater channel switching', () => {
     },
   )
 
+  it('drains a replacement download before teardown and blocks checks until install', async () => {
+    let finishDownload!: () => void
+    const downloadPromise = new Promise<void>((resolve) => {
+      finishDownload = resolve
+    })
+    let resolveCheck!: (result: { downloadPromise: Promise<void> }) => void
+    mocks.updater.checkForUpdates.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCheck = resolve
+      }),
+    )
+    let allowInstall!: (go: boolean) => void
+    const beforeInstall = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          allowInstall = resolve
+        }),
+    )
+    const updater = createUpdater({ send: vi.fn(), beforeInstall, installFailed: vi.fn() })
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
+
+    const check = updater.check()
+    await tick()
+    const installing = updater.install()
+    mocks.updater.emit('update-available', { version: '1.2.0' })
+    resolveCheck({ downloadPromise })
+    await tick()
+    expect(beforeInstall).not.toHaveBeenCalled()
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+
+    finishDownload()
+    mocks.updater.emit('update-downloaded', { version: '1.2.0' })
+    await check
+    await tick()
+    expect(beforeInstall).toHaveBeenCalledOnce()
+    await updater.check()
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledOnce()
+
+    allowInstall(true)
+    await expect(installing).resolves.toBe(true)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    updater.dispose()
+  })
+
   it('waits for the guarded install outcome before reporting success', async () => {
     let allowInstall!: (go: boolean) => void
     const beforeInstall = vi.fn(
@@ -354,11 +429,12 @@ describe('updater channel switching', () => {
     const updater = createUpdater({ send: vi.fn(), beforeInstall, installFailed: vi.fn() })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
     const installing = updater.install()
     await tick()
     expect(beforeInstall).toHaveBeenCalledOnce()
+    expect(updater.installOnQuit()).toBe(true)
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
     allowInstall(true)
     await expect(installing).resolves.toBe(true)
@@ -379,7 +455,7 @@ describe('updater channel switching', () => {
     const updater = createUpdater({ send: vi.fn(), beforeInstall: async () => true, installFailed })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     failingInstall()
 
     await expect(updater.install()).resolves.toBe(false)
@@ -393,7 +469,7 @@ describe('updater channel switching', () => {
     const updater = createUpdater({ send: vi.fn(), beforeInstall: async () => true, installFailed })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     failingInstall()
 
     expect(updater.installOnQuit()).toBe(true)
@@ -402,18 +478,77 @@ describe('updater channel switching', () => {
     updater.dispose()
   })
 
-  it('does not report a failure for an installer that starts', async () => {
+  it('reports an asynchronous native handoff failure after install-on-quit starts', async () => {
     const installFailed = vi.fn()
     const updater = createUpdater({ send: vi.fn(), beforeInstall: async () => true, installFailed })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
-    await expect(updater.install()).resolves.toBe(true)
-    // A later error (a background check, say) is not the install failing.
+    expect(updater.installOnQuit()).toBe(true)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    expect(installFailed).not.toHaveBeenCalled()
+
+    // macOS reports native staging failures after quitAndInstall returns.
     mocks.updater.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'))
 
-    expect(installFailed).not.toHaveBeenCalled()
+    expect(installFailed).toHaveBeenCalledExactlyOnceWith('net::ERR_INTERNET_DISCONNECTED')
+    updater.dispose()
+  })
+
+  it('does not hand off a ready update while its check is still active', async () => {
+    let finishCheck!: (result: { downloadPromise: Promise<void> }) => void
+    mocks.updater.checkForUpdates.mockReturnValue(
+      new Promise((resolve) => {
+        finishCheck = resolve
+      }),
+    )
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: async () => true,
+      installFailed: vi.fn(),
+    })
+    await tick()
+    const check = updater.check()
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
+
+    expect(updater.installOnQuit()).toBe(false)
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+
+    finishCheck({ downloadPromise: Promise.resolve() })
+    await check
+    expect(updater.installOnQuit()).toBe(true)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    updater.dispose()
+  })
+
+  it('does not hand off a ready update while its explicit download is still active', async () => {
+    let finishDownload!: () => void
+    mocks.updater.downloadUpdate.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishDownload = resolve
+      }),
+    )
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: async () => true,
+      installFailed: vi.fn(),
+    })
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    const download = updater.download()
+    await tick()
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
+
+    expect(updater.installOnQuit()).toBe(false)
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+
+    finishDownload()
+    await download
+    expect(updater.installOnQuit()).toBe(true)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     updater.dispose()
   })
 
@@ -425,7 +560,7 @@ describe('updater channel switching', () => {
     })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     mocks.updater.checkForUpdates.mockResolvedValue({
       downloadPromise: Promise.resolve(),
       cancellationToken: { cancel: vi.fn() },
