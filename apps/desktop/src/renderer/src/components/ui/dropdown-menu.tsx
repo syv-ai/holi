@@ -256,12 +256,15 @@ function DropdownMenuSubContent({
   size?: "default" | "wide"
 }) {
   return (
-    <DropdownMenuPrimitive.SubContent
-      data-slot="dropdown-menu-sub-content"
-      // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
-      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" ? "max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-64 max-w-md overflow-x-hidden overflow-y-auto data-[state=closed]:overflow-hidden" : "overflow-hidden", className )}
-      {...props}
-    />
+    // Holi: portalled, so a parent menu's overflow cannot clip it.
+    <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.SubContent
+        data-slot="dropdown-menu-sub-content"
+        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
+        className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" ? "max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-64 max-w-md overflow-x-hidden overflow-y-auto data-[state=closed]:overflow-hidden" : "overflow-hidden", className )}
+        {...props}
+      />
+    </DropdownMenuPrimitive.Portal>
   )
 }
 
