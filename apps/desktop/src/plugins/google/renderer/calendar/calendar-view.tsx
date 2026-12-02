@@ -81,7 +81,7 @@ import { messageOf } from '../google-errors'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { CalendarRail } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
-import { WEEK_STARTS_ON, hhmm, timeOf } from './calendar-format'
+import { WEEK_STARTS_ON, chipTimeOf, hhmm, timeOf } from './calendar-format'
 
 import { CLOCK_FORMATS, ISO_WEEK_LOCALE, useTimeFormat, useWeekNumbers } from './calendar-settings'
 import {
@@ -474,7 +474,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
             segment.isStart &&
             (view === 'month' ? (
               <span className="text-muted-foreground shrink-0 text-xs">
-                {timeOf(occurrence.start, clock)}
+                {chipTimeOf(occurrence.start, clock)}
               </span>
             ) : (
               <span
@@ -483,7 +483,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
                   stacked ? EVENT_CALENDAR_FADE_TRUNCATE : 'truncate',
                 )}
               >
-                {timeOf(occurrence.start, clock)} - {timeOf(occurrence.end, clock)}
+                {chipTimeOf(occurrence.start, clock)} - {chipTimeOf(occurrence.end, clock)}
               </span>
             ))}
         </>

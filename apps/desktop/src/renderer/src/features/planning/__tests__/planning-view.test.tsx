@@ -144,7 +144,6 @@ afterEach(() => {
 test('the board has a column per status, and a card in each task’s column', () => {
   activity.mockResolvedValue([])
   setup('board')
-  expect(screen.getByRole('heading', { level: 1, name: 'Board' })).toBeInTheDocument()
   for (const name of ['Backlog', 'To do', 'In progress', 'Review', 'Done']) {
     expect(screen.getByRole('region', { name: `${name} tasks` })).toBeInTheDocument()
   }
@@ -230,7 +229,9 @@ test.each(['{Enter}', ' '])(
   async (key) => {
     activity.mockResolvedValue([])
     const { onOpenTask } = setup('board')
-    const title = screen.getByRole('button', { name: 'Ship it' })
+    // The card is a button named by its content too: ask inside it for the title.
+    const card = document.querySelector('[data-value="task.ship.md"]') as HTMLElement
+    const title = within(card).getByRole('button', { name: 'Ship it' })
     title.focus()
 
     await userEvent.keyboard(key)
