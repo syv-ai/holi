@@ -9,6 +9,7 @@
     "./vault-format": "./src/vault-format.ts",
     "./wiki-links": "./src/wiki-links.ts",
     "./mobile-path-safety": "./src/mobile-path-safety.ts",
+    "./repo": "./src/repo.ts",
     "./markdown-move-links": "./src/markdown-move-links.ts"
   },
   "scripts": {
