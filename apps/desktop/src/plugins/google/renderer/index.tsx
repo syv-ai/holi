@@ -10,7 +10,6 @@ import { GOOGLE_INFO } from '../info'
 import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
 import { googleConnectedAtom } from './account'
 import { ConnectionsSection } from './connections-section'
-import { MailView } from './mail-view'
 import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
@@ -33,15 +32,6 @@ export const googleRenderer: RendererPlugin = {
     },
   },
   vault: (remote, store) => startMailAttention(remote, store),
-  surfaces: [
-    {
-      kind: 'mail',
-      label: 'Mail',
-      icon: Mail,
-      render: MailView,
-      openAs: { kind: 'app', id: 'mail' },
-    },
-  ],
   sidebarApps: [
     {
       id: 'mail',
@@ -63,7 +53,6 @@ export const googleRenderer: RendererPlugin = {
       visible: googleConnectedAtom,
     },
   ],
-  rail: [{ surface: 'mail', order: 40, visible: googleConnectedAtom }],
   settingsSections: [
     {
       id: 'connections',
