@@ -93,7 +93,7 @@ import { TabStrip } from './tab-strip'
 import { TabView } from './tab-view'
 import { TitleBar } from './title-bar'
 import { placedByDrop } from './use-tab-drag'
-import { SIDEBAR_WIDTH, useSidebarFold } from './use-sidebar-fold'
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useSidebarFold } from './use-sidebar-fold'
 import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
@@ -171,6 +171,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const {
     sidebarOpen,
     sidebarWidth,
+    defaultWidth,
     animate,
     sidebarPanel,
     fadeRef,
@@ -179,6 +180,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     toggleSidebar,
     showSidebar,
     onPanelResize,
+    onLayoutChanged,
   } = useSidebarFold(app)
   /** Kept for plugins that still report their navigation preference. */
   const setSection = useSetAtom(appModeAtom)
@@ -600,15 +602,16 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           <ResizablePanelGroup
             orientation="horizontal"
             animateFirst={animate}
+            onLayoutChanged={onLayoutChanged}
             className="group/panels min-h-0 flex-1"
           >
             {/* One mounted panel that animates between rail and full width, the
                 way the shadcn sidebar transitions. */}
             <ResizablePanel
               panelRef={sidebarPanel}
-              defaultSize={SIDEBAR_WIDTH}
-              minSize={208}
-              maxSize={360}
+              defaultSize={defaultWidth}
+              minSize={SIDEBAR_MIN_WIDTH}
+              maxSize={SIDEBAR_MAX_WIDTH}
               collapsible
               collapsedSize={48}
               groupResizeBehavior="preserve-pixel-size"
