@@ -69,6 +69,9 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   unanswered Calendar copy does not erase a confirmed reply. Google's acceptance
   of a write does not prove organizer delivery.
   Main binds the response to the vault's linked account and exact invitation revision.
+  When the organizer revised a live meeting (or series) after the mail, Calendar's
+  higher sequence makes its copy the meeting: the card shows Calendar's details and
+  the RSVP patches that copy behind its ETag. An occurrence stays bound to its revision.
   Opening a card link checks the binding revision in main without contacting Google,
   then rechecks that the reader still owns the card. A pending or refused response is
   not shown as confirmed. After a write without readback, the card keeps the meeting

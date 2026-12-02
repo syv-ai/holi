@@ -1465,7 +1465,9 @@ function invitationCopy(
   if (organizerConflict) return blocked('You organize this event')
   const links = invitationEventLinks(event)
   const requiresRoster = rosterChanged(invitation)
-  const mismatch = calendarRevisionMismatch(event, invitation, links, { requiresRoster })
+  const mismatch = calendarSupersedesMail(event, invitation)
+    ? currentCalendarMismatch(event, details)
+    : calendarRevisionMismatch(event, invitation, links, { requiresRoster })
   if (mismatch) return blocked(mismatch)
   const etag = strongEventEtag(event.etag)
   // Only an explicit needsAction is a reset. An omitted status cannot
@@ -1634,6 +1636,29 @@ function invitationEventLinks(event: RawEvent): InvitationLinks {
 
 function rosterChanged({ evidence, predecessors }: InvitationRevision) {
   return predecessors.some((prior) => prior.attendees !== evidence.attendees)
+}
+
+/** The organizer revised a live meeting after this mail: Calendar's copy is the
+ * meeting now. Its own identity, organizer and the mailbox's place on it are
+ * verified as for any copy; the card then shows Calendar's details and an RSVP
+ * patches that copy by ID behind its ETag. Mail material cannot describe it, so
+ * it is not compared. An occurrence or a join-only mail stays bound to its revision. */
+function calendarSupersedesMail(event: RawEvent, { details, joinOnly }: InvitationRevision) {
+  const { sequence, recurrenceId } = details.identity
+  return (
+    !joinOnly &&
+    recurrenceId === null &&
+    event.status !== 'cancelled' &&
+    (event.sequence ?? 0) > sequence
+  )
+}
+
+/** What a newer Calendar copy must still agree with: the card's scope and a coherent time. */
+function currentCalendarMismatch(event: RawEvent, details: Parsed['details']): string | null {
+  if (Boolean(event.recurrence?.length) !== details.recurring)
+    return 'The Calendar recurrence scope does not match this invitation'
+  if (!coherentEventTimes(event)) return 'Calendar could not verify the start and end of this event'
+  return null
 }
 
 /** Both an occurrence card and a series' Join must verify the same mail material.

@@ -949,6 +949,36 @@ it('patches only the attendee on the primary copy of a past invitation and confi
   expect(state.sendAttempts).toBe(0)
 })
 
+it('answers the current Calendar copy when the organizer revised it after this mail', async () => {
+  const { state, read, respond } = await rig()
+  const moved = '2024-07-19T09:00:00.000Z'
+  const later = '2024-07-19T10:00:00.000Z'
+  const current = {
+    ...event(),
+    sequence: 5,
+    summary: 'Design sync (moved)',
+    start: { dateTime: moved },
+    end: { dateTime: later },
+  }
+  state.events.set('primary', [current])
+  expect(await read()).toMatchObject({
+    identity,
+    title: 'Design sync (moved)',
+    start: moved,
+    end: later,
+    canRespond: true,
+    unavailableReason: null,
+  })
+  expect(await respond('accepted')).toMatchObject({ channel: 'calendar', outcome: 'sent' })
+  expect(state.calendarUpdateRequests).toEqual([
+    { calendar: 'primary', eventId: current.id, sendUpdates: 'all', status: 'accepted' },
+  ])
+
+  state.events.set('primary', [{ ...current, status: 'cancelled' }])
+  expect(await read()).toMatchObject({ canRespond: false })
+  expect(state.sendAttempts).toBe(0)
+})
+
 it.each(['verified', 'unverifiable'] as const)(
   'does not fall back to Gmail for an unseen hidden %s invitation copy',
   async (verification) => {
