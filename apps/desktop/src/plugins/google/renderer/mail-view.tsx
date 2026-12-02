@@ -29,13 +29,9 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   FilePen,
   FileText,
-  Forward,
   Inbox,
-  Link2,
-  MailMinus,
   MailOpen,
   MailX,
   MoreHorizontal,
@@ -44,7 +40,6 @@ import {
   Reply,
   ReplyAll,
   Search,
-  Sparkles,
   SquarePen,
   Star,
   Trash2,
@@ -1047,13 +1042,11 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
                         It lands unsent like every other ask. */}
                     {agent !== null && (
                       <DropdownMenuItem onSelect={() => void summarize()}>
-                        <Sparkles className="size-4" />
                         Summarize with the assistant
                       </DropdownMenuItem>
                     )}
                     {canLinkToTask && (
                       <DropdownMenuItem onSelect={() => void linkToTask(open)}>
-                        <Link2 className="size-4" />
                         Make a task linking this thread
                       </DropdownMenuItem>
                     )}
@@ -1061,24 +1054,18 @@ function MailViewAccount({ accountSub, visible }: { accountSub: string | null; v
                         Any other is reachable from the Drafts list. */}
                     {openSummary?.hasDraft === true && (
                       <DropdownMenuItem onSelect={openThreadDraft}>
-                        <FilePen className="size-4" />
                         Continue your draft
                       </DropdownMenuItem>
                     )}
-                    <DropdownMenuItem onSelect={startForward}>
-                      <Forward className="size-4" />
-                      Forward
-                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={startForward}>Forward</DropdownMenuItem>
                     {/* Advertised by the sender in List-Unsubscribe. Opened,
                         never requested: it is a URL a stranger chose. */}
                     {openRow?.unsubscribeUrl != null && (
                       <DropdownMenuItem onSelect={() => openExternal(openRow.unsubscribeUrl!)}>
-                        <MailMinus className="size-4" />
                         Open the sender’s unsubscribe page
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuItem onSelect={() => openExternal(open.webUrl)}>
-                      <ExternalLink className="size-4" />
                       Open in Gmail
                     </DropdownMenuItem>
                   </DropdownMenuContent>

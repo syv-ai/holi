@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronsUpDownIcon, SettingsIcon } from 'lucide-react'
+import { ChevronsUpDownIcon } from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -52,10 +52,7 @@ export function NavUser({ onManage, visible }: { onManage: () => void; visible: 
         align="start"
         className="w-(--radix-dropdown-menu-trigger-width) min-w-64"
       >
-        <DropdownMenuItem onSelect={onManage}>
-          <SettingsIcon aria-hidden="true" />
-          Manage connections
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onManage}>Manage connections</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

@@ -128,6 +128,12 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
+  its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
+  the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
+  type, a check). The lint gate flags an icon held by a `ContextMenuItem`, `DropdownMenuItem` or
+  `SubTrigger`. A destructive row is `variant="destructive"`: the `destructive` token as its text,
+  on the same neutral focus fill as every row, never a red tint.
 - **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
   (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
   speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
