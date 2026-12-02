@@ -97,8 +97,8 @@ function GlassSegmentedToggle() {
 /**
  * What the menu has to offer about updates (docs/features/updates.md): Holi
  * ready to restart into, a download to try again, a release's skills for the
- * open vault, or what the update on open did. Empty when there is nothing to
- * do, and then the menu shows no such group and the avatar no dot.
+ * open vault, or what the update on open did. Only the first is `ready`, the
+ * one the avatar's dot stands for; the rest wait in the menu unmarked.
  */
 function useUpdateOffers() {
   const status = useAtomValue(updateStatusAtom)
@@ -117,32 +117,45 @@ function useUpdateOffers() {
     version: status?.availableVersion ?? null,
     skills,
     notice,
-    any: app !== null || skills !== null || notice !== null,
+    ready: app === 'ready',
   }
 }
 
-function UpdateItems() {
+/** The menu's first row while an update is ready: its one call to act. */
+function RestartToUpdate() {
   const offers = useUpdateOffers()
   const install = useSetAtom(installUpdateAtom)
+  if (!offers.ready) return null
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>
+          {offers.version === null ? 'An update' : `Holi ${offers.version}`} is ready
+        </DropdownMenuLabel>
+        <DropdownMenuItem variant="primary" onSelect={() => void install()}>
+          <RefreshCwIcon aria-hidden="true" />
+          Restart to update
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+    </>
+  )
+}
+
+/** The rest of what updating has to offer: a failed download, the skills. */
+function UpdateItems() {
+  const offers = useUpdateOffers()
   const retry = useSetAtom(retryUpdateDownloadAtom)
   const updateSkills = useSetAtom(updateSkillsAtom)
   const notNow = useSetAtom(dismissSkillsOfferAtom)
   const openSection = useSetAtom(openSettingsSectionAtom)
-  if (!offers.any) return null
+  if (offers.app !== 'failed' && offers.skills === null && offers.notice === null) return null
   const holi = offers.version === null ? 'An update' : `Holi ${offers.version}`
   return (
     <>
       <DropdownMenuGroup>
-        <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-          Updates
-        </DropdownMenuLabel>
-        {offers.app === 'ready' ? (
-          <DropdownMenuItem onSelect={() => void install()}>
-            <RefreshCwIcon aria-hidden="true" />
-            Restart to update
-            <DropdownMenuShortcut>{holi}</DropdownMenuShortcut>
-          </DropdownMenuItem>
-        ) : offers.app === 'failed' ? (
+        <DropdownMenuLabel>Updates</DropdownMenuLabel>
+        {offers.app === 'failed' ? (
           <DropdownMenuItem onSelect={() => void retry()}>
             <RefreshCwIcon aria-hidden="true" />
             {holi} could not download: try again
@@ -174,10 +187,12 @@ function UpdateItems() {
   )
 }
 
-/** A dot on the avatar while the menu has an update to offer. */
+/** A dot on the avatar while an update is ready to restart into, and only
+ *  then: a mark that also meant skills or a failed download would not say
+ *  which, and the ready update is the one thing here that waits on a click. */
 function UpdateDot() {
-  const { any } = useUpdateOffers()
-  if (!any) return null
+  const { ready } = useUpdateOffers()
+  if (!ready) return null
   return (
     <span
       data-update-dot
@@ -200,11 +215,10 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       sideOffset={8}
       className="w-60"
     >
+      <RestartToUpdate />
       <UpdateItems />
       <DropdownMenuGroup>
-        <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-          Account
-        </DropdownMenuLabel>
+        <DropdownMenuLabel>Account</DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => openSection('account')}>
           <UserIcon aria-hidden="true" />
           Profile
@@ -289,7 +303,7 @@ export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
   const name = viewer?.name ?? viewer?.login ?? ''
   const initials = name.slice(0, 2).toUpperCase()
   // The dot says it to the eye; the label says it to a screen reader.
-  const offering = useUpdateOffers().any ? ', an update to look at' : ''
+  const offering = useUpdateOffers().ready ? ', an update ready' : ''
 
   // Rail mode: the avatar is the whole control, and the menu is unchanged.
   if (collapsed) {

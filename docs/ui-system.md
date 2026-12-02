@@ -139,6 +139,9 @@ would only fight them.
 - **A rail icon** (`SidebarMenuButton size="rail"`) is muted at rest and, under the pointer, grows
   a little and brightens (`motion-respond`, transform and colour), settling back on leave. Its count
   (`SidebarMenuBadge placement="rail"`) sits on the icon's top-right corner in the brand's fill.
+- **A menu's one call to act** is `DropdownMenuItem variant="primary"`, filled in the brand and
+  first in the menu (Restart to update in the account menu). One per menu, and only while it
+  waits on a click; every other item stays plain.
 - **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
   (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
   speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it

@@ -1,6 +1,18 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
-import { ConfirmDialog } from '@/composites/confirm-dialog'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Spinner } from '@/components/ui/spinner'
+import { ReleaseNotes, ReleaseNotesLink } from '@/composites/release-notes'
+import { useReleaseNotes } from '@/hooks/use-release-notes'
 import { installUpdateAtom, updateStatusAtom } from '@/state/updates'
 
 const DISMISSED_KEY = 'holi:ready-update-dismissed'
@@ -34,9 +46,14 @@ function hasOpenDialog(): boolean {
   )
 }
 
+/**
+ * A ready update, once per version and channel (docs/features/updates.md):
+ * what it brings, from its release notes, and Restart now or Later. Escape
+ * puts it off until the window is next shown; Later puts it off for good on
+ * this machine.
+ */
 export function ReadyUpdateDialog(): React.JSX.Element | null {
   const status = useAtomValue(updateStatusAtom)
-  const install = useSetAtom(installUpdateAtom)
   const [visible, setVisible] = useState(false)
   const [eligibleKey, setEligibleKey] = useState<string | null>(null)
   const [dialogBlocked, setDialogBlocked] = useState(false)
@@ -92,22 +109,80 @@ export function ReadyUpdateDialog(): React.JSX.Element | null {
   if (readyKey === null || eligibleKey !== readyKey || status?.state !== 'ready') return null
 
   return (
-    <ConfirmDialog
+    <ReadyUpdateContent
+      version={status.availableVersion ?? ''}
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) setTemporarilyClosed(true)
-      }}
-      onOpenAutoFocus={(event) => event.preventDefault()}
-      onCancel={() => {
+      onClose={() => setTemporarilyClosed(true)}
+      onLater={() => {
         saveDismissal(readyKey)
         setEligibleKey(null)
       }}
-      size="sm"
-      title={<span data-ready-update-dialog>{`Holi ${status.availableVersion} is ready`}</span>}
-      description="Restart Holi to install this update. Your vault will be saved and synced before restarting."
-      cancelLabel="Later"
-      confirmLabel="Restart now"
-      onConfirm={() => install()}
     />
+  )
+}
+
+function ReadyUpdateContent({
+  version,
+  open,
+  onClose,
+  onLater,
+}: {
+  version: string
+  open: boolean
+  onClose: () => void
+  onLater: () => void
+}): React.JSX.Element {
+  const install = useSetAtom(installUpdateAtom)
+  const { answer, retry } = useReleaseNotes(version, open)
+  const [pending, setPending] = useState(false)
+
+  // The install asks the quit's questions first; a declined one keeps Holi,
+  // and this prompt, open with the update still ready.
+  const restart = async (): Promise<void> => {
+    setPending(true)
+    try {
+      await install()
+    } catch (err) {
+      toast.error('Holi could not restart to update.', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !pending) onClose()
+      }}
+    >
+      {/* Nothing focused on open: a stray Enter at launch restarts nothing. */}
+      <DialogContent size="lg" onOpenAutoFocus={(event) => event.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle data-ready-update-dialog>{`Holi ${version} is ready`}</DialogTitle>
+          <DialogDescription>
+            Restart to install it. Your vault is saved and synced first.
+          </DialogDescription>
+        </DialogHeader>
+        <section className="flex flex-col gap-2">
+          <h3 className="type-eyebrow">What’s new</h3>
+          <ReleaseNotes answer={answer} onRetry={retry} />
+        </section>
+        <DialogFooter>
+          <div className="sm:me-auto">
+            <ReleaseNotesLink answer={answer} />
+          </div>
+          <Button variant="outline" disabled={pending} onClick={onLater}>
+            Later
+          </Button>
+          <Button disabled={pending} onClick={() => void restart()}>
+            {pending ? <Spinner data-icon="inline-start" /> : null}
+            Restart now
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

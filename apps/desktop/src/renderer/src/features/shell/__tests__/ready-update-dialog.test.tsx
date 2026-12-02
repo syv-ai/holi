@@ -51,7 +51,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  document.querySelectorAll('[role="dialog"]').forEach((dialog) => dialog.remove())
+  document.querySelectorAll('[role="dialog"]:not([data-slot])').forEach((dialog) => dialog.remove())
   window.localStorage.clear()
   vi.unstubAllGlobals()
 })
@@ -59,9 +59,7 @@ afterEach(() => {
 describe('ReadyUpdateDialog', () => {
   test('shows ready version and saves Later once per version and channel', async () => {
     mount()
-    expect(
-      await screen.findByRole('alertdialog', { name: 'Holi 1.1.0 is ready' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })).toBeInTheDocument()
     // The portal is queryable before Radix enables its interactive layer.
     await waitFor(() =>
       expect(
@@ -69,16 +67,14 @@ describe('ReadyUpdateDialog', () => {
       ).not.toBe('none'),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Later' }))
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(window.localStorage.getItem('holi:ready-update-dismissed:stable:1.1.0')).toBe('true')
 
     mount()
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     mount({ ...ready, channel: 'dev' })
-    expect(
-      await screen.findByRole('alertdialog', { name: 'Holi 1.1.0 is ready' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })).toBeInTheDocument()
   })
 
   test('waits until another dialog closes before presenting the update prompt', async () => {
@@ -87,14 +83,10 @@ describe('ReadyUpdateDialog', () => {
     otherDialog.textContent = 'Other dialog'
     document.body.append(otherDialog)
     mount()
-    expect(
-      screen.queryByRole('alertdialog', { name: 'Holi 1.1.0 is ready' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Holi 1.1.0 is ready' })).not.toBeInTheDocument()
 
     otherDialog.remove()
-    expect(
-      await screen.findByRole('alertdialog', { name: 'Holi 1.1.0 is ready' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })).toBeInTheDocument()
   })
 
   test('blocks another dialog even when it has the same title', async () => {
@@ -103,15 +95,15 @@ describe('ReadyUpdateDialog', () => {
     otherDialog.textContent = 'Holi 1.1.0 is ready'
     document.body.append(otherDialog)
     mount()
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Holi 1.1.0 is ready' })).not.toBeInTheDocument()
 
     otherDialog.remove()
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })).toBeInTheDocument()
   })
 
   test('does not focus Later by default when the prompt opens', async () => {
     mount()
-    await screen.findByRole('alertdialog', { name: 'Holi 1.1.0 is ready' })
+    await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })
     expect(screen.getByRole('button', { name: 'Later' })).not.toHaveFocus()
   })
 
@@ -119,15 +111,15 @@ describe('ReadyUpdateDialog', () => {
     nativeVisible = false
     expect(document.visibilityState).toBe('visible')
     const store = mount()
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     sendVisibility(true)
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
     act(() =>
       store.set(updateStatusAtom, { ...ready, state: 'available', lastError: 'download failed' }),
     )
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   test('ignores a stale initial visibility answer after a show event', async () => {
@@ -135,9 +127,9 @@ describe('ReadyUpdateDialog', () => {
     window.holi.window.isVisible = () => new Promise((resolve) => (answer = resolve))
     mount()
     sendVisibility(true)
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     answer(false)
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   test('Restart now uses the existing guarded install action', async () => {
@@ -154,46 +146,49 @@ describe('ReadyUpdateDialog', () => {
 
   test('holds confirmation pending through the guarded install and keeps the prompt on decline', async () => {
     let finishInstall!: (result: Awaited<ReturnType<typeof trpc>>) => void
+    mount()
+    const restart = await screen.findByRole('button', { name: 'Restart now' })
+    // The notes were asked for on open; the next call is the install.
+    await waitFor(() =>
+      expect(trpc).toHaveBeenCalledWith(expect.objectContaining({ path: 'updates.notes' })),
+    )
     trpc.mockReturnValueOnce(
       new Promise((resolve) => {
         finishInstall = resolve
       }),
     )
-    mount()
-    await userEvent.click(await screen.findByRole('button', { name: 'Restart now' }))
+    await userEvent.click(restart)
     expect(screen.getByRole('button', { name: /Restart now/ })).toBeDisabled()
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     await act(async () => finishInstall({ ok: true, data: false } as never))
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Restart now/ })).toBeEnabled()
   })
 
   test('Escape only closes until the next native visibility opportunity', async () => {
     mount()
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     sendVisibility(false)
     sendVisibility(true)
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
   test('resets an Escape dismissal for a changed candidate', async () => {
     const store = mount()
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     act(() => store.set(updateStatusAtom, { ...ready, channel: 'dev', availableVersion: '1.2.0' }))
-    expect(
-      await screen.findByRole('alertdialog', { name: 'Holi 1.2.0 is ready' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Holi 1.2.0 is ready' })).toBeInTheDocument()
   })
 
   test('drops a stale ready candidate after changing channels', async () => {
     const store = mount()
-    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
     act(() =>
       store.set(updateStatusAtom, {
         ...ready,
@@ -202,10 +197,8 @@ describe('ReadyUpdateDialog', () => {
         availableVersion: null,
       }),
     )
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     act(() => store.set(updateStatusAtom, { ...ready, channel: 'dev', availableVersion: '1.2.0' }))
-    expect(
-      await screen.findByRole('alertdialog', { name: 'Holi 1.2.0 is ready' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Holi 1.2.0 is ready' })).toBeInTheDocument()
   })
 })
