@@ -78,6 +78,8 @@ export interface Terminals {
 
 export interface TerminalsDeps {
   send(event: TerminalEvent): void
+  /** A stable identity for this remote's current runtime, or null when closed. */
+  runtime(remote: string): object | null
   spawnPty?: SpawnPty
   probePid?: (pid: number) => PidState
   /** The shell to run: `$SHELL`, else `pwsh` or Windows PowerShell on Windows and
@@ -177,6 +179,8 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
   const live = new Map<string, Live>()
   const draining = new Map<string, Live>()
   let counter = 0
+  const sealed = new WeakSet<object>()
+  let closingAll = false
 
   const info = (t: Live): TerminalInfo => ({
     id: t.id,
@@ -283,6 +287,15 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
 
   return {
     create({ remote, root, cols, rows }) {
+      const runtime = deps.runtime(remote)
+      if (
+        closingAll ||
+        runtime === null ||
+        sealed.has(runtime) ||
+        [...draining.values()].some((terminal) => terminal.remote === remote)
+      ) {
+        return { ok: false, message: 'Vault is closing' }
+      }
       const file = shell()
       let pty: PtyProcess
       try {
@@ -398,6 +411,8 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     },
 
     async closeRemote(remote) {
+      const runtime = deps.runtime(remote)
+      if (runtime !== null) sealed.add(runtime)
       await Promise.all(
         [...new Set([...live.values(), ...draining.values()])]
           .filter((t) => t.remote === remote)
@@ -406,6 +421,7 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     },
 
     async closeAll() {
+      closingAll = true
       await Promise.all([...new Set([...live.values(), ...draining.values()])].map((t) => stop(t)))
     },
   }

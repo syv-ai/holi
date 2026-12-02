@@ -590,8 +590,10 @@ if(args[0]==='--pty') {
   await checkPidsGone(managedPids)
   checks.push('managed Stop, ownership join, output and exit, and fixture PID liveness regression')
 
+  const panelRuntime = {}
   const panel = createTerminals({
     send() {},
+    runtime: () => panelRuntime,
     shell: () => process.execPath,
     baseEnv: () => env,
     integrationDir: () => null,
