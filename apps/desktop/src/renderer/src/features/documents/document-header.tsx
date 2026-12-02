@@ -15,17 +15,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarGroup,
-  AvatarGroupCount,
-  AvatarImage,
-} from '@/components/ui/avatar'
+import { FaceStack } from '@/composites/person-avatar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 import { FileHistoryButton } from '../history/file-history-button'
-import { initials } from '../history/commit-format'
 import { useFileAuthors } from '../history/use-file-history'
 
 import { DocumentActions, type DocumentActionsProps } from './document-actions'
@@ -50,30 +43,21 @@ function Contributors({ path }: { path: string }) {
   const data = useFileAuthors(path)
   if (data.length === 0) return null
 
-  const shown = data.slice(0, MAX_FACES)
   const label = `Written by ${new Intl.ListFormat('en-US').format(
     data.map((person) => person.login ?? person.name),
   )}`
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <AvatarGroup
+        <FaceStack
+          people={data.map((person) => ({ ...person, key: person.login ?? person.name }))}
+          max={MAX_FACES}
           role="group"
           tabIndex={0}
           aria-label={label}
           // Gives way below a 576px pane: the History dialog names them too.
           className="hidden @xl/view-header:flex"
-        >
-          {shown.map((person) => (
-            <Avatar key={person.login ?? person.name} size="sm">
-              {person.avatarUrl ? <AvatarImage src={person.avatarUrl} alt={person.name} /> : null}
-              <AvatarFallback>{initials(person.name)}</AvatarFallback>
-            </Avatar>
-          ))}
-          {data.length > MAX_FACES ? (
-            <AvatarGroupCount>+{data.length - MAX_FACES}</AvatarGroupCount>
-          ) : null}
-        </AvatarGroup>
+        />
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
