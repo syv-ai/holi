@@ -634,6 +634,10 @@ export function FilesSection({
       // finds the view where this put it.
       if (event.altKey) openingBeside()
       event.preventDefault()
+      // A folder document's label also toggles it in headless-tree. The split
+      // gesture has handled this press, so keep it from reaching that toggle.
+      if (browsable.has(path)) event.stopPropagation()
+      tree.setSelectedItems([path])
       item.setFocused()
       tree.updateDomFocus()
       // A view is open once: the file in front has no pane to move to, and
