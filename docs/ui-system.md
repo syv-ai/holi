@@ -23,7 +23,7 @@ design system on top of the stock one.
   with no outline, as is its fainter hover mark on empty time.
 - **Composites** (`composites/`) are Holi's reusable pieces, built only from `components/*`:
   `icon-button`, `confirm-dialog`, `empty-state`, `setting-card`, `pane-toolbar`, `panel-header`,
-  `drawer-shell`, `section-label`, `person-avatar`, `find-bar`. One concept, one file; see
+  `drawer-shell`, `section-label`, `person-avatar`, `find-bar`, `vault-breadcrumb`, `save-status`. One concept, one file; see
   [renderer](renderer.md#where-does-it-go) for how to decide.
 - **A ReUI block is a layout, not a design.** It is installed with the CLI and moved into the
   feature it becomes; its markup and classes stay as published, and its first line
@@ -81,7 +81,8 @@ counts or aligns is `tabular-nums`; a path, a slug or a code is Geist Mono.
 
 **Text picks a type role, not a size.** Six `@utility` roles in `index.css` set size, weight and
 colour together: `type-title` (a view's or dialog's name), `type-heading` (a section in a view),
-`type-eyebrow` (a section's name above its rows: Files, Sessions), `type-body`, `type-label`
+`type-eyebrow` (a section's name above its rows: Files, Sessions; stock `SidebarGroupLabel`
+takes it as `variant="eyebrow"`), `type-body`, `type-label`
 (secondary text in a row, a field's label) and `type-caption` (meta: a time, a size). Hand-assembling
 `text-xs font-medium text-muted-foreground` is how the app came to have a dozen near-identical
 captions. Exceptions, each with its reason:
@@ -97,14 +98,15 @@ element and at most three** that carry the brand; contextual colour (a destructi
 status) does not count. **Status is an icon, not text:** a toast, an alert or a dot carries its
 state in one coloured icon or dot, and its text stays the foreground. **Hue identifies, it does not decorate:** a brand mark, a file type, a task status, the destructive red. State is a `Badge` solid variant or an `Alert` variant. Solid badge text uses a neutral foreground with at least 4.5:1 contrast against its fill in both default themes. Solid destructive
 badges and buttons use `destructive` with `destructive-solid-foreground`; Alerts retain the
-distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. Never pair coloured text with a same-hue tinted background.
+distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. A coloured label is `Badge`'s `hue`, a light fill of the palette under the solid badges' dark text, picked from the label's name (`TagBadges` in `features/planning/task-bits.tsx`), never a class at the call site. Never pair coloured text with a same-hue tinted background.
 
 ### Window
 
 **On macOS the window is glass** (`main/liquid-glass.ts`): the root, body and shadcn's sidebar
-wrapper paint no ground, and the sidebar and title band tint themselves by the vault's
-Transparency choice (`state/window-glass.ts`, `data-glass`, `--glass-chrome`, `--glass-view` in
-`index.css`). A new full-screen ground that should carry that tint once marks itself
+wrapper paint no ground, and the sidebar, title band and view lay one ground over it, the
+page's colour at the strength the vault's Transparency asks (`state/window-glass.ts`,
+`data-glass`, `--glass-ground` in `index.css`). The sidebar is flat with the page at every
+level: `--sidebar` is `--background`. A new full-screen ground that should carry that tint once marks itself
 `data-glass-ground`.
 
 ## Focus
@@ -130,6 +132,9 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A button that deletes in place** (a toolbar's trash) is `Button` `variant="ghost-destructive"`:
+  the destructive glyph on ghost's neutral hover, so the danger shows before the click and no
+  same-hue tint appears on hover.
 - **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
   its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
   the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
@@ -142,9 +147,14 @@ would only fight them.
   key that runs it) and a `body` status line. A rich tip passes `aria-label` with the sentence a
   screen reader should hear, as the sidebar's rail buttons do (`railTooltip` in
   `features/sidebar/rail-tooltip.ts`).
-- **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
-  (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
-  speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
+- **A rail icon** (`SidebarMenuButton size="rail"`) is muted at rest and, under the pointer, grows
+  a little and brightens (`motion-respond`, transform and colour), settling back on leave. Its count
+  (`SidebarMenuBadge placement="rail"`) sits on the icon's top-right corner in the brand's fill.
+- **File icons are VS Code's.** `FileType` (`components/ui/file-type.tsx`) draws Material Icon
+  Theme's icon for a type by default (`variant="icon"`, the icons in `file-type-icons.ts`), the
+  set a vault's developers know from their editor, and a folder (`open` or shut) comes from the
+  same set. ReUI's page variants (`outline`, `solid`, `light`, `mono`) remain for a larger,
+  labelled form. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
   plugs into: a brand's own mark where there is a brand (Claude, Google, a PDF page), a lucide
   glyph where the thing is Holi's own, `Plug` for anything without one; `pluginMark(id)` is keyed
   by plugin id. A mark sits on an `IconTile` (`components/ui/icon-tile.tsx`).

@@ -67,7 +67,9 @@ export const RICH_TEXT_TABLE_PROSE = cn(
   '[&[data-table-style=lines]_.tiptap_th]:text-muted-foreground [&[data-table-style=lines]_.tiptap_th]:border-border [&[data-table-style=lines]_.tiptap_th]:border-b [&[data-table-style=lines]_.tiptap_th]:text-xs',
   '[&[data-table-style=lines]_.tiptap_td]:border-divider [&[data-table-style=lines]_.tiptap_td]:border-b',
   '[&[data-table-style=lines]_.tiptap_:is(td,th):first-child]:ps-0',
-  '[&_.tiptap_.selectedCell]:after:bg-primary/10 [&_.tiptap_.selectedCell]:after:pointer-events-none [&_.tiptap_.selectedCell]:after:absolute [&_.tiptap_.selectedCell]:after:inset-0',
+  // A selected cell under a clear brand fill, still a fill and no line,
+  // strong enough to read on the banded rows.
+  '[&_.tiptap_.selectedCell]:after:bg-primary/25 [&_.tiptap_.selectedCell]:after:pointer-events-none [&_.tiptap_.selectedCell]:after:absolute [&_.tiptap_.selectedCell]:after:inset-0',
   '[&_.tiptap_.column-resize-handle]:bg-primary [&_.tiptap_.column-resize-handle]:pointer-events-none [&_.tiptap_.column-resize-handle]:absolute [&_.tiptap_.column-resize-handle]:inset-y-0 [&_.tiptap_.column-resize-handle]:-end-px [&_.tiptap_.column-resize-handle]:z-10 [&_.tiptap_.column-resize-handle]:w-0.5',
   '[&_.tiptap.resize-cursor]:cursor-col-resize',
 )
@@ -258,7 +260,12 @@ export function RichTextTableBubble({ editor, onDeleteTable }: RichTextTableBubb
             <TooltipTrigger asChild>
               <span className="flex shrink-0">
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label="Delete" data-toolbar-item="">
+                  <Button
+                    variant="ghost-destructive"
+                    size="icon-sm"
+                    aria-label="Delete"
+                    data-toolbar-item=""
+                  >
                     <Trash2Icon aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
