@@ -11,6 +11,8 @@ function Toolbar() {
   const [filter, setFilter] = useState(EMPTY_PLANNING_FILTER)
   return (
     <PlanningToolbar
+      layout="board"
+      onLayoutChange={() => {}}
       filter={filter}
       onFilterChange={setFilter}
       sort={PLANNING_SORTS[0]!.id}
@@ -31,6 +33,7 @@ describe('planning toolbar native Vim consumer', () => {
         <Toolbar />
       </Provider>,
     )
+    await userEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
     const search = screen.getByRole('textbox', { name: 'Search tasks' })
     await userEvent.click(search)
     await userEvent.keyboard('{Escape}')

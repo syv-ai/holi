@@ -43,9 +43,10 @@ function focusEditor(editor: Editor | null) {
   }
 }
 
+/** Undo and redo, as two icon buttons the header spaces with its own. */
 export function RichTextHistory({ editor, state }: ControlProps) {
   return (
-    <RichTextToolbarGroup label="History">
+    <>
       <RichTextButton
         label="Undo"
         shortcut={['mod', 'Z']}
@@ -62,7 +63,7 @@ export function RichTextHistory({ editor, state }: ControlProps) {
       >
         <Redo2Icon aria-hidden="true" />
       </RichTextButton>
-    </RichTextToolbarGroup>
+    </>
   )
 }
 

@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { DropdownMenuActions } from '@/composites/menu-actions'
 import { useFrontPageMenu } from '@/features/shell/use-front-page'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { NOTE_ACTIONS } from '@/state/document-runs'
 import { tabKey } from '@/state/tab-descriptor'
 import { useRichTextSelector } from './rich-text/rich-text-state'
@@ -33,6 +34,10 @@ import { useRichTextSelector } from './rich-text/rich-text-state'
 import { useCopied } from './use-copied'
 
 const { copyLink: COPY_LINK, createVaultApp: CREATE_VAULT_APP } = NOTE_ACTIONS
+
+/** What the upgrade trades, said where it is offered. */
+const MDX_EXPLAINED =
+  'MDX is Markdown that can also hold components and code. The note becomes a .mdx source file, edited as text with its syntax checked. Downgrade to Markdown brings it back while it uses nothing only MDX reads.'
 
 type CopyFormat = 'markdown' | 'html' | 'link' | 'heading-link'
 
@@ -152,9 +157,19 @@ export function DocumentActions({
         {onUpgradeToMdx ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={!editor} onClick={onUpgradeToMdx}>
-              Upgrade to MDX
-            </DropdownMenuItem>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuItem disabled={!editor} onClick={onUpgradeToMdx}>
+                  Upgrade to MDX
+                </DropdownMenuItem>
+              </TooltipTrigger>
+              <TooltipContent
+                side="left"
+                title="Upgrade to MDX"
+                body={MDX_EXPLAINED}
+                aria-label={`Upgrade to MDX. ${MDX_EXPLAINED}`}
+              />
+            </Tooltip>
           </>
         ) : null}
         {frontPage !== null ? (

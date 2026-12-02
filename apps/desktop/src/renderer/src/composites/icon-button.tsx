@@ -13,6 +13,7 @@ import { ShortcutKeys } from './shortcut-keys'
 export function IconButton({
   label,
   tooltip,
+  body,
   shortcut,
   tooltipSide,
   children,
@@ -24,6 +25,9 @@ export function IconButton({
   label: string
   /** Tooltip content when it says more than the label (a label and its shortcut). */
   tooltip?: ReactNode
+  /** A line under the label, which makes the tooltip the rich form: History's
+   *  last change (`2 minutes ago by ada`). */
+  body?: ReactNode
   /** Keys shown beside the label in the tooltip: `['mod', 'F']`. */
   shortcut?: readonly string[]
   tooltipSide?: ComponentProps<typeof TooltipContent>['side']
@@ -37,14 +41,18 @@ export function IconButton({
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent side={tooltipSide}>
-        {tooltip ?? (
-          <>
-            {label}
-            {shortcut ? <ShortcutKeys keys={shortcut} /> : null}
-          </>
-        )}
-      </TooltipContent>
+      {body === undefined ? (
+        <TooltipContent side={tooltipSide}>
+          {tooltip ?? (
+            <>
+              {label}
+              {shortcut ? <ShortcutKeys keys={shortcut} /> : null}
+            </>
+          )}
+        </TooltipContent>
+      ) : (
+        <TooltipContent side={tooltipSide} title={label} body={body} />
+      )}
     </Tooltip>
   )
 }

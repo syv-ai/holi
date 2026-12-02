@@ -691,6 +691,7 @@ export const moveNotesAtom = atom(
       folders = [],
       expectedRemote,
       upgradePath,
+      validateBeforeMove,
     }: {
       moves: { from: string; to: string }[]
       folders?: { from: string; to: string }[]
@@ -698,6 +699,8 @@ export const moveNotesAtom = atom(
       expectedRemote?: string
       /** Upgrade moves must still own the path and have no live agent at commit time. */
       upgradePath?: string
+      /** Recheck initiating content after the restore point, immediately before moving. */
+      validateBeforeMove?: () => boolean
     },
   ) => {
     const remote = get(activeRemoteAtom)
@@ -731,7 +734,12 @@ export const moveNotesAtom = atom(
     const release = freezeBuffers()
     try {
       await flushAllBuffers()
-      if (!stillOwned() || !upgradeStillAllowed()) return
+      if (
+        !stillOwned() ||
+        !upgradeStillAllowed() ||
+        (validateBeforeMove !== undefined && !validateBeforeMove())
+      )
+        return
       await trpc.notes.move.mutate({ remote, moves, folders })
       if (!stillOwned()) return
       flushSync(() => {
