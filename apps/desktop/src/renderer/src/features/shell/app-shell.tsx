@@ -94,11 +94,13 @@ import { claimsAtom } from '@/state/plugins'
 import { TabStrip } from './tab-strip'
 import { TabView } from './tab-view'
 import { TitleBar } from './title-bar'
+import { useActivityFeedSync } from '../activity/use-activity-feed-sync'
 import { placedByDrop } from './use-tab-drag'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useSidebarFold } from './use-sidebar-fold'
 import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
+import { useFrontPage } from './use-front-page'
 
 /** Split tabs: the view slot of an empty strip, which shows the New tab's
  *  view. No tab key reads this way (`holi:` keys name a known kind). */
@@ -113,6 +115,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const snapshotLoaded = useAtomValue(snapshotLoadedAtom)
   const revealRequest = useAtomValue(revealInFilesRequestAtom)
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
+  // The sidebar's activity popover reads it; kept here so it is live and ready.
+  useActivityFeedSync()
   const showFilesForReveal =
     revealRequest?.directory === true &&
     revealRequest.remote === remote &&
@@ -321,6 +325,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setMobileNavOpen(false)
   }
 
+  const openFrontPage = useFrontPage({
+    open: (key, beside) => (beside ? setWs((w) => openInSplit(w, keyFor(key))) : openTabKey(key)),
+    openNewTab: (beside) => setWs(beside ? splitActive : openNewTabIn),
+  })
+
   /** A moved file's tab follows it to its new path, splits included. */
   function retargetTabs(moves: Move[]) {
     setWs((w) => retargetTabsIn(w, moves, folders))
@@ -425,6 +434,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         onAddVault={onAddVault}
         activeApp={app}
         onOpenApp={openApp}
+        onOpenFrontPage={openFrontPage}
       />
     )
 
@@ -440,6 +450,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onAddVault={onAddVault}
       activeApp={app}
       onOpenApp={openApp}
+      onOpenFrontPage={openFrontPage}
     />
   )
 

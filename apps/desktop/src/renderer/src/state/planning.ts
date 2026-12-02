@@ -18,8 +18,14 @@ import {
   type StatusDef,
 } from '@holi/shared'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
+import { atomWithStorage } from 'jotai/utils'
 import { useEffect } from 'react'
-import { EMPTY_PLANNING_FILTER, type PlanningFilter, type PlanningSort } from '@/lib/planning'
+import {
+  boardColumns,
+  EMPTY_PLANNING_FILTER,
+  type PlanningFilter,
+  type PlanningSort,
+} from '@/lib/planning'
 import { trpc } from '@/lib/trpc'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom, snapshotAtom } from './vaults'
 
@@ -151,3 +157,58 @@ export type PlanningLayout = 'board' | 'list' | 'table' | 'stats'
 export const planningLayoutAtom = atom<PlanningLayout>('board')
 export const planningFilterAtom = atom<PlanningFilter>(EMPTY_PLANNING_FILTER)
 export const planningSortAtom = atom<PlanningSort>('manual')
+
+// Which columns the board shows is one person's view of the vault, so it is
+// kept on this machine, per vault. What is kept is the statuses hidden, so a
+// status the vault adds later shows until it is hidden.
+const hiddenBoardColumnsAtom = atomWithStorage<Record<string, readonly string[]>>(
+  'holi:planning:hiddenColumns',
+  {},
+  {
+    getItem(key, initial) {
+      try {
+        const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) return initial
+        return Object.fromEntries(
+          Object.entries(value).filter(
+            (entry): entry is [string, string[]] =>
+              Array.isArray(entry[1]) && entry[1].every((id) => typeof id === 'string'),
+          ),
+        )
+      } catch {
+        return initial
+      }
+    },
+    setItem(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value))
+      } catch {
+        // Storage refused: the choice lasts this session.
+      }
+    },
+    removeItem(key) {
+      localStorage.removeItem(key)
+    },
+  },
+  { getOnInit: true },
+)
+
+/** The board's columns in the active vault (`boardColumns`). */
+export const boardColumnsAtom = atom((get) => {
+  const remote = get(activeRemoteAtom)
+  const hidden = remote === null ? [] : (get(hiddenBoardColumnsAtom)[remote] ?? [])
+  return boardColumns(get(statusesAtom), hidden)
+})
+
+/** Show or hide one status's column in the active vault. */
+export const toggleBoardColumnAtom = atom(null, (get, set, id: string, shown: boolean) => {
+  const remote = get(activeRemoteAtom)
+  if (remote === null) return
+  const visible = new Set(get(boardColumnsAtom).map((status) => status.id))
+  if (shown) visible.add(id)
+  else visible.delete(id)
+  const hidden = get(statusesAtom)
+    .map((status) => status.id)
+    .filter((status) => !visible.has(status))
+  set(hiddenBoardColumnsAtom, (all) => ({ ...all, [remote]: hidden }))
+})

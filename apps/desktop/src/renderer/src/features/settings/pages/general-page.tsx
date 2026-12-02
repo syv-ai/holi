@@ -20,6 +20,7 @@ import { Switch } from '@/components/ui/switch'
 import { useVaultSettings } from '../use-vault-settings'
 import { SettingsGroup, SettingsFieldRow, SettingsRowsLoading } from '../settings-kit'
 import { AgentsCard } from './agents-card'
+import { FrontPageRows } from './front-page-rows'
 import { openExternal } from '@/lib/open-external'
 import { useSettingsVisible } from '../settings-visibility'
 
@@ -147,6 +148,16 @@ export function GeneralPage() {
             Trust and sign in
           </Button>
         </SettingsFieldRow>
+      </SettingsGroup>
+      <SettingsGroup
+        title="Front page"
+        description="What this vault opens on: a note, a file, the daily note, the board or an app."
+      >
+        {resolved === null ? (
+          <SettingsRowsLoading rows={2} label="Reading the settings" />
+        ) : (
+          <FrontPageRows layers={resolved.frontPage} write={write} />
+        )}
       </SettingsGroup>
       <AgentsCard />
       <SettingsGroup

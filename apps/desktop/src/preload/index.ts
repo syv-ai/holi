@@ -35,6 +35,10 @@ const onHeldBack = pushChannel<{ remote: string; files: unknown }>('vault:heldba
  * file may have). The disk does not change on a commit, so no snapshot says so. */
 const onCommitted = pushChannel<{ remote: string; paths: string[] | null }>('vault:committed')
 
+/** GitHub named the account behind more of the vault's commits: the activity
+ * feed's faces and handles changed, though its commits did not. */
+const onCommitAuthors = pushChannel<{ remote: string }>('vault:authors')
+
 /** What the skills update a vault runs on open changed (`{remote, summary,
  * changed, conflicts}`), pushed once it is through. */
 const onSkillsUpdated = pushChannel<unknown>('vault:skills')
@@ -126,6 +130,7 @@ contextBridge.exposeInMainWorld('holi', {
     onSyncState,
     onHeldBack,
     onCommitted,
+    onCommitAuthors,
     onSkillsUpdated,
     onFlushRequest,
     onFlushCancelled,
