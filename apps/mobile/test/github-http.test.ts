@@ -281,10 +281,15 @@ describe('native GitHub HTTP', () => {
     expect(calls).toBe(0)
 
     let resolve!: (value: ReturnType<typeof response>) => void
+    let started!: () => void
+    const requestStarted = new Promise<void>((done) => {
+      started = done
+    })
     const neverSettling = createGitHubHttp(
       () =>
         new Promise((done) => {
           resolve = done
+          started()
         }),
     )
     const during = createCancellation()
@@ -294,17 +299,22 @@ describe('native GitHub HTTP', () => {
       body: '',
       signal: during.signal,
     })
-    await Promise.resolve()
+    await requestStarted
     during.abort()
     await expect(outstanding).rejects.toThrow('cancelled')
     resolve(response(200, { secret: true }))
     await Promise.resolve()
 
     let reject!: (error: Error) => void
+    let rejectedStarted!: () => void
+    const rejectedRequestStarted = new Promise<void>((done) => {
+      rejectedStarted = done
+    })
     const lateReject = createGitHubHttp(
       () =>
         new Promise((_, fail) => {
           reject = fail
+          rejectedStarted()
         }),
     )
     const alsoDuring = createCancellation()
@@ -314,7 +324,7 @@ describe('native GitHub HTTP', () => {
       body: '',
       signal: alsoDuring.signal,
     })
-    await Promise.resolve()
+    await rejectedRequestStarted
     alsoDuring.abort()
     await expect(rejectedLate).rejects.toThrow('cancelled')
     reject(new Error('late native failure'))
