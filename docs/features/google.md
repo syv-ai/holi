@@ -40,15 +40,13 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   `google.untrash` (Gmail's `/untrash`), UI-door only, and re-reads the list;
   nothing is put back into the cache, because `history.list` brings both changes back.
   Mail RSVP does not paint an unconfirmed answer.
-- **Mail's panes** share one left edge: the toolbar, selection bar, find bar and
-  reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
-  Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
-  whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
-  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
-  the row fits the reader at its 280px floor. A row's checkbox shows on hover and
-  keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
-  “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
-- **Meeting invitations in Mail** use the same cards in both readers. A calendar
+- **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
+  account and the thread list, whose title switches mailbox (Inbox, Starred, Sent,
+  Drafts), beside the open thread. The thread's header keeps Star, Archive and Trash
+  on the row; Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
+  task, the sender's unsubscribe page and Open in Gmail sit in **More actions**.
+  Loading uses skeleton rows, and a list that failed offers **Try again**.
+- **Meeting invitations in Mail** are cards in the reader. A calendar
   MIME part can open a card even when the thread has no attachment badge. The
   cards show the organizer, time, location and confirmed response when known. A
   floating time keeps the invitation's wall clock rather than taking the host's
@@ -161,4 +159,4 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - `main/invite.ts` provides the legacy meeting-hint wrapper. `main/mail-invitation.ts`
   and `main/mail-invitation-*.ts` own calendar MIME discovery, provider reconciliation,
   response authorization, and durable RSVP recovery.
-- `renderer/`: the `mail` surface, the Mail and Calendar sidebar app registrations and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.
+- `renderer/`: the Mail and Calendar sidebar app registrations (a vault app's `holi.open('mail')` and `holi.open('calendar')` open them) and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.

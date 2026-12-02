@@ -9,7 +9,6 @@ import { refreshGoogleAtom } from '../src/plugins/google/renderer/account'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ConnectionsSection } from '../src/plugins/google/renderer/connections-section'
-import { MailView } from '../src/plugins/google/renderer/mail-view'
 import { MailShell } from '../src/plugins/google/renderer/mail/mail-shell'
 import '../src/renderer/src/index.css'
 import defaultThemeCss from '../src/main/vault/seed/vault/once/.holi/settings/theme.css?raw'
@@ -89,12 +88,6 @@ summaries.push({
   ...summaries[0]!,
   id: 'thread-unstarred-shell',
   subject: 'Unstarred marker fixture',
-  starred: false,
-})
-summaries.push({
-  ...summaries[0]!,
-  id: 'thread-unstarred-surface',
-  subject: 'Unstarred legacy marker fixture',
   starred: false,
 })
 
@@ -210,9 +203,6 @@ function App() {
             <Button variant="outline" size="sm" onClick={() => setView('shell')}>
               Sidebar mail
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setView('surface')}>
-              Mail surface
-            </Button>
           </nav>
           <section
             hidden={view !== 'connections'}
@@ -227,13 +217,6 @@ function App() {
             className="min-h-0 flex-1"
           >
             <MailShell />
-          </section>
-          <section
-            hidden={view !== 'surface'}
-            aria-label="Production legacy mail reader"
-            className="min-h-0 flex-1"
-          >
-            <MailView />
           </section>
         </main>
       </TooltipProvider>
