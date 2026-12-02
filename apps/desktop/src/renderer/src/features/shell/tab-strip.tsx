@@ -861,9 +861,7 @@ function EntryMenu({
           <ContextMenuSeparator />
         </>
       ) : null}
-      <ContextMenuItem onSelect={onClose}>
-        Close
-      </ContextMenuItem>
+      <ContextMenuItem onSelect={onClose}>Close</ContextMenuItem>
       <ContextMenuItem disabled={only} onSelect={onCloseOthers}>
         Close others
       </ContextMenuItem>

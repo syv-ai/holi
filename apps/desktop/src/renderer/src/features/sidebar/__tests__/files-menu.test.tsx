@@ -288,15 +288,15 @@ test('a context session from a selected row includes the whole multi-selection',
       ...store.get(snapshotAtom)!,
       docs: [
         ...store.get(snapshotAtom)!.docs,
-        { path: 'first.md', title: 'first', updatedAt: '2026-10-23T10:00:00Z' },
-        { path: 'second.md', title: 'second', updatedAt: '2026-10-23T10:00:00Z' },
+        { path: 'first-a.md', title: 'first', updatedAt: '2026-10-23T10:00:00Z' },
+        { path: 'first-b.md', title: 'second', updatedAt: '2026-10-23T10:00:00Z' },
       ] as never,
     }),
   )
-  const first = await screen.findByRole('treeitem', { name: 'first' })
-  const second = await screen.findByRole('treeitem', { name: 'second' })
+  const first = await screen.findByRole('treeitem', { name: 'first-a.md' })
+  const second = await screen.findByRole('treeitem', { name: 'first-b.md' })
   fireEvent.click(first.querySelector('[data-slot=tree-item-label]')!)
-  fireEvent.click(second.querySelector('[data-slot=tree-item-label]')!, { metaKey: true })
+  fireEvent.click(second.querySelector('[data-slot=tree-item-label]')!, { shiftKey: true })
   fireEvent.contextMenu(second)
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Start session with these files' }))
   await waitFor(() => expect(started).toHaveLength(1))
@@ -305,8 +305,8 @@ test('a context session from a selected row includes the whole multi-selection',
       {
         kind: 'files',
         files: [
-          { path: 'first.md', folder: false },
-          { path: 'second.md', folder: false },
+          { path: 'first-a.md', folder: false },
+          { path: 'first-b.md', folder: false },
         ],
       },
     ],
