@@ -13,7 +13,10 @@ const hiddenTitleBarItem = atom(false)
 /**
  * The window's one top band, after MonoCode and Superset: the traffic lights,
  * the sidebar's own controls over the sidebar, and the view's header (the
- * tabs) beside them, with a hairline under all of it. Open, the lead matches
+ * tabs) beside them, on the sidebar's ground: that ground, not a rule, parts
+ * it from the view below. Its height (`h-11`, 44px) is the one main centres
+ * the lights on (`TITLE_BAND_HEIGHT` in `src/main/index.ts`): change the two
+ * together. Open, the lead matches
  * the sidebar's width, so its divider runs on from the resize handle below;
  * collapsed, it shrinks to the lights and the toggle.
  */
@@ -46,7 +49,7 @@ export function TitleBar({
   const itemVisible = useAtomValue(titleBarItem?.visible ?? hiddenTitleBarItem)
   const TitleBarItem = itemVisible ? titleBarItem?.Component : undefined
   return (
-    <header data-slot="app-chrome" className="app-drag flex h-11 shrink-0 items-center border-b">
+    <header data-slot="app-chrome" className="app-drag bg-sidebar flex h-11 shrink-0 items-center">
       <div
         ref={leadRef}
         data-window-band="lights"

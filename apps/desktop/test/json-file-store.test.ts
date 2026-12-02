@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { jsonFileStore } from '../src/main/json-file-store'
+import { jsonFileStore, JsonFileUpdateCancelledError } from '../src/main/json-file-store'
 
 const readBarrier = vi.hoisted(() => ({
   path: null as string | null,
@@ -80,6 +80,24 @@ describe('jsonFileStore', () => {
       Array.from({ length: 20 }, (_, i) => store.update((c) => ({ ...c, [`k${i}`]: i }))),
     )
     expect(Object.keys(await store.read())).toHaveLength(20)
+  })
+
+  it('distinguishes publication cancellation from write failures without replacing prior data', async () => {
+    const store = jsonFileStore(path, record)
+    await store.update(() => ({ saved: 1 }))
+    const original = await readFile(path, 'utf8')
+
+    await expect(
+      store.update(
+        () => ({ never: 2 }),
+        undefined,
+        () => false,
+      ),
+    ).rejects.toBeInstanceOf(JsonFileUpdateCancelledError)
+    await mkdir(`${path}.tmp`)
+    await expect(store.update(() => ({ failed: 3 }))).rejects.toMatchObject({ code: 'EISDIR' })
+    await rm(`${path}.tmp`, { recursive: true })
+    expect(await readFile(path, 'utf8')).toBe(original)
   })
 
   it('keeps going after a change or write throws', async () => {
