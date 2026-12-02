@@ -170,7 +170,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   comment's `@login` grammar; a frontmatter key is never read). A mention that was already there,
   or was taken out, is no news. The agent's inbox gets "_name_ mentioned you in _title_" with the
   line that names them, opening the task ([agent-inbox](agent-inbox.md)). A task has no author
-  of its own, so _name_ is the author on the pull's latest commit to the file, as git records it.
+  of its own, so _name_ is the author of the pull's latest commit to the file: their GitHub login,
+  as the [activity](activity.md) popover names them (`github/commit-authors.ts`), or the name git
+  records when GitHub cannot say (offline, no match).
   Naming someone does not assign the task: `assignees` does.
 - **Between machines** shared tasks sync like any file ([vaults and sync](vaults-sync.md)); a
   private one never leaves its machine. The archive-done transform dates a task by its last

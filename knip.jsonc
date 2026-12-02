@@ -131,6 +131,7 @@
         "scripts/archive-ios.mjs!",
         // GitHub's mobile device-auth session is a protocol entrypoint consumed by the native sign-in flow at runtime.
         "app/device-auth.ts!",
+        "app/github-repositories.ts!",
         "test/*.test.mjs",
       ],
       "project": ["app/**/*.ts!", "scripts/*.{mjs,cjs}!", "test/*.test.mjs"],
