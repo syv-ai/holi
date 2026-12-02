@@ -16,6 +16,8 @@ export let lastStore: ReturnType<typeof createStore>
 export const compiledGeneration = new Map<string, number>()
 export const read = vi.fn()
 export const write = vi.fn()
+export const move = vi.fn()
+export const commitNow = vi.fn()
 export const historyList = vi.fn()
 export const fileDiff = vi.fn()
 export const mdxStatus = vi.fn()
@@ -52,6 +54,13 @@ vi.mock('@/lib/trpc', () => ({
     notes: {
       read: { query: (input: unknown) => read(input) },
       write: { mutate: (input: unknown) => write(input) },
+      move: { mutate: (input: unknown) => move(input) },
+    },
+    sync: {
+      commitNow: { mutate: () => commitNow() },
+    },
+    vaults: {
+      snapshot: { query: async () => emptyVaultSnapshot() },
     },
     github: {
       fileContributors: { query: () => Promise.resolve([]) },
@@ -92,6 +101,8 @@ vi.mock('@/lib/trpc', () => ({
 afterEach(() => {
   read.mockReset()
   write.mockReset()
+  move.mockReset()
+  commitNow.mockReset()
   historyList.mockReset()
   fileDiff.mockReset()
   mdxStatus.mockReset()

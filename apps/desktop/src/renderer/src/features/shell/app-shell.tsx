@@ -514,7 +514,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 isFocused && settingsActive && !showFilesForReveal && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
-              onOpenBeside={(id) => setWs((w) => openInSplit(w, keyFor(id)))}
+              onOpenBeside={(id) =>
+                setWs((w) =>
+                  openInSplit(w, keyFor(id), parseTabKey(key)?.kind === 'board' ? key : undefined),
+                )
+              }
               reading={
                 tab === null
                   ? null
