@@ -1,7 +1,7 @@
 # Planning
 
 The vault is one ongoing project. The sidebar's **Board** opens it as a page after gr8r's project
-view: a header with the project's name, status and people, over four tabs, **Overview**, **Board**,
+view: a header with the project's people, over four tabs, **Overview**, **Board**,
 **List** and **Table**. There is no project list and no second project per vault: a vault that needs
 two projects is two vaults.
 
