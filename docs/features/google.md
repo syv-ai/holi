@@ -40,19 +40,12 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   `google.untrash` (Gmail's `/untrash`), UI-door only, and re-reads the list;
   nothing is put back into the cache, because `history.list` brings both changes back.
   Mail RSVP does not paint an unconfirmed answer.
-- **Mail's panes** share one left edge: the toolbar, selection bar, find bar and
-  reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
-  Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
-  whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
-  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
-  the row fits the reader at its 280px floor. A row's checkbox shows on hover and
-  keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
-  “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
-- **Meeting invitations in Mail** use the same cards in both readers. A calendar
 - **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
   account and the thread list, whose title switches mailbox (Inbox, Starred, Sent,
-  Drafts), beside the open thread. The thread's header keeps Star, Archive and Trash
-  on the row; Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
+  Drafts), beside the open thread. The thread's single-row header truncates its
+  subject and keeps Star, Archive and Trash visible. At `sm` and wider, Reply all
+  also appears unless the sender is a no-reply, mailer-daemon or notifications
+  address. Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
   task, the sender's unsubscribe page and Open in Gmail sit in **More actions**.
   Loading uses skeleton rows, and a list that failed offers **Try again**.
 - **Meeting invitations in Mail** are cards in the reader. A calendar
