@@ -6,7 +6,7 @@
  * The columns share the pane's width, so the board fits it; only a pane too
  * narrow for every column at its least scrolls sideways.
  */
-import { type ComponentProps } from 'react'
+import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import type { StatusDef, Task } from '@holi/shared'
 
 import { Frame, FrameHeader, FrameTitle } from '@/components/ui/frame'
@@ -108,6 +108,8 @@ export interface KanbanBoardProps {
   inlineAddState: Record<string, InlineAddState>
   onInlineAddStateChange: (status: string, state: InlineAddState) => void
   focused: boolean
+  /** Scroll is held by the retained planning tab, not the disposable drag surface. */
+  scrollPosition: { current: { left: number; top: number } }
 }
 
 export function KanbanBoard({
@@ -123,7 +125,23 @@ export function KanbanBoard({
   inlineAddState,
   onInlineAddStateChange,
   focused,
+  scrollPosition,
 }: KanbanBoardProps) {
+  const scrollAreaRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const viewport = scrollAreaRef.current?.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )
+    if (viewport === undefined || viewport === null) return
+    viewport.scrollLeft = scrollPosition.current.left
+    viewport.scrollTop = scrollPosition.current.top
+    const capture = () => {
+      scrollPosition.current = { left: viewport.scrollLeft, top: viewport.scrollTop }
+    }
+    viewport.addEventListener('scroll', capture)
+    return () => viewport.removeEventListener('scroll', capture)
+  }, [scrollPosition])
+
   const find = (path: string) => {
     for (const [column, tasks] of Object.entries(value)) {
       const task = tasks.find((item) => item.path === path)
@@ -147,24 +165,26 @@ export function KanbanBoard({
       // column grows mid-drag.
       className="flex min-h-0 w-full flex-1 flex-col"
     >
-      <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
-        {/* Room under the columns, so the last card never meets the edge. */}
-        <KanbanBoardPrimitive variant="row" className="mb-8">
-          {statuses.map((status) => (
-            <StatusColumn
-              key={status.id}
-              status={status}
-              tasks={value[status.id] ?? []}
-              context={context}
-              onAddTask={onAddTask}
-              inlineAddState={inlineAddState}
-              onInlineAddStateChange={onInlineAddStateChange}
-              focused={focused}
-            />
-          ))}
-        </KanbanBoardPrimitive>
-        <ScrollBar orientation="horizontal" />
-      </ScrollArea>
+      <div ref={scrollAreaRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
+        <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
+          {/* Room under the columns, so the last card never meets the edge. */}
+          <KanbanBoardPrimitive variant="row" className="mb-8">
+            {statuses.map((status) => (
+              <StatusColumn
+                key={status.id}
+                status={status}
+                tasks={value[status.id] ?? []}
+                context={context}
+                onAddTask={onAddTask}
+                inlineAddState={inlineAddState}
+                onInlineAddStateChange={onInlineAddStateChange}
+                focused={focused}
+              />
+            ))}
+          </KanbanBoardPrimitive>
+          <ScrollBar orientation="horizontal" />
+        </ScrollArea>
+      </div>
 
       <KanbanOverlay>
         {({ value: path, variant }) => {

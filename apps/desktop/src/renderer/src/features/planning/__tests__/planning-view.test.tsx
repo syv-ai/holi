@@ -511,6 +511,35 @@ test('callbacks captured before disposal cannot restore a preview or commit a ta
   expect(update).not.toHaveBeenCalled()
 })
 
+test('the board restores its scroll position when its retained tab returns', async () => {
+  activity.mockResolvedValue([])
+  const { view, store } = setup('board')
+  const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+  viewport.scrollTop = 137
+  viewport.scrollLeft = 29
+  fireEvent.scroll(viewport)
+
+  view.rerender(
+    <Provider store={store}>
+      <PlanningView onOpenTask={() => {}} visible={false} focused={false} />
+    </Provider>,
+  )
+  expect(document.querySelector('[data-slot="kanban"]')).not.toBeInTheDocument()
+
+  view.rerender(
+    <Provider store={store}>
+      <PlanningView onOpenTask={() => {}} visible focused />
+    </Provider>,
+  )
+  await waitFor(() => {
+    const returnedViewport = document.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!
+    expect(returnedViewport.scrollTop).toBe(137)
+    expect(returnedViewport.scrollLeft).toBe(29)
+  })
+})
+
 test('the drag sensor cancels its live overlay without committing a task move', async () => {
   activity.mockResolvedValue([])
   update.mockResolvedValue({})
