@@ -3,7 +3,6 @@ import { toast } from 'sonner'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  ExternalLinkIcon,
   MailOpenIcon,
   MailXIcon,
   PaperclipIcon,
@@ -28,7 +27,7 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Spinner } from '@/components/ui/spinner'
 import { messageStamp } from '../mail-stamp'
 import type { MailAddress, MailAttachment, ThreadMessage } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
@@ -36,8 +35,14 @@ import { fileSize, initialsOf } from './data'
 import { isPlainAddress } from '../summarize-prompt'
 import { useErrorToast } from '../use-error-toast'
 import { MailInvitation } from './mail-invitation'
+import { messageOf } from '../google-errors'
+import {
+  useAttachmentActions,
+  type AttachmentActions,
+  type AttachmentRef,
+} from './use-attachment-actions'
 import type { MailState } from './use-mail'
-import { openExternal } from '@/plugin-api'
+import { cn, openExternal } from '@/plugin-api'
 
 /** What an address in a message offers, from its menu. Each is absent where
  *  it cannot work: no agent in this vault, an address Gmail's grammar would
@@ -73,6 +78,7 @@ export function MailReader({
   addressActions: AddressActions
 }) {
   const reader = mail.reader
+  const attachmentActions = useAttachmentActions()
   // A refresh that failed keeps the thread as it was: say so in a toast, not
   // a box above it (docs/ui-system.md, States).
   useErrorToast(
@@ -173,6 +179,7 @@ export function MailReader({
             total={thread.messages.length}
             visible={visible}
             addressActions={addressActions}
+            attachmentActions={attachmentActions}
           />
         ))}
         {composer}
@@ -190,6 +197,7 @@ function MessageBlock({
   total,
   visible,
   addressActions,
+  attachmentActions,
 }: {
   message: ThreadMessage
   threadUrl: string
@@ -199,6 +207,7 @@ function MessageBlock({
   total: number
   visible: boolean
   addressActions: AddressActions
+  attachmentActions: AttachmentActions
 }) {
   const [expanded, setExpanded] = useState(initiallyOpen)
 
@@ -258,7 +267,13 @@ function MessageBlock({
               actions={addressActions}
               menuKey={visible ? 'visible' : 'hidden'}
             />
-            <Attachments attachments={message.attachments} webUrl={threadUrl} visible={visible} />
+            <Attachments
+              messageId={message.id}
+              attachments={message.attachments}
+              webUrl={threadUrl}
+              actions={attachmentActions}
+              menuKey={visible ? 'visible' : 'hidden'}
+            />
             <MessageBody message={message} threadUrl={threadUrl} hintOwner={hintOwner} />
           </div>
         </CollapsibleContent>
@@ -391,46 +406,110 @@ function MessageBody({
 }
 
 /**
- * What came with a message, in the block's attachment group. Each opens the
- * thread in Gmail: Holi does not fetch attachment bytes.
+ * What came with a message, in the block's attachment group. Pressing one
+ * saves it into the vault as a local file and opens it in Holi; its menu also
+ * starts a session on it and opens the thread in Gmail.
  */
 function Attachments({
+  messageId,
   attachments,
   webUrl,
-  visible,
+  actions,
+  menuKey,
 }: {
+  messageId: string
   attachments: MailAttachment[]
   webUrl: string
-  visible: boolean
+  actions: AttachmentActions
+  /** Changes when the tab is hidden, so an open menu closes with it. */
+  menuKey: string
 }) {
   if (attachments.length === 0) return null
-  const open = () => openExternal(webUrl)
   return (
     <div className="flex flex-wrap items-center gap-2">
       {attachments.map((attachment, index) => (
-        <ButtonGroup key={`${attachment.filename}:${index}`}>
-          <Button variant="outline" size="xs" onClick={open} className="max-w-60">
-            <PaperclipIcon aria-hidden="true" />
-            <span className="truncate">{attachment.filename}</span>
-            <span className="text-muted-foreground hidden shrink-0 md:inline-block">
-              ({fileSize(attachment.size)})
-            </span>
-          </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon-xs"
-                aria-label={`Open ${attachment.filename} in Gmail`}
-                onClick={open}
-              >
-                <ExternalLinkIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Opens in Gmail</TooltipContent>}
-          </Tooltip>
-        </ButtonGroup>
+        <AttachmentButton
+          key={`${attachment.filename}:${index}`}
+          target={{ messageId, index, attachment }}
+          webUrl={webUrl}
+          actions={actions}
+          menuKey={menuKey}
+        />
       ))}
     </div>
+  )
+}
+
+/** One attachment. A failure is a toast, and its icon stays destructive
+ *  until it next works (docs/ui-system.md, States). */
+function AttachmentButton({
+  target,
+  webUrl,
+  actions,
+  menuKey,
+}: {
+  target: AttachmentRef
+  webUrl: string
+  actions: AttachmentActions
+  menuKey: string
+}) {
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle')
+  const { filename, size } = target.attachment
+  const run = (act: (ref: AttachmentRef) => Promise<void>, failure: string) => {
+    setState('busy')
+    act(target).then(
+      () => setState('idle'),
+      (err: unknown) => {
+        setState('failed')
+        toast.error(failure, { description: messageOf(err, 'Try again in a moment.') })
+      },
+    )
+  }
+  const open = () => run(actions.open, `Couldn’t open “${filename}”.`)
+  const startSession = actions.startSession
+  return (
+    <ButtonGroup>
+      <Button
+        variant="outline"
+        size="xs"
+        onClick={open}
+        disabled={state === 'busy'}
+        className="max-w-60"
+      >
+        {state === 'busy' ? (
+          <Spinner />
+        ) : (
+          <PaperclipIcon
+            aria-hidden="true"
+            className={cn(state === 'failed' && 'text-destructive')}
+          />
+        )}
+        <span className="truncate">{filename}</span>
+        <span className="text-muted-foreground hidden shrink-0 md:inline-block">
+          ({fileSize(size)})
+        </span>
+      </Button>
+      <DropdownMenu key={menuKey}>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="icon-xs" aria-label={`More for ${filename}`}>
+            <ChevronDownIcon aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem disabled={state === 'busy'} onSelect={open}>
+            Open in Holi
+          </DropdownMenuItem>
+          {startSession !== null && (
+            <DropdownMenuItem
+              disabled={state === 'busy'}
+              onSelect={() => run(startSession, `Couldn’t start a session with “${filename}”.`)}
+            >
+              Start session with it
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => openExternal(webUrl)}>Open in Gmail</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ButtonGroup>
   )
 }

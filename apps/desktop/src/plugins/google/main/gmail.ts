@@ -979,6 +979,12 @@ function isoDate(message: RawMessage): string {
   return Number.isNaN(parsed) ? '' : new Date(parsed).toISOString()
 }
 
+/** A part the reader lists as an attachment: one with a filename, however
+ *  deep. `readThread` and `readAttachment` both ask this, so a message's
+ *  attachments are numbered the same way in each. */
+const isAttachmentPart = (part: RawPart): part is RawPart & { filename: string } =>
+  Boolean(part.filename)
+
 /** One thread, with every message in both representations (see the module note). */
 export async function readThread(api: GoogleApi, threadId: string): Promise<MailThread> {
   const messages = await fetchFullThread(api, threadId)
@@ -989,7 +995,7 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
     let hasCalendarPayload = false
     const attachments: MailAttachment[] = []
     walk(message.payload, (part, location, forwarded) => {
-      if (part.filename) {
+      if (isAttachmentPart(part)) {
         attachments.push({
           filename: part.filename,
           mimeType: part.mimeType ?? 'application/octet-stream',
@@ -1629,6 +1635,48 @@ export async function fetchAttachment(
     mimeType: part.mimeType,
     data: Buffer.from(body.data ?? '', 'base64url').toString('base64'),
   }
+}
+
+/**
+ * One attachment's bytes, for saving into the vault: the `index`th of its
+ * message's attachments, in the order `readThread` lists them.
+ *
+ * The renderer names an attachment by its place rather than Gmail's
+ * `attachmentId`, which a small part does not have (its bytes come inline)
+ * and which the reader's shapes and cache do not carry. `filename` must
+ * still match, so a message whose parts read differently now is refused
+ * rather than another file saved under its name.
+ */
+export async function readAttachment(
+  api: GoogleApi,
+  messageId: string,
+  index: number,
+  filename: string,
+): Promise<{ filename: string; mimeType: string; bytes: Buffer }> {
+  if (!isGmailMessageId(messageId)) throw new Error('Not a Gmail message id')
+  const message = await api.get<RawMessage>(`${BASE}/messages/${encodeURIComponent(messageId)}`, {
+    format: 'full',
+  })
+  const parts: RawPart[] = []
+  createMimeWalk()(message.payload, (part) => {
+    if (isAttachmentPart(part)) parts.push(part)
+  })
+  const part = parts[index]
+  if (part === undefined || part.filename !== filename) {
+    throw new GoogleApiError('not-found', 404, 'That attachment is no longer on this message')
+  }
+  const mimeType = part.mimeType ?? 'application/octet-stream'
+  const attachmentId = part.body?.attachmentId
+  const data =
+    attachmentId === undefined
+      ? (part.body?.data ?? '')
+      : ((
+          await api.get<{ data?: string }>(
+            `${BASE}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+          )
+        ).data ?? '')
+  // `attachments.get` and an inline body both answer base64url.
+  return { filename, mimeType, bytes: Buffer.from(data, 'base64url') }
 }
 
 /** Gmail omits `threadId` on a loose draft; `null` is "belongs to no thread". */

@@ -61,6 +61,21 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   with the threads and meetings shared with that person (only while there is an
   agent). The last two are left off an address Gmail's grammar or a shell would
   misread.
+- **Attachments save into the vault as local files.** Pressing an attachment in
+  an open message has main fetch its bytes (`google.saveAttachment`, UI door
+  only) and write `attachments/<name>.local.<ext>`, then opens it in Holi; only
+  the vault path crosses back to the renderer. The `.local.` marker keeps a file
+  someone else sent on this machine until the person chooses **Keep in vault**
+  ([file tree](file-tree.md)). The sender's name is cleaned (its last segment, no
+  leading dots, no marker of its own, no characters another OS refuses); a name
+  without an extension takes one from its type, else `bin`; a name already used
+  gets a number (`report 2.local.pdf`). The renderer names an attachment by its
+  message and its place among that message's attachments, and main refuses one
+  whose name no longer matches. Opening it again while the file is there opens
+  the same file. Its menu offers **Open in Holi**, **Start session with it** (the
+  saved file, its path fenced as mail; only while there is an agent) and **Open
+  in Gmail**. A failure is a toast, and the attachment's icon stays destructive
+  until it next works.
 - **Mail reports a failure as a toast**, never a box where the part failed
   ([ui-system](../ui-system.md#states)): a write that did not stick, threads that
   could not be loaded (with Retry), a thread refresh, an invitation lookup or

@@ -1,9 +1,10 @@
 import type { ItemInstance } from '@headless-tree/core'
 import type { VaultSnapshot } from '@holi/shared'
-import { isHoliLinkable } from '@holi/shared'
+import { isHoliLinkable, keptInVaultPath } from '@holi/shared'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  CloudUploadIcon,
   FilePlusIcon,
   FileSymlinkIcon,
   FolderInputIcon,
@@ -64,6 +65,7 @@ export function rowActions({
     createVaultApp: (id: string) => void
     commitAnyway: (id: string) => void
     keepLocal: (id: string) => void
+    keepInVault: (id: string) => void
   }
 }): MenuAction[] {
   const id = item.getId()
@@ -84,6 +86,9 @@ export function rowActions({
   // none (docs/features/holi-links.md).
   const linkable = remote !== null && isHoliLinkable(id)
   const note = openable && /\.md$/i.test(id)
+  // A file (not a folder, nor a folder document such as a personal app) local
+  // by the `.local.` in its own name can be kept in the vault.
+  const keepable = item.getItemData()?.isFolder !== true && keptInVaultPath(id) !== null
   const { copyLink, createVaultApp } = NOTE_ACTIONS
   return [
     ...(heldBack
@@ -157,6 +162,16 @@ export function rowActions({
         ] satisfies MenuAction[])
       : []),
     { kind: 'separator' },
+    ...(keepable
+      ? ([
+          {
+            kind: 'item',
+            label: 'Keep in vault',
+            icon: <CloudUploadIcon aria-hidden="true" />,
+            run: () => on.keepInVault(id),
+          },
+        ] satisfies MenuAction[])
+      : []),
     {
       kind: 'item',
       label: 'Rename',

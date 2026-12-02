@@ -10,6 +10,7 @@ import {
   isHiddenPath,
   isKeepFile,
   isLocalOnlyPath,
+  keptInVaultPath,
   isSecretPath,
   isVaultConfigPath,
   vaultRelPath,
@@ -285,5 +286,20 @@ describe('shownPathOrNull (what a person may be shown in a tab)', () => {
     expect(shownPathOrNull('/etc/passwd')).toBeNull()
     expect(shownPathOrNull('./notes//a.md')).toBe('notes/a.md')
     expect(shownPathOrNull('.holi/memory/x.md')).toBe('.holi/memory/x.md')
+  })
+})
+
+describe('keptInVaultPath', () => {
+  it('takes the marker out of a file name', () => {
+    expect(keptInVaultPath('attachments/report.local.pdf')).toBe('attachments/report.pdf')
+    expect(keptInVaultPath('USER.local.md')).toBe('USER.md')
+    expect(keptInVaultPath('a/notes 2.local.md')).toBe('a/notes 2.md')
+  })
+
+  it('refuses a file the marker in its name does not keep local', () => {
+    expect(keptInVaultPath('attachments/report.pdf')).toBeNull()
+    expect(keptInVaultPath('Home.local.app/index.html')).toBeNull()
+    expect(keptInVaultPath('.env.local.txt')).toBeNull()
+    expect(keptInVaultPath('config/.secrets.local.yaml')).toBeNull()
   })
 })

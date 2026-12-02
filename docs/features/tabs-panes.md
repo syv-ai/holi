@@ -143,7 +143,9 @@ reorders within the sticky or ordinary section; ordinary entries never precede
 sticky ones. Making another entry sticky appends it to the sticky section.
 
 A tab's right-click menu also offers **Open in split view**, **Close**, Close
-others, Close tabs to the right and Reopen closed tab. A split's offers **Separate**
+others, Close tabs to the right and Reopen closed tab. A file local by the
+`.local.` in its name also offers **Keep in vault**, as its row in the
+[file tree](file-tree.md) does. A split's offers **Separate**
 and the same closes. The strip's ⋯ holds Split view, Separate (with a split active),
 Reopen closed tab and Close all tabs.
 

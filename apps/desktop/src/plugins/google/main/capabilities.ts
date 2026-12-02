@@ -43,6 +43,7 @@ import {
 import type { GoogleAccountsManager, GoogleAccountsOverview } from './accounts'
 import type { GoogleSession } from './session'
 import { vaultAttachments } from './attachments'
+import { saveAttachment } from './attachment-save'
 import { GoogleApi, GoogleApiError, untilGoogleAbort, type GoogleErrorCode } from './api'
 import {
   createEvent,
@@ -62,6 +63,7 @@ import {
   fetchMailCounts,
   listDrafts,
   listSendAs,
+  readAttachment,
   readDraft,
   readThread,
   replyToThread,
@@ -1210,6 +1212,34 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           }
         })
       },
+    }),
+
+    /**
+     * Save one attachment of a message into the vault as a local file
+     * (`attachment-save.ts`) and answer its vault path. Main fetches the bytes
+     * and writes them; nothing but the path crosses back to the renderer.
+     * `index` is the attachment's place in the message's `attachments`.
+     */
+    'google.saveAttachment': cap({
+      doors: ['ui'],
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const index = p.index
+        if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+          throw new CapabilityError('BAD_REQUEST', 'index must be a whole number')
+        }
+        return {
+          messageId: stringParam(p, 'messageId'),
+          index,
+          filename: stringParam(p, 'filename'),
+        }
+      },
+      run: (ctx, { messageId, index, filename }) =>
+        google(async () => {
+          const attachment = await readAttachment(apiOf(ctx.remote), messageId, index, filename)
+          return { path: await saveAttachment(ctx.root, attachment) }
+        }),
     }),
 
     /**
