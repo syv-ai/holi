@@ -1,9 +1,10 @@
 import { A, B, adapters, deferred, nestedErrors, rig } from './activation-fixture'
 
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workLogPath } from '../main/inbox/work-log'
+import { CapabilityError } from '../../../main/plugin-api'
 
 describe('activation-owned inbox writes', () => {
   beforeEach(() => {
@@ -330,6 +331,91 @@ describe('activation-owned inbox writes', () => {
     expect(await call(A, 'agent.inbox')).toMatchObject({
       entries: [expect.objectContaining({ title: 'Durable', line: 'Inbox entry' })],
     })
+  })
+
+  it('refuses disabled notifications without poisoning teardown or creating effects', async () => {
+    const { host, enter, machineCall, roots, notifications } = await rig(undefined, undefined, true)
+    await enter(A)
+    const settings = join(roots[A], '.holi/settings/app.yaml')
+    await writeFile(settings, 'agentInbox: false\n')
+
+    const refused = await machineCall(A, 'agent', 'notify', 'Disabled', 'No delivery')
+    expect(refused.status).toBe(422)
+    expect(refused.body).toContain('FORBIDDEN')
+    const inboxPath = join(roots[A], '.holi/state/inbox.local.json')
+    await expect(readFile(inboxPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(roots[A], workLogPath(new Date())), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(notifications).toHaveLength(0)
+
+    await host.stop(A)
+    await enter(A)
+    await writeFile(settings, 'agentInbox: true\n')
+    await expect(machineCall(A, 'agent', 'notify', 'Enabled', 'Delivered')).resolves.toMatchObject({
+      status: 200,
+    })
+    await host.stop(A)
+  })
+
+  it('retains a FORBIDDEN-shaped admitted failure while settings disable inbox', async () => {
+    const { host, enter, machineCall, roots, expectFailedDrain } = await rig(
+      undefined,
+      undefined,
+      true,
+    )
+    await enter(A)
+    const settings = join(roots[A], '.holi/settings/app.yaml')
+    const entered = deferred()
+    const release = deferred()
+    const failure = new CapabilityError('FORBIDDEN', 'publication failed')
+    adapters.writeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: entered.resolve,
+      wait: release.promise,
+      error: failure,
+    })
+    adapters.writeGateReleases.push(release.resolve)
+    const pending = machineCall(A, 'agent', 'notify', 'Failure', 'Still fails')
+    await entered.promise
+    await writeFile(settings, 'agentInbox: false\n')
+    expectFailedDrain()
+    release.resolve()
+    const result = await pending
+    expect(result.status).toBe(422)
+    expect(result.body).toContain('FORBIDDEN')
+    await writeFile(settings, 'agentInbox: true\n')
+    await expect(host.stop(A)).rejects.toThrow('failed to stop')
+    await expect(enter(A)).rejects.toThrow('failed to stop')
+  })
+
+  it('cancels disabled publication without a phantom notice when re-enabled', async () => {
+    const { host, enter, machineCall, roots, notifications } = await rig(undefined, undefined, true)
+    await enter(A)
+    const settings = join(roots[A], '.holi/settings/app.yaml')
+    const entered = deferred()
+    const release = deferred()
+    adapters.writeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: entered.resolve,
+      wait: release.promise,
+    })
+    adapters.writeGateReleases.push(release.resolve)
+    const pending = machineCall(A, 'agent', 'notify', 'Cancelled', 'No phantom')
+    await entered.promise
+    await writeFile(settings, 'agentInbox: false\n')
+    release.resolve()
+    const refused = await pending
+    expect(refused.status).toBe(422)
+    expect(refused.body).toContain('FORBIDDEN')
+    await writeFile(settings, 'agentInbox: true\n')
+    await host.stop(A)
+    const inboxPath = join(roots[A], '.holi/state/inbox.local.json')
+    await expect(readFile(inboxPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(roots[A], workLogPath(new Date())), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(notifications).toHaveLength(0)
   })
 
   it('does not poison later teardown for invalid or not-open requests', async () => {
