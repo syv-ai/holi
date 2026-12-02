@@ -13,16 +13,16 @@ const Toaster = ({ ...props }: ToasterProps) => {
       // foreground and the surface the neutral popover (docs/ui-system.md#colour).
       icons={{
         success: (
-          <CircleCheckIcon className="size-4 text-success" />
+          <CircleCheckIcon className="size-4 text-success-foreground" />
         ),
         info: (
-          <InfoIcon className="size-4 text-info" />
+          <InfoIcon className="size-4 text-info-foreground" />
         ),
         warning: (
-          <TriangleAlertIcon className="size-4 text-warning" />
+          <TriangleAlertIcon className="size-4 text-warning-foreground" />
         ),
         error: (
-          <OctagonXIcon className="size-4 text-destructive" />
+          <OctagonXIcon className="size-4 text-destructive-foreground" />
         ),
         loading: (
           <Loader2Icon className="size-4 animate-spin" />
