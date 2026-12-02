@@ -32,7 +32,8 @@ name as the page's title, a row of tabs with search and New note at its end, and
   table stays and the error with Retry sits above it. Activity never clamps a commit's subject.
 
 **The New tab** (`features/shell/new-tab-view.tsx`, also an empty pane's) is kept to where you are and what to
-start: the vault, the day and its open tasks (the word _tasks_ opens the board), the wordmark, and
+start: the vault, the day and its open tasks (the word _tasks_, an inline link in that sentence,
+opens the board), the wordmark in the vault's brand colour (the view's one point of colour), and
 three cards, New document (⌘N), Today's note (⇧⌘D) and New agent session (⇧⌘N; only while the
 agent runs, and it starts one in the default agent as ⌘N does on the Agents side), each showing its
 key. The Holis' arcade plays behind the top of it ([tabs and panes](tabs-panes.md), The arcade). It has no recent
