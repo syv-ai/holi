@@ -3,14 +3,19 @@ import * as React from "react"
 import { cn } from "@/lib/cn"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
+// Holi's one tooltip timing, set here rather than at call sites: a tooltip
+// waits 700ms before it opens, and for 300ms after one closes the next trigger
+// in the same provider opens at once, so a row of icons reads without waiting.
 function TooltipProvider({
-  delayDuration = 0,
+  delayDuration = 700,
+  skipDelayDuration = 300,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
       delayDuration={delayDuration}
+      skipDelayDuration={skipDelayDuration}
       {...props}
     />
   )

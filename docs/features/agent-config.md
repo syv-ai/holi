@@ -18,6 +18,14 @@ channel that reaches every background session. It
 removes the `statusLine` older versions installed. A theme change reaches a running session on
 **Restart** (`claude respawn`).
 
+**The clone is a trusted workspace.** Claude Code reads workspace trust from the config directory's
+`.claude.json` (`projects[<path>].hasTrustDialogAccepted`, keyed by the clone's real path), and a
+background session starts with stdin closed, so its trust dialog can never show. When Holi opens
+the vault it sets that one flag, keeping every other key, and leaves a file it cannot parse alone.
+Holi cloned the repository the person chose into a folder Holi manages, which is the decision the
+dialog asks for. Trust is not a tool permission: Claude Code's own permission prompts still gate
+every tool call.
+
 **Where hooks find Holi.** Hooks do not inherit bridge credentials from the
 supervisor's environment, which may predate this Holi. They walk up from their
 current directory to the folder holding `.holi/vault` and read
@@ -318,7 +326,7 @@ the vault's pre-commit transforms like anyone's ([vaults-sync.md](vaults-sync.md
 
 ## Code
 
-- `apps/desktop/src/plugins/agent/main/claude/config-dir.ts`: per-vault config dir, first-spawn marker
+- `apps/desktop/src/plugins/agent/main/claude/config-dir.ts`: per-vault config dir, workspace trust, first-spawn marker
 - `apps/desktop/src/main/vault/seed/`: the seeder (`seed.ts`), `holi skills update` (`update.ts`),
   every shipped version's hash (`shipped-history.json`, added to by
   `pnpm --filter @holi/desktop shipped-history` whenever a shipped file changes, which a test
