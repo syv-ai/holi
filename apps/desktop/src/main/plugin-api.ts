@@ -312,7 +312,8 @@ export interface NoteMention extends CommentMention {
 export interface TaskMention extends TaskMentioned {
   kind: 'task'
   path: string
-  /** Who wrote it: the commit's author name, a task having no author of its own. */
+  /** Who wrote it, a task having no author of its own: the commit author's
+   *  GitHub login, else their git name. */
   author: string
 }
 
