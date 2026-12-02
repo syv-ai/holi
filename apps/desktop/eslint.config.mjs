@@ -127,9 +127,21 @@ const titleRule = {
     'native title="" tooltip. Wrap the element in <Tooltip> from @/components/ui/tooltip, so the hint is styled, delayed and reachable by keyboard (a disabled trigger is the rare exception: eslint-disable this line with a reason).',
 }
 
+// A menu row of actions is its words: no glyph in front (docs/ui-system.md#icons).
+// Any self-closing element a row holds directly is flagged, an icon by any name or
+// a `<command.icon />` alike, except what IS the row's content: an avatar, a mark,
+// a shortcut. Pickers (radio and checkbox items) are not matched.
+const MENU_ROW = 'JSXElement[openingElement.name.name=/^(Context|Dropdown)Menu(Item|SubTrigger)$/]'
+const MENU_CONTENT = '^(VaultAvatar|OwnerAvatar|PixelPersona|AgentMark|Skeleton|\\w*Shortcut)$'
+const menuIconRule = {
+  selector: `${MENU_ROW} > JSXElement[openingElement.selfClosing=true]:not([openingElement.name.name=/${MENU_CONTENT}/])`,
+  message:
+    'an icon in a menu row. A context or ⋯ menu row is its label alone; only an avatar, a mark or a shortcut belongs in one.',
+}
+
 // One list, composed once. Flat config replaces a rule's options wholesale per
 // block, so a second copy of this list would drift.
-const GATE = [...colourRules, ...motionRules, titleRule, ...typeRules]
+const GATE = [...colourRules, ...motionRules, titleRule, ...typeRules, menuIconRule]
 
 // ---------------------------------------------------------------------------
 // Layers (docs/renderer.md). Direction only goes down this table.

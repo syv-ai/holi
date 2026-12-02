@@ -549,7 +549,7 @@ export function CommandMenu({
       onOpenChange={handleOpenChange}
       title="Command menu"
       description="Go to a document, a view or an app, or run an action."
-      className="sm:max-w-xl"
+      size="tall"
       onEscapeKeyDown={(event) => {
         if (query !== '') {
           event.preventDefault()
