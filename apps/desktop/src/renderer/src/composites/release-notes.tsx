@@ -45,7 +45,7 @@ export function ReleaseNotes({
   }
   // Long notes scroll within the dialog rather than push its actions away.
   return (
-    <div className="type-body max-h-80 overflow-y-auto">
+    <div className="type-body max-h-80 min-h-0 overflow-y-auto">
       <MarkdownText body={answer.notes.body} />
     </div>
   )

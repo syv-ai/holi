@@ -132,6 +132,29 @@ describe('ReadyUpdateDialog', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
+  test('keeps the restart actions available beside long scrolling release notes', async () => {
+    trpc.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        kind: 'found',
+        notes: {
+          version: '1.1.0',
+          name: 'Holi 1.1.0',
+          body: '# Changes\n\n'.concat('A long release note.\n\n'.repeat(100)),
+          url: 'https://github.com/syv-ai/holi/releases/tag/v1.1.0',
+        },
+      },
+    })
+    mount()
+    const dialog = await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })
+    expect(dialog).toHaveClass('max-h-[calc(100dvh-2rem)]')
+    expect(dialog).toHaveClass('grid-rows-[auto_minmax(0,1fr)_auto]')
+    expect(await screen.findByText('A long release note.')).toBeInTheDocument()
+    expect(dialog.querySelector('.overflow-y-auto')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Later' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restart now' })).toBeInTheDocument()
+  })
+
   test('Restart now uses the existing guarded install action', async () => {
     mount()
     await userEvent.click(await screen.findByRole('button', { name: 'Restart now' }))

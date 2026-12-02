@@ -159,14 +159,14 @@ function ReadyUpdateContent({
       }}
     >
       {/* Nothing focused on open: a stray Enter at launch restarts nothing. */}
-      <DialogContent size="lg" onOpenAutoFocus={(event) => event.preventDefault()}>
+      <DialogContent size="lg" scrollable onOpenAutoFocus={(event) => event.preventDefault()}>
         <DialogHeader>
           <DialogTitle data-ready-update-dialog>{`Holi ${version} is ready`}</DialogTitle>
           <DialogDescription>
             Restart to install it. Your vault is saved and synced first.
           </DialogDescription>
         </DialogHeader>
-        <section className="flex flex-col gap-2">
+        <section className="flex min-h-0 flex-col gap-2">
           <h3 className="type-eyebrow">What’s new</h3>
           <ReleaseNotes answer={answer} onRetry={retry} />
         </section>
