@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -8,11 +9,16 @@ import {
   PaperclipIcon,
   SquarePlusIcon,
 } from 'lucide-react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { ButtonGroup } from '@/components/ui/button-group'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Empty,
   EmptyContent,
@@ -27,9 +33,21 @@ import { messageStamp } from '../mail-stamp'
 import type { MailAddress, MailAttachment, ThreadMessage } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
 import { fileSize, initialsOf } from './data'
+import { isPlainAddress } from '../summarize-prompt'
+import { useErrorToast } from '../use-error-toast'
 import { MailInvitation } from './mail-invitation'
 import type { MailState } from './use-mail'
 import { openExternal } from '@/plugin-api'
+
+/** What an address in a message offers, from its menu. Each is absent where
+ *  it cannot work: no agent in this vault, an address Gmail's grammar would
+ *  misread. */
+export interface AddressActions {
+  compose: (address: MailAddress) => void
+  filter: (email: string) => void
+  /** Null while no plugin provides an agent. */
+  startSession: ((address: MailAddress) => void) | null
+}
 
 /**
  * The open thread, filling the block's content area. Every body goes through
@@ -43,6 +61,7 @@ export function MailReader({
   standaloneComposer = null,
   visible,
   accountSub,
+  addressActions,
 }: {
   mail: MailState
   /** The inline reply or forward, at the foot of the thread it answers. */
@@ -51,8 +70,16 @@ export function MailReader({
   standaloneComposer?: ReactNode
   visible: boolean
   accountSub: string | null
+  addressActions: AddressActions
 }) {
   const reader = mail.reader
+  // A refresh that failed keeps the thread as it was: say so in a toast, not
+  // a box above it (docs/ui-system.md, States).
+  useErrorToast(
+    'mail-thread-refresh',
+    mail.threadError === null ? null : `Couldn’t refresh this thread. ${mail.threadError}`,
+    { action: { label: 'Retry', onClick: mail.reloadThread } },
+  )
 
   if (standaloneComposer !== null) {
     return (
@@ -124,17 +151,8 @@ export function MailReader({
           <div role="status" aria-label="Refreshing the thread" className="py-4">
             <Skeleton className="h-5 w-1/2" />
           </div>
-        ) : mail.threadError !== null ? (
-          <Alert variant="destructive">
-            <AlertTitle>Couldn’t refresh this thread</AlertTitle>
-            <AlertDescription>
-              <p className="break-words">{mail.threadError}</p>
-              <Button type="button" variant="outline" size="xs" onClick={mail.reloadThread}>
-                Retry
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : visible ? (
+        ) : visible && mail.threadError === null ? (
+          // An invitation's actions wait for a thread that read cleanly.
           <MailInvitation
             thread={thread}
             hasInvite={mail.openRow?.hasInvite === true}
@@ -154,6 +172,7 @@ export function MailReader({
             position={index + 1}
             total={thread.messages.length}
             visible={visible}
+            addressActions={addressActions}
           />
         ))}
         {composer}
@@ -170,6 +189,7 @@ function MessageBlock({
   position,
   total,
   visible,
+  addressActions,
 }: {
   message: ThreadMessage
   threadUrl: string
@@ -178,6 +198,7 @@ function MessageBlock({
   position: number
   total: number
   visible: boolean
+  addressActions: AddressActions
 }) {
   const [expanded, setExpanded] = useState(initiallyOpen)
 
@@ -232,7 +253,11 @@ function MessageBlock({
         {/* Only an open message builds its frame. */}
         <CollapsibleContent>
           <div className="flex flex-col gap-3 md:pl-10.5">
-            <MessageAddresses message={message} />
+            <MessageAddresses
+              message={message}
+              actions={addressActions}
+              menuKey={visible ? 'visible' : 'hidden'}
+            />
             <Attachments attachments={message.attachments} webUrl={threadUrl} visible={visible} />
             <MessageBody message={message} threadUrl={threadUrl} hintOwner={hintOwner} />
           </div>
@@ -242,33 +267,102 @@ function MessageBlock({
   )
 }
 
-/** Who a message went to; a row is absent rather than empty. */
-function MessageAddresses({ message }: { message: ThreadMessage }) {
+/** Who a message is from and went to; a row is absent rather than empty.
+ *  Each address opens a menu of what to do with that person. */
+function MessageAddresses({
+  message,
+  actions,
+  menuKey,
+}: {
+  message: ThreadMessage
+  actions: AddressActions
+  menuKey: string
+}) {
   const rows: { label: string; addresses: MailAddress[] }[] = [
+    { label: 'From', addresses: [message.from] },
     { label: 'To', addresses: message.to },
     { label: 'Cc', addresses: message.cc },
     { label: 'Bcc', addresses: message.bcc },
   ]
-  const shown = rows.filter((row) => row.addresses.length > 0)
+  const shown = rows
+    .map((row) => ({ ...row, addresses: row.addresses.filter((a) => a.email !== '') }))
+    .filter((row) => row.addresses.length > 0)
   if (shown.length === 0) return null
   return (
     <dl
-      className="text-muted-foreground grid grid-cols-(--meta-cols) gap-x-2 gap-y-0.5 text-xs"
+      className="type-caption grid grid-cols-(--meta-cols) gap-x-2 gap-y-0.5"
       style={{ '--meta-cols': 'auto 1fr' } as CSSProperties}
     >
       {shown.map((row) => (
         <div key={row.label} className="col-span-2 grid grid-cols-subgrid">
           <dt>{row.label}</dt>
-          <dd className="min-w-0 break-words">
-            {row.addresses
-              .map((a) =>
-                a.name !== '' && a.name !== a.email ? `${a.name} <${a.email}>` : a.email,
-              )
-              .join(', ')}
+          <dd className="flex min-w-0 flex-wrap gap-x-1">
+            {row.addresses.map((address, index) => (
+              <span key={`${address.email}:${index}`} className="min-w-0 break-words">
+                <AddressMenu
+                  key={menuKey}
+                  address={address}
+                  actions={actions}
+                  label={`${row.label} ${address.email}`}
+                />
+                {index < row.addresses.length - 1 && ','}
+              </span>
+            ))}
           </dd>
         </div>
       ))}
     </dl>
+  )
+}
+
+/** One address, and what to do with that person. */
+function AddressMenu({
+  address,
+  actions,
+  label,
+}: {
+  address: MailAddress
+  actions: AddressActions
+  label: string
+}) {
+  const shown =
+    address.name !== '' && address.name !== address.email
+      ? `${address.name} <${address.email}>`
+      : address.email
+  const plain = isPlainAddress(address.email)
+  const name = address.name !== '' ? address.name : address.email
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="quiet" size="inline" aria-label={label}>
+          {shown}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem onSelect={() => actions.compose(address)}>
+          Compose new email to {name}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() =>
+            void navigator.clipboard
+              .writeText(address.email)
+              .catch(() => toast.error('Could not copy the address.'))
+          }
+        >
+          Copy address
+        </DropdownMenuItem>
+        {plain && (
+          <DropdownMenuItem onSelect={() => actions.filter(address.email)}>
+            Filter inbox to {name}
+          </DropdownMenuItem>
+        )}
+        {plain && actions.startSession !== null && (
+          <DropdownMenuItem onSelect={() => actions.startSession?.(address)}>
+            Start session about {name}
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

@@ -453,7 +453,8 @@ export function useMailList({
         owner.list.kind === 'ready' &&
         owner.list.unreadableThreadIds?.length
       )
-        void read('retry')
+        return read('retry')
+      return Promise.resolve()
     },
     loadMore: () => {
       void read('more')

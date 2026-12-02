@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MailMarkerActions } from '../renderer/mail-marker-actions'
 import { MailMarkerStatus } from '../renderer/mail-marker-icon'
-import { render, screen } from '@testing-library/react'
+import { render, screen } from '@/test/render'
 
 const state = (
   marker: 'yellow-star' | 'red-star' | 'blue-question' | null,

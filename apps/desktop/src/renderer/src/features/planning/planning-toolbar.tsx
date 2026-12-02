@@ -12,7 +12,7 @@
  * narrows or orders the tasks its icon is followed by what it is set to.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Priority } from '@holi/shared'
+import type { Priority, StatusDef } from '@holi/shared'
 import {
   ArrowUpDownIcon,
   ChartColumnIcon,
@@ -59,6 +59,14 @@ import {
 import type { PlanningLayout } from '@/state/planning'
 import { PlanningDropdownMenu, PlanningPeopleStack } from './planning-visibility'
 
+/** The Board's column picker (`PlanningToolbar`'s `columns`). */
+interface BoardColumnsChoice {
+  statuses: readonly StatusDef[]
+  /** The ids of the columns shown. */
+  shown: readonly string[]
+  onToggle: (id: string, shown: boolean) => void
+}
+
 const LAYOUTS: { id: PlanningLayout; name: string; icon: LucideIcon }[] = [
   { id: 'board', name: 'Board', icon: SquareKanbanIcon },
   { id: 'list', name: 'List', icon: ListIcon },
@@ -92,6 +100,7 @@ export function PlanningToolbar({
   tags,
   onNewTask,
   extra,
+  columns,
 }: {
   layout: PlanningLayout
   onLayoutChange: (layout: PlanningLayout) => void
@@ -104,6 +113,8 @@ export function PlanningToolbar({
   tags: readonly string[]
   onNewTask: () => void
   extra?: ReactNode
+  /** The Board's columns to pick from: every status, and the ones shown. */
+  columns?: BoardColumnsChoice
 }) {
   const narrows = layout !== 'stats'
   const current = LAYOUTS.find((l) => l.id === layout) ?? LAYOUTS[0]!
@@ -156,6 +167,28 @@ export function PlanningToolbar({
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
+            {layout === 'board' && columns !== undefined ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Columns</DropdownMenuLabel>
+                  {columns.statuses.map((status) => {
+                    const shown = columns.shown.includes(status.id)
+                    return (
+                      <DropdownMenuCheckboxItem
+                        key={status.id}
+                        checked={shown}
+                        disabled={shown && columns.shown.length === 1}
+                        onSelect={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) => columns.onToggle(status.id, checked === true)}
+                      >
+                        {status.name}
+                      </DropdownMenuCheckboxItem>
+                    )
+                  })}
+                </DropdownMenuGroup>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </PlanningDropdownMenu>
         <Button type="button" size="sm" onClick={onNewTask}>

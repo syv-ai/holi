@@ -44,9 +44,17 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsEntry, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ContextMenuActions } from '@/composites/menu-actions'
 import { cn } from '@/lib/cn'
 import type { IconGlyph } from '@/lib/icon-glyph'
+import {
+  canStartConversationAtom,
+  startSessionLabel,
+  startSessionWithFilesAtom,
+} from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { useFrontPageMenu } from './use-front-page'
+import { tabContextFile } from '@/state/tab-descriptor'
 import { openingBeside } from '@/state/alt-open'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 import {
@@ -130,6 +138,8 @@ export function TabStrip({
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const setDrag = useSetAtom(tabDragAtom)
+  const canStartSession = useAtomValue(canStartConversationAtom)
+  const startSession = useSetAtom(startSessionWithFilesAtom)
   const stripGeometry = useRef<{
     list: HTMLElement
     scrollLeft: number
@@ -446,6 +456,15 @@ export function TabStrip({
                 const previewMembers =
                   changed && isSplit(presented) ? presented.views.map(look) : null
                 const previewTab = changed && typeof presented === 'string' ? look(presented) : null
+                // A session from the menu: the right-clicked member of a
+                // split, else every file the entry shows.
+                const menuFiles = (
+                  isSplit(entry)
+                    ? menuMember !== null && entry.views.includes(menuMember)
+                      ? [menuMember]
+                      : entry.views
+                    : [id]
+                ).flatMap((key) => tabContextFile(key) ?? [])
                 const label = isSplit(presented)
                   ? `Split view: ${presented.views.map((key) => spoken(look(key))).join(', ')}`
                   : spoken(look(presented))
@@ -606,6 +625,11 @@ export function TabStrip({
                       </TabsEntry>
                     </ContextMenuTrigger>
                     <EntryMenu
+                      view={
+                        menuMember !== null && isSplit(entry) && entry.views.includes(menuMember)
+                          ? menuMember
+                          : id
+                      }
                       split={isSplit(entry) ? entry : null}
                       member={
                         isSplit(entry) && menuMember !== null && entry.views.includes(menuMember)
@@ -638,6 +662,10 @@ export function TabStrip({
                       onCloseOthers={() => menuClose({ kind: 'others', id })}
                       onCloseRight={() => menuClose({ kind: 'right', id })}
                       onReopen={() => menuAct(reopenClosed)}
+                      sessionCount={canStartSession ? menuFiles.length : 0}
+                      onStartSession={() => {
+                        if (menuCurrent()) void startSession(menuFiles)
+                      }}
                     />
                   </ContextMenu>
                 )
@@ -764,6 +792,7 @@ function SplitMembers({
 
 /** A strip entry's right-click menu. */
 function EntryMenu({
+  view,
   split,
   member,
   onMoveOut,
@@ -779,7 +808,11 @@ function EntryMenu({
   onCloseOthers,
   onCloseRight,
   onReopen,
+  sessionCount,
+  onStartSession,
 }: {
+  /** The view the menu is about: the tab, or the right-clicked member. */
+  view: string
   split: ShellSplit | null
   /** The right-clicked member of a split's pill, if any. */
   member: HeaderTab | null
@@ -796,12 +829,17 @@ function EntryMenu({
   onCloseOthers: () => void
   onCloseRight: () => void
   onReopen: () => void
+  /** How many files Start session takes as its context; 0 hides it. */
+  sessionCount: number
+  onStartSession: () => void
 }) {
+  const frontPage = useFrontPageMenu(view)
   return (
     <ContextMenuContent className="w-56">
       <ContextMenuItem onSelect={onSticky}>
         {sticky ? 'Make non-sticky' : 'Make sticky'}
       </ContextMenuItem>
+      {frontPage !== null ? <ContextMenuActions actions={[frontPage]} /> : null}
       <ContextMenuSeparator />
       {member !== null ? (
         <>
@@ -827,6 +865,14 @@ function EntryMenu({
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
+      {sessionCount > 0 ? (
+        <>
+          <ContextMenuItem onSelect={onStartSession}>
+            {startSessionLabel(sessionCount)}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      ) : null}
       <ContextMenuItem onSelect={onClose}>Close</ContextMenuItem>
       <ContextMenuItem disabled={only} onSelect={onCloseOthers}>
         Close others
