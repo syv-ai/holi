@@ -721,6 +721,46 @@ test('Sent to the Claude app, the prompt is written into a new chat there, and t
   expect(screen.getByRole('radio', { name: 'The Claude app' })).toBeChecked()
 })
 
+test('Sent elsewhere, an item’s Dash task is closed once the new start has gone through, if the person keeps it ticked', async () => {
+  localStorage.clear()
+  const p = payload({ now: [item('a', { dash: { task: 'd1', state: 'working' } })] })
+  run.mockResolvedValue({ ok: true })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  await userEvent.click(screen.getByRole('radio', { name: 'The Claude app' }))
+  expect(
+    screen.getByRole('checkbox', { name: 'Close its Dash task (archived in Dash)' }),
+  ).toBeChecked()
+  run.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(p)
+  await userEvent.click(screen.getByRole('button', { name: 'Open in Claude' }))
+  expect(run.mock.calls.map((c) => (c[0] as { name: string }).name)).toEqual([
+    'radar.inClaude',
+    'radar.closeDash',
+  ])
+})
+
+test('A conversation’s card opens Send on the conversation; sent elsewhere, it says the chat stays', async () => {
+  localStorage.clear()
+  const chat = item('chats:s1', { signalId: 'chats:s1', source: 'chats', kind: 'conversation' })
+  render(
+    <Provider store={store(payload({ now: [chat] }), 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  expect(screen.getByRole('radio', { name: 'The Claude app' })).toBeChecked()
+  expect(screen.getByText('This conversation is in the Claude app.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('radio', { name: 'A Holi agent' }))
+  expect(
+    screen.getByText('Its conversation stays open in the Claude app: Holi cannot close it there.'),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
+
 test('A card has its actions along the bottom: a note on the left, open first and Done last on the right', () => {
   const p = payload({
     now: [item('a', { project: 'Holi', url: 'https://github.com/syv/holi/pull/1' })],
@@ -765,10 +805,10 @@ test('An item says what its Dash task does, with its question, and opens it in o
     name: 'radar.dash',
     paramsJson: JSON.stringify({ id: 'a' }),
   })
-  // Sent to Dash again, it opens the task going rather than starting one.
-  run.mockResolvedValueOnce({ projects: [], suggested: null })
+  // Sent again, it opens on Dash, which opens the task going rather than
+  // starting one.
   await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
-  await userEvent.click(screen.getByRole('radio', { name: 'Dash' }))
+  expect(screen.getByRole('radio', { name: 'Dash' })).toBeChecked()
   expect(screen.getByText('A Dash task is on this already.')).toBeInTheDocument()
 })
 

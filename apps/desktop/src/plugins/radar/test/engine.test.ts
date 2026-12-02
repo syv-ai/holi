@@ -8,6 +8,7 @@ import type { Collector } from '../main/collectors/types'
 import { createRadar, stateOf, type RadarPayload } from '../main/radar'
 import { createTriage, type Launched } from '../main/triage'
 import type { DoneLine } from '../shared/done-log'
+import { viewItems } from '../shared/rank'
 import { EMPTY_STATE, type RadarState, type Signal } from '../shared/signal'
 
 const NOW = Date.parse('2026-12-01T10:00:00Z')
@@ -419,6 +420,31 @@ describe('createRadar', () => {
 })
 
 it('closes an item once when the Dash task started for it is archived in Dash', async () => {
+  const { radar, closed, gone } = await dashLinked()
+  await radar.sweep()
+  expect(closed).toEqual([]) // still listed in Dash
+  gone()
+  await radar.sweep('dash')
+  expect(closed).toEqual([['github:review:PR_1', 'Its Dash task was archived']])
+  // Once: brought back by the person, it stays back.
+  await radar.sweep('dash')
+  expect(closed).toHaveLength(1)
+})
+
+it('keeps an item open when its Dash task was closed because its work went elsewhere', async () => {
+  const { radar, closed, gone } = await dashLinked()
+  await radar.sweep()
+  await radar.unlinkDash('github:review:PR_1')
+  gone()
+  await radar.sweep('dash')
+  expect(closed).toEqual([])
+  const item = viewItems((await radar.payload()).view).find((i) => i.id === 'github:review:PR_1')
+  expect(item?.dash).toBeUndefined()
+})
+
+/** An item with the Dash task Radar started for it; `gone` takes the task
+ *  off Dash's list, as archiving it there does. */
+async function dashLinked() {
   const review: Signal = {
     id: 'github:review:PR_1',
     source: 'github',
@@ -472,12 +498,5 @@ it('closes an item once when the Dash task started for it is archived in Dash', 
     done: async (id, reason) => void closed.push([id, reason]),
     log: () => undefined,
   })
-  await radar.sweep()
-  expect(closed).toEqual([]) // still listed in Dash
-  listed = []
-  await radar.sweep('dash')
-  expect(closed).toEqual([['github:review:PR_1', 'Its Dash task was archived']])
-  // Once: brought back by the person, it stays back.
-  await radar.sweep('dash')
-  expect(closed).toHaveLength(1)
-})
+  return { radar, closed, gone: () => (listed = []) }
+}

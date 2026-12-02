@@ -9,6 +9,12 @@
  * text field (Enter sends), and for Dash the project, the one the item
  * belongs in chosen already. Enlarging it opens the whole prompt to edit:
  * what they wrote goes first, Radar's brief follows, and both can change.
+ *
+ * An item whose conversation is already somewhere (its Dash task, or a
+ * conversation's card in the Claude app) opens on that place, which offers
+ * to open it rather than start another. Sending it elsewhere asks to close
+ * the Dash task once the new start has gone through; a Claude app chat
+ * Holi cannot close, and says so.
  */
 import { useAtom, useSetAtom } from 'jotai'
 import { Astroid, Bot, Maximize2, type LucideIcon } from 'lucide-react'
@@ -22,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
@@ -38,8 +45,10 @@ import { IconButton } from '@/composites/icon-button'
 import { AgentMark } from '@/composites/marks'
 import { briefOf } from '../shared/brief'
 import type { Item } from '../shared/rank'
+import { useOpenSource } from './open-item'
 import { clarifyAtom, sendToAtom, type SendTo } from './state'
 import {
+  useCloseDash,
   useDashChoices,
   useSendToClaude,
   useStartAgent,
@@ -56,6 +65,14 @@ const PLACES: readonly { on: On; label: string; mark: LucideIcon | 'claude' }[] 
   { on: 'claude', label: 'The Claude app', mark: 'claude' },
 ]
 
+/** Where the item's conversation already is: its Dash task, or for a
+ *  conversation's card the conversation itself. Null when Radar knows of
+ *  none. */
+function goingIn(item: Item): On | null {
+  if (item.dash !== undefined && item.dash.state !== 'finished') return 'dash'
+  return item.source === 'chats' ? 'claude' : null
+}
+
 /** The prompt as sent: the person's words, then the brief. */
 function clarified(note: string, brief: string): string {
   const n = note.trim()
@@ -65,10 +82,16 @@ function clarified(note: string, brief: string): string {
 
 /** One start's text, project and sending, shared by the popover and the
  *  full editor. */
-function useStart(item: Item, on: On, initial: { note: string; project: string }) {
+function useStart(
+  item: Item,
+  on: On,
+  initial: { note: string; project: string; closeOld: boolean },
+) {
   const startAgent = useStartAgent()
   const startDash = useStartDash()
   const sendToClaude = useSendToClaude()
+  const closeDash = useCloseDash()
+  const [closeOld, setCloseOld] = useState(initial.closeOld)
   const [choices, load] = useDashChoices(item)
   const [note, setNote] = useState(initial.note)
   const [brief, setBrief] = useState(() => briefOf(item))
@@ -98,10 +121,27 @@ function useStart(item: Item, on: On, initial: { note: string; project: string }
         : on === 'dash'
           ? await startDash(item, project, prompt)
           : await sendToClaude(item, prompt)
-    if (ok) done()
-    else setBusy(false)
+    if (!ok) {
+      setBusy(false)
+      return
+    }
+    // The old conversation closes only once the new start went through.
+    if (closeOld && on !== 'dash' && goingIn(item) === 'dash') await closeDash(item)
+    done()
   }
-  return { note, setNote, brief, setBrief, project, setProject, choices, ready, start }
+  return {
+    note,
+    setNote,
+    brief,
+    setBrief,
+    project,
+    setProject,
+    choices,
+    ready,
+    start,
+    closeOld,
+    setCloseOld,
+  }
 }
 
 function ProjectSelect({
@@ -190,7 +230,72 @@ function PlacePicker({
   )
 }
 
-function QuickStart({
+/** Sending the item away from where its conversation is: asks to close its
+ *  Dash task, or says a Claude app chat stays open. */
+function LeaveOld({
+  item,
+  on,
+  closeOld,
+  setCloseOld,
+}: {
+  item: Item
+  on: On
+  closeOld: boolean
+  setCloseOld: (close: boolean) => void
+}): React.JSX.Element | null {
+  const going = goingIn(item)
+  if (going === null || going === on) return null
+  if (going === 'claude') {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Its conversation stays open in the Claude app: Holi cannot close it there.
+      </p>
+    )
+  }
+  const id = `radar-close-dash-${item.id}`
+  return (
+    <Field orientation="horizontal">
+      <Checkbox id={id} checked={closeOld} onCheckedChange={(c) => setCloseOld(c === true)} />
+      <FieldLabel htmlFor={id}>Close its Dash task (archived in Dash)</FieldLabel>
+    </Field>
+  )
+}
+
+/** The conversation already on the item, where it is: opened, not started
+ *  again. */
+function OpenOld({ item, onClose }: { item: Item; onClose: () => void }): React.JSX.Element {
+  const startDash = useStartDash()
+  const conversation = useOpenSource()(item)
+  const inDash = goingIn(item) === 'dash'
+  return (
+    <div className="flex items-center gap-2">
+      <p className="text-sm text-muted-foreground">
+        {inDash ? 'A Dash task is on this already.' : 'This conversation is in the Claude app.'}
+      </p>
+      <Button
+        size="sm"
+        className="ml-auto"
+        onClick={() => {
+          if (inDash) void startDash(item).then(onClose)
+          else {
+            conversation?.open()
+            onClose()
+          }
+        }}
+      >
+        {inDash ? 'Open in Dash' : 'Open it'}
+      </Button>
+    </div>
+  )
+}
+
+/** The popover's body: the conversation already on the item, or a new
+ *  start. */
+function QuickStart(props: { item: Item; on: On; onClose: () => void }): React.JSX.Element {
+  return props.on === goingIn(props.item) ? <OpenOld {...props} /> : <QuickForm {...props} />
+}
+
+function QuickForm({
   item,
   on,
   onClose,
@@ -199,20 +304,8 @@ function QuickStart({
   on: On
   onClose: () => void
 }): React.JSX.Element {
-  const f = useStart(item, on, { note: '', project: '' })
+  const f = useStart(item, on, { note: '', project: '', closeOld: true })
   const enlarge = useSetAtom(clarifyAtom)
-  const startDash = useStartDash()
-  // A Dash task already going on it is opened, not started again.
-  if (on === 'dash' && item.dash !== undefined && item.dash.state !== 'finished') {
-    return (
-      <div className="flex items-center gap-2">
-        <p className="text-sm text-muted-foreground">A Dash task is on this already.</p>
-        <Button size="sm" className="ml-auto" onClick={() => void startDash(item).then(onClose)}>
-          Open in Dash
-        </Button>
-      </div>
-    )
-  }
   return (
     <>
       <Textarea
@@ -241,12 +334,13 @@ function QuickStart({
           setProject={f.setProject}
         />
       )}
+      <LeaveOld item={item} on={on} closeOld={f.closeOld} setCloseOld={f.setCloseOld} />
       <div className="flex items-center gap-1">
         <IconButton
           label="Edit the whole prompt"
           onClick={() => {
             onClose()
-            enlarge({ item, on, note: f.note, project: f.project })
+            enlarge({ item, on, note: f.note, project: f.project, closeOld: f.closeOld })
           }}
         >
           <Maximize2 aria-hidden />
@@ -262,7 +356,8 @@ function QuickStart({
 }
 
 /** The button that sends work on an item to an agent, opening the small
- *  popover on the place it was sent last. */
+ *  popover where the item's conversation already is, else on the place
+ *  work was sent last. */
 export function SendPopover({
   item,
   children,
@@ -271,12 +366,25 @@ export function SendPopover({
   children: React.ReactElement
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const [kept, setOn] = useAtom(sendToAtom)
+  const [kept, setKept] = useAtom(sendToAtom)
+  // What the person picked while it is open; it opens on the default again.
+  const [picked, setPicked] = useState<On | null>(null)
   const agentReady = useAgentService() !== null
   const places = PLACES.filter((p) => p.on !== 'agent' || agentReady)
-  const on = places.some((p) => p.on === kept) ? kept : places[0]!.on
+  const fallback = places.some((p) => p.on === kept) ? kept : places[0]!.on
+  const on = picked ?? goingIn(item) ?? fallback
+  const setOn = (next: On) => {
+    setPicked(next)
+    setKept(next)
+  }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        if (!o) setPicked(null)
+      }}
+    >
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent align="end" aria-label="Send to an agent">
         {open && (
@@ -295,15 +403,17 @@ function FullStart({
   on,
   note,
   project,
+  closeOld,
   onClose,
 }: {
   item: Item
   on: On
   note: string
   project: string
+  closeOld: boolean
   onClose: () => void
 }): React.JSX.Element {
-  const f = useStart(item, on, { note, project })
+  const f = useStart(item, on, { note, project, closeOld })
   return (
     <>
       <DialogHeader>
@@ -351,6 +461,7 @@ function FullStart({
             />
           </Field>
         )}
+        <LeaveOld item={item} on={on} closeOld={f.closeOld} setCloseOld={f.setCloseOld} />
       </FieldGroup>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
@@ -377,6 +488,7 @@ export function StartDialog(): React.JSX.Element {
             on={ask.on}
             note={ask.note}
             project={ask.project}
+            closeOld={ask.closeOld}
             onClose={() => setAsk(null)}
           />
         )}

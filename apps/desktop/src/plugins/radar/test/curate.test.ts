@@ -499,9 +499,8 @@ describe('Dash', () => {
   })
 
   it('archives the task on Done, and restores it only when Dash has it archived', async () => {
-    const dashTask = item('dash:abc', { signalId: 'dash:abc', kind: 'dash-task', source: 'dash' })
     const archived = setup([], true)
-    await archived.launcher.archive(dashTask)
+    await archived.launcher.archive('abc')
     await archived.launcher.restore('dash:abc')
     expect(archived.calls).toEqual([
       ['tasks', 'archive', 'abc'],

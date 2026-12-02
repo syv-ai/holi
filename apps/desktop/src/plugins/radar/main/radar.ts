@@ -182,6 +182,8 @@ export interface Radar {
   settle(key: string, declined: boolean): Promise<RadarPayload>
   /** Radar started a Dash task for an item: the item shows its state. */
   linkDash(itemId: string, task: string): Promise<RadarPayload>
+  /** Its Dash task is the item's no longer: the work went elsewhere. */
+  unlinkDash(itemId: string): Promise<RadarPayload>
   /** What the person said as they closed an item (Close with a note): kept
    *  for the tidy-up and written into the record of finished work. */
   noteClose(item: Item, said: { why?: CloseWhy; note?: string }): Promise<void>
@@ -623,6 +625,11 @@ export function createRadar(deps: RadarDeps): Radar {
         ...s,
         dashLinks: { ...s.dashLinks, [itemId]: { task, at: new Date(deps.now()).toISOString() } },
       })),
+    unlinkDash: (itemId) =>
+      update((s) => {
+        const { [itemId]: _gone, ...dashLinks } = s.dashLinks
+        return { ...s, dashLinks }
+      }),
     overtaken: (closes) =>
       update((s) =>
         closes.reduce(

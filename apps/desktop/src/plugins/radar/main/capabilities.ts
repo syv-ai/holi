@@ -70,7 +70,7 @@ export interface RadarCapabilityDeps {
       chosen?: string,
       prompt?: string,
     ): Promise<{ taskId: string; created: boolean }>
-    archive(item: Item): Promise<void>
+    archive(taskId: string): Promise<void>
     restore(itemId: string): Promise<void>
     open(taskId: string): Promise<void>
   }
@@ -260,7 +260,7 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
     }
     const inDashToo = item.kind === 'dash-task' && item.source === 'dash'
     // Archived in Dash first: if Dash refuses, nothing is marked done.
-    if (inDashToo) await inDash(() => deps.dash.archive(item))
+    if (inDashToo) await inDash(() => deps.dash.archive(item.signalId.replace(/^dash:/, '')))
     const payload = await deps.radar.override(id, {
       kind: 'done',
       version: item.version,
@@ -862,6 +862,26 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         const started = await inDash(() => deps.dash.start(item, project, prompt))
         if (started.created) await deps.radar.linkDash(item.id, started.taskId)
         return started
+      },
+    }),
+
+    /** The item's Dash task closed, as its work went elsewhere: archived in
+     *  Dash, where it can be restored, and no longer the item's, so the item
+     *  stays open here (an item whose own task is archived is otherwise
+     *  closed with it). */
+    'radar.closeDash': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (_ctx, { id }) => {
+        const item = await itemOf(id)
+        if (item.dash === undefined || item.dash.state === 'finished') {
+          throw new CapabilityError('NOT_FOUND', 'no Dash task is on this')
+        }
+        const task = item.dash.task
+        await inDash(() => deps.dash.archive(task))
+        const payload = await deps.radar.unlinkDash(item.id)
+        void deps.radar.sweep('dash')
+        return payload
       },
     }),
 

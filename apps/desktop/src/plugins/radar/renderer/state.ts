@@ -51,6 +51,8 @@ export const clarifyAtom = atom<{
   on: SendTo
   note: string
   project: string
+  /** Close the item's Dash task once this starts elsewhere. */
+  closeOld: boolean
 } | null>(null)
 
 /** Where work on an item goes: a Holi agent session, a Dash task, or a new

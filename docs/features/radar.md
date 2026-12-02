@@ -333,11 +333,19 @@ Each item has one Send to an agent, which asks first (`renderer/start-dialog.tsx
 rarely precise enough on its own, so the person writes what the agent should know (what they
 mean, what to leave alone, what done looks like). By default that is a small popover at the
 button, the page left as it is: at its top where the work goes, a Holi agent, Dash or the Claude
-app, each by its mark and the last one chosen first (kept on this machine); then one text field,
-where Enter sends, and for Dash the project. Its enlarge button opens the whole prompt, keeping
-what was written: the person's words go first, before Radar's brief (`shared/brief.ts`: the item,
+app, each by its mark, and chosen first where the item's conversation already is (its Dash task
+going, or a conversation's card in the Claude app), else the last one chosen (kept on this
+machine); then one text field, where Enter sends, and for Dash the project. Its enlarge button
+opens the whole prompt, keeping what was written: the person's words go first, before Radar's brief (`shared/brief.ts`: the item,
 why now, where it lives, and to look and propose before changing or sending anything), and both
 can change.
+
+On the place its conversation already is, the popover offers to open that conversation instead of
+starting another. Sent elsewhere, it asks to close the Dash task (ticked; `radar.closeDash`, once
+the new start has gone through): archived in Dash, where it can be restored, and unlinked from
+the item, so the item stays open here rather than closing with its task. A Claude app chat Holi
+cannot close; the popover says it stays open there. A Holi agent session Radar does not know of,
+as starting one gives back no session to tie to the item.
 
 - **A Holi agent**: a new session of the vault's agent in Holi, brought forward. Only offered
   while the agent part is there.

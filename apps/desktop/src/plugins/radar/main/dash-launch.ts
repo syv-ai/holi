@@ -152,9 +152,10 @@ export function dashLauncher(deps: DashLaunchDeps) {
       installed(await deps.run(['tasks', 'open', taskId]))
     },
 
-    /** Archive the Dash task behind a Dash item. */
-    async archive(item: Item): Promise<void> {
-      installed(await deps.run(['tasks', 'archive', dashTaskId(item)]))
+    /** Archive a Dash task: the one behind a Dash item on Done, or an
+     *  item's own when its work went elsewhere. */
+    async archive(taskId: string): Promise<void> {
+      installed(await deps.run(['tasks', 'archive', taskId]))
     },
 
     /** Bring an archived Dash task back to Dash's list; one still there is

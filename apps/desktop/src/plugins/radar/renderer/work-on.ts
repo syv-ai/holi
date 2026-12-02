@@ -1,16 +1,17 @@
 /**
  * Starting work on an item (docs/features/radar.md, Work on it): a Holi
  * agent session, a Dash task or a new chat in the Claude app, told the
- * prompt the person settled on, and the Dash projects to choose from.
+ * prompt the person settled on, and the Dash projects to choose from; and
+ * the item's Dash task closed when its work went elsewhere.
  */
-import { useAtomValue } from 'jotai'
+import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom, useAgentService } from '@/plugin-api'
 import { briefOf } from '../shared/brief'
 import type { Item as RadarItem } from '../shared/rank'
 import { radarCap } from './radar-cap'
-import { message } from './state'
+import { message, radarAtom } from './state'
 
 /** Start a Holi agent session on an item, brought forward: told `prompt`
  *  when the person wrote one, else Radar's brief. Null without the agent. */
@@ -65,6 +66,22 @@ export function useSendToClaude(): (item: RadarItem, prompt: string) => Promise<
     } catch (e) {
       toast(`The Claude app could not take it: ${message(e)}`)
       return false
+    }
+  }
+}
+
+/** Close the item's Dash task, as its work went elsewhere: archived in
+ *  Dash, the item left open here. */
+export function useCloseDash(): (item: RadarItem) => Promise<void> {
+  const remote = useAtomValue(activeRemoteAtom)
+  const setRadar = useSetAtom(radarAtom)
+  return async (item) => {
+    if (remote === null) return
+    try {
+      setRadar(await radarCap.closeDash(remote, { id: item.id }))
+      toast('Closed its Dash task', { description: 'Archived in Dash, where it can be restored.' })
+    } catch (e) {
+      toast(`Its Dash task stayed open: ${message(e)}`)
     }
   }
 }

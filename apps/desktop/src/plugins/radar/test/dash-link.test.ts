@@ -34,6 +34,11 @@ function setup(it: Item, onBranch: string | null = null) {
         calls.push(['link', ...args])
         return payload as unknown as RadarPayload
       },
+      unlinkDash: async (id: string) => {
+        calls.push(['unlink', id])
+        return payload as unknown as RadarPayload
+      },
+      sweep: async () => undefined,
     },
     dash: {
       start: async (...args: unknown[]) => {
@@ -41,6 +46,7 @@ function setup(it: Item, onBranch: string | null = null) {
         return { taskId: 'd9', created: true }
       },
       open: async (task: string) => void calls.push(['open', task]),
+      archive: async (task: string) => void calls.push(['archive', task]),
     },
     conversationTask: async (session: string) => {
       calls.push(['branch of', session])
@@ -52,7 +58,9 @@ function setup(it: Item, onBranch: string | null = null) {
     caps['radar.dash'].run({} as never, caps['radar.dash'].params(raw) as never)
   const conversation = (raw: unknown) =>
     caps['radar.conversation'].run({} as never, caps['radar.conversation'].params(raw) as never)
-  return { dash, conversation, calls }
+  const closeDash = (raw: unknown) =>
+    caps['radar.closeDash'].run({} as never, caps['radar.closeDash'].params(raw) as never)
+  return { dash, conversation, closeDash, calls }
 }
 
 const chat = (over: Partial<Item> = {}) =>
@@ -128,4 +136,16 @@ describe('Dash on an item', () => {
     await dash({ id: 'mail:t1' })
     expect(calls[0]).toEqual(['start', undefined, undefined])
   })
+})
+
+it('closes the Dash task of an item whose work went elsewhere: archived in Dash, no longer the item’s', async () => {
+  const going = setup(item({ dash: { task: 'd1', state: 'working' } }))
+  await going.closeDash({ id: 'mail:t1' })
+  expect(going.calls).toEqual([
+    ['archive', 'd1'],
+    ['unlink', 'mail:t1'],
+  ])
+  const none = setup(item({ dash: { task: 'd1', state: 'finished' } }))
+  await expect(none.closeDash({ id: 'mail:t1' })).rejects.toThrow('no Dash task is on this')
+  expect(none.calls).toEqual([])
 })
