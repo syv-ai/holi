@@ -135,18 +135,20 @@ describe('adding a mail event', () => {
         }
       if (params?.pageToken === undefined) return { items: [], nextPageToken: 'next' }
       expect(params).toMatchObject({ iCalUID: 'already-added', pageToken: 'next' })
-      return { items: [{ status: 'confirmed', htmlLink: 'https://calendar.google.com/event' }] }
+      return {
+        items: [
+          {
+            status: 'confirmed',
+            htmlLink: 'https://calendar.google.com/calendar/event?eid=existing-copy',
+          },
+        ],
+      }
     })
     const postJson = vi.fn()
 
-    const result = await addMailEvent(
-      { get, postJson } as never,
-      't1',
-      me,
-      'already-added',
-    )
+    const result = await addMailEvent({ get, postJson } as never, 't1', me, 'already-added')
 
-    expect(result.htmlLink).toBe('https://calendar.google.com/event')
+    expect(result.htmlLink).toBe('https://calendar.google.com/calendar/event?eid=existing-copy')
     expect(get).toHaveBeenCalledTimes(3)
     expect(postJson).not.toHaveBeenCalled()
   })

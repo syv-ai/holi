@@ -136,8 +136,7 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
   const added = new Set(shared.events.map((event) => event.uid))
   const cards = shared.settled
     ? invitations.cards.filter(
-        (card) =>
-          card.invitation.kind !== 'meeting' || !added.has(card.invitation.identity.uid),
+        (card) => card.invitation.kind !== 'meeting' || !added.has(card.invitation.identity.uid),
       )
     : []
   const retry =

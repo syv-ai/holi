@@ -139,10 +139,11 @@ export function sharedEventsIn(parts: CalendarPart[], email: string): SharedEven
       }
       // Revisions belong to a recurrence scope. A newer master must not erase
       // a separately delivered exception (or vice versa).
-      const master = incoming.master &&
+      const master =
+        incoming.master &&
         (!earlier.master || incoming.master.identity.sequence >= earlier.master.identity.sequence)
-        ? incoming.master
-        : earlier.master
+          ? incoming.master
+          : earlier.master
       const byRecurrence = new Map(
         [...earlier.occurrences, ...incoming.occurrences].map((event) => [
           event.identity.recurrenceId!,
