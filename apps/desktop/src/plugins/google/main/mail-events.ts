@@ -31,7 +31,7 @@ type CalendarEvents = ReturnType<typeof readCalendarEvents>
 type ParsedEvent = CalendarEvents['events'][number]
 
 /** One UID of one calendar part: the event, and any occurrences it changes. */
-export type SharedEvent = {
+type SharedEvent = {
   uid: string
   method: string | null
   times: CalendarTimes
@@ -39,7 +39,7 @@ export type SharedEvent = {
   occurrences: ParsedEvent[]
 }
 
-export type CalendarPart = { source: string; mimeMethod: string | undefined }
+type CalendarPart = { source: string; mimeMethod: string | undefined }
 
 /** The person's own copy on their primary calendar. */
 type InCalendar = { htmlLink: string | null; conferenceUrl: string | null }
@@ -62,7 +62,7 @@ export type MailEvent = {
 
 type EventTime = { date: string } | { dateTime: string; timeZone?: string }
 
-export type EventImport = {
+type EventImport = {
   iCalUID: string
   summary: string
   start: EventTime
@@ -124,6 +124,7 @@ function sequenceOf({ master, occurrences }: SharedEvent): number {
  * update) is its highest sequence, the later mail on a tie. An unreadable part
  * makes no card.
  */
+/** @public */
 export function sharedEventsIn(parts: CalendarPart[], email: string): SharedEvent[] {
   const byUid = new Map<string, SharedEvent>()
   for (const { source, mimeMethod } of parts) {
@@ -169,6 +170,7 @@ function text(value: unknown): string | null {
  * occurrences, or an occurrence without its series, is refused, since one
  * import can't carry them.
  */
+/** @public */
 export function importPlan(
   { uid, times, master, occurrences }: SharedEvent,
   localZone: string,
