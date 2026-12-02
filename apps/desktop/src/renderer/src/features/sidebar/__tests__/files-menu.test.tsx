@@ -705,7 +705,8 @@ test.each([{ metaKey: true }, { ctrlKey: true }, { altKey: true }])(
 )
 
 test('Option-clicking the active file keeps it selected without opening another pane', async () => {
-  const { store } = mount()
+  const { store } = mount({ activePath: 'kunder/brief.md' })
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'kunder' }))
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'kunder/brief.md')))
   const note = await screen.findByRole('treeitem', { name: /brief/ })
   fireEvent.click(note.querySelector('[data-slot=tree-item-label]')!, { altKey: true })
