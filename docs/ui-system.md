@@ -96,7 +96,7 @@ element and at most three** that carry the brand; contextual colour (a destructi
 status) does not count. **Status is an icon, not text:** a toast, an alert or a dot carries its
 state in one coloured icon or dot, and its text stays the foreground. **Hue identifies, it does not decorate:** a brand mark, a file type, a task status, the destructive red. State is a `Badge` solid variant or an `Alert` variant. Solid badge text uses a neutral foreground with at least 4.5:1 contrast against its fill in both default themes. Solid destructive
 badges and buttons use `destructive` with `destructive-solid-foreground`; Alerts retain the
-distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. Never pair coloured text with a same-hue tinted background.
+distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. A coloured label is `Badge`'s `hue`, a light fill of the palette under the solid badges' dark text, picked from the label's name (`TagBadges` in `features/planning/task-bits.tsx`), never a class at the call site. Never pair coloured text with a same-hue tinted background.
 
 ### Window
 

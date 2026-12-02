@@ -97,6 +97,7 @@ test('code opens straight into the editor, with its latest commit', async () => 
     expect(document.querySelector('.cm-content')).toHaveTextContent('body { color: red; }'),
   )
   expect(document.querySelector('.cm-lineNumbers')).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument()
   expect(document.querySelector('time')).toBeInTheDocument()
 })
 
