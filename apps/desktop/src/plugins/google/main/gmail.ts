@@ -415,7 +415,7 @@ export async function fetchCategoryUnread(
 export type CategoryCounts = Partial<Record<MailCategory, CategoryCount | null>>
 
 /** Every tab's unread count, concurrently: five requests, and only when the
- *  picker is actually opened. See `MailView`. */
+ *  category picker is actually opened (`mail/mail-list.tsx`). */
 export async function fetchCategoryCounts(api: GoogleApi): Promise<CategoryCounts> {
   const categories: MailCategory[] = ['primary', 'social', 'promotions', 'updates', 'forums']
   const counts = await Promise.all(categories.map((c) => fetchCategoryUnread(api, c)))
