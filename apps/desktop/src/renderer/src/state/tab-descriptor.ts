@@ -165,6 +165,15 @@ export function tabPath(key: string | null): string | null {
   return tab?.kind === 'doc' || tab?.kind === 'vault-app' ? tab.path : null
 }
 
+/** What a session started from a tab takes as its context: the document,
+ *  or the vault app's bundle folder. Null for any other view. */
+export function tabContextFile(key: string): { path: string; folder: boolean } | null {
+  const tab = parseTabKey(key)
+  if (tab?.kind === 'doc') return { path: tab.path, folder: false }
+  if (tab?.kind === 'vault-app') return { path: tab.path, folder: true }
+  return null
+}
+
 export const BOARD_KEY = tabKey({ kind: 'board' })
 export const APPS_KEY = tabKey({ kind: 'apps' })
 export const GRAPH_KEY = tabKey({ kind: 'graph' })
