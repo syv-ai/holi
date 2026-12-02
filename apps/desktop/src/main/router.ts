@@ -46,6 +46,7 @@ import { buildLinkGraph, scanBackrefs, scanBackrefsMany, scanLinks } from './vau
 import { fileHistory, type FileHistory } from './vault/file-facts'
 import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
 import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
+import type { Unread } from './vault/unread'
 import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
 import { fileCards, type FileCard } from './vault/file-cards'
@@ -287,6 +288,9 @@ export interface RouterDeps {
    *  agent's focus file, the bridge's recents). Optional like the rest:
    *  absent, a report is dropped. */
   reportUi?: (remote: string, report: UiReport) => void
+  /** The file tree's unread marks (`vault/unread.ts`). Optional: absent, as in
+   *  tests, every file reads as read. */
+  unread?: Unread
   /** Updating Holi itself (`updates/updater.ts`). Optional: absent, as in
    *  tests, the app reads as a build that cannot update. */
   updates?: Omit<Updater, 'dispose'>
@@ -1193,6 +1197,16 @@ export function createRouter(deps: RouterDeps) {
     absolutePath: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(({ input }): Promise<string> => onDisk(input.remote, input.path)),
+
+    /** The files someone else changed since this person last looked. */
+    unread: t.procedure
+      .input(fields({ remote: 'string' }))
+      .query(async ({ input }): Promise<string[]> => (await deps.unread?.list(input.remote)) ?? []),
+
+    /** Mark every file in the vault read. */
+    markAllRead: t.procedure.input(fields({ remote: 'string' })).mutation(async ({ input }) => {
+      await deps.unread?.update(input.remote, () => [])
+    }),
 
     /** Show a vault file in Finder, Explorer or the file manager. */
     reveal: t.procedure
@@ -2290,6 +2304,7 @@ export function createRouter(deps: RouterDeps) {
           focusedPath?: unknown
           selection?: unknown
           openPaths?: unknown
+          shownPaths?: unknown
           recents?: unknown
         }
         const strings = (v: unknown) =>
@@ -2310,6 +2325,7 @@ export function createRouter(deps: RouterDeps) {
           focusedPath,
           selection: focusedPath === null ? null : lineRange(r.selection),
           openPaths: strings(r.openPaths),
+          shownPaths: strings(r.shownPaths),
           recents,
         }
       })

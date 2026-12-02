@@ -26,8 +26,8 @@ from then on, which changes others make in it (a row's own bell does the same fo
 file; nothing reads the changes back to them yet). It is in the brand colour while on, and its
 tooltip says what it does. **+** unfolds into the New menu (New document, New folder and what enabled claims
 make: New Task, New Link, New App). ⋯ holds what is about the tree, not a file: the same New items,
-then Show task files, Show hidden files and Collapse all. What acts on a file is in its row menu
-only.
+then Show task files, Show hidden files, Collapse all and Mark all as read. What acts on a file is in
+its row menu only.
 
 - **Where a new item goes** is next to the focused row (`newItemPlace`): inside a focused folder as
   its first row, right after a focused file or app in its folder, and at the root when nothing is
@@ -71,6 +71,21 @@ machine-local, like pins: how one person arranges the tree is not a decision abo
 kept order never conflicts with a teammate's. Placed children come first in their order; anything
 never placed (new, or pulled in) follows in name order. A placed path that has gone is ignored rather
 than removed, so an undone rename finds its place again.
+
+**Unread.** A file someone else changed since you last looked at it is unread, as a channel is in
+a chat app: its name is bold, and so is each closed folder above it. A pulled commit by anyone but
+you marks the files it touched (`git log --name-status -M` over the pull's range, merges left out);
+"you" is the email git commits with in this clone and the signed-in account's GitHub noreply
+addresses, so your own edits, Holi's autosaves and what you pushed from another machine never mark
+anything. Showing the file in a tab or pane reads it, and a file already in view as the pull lands
+stays read. A rename carries the mark to the new path and a delete drops it. Mark all as read, in ⋯,
+clears the vault. The set is per person and machine-local, kept by main in `userData`
+(`unread.json`, keyed by remote) rather than in the vault or the renderer's storage: what one person
+has read is not a fact about the vault, and a pull lands in main whether or not a window is
+listening. The renderer gets the set on a vault switch and every change after (`vault:unread`); the
+paths in view reach main on the UI report (`shownPaths`). The rules are `unreadAfterPull`,
+`markRead` and `unreadFolders` in `packages/shared/src/unread.ts`. It is separate from the bell: a
+subscription records changes for later, unread only says what changed since you looked.
 
 **Folder documents.** A claim's `folder` (`{surface, entry, ready?}`) makes a matched directory that holds its entry file one document, and its `decorate` (`{icon, name, suffix}`) names and marks the row; a rename keeps the suffix. Vault apps are the one such claim, from the apps plugin. A vault app's bundle (a `<name>.app` folder) is a folder that behaves as a file. It shows as one row with an app glyph and its name without `.app`, sorts with the files, and opens the app with a note's gestures. →, Show App Files, or its chevron expands it so its files can be edited; the chevron sits where a folder's does, shown on hover or focus and while the files are open. ←, Hide App Files or that chevron closes it. A drop on it lands beside it, and New File or Paste on it land beside it too. It moves, renames, copies and deletes as a folder. It needs its `index.html` to be an app; before that, or for a macOS app copied in, it is a folder. Without its `app.yaml` it is dimmed, a click shows its files instead of opening it, and its menu offers Finish this app instead of Open. See [vault apps](vault-apps.md). A plugin's folder document (a community plugin's deck, `<name>.deck`) opens as its surface from a press on its row, and its chevron alone expands it to show the files inside, which open as files; its icon is the presentation one. A folder document's row shows its kind's icon, and its tab shows the same one (`FolderDocumentMark`).
 
@@ -118,6 +133,9 @@ than removed, so an undone rename finds its place again.
 - `apps/desktop/src/renderer/src/lib/tree-view.ts`: move validity
 - `apps/desktop/src/renderer/src/lib/tree-data.ts`, `tree-actions.ts`, `tree-order.ts`, `tree-paths.ts` and `state/tree-order.ts`: snapshot to tree data, clipboard, delete preview, planned moves, your own order
 - `apps/desktop/src/renderer/src/state/reveal-in-files.ts`: asking the tree to show a path
+- `packages/shared/src/unread.ts`, `apps/desktop/src/main/vault/unread.ts` and
+  `apps/desktop/src/renderer/src/state/unread.ts`: the unread rules, the pull's commits and the
+  kept set, and the renderer's copy of it
 - `packages/shared/src/path-safety.ts`: `isHiddenPath`, `isLocalOnlyPath`, `isKeepFile`
 - `packages/shared/src/icon-map.ts`: icon map parsing and validation
 - `apps/desktop/src/main/vault/vault-store.ts`, `vault-files.ts`, `git-ignored.ts`: scan, non-content rules, ignored paths

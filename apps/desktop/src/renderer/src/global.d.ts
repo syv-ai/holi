@@ -24,6 +24,9 @@ declare global {
         /** The paths a commit took, or null when a merged pull may have
          *  moved any file's history. */
         onCommitted(cb: (event: { remote: string; paths: string[] | null }) => void): () => void
+        /** The files someone else changed since this person last looked,
+         *  whole, on every change. */
+        onUnread(cb: (event: { remote: string; paths: string[] }) => void): () => void
         /**
          * Main is quitting and wants the buffer on disk before it commits.
          * Freeze editors and write every dirty buffer, then acknowledge the

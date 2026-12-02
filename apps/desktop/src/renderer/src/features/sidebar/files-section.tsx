@@ -20,7 +20,14 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { toast } from 'sonner'
-import { GITKEEP, holiWebLink, isSecretPath, TASKS_CLAIM, vaultPathIndex } from '@holi/shared'
+import {
+  GITKEEP,
+  holiWebLink,
+  isSecretPath,
+  TASKS_CLAIM,
+  unreadFolders,
+  vaultPathIndex,
+} from '@holi/shared'
 import { cn } from '@/lib/cn'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -69,6 +76,7 @@ import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
+import { markAllReadAtom, unreadAtom } from '@/state/unread'
 import {
   createFolderAtom,
   createNoteAtom,
@@ -161,6 +169,14 @@ export function FilesSection({
     }
     return under
   }, [heldBack])
+  const unread = useAtomValue(unreadAtom)
+  const markAllRead = useSetAtom(markAllReadAtom)
+  /** Every folder above an unread file the tree shows: a closed one is bold
+   *  too, and never for a file it hides (a dotfile, a task file). */
+  const unreadUnder = useMemo(
+    () => unreadFolders(files.paths.filter((path) => unread.has(path))),
+    [files.paths, unread],
+  )
   const openDialog = useSetAtom(openDialogAtom)
   const vaultAppOffer = useAtomValue(vaultAppOfferAtom)
   const startVaultApp = useSetAtom(startVaultAppAtom)
@@ -1052,6 +1068,12 @@ export function FilesSection({
                   ...newActionsOf(focused?.getId() ?? null),
                   { kind: 'separator' },
                   ...viewMenu,
+                  {
+                    kind: 'item',
+                    label: 'Mark all as read',
+                    disabled: unread.size === 0,
+                    run: () => void markAllRead(),
+                  },
                 ]}
               />
             </DropdownMenuContent>
@@ -1220,7 +1242,18 @@ export function FilesSection({
                                 />
                               </>
                             ) : (
-                              <span className="truncate">{displayName(item)}</span>
+                              // Someone else changed it since this person
+                              // looked; a closed folder says so for its files.
+                              <span
+                                className={cn(
+                                  'truncate',
+                                  (unread.has(item.getId()) ||
+                                    (!item.isExpanded() && unreadUnder.has(item.getId()))) &&
+                                    'text-foreground font-semibold',
+                                )}
+                              >
+                                {displayName(item)}
+                              </span>
                             )}
                             {/* An open folder leaves the warning to its files. */}
                             <HeldBackMark
