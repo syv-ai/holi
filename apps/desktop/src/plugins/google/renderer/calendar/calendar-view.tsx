@@ -33,6 +33,7 @@ import {
 import type {
   EventCalendarOccurrence,
   EventCalendarProposedUpdate,
+  EventCalendarSelection,
   EventCalendarSlotDraft,
   EventCalendarSlotInfo,
 } from '@/components/ui/event-calendar/event-calendar-types'
@@ -105,9 +106,6 @@ function WheelSwipe(): null {
 const QUICK_ADD_HOUR = 9
 const quickAddStart = (day: Date) => setHours(startOfDay(day), QUICK_ADD_HOUR)
 
-const errorToast = (message: string) =>
-  toast.error(message, { classNames: { icon: 'text-destructive' } })
-
 /** Why an event cannot be moved, in the words its card uses. */
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
   (data?.attendeeCount ?? 0) > 0
@@ -161,9 +159,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       pending.current = false
       setSaving(false)
       setCard(null)
-      cardMeetingDraft.current = { guests: '', meet: false }
+      cardMeetingDraft.current = { guests: [], meet: false }
       setCardAnchor(null)
-      setError(null)
     }
     return () => {
       cardIdentity.current += 1
@@ -182,9 +179,26 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   const [card, setCard] = useState<EventCardState | null>(null)
   const cardDraft = useRef<EventDraft | null>(null)
-  const cardMeetingDraft = useRef<MeetingFormDraft>({ guests: '', meet: false })
+  const cardMeetingDraft = useRef<MeetingFormDraft>({ guests: [], meet: false })
   const [cardAnchor, setCardAnchor] = useState<EventCardAnchor | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // The calendar's selection: its selected events are its own; its slot is
+  // the one a create card is open for, so that slot stays marked on the grid
+  // while the card is open, however the card was opened.
+  const [selectedEvents, setSelectedEvents] = useState<string[]>([])
+  const selection = useMemo<EventCalendarSelection>(() => {
+    const draft = card?.mode === 'create' ? card.draft : null
+    const slot =
+      draft === null
+        ? null
+        : draft.allDay
+          ? { start: toDate(draft.date, '00:00'), end: midnightAfter(draft.dateEnd), allDay: true }
+          : {
+              start: toDate(draft.date, draft.start),
+              end: toDate(draft.dateEnd, draft.end),
+              allDay: false,
+            }
+    return { eventKeys: selectedEvents, slot }
+  }, [card, selectedEvents])
   const [saving, setSaving] = useState(false)
   const cardIdentity = useRef(0)
   const pending = useRef(false)
@@ -234,14 +248,14 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     const data = update.event.data
     if (data?.sourceGeneration !== rowAuthority.current) return false
     if (data?.editable !== true) {
-      errorToast(lockedReason(update.event.title, data))
+      toast.error(lockedReason(update.event.title, data))
       return false
     }
     const times = { start: update.start, end: update.end, allDay: update.allDay }
     const { patchLocal, update: reschedule, reload } = calendarRef.current
     patchLocal(update.event.id, times)
     reschedule(data.googleId, times).catch((err: unknown) => {
-      errorToast(messageOf(err, `Could not move "${update.event.title}".`))
+      toast.error(messageOf(err, `Could not move "${update.event.title}".`))
       reload()
     })
     return true
@@ -250,7 +264,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const handleDragBlocked = useCallback(
     (occurrence: Occurrence, info: { gesture: 'move' | 'resize'; reason: string }) => {
       if (info.reason === 'readOnly') {
-        errorToast(lockedReason(occurrence.event.title, occurrence.event.data))
+        toast.error(lockedReason(occurrence.event.title, occurrence.event.data))
       }
     },
     [],
@@ -261,9 +275,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     (start: Date, allDay = false, end?: Date, anchor?: EventCardAnchor | null) => {
       if (pending.current || !accountReady) return
       cardIdentity.current += 1
-      cardMeetingDraft.current = { guests: '', meet: false }
+      cardMeetingDraft.current = { guests: [], meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
-      setError(null)
       const startDay = localDate(start)
       // Slot ends are exclusive; store the inclusive last day so multi-day
       // drag-creates keep their span.
@@ -307,7 +320,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         element?.getBoundingClientRect() ??
         (event ? new DOMRect(event.clientX, event.clientY, 1, 1) : new DOMRect())
       setCardAnchor({ rect, element, fallback: newEventTrigger.current })
-      setError(null)
       const draft = draftFromOccurrence(occurrence)
       cardDraft.current = draft
       setCard({
@@ -329,7 +341,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   const startEdit = useCallback(() => {
     if (pending.current) return
-    setError(null)
     setCard((prev) => (prev ? { ...prev, mode: 'edit', draft: prev.draft } : prev))
   }, [])
 
@@ -338,7 +349,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       cardIdentity.current += 1
       setCard(null)
       setCardAnchor(null)
-      setError(null)
     }
   }, [])
 
@@ -347,16 +357,15 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     const identity = cardIdentity.current
     const title = draft.title.trim()
     if (title === '') {
-      setError('Give it a title.')
+      toast.error('Give it a title.')
       return false
     }
     const start = draft.allDay ? toDate(draft.date, '00:00') : toDate(draft.date, draft.start)
     const end = draft.allDay ? midnightAfter(draft.dateEnd) : toDate(draft.dateEnd, draft.end)
     if (end <= start) {
-      setError('It has to end after it starts.')
+      toast.error('It has to end after it starts.')
       return false
     }
-    setError(null)
     pending.current = true
     setSaving(true)
     try {
@@ -370,7 +379,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       }
       return false
     } catch (err) {
-      if (identity === cardIdentity.current) setError(messageOf(err, 'Could not save the event.'))
+      if (identity === cardIdentity.current)
+        toast.error(messageOf(err, 'Could not save the event.'))
       return false
     } finally {
       if (identity === cardIdentity.current) {
@@ -394,7 +404,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         setCardAnchor(null)
       }
     } catch (err) {
-      if (identity === cardIdentity.current) setError(messageOf(err, 'Could not delete the event.'))
+      if (identity === cardIdentity.current)
+        toast.error(messageOf(err, 'Could not delete the event.'))
     } finally {
       if (identity === cardIdentity.current) {
         pending.current = false
@@ -427,7 +438,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         openNote(path)
       }
     } catch (err) {
-      if (identity === cardIdentity.current) setError(messageOf(err, 'Could not make a task.'))
+      if (identity === cardIdentity.current) toast.error(messageOf(err, 'Could not make a task.'))
     } finally {
       if (identity === cardIdentity.current) {
         pending.current = false
@@ -447,8 +458,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       const timedBlock =
         !isBar && (view === 'week' || view === 'day' || view === 'days' || view === 'resource')
       const stacked = timedBlock && (segment.endMin ?? 0) - (segment.startMin ?? 0) >= 45
-      // Free time and someone else's event read quieter, never by opacity.
-      const quiet = event.data?.busy === false || event.data?.mine === false
+      // Someone else's event and timed free time read quieter, never by
+      // opacity. An all-day event is free by default in Google, so its
+      // transparency says nothing and it keeps the full colour.
+      const quiet = event.data?.mine === false || (!occurrence.allDay && event.data?.busy === false)
       return (
         <>
           {!timedBlock && (
@@ -557,6 +570,34 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     [openCreate, date],
   )
 
+  // A failed load is a toast that stays until it is retried or the error
+  // clears, never a banner that pushes the grid down; the Refresh icon turns
+  // destructive meanwhile and retries too. Without an account the empty state
+  // below says it instead.
+  const loadError = !account
+    ? null
+    : accountReadError
+      ? 'Couldn’t check your Google connection.'
+      : calendar.status.kind === 'error'
+        ? `Couldn’t load your calendar: ${calendar.status.message}`
+        : null
+  const retryLoad =
+    accountReadError || (calendar.status.kind === 'error' && calendar.status.refreshConnection)
+      ? refreshAccount
+      : calendar.reload
+  const retryLoadRef = useRef(retryLoad)
+  retryLoadRef.current = retryLoad
+  useEffect(() => {
+    if (loadError === null || !visible) return
+    const id = toast.error(loadError, {
+      duration: Infinity,
+      action: { label: 'Retry', onClick: () => retryLoadRef.current() },
+    })
+    return () => {
+      toast.dismiss(id)
+    }
+  }, [loadError, visible])
+
   if (
     calendar.status.kind === 'disconnected' ||
     account === null ||
@@ -617,7 +658,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           locale={ISO_WEEK_LOCALE}
           i18n={i18n}
           showWeekNumbers={weekNumbers}
-          loading={calendar.loading}
+          // Dimmed only while there is nothing to show: a page's own fetch
+          // dimmed the view mid-slide and snapped it back when Google answered.
+          // The Refresh button says a fetch is in flight.
+          loading={firstLoad}
           navButtonSize="default"
           nowIndicator={visible}
           scrollToHour={8}
@@ -627,6 +671,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           showDayAddButton
           offDays
           onRangeChange={(info) => calendar.showRange(info.range)}
+          selection={selection}
+          onSelectionChange={(next) => setSelectedEvents(next.eventKeys)}
           onEventClick={(occurrence, event) => openView(occurrence, event)}
           onSlotClick={(slot: EventCalendarSlotInfo, event) =>
             openCreate(slot.date, slot.allDay, slot.end, {
@@ -715,9 +761,12 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
                 label="Refresh"
                 size="icon"
                 disabled={calendar.loading}
-                onClick={calendar.reload}
+                onClick={retryLoad}
               >
-                <RefreshCwIcon className="size-4" aria-hidden="true" />
+                <RefreshCwIcon
+                  className={cn('size-4', loadError !== null && 'text-destructive')}
+                  aria-hidden="true"
+                />
               </IconButton>
               <Button
                 ref={newEventTrigger}
@@ -734,32 +783,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
               </Button>
             </EventCalendarToolbar>
           </div>
-          {(accountReadError || calendar.status.kind === 'error') && (
-            <div
-              role="alert"
-              className="text-destructive flex items-center gap-2 border-t px-3 py-2 text-sm"
-            >
-              <span className="min-w-0 flex-1">
-                {accountReadError
-                  ? 'Couldn’t check your Google connection.'
-                  : calendar.status.kind === 'error' &&
-                    `Couldn’t load your calendar: ${calendar.status.message}`}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={
-                  accountReadError ||
-                  (calendar.status.kind === 'error' && calendar.status.refreshConnection)
-                    ? refreshAccount
-                    : calendar.reload
-                }
-              >
-                Retry
-              </Button>
-            </div>
-          )}
           <WheelSwipe />
           <EventCalendarContent />
         </EventCalendar>
@@ -776,7 +799,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
               : { ...card, draft: cardDraft.current ?? card.draft }
           }
           anchor={visible ? cardAnchor : null}
-          error={error}
           saving={saving}
           canCreateTask={canCreateTask}
           onOpenChange={closeCard}

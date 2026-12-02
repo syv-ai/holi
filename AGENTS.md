@@ -313,7 +313,10 @@ Gotchas of a fresh checkout or worktree that no file states.
   `KanbanBoard` variant `row`, `FramePanel` `flush`, `TreeItem` `arrived`, the data grid's
   `tableLayout.edgeInset`; the event calendar's gridlines, one `--ec-grid-line` token (the
   theme's `--divider`, muted) set on its root and read by the time grid, month and resource
-  views. `git log -p -- apps/desktop/src/renderer/src/components` shows
+  views; its create selection as a brand fill without an outline (`EVENT_CALENDAR_SLOT_DRAFT`),
+  the time grid's hover mark on empty time, and the time grid drawing `selection.slot` as it
+  draws the drag draft; `PopoverContent` `size="calendar"` (the event card);
+  `InputGroup` `size="wrap"` (a field that grows with a row of chips). `git log -p -- apps/desktop/src/renderer/src/components` shows
   each. Need a look a stock component lacks? Add a variant there, never a className at
   the call site (`@shadcn/lint`'s `no-restyle`).
 - knip treats an export tagged `/** @public */` as used. That tag marks the plugin seam

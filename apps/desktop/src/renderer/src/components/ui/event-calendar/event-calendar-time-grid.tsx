@@ -45,12 +45,21 @@ import type {
   EventCalendarDateRange,
   EventCalendarDragState,
   EventCalendarSegment,
+  EventCalendarState,
 } from "@/components/ui/event-calendar/event-calendar-types"
 import { addDays, addMinutes, differenceInMinutes, format } from "date-fns"
 import { Slot } from "radix-ui"
 
 import { cn } from "@/lib/cn"
 import { ScrollArea } from "@/components/ui/scroll-area"
+
+/**
+ * Holi: the committed slot selection (`selection.slot`) draws like the
+ * drag-to-create draft, so a slot whose create card is open stays marked. The
+ * in-gesture draft wins while there is one.
+ */
+const pendingSlot = (state: EventCalendarState) =>
+  state.slotDraft ?? state.selection.slot
 
 /** Current time, refreshed on an interval and on tab focus. */
 function useNow(intervalMs = 30_000): Date {
@@ -728,7 +737,7 @@ function EventCalendarAllDayCell({ day }: { day: Date }) {
     { isStart: boolean; isEnd: boolean } | null
   >(
     (state) => {
-      const draft = state.slotDraft
+      const draft = pendingSlot(state)
       if (!draft || !draft.allDay) return null
       if (draft.start >= dayEnd || draft.end <= dayStart) return null
       return {
@@ -754,7 +763,7 @@ function EventCalendarAllDayCell({ day }: { day: Date }) {
     { start: Date; end: Date } | null
   >(
     (state) => {
-      const draft = state.slotDraft
+      const draft = pendingSlot(state)
       if (!draft || !draft.allDay) return null
       return { start: draft.start, end: draft.end }
     },
@@ -916,6 +925,73 @@ function minuteBlockStyle(
   }
 }
 
+/**
+ * Holi: hovering empty time marks the slot a click there creates, the grid's
+ * slot length from the snapped start under the pointer. It listens on its
+ * column itself, so a pointer move re-renders this mark alone, never the
+ * column's events. Over an event, during a gesture or with a button held it
+ * marks nothing.
+ */
+function EventCalendarSlotHover({
+  startAt,
+  slotDuration,
+  boundsStartMin,
+}: {
+  startAt: (clientY: number, rect: DOMRect) => number
+  slotDuration: number
+  boundsStartMin: number
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const startAtRef = useRef(startAt)
+  startAtRef.current = startAt
+  const [start, setStart] = useState<number | null>(null)
+  const enabled = useEventCalendarSelector<unknown, boolean>(
+    (state) =>
+      state.interactions.selectSlot &&
+      state.drag === null &&
+      state.slotDraft === null
+  )
+
+  useEffect(() => {
+    const column = ref.current?.parentElement
+    if (!column) return
+    const onMove = (e: PointerEvent) => {
+      const bare =
+        e.target === column && e.buttons === 0 && e.pointerType !== "touch"
+      setStart(
+        bare
+          ? startAtRef.current(e.clientY, column.getBoundingClientRect())
+          : null
+      )
+    }
+    const onLeave = () => setStart(null)
+    column.addEventListener("pointermove", onMove)
+    column.addEventListener("pointerleave", onLeave)
+    return () => {
+      column.removeEventListener("pointermove", onMove)
+      column.removeEventListener("pointerleave", onLeave)
+    }
+  }, [])
+
+  const shown = enabled && start !== null
+  return (
+    <div
+      ref={ref}
+      aria-hidden
+      data-slot="event-calendar-slot-hover"
+      className={cn(
+        "pointer-events-none absolute inset-x-0.5",
+        shown ? EVENT_CALENDAR_SLOT_DRAFT.hover : "hidden"
+      )}
+      style={
+        shown
+          ? minuteBlockStyle(start, start + slotDuration, boundsStartMin)
+          : undefined
+      }
+    />
+  )
+}
+
 function EventCalendarDayColumn({
   day,
   startHour,
@@ -1016,7 +1092,7 @@ function EventCalendarDayColumn({
     [number, number] | null
   >(
     (state) => {
-      const draft = state.slotDraft
+      const draft = pendingSlot(state)
       if (!draft || draft.allDay) return null
       return windowFor(draft.start, draft.end)
     },
@@ -1034,7 +1110,7 @@ function EventCalendarDayColumn({
     { start: Date; end: Date } | null
   >(
     (state) => {
-      const draft = state.slotDraft
+      const draft = pendingSlot(state)
       if (!draft || draft.allDay) return null
       return { start: draft.start, end: draft.end }
     },
@@ -1065,16 +1141,24 @@ function EventCalendarDayColumn({
     return clones
   }, [segments.timed, boundsStartMin, boundsEndMin])
 
-  const slotFromPointer = (e: React.MouseEvent): { date: Date; end: Date } => {
-    const rect = e.currentTarget.getBoundingClientRect()
+  // The snapped start minute a click at clientY creates; the hover mark reads
+  // the same, so what it shows is what a click makes.
+  const slotStartAt = (clientY: number, rect: DOMRect): number => {
     const pxPerMinute = rect.height / boundsMinutes
     const minutes = snapMinutes(
-      boundsStartMin + (e.clientY - rect.top) / pxPerMinute,
+      boundsStartMin + (clientY - rect.top) / pxPerMinute,
       settings.snapDuration
     )
-    const clamped = Math.min(
+    return Math.min(
       Math.max(minutes, boundsStartMin),
       boundsEndMin - settings.slotDuration
+    )
+  }
+
+  const slotFromPointer = (e: React.MouseEvent): { date: Date; end: Date } => {
+    const clamped = slotStartAt(
+      e.clientY,
+      e.currentTarget.getBoundingClientRect()
     )
     return {
       date: addMinutes(dayStart, clamped),
@@ -1133,6 +1217,11 @@ function EventCalendarDayColumn({
           })}
         </div>
       )}
+      <EventCalendarSlotHover
+        startAt={slotStartAt}
+        slotDuration={settings.slotDuration}
+        boundsStartMin={boundsStartMin}
+      />
       {packedTimed.map((segment) => {
         const startMin = Math.max(segment.startMin ?? 0, boundsStartMin)
         const endMin = Math.min(segment.endMin ?? startMin, boundsEndMin)
