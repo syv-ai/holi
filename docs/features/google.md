@@ -66,10 +66,11 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
   **More actions**. An open message lists From, To, Cc and Bcc, and each address
   opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
-  (Gmail's `from:… OR to:…`), and **Start session about**, an agent session seeded
-  with the threads and meetings shared with that person (only while there is an
-  agent). The last two are left off an address Gmail's grammar or a shell would
-  misread.
+  (Gmail's `from:… OR to:…`), **New event with**, which opens the Calendar's
+  create card at the next half-hour with that person as its guest, and **Start
+  session about**, an agent session seeded with the threads and meetings shared
+  with that person (only while there is an agent). Filter and Start session are
+  left off an address Gmail's grammar or a shell would misread.
 - **Mail reports a failure as a toast**, never a box where the part failed
   ([ui-system](../ui-system.md#states)): a write that did not stick, threads that
   could not be loaded (with Retry), a thread refresh, an invitation lookup or

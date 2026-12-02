@@ -14,7 +14,7 @@ const TASK_FILES = ':(glob)**/task.*.md'
 /** A task whose description a pull made name the person. */
 export interface PulledTaskMention extends TaskMentioned {
   path: string
-  /** Who wrote it: the commit's author name, or `Someone`. */
+  /** Who wrote it: the commit author's GitHub login, else their git name, else `Someone`. */
   author: string
 }
 
@@ -25,13 +25,16 @@ export interface PulledTaskMention extends TaskMentioned {
  *
  * Only a merge's incoming side is in the range, so a mention written on this
  * machine is never found here. A task carries no author of its own, so who
- * mentioned the person is the name on the range's latest commit to it.
+ * mentioned the person is the author of the range's latest commit to it:
+ * their GitHub login when `accountOf` knows it, as the activity feed shows
+ * them, else the name git records.
  */
 export async function pulledTaskMentions(
   root: string,
   from: string,
   to: string,
   login: string,
+  accountOf: (sha: string, email: string) => Promise<string | null>,
 ): Promise<PulledTaskMention[]> {
   const show = async (rev: string, path: string): Promise<string | null> => {
     const r = await tryGit(root, ['show', `${rev}:${path}`])
@@ -43,15 +46,31 @@ export async function pulledTaskMentions(
     if (after === null) continue
     const mentioned = taskMentionAdded(await show(from, was), after, path, login)
     if (mentioned === null) continue
-    out.push({ path, ...mentioned, author: await authorOf(root, from, to, path) })
+    out.push({ path, ...mentioned, author: await authorOf(root, from, to, path, accountOf) })
   }
   return out
 }
 
-/** The author name on the latest commit in `from..to` that touched `path`. */
-async function authorOf(root: string, from: string, to: string, path: string): Promise<string> {
-  const r = await tryGit(root, ['log', '-1', '--format=%an', `${from}..${to}`, '--', path])
+/** The author of the latest commit in `from..to` that touched `path`. */
+async function authorOf(
+  root: string,
+  from: string,
+  to: string,
+  path: string,
+  accountOf: (sha: string, email: string) => Promise<string | null>,
+): Promise<string> {
+  const r = await tryGit(root, [
+    'log',
+    '-1',
+    '--format=%H%x00%ae%x00%an',
+    `${from}..${to}`,
+    '--',
+    path,
+  ])
+  const [sha = '', email = '', rawName = ''] = r.ok ? r.stdout.split('\0') : []
+  const login = sha === '' ? null : await accountOf(sha, email)
+  if (login !== null) return login
   // A teammate's name, printed in the inbox: one line, no invisible characters.
-  const name = r.ok ? r.stdout.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim() : ''
+  const name = rawName.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim()
   return name === '' ? 'Someone' : name.slice(0, 60)
 }
