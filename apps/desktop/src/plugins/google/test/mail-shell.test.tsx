@@ -110,6 +110,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
     if (target.expectedAccountSub !== accountSub) throw new Error('Google account changed')
     return invitationMock(remote, target)
   },
+  mailEvents: () => ({ events: [], bindingRevision: `shell-binding-${accountBinding}` }),
   validateMailInvitationBinding: async (p) => {
     await validateBinding()
     const target = p as Parameters<typeof googleCap.validateMailInvitationBinding>[1]

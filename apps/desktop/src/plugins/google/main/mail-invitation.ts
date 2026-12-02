@@ -858,6 +858,43 @@ export function parseMailInvitation(
   }
 }
 
+/**
+ * Every VEVENT of one calendar part, each read on its own with the invitation
+ * rules. An invitation describes one event or series; a calendar someone
+ * shares can hold several unrelated ones. Throws `CalendarPartError` when the
+ * part cannot be read.
+ */
+export function readCalendarEvents(source: string, mimeMethod: string | undefined) {
+  const { calendar, intervals, resolveTimes } = openCalendarPart(source)
+  const declared = single(calendar, 'method')
+  const method =
+    (declared?.type === 'text' ? methodOf(declared.getFirstValue()) : undefined) ??
+    methodOf(mimeMethod) ??
+    null
+  const times = resolveTimes()
+  const entries = calendar.getAllSubcomponents('vevent')
+  if (entries.length !== intervals.length) malformed()
+  return {
+    method,
+    times,
+    events: entries.map((entry, index) => {
+      const { material, recurrenceTimeBasis, invalidInterval } = eventMaterial(
+        entry,
+        times,
+        intervals[index]!,
+        false,
+      )
+      return {
+        entry,
+        identity: identityOf('', entry, times.resolveTime),
+        material,
+        recurrenceTimeBasis,
+        invalidInterval,
+      }
+    }),
+  }
+}
+
 const PARTSTAT = { accepted: 'ACCEPTED', tentative: 'TENTATIVE', declined: 'DECLINED' } as const
 
 function buildReply(
