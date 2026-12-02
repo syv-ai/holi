@@ -673,8 +673,10 @@ async function main(): Promise<void> {
         )
         .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
         .catch((err) => console.error('[unread] after pull:', err))
-      const login = session.viewer?.login
-      if (!runtime || !login) return
+      const viewer = session.viewer
+      const generation = session.generation
+      const login = viewer?.login
+      if (!login) return
       // Each source on its own: a task that cannot be read loses no comment.
       const found = <T>(what: string, search: Promise<T[]>): Promise<T[]> =>
         search.catch((err: unknown) => {
@@ -684,16 +686,18 @@ async function main(): Promise<void> {
       // A task's author as the activity feed shows them: their GitHub login,
       // asking GitHub when it is not known yet. Null offline or for no match.
       const accountOf = async (sha: string, email: string): Promise<string | null> => {
+        if (session.generation !== generation) return null
         const known = commitAuthors.identify(remote, sha, email)
         if (known !== null || session.token() === null) return known?.login ?? null
         await commitAuthors.learn(remote, [{ sha, email }])
+        if (session.generation !== generation) return null
         return commitAuthors.identify(remote, sha, email)?.login ?? null
       }
       void Promise.all([
         found('comments', pulledMentions(root, from, to, login)),
         found('tasks', pulledTaskMentions(root, from, to, login, accountOf)),
       ]).then(([comments, tasks]) => {
-        if (!gate.isCurrent(remote, runtime)) return
+        if (session.generation !== generation || !gate.isCurrent(remote, runtime)) return
         plugins.mentioned(remote, [
           ...comments.map(({ notePath, mention }) => ({
             kind: 'comment' as const,
