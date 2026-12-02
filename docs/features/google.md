@@ -40,14 +40,45 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   `google.untrash` (Gmail's `/untrash`), UI-door only, and re-reads the list;
   nothing is put back into the cache, because `history.list` brings both changes back.
   Mail RSVP does not paint an unconfirmed answer.
+- **Mail's panes** share one left edge: the toolbar, selection bar, find bar and
+  reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
+  Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
+  whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
+  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
+  the row fits the reader at its 280px floor. A row's checkbox shows on hover and
+  keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
+  “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
+- **Meeting invitations in Mail** use the same cards in both readers. A calendar
 - **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
-  account and the thread list, whose title switches mailbox (Inbox, Starred, Sent,
-  Drafts), beside the open thread. The thread's single-row header truncates its
-  subject and keeps Star, Archive and Trash visible. At `sm` and wider, Reply all
-  also appears unless the sender is a no-reply, mailer-daemon or notifications
-  address. Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
-  task, the sender's unsubscribe page and Open in Gmail sit in **More actions**.
-  Loading uses skeleton rows, and a list that failed offers **Try again**.
+  account and the thread list, whose title switches mailbox (Inbox, Sent, Drafts;
+  Starred is a pill beside All and Unread), beside the open thread. The list column
+  is resizable on the app sidebar's divider: a drag sets its width, which this
+  machine remembers (`holi.mail.list-width`), and a still click folds it away. The
+  list's header carries Catch me up, Search, Refresh, the Gmail tab filter and
+  Compose as icons; Search opens a field under it that wraps to show the whole
+  query and sends Gmail's grammar on Enter. Every card has the same height: Gmail's
+  tab (a solid badge per tab) and the person's labels sit at the end of the preview
+  line, and a meeting invite has its own coloured icon. Right-clicking a card opens
+  its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
+  Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
+  header keeps its subject as the view's title and Star,
+  Archive and Trash on the row; Reply, Forward, Continue your draft, Mark as unread,
+  Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
+  **More actions**. An open message lists From, To, Cc and Bcc, and each address
+  opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
+  (Gmail's `from:… OR to:…`), and **Start session about**, an agent session seeded
+  with the threads and meetings shared with that person (only while there is an
+  agent). The last two are left off an address Gmail's grammar or a shell would
+  misread.
+- **Mail reports a failure as a toast**, never a box where the part failed
+  ([ui-system](../ui-system.md#states)): a write that did not stick, threads that
+  could not be loaded (with Retry), a thread refresh, an invitation lookup or
+  answer, a composer's save or send (with Retry or Reconnect). Only a list or
+  thread that cannot load at all keeps its inline state with **Try again**. Catch
+  me up turns its icon destructive with the reason in its tooltip until the next
+  start; when an attempt may have left its session running, it opens a menu to open
+  or stop that session instead of starting another. A star marker that could not be
+  read shows a destructive retry icon.
 - **Meeting invitations in Mail** are cards in the reader. A calendar
   MIME part can open a card even when the thread has no attachment badge. The
   cards show the organizer, time, location and confirmed response when known. A

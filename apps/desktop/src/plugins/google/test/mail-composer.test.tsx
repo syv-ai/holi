@@ -12,6 +12,7 @@ import { emptyVaultSnapshot } from '@holi/shared'
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Toaster } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Provider, createStore } from 'jotai'
 import { createRef, useState } from 'react'
@@ -123,6 +124,8 @@ const saveState = (): string => screen.getByTestId('save-state').textContent ?? 
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  // A failure is a toast with its fix (Retry, Reconnect) as its button.
+  render(<Toaster />)
   saveDraft.mockResolvedValue({ id: 'd-1' })
   send.mockResolvedValue({ id: 'm-9' })
   discardDraft.mockResolvedValue(undefined)
