@@ -69,6 +69,8 @@ export interface ProviderSummary {
   background: boolean
   /** It can run a job: one prompt, unwatched, in a folder of Holi's. */
   jobs: boolean
+  /** It can provide native SessionStart document context. */
+  documentContext: boolean
   /** It has a picker of its earlier conversations to resume. */
   resumePicker: boolean
 }
@@ -329,6 +331,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           installed: p.installed(),
           background: p.id === 'pi' || hasBackground(p),
           jobs: hasJobs(p),
+          documentContext: p.capabilities.documentContext === true && p.custom !== true,
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
     }),
