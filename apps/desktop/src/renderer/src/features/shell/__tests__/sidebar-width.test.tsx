@@ -1,5 +1,5 @@
 import { Provider, createStore } from 'jotai'
-import { act, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,10 +19,21 @@ function targetWidth(target: Element) {
     const group = target.parentElement
     const panels = [...(group?.querySelectorAll<HTMLElement>(':scope > [data-panel]') ?? [])]
     const total = panels.reduce((sum, panel) => sum + Number(panel.style.flexGrow), 0)
-    return total ? (groupWidth * Number((target as HTMLElement).style.flexGrow)) / total : 0
+    return total
+      ? Math.round(((groupWidth - 1) * Number((target as HTMLElement).style.flexGrow)) / total)
+      : 0
   }
-  if (target.matches('[data-resize-handle]')) return 1
+  if (target.matches('[data-slot="resizable-handle"]')) return 1
   return 0
+}
+
+function targetLeft(target: Element) {
+  let left = 0
+  for (const sibling of target.parentElement?.children ?? []) {
+    if (sibling === target) break
+    left += targetWidth(sibling)
+  }
+  return left
 }
 
 class LayoutObserver implements ResizeObserver {
@@ -47,25 +58,47 @@ class LayoutObserver implements ResizeObserver {
 
   deliver() {
     this.callback(
-      [...this.targets].map(
-        (target) =>
-          ({
-            target,
-            borderBoxSize: [{ inlineSize: targetWidth(target), blockSize: 1 }],
-          }) as ResizeObserverEntry,
-      ),
+      [...this.targets].map((target) => {
+        const contentRect = target.getBoundingClientRect()
+        const size = [{ inlineSize: targetWidth(target), blockSize: contentRect.height }]
+        // The fixture uses no borders/padding and a 1:1 device pixel ratio.
+        return {
+          target,
+          contentRect,
+          borderBoxSize: size,
+          contentBoxSize: size,
+          devicePixelContentBoxSize: size,
+        }
+      }),
       this,
     )
   }
 }
 
+const originalBoundingRect = Element.prototype.getBoundingClientRect
 const originalResizeObserver = globalThis.ResizeObserver
 const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
+const originalOffsetLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft')
 
 /** jsdom has no layout engine; provide the panel-group geometry the installed
  * resizable primitives observe, with a separate border-box size per target. */
 function installLayoutAdapter() {
   globalThis.ResizeObserver = LayoutObserver
+  // The installed separator sorts panels by physical position, including for
+  // keyboard resizing. Keep the group below the title bar's click coordinates.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('[data-group]')) return new DOMRect(0, 100, groupWidth, 100)
+    if (this.matches('[data-panel], [data-slot="resizable-handle"]')) {
+      return new DOMRect(targetLeft(this), 100, targetWidth(this), 100)
+    }
+    return originalBoundingRect.call(this)
+  })
+  Object.defineProperty(HTMLElement.prototype, 'offsetLeft', {
+    configurable: true,
+    get() {
+      return targetLeft(this)
+    },
+  })
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() {
@@ -167,8 +200,14 @@ afterEach(() => {
   } else {
     Reflect.deleteProperty(HTMLElement.prototype, 'offsetWidth')
   }
+  if (originalOffsetLeft) {
+    Object.defineProperty(HTMLElement.prototype, 'offsetLeft', originalOffsetLeft)
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, 'offsetLeft')
+  }
   observers.clear()
   localStorage.removeItem('holi.sidebar.width')
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -194,13 +233,61 @@ describe('sidebar width consumer', () => {
     expectWidthsToAlign()
     expect(localStorage.getItem('holi.sidebar.width')).toBe('280')
 
+    const separator = screen.getByRole('separator')
+    const startX = separator.getBoundingClientRect().left
+    // jsdom has no PointerEvent constructor; MouseEvent supplies the pointer
+    // coordinates/buttons exercised by the installed resizer's mouse path.
+    fireEvent(
+      separator,
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        clientX: startX,
+        clientY: 150,
+        button: 0,
+        buttons: 1,
+      }),
+    )
+    fireEvent(
+      document,
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: startX + 50,
+        clientY: 150,
+        buttons: 1,
+      }),
+    )
+    deliverLayout()
+    fireEvent(
+      document,
+      new MouseEvent('pointerup', {
+        bubbles: true,
+        clientX: startX + 50,
+        clientY: 150,
+        button: 0,
+      }),
+    )
+    const resizedWidth = localStorage.getItem('holi.sidebar.width')
+    expect(resizedWidth).not.toBe('280')
+    expect(resizedWidth).not.toBeNull()
+    expectWidthsToAlign()
+    view.unmount()
+
+    renderHarness(null, store)
+    deliverLayout()
+    expectWidthsToAlign()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(
+      Number(resizedWidth),
+      0,
+    )
+
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
     await user.click(screen.getByRole('button', { name: 'Expand sidebar' }))
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
 
     expectWidthsToAlign()
-    expect(localStorage.getItem('holi.sidebar.width')).toBe('280')
+    expect(localStorage.getItem('holi.sidebar.width')).toBe(resizedWidth)
   })
 
   it('tracks expanded allocation after the group grows and shrinks while folded without saving system sizes', async () => {
@@ -217,9 +304,20 @@ describe('sidebar width consumer', () => {
     deliverLayout()
     expect(localStorage.getItem('holi.sidebar.width')).toBe('248')
     await user.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    deliverLayout()
+    const panel = document.querySelector<HTMLElement>('[data-panel]')!
+    const content = screen.getByLabelText('sidebar content')
+    const lead = document.querySelector<HTMLElement>('[data-window-band="lights"]')!
+    expect(Number(lead.style.getPropertyValue('--lead-width').replace('px', ''))).toBeCloseTo(
+      panel.offsetWidth + 1,
+      0,
+    )
+    expect(panel.offsetWidth).toBeGreaterThan(48)
+    expect(content).toHaveStyle({ '--sidebar-pin': '248px' })
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    deliverLayout()
     expectWidthsToAlign()
-    expect(screen.getByLabelText('sidebar content')).toHaveStyle({ '--sidebar-pin': '360px' })
+    expect(panel.offsetWidth).toBeCloseTo(360, 0)
 
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
@@ -265,14 +363,18 @@ describe('sidebar width consumer', () => {
     installLayoutAdapter()
     groupWidth = 1000
     localStorage.setItem('holi.sidebar.width', '248')
-    const user = userEvent.setup()
+    vi.useFakeTimers()
     renderHarness()
     deliverLayout()
 
     const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
-    await user.click(toggle)
-    await user.click(toggle)
-    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    // Synchronous public clicks keep both gestures before the settling clock,
+    // without userEvent/RTL's zero-delay async wrapper waiting on fake timers.
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(320)
+    })
 
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
     expectWidthsToAlign()
