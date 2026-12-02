@@ -2,17 +2,17 @@ import { useEffect, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { HistoryIcon } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/composites/icon-button'
 import { ignoredPathsAtom } from '@/state/vaults'
 
 import { HistoryDialog } from './history-dialog'
 import { commitAge } from './commit-format'
-import { useFileAuthors, useFileHistory } from './use-file-history'
+import { authorFor, useFileAuthors, useFileHistory } from './use-file-history'
 
 /**
- * A file header's history, as GitHub puts it above a file: when it last
- * changed (`2 months ago`) and History, which opens the commits
- * dialog. The same for a document and for code. A local file with no
+ * A file header's History: an icon button that opens the commits dialog,
+ * its tooltip saying when the file last changed and by whom (`2 minutes ago
+ * by ada`). The same for a document and for code. A local file with no
  * commits shows Local instead.
  */
 export function FileHistoryButton({ path, visible = true }: { path: string; visible?: boolean }) {
@@ -29,25 +29,23 @@ export function FileHistoryButton({ path, visible = true }: { path: string; visi
   // A file git ignores has no history to show unless it was committed before
   // it was ignored: it says where it lives instead.
   if (unsynced && latest === undefined) {
-    return <span className="text-muted-foreground shrink-0 text-xs">Local</span>
+    return <span className="type-caption shrink-0 px-1">Local</span>
   }
 
+  const author = latest === undefined ? undefined : authorFor(authors, latest.author)
   return (
-    <div className="flex shrink-0 items-center gap-2">
-      {latest !== undefined ? (
-        // The commit's age is the first to give way, below a 768px header.
-        <time
-          dateTime={latest.date}
-          className="text-muted-foreground hidden text-xs whitespace-nowrap tabular-nums @3xl/view-header:inline"
-        >
-          {commitAge(latest.date)}
-        </time>
-      ) : null}
-      {/* Its label gives way below a 512px header; the name stays. */}
-      <Button variant="ghost" size="sm" aria-label="History" onClick={() => setOpen(true)}>
-        <HistoryIcon data-icon="inline-start" aria-hidden="true" />
-        <span className="hidden @lg/view-header:inline">History</span>
-      </Button>
+    <>
+      <IconButton
+        label="History"
+        body={
+          latest === undefined || author === undefined
+            ? undefined
+            : `${commitAge(latest.date)} by ${author.login ?? author.name}`
+        }
+        onClick={() => setOpen(true)}
+      >
+        <HistoryIcon aria-hidden="true" />
+      </IconButton>
       <HistoryDialog
         path={path}
         history={history}
@@ -56,7 +54,7 @@ export function FileHistoryButton({ path, visible = true }: { path: string; visi
         open={open}
         onOpenChange={setOpen}
       />
-    </div>
+    </>
   )
 }
 
