@@ -147,6 +147,10 @@ export interface HistoryEpochs {
 
 export const historyEpochsAtom = atom<HistoryEpochs>({ all: 0, byPath: {} })
 
+/** How often GitHub has named more of the open vault's commit authors
+ *  (`vault:authors`): the activity feed reads again on a change. */
+export const commitAuthorsEpochAtom = atom(0)
+
 /**
  * Bumps the epochs for one `onCommitted` push.
  * @public exported for its test
@@ -400,6 +404,9 @@ export function subscribeToVault(
     if (store.get(activeRemoteAtom) === remote)
       store.set(historyEpochsAtom, (e) => bumpHistoryEpochs(e, paths))
   })
+  const offCommitAuthors = window.holi.vault.onCommitAuthors(({ remote }) => {
+    if (store.get(activeRemoteAtom) === remote) store.set(commitAuthorsEpochAtom, (n) => n + 1)
+  })
   // Main asks for a path in a tab: a clicked reminder's task, `holi docs open`,
   // a Holi link. Cross-vault, the switch runs here, not in main, so
   // `activeRemoteAtom` stays truthful; the path opens once the new vault's
@@ -553,6 +560,7 @@ export function subscribeToVault(
     offSync()
     offHeldBack()
     offCommitted()
+    offCommitAuthors()
     offReminder()
     offNavigation()
     offLocate()
