@@ -1174,7 +1174,7 @@ export function FilesSection({
                       aria-current={
                         tabKey(tabForPath(item.getId())) === activeId ? 'page' : undefined
                       }
-                      aria-label={`${displayName(item)}${
+                      aria-label={`${item.getItemName()}${
                         unread.has(item.getId())
                           ? ', unread, changed since you last looked'
                           : !item.isExpanded() && unreadUnder.has(item.getId())
