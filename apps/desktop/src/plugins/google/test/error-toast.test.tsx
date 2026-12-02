@@ -1,4 +1,4 @@
-import { render, screen } from '@/test/render'
+import { render, screen, waitForElementToBeRemoved } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
 import { expect, test, vi } from 'vitest'
@@ -24,6 +24,6 @@ test('an actionable error toast can be dismissed without taking its action', asy
   dismiss.focus()
   await user.keyboard('{Enter}')
 
-  expect(screen.queryByText('Could not save this message.')).not.toBeInTheDocument()
+  await waitForElementToBeRemoved(message)
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
 })
