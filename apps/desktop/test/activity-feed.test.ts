@@ -66,6 +66,11 @@ describe('readActivityLog', () => {
   it('is empty for a repository with no commits', async () => {
     expect(await readActivityLog(await repo(), 10)).toEqual([])
   })
+
+  it('propagates failures reading a repository instead of reporting empty history', async () => {
+    const root = await tmp('holi-not-a-repository-')
+    await expect(readActivityLog(root, 10)).rejects.toThrow(/git rev-parse failed/)
+  })
 })
 
 describe('feedEntries', () => {

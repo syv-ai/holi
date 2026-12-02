@@ -52,7 +52,7 @@ export function createCommitAuthors(
   const vaults = new Map<
     string,
     {
-      bySha: Map<string, Account | null>
+      bySha: Map<string, { email: string; account: Account | null }>
       byEmail: Map<string, Account>
       askedAt: number
       asking: Promise<boolean> | null
@@ -70,7 +70,7 @@ export function createCommitAuthors(
   function identify(remote: string, sha: string, email: string): Account | null {
     const known = vault(remote)
     const bySha = known.bySha.get(sha)
-    if (bySha) return bySha
+    if (bySha?.email.toLowerCase() === email.toLowerCase()) return bySha.account
     const byEmail = known.byEmail.get(email.toLowerCase())
     if (byEmail) return byEmail
     const login = noreplyLogin(email)
@@ -97,7 +97,7 @@ export function createCommitAuthors(
           for (const { sha, email, login, avatarUrl } of accounts) {
             const account = login === null ? null : { login, avatarUrl }
             if (!known.bySha.has(sha) && account !== null) learned = true
-            known.bySha.set(sha, account)
+            known.bySha.set(sha, { email, account })
             if (account !== null && !known.byEmail.has(email.toLowerCase())) {
               known.byEmail.set(email.toLowerCase(), account)
               learned = true

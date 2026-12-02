@@ -10,7 +10,7 @@
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { runGit } from '../git'
+import { GitError, runGit } from '../git'
 import { isAutosaveSubject } from './active-vault'
 
 /** Someone on a commit: its author, or a `Co-authored-by` trailer. */
@@ -78,6 +78,17 @@ const AUTOSAVE_RUN_MS = 15 * 60 * 1000
  * @public exported for its test
  */
 export async function readActivityLog(root: string, limit: number): Promise<LoggedCommit[]> {
+  try {
+    await runGit(root, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  } catch (error) {
+    // An unborn repository has no HEAD yet. Other failures (including an
+    // unavailable git executable or an unreadable repository) must reach Retry.
+    if (error instanceof GitError && error.stderr.includes('Needed a single revision')) {
+      return []
+    }
+    throw error
+  }
+
   const raw = await runGit(root, [
     'log',
     '--no-merges',
@@ -87,8 +98,6 @@ export async function readActivityLog(root: string, limit: number): Promise<Logg
     `-n${limit}`,
     '--format=%x1e%H%x1f%aI%x1f%an%x1f%ae%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x1d)',
   ])
-    // A repo with no commits makes `git log` fail: no history yet, not an error.
-    .catch(() => '')
   return parseActivityLog(raw)
 }
 
