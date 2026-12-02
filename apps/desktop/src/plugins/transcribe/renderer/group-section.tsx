@@ -14,17 +14,7 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
-import {
-  ChevronRight,
-  Combine,
-  Copy,
-  Ellipsis,
-  GripVertical,
-  Merge,
-  Pencil,
-  SendHorizontal,
-  Split,
-} from 'lucide-react'
+import { ChevronRight, Copy, Ellipsis, GripVertical, SendHorizontal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom, cn } from '@/plugin-api'
@@ -530,10 +520,7 @@ export function GroupSection({
                 <DropdownMenuContent align="end">
                   {joined ? (
                     <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>
-                        <Pencil aria-hidden />
-                        Edit part
-                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubTrigger>Edit part</DropdownMenuSubTrigger>
                       <DropdownMenuSubContent>
                         {parts.map((p, k) => (
                           <DropdownMenuItem
@@ -555,16 +542,12 @@ export function GroupSection({
                         setEditing(topic.id)
                       }}
                     >
-                      <Pencil aria-hidden />
                       Edit topic
                     </DropdownMenuItem>
                   )}
                   {targets.length > 0 && (
                     <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>
-                        <Combine aria-hidden />
-                        Join with
-                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubTrigger>Join with</DropdownMenuSubTrigger>
                       <DropdownMenuSubContent>
                         {targets.map((t) => (
                           <DropdownMenuItem key={t.id} onSelect={() => onJoin(t.id)}>
@@ -576,13 +559,11 @@ export function GroupSection({
                   )}
                   {joined ? (
                     <DropdownMenuItem onSelect={() => void reshape('separate')}>
-                      <Split aria-hidden />
                       Separate topics
                     </DropdownMenuItem>
                   ) : (
                     !first && (
                       <DropdownMenuItem onSelect={() => void reshape('merge')}>
-                        <Merge aria-hidden />
                         Merge with the previous
                       </DropdownMenuItem>
                     )
