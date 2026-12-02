@@ -5,7 +5,7 @@
  * tree; and the nav's Apps group.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { AppWindow, Logs, RotateCw } from 'lucide-react'
+import { Logs, RotateCw } from 'lucide-react'
 import { APP_LOG_FILE, APP_SUFFIX, appSuffix, isAppBundlePath } from '@holi/shared'
 import { APP_MANIFEST_FILE } from '../shared/manifest'
 import { appName } from '../shared/bundle'
@@ -112,7 +112,6 @@ export const APP_CLAIM: PathClaim = {
   create: {
     id: 'app',
     label: 'New app',
-    icon: AppWindow,
     placeholder: 'App name',
     run: async ({ remote, parent, name }) => {
       const file = name.endsWith(APP_SUFFIX) ? name : `${name}${APP_SUFFIX}`

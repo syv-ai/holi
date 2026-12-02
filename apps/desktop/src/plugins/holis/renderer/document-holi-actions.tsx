@@ -6,7 +6,6 @@
  * are the plugin's.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { Plus } from 'lucide-react'
 import { holisAtom, holiWizardAtom, sendableFor, sendToHoliAtom, type HoliSummary } from './state'
 import {
   DropdownMenuItem,
@@ -79,7 +78,6 @@ export function DocumentHoliActions({ path }: { path: string }): React.JSX.Eleme
           })
         }
       >
-        <Plus className="size-3.5" />
         New Holi…
       </DropdownMenuItem>
     </>
