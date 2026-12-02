@@ -15,6 +15,7 @@ describe('activity failure diagnostics', () => {
       'could not inspect activity',
       [
         `working tree: ${serialized}`,
+        `plain Windows root: ${windowsRoot}\\note.md`,
         `failed URL: https://example.invalid/repo?token=ghs_secretsecretsecret1`,
         'details: useful Git failure code EACCES',
       ],
@@ -27,6 +28,8 @@ describe('activity failure diagnostics', () => {
     expect(report).toContain('[url]')
     expect(report).not.toContain('example.invalid')
     expect(report).not.toContain('ghs_secretsecretsecret1')
+    expect(report).not.toContain('User')
+    expect(report).not.toContain('Support')
     for (const root of [posixRoot, windowsRoot]) {
       expect(report).not.toContain(root)
       expect(report).not.toContain(JSON.stringify(root).slice(1, -1))
