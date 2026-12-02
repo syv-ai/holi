@@ -58,7 +58,7 @@ import {
   openExternal,
 } from '@/plugin-api'
 import { localDate } from '@holi/shared'
-import { addMinutes, setHours, startOfDay, subDays } from 'date-fns'
+import { addMinutes, roundToNearestMinutes, setHours, startOfDay, subDays } from 'date-fns'
 import {
   CalendarDaysIcon,
   MapPinIcon,
@@ -78,6 +78,8 @@ import {
   type GoogleEventData,
 } from '../calendar-data'
 import { messageOf } from '../google-errors'
+import type { MailAddress } from '../mail-types'
+import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { CalendarRail } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
@@ -105,6 +107,10 @@ function WheelSwipe(): null {
  *  own real time and never go through here. */
 const QUICK_ADD_HOUR = 9
 const quickAddStart = (day: Date) => setHours(startOfDay(day), QUICK_ADD_HOUR)
+/** An event asked for from elsewhere (Mail's New event with) is for now:
+ *  the next half-hour. */
+const nextHalfHour = (now: Date) =>
+  roundToNearestMinutes(now, { nearestTo: 30, roundingMethod: 'ceil' })
 
 /** Why an event cannot be moved, in the words its card uses. */
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
@@ -272,10 +278,16 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   // ---- Card open helpers -------------------------------------------------
   const openCreate = useCallback(
-    (start: Date, allDay = false, end?: Date, anchor?: EventCardAnchor | null) => {
+    (
+      start: Date,
+      allDay = false,
+      end?: Date,
+      anchor?: EventCardAnchor | null,
+      guests: MailAddress[] = [],
+    ) => {
       if (pending.current || !accountReady) return
       cardIdentity.current += 1
-      cardMeetingDraft.current = { guests: [], meet: false }
+      cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
       const startDay = localDate(start)
       // Slot ends are exclusive; store the inclusive last day so multi-day
@@ -303,6 +315,26 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     },
     [ownCalendar, account, accountReady],
   )
+
+  // Mail's New event with: once this account is ready and the view shows,
+  // a create card for the next half-hour, anchored as New event's own.
+  const newEventRequest = useAtomValue(newEventRequestAtom)
+  const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
+  useEffect(() => {
+    if (newEventRequest === null || !visible || !accountReady) return
+    consumeNewEventRequest(newEventRequest.id)
+    if (newEventRequest.remote !== remote) return
+    const trigger = newEventTrigger.current
+    const start = nextHalfHour(new Date())
+    setDate(start)
+    openCreate(
+      start,
+      false,
+      undefined,
+      trigger === null ? null : { rect: trigger.getBoundingClientRect(), element: trigger },
+      [newEventRequest.guest],
+    )
+  }, [newEventRequest, consumeNewEventRequest, visible, accountReady, remote, openCreate])
 
   const openView = useCallback(
     (occurrence: Occurrence, event?: React.MouseEvent | PointerEvent) => {

@@ -50,6 +50,7 @@ import { useErrorToast } from '../use-error-toast'
 import { NavUser } from './nav-user'
 import { replyTarget, useMail, type DraftSummary } from './use-mail'
 import { consumeMailNavigationAtom, mailNavigationRequestAtom } from '../mail-navigation'
+import { requestNewEventAtom } from '../new-event-request'
 
 /** The block's provider is only context here: its open state, keyboard
  *  shortcut and cookie belong to Holi's own sidebar, so this one never
@@ -263,6 +264,7 @@ function MailAccountShell({
   const mailNavigation = useAtomValue(mailNavigationRequestAtom)
   const consumeMailNavigation = useSetAtom(consumeMailNavigationAtom)
   const handledMailNavigation = useRef(0)
+  const requestNewEvent = useSetAtom(requestNewEventAtom)
 
   const openConnections = () => openSettingsSection('connections')
   const thread = mail.reader.kind === 'ready' ? mail.reader.thread : null
@@ -467,6 +469,9 @@ function MailAccountShell({
   const addressActions: AddressActions = {
     compose: (address) => beginComposition({ kind: 'new', to: [address] }),
     filter: (email) => guardedMail.search(`from:${email} OR to:${email}`),
+    newEvent: (guest) => {
+      if (remote !== null) requestNewEvent({ remote, guest })
+    },
     startSession:
       agent === null
         ? null
