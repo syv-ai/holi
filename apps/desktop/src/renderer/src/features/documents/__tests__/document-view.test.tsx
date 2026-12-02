@@ -80,11 +80,20 @@ vi.mock('@/lib/trpc', () => ({
   trpc: {
     notes: {
       read: {
-        query: ({ path }: { path: string }) =>
-          readOverride ? readOverride() : Promise.resolve(files.get(path) ?? ''),
+        query: ({ path }: { path: string }) => {
+          if (readOverride) return readOverride()
+          const text = files.get(path)
+          return text === undefined
+            ? Promise.reject(
+                Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' }),
+              )
+            : Promise.resolve(text)
+        },
       },
       write: {
-        mutate: async (input: { path: string; text: string }) => {
+        mutate: async (input: { path: string; text: string; mustExist?: boolean }) => {
+          if (input.mustExist && !files.has(input.path))
+            throw Object.assign(new Error(`File not found: ${input.path}`), { code: 'NOT_FOUND' })
           await write(input)
           files.set(input.path, input.text)
           return { ok: true }
@@ -235,9 +244,228 @@ async function editorBox(path = PATH) {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => (resolve = done))
-  return { promise, resolve }
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
 }
+
+test('clears resolved persistence errors when undo returns to the saved document', async () => {
+  open('# Plan\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  write.mockRejectedValueOnce(new Error('disk full'))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  expect(await screen.findByRole('alert')).toHaveTextContent('disk full')
+
+  act(() => editor.commands.undo())
+  await act(() => flushAllBuffers())
+
+  expect(write).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByText('Saved')).toBeInTheDocument()
+})
+
+test('marks clean reload recovery as saved when the watched text is already clean', async () => {
+  const initial = '# Plan\n'
+  open(initial)
+  await editorBox()
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(initial, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  expect(screen.getByText('Not saved')).toBeInTheDocument()
+
+  readOverride = () => Promise.resolve(initial)
+  changeOnDisk(initial, '2026-10-23T10:00:10Z')
+
+  await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('a clean flush does not retry a failed retained-document reload', async () => {
+  open('# Plan\n')
+  await editorBox()
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk('# Plan\n', '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  await act(() => flushAllBuffers())
+  expect(write).not.toHaveBeenCalled()
+})
+
+test('a clean failed reload retry installs the latest body before a later edit', async () => {
+  const initial = '# Original\n'
+  const latest = '---\ntitle: New\n---\n\n# From disk\n'
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(latest, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+
+  readOverride = () => Promise.resolve(latest)
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(editor.getMarkdown()).toContain('From disk'))
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  await act(() => flushAllBuffers())
+
+  expect(files.get(PATH)).toContain('From disk')
+  expect(files.get(PATH)).toContain('local edit')
+  expect(files.get(PATH)).toContain('title: New')
+})
+
+test.each(['fulfills', 'rejects'])(
+  'a stale retry that %s cannot replace a newer watcher result',
+  async (outcome) => {
+    const latest = '---\ntitle: Newest\n---\n\n# New body\n'
+    open('---\ntitle: Original\n---\n\n# Original body\n')
+    const editor = ((await editorBox()) as WithEditor).editor
+    act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+    readOverride = () => Promise.reject(new Error('first read failed'))
+    changeOnDisk('# External\n', '2026-10-23T10:00:05Z')
+    await screen.findByRole('alert')
+    await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+      cause: { message: 'first read failed' },
+    })
+
+    const oldRetry = deferred<string>()
+    const newWatcher = deferred<string>()
+    let calls = 0
+    readOverride = () => (++calls === 1 ? oldRetry.promise : newWatcher.promise)
+    const retryClick = userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(calls).toBe(1))
+    changeOnDisk(latest, '2026-10-23T10:00:10Z')
+    await waitFor(() => expect(calls).toBe(2))
+    await act(async () => newWatcher.resolve(latest))
+    expect(editor.getMarkdown()).toContain('Original body')
+    expect(editor.getMarkdown()).toContain('local draft')
+    if (outcome === 'fulfills') await act(async () => oldRetry.resolve('# Stale\n'))
+    else await act(async () => oldRetry.reject(new Error('stale failure')))
+    await retryClick
+    await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
+    expect(files.get(PATH)).toContain('title: Newest')
+    expect(files.get(PATH)).not.toContain('stale failure')
+    expect(editor.getMarkdown()).toContain('Original body')
+  },
+)
+
+test('follows a newer successful read after an obsolete read rejects', async () => {
+  const initial = '---\ntitle: Original\n---\n\nPlan\n'
+  const latest = '---\ntitle: Latest\nstatus: doing\n---\n\nPlan\n'
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+
+  const obsoleteRead = deferred<string>()
+  const latestRead = deferred<string>()
+  let calls = 0
+  readOverride = () => (++calls === 1 ? obsoleteRead.promise : latestRead.promise)
+  changeOnDisk('# External\n', '2026-10-23T10:00:05Z')
+  await waitFor(() => expect(calls).toBe(1))
+
+  let flush!: Promise<void>
+  act(() => {
+    flush = flushAllBuffers()
+  })
+  void flush.catch(() => undefined)
+  await act(async () => Promise.resolve())
+  changeOnDisk(latest, '2026-10-23T10:00:10Z')
+  await waitFor(() => expect(calls).toBe(2))
+  await act(async () => latestRead.resolve(latest))
+  await act(async () => obsoleteRead.reject(new Error('obsolete read failed')))
+
+  await expect(flush).resolves.toBeUndefined()
+  expect(files.get(PATH)).toContain('local draft')
+  expect(files.get(PATH)).toContain('title: Latest')
+  expect(files.get(PATH)).toContain('status: doing')
+  expect(files.get(PATH)).not.toContain('obsolete read failed')
+  expect(editor.getMarkdown()).toContain('local draft')
+})
+
+test('keeps recovery actions after a read failure and watcher recovery', async () => {
+  const initial = '---\ntitle: Original\n---\n\nPlan\n'
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(initial, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'metadata temporarily unavailable' },
+  })
+
+  const latest = '---\ntitle: Updated\n---\n\nPlan\n'
+  readOverride = () => Promise.resolve(latest)
+  changeOnDisk(latest, '2026-10-23T10:00:10Z')
+  await waitFor(() => expect(editor.getMarkdown()).toContain('local draft'))
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy Markdown' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Discard changes and close' })).toBeInTheDocument()
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
+  expect(files.get(PATH)).toContain('title: Updated')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('dirty reload recovery keeps local text and retries with the latest frontmatter', async () => {
+  open('---\ntitle: Old\n---\n\nPlan\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  const latest = '---\ntitle: Updated\nstatus: doing\n---\n\nPlan\n'
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(latest, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'metadata temporarily unavailable' },
+  })
+  expect(editor.getMarkdown()).toContain('local draft')
+  readOverride = () => Promise.resolve(latest)
+  await act(async () => userEvent.setup().click(screen.getByRole('button', { name: 'Retry' })))
+  await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
+  expect(files.get(PATH)).toContain('title: Updated')
+  expect(files.get(PATH)).toContain('status: doing')
+})
+
+test('copy and cancel preserve a failed document draft; confirmed discard closes without saving', async () => {
+  const original = '---\ntitle: Keep metadata\n---\n\nPlan\n'
+  store.set(openTabAtom, { kind: 'doc', path: PATH })
+  const view = open(original)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  readOverride = () => Promise.reject(new Error('File not found'))
+  changeOnDisk(original, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  writeText.mockRejectedValueOnce(new Error('clipboard unavailable'))
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  expect(navigator.clipboard.writeText).toBe(writeText)
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Markdown' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  expect(editor.getMarkdown()).toContain('local draft')
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Markdown' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('title: Keep metadata'))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('local draft'))
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(editor.getMarkdown()).toContain('local draft')
+  expect(screen.getByRole('textbox', { name: 'Plan document' })).toBeInTheDocument()
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).not.toContain(PATH))
+  expect(files.get(PATH)).toBe(original)
+  expect(write).not.toHaveBeenCalled()
+  view.unmount()
+})
 
 test('relative markdown links open the vault note and request its heading', async () => {
   const target = 'materials/note.md'
@@ -689,8 +917,8 @@ test.each([
   const box = await editorBox(TASK_PATH)
   act(() => (box as WithEditor).editor.commands.insertContent('Pending edit'))
   await user.click(screen.getByRole('button', { name: 'Done' }))
-  const error = await screen.findByRole('alert')
-  expect(within(error).getByText('Could not finish editing')).toBeVisible()
+  const errorTitle = await screen.findByText('Could not finish editing')
+  const error = errorTitle.closest('[role="alert"]') as HTMLElement
   expect(within(error).getByText(cause)).toBeVisible()
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
   expect((box as WithEditor).editor.getText()).toContain('Pending edit')
@@ -1259,6 +1487,7 @@ test('nested quoted headings do not copy a preceding top-level heading link', as
 
 test('does not offer heading links for a non-linkable document', async () => {
   const view = open('# Plan\n')
+  files.set('notes/Plan.local.md', '# Local plan\n')
   await editorBox()
   view.rerender(
     <Provider store={store}>
@@ -1430,7 +1659,10 @@ test.each([false, true])(
     const flushed = flushAllBuffers()
     await Promise.resolve()
     expect(write).not.toHaveBeenCalled()
-    if (unmount) view.unmount()
+    if (unmount) {
+      view.unmount()
+      await waitFor(() => expect(editor.isDestroyed).toBe(true))
+    }
     // A queued write must not access an editor after its owner has gone.
     const getMarkdown = unmount
       ? vi.spyOn(editor, 'getMarkdown').mockImplementation(() => {
@@ -1449,6 +1681,44 @@ test.each([false, true])(
     }
   },
 )
+
+test('a read that fails while a dirty flush is waiting cannot publish stale metadata', async () => {
+  const taskPath = 'task.plan.md'
+  const before = '---\nstatus: todo\n---\n\nOriginal\n'
+  const after = '---\nstatus: in-progress\n---\n\nOriginal\n'
+  files.set(taskPath, before)
+  store.set(snapshotAtom, taskSnapshot(before))
+  render(
+    <Provider store={store}>
+      <DocumentView path={taskPath} onOpen={() => undefined} />
+    </Provider>,
+  )
+  const editor = (
+    (await screen.findByRole('textbox', { name: 'task.plan document' })) as WithEditor
+  ).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local'))
+  let rejectRead!: (error: Error) => void
+  const pending = new Promise<string>((_resolve, reject) => {
+    rejectRead = reject
+  })
+  readOverride = () => pending
+  files.set(taskPath, after)
+  act(() => store.set(snapshotAtom, taskSnapshot(after)))
+  const outcome = flushAllBuffers().then(
+    () => 'saved',
+    () => 'blocked',
+  )
+  await act(async () => {
+    await Promise.resolve()
+    rejectRead(new Error('metadata unavailable'))
+    await outcome
+  })
+  expect(await outcome).toBe('blocked')
+  expect(write).not.toHaveBeenCalled()
+  expect(files.get(taskPath)).toBe(after)
+  expect(editor.getMarkdown()).toContain('local')
+  readOverride = () => Promise.resolve(after)
+})
 
 test('a failed metadata read blocks stale writes and the next flush retries it', async () => {
   const taskPath = 'task.plan.md'
@@ -1471,7 +1741,9 @@ test('a failed metadata read blocks stale writes and the next flush retries it',
     store.set(snapshotAtom, taskSnapshot(after))
     await Promise.resolve()
   })
-  await expect(act(() => flushAllBuffers())).rejects.toThrow('metadata unavailable')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'metadata unavailable' },
+  })
   expect(write).not.toHaveBeenCalled()
   readOverride = vi.fn().mockResolvedValue(after)
   await act(() => flushAllBuffers())
@@ -1550,7 +1822,9 @@ test('flush retries a rejected autosave and propagates a persistent write failur
   await act(() => new Promise((resolve) => setTimeout(resolve, 650)))
   expect(write).toHaveBeenCalledTimes(1)
   write.mockRejectedValueOnce(new Error('still offline'))
-  await expect(act(() => flushAllBuffers())).rejects.toThrow('still offline')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'still offline' },
+  })
   expect(write).toHaveBeenCalledTimes(2)
 })
 

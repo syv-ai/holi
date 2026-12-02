@@ -1543,9 +1543,19 @@ export function createRouter(deps: RouterDeps) {
         const rel = safe(input.path)
         await guardScratchpadLink(root, rel)
         const abs = absPathFor(root, rel)
-        const text = await readFile(abs, 'utf8').catch(() => null)
-        if (text === null) throw new TRPCError({ code: 'NOT_FOUND', message: input.path })
-        return text
+        try {
+          return await readFile(abs, 'utf8')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            throw new TRPCError({ code: 'NOT_FOUND', message: `not found: ${rel}` })
+          }
+          const code = (error as NodeJS.ErrnoException).code
+          throw new TRPCError({
+            code: 'INTERNAL_SERVER_ERROR',
+            message: `cannot read ${rel}${typeof code === 'string' ? ` (${code})` : ''}`,
+            cause: error,
+          })
+        }
       }),
 
     /**
@@ -1613,7 +1623,7 @@ export function createRouter(deps: RouterDeps) {
       }),
 
     write: vaultMutation
-      .input(fields({ remote: 'string', path: 'string', text: 'string' }))
+      .input(fields({ remote: 'string', path: 'string', text: 'string', mustExist: 'boolean?' }))
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
@@ -1623,7 +1633,19 @@ export function createRouter(deps: RouterDeps) {
         await withFileLock(await lockPath(root, rel), async () => {
           await guardScratchpadLink(root, rel)
           mdxDiagnostics.invalidatePath(input.remote, rel)
-          await writeAtomic(root, rel, input.text)
+          const assertExists = async () => {
+            if (!input.mustExist) return
+            try {
+              await lstat(absPathFor(root, rel))
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+              throw new TRPCError({
+                code: 'NOT_FOUND',
+                message: `document no longer exists; not recreated: ${rel}`,
+              })
+            }
+          }
+          await writeAtomic(root, rel, input.text, assertExists)
         })
         return { ok: true as const }
       }),
