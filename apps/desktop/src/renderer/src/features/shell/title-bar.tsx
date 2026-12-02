@@ -4,6 +4,8 @@ import { installedPluginsAtom } from '@/state/plugins'
 import { IconButton } from '@/composites/icon-button'
 import { PanelLeftIcon } from 'lucide-react'
 
+import { ActivityButton } from '../activity/activity-button'
+
 const hiddenTitleBarItem = atom(false)
 
 /**
@@ -65,6 +67,11 @@ export function TitleBar({
             collapsed, it sits by the traffic lights. Off the attribute the
             shell flips mid-toggle, so it moves with the motion. */}
         <div className="hidden flex-1 group-data-open/lead:block" />
+        {/* Who changed what lately: beside the toggle while the sidebar is
+            open, gone with it in the rail. */}
+        <div className="hidden group-data-open/lead:flex">
+          <ActivityButton />
+        </div>
         <IconButton
           label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           onClick={onToggleSidebar}

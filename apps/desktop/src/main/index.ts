@@ -1057,6 +1057,8 @@ async function main(): Promise<void> {
     plugins,
     opened: updateSkillsOnOpen,
     members,
+    // GitHub named more of the feed's people: the activity popover reads again.
+    onCommitAuthors: (remote) => gate.run(remote, () => send('vault:authors', { remote })),
     reportUi: (remote, report) => {
       uiReports.set(remote, report)
       plugins.report(remote, report)

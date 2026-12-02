@@ -1,7 +1,7 @@
 /**
  * The document's menu, after the rich-text block's page actions: the page's
  * layout (full width, small text), a Holi link to the document
- * (docs/features/holi-links.md) and Copy as Markdown or HTML, then Start
+ * (docs/features/holi-links.md) and Copy as Markdown or HTML, Set as front page, then Start
  * session with this context and Create vault app. Copy Holi link and Create
  * vault app are the actions a note's row menu in the file tree has too, drawn
  * from one definition (`NOTE_ACTIONS`).
@@ -25,9 +25,12 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { DropdownMenuActions } from '@/composites/menu-actions'
+import { useFrontPageMenu } from '@/features/shell/use-front-page'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { startSessionLabel } from '@/state/agents-slots'
 import { NOTE_ACTIONS } from '@/state/document-runs'
+import { tabKey } from '@/state/tab-descriptor'
 import { useRichTextSelector } from './rich-text/rich-text-state'
 
 import { useCopied } from './use-copied'
@@ -42,6 +45,8 @@ type CopyFormat = 'markdown' | 'html' | 'link' | 'heading-link'
 
 export interface DocumentActionsProps {
   editor: Editor | null
+  /** The document's vault path: what Set as front page keeps. */
+  path: string
   /** The file as it is saved: Copy as Markdown copies this, frontmatter and all. */
   markdown: () => string
   fullWidth: boolean
@@ -66,6 +71,7 @@ export interface DocumentActionsProps {
 
 export function DocumentActions({
   editor,
+  path,
   markdown,
   fullWidth,
   smallText,
@@ -79,6 +85,7 @@ export function DocumentActions({
   compact = false,
 }: DocumentActionsProps) {
   const { copied, copy } = useCopied<CopyFormat>()
+  const frontPage = useFrontPageMenu(tabKey({ kind: 'doc', path }))
   const currentHeadingLink = useRichTextSelector(editor, (current) =>
     current && headingLink ? headingLink() : null,
   )
@@ -169,6 +176,12 @@ export function DocumentActions({
                 aria-label={`Upgrade to MDX. ${MDX_EXPLAINED}`}
               />
             </Tooltip>
+          </>
+        ) : null}
+        {frontPage !== null ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuActions actions={[frontPage]} />
           </>
         ) : null}
         <DropdownMenuSeparator />

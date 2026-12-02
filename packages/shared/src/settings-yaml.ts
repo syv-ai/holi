@@ -63,6 +63,11 @@ function legalValues(type: SettingType): string[] {
   if (type.kind === 'flags') {
     return ['Each one is true or false. Naming one says nothing about the others.']
   }
+  if (type.kind === 'view') {
+    return [
+      'A file\u2019s vault path (Notes/Plan.md), holi:daily for the day\u2019s note, holi:board, holi:graph, holi:apps, or holi:app:<id> for an app (holi:app:calendar).',
+    ]
+  }
   const shown = type.options.map((o) => `${inline(o.value)} (${o.label})`).join(', ')
   if (type.kind === 'number') {
     // The options are what the PANE offers; the validator takes any positive
@@ -176,8 +181,14 @@ export function writeSettingsText(
       for (const line of wrap(hint, 72)) lines.push(`#   ${line}`)
     }
     // The transforms' defaults include the installed plugins'.
+    // A view's default is no answer at all: its file holds a key, never both
+    // layers.
     const fallback =
-      setting.type.kind === 'flags' ? transformDefaults(knownTransforms(known)) : setting.default
+      setting.type.kind === 'flags'
+        ? transformDefaults(knownTransforms(known))
+        : setting.type.kind === 'view'
+          ? null
+          : setting.default
     const value = has ? values[setting.key] : fallback
     const nested = block(value)
     // A commented line and a live one differ by the `# ` and nothing else, so

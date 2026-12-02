@@ -39,6 +39,14 @@ export interface Contributor {
   avatarUrl: string | null
 }
 
+/** A commit on GitHub and the account its author email belongs to. */
+export interface CommitAccount {
+  sha: string
+  email: string
+  login: string | null
+  avatarUrl: string | null
+}
+
 /** An organization the viewer belongs to: an owner "New vault" can offer. */
 export interface Org {
   login: string
@@ -259,6 +267,31 @@ export class GitHubApi {
       })
     }
     return out
+  }
+
+  /**
+   * The newest commits on the default branch (one page, 100), each with the
+   * GitHub account its author email is linked to: how the activity feed puts
+   * a face to a commit (`commit-authors.ts`). `login` is null for an email no
+   * account claims.
+   */
+  async commitAccounts(remote: string): Promise<CommitAccount[]> {
+    const res = await this.#send(`${this.#base}/repos/${assertRemote(remote)}/commits?per_page=100`)
+    const page = (await res.json()) as unknown
+    if (!Array.isArray(page)) return []
+    return (page as Record<string, unknown>[]).flatMap((raw) => {
+      const account = raw.author as Record<string, unknown> | null
+      const email = (raw.commit as { author?: { email?: unknown } } | undefined)?.author?.email
+      if (typeof raw.sha !== 'string' || typeof email !== 'string') return []
+      return [
+        {
+          sha: raw.sha,
+          email,
+          login: typeof account?.login === 'string' ? account.login : null,
+          avatarUrl: typeof account?.avatar_url === 'string' ? account.avatar_url : null,
+        },
+      ]
+    })
   }
 
   async #request(url: string, init?: RequestInit): Promise<Record<string, unknown>> {
