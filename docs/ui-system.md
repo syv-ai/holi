@@ -18,7 +18,9 @@ design system on top of the stock one.
   never wrapped to give them a second look.
 - **A caller places a component and picks its `variant` and `size`.** It never sets height,
   radius, padding, shadow or motion on one. A look the component lacks is a variant or size added
-  to its file in `components/ui`, so every caller gets it.
+  to its file in `components/ui`, so every caller gets it: `InputGroup size="wrap"` grows with a
+  row of chips (the calendar's guests), and the event calendar's create selection is a brand fill
+  with no outline, as is its fainter hover mark on empty time.
 - **Composites** (`composites/`) are Holi's reusable pieces, built only from `components/*`:
   `icon-button`, `confirm-dialog`, `empty-state`, `setting-card`, `pane-toolbar`, `panel-header`,
   `drawer-shell`, `section-label`, `person-avatar`, `find-bar`, `vault-breadcrumb`, `save-status`. One concept, one file; see
@@ -171,7 +173,8 @@ would only fight them.
     from their trigger, a dialog grows from its centre, and its backdrop fades, and a view's headline rises into place
     (`motion-in-rise`; its fade alone under reduced motion). A view paged sideways comes in from
     the side it was paged towards (`motion-in-from-end`, `motion-in-from-start`; their fade alone
-    under reduced motion), as the Calendar does on a swipe. An animation, not a transition,
+    under reduced motion), as the Calendar does on a swipe, once the next period is drawn so
+    the slide never plays on the old one. An animation, not a transition,
     because Radix `Presence` waits for `animationend`. Two exceptions are transitions, so a second
     press mid-way reverses from where it is: a drawer's width, and a field that grows to its
     wrapped text (`motion-grow`, Mail's search).
