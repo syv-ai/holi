@@ -4,25 +4,7 @@
  * view).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
-  CircleDotIcon,
-  Columns2Icon,
-  CopyIcon,
-  CopyPlusIcon,
-  EllipsisIcon,
-  FileDiffIcon,
-  MailCheckIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
-  RotateCwIcon,
-  SquareIcon,
-  SquareTerminalIcon,
-  Trash2Icon,
-  XIcon,
-} from 'lucide-react'
+import { EllipsisIcon, XIcon } from 'lucide-react'
 import { useRef } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -76,7 +58,6 @@ type MenuAction =
   | {
       kind: 'item'
       label: string
-      icon: React.ReactNode
       destructive?: boolean
       run: () => void
     }
@@ -92,7 +73,6 @@ function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
         variant={action.destructive ? 'destructive' : 'default'}
         onSelect={action.run}
       >
-        {action.icon}
         {action.label}
       </ContextMenuItem>
     ),
@@ -109,7 +89,6 @@ function DropdownMenuActions({ actions }: { actions: MenuAction[] }) {
         variant={action.destructive ? 'destructive' : 'default'}
         onSelect={action.run}
       >
-        {action.icon}
         {action.label}
       </DropdownMenuItem>
     ),
@@ -165,7 +144,6 @@ function useRowActions(
     (liveSession?.provider ?? item.agent) === 'pi' && /^p[0-9a-f]{12}$/.test(jobId ?? '')
   const piRpc = (liveSession?.provider ?? item.agent) === 'pi' && jobId?.length === 8
   const sessionId = item.sessionId ?? jobId
-  const icon = (Glyph: typeof PinIcon) => <Glyph aria-hidden="true" />
 
   // A row that selects something, or a live session, can be a tab of its
   // own beside the one in front.
@@ -177,7 +155,6 @@ function useRowActions(
           {
             kind: 'item',
             label: 'Open to the side',
-            icon: icon(Columns2Icon),
             run: () => {
               markRead(item.key)
               openTab({ kind: 'session', ...selection }, { beside: true })
@@ -191,21 +168,18 @@ function useRowActions(
     place.push({
       kind: 'item',
       label: 'Open in terminal',
-      icon: icon(SquareTerminalIcon),
       run: () => onOpenTerminal(() => void attach(jobId)),
     })
   } else if (!piRpc && conversationId !== undefined) {
     place.push({
       kind: 'item',
       label: 'Open in terminal',
-      icon: icon(SquareTerminalIcon),
       run: () => onOpenTerminal(() => void openFork(conversationId)),
     })
   } else if (isLive && jobId !== undefined && !piRpc) {
     place.push({
       kind: 'item',
       label: 'Open in terminal',
-      icon: icon(SquareTerminalIcon),
       run: () => onOpenTerminal(() => void attach(jobId)),
     })
   }
@@ -215,7 +189,6 @@ function useRowActions(
     own.push({
       kind: 'item',
       label: item.pinned ? 'Unpin' : 'Pin to top',
-      icon: icon(item.pinned ? PinOffIcon : PinIcon),
       run: () => void pin({ key: item.key, pinned: item.pinned !== true }),
     })
   }
@@ -223,7 +196,6 @@ function useRowActions(
     own.push({
       kind: 'item',
       label: 'Rename',
-      icon: icon(PencilIcon),
       run: onRename,
     })
   }
@@ -233,14 +205,12 @@ function useRowActions(
     own.push({
       kind: 'item',
       label: 'Mark as read',
-      icon: icon(MailCheckIcon),
       run: () => markRead(item.key),
     })
   } else if (state === 'idle' && !row.current) {
     own.push({
       kind: 'item',
       label: 'Mark as unread',
-      icon: icon(CircleDotIcon),
       run: () => markUnread(item.key),
     })
   }
@@ -248,7 +218,6 @@ function useRowActions(
     own.push({
       kind: 'item',
       label: 'Copy session ID',
-      icon: icon(CopyIcon),
       run: () => void navigator.clipboard?.writeText(sessionId),
     })
   }
@@ -258,7 +227,6 @@ function useRowActions(
     running.push({
       kind: 'item',
       label: 'Close session',
-      icon: icon(XIcon),
       run: onClose,
     })
   }
@@ -268,7 +236,6 @@ function useRowActions(
     running.push({
       kind: 'item',
       label: 'Review last turn',
-      icon: icon(FileDiffIcon),
       run: () =>
         void reviewTurn(jobId).then((found) => {
           if (!found) toast('No turn of this session is on record yet.')
@@ -280,7 +247,6 @@ function useRowActions(
       running.push({
         kind: 'item',
         label: 'Restart',
-        icon: icon(RotateCwIcon),
         run: () => void respawn(jobId),
       })
     }
@@ -288,14 +254,12 @@ function useRowActions(
       running.push({
         kind: 'item',
         label: 'Duplicate',
-        icon: icon(CopyPlusIcon),
         run: () => void duplicate(jobId),
       })
     }
     running.push({
       kind: 'item',
       label: 'Stop session',
-      icon: icon(SquareIcon),
       destructive: true,
       run: () => void stop(jobId),
     })
@@ -306,7 +270,6 @@ function useRowActions(
     keep.push({
       kind: 'item',
       label: item.archived === true ? 'Unarchive' : 'Archive',
-      icon: icon(item.archived === true ? ArchiveRestoreIcon : ArchiveIcon),
       run: () => void archive({ key: item.key, archived: item.archived !== true }),
     })
   }
@@ -314,7 +277,6 @@ function useRowActions(
     keep.push({
       kind: 'item',
       label: 'Delete…',
-      icon: icon(Trash2Icon),
       destructive: true,
       run: onDelete,
     })

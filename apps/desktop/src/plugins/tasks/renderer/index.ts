@@ -6,7 +6,6 @@
  * task's name is its title and the file is named from it.
  */
 import { isBoardTaskPath } from '@holi/shared'
-import { ListChecksIcon } from 'lucide-react'
 import { capClient, type RendererPlugin } from '@/plugin-api'
 import type { PathClaim } from '@/plugin-api/types'
 import type { taskCapabilities } from '../main/capabilities'
@@ -19,7 +18,6 @@ const TASK_CLAIM: PathClaim = {
   create: {
     id: 'task',
     label: 'New task',
-    icon: ListChecksIcon,
     placeholder: 'Task title',
     asksName: true,
     run: async ({ remote, parent, name }) =>

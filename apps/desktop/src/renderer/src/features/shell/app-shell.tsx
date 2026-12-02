@@ -693,7 +693,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 if (moved > 4) return
                 toggleSidebar()
               }}
-              variant="primary"
+              variant="grip"
             />
 
             <ResizablePanel minSize={360} className="min-h-0">
