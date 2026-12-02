@@ -16,8 +16,9 @@
  * is suffixed per directory), so this costs a `/login` per vault, paid lazily
  * the first time the agent is opened there.
  */
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID, createHash } from 'node:crypto'
+import { lock } from 'proper-lockfile'
+import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveColorMode } from '@holi/shared'
 import { readVaultSettings } from '../../../../main/plugin-api'
@@ -207,7 +208,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 async function workspaceKey(root: string): Promise<string> {
   const real = await realpath(root).catch(() => root)
-  return process.platform === 'win32' ? real.replaceAll('\\', '/') : real
+  const normalized = real.normalize('NFC')
+  return process.platform === 'win32' ? normalized.replaceAll('\\', '/') : normalized
 }
 
 /**
@@ -226,17 +228,86 @@ async function workspaceKey(root: string): Promise<string> {
  */
 async function trustVaultWorkspace(configDir: string, root: string): Promise<void> {
   const path = join(configDir, CLAUDE_STATE)
-  const next = claudeStateWithTrust(
-    await readFile(path, 'utf8').catch(() => null),
-    await workspaceKey(root),
-  )
-  if (next === null) return
-  const tmp = `${path}.holi-${process.pid}.tmp`
+  const lockPath = `${path}.lock`
+  const stateLock = await acquireClaudeStateLock(path)
   try {
-    await writeFile(tmp, next, 'utf8')
-    await rename(tmp, path)
+    let existing: string | null
+    let mode = 0o600
+    try {
+      const metadata = await stat(path)
+      mode = metadata.mode & 0o777
+      existing = await readFile(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      existing = null
+    }
+    const next = claudeStateWithTrust(existing, await workspaceKey(root))
+    if (next === null) return
+    const tmp = `${path}.holi-${process.pid}-${randomUUID()}.tmp`
+    try {
+      await writeFile(tmp, next, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+      await chmod(tmp, mode)
+      await assertClaudeStateLock(lockPath, stateLock)
+      await rename(tmp, path)
+    } finally {
+      await rm(tmp, { force: true })
+    }
   } finally {
-    await rm(tmp, { force: true })
+    await stateLock.release()
+  }
+}
+
+const CLAUDE_LOCK_STALE_MS = 10_000
+const CLAUDE_LOCK_HEARTBEAT_MS = 5_000
+
+interface ClaudeStateLock {
+  release: () => Promise<void>
+  compromised: () => Error | null
+  device: number
+  inode: number
+}
+
+/** Acquire Claude Code's directory lock for its global state file. */
+async function acquireClaudeStateLock(statePath: string): Promise<ClaudeStateLock> {
+  const lockPath = `${statePath}.lock`
+  let compromised: Error | null = null
+  const unlock = await lock(statePath, {
+    lockfilePath: lockPath,
+    realpath: false,
+    stale: CLAUDE_LOCK_STALE_MS,
+    update: CLAUDE_LOCK_HEARTBEAT_MS,
+    retries: { retries: 600, minTimeout: 50, maxTimeout: 50 },
+    onCompromised: (error) => {
+      compromised = error
+    },
+  })
+  try {
+    await chmod(lockPath, 0o700)
+    const { dev: device, ino: inode } = await stat(lockPath)
+    const release = async () => {
+      if (compromised) return
+      const current = await stat(lockPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (current?.dev === device && current.ino === inode) await unlock()
+    }
+    return { release, compromised: () => compromised, device, inode }
+  } catch (error) {
+    await unlock()
+    throw error
+  }
+}
+
+async function assertClaudeStateLock(lockPath: string, lock: ClaudeStateLock): Promise<void> {
+  const compromised = lock.compromised()
+  if (compromised) throw compromised
+  const current = await stat(lockPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new Error('Claude state lock ownership was lost')
+    throw error
+  })
+  if (current.dev !== lock.device || current.ino !== lock.inode) {
+    throw new Error('Claude state lock ownership was lost')
   }
 }
 
