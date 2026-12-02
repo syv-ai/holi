@@ -61,8 +61,9 @@ export function useFrontPage({
   // was restored, on its tabs or a New tab.
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
   const landing = useRef<{ remote: string; navigationKey: string } | null>(null)
-  const land = useEffectEvent((value: string, expectedNavigation: string) =>
-    void openFrontPage(value, false, expectedNavigation),
+  const land = useEffectEvent(
+    (value: string, expectedNavigation: string) =>
+      void openFrontPage(value, false, expectedNavigation),
   )
   useEffect(() => {
     if (remote === null) return

@@ -14,12 +14,7 @@
 import { atom } from 'jotai'
 import { DAILY_FRONT_PAGE, type SettingLayers } from '@holi/shared'
 
-import {
-  enabledPluginsAtom,
-  folderClaimsAtom,
-  runningPluginsAtom,
-  surfacesAtom,
-} from './plugins'
+import { enabledPluginsAtom, folderClaimsAtom, runningPluginsAtom, surfacesAtom } from './plugins'
 import { folderDocumentAt } from './folder-documents'
 import { activeVaultSettingsAtom } from './settings'
 import { parseTabKey, tabForPath, tabKey } from './tab-descriptor'

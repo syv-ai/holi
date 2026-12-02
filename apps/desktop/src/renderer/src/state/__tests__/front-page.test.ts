@@ -3,7 +3,7 @@ import { createStore } from 'jotai'
 import { DAILY_FRONT_PAGE, emptyVaultSnapshot } from '@holi/shared'
 
 import { frontPageCandidateAtom, frontPageFor, resolveFrontPage } from '../front-page'
-import { coreContributionAtom } from '../plugins'
+import { coreContributionAtom } from '@/state/plugins'
 import { snapshotAtom } from '../vaults'
 import { tabForPath, tabKey } from '../tab-descriptor'
 
@@ -39,7 +39,7 @@ describe('front-page availability', () => {
       claimed: {
         tasks: {
           items: [{ path: 'Tasks/Today.md' }],
-          broken: [{ path: 'Tasks/Broken.md' }],
+          broken: [{ path: 'Tasks/Broken.md', error: 'Invalid task metadata' }],
         },
         links: { items: [{ path: 'Links/Read.md' }], broken: [] },
       },
