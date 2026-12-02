@@ -14,7 +14,13 @@
 import { atom } from 'jotai'
 import { DAILY_FRONT_PAGE, type SettingLayers } from '@holi/shared'
 
-import { enabledPluginsAtom, runningPluginsAtom, surfacesAtom } from './plugins'
+import {
+  enabledPluginsAtom,
+  folderClaimsAtom,
+  runningPluginsAtom,
+  surfacesAtom,
+} from './plugins'
+import { folderDocumentAt } from './folder-documents'
 import { activeVaultSettingsAtom } from './settings'
 import { parseTabKey, tabForPath, tabKey } from './tab-descriptor'
 import { readyVaultAtom, snapshotAtom, snapshotLoadedAtom } from './vaults'
@@ -60,8 +66,12 @@ const frontPageOpensAtom = atom((get): ((value: string) => boolean) => {
   const paths = new Set([
     ...snapshot.docs.map((f) => f.path),
     ...snapshot.files.map((f) => f.path),
-    ...snapshot.dirs,
+    ...Object.values(snapshot.claimed).flatMap(({ items, broken }) => [
+      ...items.map((item) => item.path),
+      ...broken.map((item) => item.path),
+    ]),
   ])
+  const folderClaims = get(folderClaimsAtom)
   const apps = new Set(
     get(runningPluginsAtom).flatMap((plugin) => (plugin.sidebarApps ?? []).map((app) => app.id)),
   )
@@ -71,9 +81,14 @@ const frontPageOpensAtom = atom((get): ((value: string) => boolean) => {
     if (value === DAILY_FRONT_PAGE) return true
     const tab = parseTabKey(value)
     switch (tab?.kind) {
-      case 'doc':
-      case 'vault-app':
-        return paths.has(tab.path)
+      case 'doc': {
+        const document = folderDocumentAt(folderClaims, tab.path, (path) => paths.has(path))
+        return paths.has(tab.path) || (document !== null && document.ready)
+      }
+      case 'vault-app': {
+        const document = folderDocumentAt(folderClaims, tab.path, (path) => paths.has(path))
+        return vaultApps && document?.folder.surface === 'app' && document.ready
+      }
       case 'board':
         return tasks
       case 'graph':

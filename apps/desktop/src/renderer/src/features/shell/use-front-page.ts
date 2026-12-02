@@ -5,7 +5,7 @@
  * `state/front-page.ts`.
  */
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
-import { useEffect, useEffectEvent } from 'react'
+import { useEffect, useEffectEvent, useRef } from 'react'
 import { toast } from 'sonner'
 import { DAILY_FRONT_PAGE } from '@holi/shared'
 
@@ -14,7 +14,7 @@ import { useSettingsWrite } from '@/features/settings/use-vault-settings'
 import { ensureTodaysDailyAtom } from '@/state/daily'
 import { frontPageAtom, frontPageCandidateAtom, frontPageLayersAtom } from '@/state/front-page'
 import { tabPath } from '@/state/tab-descriptor'
-import { activeRemoteAtom } from '@/state/vaults'
+import { activeRemoteAtom, vaultNavigationKeyAtom } from '@/state/vaults'
 
 /** The vaults this app session has opened on their front page already: a
  *  vault switched back to keeps the tabs it was left with. */
@@ -34,14 +34,23 @@ export function useFrontPage({
   const frontPage = useAtomValue(frontPageAtom)
   const ensureDaily = useSetAtom(ensureTodaysDailyAtom)
 
-  async function openFrontPage(value: string | null, beside: boolean) {
+  async function openFrontPage(
+    value: string | null,
+    beside: boolean,
+    expectedNavigation = store.get(vaultNavigationKeyAtom),
+  ) {
     if (value === null) return openNewTab(beside)
     if (value !== DAILY_FRONT_PAGE) return open(tabPath(value) ?? value, beside)
     const from = store.get(activeRemoteAtom)
     try {
       const path = await ensureDaily()
-      // A vault switched meanwhile does not get this one's note.
-      if (path !== null && store.get(activeRemoteAtom) === from) open(path, beside)
+      // A vault switch or newer navigation owns the view now.
+      if (
+        path !== null &&
+        store.get(activeRemoteAtom) === from &&
+        store.get(vaultNavigationKeyAtom) === expectedNavigation
+      )
+        open(path, beside)
     } catch {
       toast.error('Couldn’t open today’s note. Check that the vault is reachable, then try again.')
     }
@@ -50,16 +59,27 @@ export function useFrontPage({
   // Launch: the first time this session shows the vault, once its settings
   // and files are read, it opens on its front page. With none it stays as it
   // was restored, on its tabs or a New tab.
-  const land = useEffectEvent((value: string) => void openFrontPage(value, false))
+  const navigationKey = useAtomValue(vaultNavigationKeyAtom)
+  const landing = useRef<{ remote: string; navigationKey: string } | null>(null)
+  const land = useEffectEvent((value: string, expectedNavigation: string) =>
+    void openFrontPage(value, false, expectedNavigation),
+  )
   useEffect(() => {
-    if (remote === null || frontPage === undefined) return
+    if (remote === null) return
+    if (landing.current?.remote !== remote) {
+      landing.current = { remote, navigationKey }
+    }
+    if (frontPage === undefined) return
     const landed = store.get(landedAtom)
     if (landed.has(remote)) return
     store.set(landedAtom, new Set([...landed, remote]))
-    if (frontPage !== null) land(frontPage)
+    // A navigation made while settings or the snapshot was loading owns the
+    // requested view, not the automatic landing.
+    if (frontPage !== null && landing.current?.navigationKey === navigationKey)
+      land(frontPage, navigationKey)
     // `land` is an effect event, never a dependency; this lint predates them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remote, frontPage, store])
+  }, [remote, frontPage, navigationKey, store])
 
   return (beside) => {
     const value = store.get(frontPageAtom)

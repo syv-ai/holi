@@ -53,6 +53,10 @@ function useChoices(): { views: Choice[]; files: Choice[] } {
     ...snapshot.dirs.filter((dir) => dir.endsWith('.app')),
     ...snapshot.docs.map((doc) => doc.path),
     ...snapshot.files.map((file) => file.path),
+    ...Object.values(snapshot.claimed).flatMap(({ items, broken }) => [
+      ...items.map((item) => item.path),
+      ...broken.map((item) => item.path),
+    ]),
   ]
   const files = paths
     .map((path) => tabKey(tabForPath(path)))
@@ -67,17 +71,19 @@ function FrontPagePicker({
   label,
   value,
   onPick,
+  emptyLabel = 'New tab',
 }: {
   id: string
   label: string
   value: string | null
   onPick: (value: string | null) => void
+  emptyLabel?: string
 }) {
   const [open, setOpen] = useState(false)
   const { views, files } = useChoices()
   const look = useTabLook()
   const shown =
-    value === null ? 'New tab' : value === DAILY_FRONT_PAGE ? 'Daily note' : look(value).title
+    value === null ? emptyLabel : value === DAILY_FRONT_PAGE ? 'Daily note' : look(value).title
   function pick(next: string | null) {
     setOpen(false)
     if (next !== value) onPick(next)
@@ -169,6 +175,7 @@ export function FrontPageRows({ layers, write }: { layers: SettingLayers; write:
           id={`settings-front-page-${layer}`}
           label={title}
           value={layers[layer]}
+          emptyLabel={layer === 'user' && layers.vault !== null ? 'Use vault default' : 'New tab'}
           onPick={(value) => void write('frontPage', value, target)}
         />
       </div>

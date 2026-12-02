@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { DAILY_FRONT_PAGE } from '@holi/shared'
+import { createStore } from 'jotai'
+import { DAILY_FRONT_PAGE, emptyVaultSnapshot } from '@holi/shared'
 
-import { frontPageFor, resolveFrontPage } from '../front-page'
+import { frontPageCandidateAtom, frontPageFor, resolveFrontPage } from '../front-page'
+import { coreContributionAtom } from '../plugins'
+import { snapshotAtom } from '../vaults'
+import { tabForPath, tabKey } from '../tab-descriptor'
 
 const there = new Set(['Notes/Plan.md', 'Home.md', DAILY_FRONT_PAGE])
 const opens = (value: string) => there.has(value)
@@ -24,6 +28,48 @@ describe('resolveFrontPage', () => {
   it('passes over a file that is gone, to the vault’s and then to the New tab', () => {
     expect(resolveFrontPage({ vault: 'Home.md', user: 'Gone.md' }, opens)).toBe('Home.md')
     expect(resolveFrontPage({ vault: 'Gone.md', user: 'Also gone.md' }, opens)).toBeNull()
+  })
+})
+
+describe('front-page availability', () => {
+  it('accepts files owned by claims, including ones the claim could not parse', () => {
+    const store = createStore()
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      claimed: {
+        tasks: {
+          items: [{ path: 'Tasks/Today.md' }],
+          broken: [{ path: 'Tasks/Broken.md' }],
+        },
+        links: { items: [{ path: 'Links/Read.md' }], broken: [] },
+      },
+    })
+    const candidate = store.get(frontPageCandidateAtom)
+
+    expect(candidate(tabKey(tabForPath('Tasks/Today.md')))).toBe('Tasks/Today.md')
+    expect(candidate(tabKey(tabForPath('Tasks/Broken.md')))).toBe('Tasks/Broken.md')
+    expect(candidate(tabKey(tabForPath('Links/Read.md')))).toBe('Links/Read.md')
+  })
+
+  it('does not treat an app bundle directory as a document when its surface is off', () => {
+    const store = createStore()
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      dirs: ['Budget.app'],
+      files: [{ path: 'Budget.app/index.html', updatedAt: '2026-01-01T00:00:00Z' }],
+    })
+    store.set(coreContributionAtom, {
+      claims: [
+        {
+          match: (path: string) => path === 'Budget.app' || path.startsWith('Budget.app/'),
+          folder: { surface: 'app', entry: 'index.html' },
+        },
+      ],
+      surfaces: [],
+      rail: [],
+    })
+
+    expect(store.get(frontPageCandidateAtom)(tabKey(tabForPath('Budget.app')))).toBeNull()
   })
 })
 
