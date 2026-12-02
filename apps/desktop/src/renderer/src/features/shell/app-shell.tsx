@@ -275,11 +275,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         toast.error(
           path ? `Could not close ${path}. Your changes are still open.` : 'Could not close tabs.',
           {
-            description: `${current.message} Open the note to retry, copy its Markdown, or explicitly discard.`,
+            description: `${current.message} Resolve the save issue in the editor before closing.`,
             ...(path
               ? {
                   action: {
-                    label: 'Open note',
+                    label: 'Open file',
                     onClick: () => {
                       if (store.get(activeRemoteAtom) === owner.remote) openTabKey(path)
                     },
@@ -294,7 +294,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       current = current.cause
     }
     toast.error('Could not close tabs. Your changes are still open.', {
-      description: `${error instanceof Error ? error.message : String(error)} Open the note to retry, copy its Markdown, or explicitly discard.`,
+      description: `${error instanceof Error ? error.message : String(error)} Resolve the save issue before closing.`,
     })
   }
 

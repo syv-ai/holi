@@ -252,6 +252,38 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+test('clears resolved persistence errors when undo returns to the saved document', async () => {
+  open('# Plan\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  write.mockRejectedValueOnce(new Error('disk full'))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  expect(await screen.findByRole('alert')).toHaveTextContent('disk full')
+
+  act(() => editor.commands.undo())
+  await act(() => flushAllBuffers())
+
+  expect(write).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByText('Saved')).toBeInTheDocument()
+})
+
+test('marks clean reload recovery as saved when the watched text is already clean', async () => {
+  const initial = '# Plan\n'
+  open(initial)
+  await editorBox()
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(initial, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  expect(screen.getByText('Not saved')).toBeInTheDocument()
+
+  readOverride = () => Promise.resolve(initial)
+  changeOnDisk(initial, '2026-10-23T10:00:10Z')
+
+  await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 test('a clean flush does not retry a failed retained-document reload', async () => {
   open('# Plan\n')
   await editorBox()

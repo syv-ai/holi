@@ -671,6 +671,8 @@ function DocumentEditor({
           ? differsBeyondTidy(lastText.current, markdown(), path, claimsRef.current)
           : false
       setSaveState(dirty.current ? 'saving' : 'saved')
+      if (!dirty.current)
+        setSaveFailure((failure) => (failure?.operation === 'write' ? null : failure))
       return
     }
     setSaveState('saving')
@@ -702,20 +704,36 @@ function DocumentEditor({
     }
     if (text === lastText.current) {
       reloadFailed.current = false
-      if (!dirty.current)
-        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
+      const hasUnsavedWork =
+        dirty.current && differsBeyondTidy(text, markdown(), path, claimsRef.current)
+      if (!hasUnsavedWork) {
+        dirty.current = false
+        setSaveFailure(null)
+        setSaveState('saved')
+      }
       return
     }
     if (!differsBeyondTidy(lastText.current, text, path, claimsRef.current)) {
       lastText.current = text
-      if (!dirty.current)
-        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
+      const hasUnsavedWork =
+        dirty.current && differsBeyondTidy(text, markdown(), path, claimsRef.current)
+      if (!hasUnsavedWork) {
+        dirty.current = false
+        setSaveFailure(null)
+        setSaveState('saved')
+      }
       return
     }
     const next = splitDocument(text)
     if (dirty.current && !lockedRef.current) {
       head.current = next.head
       lastText.current = text
+      const hasUnsavedWork = differsBeyondTidy(text, markdown(), path, claimsRef.current)
+      dirty.current = hasUnsavedWork
+      if (!hasUnsavedWork) {
+        setSaveFailure(null)
+        setSaveState('saved')
+      }
       return
     }
     const changed = applyReload(editor, next.body)
@@ -1243,8 +1261,8 @@ function DocumentEditor({
           {saveFailure ? (
             <div className="mx-4 my-2">
               <Alert variant="destructive">
-                <AlertTitle>Could not save {path}</AlertTitle>
-                <AlertDescription>
+                <AlertTitle className="min-w-0 wrap-anywhere">Could not save {path}</AlertTitle>
+                <AlertDescription className="min-w-0 wrap-anywhere">
                   <p>{saveFailure.message}</p>
                   <p>
                     Your editor text is still here. Retry the {saveFailure.operation} or copy it.

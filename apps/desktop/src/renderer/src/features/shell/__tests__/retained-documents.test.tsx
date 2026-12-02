@@ -471,6 +471,24 @@ test('an unowned bulk-close failure does not guess an open note', async () => {
   off()
 })
 
+test('does not promise markdown recovery for other buffers', async () => {
+  const errorToast = vi.spyOn(toast, 'error')
+  const menuCommand = nativeMenuCommand()
+  fixture()
+  await editor(ONE)
+  const off = registerBuffer(async () => {
+    throw new Error('composer save unavailable')
+  })
+  unownedBufferCleanup = off
+  menuCommand('tab.closeAll')
+
+  await waitFor(() => expect(errorToast).toHaveBeenCalled())
+  const options = errorToast.mock.calls.at(-1)?.[1]
+  const description = String((options as { description?: unknown } | undefined)?.description)
+  expect(description).not.toMatch(/markdown|copy|retry|discard/i)
+  off()
+})
+
 test('bulk close refusal preserves a deleted dirty note and every open draft', async () => {
   const menuCommand = nativeMenuCommand()
   const store = fixture()
