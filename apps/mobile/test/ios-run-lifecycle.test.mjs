@@ -239,6 +239,7 @@ test.skipIf(process.platform === 'win32')(
       for (const name of ['acceptance.json', 'managed-proof.json'])
         await assert.rejects(readFile(join(artifacts, name)))
       assert.equal(sentinel.exitCode, null)
+      assert.equal(sentinel.signalCode, null)
     } finally {
       await reap(sentinel)
       await rm(base, { recursive: true, force: true })
