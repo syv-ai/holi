@@ -484,7 +484,7 @@ const sidebarMenuButtonVariants = cva(
         // stays for assistive tech and is hidden on screen.
         // Muted at rest; under the pointer the icon grows a little and
         // brightens, and settles back when the pointer leaves.
-        rail: "size-8 p-2 text-sm text-muted-foreground hover:text-foreground data-active:text-foreground [&>span:last-child]:sr-only [&>svg]:motion-respond hover:[&>svg]:scale-110",
+        rail: "size-8 p-2 text-sm text-muted-foreground hover:text-foreground data-active:text-foreground [&>span:last-child]:sr-only [&>svg]:motion-respond motion-safe:hover:[&>svg]:scale-110",
       },
     },
     defaultVariants: {
