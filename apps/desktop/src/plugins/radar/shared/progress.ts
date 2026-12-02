@@ -594,3 +594,30 @@ export function readingText(p: Progress, turns: readonly Turn[]): string {
 export function resumeCommand(p: Pick<Progress, 'cwd' | 'session'>): string {
   return `cd '${p.cwd.replace(/'/g, `'\\''`)}' && claude --resume ${p.session}`
 }
+
+/** The Dash task a conversation is about: the one on its branch, as the
+ *  board places it (`rank.ts`), or null. A default branch names no one
+ *  piece of work. */
+export function dashTaskOf(
+  p: Pick<Progress, 'branch' | 'repo'>,
+  dash: readonly Signal[],
+): string | null {
+  if (p.branch === undefined || isDefaultBranch(p.branch)) return null
+  const task = dash.find(
+    (s) =>
+      s.kind === 'dash-task' &&
+      s.branch === p.branch &&
+      (s.repo === undefined || p.repo === undefined || s.repo === p.repo),
+  )
+  return task === undefined ? null : task.id.replace(/^dash:/, '')
+}
+
+/** The session a conversation's signal is of: its card (`chats:<session>`)
+ *  or one of the steps it waits on (`chats:<session>~<n>`). */
+export const sessionOf = (signalId: string): string =>
+  signalId.replace(/^chats:/, '').replace(/~\d+$/, '')
+
+/** The Claude app on a Claude Code session: it opens the session, taking
+ *  in one that ran in a terminal. */
+export const claudeResumeUrl = (session: string): string =>
+  `claude://resume?session=${encodeURIComponent(session)}`

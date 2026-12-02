@@ -471,11 +471,12 @@ of its own, so the conversation goes on there, not in Radar.
   boxes included, through the safe `MarkdownText` (never HTML); a mail stays plain text. Dash, the calendar, branches,
   Discord and connected tools have nothing beyond what the item says. The sheet carries the card's
   actions and closes when the item leaves the list.
-- **Each item**: open it inside Holi (`renderer/open-item.ts`: a mail in Mail on its thread, an
-  invite in Calendar on its day, a note or meeting in its tab, a web page in a browser tab of
-  Holi's own, the system's browser only without the browser part, a conversation's card the
-  conversation itself: `radar.resume` gives `cd '<folder>' && claude --resume <session>`, run in a
-  new terminal of the bottom panel), start an agent on it, start a
+- **Each item**: open it where it lives (`renderer/open-item.ts`: a mail in Mail on its thread, an
+  invite in Calendar on its day, a note or meeting in its tab, a web page in the system's browser,
+  where the person is signed in; a conversation's card the conversation itself, through
+  `radar.conversation`: its Dash task in Dash when it is linked to one or Dash has one on its
+  branch, otherwise the Claude app on the session (`claude://resume?session=<id>`, which takes in a
+  session that ran in a terminal), never an agent of Holi's), start an agent on it, start a
   Dash task on it, Done, and in its menu Focus on this, Start a Dash task in…, Snooze (3 hours, tomorrow, Monday, next week), Pin,
   or Drop ("not mine"), each with Undo. Done ticks a note's checkbox or completes a task file;
   for anything else it hides the item until something new happens there.

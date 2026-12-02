@@ -129,7 +129,8 @@ describe('the text of an item', () => {
         }
       },
     })
-    const d = await read(item({ id: 'chats:s1~0', signalId: 'chats:s1', source: 'chats' }))
+    // A step the conversation waits on is read as the conversation.
+    const d = await read(item({ id: 'chats:s1~0', signalId: 'chats:s1~0', source: 'chats' }))
     expect(asked).toEqual(['s1'])
     expect(d).toEqual({
       from: 'The conversation',

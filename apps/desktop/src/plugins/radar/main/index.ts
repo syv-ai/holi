@@ -25,7 +25,7 @@ import {
 import { RADAR_INFO } from '../info'
 import { machineName } from '../shared/done-log'
 import { PROJECTS_FILE, parseRadarConfig } from '../shared/projects'
-import { resumeCommand, wentOnCloses } from '../shared/progress'
+import { dashTaskOf, wentOnCloses } from '../shared/progress'
 import { viewItems } from '../shared/rank'
 import { taskNotePrompt } from '../shared/task-note'
 import { attentionReader } from './attention'
@@ -374,9 +374,14 @@ async function activate(ctx: PluginCtx) {
         },
       }),
       contact: contactFinder((name, params) => ctx.call(name, params)),
-      async resume(session) {
-        const progress = (await store.read()).progress[session]
-        return progress === undefined ? null : resumeCommand(progress)
+      async conversationTask(session) {
+        const state = await store.read()
+        const progress = state.progress[session]
+        return progress === undefined ? null : dashTaskOf(progress, state.signals.dash ?? [])
+      },
+      async openLink(url) {
+        const { shell } = await import('electron')
+        await shell.openExternal(url)
       },
       createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
       completeTask: async (path) => {

@@ -5,6 +5,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  dashTaskOf,
+  sessionOf,
   excerpt,
   finishedCloses,
   parseProgress,
@@ -350,5 +352,34 @@ describe('the same work in two conversations', () => {
 
   it('makes no signal for a reading whose work went on in a later one', () => {
     expect(progressSignals({ [nav.session]: { ...nav, into: later.session } }, NOW)).toEqual([])
+  })
+})
+
+describe("a conversation's Dash task", () => {
+  it('is found by the session of its card or of a step it waits on', () => {
+    expect(sessionOf('chats:4ea6-07d1')).toBe('4ea6-07d1')
+    expect(sessionOf('chats:4ea6-07d1~2')).toBe('4ea6-07d1')
+  })
+
+  const task = (id: string, branch: string, repo?: string): Signal => ({
+    id: `dash:${id}`,
+    source: 'dash',
+    kind: 'dash-task',
+    title: id,
+    at: '2026-12-01T08:00:00Z',
+    version: 'v',
+    branch,
+    ...(repo === undefined ? {} : { repo }),
+  })
+  const dash = [task('d1', 'feat/ocr', 'syv/flows'), task('d2', 'main', 'syv/flows')]
+
+  it('is the task on its branch, in its repository', () => {
+    expect(dashTaskOf({ branch: 'feat/ocr', repo: 'syv/flows' }, dash)).toBe('d1')
+    expect(dashTaskOf({ branch: 'feat/ocr', repo: 'syv/holi' }, dash)).toBeNull()
+  })
+
+  it('is none on a default branch, which names no one piece of work', () => {
+    expect(dashTaskOf({ branch: 'main', repo: 'syv/flows' }, dash)).toBeNull()
+    expect(dashTaskOf({ repo: 'syv/flows' }, dash)).toBeNull()
   })
 })

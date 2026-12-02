@@ -15,7 +15,7 @@
  * text beyond what the item already says, so they have none here.
  */
 import { parseTaskFile } from '@holi/shared'
-import { readingText, resumeCommand, type Progress, type Turn } from '../shared/progress'
+import { readingText, resumeCommand, sessionOf, type Progress, type Turn } from '../shared/progress'
 import type { Item } from '../shared/rank'
 import { threadText, type CallCapability, type Thread } from './collectors/google'
 
@@ -116,7 +116,7 @@ export function detailsReader(deps: DetailsDeps) {
         return text === '' ? null : { from: 'On GitHub', text, markdown: true }
       }
       if (item.source === 'chats') {
-        const r = await deps.reading(sid.replace(/^chats:/, ''))
+        const r = await deps.reading(sessionOf(sid))
         return r === null
           ? null
           : {

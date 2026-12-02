@@ -28,22 +28,11 @@ const run = vi.hoisted(() => vi.fn())
 // The vault's capabilities at the UI door: none but Radar's, unless a test
 // says otherwise.
 const capNames = vi.hoisted(() => vi.fn((): string[] => []))
-// The bottom panel's shells: what a conversation is resumed in.
-const typed = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     cap: {
       run: { mutate: (input: unknown) => run(input) },
       names: { query: async () => capNames() },
-    },
-    terminal: {
-      create: {
-        mutate: async () => ({
-          ok: true,
-          terminal: { id: 't1', title: 'zsh', exitCode: null, context: null },
-        }),
-      },
-      write: { mutate: async (input: unknown) => typed(input) },
     },
   },
 }))
@@ -488,6 +477,25 @@ test('A mail opens in Mail on its thread, an invite in Calendar on its day', asy
   ])
 })
 
+test("A web page opens in the system's browser, where the person is signed in", async () => {
+  const opened = vi.fn(async () => undefined)
+  const holi = window.holi
+  Object.assign(window, { holi: { ...holi, openExternal: opened } })
+  const p = payload({
+    now: [
+      item('github:pr1', { url: 'https://github.com/syv/holi/pull/1', title: 'A pull request' }),
+    ],
+  })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Open in your browser' }))
+  expect(opened).toHaveBeenCalledWith('https://github.com/syv/holi/pull/1')
+  Object.assign(window, { holi })
+})
+
 test('A chase writes to whom it waits on, the address found in the mail', async () => {
   capNames.mockReturnValue(['google.search'])
   const shown = vi.fn()
@@ -573,7 +581,7 @@ test('A conversation opens on how it was made, and copies the command that resum
   expect(await navigator.clipboard.readText()).toBe("cd '/w/flows' && claude --resume s1")
 })
 
-test('The sheet opens where an item came from: the conversation, resumed in a terminal', async () => {
+test('The sheet opens where an item came from: the conversation, in Dash or the Claude app', async () => {
   const p = payload({
     now: [item('chats:s1', { source: 'chats', kind: 'conversation', title: 'Mistral OCR' })],
   })
@@ -585,21 +593,18 @@ test('The sheet opens where an item came from: the conversation, resumed in a te
   )
   await userEvent.click(screen.getByRole('button', { name: 'Mistral OCR' }))
   const sheet = await screen.findByRole('dialog')
-  run.mockResolvedValueOnce({ command: "cd '/w/flows' && claude --resume s1" })
+  run.mockResolvedValueOnce({ in: 'claude' })
   // The header's, the first of the two: the card's own sits in the footer.
   await userEvent.click(within(sheet).getAllByRole('button', { name: 'Open the conversation' })[0]!)
+  // Main opens it, Dash or `claude://`: nothing of Holi's starts.
   await waitFor(() =>
-    expect(typed).toHaveBeenCalledWith({
+    expect(run).toHaveBeenCalledWith({
       remote: 'syv/vault',
-      id: 't1',
-      data: "cd '/w/flows' && claude --resume s1\r",
+      name: 'radar.conversation',
+      paramsJson: JSON.stringify({ id: 'chats:s1' }),
     }),
   )
-  expect(run).toHaveBeenCalledWith({
-    remote: 'syv/vault',
-    name: 'radar.resume',
-    paramsJson: JSON.stringify({ id: 'chats:s1' }),
-  })
+  expect(startAgent).not.toHaveBeenCalled()
 })
 
 test('A chase from a conversation writes from its card, and its sheet opens the conversation', async () => {

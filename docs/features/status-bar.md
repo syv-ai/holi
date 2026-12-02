@@ -81,11 +81,7 @@ agent's runtime reaches through `plugin-api.ts`. The renderer sees bytes (`termi
 `terminal:exit` pushes) and sends keystrokes and sizes over tRPC (`terminal.write`, `resize`), each
 naming the vault and the terminal; one about any other vault is dropped. **+** starts another
 shell, the picker chooses which is in front, and the trash kills the one in front; killing the
-last closes the panel. Opening the Terminal tab with none starts one. A part can run a command
-in a new shell, in front and with the panel open on it (`runInPanelTerminalAtom`, through
-`@/plugin-api`): the shell is made before the panel opens, so no empty one starts beside it, and
-the command is typed with its Enter, so it stays in the shell's history. Radar resumes a Claude
-Code conversation this way. Closing the panel keeps them;
+last closes the panel. Opening the Terminal tab with none starts one. Closing the panel keeps them;
 leaving the vault and quitting stop them (SIGHUP, then SIGKILL, through the same pid probe the
 agent's kill uses). An xterm built after its shell printed asks main for what it printed (the last
 256 KB) and drops the live pushes until that answer lands; main sends both down the one window

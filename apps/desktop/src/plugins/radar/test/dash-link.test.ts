@@ -1,7 +1,9 @@
 /**
  * A Dash task Radar starts for an item stays the item's: Radar remembers it,
  * and one click on the item afterwards opens that task rather than making
- * another, while a project or words of the person's own start a new one.
+ * another, while a project or words of the person's own start a new one. A
+ * conversation's card opens the conversation where it lives: its Dash task,
+ * or the Claude app on the session.
  */
 import { describe, expect, it } from 'vitest'
 import { radarCapabilities, type RadarCapabilityDeps } from '../main/capabilities'
@@ -22,7 +24,7 @@ const item = (over: Partial<Item> = {}): Item => ({
   ...over,
 })
 
-function setup(it: Item) {
+function setup(it: Item, onBranch: string | null = null) {
   const calls: unknown[][] = []
   const payload = { view: { now: [it], next: [], waiting: [], followUps: [], later: [] } }
   const caps = radarCapabilities({
@@ -40,11 +42,53 @@ function setup(it: Item) {
       },
       open: async (task: string) => void calls.push(['open', task]),
     },
+    conversationTask: async (session: string) => {
+      calls.push(['branch of', session])
+      return onBranch
+    },
+    openLink: async (url: string) => void calls.push(['link to', url]),
   } as unknown as RadarCapabilityDeps)
   const dash = (raw: unknown) =>
     caps['radar.dash'].run({} as never, caps['radar.dash'].params(raw) as never)
-  return { dash, calls }
+  const conversation = (raw: unknown) =>
+    caps['radar.conversation'].run({} as never, caps['radar.conversation'].params(raw) as never)
+  return { dash, conversation, calls }
 }
+
+const chat = (over: Partial<Item> = {}) =>
+  item({ id: 'chats:s1', signalId: 'chats:s1', source: 'chats', kind: 'conversation', ...over })
+
+describe('A conversation opened', () => {
+  it('opens the Dash task it is linked to', async () => {
+    const { conversation, calls } = setup(chat({ dash: { task: 'd1', state: 'working' } }))
+    expect(await conversation({ id: 'chats:s1' })).toEqual({ in: 'dash' })
+    expect(calls).toEqual([['open', 'd1']])
+  })
+
+  it("opens the Dash task on its branch, past a linked one that's finished", async () => {
+    const { conversation, calls } = setup(chat({ dash: { task: 'd1', state: 'finished' } }), 'd7')
+    expect(await conversation({ id: 'chats:s1' })).toEqual({ in: 'dash' })
+    expect(calls).toEqual([
+      ['branch of', 's1'],
+      ['open', 'd7'],
+    ])
+  })
+
+  it('opens the Claude app on the session when Dash has no task for it', async () => {
+    // A step it waits on is of the same session.
+    const { conversation, calls } = setup(chat({ id: 'chats:s1~0', signalId: 'chats:s1~0' }))
+    expect(await conversation({ id: 'chats:s1~0' })).toEqual({ in: 'claude' })
+    expect(calls).toEqual([
+      ['branch of', 's1'],
+      ['link to', 'claude://resume?session=s1'],
+    ])
+  })
+
+  it('is no answer for an item that is not a conversation', async () => {
+    const { conversation } = setup(item())
+    await expect(conversation({ id: 'mail:t1' })).rejects.toThrow('not a conversation')
+  })
+})
 
 describe('Dash on an item', () => {
   it('remembers the task it made, told the words the person wrote', async () => {

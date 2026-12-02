@@ -25,6 +25,7 @@ import {
 } from '../../../main/plugin-api'
 import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
 import { chaseWho } from '../shared/contact'
+import { claudeResumeUrl, sessionOf } from '../shared/progress'
 import { CLOSE_NOTE_LIMIT, CLOSE_WHYS, type CloseWhy } from '../shared/done-log'
 import { viewItems, type Item } from '../shared/rank'
 import { addProject, PROJECTS_FILE, PROJECTS_TEMPLATE } from '../shared/projects'
@@ -89,9 +90,10 @@ export interface RadarCapabilityDeps {
   /** The address in the person's mail that answers to a chase's `who`
    *  (`contact.ts`). */
   contact(who: string): Promise<{ name: string; email: string } | null>
-  /** The shell command that takes a conversation up again, or null when
-   *  Radar has no reading of it. */
-  resume(session: string): Promise<string | null>
+  /** The Dash task a conversation is about, by its branch, or null. */
+  conversationTask(session: string): Promise<string | null>
+  /** Open a link the renderer may not (`claude:`) in the system's app. */
+  openLink(url: string): Promise<void>
   /** Complete a task file (`tasks.update` to the vault's done status). */
   completeTask(path: string): Promise<void>
   taskFolder(): Promise<string>
@@ -419,19 +421,28 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       },
     }),
 
-    /** The command that takes a conversation's card back to the
-     *  conversation: Claude Code resuming it in its folder. */
-    'radar.resume': cap({
+    /** A conversation's card back to the conversation, where it lives: its
+     *  Dash task, opened in Dash, when there is one; else the Claude app on
+     *  the session. Main opens either: the renderer's `openExternal` takes
+     *  web pages and mail only. */
+    'radar.conversation': cap({
       doors: ['ui'],
       params: idParams,
-      run: async (_ctx, { id }) => {
+      run: async (_ctx, { id }): Promise<{ in: 'dash' | 'claude' }> => {
         const item = await itemOf(id)
-        const command =
-          item.source === 'chats' ? await deps.resume(item.signalId.replace(/^chats:/, '')) : null
-        if (command === null) {
-          throw new CapabilityError('NOT_FOUND', 'Radar has no conversation for this item')
+        if (item.source !== 'chats') {
+          throw new CapabilityError('NOT_FOUND', 'this item is not a conversation')
         }
-        return { command }
+        const session = sessionOf(item.signalId)
+        const linked =
+          item.dash !== undefined && item.dash.state !== 'finished' ? item.dash.task : null
+        const task = linked ?? (await deps.conversationTask(session))
+        if (task !== null) {
+          await inDash(() => deps.dash.open(task))
+          return { in: 'dash' }
+        }
+        await deps.openLink(claudeResumeUrl(session))
+        return { in: 'claude' }
       },
     }),
 

@@ -14,7 +14,7 @@ import { useEffect } from 'react'
 import type { TerminalContext, TerminalInfo } from '../../../main/terminal/terminals'
 import { trpc } from '@/lib/trpc'
 import { activeRemoteAtom } from '@/state/vaults'
-import { bottomPanelAtom, showPanelAtom } from '@/state/bottom-panel'
+import { bottomPanelAtom } from '@/state/bottom-panel'
 
 export type { TerminalContext, TerminalInfo }
 
@@ -153,26 +153,6 @@ export const createPanelTerminalAtom = atom(
     }
   },
 )
-
-/**
- * A new shell in the bottom panel, in front, that runs `command` as if typed:
- * how a part takes the person back to something that lives in a terminal
- * (Radar resuming a Claude Code conversation). The shell starts in the
- * vault's clone, so a command for elsewhere changes folder first. Made
- * before the panel opens, which would otherwise start an empty one. False
- * when no shell could start; the panel says why.
- */
-export const runInPanelTerminalAtom = atom(null, async (get, set, command: string) => {
-  const before = get(activePanelTerminalAtom)
-  await set(createPanelTerminalAtom)
-  const id = get(activePanelTerminalAtom)
-  if (id === null || id === before) return false
-  set(showPanelAtom, 'terminal')
-  const remote = get(activeRemoteAtom)
-  if (remote === null) return false
-  await trpc.terminal.write.mutate({ remote, id, data: `${command}\r` })
-  return true
-})
 
 /** A terminal's ×: stop its shell and forget it. */
 export const killPanelTerminalAtom = atom(null, async (get, set, id: string) => {
