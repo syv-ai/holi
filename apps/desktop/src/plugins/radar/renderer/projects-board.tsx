@@ -17,7 +17,7 @@
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { FolderKanban, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -77,10 +77,26 @@ const ZOOM_MAX = 1.5
 const clampZoom = (z: number): number =>
   Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : 1
 
+/** The nearest box around `el` that scrolls up and down: the page the
+ *  board sits on, since the board's own scroll area scrolls only sideways. */
+function scrollerY(el: Element): Element | null {
+  for (let at = el.parentElement; at !== null; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at)
+    if ((overflowY === 'auto' || overflowY === 'scroll') && at.scrollHeight > at.clientHeight) {
+      return at
+    }
+  }
+  return null
+}
+
 /** ⌘ + scroll (and a trackpad pinch, which arrives as a wheel with Ctrl)
- *  zooms the board: `ref` is the board, the zoom is its CSS `zoom`, so the
- *  scroll area measures the zoomed width. The spot under the pointer stays
- *  put. A plain scroll is left alone. */
+ *  zooms the board at the pointer: `ref` is the board, the zoom is its CSS
+ *  `zoom`, so the scroll areas measure the zoomed size. The spot under the
+ *  pointer stays put both ways: after the new zoom lays out, the board's
+ *  sideways scroll and the page's scroll down move by however far that spot
+ *  went, measured on what it is on. The zoom is set on the board at once, not only through React, so
+ *  the next wheel event of a quick pinch starts from it. A plain scroll is
+ *  left alone. */
 function useZoom(): {
   ref: React.RefObject<HTMLDivElement | null>
   zoom: number
@@ -91,8 +107,6 @@ function useZoom(): {
   const zoom = clampZoom(stored)
   const now = useRef(zoom)
   now.current = zoom
-  // The scroll to restore once the new zoom has laid out.
-  const [anchor, setAnchor] = useState<number | null>(null)
 
   useEffect(() => {
     const board = ref.current
@@ -104,24 +118,28 @@ function useZoom(): {
       const from = now.current
       const to = clampZoom(from * Math.exp(-e.deltaY * 0.002))
       if (to === from) return
-      const viewport = board.closest('[data-slot="scroll-area-viewport"]')
-      if (viewport !== null) {
-        const box = viewport.getBoundingClientRect()
-        const x = e.clientX - box.left
-        setAnchor(((viewport.scrollLeft + x) * to) / from - x)
-      }
+      // The spot under the pointer, as a share of what it is on: the card
+      // or line there, else the board. Text wraps a little differently at
+      // each zoom, so a share of the whole board would drift.
+      const on = e.target instanceof Element && board.contains(e.target) ? e.target : board
+      const before = on.getBoundingClientRect()
+      const fx = before.width === 0 ? 0 : (e.clientX - before.left) / before.width
+      const fy = before.height === 0 ? 0 : (e.clientY - before.top) / before.height
+      board.style.zoom = String(to)
+      now.current = to
+      // Where that spot is now, and how far it went.
+      const after = on.getBoundingClientRect()
+      const dx = after.left + fx * after.width - e.clientX
+      const dy = after.top + fy * after.height - e.clientY
+      const sideways = board.closest('[data-slot="scroll-area-viewport"]')
+      if (sideways !== null) sideways.scrollLeft += dx
+      const down = scrollerY(board)
+      if (down !== null) down.scrollTop += dy
       setStored(to)
     }
     board.addEventListener('wheel', onWheel, { passive: false })
     return () => board.removeEventListener('wheel', onWheel)
   }, [setStored])
-
-  useEffect(() => {
-    if (anchor === null) return
-    const viewport = ref.current?.closest('[data-slot="scroll-area-viewport"]')
-    if (viewport !== null && viewport !== undefined) viewport.scrollLeft = anchor
-    setAnchor(null)
-  }, [anchor])
 
   return { ref, zoom, reset: () => setStored(1) }
 }

@@ -905,6 +905,50 @@ test('a case starts minimized with its items folded in, and stays as it was left
   expect(within(column).queryByText('Login via Intra?')).toBeNull()
 })
 
+test('⌘ with the scroll wheel zooms at the pointer: the spot under it stays put both ways', () => {
+  localStorage.clear()
+  render(
+    <Provider
+      store={store(payload({ now: [item('a', { project: 'Memoctopus' })] }), 'overview', 'project')}
+    >
+      <RadarView />
+    </Provider>,
+  )
+  const board = screen.getByRole('group', { name: 'Projects' })
+  // jsdom lays nothing out: the board's sideways scroll area, and the page
+  // that scrolls down, with the board's box where the two scrolls put it.
+  const sideways = board.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+  const page = document.createElement('div')
+  page.style.overflowY = 'auto'
+  Object.defineProperty(page, 'scrollHeight', { value: 2000 })
+  Object.defineProperty(page, 'clientHeight', { value: 800 })
+  sideways.parentElement!.replaceWith(page)
+  page.append(sideways.parentElement!)
+  sideways.scrollLeft = 500
+  page.scrollTop = 300
+  board.getBoundingClientRect = () => {
+    const zoom = Number(board.style.zoom)
+    return {
+      left: 40 - sideways.scrollLeft,
+      top: 100 - page.scrollTop,
+      width: 2000 * zoom,
+      height: 1000 * zoom,
+    } as DOMRect
+  }
+  // The spot 860 px into the board and 500 down, under the pointer.
+  const spot = () => {
+    const box = board.getBoundingClientRect()
+    const zoom = Number(board.style.zoom)
+    return [box.left + 860 * zoom, box.top + 500 * zoom]
+  }
+  expect(spot()).toEqual([400, 300])
+  fireEvent.wheel(board, { deltaY: 200, metaKey: true, clientX: 400, clientY: 300 })
+  expect(Number(board.style.zoom)).toBeCloseTo(0.67, 2)
+  const [x, y] = spot()
+  expect(x).toBeCloseTo(400)
+  expect(y).toBeCloseTo(300)
+})
+
 test('⌘ with the scroll wheel zooms the board, and Reset zoom puts it back', async () => {
   localStorage.clear()
   render(
