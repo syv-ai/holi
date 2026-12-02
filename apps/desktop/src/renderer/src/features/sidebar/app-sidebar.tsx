@@ -152,7 +152,7 @@ export function AppSidebar({
                     />
                   </div>
                 </ResizablePanel>
-                <ResizableHandle variant="primary" />
+                <ResizableHandle variant="grip" />
                 <ResizablePanel id="sessions" minSize={96} className="min-h-0">
                   <div className="flex h-full min-h-0 flex-col overflow-hidden">
                     <agentsMode.sidebar />

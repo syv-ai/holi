@@ -15,15 +15,10 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   CheckIcon,
   CircleAlertIcon,
-  Columns2Icon,
   EllipsisVerticalIcon,
   FileTextIcon,
   PencilIcon,
-  PanelRightCloseIcon,
   PlusIcon,
-  RotateCcwIcon,
-  SquareSplitHorizontalIcon,
-  UngroupIcon,
   XIcon,
 } from 'lucide-react'
 
@@ -711,25 +706,21 @@ export function TabStrip({
               disabled={ws.active === null || (split !== null && split.views.length >= MAX_SPLIT)}
               onSelect={() => menuAct(splitActive)}
             >
-              <Columns2Icon aria-hidden="true" />
               Split view
               <DropdownMenuShortcut>⌘\</DropdownMenuShortcut>
             </DropdownMenuItem>
             {split !== null ? (
               <DropdownMenuItem onSelect={() => menuAct((w) => separate(w, split.id))}>
-                <UngroupIcon aria-hidden="true" />
                 Separate
                 <DropdownMenuShortcut>⇧⌘\</DropdownMenuShortcut>
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => menuAct(reopenClosed)}>
-              <RotateCcwIcon aria-hidden="true" />
               Reopen closed tab
               <DropdownMenuShortcut>⇧⌘T</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem disabled={count === 0} onSelect={() => menuClose({ kind: 'all' })}>
-              <XIcon aria-hidden="true" />
               Close all tabs
               <DropdownMenuShortcut>⌥⌘W</DropdownMenuShortcut>
             </DropdownMenuItem>
@@ -829,38 +820,26 @@ function EntryMenu({
           <ContextMenuLabel className="text-muted-foreground truncate text-xs font-normal">
             {member.title}
           </ContextMenuLabel>
-          <ContextMenuItem onSelect={() => onMoveOut(member.id)}>
-            <PanelRightCloseIcon aria-hidden="true" />
-            Move out of split
-          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => onMoveOut(member.id)}>Move out of split</ContextMenuItem>
           <ContextMenuItem onSelect={() => onReplace(member.id)}>
-            <PlusIcon aria-hidden="true" />
             Replace with New tab
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => onCloseMember(member.id)}>
-            <XIcon aria-hidden="true" />
             Close {member.title}
           </ContextMenuItem>
           <ContextMenuSeparator />
         </>
       ) : null}
       {split === null ? (
-        <ContextMenuItem onSelect={onOpenInSplit}>
-          <SquareSplitHorizontalIcon aria-hidden="true" />
-          Open in split view
-        </ContextMenuItem>
+        <ContextMenuItem onSelect={onOpenInSplit}>Open in split view</ContextMenuItem>
       ) : (
         <ContextMenuItem onSelect={onSeparate}>
-          <UngroupIcon aria-hidden="true" />
           Separate
           <ContextMenuShortcut>⇧⌘\</ContextMenuShortcut>
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
-      <ContextMenuItem onSelect={onClose}>
-        <XIcon aria-hidden="true" />
-        Close
-      </ContextMenuItem>
+      <ContextMenuItem onSelect={onClose}>Close</ContextMenuItem>
       <ContextMenuItem disabled={only} onSelect={onCloseOthers}>
         Close others
       </ContextMenuItem>
@@ -869,7 +848,6 @@ function EntryMenu({
       </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={onReopen}>
-        <RotateCcwIcon aria-hidden="true" />
         Reopen closed tab
         <ContextMenuShortcut>⇧⌘T</ContextMenuShortcut>
       </ContextMenuItem>
