@@ -10,6 +10,19 @@ type Flusher = () => Promise<void>
 export type BufferOwner = { remote: string; path: string }
 export type BufferScope = { remote: string | null; paths: ReadonlySet<string> }
 
+/** A flush failure tied to the buffer that could not be preserved. */
+export class BufferWriteError extends Error {
+  constructor(
+    readonly owner: BufferOwner,
+    operation: string,
+    cause: unknown,
+  ) {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    super(`Failed to ${operation} ${owner.path}: ${reason}`, { cause })
+    this.name = 'BufferWriteError'
+  }
+}
+
 /** The two ways a buffer can be asked to write itself. */
 interface Buffer {
   /** Unconditional (quit, vault switch, a rename, move or delete): losing
@@ -138,7 +151,7 @@ async function writeAll(
         await pick(b)()
       } catch (error) {
         if (b.owner !== undefined) {
-          throw new Error(`Failed to ${what} ${b.owner.path}`, { cause: error })
+          throw new BufferWriteError(b.owner, what, error)
         }
         throw error
       }
