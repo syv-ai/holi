@@ -70,10 +70,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
     trpc.files.unread
       .query({ remote })
       .then((paths) => {
-        if (
-          (store.get(unreadGenerationsAtom).get(remote) ?? 0) === asked &&
-          Array.isArray(paths)
-        )
+        if ((store.get(unreadGenerationsAtom).get(remote) ?? 0) === asked && Array.isArray(paths))
           store.set(putUnreadAtom, remote, paths)
       })
       .catch((error: unknown) => console.warn('[unread] load failed:', error))

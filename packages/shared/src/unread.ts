@@ -63,18 +63,23 @@ export function reconcileUnread(
 ): string[] {
   const moved = new Map(
     changes
-      .filter((change): change is Extract<PulledFileChange, { kind: 'renamed' }> =>
-        change.kind === 'renamed',
+      .filter(
+        (change): change is Extract<PulledFileChange, { kind: 'renamed' }> =>
+          change.kind === 'renamed',
       )
       .map(({ from, path }) => [from, path]),
   )
   const deleted = new Set(
     changes.filter((change) => change.kind === 'deleted').map((change) => change.path),
   )
-  return [...new Set(unread.flatMap((path) => {
-    if (deleted.has(path)) return []
-    return [moved.get(path) ?? path]
-  }))].sort()
+  return [
+    ...new Set(
+      unread.flatMap((path) => {
+        if (deleted.has(path)) return []
+        return [moved.get(path) ?? path]
+      }),
+    ),
+  ].sort()
 }
 
 /** Every folder above an unread file: a closed folder shows that something

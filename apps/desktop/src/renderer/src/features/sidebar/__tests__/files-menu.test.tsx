@@ -263,7 +263,7 @@ test('unread files and closed folders expose their status to assistive technolog
   })
   expect(
     await screen.findByRole('treeitem', {
-      name: 'brief, unread, changed since you last looked',
+      name: 'brief.md, unread, changed since you last looked',
     }),
   ).toBeInTheDocument()
 

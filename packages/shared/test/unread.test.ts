@@ -53,11 +53,14 @@ describe('markRead', () => {
 describe('reconcileUnread', () => {
   it('carries marks through local moves and drops local deletions without marking edits', () => {
     expect(
-      reconcileUnread(['a.md', 'folder/b.md', 'c.md'], [
-        { kind: 'renamed', from: 'a.md', path: 'folder/a.md' },
-        { kind: 'deleted', path: 'c.md' },
-        { kind: 'changed', path: 'folder/b.md' },
-      ]),
+      reconcileUnread(
+        ['a.md', 'folder/b.md', 'c.md'],
+        [
+          { kind: 'renamed', from: 'a.md', path: 'folder/a.md' },
+          { kind: 'deleted', path: 'c.md' },
+          { kind: 'changed', path: 'folder/b.md' },
+        ],
+      ),
     ).toEqual(['folder/a.md', 'folder/b.md'])
   })
 })
