@@ -19,6 +19,7 @@ import { DocumentFind } from './document-find'
 import { AGENT_MARKER, DocumentMarkdown } from './markdown'
 import { MultiCursor } from './multi-cursor'
 import { WikiLink } from './wiki-link'
+import { MemberMention } from './member-mention'
 import { MermaidCodeBlock } from './rich-text/mermaid-code-block'
 import { FootnoteDefinition, FootnoteList, FootnoteReference } from './footnotes'
 import { DocumentCaption, DocumentFigure, renderImageMarkdown } from './rich-text/document-figure'
@@ -188,6 +189,32 @@ const HtmlBlock = Node.create({
   },
 })
 
+/** The rich-text block's preset as markdown can say it. */
+const noteTextExtensions = (placeholder: string) =>
+  createRichTextExtensions({ placeholder }).filter((extension) => extension.name !== 'textAlign')
+
+/**
+ * What a note field runs (`NoteField`): a document's text, wiki-links and
+ * markdown codec, and `@` for a vault member, without its blocks (tables,
+ * images, diagrams, footnotes), its slash menu or its agent. What it writes is
+ * what the same text in a note would.
+ */
+export function createNoteFieldExtensions({
+  placeholder,
+  members,
+}: {
+  placeholder: string
+  members: () => readonly string[]
+}) {
+  return [
+    ...noteTextExtensions(placeholder),
+    // A field has no page to open a link beside; the chip is only written.
+    WikiLink,
+    MemberMention.configure({ members }),
+    DocumentMarkdown,
+  ]
+}
+
 export function createDocumentExtensions({
   folder,
   placeholder,
@@ -205,8 +232,7 @@ export function createDocumentExtensions({
   promptContainer?: HTMLElement | null
 }) {
   return [
-    ...createRichTextExtensions({ placeholder })
-      .filter((extension) => extension.name !== 'textAlign')
+    ...noteTextExtensions(placeholder)
       // Endnotes already contain editable content. Focusing a
       // reference must not append body content after the footnotes.
       .map((extension) =>

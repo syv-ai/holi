@@ -8,6 +8,7 @@ import {
   useAgentService,
 } from '@/plugin-api'
 import { useStore } from 'jotai'
+import { googleAccountRevisionAtom } from '../account'
 import { googleCap } from '../google-cap'
 import type { MailAttachment } from '../mail-types'
 import { buildAttachmentPrompt } from '../summarize-prompt'
@@ -39,6 +40,7 @@ export interface AttachmentActions {
 export function useAttachmentActions(): AttachmentActions {
   const remote = useAtomValue(activeRemoteAtom)
   const revision = useAtomValue(activeRemoteRevisionValueAtom)
+  const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const snapshot = useAtomValue(snapshotAtom)
   const store = useStore()
   const openDocument = useSetAtom(openDocumentAtom)
@@ -50,15 +52,16 @@ export function useAttachmentActions(): AttachmentActions {
     if (
       remote === null ||
       store.get(activeRemoteAtom) !== remote ||
-      store.get(activeRemoteRevisionValueAtom) !== revision
+      store.get(activeRemoteRevisionValueAtom) !== revision ||
+      store.get(googleAccountRevisionAtom) !== accountRevision
     )
-      throw new Error('The active vault changed while saving the attachment.')
+      throw new Error('The active vault or Google account changed while saving the attachment.')
     return remote
   }
 
   async function save({ messageId, index, attachment }: AttachmentRef): Promise<string> {
     const currentRemoteAtStart = currentRemote()
-    const key = `${currentRemoteAtStart}\n${messageId}\n${index}`
+    const key = `${currentRemoteAtStart}\n${accountRevision}\n${messageId}\n${index}`
     const known = saved.current.get(key)
     if (
       known !== undefined &&
