@@ -88,6 +88,16 @@ same path as ⌘Q first: the plugins' quit questions (a busy agent session asks)
 that flushes, commits and pushes the vault, and only then `quitAndInstall`. Declining the question
 keeps Holi open and the update ready.
 
+**Unconfirmed cleanup keeps Holi open.** Ordinary quit and update restart share a
+single-use shutdown authorization. If teardown fails after some plugins stop, a
+native notice explains that features may be unavailable and cleanup is unconfirmed.
+**Keep Holi open** preserves the window; **Copy diagnostics** copies bounded,
+credential-redacted nested causes for investigation. Preserve editor work and check
+affected local files and processes before trying quit again. Holi neither force-exits
+nor reactivates plugins or resets ownership latches; restarting is not a proven
+repair. MDX admission stays paused after uncertain teardown, and the updater never
+installs without confirmed cleanup.
+
 **Where you meet it.** The account menu (the avatar at the sidebar's foot) gains an **Updates**
 group only when there is something to do, and the avatar a dot in the brand colour while it does:
 **Restart to update** when an update is ready, try again when a download failed, the skills offer,
