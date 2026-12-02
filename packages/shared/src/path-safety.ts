@@ -93,6 +93,22 @@ export function isLocalOnlyPath(path: string): boolean {
 }
 
 /**
+ * What Keep in vault renames a local file to, so it syncs: its name without
+ * the `.local.` marker (`attachments/report.local.pdf` is
+ * `attachments/report.pdf`). Null when the marker in its name is not what
+ * keeps it local: there is none, a folder above it carries one, or it is a
+ * secret file, which stays local whatever it is called.
+ */
+export function keptInVaultPath(path: string): string | null {
+  const slash = path.lastIndexOf('/')
+  const folder = path.slice(0, Math.max(slash, 0))
+  const name = path.slice(slash + 1)
+  if (!/\.local\./.test(name) || isLocalOnlyPath(folder) || isSecretPath(path)) return null
+  const kept = `${path.slice(0, slash + 1)}${name.replace(/\.local(?=\.)/g, '')}`
+  return isLocalOnlyPath(kept) ? null : kept
+}
+
+/**
  * The `.gitignore` lines corresponding, exactly, to `isLocalOnlyPath`.
  *
  * **These two must not drift, which is why they live together.** The sync

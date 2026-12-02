@@ -39,6 +39,7 @@ const useAccountMock = vi.fn()
 const disconnectVaultMock = vi.fn()
 const removeAccountMock = vi.fn()
 const setClientMock = vi.fn()
+const saveAttachmentMock = vi.fn()
 let accountSub = 'a'
 let accountBinding = 1
 let toastSequence = 0
@@ -127,6 +128,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
       throw new Error('Google account changed')
     return respondMock(remote, target)
   },
+  saveAttachment: (p) => saveAttachmentMock(p),
   'mark-read': (p) => markReadMock(p),
   star: (p) => starMock(p),
   mailMarkerAnnotations: (p) => mailMarkersMock(p),
@@ -541,11 +543,20 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
     within(collapsedMessage.closest('article')!).queryByRole('button', { name: /^q2\.xlsx/ }),
   ).toBeNull()
 
-  // This message's attachment comes before its HTML body and opens the thread in Gmail.
+  // This message's attachment comes before its HTML body. Pressing it saves it
+  // into the vault by its place in the message; its menu opens the thread in Gmail.
   const expandedMessage = frame.closest('article')!
   const attachment = within(expandedMessage).getByRole('button', { name: /^q2\.xlsx/ })
   expect(attachment.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  saveAttachmentMock.mockResolvedValueOnce({ path: 'attachments/q2.local.xlsx' })
   await user.click(attachment)
+  expect(saveAttachmentMock).toHaveBeenCalledWith({
+    messageId: 'm2',
+    index: 0,
+    filename: 'q2.xlsx',
+  })
+  await user.click(within(expandedMessage).getByRole('button', { name: 'More for q2.xlsx' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Open in Gmail' }))
   expect(openExternal).toHaveBeenCalledWith('https://mail.google.com/x')
 })
 
