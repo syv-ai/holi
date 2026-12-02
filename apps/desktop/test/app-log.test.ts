@@ -119,20 +119,23 @@ describe('console capture', () => {
             ),
           })
         : makeOuter(depth - 1)
-    const outer = makeOuter(500)
-    Error.stackTraceLimit = previousLimit
-    const target = fakeConsole()
-    const log = createAppLog()
-    captureConsole(log, target)
+    try {
+      const outer = makeOuter(500)
+      const target = fakeConsole()
+      const log = createAppLog()
+      captureConsole(log, target)
 
-    target.error(outer)
+      target.error(outer)
 
-    const output = log
-      .entries()
-      .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
-      .join('\n')
-    expect(output).toContain('leaf diagnostic')
-    expect(output).toContain('sibling diagnostic')
+      const output = log
+        .entries()
+        .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
+        .join('\n')
+      expect(output).toContain('leaf diagnostic')
+      expect(output).toContain('sibling diagnostic')
+    } finally {
+      Error.stackTraceLimit = previousLimit
+    }
   })
 
   it('exposes bounded diagnostics for cycles, wide aggregates, and primitive causes', () => {
@@ -190,6 +193,105 @@ describe('console capture', () => {
     expect(
       log.entries().every((entry) => `${entry.message}\n${entry.detail ?? ''}`.length <= 8000),
     ).toBe(true)
+  })
+
+  it('preserves scope and user context before bounded nested diagnostics', () => {
+    const nested = new Error('useful nested message') as Error & { code?: string }
+    nested.code = 'E_OFFLINE'
+    const outer = new Error('outer', { cause: nested })
+    const log = createAppLog()
+    const target = fakeConsole()
+    captureConsole(log, target)
+
+    target.error('[plugins] starting failed:', outer)
+
+    const entry = log.entries()[0]!
+    const output = `${entry.scope} ${entry.message}\n${entry.detail ?? ''}`
+    expect(entry.scope).toBe('plugins')
+    expect(output.indexOf('[plugins]')).toBeLessThan(output.indexOf('useful nested message'))
+    expect(output).toContain('E_OFFLINE')
+    expect(output).toContain('starting failed:')
+  })
+
+  it('keeps bounded sibling causes visible when another primitive cause is huge', () => {
+    const huge = new Error('first', { cause: 'x'.repeat(100_000) })
+    const useful = new Error('meaningful sibling')
+    const aggregate = new AggregateError([huge, useful], 'combined')
+    const output = formatAppLogDiagnostic(aggregate)
+
+    expect(output).toContain('meaningful sibling')
+    expect(output).toContain('[error diagnostics truncated]')
+    expect(output.length).toBeLessThanOrEqual(8000)
+  })
+
+  it('scrubs each error field before clipping its bounded summary', () => {
+    const error = new Error(
+      `${'x'.repeat(170)} PASSWORD=${'syntheticSecret'.repeat(3)}`,
+    ) as Error & { code?: string }
+    error.code = 'E_VISIBLE'
+    const output = formatAppLogDiagnostic(error)
+
+    expect(output).not.toContain('syntheticSecret')
+    expect(output).toContain('E_VISIBLE')
+  })
+
+  it('does not invoke custom inspection, JSON, or accessor hooks in captured copies', () => {
+    const error = new Error('safe') as Error & { cause?: unknown }
+    let hooks = 0
+    Object.defineProperty(error, 'cause', {
+      get() {
+        hooks++
+        throw new Error('hostile getter')
+      },
+    })
+    Object.defineProperty(error, 'toJSON', {
+      value() {
+        hooks++
+        throw new Error('hostile json')
+      },
+    })
+    Object.defineProperty(error, Symbol.for('nodejs.util.inspect.custom'), {
+      value() {
+        hooks++
+        throw new Error('hostile inspect')
+      },
+    })
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+    const jsonValue = {
+      toJSON() {
+        hooks++
+        throw new Error('hostile json value')
+      },
+    }
+    target.error('%j %s', jsonValue, error)
+
+    expect(hooks).toBe(0)
+    expect(log.entries()[0]?.message).toContain('Error: safe')
+  })
+
+  it('forwards the exact original argument references once with the target binding', () => {
+    const target = fakeConsole()
+    const error = new Error('identity')
+    const args = ['%s %j', error, { toJSON: () => 'json' }]
+    let calls = 0
+    let receiver: unknown
+    let forwarded: unknown[] = []
+    target.error = function (this: unknown, ...received: unknown[]) {
+      calls++
+      receiver = this
+      forwarded = received
+    } as typeof target.error
+    captureConsole(createAppLog(), target)
+
+    target.error(...args)
+
+    expect(calls).toBe(1)
+    expect(receiver).toBe(target)
+    expect(forwarded[0]).toBe(args[0])
+    expect(forwarded[1]).toBe(error)
+    expect(forwarded[2]).toBe(args[2])
   })
 
   it('does not log what the log itself prints while writing', () => {
