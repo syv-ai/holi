@@ -80,11 +80,20 @@ vi.mock('@/lib/trpc', () => ({
   trpc: {
     notes: {
       read: {
-        query: ({ path }: { path: string }) =>
-          readOverride ? readOverride() : Promise.resolve(files.get(path) ?? ''),
+        query: ({ path }: { path: string }) => {
+          if (readOverride) return readOverride()
+          const text = files.get(path)
+          return text === undefined
+            ? Promise.reject(
+                Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' }),
+              )
+            : Promise.resolve(text)
+        },
       },
       write: {
-        mutate: async (input: { path: string; text: string }) => {
+        mutate: async (input: { path: string; text: string; mustExist?: boolean }) => {
+          if (input.mustExist && !files.has(input.path))
+            throw Object.assign(new Error(`File not found: ${input.path}`), { code: 'NOT_FOUND' })
           await write(input)
           files.set(input.path, input.text)
           return { ok: true }
@@ -238,6 +247,73 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => (resolve = done))
   return { promise, resolve }
 }
+
+test('a clean flush does not retry a failed retained-document reload', async () => {
+  open('# Plan\n')
+  await editorBox()
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk('# Plan\n', '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  await act(() => flushAllBuffers())
+  expect(write).not.toHaveBeenCalled()
+})
+
+test('dirty reload recovery keeps local text and retries with the latest frontmatter', async () => {
+  open('---\ntitle: Old\n---\n\nPlan\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  const latest = '---\ntitle: Updated\nstatus: doing\n---\n\nPlan\n'
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(latest, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'metadata temporarily unavailable' },
+  })
+  expect(editor.getMarkdown()).toContain('local draft')
+  readOverride = () => Promise.resolve(latest)
+  await act(async () => userEvent.setup().click(screen.getByRole('button', { name: 'Retry' })))
+  await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
+  expect(files.get(PATH)).toContain('title: Updated')
+  expect(files.get(PATH)).toContain('status: doing')
+})
+
+test('copy and cancel preserve a failed document draft; confirmed discard closes without saving', async () => {
+  const original = '---\ntitle: Keep metadata\n---\n\nPlan\n'
+  store.set(openTabAtom, { kind: 'doc', path: PATH })
+  const view = open(original)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  readOverride = () => Promise.reject(new Error('File not found'))
+  changeOnDisk(original, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  writeText.mockRejectedValueOnce(new Error('clipboard unavailable'))
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  expect(navigator.clipboard.writeText).toBe(writeText)
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Markdown' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  expect(editor.getMarkdown()).toContain('local draft')
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Markdown' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('title: Keep metadata'))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('local draft'))
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(editor.getMarkdown()).toContain('local draft')
+  expect(screen.getByRole('textbox', { name: 'Plan document' })).toBeInTheDocument()
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).not.toContain(PATH))
+  expect(files.get(PATH)).toBe(original)
+  expect(write).not.toHaveBeenCalled()
+  view.unmount()
+})
 
 test('relative markdown links open the vault note and request its heading', async () => {
   const target = 'materials/note.md'
@@ -689,8 +765,8 @@ test.each([
   const box = await editorBox(TASK_PATH)
   act(() => (box as WithEditor).editor.commands.insertContent('Pending edit'))
   await user.click(screen.getByRole('button', { name: 'Done' }))
-  const error = await screen.findByRole('alert')
-  expect(within(error).getByText('Could not finish editing')).toBeVisible()
+  const errorTitle = await screen.findByText('Could not finish editing')
+  const error = errorTitle.closest('[role="alert"]') as HTMLElement
   expect(within(error).getByText(cause)).toBeVisible()
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
   expect((box as WithEditor).editor.getText()).toContain('Pending edit')
@@ -1259,6 +1335,7 @@ test('nested quoted headings do not copy a preceding top-level heading link', as
 
 test('does not offer heading links for a non-linkable document', async () => {
   const view = open('# Plan\n')
+  files.set('notes/Plan.local.md', '# Local plan\n')
   await editorBox()
   view.rerender(
     <Provider store={store}>
@@ -1471,7 +1548,9 @@ test('a failed metadata read blocks stale writes and the next flush retries it',
     store.set(snapshotAtom, taskSnapshot(after))
     await Promise.resolve()
   })
-  await expect(act(() => flushAllBuffers())).rejects.toThrow('metadata unavailable')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'metadata unavailable' },
+  })
   expect(write).not.toHaveBeenCalled()
   readOverride = vi.fn().mockResolvedValue(after)
   await act(() => flushAllBuffers())
@@ -1550,7 +1629,9 @@ test('flush retries a rejected autosave and propagates a persistent write failur
   await act(() => new Promise((resolve) => setTimeout(resolve, 650)))
   expect(write).toHaveBeenCalledTimes(1)
   write.mockRejectedValueOnce(new Error('still offline'))
-  await expect(act(() => flushAllBuffers())).rejects.toThrow('still offline')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'still offline' },
+  })
   expect(write).toHaveBeenCalledTimes(2)
 })
 

@@ -47,13 +47,30 @@ const TWO = 'notes/two.md'
 const REMOTE = 'owner/repo'
 const TEXT = '# Note\n\nFirst passage\n\nSecond passage\n'
 const disk = new Map<string, string>()
-const read = vi.fn(
-  async ({ remote, path }: { remote: string; path: string }) =>
-    disk.get(`${remote}:${path}`) ?? TEXT,
+const read = vi.fn(async ({ remote, path }: { remote: string; path: string }) => {
+  const text = disk.get(`${remote}:${path}`)
+  if (text !== undefined) return text
+  throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+})
+const write = vi.fn(
+  async ({
+    remote,
+    path,
+    text,
+    mustExist,
+  }: {
+    remote: string
+    path: string
+    text: string
+    mustExist?: boolean
+  }) => {
+    const key = `${remote}:${path}`
+    if (mustExist && !disk.has(key))
+      throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+    disk.set(key, text)
+    return { ok: true }
+  },
 )
-const write = vi.fn(async (_input: { remote: string; path: string; text: string }) => ({
-  ok: true,
-}))
 const move = vi.fn(async (input: { moves: { from: string; to: string }[] }) => {
   for (const pair of input.moves) {
     const text = disk.get(`${REMOTE}:${pair.from}`)
@@ -155,11 +172,16 @@ const { AppShell } = await import('@/features/shell/app-shell')
 
 beforeEach(() => {
   disk.clear()
-  read
-    .mockReset()
-    .mockImplementation(async ({ remote, path }) => disk.get(`${remote}:${path}`) ?? TEXT)
-  write.mockReset().mockImplementation(async ({ remote, path, text }) => {
-    disk.set(`${remote}:${path}`, text)
+  read.mockReset().mockImplementation(async ({ remote, path }) => {
+    const text = disk.get(`${remote}:${path}`)
+    if (text !== undefined) return text
+    throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+  })
+  write.mockReset().mockImplementation(async ({ remote, path, text, mustExist }) => {
+    const key = `${remote}:${path}`
+    if (mustExist && !disk.has(key))
+      throw Object.assign(new Error(`File not found: ${path}`), { code: 'NOT_FOUND' })
+    disk.set(key, text)
     return { ok: true }
   })
   move.mockReset().mockImplementation(async (input) => {
@@ -188,10 +210,14 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.useRealTimers()
+  Reflect.deleteProperty(window, 'holi')
 })
 
 function fixture(paths = [ONE, TWO], strict = false) {
   const store = createStore()
+  for (const path of paths) {
+    if (!disk.has(`${REMOTE}:${path}`)) disk.set(`${REMOTE}:${path}`, TEXT)
+  }
   store.set(vimCodeEditingAtom, false)
   store.set(activeRemoteAtom, REMOTE)
   store.set(openedRemoteAtom, REMOTE)
@@ -261,6 +287,90 @@ function passage(ed: Editor) {
 async function openActions() {
   await userEvent.setup().click(within(host()).getByRole('button', { name: 'Document actions' }))
 }
+
+test('a deleted retained note does not block closing another dirty note', async () => {
+  const store = fixture()
+  const first = await editor(ONE)
+  select(store, TWO)
+  const second = await editor(TWO)
+  select(store, ONE)
+  vi.useFakeTimers()
+  act(() => first.commands.insertContentAt(first.state.doc.content.size, ' retained draft'))
+  write.mockRejectedValueOnce(new Error('temporarily offline'))
+  await act(async () => {
+    select(store, TWO)
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+  })
+  expect(write).toHaveBeenCalledTimes(1)
+  expect(write.mock.calls[0]?.[0].path).toBe(ONE)
+  act(() => {
+    disk.delete(`${REMOTE}:${ONE}`)
+    store.set(snapshotAtom, (snapshot) => ({
+      ...snapshot,
+      docs: snapshot.docs.filter((doc) => doc.path !== ONE),
+    }))
+  })
+  act(() => second.commands.insertContentAt(second.state.doc.content.size, ' second draft'))
+  const pendingWrite = deferred<{ ok: boolean }>()
+  write.mockImplementationOnce(() => pendingWrite.promise)
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Close two' }))
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+  })
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(write.mock.calls[1]?.[0].path).toBe(TWO)
+  expect(store.get(shellWorkspaceAtom).entries).toContain(TWO)
+  await act(async () => {
+    pendingWrite.resolve({ ok: true })
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve()
+  })
+  expect(store.get(shellWorkspaceAtom).entries).not.toContain(TWO)
+  expect(disk.has(`${REMOTE}:${ONE}`)).toBe(false)
+  expect(write.mock.calls.map(([input]) => input.path)).toEqual([ONE, TWO])
+  expect(host(ONE).querySelector('.tiptap')).toBe(first.view.dom)
+  expect(first.getMarkdown()).toContain('retained draft')
+})
+
+test.each(['tab strip', 'native menu command'])(
+  'a failed %s close keeps the dirty document open and offers recovery',
+  async (route) => {
+    const errorToast = vi.spyOn(toast, 'error')
+    let menuCommand: (id: string) => void = () => {}
+    if (route === 'native menu command') {
+      const listeners = new Set<(id: string) => void>()
+      Object.defineProperty(window, 'holi', {
+        configurable: true,
+        value: {
+          menu: {
+            onCommand: (listener: (id: string) => void) => {
+              listeners.add(listener)
+              return () => listeners.delete(listener)
+            },
+          },
+        },
+      })
+      menuCommand = (id) => listeners.forEach((listener) => listener(id))
+    }
+    const store = fixture()
+    const one = await editor(ONE)
+    act(() => one.commands.insertContentAt(one.state.doc.content.size, ' retained draft'))
+    write.mockRejectedValueOnce(new Error('disk full'))
+    if (route === 'tab strip') {
+      fireEvent.click(screen.getByRole('button', { name: 'Close one' }))
+    } else {
+      menuCommand('tab.close')
+    }
+    await waitFor(() => expect(errorToast).toHaveBeenCalled())
+    expect(store.get(shellWorkspaceAtom).entries).toContain(ONE)
+    expect(await editor(ONE)).toBe(one)
+    expect(one.getMarkdown()).toContain('retained draft')
+    expect(errorToast).toHaveBeenCalledWith(
+      expect.stringContaining(ONE),
+      expect.objectContaining({ description: expect.stringContaining('disk full') }),
+    )
+  },
+)
 
 test('upgrading a note preserves source text and transitions its retained tab to CodeMirror', async () => {
   const source = "---\ntitle: Source\n---\n\nimport Thing from 'thing'\n\n<Thing />  \n"
@@ -1028,6 +1138,7 @@ test('task field portals close in the background and their project, label and es
 
 test('Done awaiting a save never closes a task after leaving and returning', async () => {
   const taskPath = 'tasks/task.work.md'
+  disk.set(`${REMOTE}:${taskPath}`, '---\nstatus: todo\n---\n\n# Work\n')
   const store = fixture([taskPath, TWO])
   const task = await editor(taskPath)
   act(() => task.commands.insertContent('pending edit'))
