@@ -132,7 +132,9 @@ export function createUpdater(deps: {
     autoUpdater.on('download-progress', (p: ProgressInfo) =>
       apply({ type: 'progress', percent: p.percent }),
     )
-    autoUpdater.on('update-downloaded', () => apply({ type: 'downloaded' }))
+    autoUpdater.on('update-downloaded', (info: UpdateInfo) =>
+      apply({ type: 'downloaded', version: info.version }),
+    )
     autoUpdater.on('error', (err: Error) => apply({ type: 'error', message: err.message }))
 
     // A laptop shut for a week notices on the way back, not hours later;
@@ -195,8 +197,10 @@ export function createUpdater(deps: {
         console.error('[updates] teardown before install failed:', err)
         go = true
       }
-      if (!go || switching || status.state !== 'ready' || installChannel !== status.channel)
-        return false
+      // A check during the teardown may have found a newer release and left
+      // `ready`. The teardown has run, so install anyway: electron-updater
+      // installs its latest finished download, and reports it if none is left.
+      if (!go || switching || installChannel !== status.channel) return false
       return quitAndInstall()
     },
     setChannel(channel) {
