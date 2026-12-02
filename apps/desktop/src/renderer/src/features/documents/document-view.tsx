@@ -677,7 +677,7 @@ function DocumentEditor({
           : editor && !editor.isDestroyed
             ? editor.getMarkdown()
             : splitDocument(lastText.current).body
-        if (bodyDirty.current || metadataDirty.current) {
+        if (dirty.current || metadataDirty.current) {
           await write(joinDocument(head.current, bodyToWrite), true)
           metadataDirty.current = false
         }
