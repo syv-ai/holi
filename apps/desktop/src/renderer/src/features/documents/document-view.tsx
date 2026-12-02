@@ -58,6 +58,8 @@ import {
 } from '@/features/documents/rich-text/rich-text-table'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
 import {
   Dialog,
   DialogContent,
@@ -86,7 +88,7 @@ import { agentProviderSettingAtom } from '@/state/settings'
 import { claimsAtom } from '@/state/plugins'
 import { activeVaultSettingsAtom, useAppSetting } from '@/state/settings'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { closeTab, entryOf, focusedTab } from '@/state/shell-workspace'
+import { closeTab, entryOf, focusedTab, type ShellWorkspace } from '@/state/shell-workspace'
 import { tabKey, tabPath } from '@/state/tab-descriptor'
 import { activeRemoteAtom, moveNotesAtom, snapshotAtom } from '@/state/vaults'
 
@@ -311,6 +313,15 @@ function DocumentEditor({
   const upgrades = useAtomValue(documentUpgradesAtom)
   const upgradePending = upgrades.has(path)
   const [saveState, setSaveState] = useState<SaveState>('saved')
+  const [saveFailure, setSaveFailure] = useState<{
+    operation: 'read' | 'write'
+    message: string
+  } | null>(null)
+  const [discardIntent, setDiscardIntent] = useState<{
+    remote: string
+    workspace: ShellWorkspace
+  } | null>(null)
+  const discardRequested = useRef(false)
   const [donePending, setDonePending] = useState(false)
   const upgradeInFlight = useRef(false)
   const [doneError, setDoneError] = useState<string | null>(null)
@@ -595,13 +606,20 @@ function DocumentEditor({
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const done = writing.current
       .then(async () => {
+        if (discardRequested.current || !capturedDirty) return
         if (reloadFailed.current) {
           const failed = reloadPending.current
-          const text = await trpc.notes.read.query({ remote, path })
-          if (reloadPending.current === failed) {
-            head.current = splitDocument(text).head
-            reloadFailed.current = false
-            reloadPending.current = Promise.resolve()
+          try {
+            const text = await trpc.notes.read.query({ remote, path })
+            if (reloadPending.current === failed) {
+              head.current = splitDocument(text).head
+              reloadFailed.current = false
+              reloadPending.current = Promise.resolve()
+              setSaveFailure(null)
+            }
+          } catch (error) {
+            setSaveFailure({ operation: 'read', message: errorMessage(error) })
+            throw error
           }
         }
         let pending: Promise<void>
@@ -610,7 +628,7 @@ function DocumentEditor({
           await pending
         } while (pending !== reloadPending.current)
         // A clean snapshot has no local work to restore over a newer disk body.
-        if (capturedDirty) await write(joinDocument(head.current, body), true)
+        if (!discardRequested.current) await write(joinDocument(head.current, body), true)
       })
       .catch((error: unknown) => {
         setSaveState('error')
@@ -636,8 +654,9 @@ function DocumentEditor({
     }
     setSaveState('saving')
     try {
-      await trpc.notes.write.mutate({ remote, path, text })
+      await trpc.notes.write.mutate({ remote, path, text, mustExist: true })
       lastText.current = text
+      setSaveFailure(null)
       dirty.current =
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
@@ -646,8 +665,74 @@ function DocumentEditor({
       if (mounted.current) placeRef.current()
     } catch (error) {
       setSaveState('error')
+      setSaveFailure({ operation: 'write', message: errorMessage(error) })
       throw error
     }
+  }
+
+  function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  async function retrySaveFailure() {
+    if (saveFailure?.operation === 'read') {
+      try {
+        const text = await trpc.notes.read.query({ remote, path })
+        const latest = splitDocument(text)
+        head.current = latest.head
+        lastText.current = text
+        reloadFailed.current = false
+        reloadPending.current = Promise.resolve()
+        setSaveFailure(null)
+        if (dirty.current) await saveRef.current()
+        else setSaveState('saved')
+      } catch (error) {
+        setSaveFailure({ operation: 'read', message: errorMessage(error) })
+      }
+      return
+    }
+    await saveRef.current().catch(() => undefined)
+  }
+
+  async function copyMarkdown() {
+    try {
+      await navigator.clipboard.writeText(markdown())
+    } catch (error) {
+      toast.error('Could not copy Markdown.', { description: errorMessage(error) })
+    }
+  }
+
+  async function discardAndClose() {
+    const intent = discardIntent
+    if (
+      !intent ||
+      store.get(activeRemoteAtom) !== intent.remote ||
+      store.get(shellWorkspaceAtom) !== intent.workspace ||
+      entryOf(intent.workspace, tabKey({ kind: 'doc', path })) === null
+    )
+      return false
+
+    discardRequested.current = true
+    window.clearTimeout(saveTimer.current)
+    saveTimer.current = undefined
+    dirty.current = false
+    await writing.current
+    if (
+      store.get(activeRemoteAtom) !== intent.remote ||
+      store.get(shellWorkspaceAtom) !== intent.workspace ||
+      entryOf(store.get(shellWorkspaceAtom), tabKey({ kind: 'doc', path })) === null
+    ) {
+      discardRequested.current = false
+      dirty.current = true
+      return false
+    }
+    sawText(remote, path, lastText.current)
+    store.set(shellWorkspaceAtom, (workspace) =>
+      workspace === intent.workspace
+        ? closeTab(workspace, tabKey({ kind: 'doc', path }))
+        : workspace,
+    )
+    return true
   }
 
   /** The latest `save`, for the flush, which outlives the render that made it. */
@@ -672,8 +757,9 @@ function DocumentEditor({
               !lockedRef.current,
           )
         },
+        { remote, path },
       ),
-    [editor, applyEditorEditability],
+    [editor, applyEditorEditability, remote, path],
   )
 
   // Leaving the document writes what is pending, and leaves what it showed
@@ -713,18 +799,24 @@ function DocumentEditor({
         if (reloadPending.current === reload) head.current = splitDocument(text).head
         return
       }
-      if (text === lastText.current) return
+      if (text === lastText.current) {
+        reloadFailed.current = false
+        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
+        return
+      }
       // The commit's tidy (`normalize-md`) rewrote what was saved: nothing
       // new, so the buffer stays, and with it a space just typed under the
       // caret. The next save compares against the tidied file.
       if (!differsBeyondTidy(lastText.current, text, path, claimsRef.current)) {
         lastText.current = text
+        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
         return
       }
       const next = splitDocument(text)
       if (dirty.current && !locked) {
         head.current = next.head
         lastText.current = text
+        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
         return
       }
       try {
@@ -732,6 +824,7 @@ function DocumentEditor({
         head.current = next.head
         lastText.current = text
         if (changed) placeRef.current()
+        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
         setSaveState('saved')
       } catch {
         // Keep the last-known file snapshot unchanged so a later disk update
@@ -741,8 +834,12 @@ function DocumentEditor({
     })
     reloadPending.current = reload
     reloadFailed.current = false
-    void reload.catch(() => {
-      if (reloadPending.current === reload) reloadFailed.current = true
+    void reload.catch((error: unknown) => {
+      if (reloadPending.current === reload) {
+        reloadFailed.current = true
+        setSaveState('error')
+        setSaveFailure({ operation: 'read', message: errorMessage(error) })
+      }
     })
     return () => {
       live = false
@@ -1094,6 +1191,38 @@ function DocumentEditor({
                 : null
             }
           />
+          {saveFailure ? (
+            <Alert variant="destructive" className="mx-4 my-2">
+              <AlertTitle>Could not save {path}</AlertTitle>
+              <AlertDescription>
+                <p>{saveFailure.message}</p>
+                <p>Your editor text is still here. Retry the {saveFailure.operation} or copy it.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => void retrySaveFailure()}>
+                    Retry
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copyMarkdown()}
+                  >
+                    Copy Markdown
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() =>
+                      setDiscardIntent({ remote, workspace: store.get(shellWorkspaceAtom) })
+                    }
+                  >
+                    Discard changes and close
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <div inert={donePending} className="flex min-h-0 flex-1">
             <div className="@container/rewrite relative flex min-h-0 min-w-0 flex-1">
               <div
@@ -1337,6 +1466,17 @@ function DocumentEditor({
           </div>
         ) : null}
       </div>
+      <ConfirmDialog
+        open={discardIntent !== null}
+        onOpenChange={(open) => {
+          if (!open) setDiscardIntent(null)
+        }}
+        title={`Discard changes to ${path}?`}
+        description="This permanently loses the unsaved editor text. The note will close only if it is still in the workspace where you opened this confirmation."
+        confirmLabel="Discard changes and close"
+        destructive
+        onConfirm={discardAndClose}
+      />
       <DeleteTableDialog editor={editor} open={deleteTableOpen} onOpenChange={setDeleteTableOpen} />
     </TooltipProvider>
   )

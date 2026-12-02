@@ -3,6 +3,7 @@ import { advanceNavigationEpochAtom } from '@/state/navigation'
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
+import { toast } from 'sonner'
 
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useClaudeFirstRun } from '@/hooks/use-claude-first-run'
@@ -261,12 +262,43 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       setPendingClose(intent)
       return
     }
-    void saveEntryClose(store, intent).catch(() => {})
+    void saveEntryClose(store, intent).catch((error: unknown) => {
+      const path = closeFailurePath(intent)
+      const document = path ?? 'the affected note'
+      let cause = error
+      while (cause instanceof Error && cause.cause !== undefined) cause = cause.cause
+      toast.error(`Could not close ${document}. Your changes are still open.`, {
+        description: `${cause instanceof Error ? cause.message : String(cause)} Open the note to retry, copy its Markdown, or explicitly discard.`,
+        ...(path ? { action: { label: 'Open note', onClick: () => openTabKey(path) } } : {}),
+      })
+    })
   }
 
   function confirmPendingClose() {
     if (pendingClose === null) return
     return saveEntryClose(store, pendingClose)
+  }
+
+  function closeFailurePath(intent: EntryCloseIntent): string | null {
+    const request = intent.request
+    if (request.kind === 'member') return tabPath(request.id)
+    if (request.kind === 'entry') {
+      const entry = entryOf(intent.workspace, request.id)
+      return (
+        (entry === null ? [] : entryViews(entry))
+          .map(tabPath)
+          .find((path): path is string => path !== null) ?? tabPath(request.id)
+      )
+    }
+    let keys = intent.workspace.entries.flatMap((entry) =>
+      typeof entry === 'string' ? [entry] : entry.views,
+    )
+    if (request.kind === 'others') keys = keys.filter((key) => key !== request.id)
+    else if (request.kind === 'right') {
+      const index = keys.indexOf(request.id)
+      keys = index < 0 ? [] : keys.slice(index + 1)
+    }
+    return keys.map(tabPath).find((path): path is string => path !== null) ?? null
   }
 
   /** Open a vault path, the board, or any tab key: as a tab, or in the
