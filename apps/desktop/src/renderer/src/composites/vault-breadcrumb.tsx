@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { basename } from '@/lib/tree-paths'
 import { revealInFilesAtom } from '@/state/reveal-in-files'
-import { activeRemoteAtom, vaultsAtom } from '@/state/vaults'
+import { activeRemoteAtom } from '@/state/vaults'
 
 /** Folders shown before the middle ones fold into "…". */
 const MAX_FOLDERS = 2
@@ -30,14 +30,14 @@ function foldersAbove(path: string): string[] {
 }
 
 /**
- * Where a vault file sits, from the vault down: the vault's name, each folder
- * and then `current`, the view's title, as its heading. A folder reveals its
+ * Where a vault file sits: each folder above it and then `current`, the view's
+ * title, as its heading. The vault itself is never a crumb: every path in
+ * the view is in it, so naming it says nothing. A folder reveals its
  * row in the files tree. Past two folders the middle ones fold into a menu,
  * and below a 512px header only the title is left.
  */
 export function VaultBreadcrumb({ path, current }: { path: string; current: ReactNode }) {
   const remote = useAtomValue(activeRemoteAtom)
-  const vault = useAtomValue(vaultsAtom).find((entry) => entry.remote === remote)
   const reveal = useSetAtom(revealInFilesAtom)
   const folders = foldersAbove(path)
   const folded = folders.length > MAX_FOLDERS ? folders.slice(1, -1) : []
@@ -54,20 +54,12 @@ export function VaultBreadcrumb({ path, current }: { path: string; current: Reac
       <span className="truncate">{basename(dir)}</span>
     </Button>
   )
-  // The vault and the folders give way together in a narrow pane.
+  // The folders give way in a narrow pane.
   const trail = 'hidden @lg/view-header:inline-flex'
 
   return (
     <Breadcrumb className="min-w-0">
       <BreadcrumbList className="flex-nowrap">
-        {vault ? (
-          <>
-            <BreadcrumbItem className={trail}>
-              <span className="max-w-40 truncate">{vault.name}</span>
-            </BreadcrumbItem>
-            <BreadcrumbSeparator className={trail} />
-          </>
-        ) : null}
         {shown.map((dir, index) => (
           <Fragment key={dir}>
             <BreadcrumbItem className={trail}>{folder(dir)}</BreadcrumbItem>
