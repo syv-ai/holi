@@ -74,9 +74,12 @@ registration, which the running app made, on uninstall.
 
 **The updater** is `electron-updater` in main (`src/main/updates/updater.ts`), for packaged apps
 only. It checks ten seconds after launch, every four hours, on focus and on wake. `shouldCheck`
-(`src/main/updates/state.ts`) enforces a five-minute cooldown and stops checks once an update is
-held. electron-updater downloads it automatically; main pushes status through `updates:status` and
-`trpc.updates.*`.
+(`src/main/updates/state.ts`) enforces a five-minute cooldown and pauses checks while an update
+downloads. electron-updater downloads it automatically; main pushes status through `updates:status`
+and `trpc.updates.*`. Checks go on once an update is ready: a newer release found then supersedes
+it, its download starts at once, and the ready prompt returns for the newer version. electron-updater
+installs only its latest finished download, which nothing hands to Squirrel on macOS until the
+install (`autoInstallOnAppQuit` is off), so the version the prompt names is the one installed.
 
 **A ready update asks once.** When the window is visible and no other dialog is open, Holi shows a confirmation with **Restart now** and **Later**. The prompt waits behind another dialog and appears when it closes. Restart uses the guarded install path and stays pending while it runs; if the guard declines, the prompt stays open. **Later** dismisses this version on this release channel on this machine (`localStorage`). Escape closes the prompt temporarily; Holi offers it again the next time its native window becomes visible, or immediately for a newly ready candidate.
 
@@ -84,6 +87,16 @@ held. electron-updater downloads it automatically; main pushes status through `u
 same path as ⌘Q first: the plugins' quit questions (a busy agent session asks), then the teardown
 that flushes, commits and pushes the vault, and only then `quitAndInstall`. Declining the question
 keeps Holi open and the update ready.
+
+**Unconfirmed cleanup keeps Holi open.** Ordinary quit and update restart share a
+single-use shutdown authorization. If teardown fails after some plugins stop, a
+native notice explains that features may be unavailable and cleanup is unconfirmed.
+**Keep Holi open** preserves the window; **Copy diagnostics** copies bounded,
+credential-redacted nested causes for investigation. Preserve editor work and check
+affected local files and processes before trying quit again. Holi neither force-exits
+nor reactivates plugins or resets ownership latches; restarting is not a proven
+repair. MDX admission stays paused after uncertain teardown, and the updater never
+installs without confirmed cleanup.
 
 **Where you meet it.** The account menu (the avatar at the sidebar's foot) gains an **Updates**
 group only when there is something to do, and the avatar a dot in the brand colour while it does:

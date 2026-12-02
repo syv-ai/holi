@@ -47,6 +47,7 @@ import { renderMailMarkdown } from './mail-markdown'
 import { mailHtmlToMarkdown } from './mail-unmarkdown'
 import { sanitizeMailHtml } from './mail-html'
 import { describeSendFailure, type SendFailure } from './mail-send-failure'
+import { useErrorToast } from './use-error-toast'
 import type { MailAddress } from './mail-types'
 import { googleCap } from './google-cap'
 
@@ -581,6 +582,38 @@ export function MailComposer({
     onClose()
   }
 
+  /** Run the failed call again, by hand: a send is never retried on its own. */
+  const retryFailed = () => {
+    setFailure(null)
+    switch (failedOperation) {
+      case 'load':
+        loadingRef.current = true
+        setLoadAttempt((n) => n + 1)
+        break
+      case 'save':
+        void save().catch(() => {})
+        break
+      case 'send':
+        void send()
+        break
+      case 'discard':
+        void discard()
+        break
+      case null:
+        break
+    }
+  }
+  // Why a send or save did not happen, as a toast with its one fix, not a box
+  // in the composer (docs/ui-system.md, States). The text stays as written.
+  useErrorToast('mail-composer', failure?.message ?? null, {
+    action:
+      failure?.action === 'retry'
+        ? { label: 'Retry', onClick: retryFailed }
+        : failure?.action === 'reconnect' && onReconnect !== undefined
+          ? { label: 'Reconnect', onClick: onReconnect }
+          : undefined,
+  })
+
   return (
     <section
       ref={sectionRef}
@@ -752,48 +785,6 @@ export function MailComposer({
           hintScope={`composer:${accountSubRef.current ?? 'no-account'}:active-account:${currentSub ?? 'none'}:draft:${draftRef.current ?? draftId ?? 'new'}:${loads}:${tab}`}
           mailHints
         />
-      )}
-
-      {failure !== null && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-md bg-destructive/10 px-2 py-1 text-xs"
-        >
-          <span className="min-w-0 flex-1">{failure.message}</span>
-          {failure.action === 'reconnect' && onReconnect !== undefined && (
-            <Button size="sm" variant="outline" onClick={onReconnect}>
-              Reconnect
-            </Button>
-          )}
-          {failure.action === 'retry' && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setFailure(null)
-                switch (failedOperation) {
-                  case 'load':
-                    loadingRef.current = true
-                    setLoadAttempt((n) => n + 1)
-                    break
-                  case 'save':
-                    void save().catch(() => {})
-                    break
-                  case 'send':
-                    void send()
-                    break
-                  case 'discard':
-                    void discard()
-                    break
-                  case null:
-                    break
-                }
-              }}
-            >
-              Retry
-            </Button>
-          )}
-        </div>
       )}
 
       {confirmingSubject && (

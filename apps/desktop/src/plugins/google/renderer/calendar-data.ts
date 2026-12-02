@@ -85,6 +85,8 @@ export function toCalendarItem(
     color: event.color ?? calendarColor ?? FALLBACK_COLOR,
     resourceId: event.calendarId,
     readOnly: !editable,
+    // An all-day event moves by whole days; its length is set in the card.
+    resizable: !event.allDay,
     data: {
       googleId: event.id,
       sourceGeneration,

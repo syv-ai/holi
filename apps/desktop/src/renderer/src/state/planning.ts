@@ -158,15 +158,9 @@ export const planningLayoutAtom = atom<PlanningLayout>('board')
 export const planningFilterAtom = atom<PlanningFilter>(EMPTY_PLANNING_FILTER)
 export const planningSortAtom = atom<PlanningSort>('manual')
 
-// ---------------------------------------------------------- board columns
-//
 // Which columns the board shows is one person's view of the vault, so it is
-// kept on this machine, per vault (a vault's statuses are its own), like the
-// tabs a vault had open. Not a vault setting: those are files a Settings row
-// writes, and this is a toggle in the board's own menu. What is kept is the
-// statuses hidden, so a status the vault adds later shows until it is hidden.
-
-/** Each vault's hidden statuses, by `owner/repo`. */
+// kept on this machine, per vault. What is kept is the statuses hidden, so a
+// status the vault adds later shows until it is hidden.
 const hiddenBoardColumnsAtom = atomWithStorage<Record<string, readonly string[]>>(
   'holi:planning:hiddenColumns',
   {},
@@ -210,12 +204,11 @@ export const boardColumnsAtom = atom((get) => {
 export const toggleBoardColumnAtom = atom(null, (get, set, id: string, shown: boolean) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
-  // Rebuilt from what shows now, so an id the vault dropped is forgotten.
-  const visible = new Set(get(boardColumnsAtom).map((s) => s.id))
+  const visible = new Set(get(boardColumnsAtom).map((status) => status.id))
   if (shown) visible.add(id)
   else visible.delete(id)
   const hidden = get(statusesAtom)
-    .map((s) => s.id)
+    .map((status) => status.id)
     .filter((status) => !visible.has(status))
   set(hiddenBoardColumnsAtom, (all) => ({ ...all, [remote]: hidden }))
 })

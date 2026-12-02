@@ -2,6 +2,8 @@ import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import type { PanelImperativeHandle } from 'react-resizable-panels'
 
+import { readStoredSize, writeStoredSize } from '@/lib/stored-size'
+import { activeVaultSettingsAtom } from '@/state/settings'
 import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
 import { leadWidth } from './title-bar'
 
@@ -16,22 +18,8 @@ const WIDTH_KEY = 'holi.sidebar.width'
 /** Matches the panel transition, so state lands after the motion finishes. */
 const SETTLE_MS = 280
 
-function readSidebarWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(WIDTH_KEY))
-    return raw >= SIDEBAR_MIN_WIDTH && raw <= SIDEBAR_MAX_WIDTH ? raw : SIDEBAR_WIDTH
-  } catch {
-    return SIDEBAR_WIDTH
-  }
-}
-
-function writeSidebarWidth(width: number): void {
-  try {
-    localStorage.setItem(WIDTH_KEY, String(Math.round(width)))
-  } catch {
-    // Storage off (a private window): the width lasts the session only.
-  }
-}
+const readSidebarWidth = () =>
+  readStoredSize(WIDTH_KEY, SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
 
 /**
  * The sidebar's panel: open or folded to its rail, its width, and the
@@ -43,9 +31,9 @@ function writeSidebarWidth(width: number): void {
  * band's lead on their elements directly, and React state (`sidebarOpen`,
  * `sidebarWidth`) catches up once the motion has finished.
  *
- * An app in front (`app`: Mail, Calendar) folds the files to the rail, unless
- * this machine's `foldSidebarForApps` is off; leaving it for any other tab
- * gives them back as they were.
+ * An app in front (`app`: Mail, Calendar) folds the files to the rail when
+ * this machine's `foldSidebarForApps` is on (off by default); leaving it for
+ * any other tab gives them back as they were.
  *
  * The width a person drags to is this machine's: it is saved when the drag
  * ends and is the panel's starting width on the next load.
@@ -66,10 +54,13 @@ export function useSidebarFold(app: string | null) {
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
   const foldForApps = useAtomValue(foldSidebarForAppsAtom)
+  const settingsReady = useAtomValue(activeVaultSettingsAtom) !== null
   /** Whether the files sidebar was open when an app came forward, so leaving
    *  the app gives it back as it was. */
   const openBeforeApp = useRef(false)
   const appBefore = useRef<string | null>(null)
+  /** An app was already open before matching-vault settings finished loading. */
+  const waitingForAppSettings = useRef(false)
 
   useEffect(() => {
     return () => {
@@ -91,7 +82,7 @@ export function useSidebarFold(app: string | null) {
     }, SETTLE_MS)
   }
 
-  function toggleSidebar() {
+  function togglePanel() {
     const panel = sidebarPanel.current
     if (!panel) return
     const next = panel.isCollapsed()
@@ -101,6 +92,11 @@ export function useSidebarFold(app: string | null) {
     settleOpen(next)
     if (next) panel.expand()
     else panel.collapse()
+  }
+
+  function toggleSidebar() {
+    waitingForAppSettings.current = false
+    togglePanel()
   }
 
   /** Open the sidebar if it is folded. */
@@ -136,7 +132,7 @@ export function useSidebarFold(app: string | null) {
    *  is saved: mounting and the animated toggle report too, and would
    *  overwrite the width they chose. */
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
-    if (meta.isUserInteraction) writeSidebarWidth(widthRef.current)
+    if (meta.isUserInteraction) writeStoredSize(WIDTH_KEY, widthRef.current)
   }
 
   useEffect(() => {
@@ -144,14 +140,23 @@ export function useSidebarFold(app: string | null) {
     appBefore.current = app
     const panel = sidebarPanel.current
     if (was === null && app !== null) {
-      openBeforeApp.current = foldForApps && !!panel && !panel.isCollapsed()
-      if (openBeforeApp.current) toggleSidebar()
+      waitingForAppSettings.current = !settingsReady
+      if (settingsReady) foldOnAppEntry(panel)
     } else if (was !== null && app === null) {
-      if (openBeforeApp.current && panel?.isCollapsed()) toggleSidebar()
+      waitingForAppSettings.current = false
+      if (openBeforeApp.current && panel?.isCollapsed()) togglePanel()
+    } else if (app !== null && waitingForAppSettings.current && settingsReady) {
+      waitingForAppSettings.current = false
+      foldOnAppEntry(panel)
     }
-    // Only the app changing folds; the toggle reads the latest state.
+    // A delayed initial load is reconciled once; manual toggles cancel it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app])
+  }, [app, settingsReady, foldForApps])
+
+  function foldOnAppEntry(panel: PanelImperativeHandle | null) {
+    openBeforeApp.current = foldForApps && !!panel && !panel.isCollapsed()
+    if (openBeforeApp.current) togglePanel()
+  }
 
   return {
     sidebarOpen,

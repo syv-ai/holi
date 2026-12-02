@@ -18,6 +18,7 @@ import { cap, noParams, type MainPlugin, type PluginCtx } from '../src/main/plug
 import type { PluginEvent } from '../src/main/plugin-host/events'
 import { schemeEntries, serveScheme } from '../src/main/plugin-host/schemes'
 import { createPluginHost, type OpenVault } from '../src/main/plugin-host/host'
+import { createQuitCoordinator } from '../src/main/quit-coordination'
 import { install } from '../src/main/plugin-host/installed'
 import { coreSeed } from '../src/main/vault/seed/core'
 import { readSeedState } from '../src/main/vault/seed/state'
@@ -216,6 +217,157 @@ function rig(
 
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
+
+describe('quit coordination with plugin shutdown', () => {
+  it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {
+    const root = await tempDir()
+    let starts = 0
+    let backgroundStarts = 0
+    let backgroundStops = 0
+    const backgroundChanged = vi.fn()
+    const plugin: MainPlugin = {
+      info: { id: 'fake', label: 'Fake', default: true },
+      activate() {
+        starts++
+        return () => {}
+      },
+      background: {
+        why: 'scheduled work',
+        start() {
+          backgroundStarts++
+          return () => backgroundStops++
+        },
+      },
+    }
+    const host = createPluginHost({
+      plugins: [plugin],
+      registry: createCapabilityRegistry(),
+      userData: '/nowhere',
+      coreSeeds: [],
+      release: 'test',
+      active: () => null,
+      rootFor: async () => root,
+      events: { send() {}, listen: () => () => {}, liveRemote: () => null },
+      openAppDoor: () => ({ close() {} }),
+      route: () => () => {},
+      binDir: async () => '/holi/bin',
+      githubToken: () => null,
+      frameOrigin: () => () => {},
+      background: {
+        registered: async () => [{ remote: 'o/r', root }],
+        scan: async () => ({}) as never,
+        open() {},
+        viewerLogin: () => null,
+        notify() {},
+        onChange: backgroundChanged,
+      },
+    })
+    const vault = openVault('o/r', root)
+    await host.reconcile(vault, 'open')
+    await host.syncBackground()
+    expect(starts).toBe(1)
+    expect(backgroundStarts).toBe(1)
+
+    const quit = createQuitCoordinator({
+      confirm: async () => true,
+      teardown: async () => {
+        await host.stopBackground()
+        await host.stopAll()
+        throw new Error('later shutdown step failed')
+      },
+      recover: async () => host.preventActivation(),
+    })
+    await expect(quit.request()).resolves.toBe(false)
+
+    // A recovery renderer opens the same vault through the normal open path.
+    await host.reconcile(vault, 'open')
+    await host.syncBackground()
+    expect(starts).toBe(1)
+    expect(backgroundStarts).toBe(1)
+    expect(backgroundStops).toBe(1)
+  })
+
+  it('keeps a partial PluginHost.stopAll failure fail-closed', async () => {
+    const root = await tempDir()
+    let successfulStops = 0
+    let failedStops = 0
+    let successfulStarts = 0
+    const cleanupResults: string[] = []
+    const plugins: MainPlugin[] = [
+      {
+        info: { id: 'partial', label: 'Partial', default: true },
+        activate(ctx) {
+          failedStops = 0
+          ctx.register(['partial'], {
+            'partial.ping': cap({ doors: ['ui'], params: noParams, run: async () => 'pong' }),
+          })
+          return () => {
+            cleanupResults.push('failed cleanup')
+            failedStops++
+            throw new Error('plugin resources could not be released')
+          }
+        },
+      },
+      {
+        info: { id: 'stopped', label: 'Stopped', default: true },
+        activate(ctx) {
+          successfulStarts++
+          ctx.register(['stopped'], {
+            'stopped.ping': cap({ doors: ['ui'], params: noParams, run: async () => 'pong' }),
+          })
+          return () => {
+            cleanupResults.push('successful cleanup')
+            successfulStops++
+          }
+        },
+      },
+    ]
+    const { host, capabilities } = rig({ plugins })
+    const vault = openVault('o/r', root)
+    await host.reconcile(vault, 'open')
+    const recover = vi.fn(async () => {})
+    const coordinator = createQuitCoordinator({
+      confirm: async () => true,
+      teardown: async () => {
+        await host.stopAll()
+        return true
+      },
+      recover,
+    })
+
+    await expect(coordinator.request()).resolves.toBe(false)
+    expect(recover).toHaveBeenCalledOnce()
+    expect(recover.mock.calls[0]?.[0]).toMatchObject({
+      message: 'one or more plugin lifetimes failed to stop',
+      errors: [
+        expect.objectContaining({
+          message: 'plugins in o/r failed to stop',
+          errors: [
+            expect.objectContaining({
+              message: 'plugin partial teardown failed',
+              errors: [
+                expect.objectContaining({ message: 'plugin resources could not be released' }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    })
+    expect(successfulStops).toBe(1)
+    expect(cleanupResults).toEqual(['successful cleanup', 'failed cleanup'])
+    await expect(
+      capabilities.dispatch({ door: 'ui', remote: 'o/r', name: 'stopped.ping', params: {} }),
+    ).rejects.toThrow()
+    await expect(host.stopAll()).rejects.toThrow('one or more plugin lifetimes failed to stop')
+    await host.reconcile(vault, 'snapshot')
+    expect(successfulStops).toBe(1)
+    expect(successfulStarts).toBe(1)
+    expect(failedStops).toBe(1)
+    await expect(
+      capabilities.dispatch({ door: 'ui', remote: 'o/r', name: 'stopped.ping', params: {} }),
+    ).rejects.toThrow()
+  })
+})
 
 describe('app frame activation leases', () => {
   it('reports startup failure after a plugin invalidates its own activation', async () => {

@@ -13,7 +13,8 @@ import { mailHtmlToMarkdown, quoteAsMarkdown } from './mail-unmarkdown'
 import type { MailAddress, ThreadMessage } from './mail-types'
 
 export type ComposeIntent =
-  | { kind: 'new' }
+  /** `to` when it starts from someone, an address in an open message. */
+  | { kind: 'new'; to?: MailAddress[] }
   | {
       kind: 'reply'
       threadId: string
@@ -112,7 +113,8 @@ function forwardBody(parent: ThreadMessage, subject: string): string {
  * message sent to an alias would copy the user on their own reply.
  */
 export function composeFrom(intent: ComposeIntent, self: string[]): ComposeDraft {
-  if (intent.kind === 'new') return { to: [], cc: [], subject: '', body: '' }
+  if (intent.kind === 'new')
+    return { to: pickAddresses(intent.to ?? [], new Set()), cc: [], subject: '', body: '' }
 
   if (intent.kind === 'forward') {
     return {
