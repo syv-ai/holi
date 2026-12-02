@@ -101,7 +101,7 @@ test('switching a dirty html source to rendered keeps edits available after a fa
   expect(await screen.findByText('Not saved')).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('button', { name: 'Source' }))
-  expect(screen.getByTitle('index.html')).toBeInTheDocument()
+  expect(screen.getByLabelText('index.html')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Source' }))
   expect(document.querySelector('.cm-content')).toHaveTextContent('unsaved')
 
