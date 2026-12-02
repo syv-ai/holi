@@ -1,6 +1,8 @@
-import { sep } from 'node:path'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { assetAbsPath, mimeFor } from '../src/main/vault/asset-protocol'
+import { assetAbsPath, mimeFor, vaultScheme } from '../src/main/vault/asset-protocol'
 
 const ROOT = '/vault/root'
 
@@ -22,6 +24,21 @@ describe('assetAbsPath', () => {
       const out = assetAbsPath(ROOT, url)
       expect(out).not.toBeNull()
       expect(out!.startsWith(`${ROOT}${sep}`)).toBe(true)
+    }
+  })
+
+  it('refuses secret assets even when requested through the asset scheme', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-asset-'))
+    try {
+      await writeFile(join(root, '.env'), 'API_KEY=private')
+      const response = await vaultScheme.handle(
+        new Request('holi-vault://vault/.env'),
+        { active: () => ({ root }) } as never,
+      )
+      expect(response.status).toBe(403)
+      expect(await response.text()).toBe('')
+    } finally {
+      await rm(root, { recursive: true, force: true })
     }
   })
 

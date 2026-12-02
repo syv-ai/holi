@@ -57,6 +57,7 @@ test('only paths actually routed to the core text editor are retainable', () => 
 test('an html file opens rendered and every other text file as its source', () => {
   expect(initialFileMode('site/index.html')).toBe('rendered')
   expect(initialFileMode('site/OLD.HTM')).toBe('rendered')
+  expect(initialFileMode('tools/Budget.app/index.html')).toBe('source')
   expect(initialFileMode('site/style.css')).toBe('source')
   expect(initialFileMode('page.mdx')).toBe('source')
   expect(initialFileMode('extensionless')).toBe('source')
@@ -85,6 +86,31 @@ test('a document Read all the things opens says to turn it on while it is off', 
   setup('plan.docx')
   expect(screen.getByText(/Turn on Read all the things/)).toBeInTheDocument()
   expect(read).not.toHaveBeenCalled()
+})
+
+test('switching a dirty html source to rendered keeps edits available after a failed save', async () => {
+  read.mockResolvedValue('<h1>original</h1>')
+  historyList.mockResolvedValue([])
+  write.mockRejectedValue(new Error('read-only'))
+  setup('site/index.html')
+  await waitFor(() => expect(document.querySelector('.cm-content')).toBeInTheDocument())
+
+  await typeInto('<h1>unsaved</h1>')
+  await act(() => new Promise((resolve) => setTimeout(resolve, 650)))
+  expect(await screen.findByText('Not saved')).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Source' }))
+  expect(screen.getByRole('iframe', { name: 'index.html' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Source' }))
+  expect(document.querySelector('.cm-content')).toHaveTextContent('unsaved')
+
+  write.mockResolvedValue(undefined)
+  await act(() => flushAllBuffers())
+  expect(write).toHaveBeenLastCalledWith({
+    remote: 'syv-ai/site',
+    path: 'site/index.html',
+    text: '<h1>unsaved</h1>',
+  })
 })
 
 test('code opens straight into the editor, with its latest commit', async () => {

@@ -112,6 +112,8 @@ type FileMode = 'rendered' | 'source'
 /** An html file opens as the page it is; every other text file as its text. */
 /** @public */
 export function initialFileMode(path: string): FileMode {
+  // Vault-app source is an explicit editing surface, not another rendered app.
+  if (/\.app\/index\.html$/i.test(path)) return 'source'
   return languageIdForPath(path) === 'html' ? 'rendered' : 'source'
 }
 
@@ -582,36 +584,37 @@ function TextFileView({
           />
         </div>
       ) : null}
-      {mode === 'rendered' ? (
-        <HtmlPage path={path} version={mtime} />
-      ) : load.kind === 'error' ? (
-        <ErrorState
-          title="This file could not be opened"
-          message={load.message}
-          onRetry={() => setAttempt((n) => n + 1)}
-        />
-      ) : load.kind === 'loading' ? (
-        <FileLoading label="Loading file" />
-      ) : (
-        <TextEditor
-          path={path}
-          text={load.text}
-          onSaved={(text) => {
-            // A read begun before this write cannot replace its durable result.
-            writeGeneration.current++
-            setLoad({ kind: 'ready', text })
-            setSourceRevision((revision) => revision + 1)
-          }}
-          onSaveState={setSaveState}
-          vimEnabled={vimEnabled}
-          onVimModeChange={setVimMode}
-          visible={visible}
-          focused={focused}
-          mdxTrustContext={mdxTrust.context}
-          mdxTrusted={mdxTrust.trusted}
-          sourceRevision={sourceRevision}
-        />
-      )}
+      {mode === 'rendered' ? <HtmlPage path={path} version={mtime} /> : null}
+      <div className="flex min-h-0 flex-1 flex-col" hidden={mode === 'rendered'}>
+        {load.kind === 'error' ? (
+          <ErrorState
+            title="This file could not be opened"
+            message={load.message}
+            onRetry={() => setAttempt((n) => n + 1)}
+          />
+        ) : load.kind === 'loading' ? (
+          <FileLoading label="Loading file" />
+        ) : (
+          <TextEditor
+            path={path}
+            text={load.text}
+            onSaved={(text) => {
+              // A read begun before this write cannot replace its durable result.
+              writeGeneration.current++
+              setLoad({ kind: 'ready', text })
+              setSourceRevision((revision) => revision + 1)
+            }}
+            onSaveState={setSaveState}
+            vimEnabled={vimEnabled}
+            onVimModeChange={setVimMode}
+            visible={visible && mode === 'source'}
+            focused={focused && mode === 'source'}
+            mdxTrustContext={mdxTrust.context}
+            mdxTrusted={mdxTrust.trusted}
+            sourceRevision={sourceRevision}
+          />
+        )}
+      </div>
     </div>
   )
 }

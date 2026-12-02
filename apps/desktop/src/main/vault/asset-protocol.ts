@@ -1,6 +1,13 @@
 import { readFile } from 'node:fs/promises'
-import { vaultRelPath } from '@holi/shared'
+import {
+  isAgentSurfacePath,
+  isInIgnoredDir,
+  isMachineStatePath,
+  isSecretPath,
+  vaultRelPath,
+} from '@holi/shared'
 import type { PluginScheme } from '../plugin-api'
+import { exactPath } from '@holi/shared/path-safety-node'
 import { absPathFor } from './vault-files'
 
 const MIME: Record<string, string> = {
@@ -56,7 +63,7 @@ export function webMimeFor(path: string): string {
  * `notes.read` enforces. `root` is the ACTIVE vault's root.
  * @public exported for its test
  */
-export function assetAbsPath(root: string, requestUrl: string): string | null {
+function assetRelPath(requestUrl: string) {
   let rel: string
   try {
     rel = decodeURIComponent(new URL(requestUrl).pathname).replace(/^\/+/, '')
@@ -64,10 +71,23 @@ export function assetAbsPath(root: string, requestUrl: string): string | null {
     return null
   }
   try {
-    return absPathFor(root, vaultRelPath(rel))
+    const safePath = vaultRelPath(rel)
+    if (
+      isSecretPath(safePath) ||
+      isAgentSurfacePath(safePath) ||
+      isMachineStatePath(safePath) ||
+      isInIgnoredDir(safePath)
+    )
+      return null
+    return safePath
   } catch {
     return null
   }
+}
+
+export function assetAbsPath(root: string, requestUrl: string): string | null {
+  const rel = assetRelPath(requestUrl)
+  return rel === null ? null : absPathFor(root, rel)
 }
 
 /**
@@ -86,11 +106,17 @@ export const vaultScheme: PluginScheme = {
   async handle(request, ctx) {
     const vault = ctx.active()
     if (vault === null) return new Response(null, { status: 404 })
-    const abs = assetAbsPath(vault.root, request.url)
+    const rel = assetRelPath(request.url)
+    const abs = rel === null ? null : await exactPath(vault.root, rel)
     if (abs === null) return new Response(null, { status: 403 })
     try {
       const bytes = await readFile(abs)
-      return new Response(bytes, { headers: { 'content-type': mimeFor(abs) } })
+      return new Response(bytes, {
+        headers: {
+          'content-type': mimeFor(abs),
+          'x-content-type-options': 'nosniff',
+        },
+      })
     } catch {
       return new Response(null, { status: 404 })
     }

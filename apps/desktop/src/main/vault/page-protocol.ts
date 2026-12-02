@@ -15,7 +15,9 @@
  *    Without it a `.env` named in a `<script src>` would run, and its
  *    `KEY=value` lines would become globals the page could read.
  *  - **Never this machine's state, a secret or the agent surface**, and
- *    nothing in `.git`: the paths a vault app may not reach either.
+ *    nothing in `.git`: the paths a vault app may not reach either. The
+ *    parallel `holi-vault:` asset scheme enforces these same path fences and
+ *    `nosniff`, since an opaque frame can still embed from another scheme.
  *  - **The name is the file** (`exactPath`): nothing through a symlink or a
  *    case alias, so the lexical refusals above hold for what is opened.
  *
