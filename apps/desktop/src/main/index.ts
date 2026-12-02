@@ -35,7 +35,7 @@ import { isApplicationSender, unauthorizedApplicationSender } from './applicatio
 import { vaultScheme } from './vault/asset-protocol'
 import { createSession } from './github/electron'
 import { canonicalGitHubRemote, createMdxTrustStore } from './mdx-trust'
-import { createMdxConsentStore, withMdxConsentQuit } from './mdx-consent'
+import { createMdxConsentStore } from './mdx-consent'
 import { trackMdxDocument } from './mdx-document-lifetime'
 import { createMdxResources } from './mdx-resources'
 import { createMembersCache } from './github/members-cache'
@@ -90,6 +90,8 @@ import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
 import { drainShutdown, settleVaultForQuit } from './shutdown'
 import { createQuitCoordinator } from './quit-coordination'
+import { createMdxAdmission } from './mdx-admission'
+import { finishQuit } from './quit-tail'
 import { formatAppLogDiagnostic } from './logs/diagnostic'
 import { VaultRegistry, vaultRoot } from './vault/registry'
 import { scanVault } from './vault/vault-store'
@@ -371,7 +373,7 @@ async function main(): Promise<void> {
   // One app-owned handle; never construct a separate trust store per renderer request.
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
   const mdxConsent = createMdxConsentStore(join(app.getPath('userData'), 'mdx-consent.json'))
-  let mdxShuttingDown = false
+  const mdxAdmission = createMdxAdmission()
   const mdxCompiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
   session.onGenerationChange(() => mdxCompiler.invalidate())
   app.on('will-quit', () => {
@@ -447,7 +449,8 @@ async function main(): Promise<void> {
   }
   const mdxEvents = pluginEvents(eventsDeps, MDX_RESOURCE_EVENTS)
   const notifyMdxResourcesChanged = (remote: string) => {
-    if (!mdxDocumentReady() || mdxShuttingDown || !mainWindow || mainWindow.isDestroyed()) return
+    if (!mdxDocumentReady() || mdxAdmission.isPaused() || !mainWindow || mainWindow.isDestroyed())
+      return
     try {
       const contents = mainWindow.webContents
       if (
@@ -1051,7 +1054,7 @@ async function main(): Promise<void> {
     mdxTrust,
     mdxConsent,
     mdxCompiler,
-    mdxApplicationReady: () => mdxDocumentReady() && !mdxShuttingDown,
+    mdxApplicationReady: () => mdxDocumentReady() && !mdxAdmission.isPaused(),
     onMdxResourcesChanged: notifyMdxResourcesChanged,
     onMdxDiagnosticsInvalidate: (invalidate) => {
       invalidateMdxDiagnostics = invalidate
@@ -1292,25 +1295,17 @@ async function main(): Promise<void> {
     if (!(await prepareQuit())) return
     // Only install a candidate downloaded from the selected channel. Squirrel
     // may have staged a different channel's candidate during its check.
-    if (updater.installOnQuit()) return
-    app.quit()
+    await finishQuit({ installOnQuit: updater.installOnQuit, quit: () => app.quit() })
   }
 
   /** Everything a quit does before the process goes: by ⌘Q, the tray, or an
    *  update's restart. */
   async function teardown(): Promise<boolean> {
-    // A retry must not undo the pause retained by an earlier partial teardown.
-    const admissionWasPaused = mdxShuttingDown
     let channel: ReturnType<typeof createRendererFlushChannel> | undefined
     try {
-      return await withMdxConsentQuit({
+      return await mdxAdmission.quit({
         consent: mdxConsent,
-        pauseAdmission: () => {
-          mdxShuttingDown = true
-        },
-        resumeAdmission: () => {
-          if (admissionWasPaused) return
-          mdxShuttingDown = false
+        resumed: () => {
           const active = host.active()
           if (active) notifyMdxResourcesChanged(canonicalGitHubRemote(active.remote))
         },
