@@ -53,6 +53,8 @@ import { codeLook } from './code-look'
 import { HtmlPage } from './html-page'
 import { MdxTrustControl } from './mdx-trust-control'
 import { MdxResourcesControl } from './mdx-resources-control'
+import { MdxDowngradeButton } from './mdx-downgrade-button'
+import { mdxOnlySyntax, type MdxOnlySyntax } from '../documents/upgrade-mdx'
 import { useMdxDiagnostics } from './use-mdx-diagnostics'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
 import { basename } from '@/lib/tree-paths'
@@ -94,6 +96,9 @@ function FileHeader({
 }
 
 type SaveState = SaveStatusKind
+
+/** An MDX source: inert, checked, and Markdown's way back (`MdxDowngradeButton`). */
+const isMdxPath = (path: string) => /\.mdx$/i.test(path)
 
 /** How long after the last keystroke a text file is written. */
 const SAVE_DELAY_MS = 600
@@ -150,7 +155,7 @@ type Load =
 export function isCoreTextFilePath(path: string, claims: readonly PathClaim[]): boolean {
   if (/\.md$/i.test(path)) return false
   // MDX remains an inert source file even if a future file-kind or plugin claims it.
-  if (/\.mdx$/i.test(path)) return true
+  if (isMdxPath(path)) return true
   if (claims.some((claim) => claim.view !== undefined && claim.match(path))) return false
   const kind = fileKind(path)
   return kind !== 'image' && kind !== 'doc' && kind !== 'pdf'
@@ -212,6 +217,10 @@ function TextEditor({
   /** The find bar, open while set; a new request refocuses it. */
   const [find, setFind] = useState<FindRequest | null>(null)
   const [count, setCount] = useState<FindCount>({ total: 0, current: null })
+  /** What keeps an MDX file from going back to Markdown, as typed. */
+  const [mdxOnly, setMdxOnly] = useState<MdxOnlySyntax | null>(() =>
+    isMdxPath(path) ? mdxOnlySyntax(text) : null,
+  )
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
@@ -299,10 +308,15 @@ function TextEditor({
         selection:
           spot === undefined ? undefined : { anchor: clamp(spot.anchor), head: clamp(spot.head) },
         extensions: [
-          // The code block's look: no soft wrap, as in the block.
-          ...plainTextExtensions(path).filter((extension) => extension !== EditorView.lineWrapping),
+          // The code block's look: no soft wrap, as in the block. MDX is
+          // prose, so it keeps the wrap a note has.
+          ...(isMdxPath(path)
+            ? plainTextExtensions(path)
+            : plainTextExtensions(path).filter(
+                (extension) => extension !== EditorView.lineWrapping,
+              )),
           lineNumbers(),
-          ...(path.toLowerCase().endsWith('.mdx') ? [lintGutter()] : []),
+          ...(isMdxPath(path) ? [lintGutter()] : []),
           highlightActiveLineGutter(),
           ...codeLook(path),
           codeFind(),
@@ -325,7 +339,9 @@ function TextEditor({
               if (focusState.current) publishCurrentSelection(update.view)
             }
             if (!update.docChanged) return
-            mdxSourceChanged(update.view, update.state.doc.toString())
+            const source = update.state.doc.toString()
+            mdxSourceChanged(update.view, source)
+            if (isMdxPath(path)) setMdxOnly(mdxOnlySyntax(source))
             if (update.transactions.some((tr) => tr.annotation(externalReload))) return
             dirty.current = true
             window.clearTimeout(saveTimer.current)
@@ -442,7 +458,7 @@ function TextEditor({
       onKeyDownCapture={vim.onKeyDownCapture}
       onKeyDown={vim.onKeyDown}
     >
-      {/\.mdx$/i.test(path) ? (
+      {isMdxPath(path) ? (
         <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 px-4 py-1 text-sm">
           <span aria-live="polite">
             {mdx.state.kind === 'checking'
@@ -456,6 +472,11 @@ function TextEditor({
           {mdx.resources ? (
             <MdxResourcesControl resources={mdx.resources} onRun={mdx.retry} />
           ) : null}
+          <MdxDowngradeButton
+            path={path}
+            syntax={mdxOnly}
+            source={() => viewRef.current?.state.doc.toString() ?? null}
+          />
         </div>
       ) : null}
       {view && find ? (
@@ -668,7 +689,7 @@ export function FileView({
   focused?: boolean
 }) {
   const claims = useAtomValue(claimsAtom)
-  const isMdxSource = /\.mdx$/i.test(path)
+  const isMdxSource = isMdxPath(path)
   const Claimed = isMdxSource
     ? undefined
     : claims.find((claim) => claim.view !== undefined && claim.match(path))?.view

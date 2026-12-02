@@ -1,8 +1,6 @@
 import { type CSSProperties, type ReactNode, type Ref } from 'react'
 import { atom, useAtomValue } from 'jotai'
 import { installedPluginsAtom } from '@/state/plugins'
-import { BrandMark } from '@/composites/brand-mark'
-
 import { IconButton } from '@/composites/icon-button'
 import { PanelLeftIcon } from 'lucide-react'
 
@@ -59,7 +57,10 @@ export function TitleBar({
         }
         className="group/lead data-open:border-e data-open:w-(--lead-width) flex h-full shrink-0 items-center gap-1 overflow-hidden px-2"
       >
-        {TitleBarItem ? <TitleBarItem /> : <BrandMark variant="monogram" className="h-5" />}
+        {/* No mark of Holi's here: on macOS the traffic lights hold this
+            corner, elsewhere the system's own frame names the app above it,
+            and the New tab carries the wordmark. */}
+        {TitleBarItem ? <TitleBarItem /> : null}
         {/* Open, the toggle rides the divider (and so follows a resize);
             collapsed, it sits by the traffic lights. Off the attribute the
             shell flips mid-toggle, so it moves with the motion. */}

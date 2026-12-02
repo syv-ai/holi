@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMdxConsentStore, withMdxConsentQuit } from '../src/main/mdx-consent'
+import { createMdxAdmission } from '../src/main/mdx-admission'
 
 const storage = vi.hoisted(() => ({
   syncDirectory: undefined as ((sync: () => Promise<void>) => Promise<void>) | undefined,
@@ -42,6 +43,74 @@ beforeEach(async () => {
 afterEach(async () => {
   storage.syncDirectory = undefined
   await rm(dir, { recursive: true, force: true })
+})
+
+it('keeps admission paused when a retry refuses after uncertain teardown', async () => {
+  const admission = createMdxAdmission()
+  let drains = 0
+  const consent = {
+    drain: async () => {
+      drains += 1
+    },
+  }
+  const quit = (proceed: () => Promise<boolean>) =>
+    admission.quit({ consent, reportBlocked: async () => {}, proceed })
+
+  await expect(quit(async () => false)).resolves.toBe(false)
+  expect(admission.isPaused()).toBe(false)
+
+  await expect(
+    quit(async () => {
+      throw new Error('plugin stop failed')
+    }),
+  ).rejects.toThrow('plugin stop failed')
+  expect(admission.isPaused()).toBe(true)
+
+  await expect(quit(async () => false)).resolves.toBe(false)
+  expect(drains).toBe(3)
+  expect(admission.isPaused()).toBe(true)
+})
+
+it.each([
+  ['successful teardown', true],
+  ['non-destructive refusal', false],
+] as const)('keeps admission state correct after %s', async (_label, accepted) => {
+  let admitted = true
+  const quit = withMdxConsentQuit({
+    consent: { drain: async () => {} },
+    pauseAdmission: () => {
+      admitted = false
+    },
+    resumeAdmission: () => {
+      admitted = true
+    },
+    reportBlocked: async () => {},
+    proceed: async () => accepted,
+  })
+
+  await expect(quit).resolves.toBe(accepted)
+  expect(admitted).toBe(!accepted)
+})
+
+it('keeps admission paused when teardown throws because it may be partial', async () => {
+  let admitted = true
+  const failure = new Error('cleanup unconfirmed')
+  const quit = withMdxConsentQuit({
+    consent: { drain: async () => {} },
+    pauseAdmission: () => {
+      admitted = false
+    },
+    resumeAdmission: () => {
+      admitted = true
+    },
+    reportBlocked: async () => {},
+    proceed: async () => {
+      throw failure
+    },
+  })
+
+  await expect(quit).rejects.toBe(failure)
+  expect(admitted).toBe(false)
 })
 
 it('reopens a grant only for the exact vault root, remote, account and HTTPS origin', async () => {

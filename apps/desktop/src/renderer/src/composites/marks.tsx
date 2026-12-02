@@ -117,12 +117,8 @@ export function pluginMark(id: string): ReactNode {
   return (PLUGIN_MARKS[id] ?? (() => <Plug aria-hidden className="size-5" />))()
 }
 
-/** A folder document's mark (a deck, an app), by its name: its kind's glyph
- *  on ReUI's file-type page rather than a label. At a row's or a tab's size a
- *  label is a coloured band too small to read, so the glyph and its hue tell
- *  a deck from a PDF. The tree's row and the document's tab both draw this. */
+/** A folder document's mark (a deck, an app), by its name: its kind's file
+ *  icon. The tree's row and the document's tab both draw this. */
 export function FolderDocumentMark({ name }: { name: string }) {
-  return (
-    <FileType type={getFileType(name)} size="mini" glyph aria-hidden="true" className="shrink-0" />
-  )
+  return <FileType type={getFileType(name)} size="mini" aria-hidden="true" className="shrink-0" />
 }
