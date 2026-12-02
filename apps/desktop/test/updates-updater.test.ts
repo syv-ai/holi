@@ -297,7 +297,7 @@ describe('updater channel switching', () => {
     })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
     await expect(updater.install()).resolves.toBe(false)
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
@@ -319,7 +319,7 @@ describe('updater channel switching', () => {
     })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
-    mocks.updater.emit('update-downloaded')
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
 
     await expect(updater.install()).resolves.toBe(false)
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
@@ -348,7 +348,7 @@ describe('updater channel switching', () => {
       })
       await tick()
       mocks.updater.emit('update-available', { version: '1.1.0' })
-      mocks.updater.emit('update-downloaded')
+      mocks.updater.emit('update-downloaded', { version: '1.1.0' })
       let ordinaryQuit = 0
       const ordinary = () =>
         coordinator.request().then((allowed) => {
