@@ -202,6 +202,21 @@ describe('making a split', () => {
     expect(strip(ws)).toEqual([[A, B, C]])
   })
 
+  test('opening tasks repeatedly beside a board preserves it in a full split', () => {
+    const board = tabKey({ kind: 'board' })
+    const first = openInSplit(selectEntry(withTabs(board, A, B, C), board), A)
+    let ws = openInSplit(openInSplit(first, B), C)
+    expect(split(ws).views).toContain(board)
+
+    for (const task of [D, E, 'Notes/F.md']) {
+      ws = focusMember(ws, split(ws).id, board)
+      ws = openInSplit(ws, task, board)
+      expect(split(ws).views).toContain(board)
+      expect(split(ws).views).toContain(task)
+      expect(split(ws).views).toHaveLength(MAX_SPLIT)
+    }
+  })
+
   test('a split holds at most MAX_SPLIT views; ⌘\\ then does nothing', () => {
     const ws = openInSplit(openInSplit(pair(), C), D)
     expect(split(ws).views).toHaveLength(MAX_SPLIT)

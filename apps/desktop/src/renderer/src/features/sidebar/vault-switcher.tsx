@@ -92,8 +92,10 @@ export function VaultSwitcher({ onAddVault }: { onAddVault: () => void }) {
       {/* Sidebar */}
       <SidebarMenuItem>
         <DropdownMenu>
+          {/* Taller than a nav row, as shadcn's team switcher is, so its
+              hover fill has room around the mark. */}
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton aria-label="Switch vault">
+            <SidebarMenuButton aria-label="Switch vault" size="lg">
               <SidebarLogo />
               <div className="truncate font-semibold">{active?.name}</div>
               <MoreHorizontalIcon aria-hidden="true" className="ml-auto size-3.5 opacity-60" />

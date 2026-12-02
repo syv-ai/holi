@@ -92,14 +92,14 @@ export function AppearancePage() {
         />
       </SettingsFieldRow>
       <SettingsFieldRow
-        title="Fold the sidebar in Mail and Calendar"
-        description="Mail or Calendar in front folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way."
+        title="Fold the sidebar when an app opens"
+        description="An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way."
         htmlFor="settings-fold-sidebar"
       >
         <Switch
           id="settings-fold-sidebar"
           disabled={resolved === null}
-          checked={resolved?.foldSidebarForApps ?? true}
+          checked={resolved?.foldSidebarForApps ?? VAULT_SETTING_DEFAULTS.foldSidebarForApps}
           onCheckedChange={(on) => void write('foldSidebarForApps', on)}
         />
       </SettingsFieldRow>

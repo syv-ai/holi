@@ -47,7 +47,7 @@ export function SettingsNav({ onBack }: { onBack: () => void }) {
           {groups.map((group) =>
             group.pages.length === 0 ? null : (
               <SidebarGroup key={group.id}>
-                <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+                <SidebarGroupLabel variant="eyebrow">{group.label}</SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {group.pages.map((page) => {
