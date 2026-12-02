@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
+import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { heroModeNow } from '@/composites/pixel-persona/hero-mode'
 import { cropBox, personaRuns, type Frame } from '@/composites/pixel-persona/personas'
@@ -790,12 +791,20 @@ export function HoliArcade({
  * pointer is over the board's free ground (`show`) or the button has the
  * keyboard's focus, and in the content's flow, so it never sits on a row.
  * It carries no cursor block and no Enter hint: the game starts when the
- * button is activated, not on Enter anywhere on the page.
+ * button is activated, not on Enter anywhere on the page. A filled button,
+ * not an outline; once pressed (`taking`) it holds pressed with a spinner
+ * while the board fades in over it, so the click is answered at once.
  */
 export const ArcadeTakeControl = forwardRef<
   HTMLButtonElement,
-  { show: boolean; onClick: () => void; className?: string }
->(function ArcadeTakeControl({ show, onClick, className }, ref) {
+  {
+    show: boolean
+    /** Control has been taken: the hand-over is under way or the game is on. */
+    taking?: boolean
+    onClick: () => void
+    className?: string
+  }
+>(function ArcadeTakeControl({ show, taking = false, onClick, className }, ref) {
   return (
     <div
       data-show={show}
@@ -806,13 +815,16 @@ export const ArcadeTakeControl = forwardRef<
     >
       <Button
         ref={ref}
-        variant="outline"
+        variant="secondary"
         size="sm"
         data-show={show}
-        onClick={onClick}
+        aria-pressed={taking}
+        aria-busy={taking || undefined}
+        onClick={taking ? undefined : onClick}
         className="font-mono"
       >
-        Take control · Paper run
+        {taking ? <Spinner aria-hidden="true" /> : null}
+        {taking ? 'Taking control…' : 'Take control · Paper run'}
       </Button>
     </div>
   )

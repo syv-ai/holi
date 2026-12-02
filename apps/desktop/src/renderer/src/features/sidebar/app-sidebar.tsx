@@ -122,7 +122,9 @@ export function AppSidebar({
         </SidebarHeader>
       ) : null}
       <SidebarContent className="min-h-0">
-        <div className="flex shrink-0 flex-col gap-3 px-2 py-3">
+        {/* 4px around the 48px vault row: 56px, the document header's
+            height, so the two centre on one line. */}
+        <div className="flex shrink-0 flex-col gap-3 px-2 py-1">
           <VaultSwitcher onAddVault={onAddVault} />
           {agentsMode?.navigation ? <agentsMode.navigation /> : null}
         </div>

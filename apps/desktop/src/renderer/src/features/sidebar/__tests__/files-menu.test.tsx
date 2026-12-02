@@ -711,7 +711,7 @@ test.each(['header New', 'More file actions', 'context menu'])(
   },
 )
 
-test.each([{ metaKey: true }, { ctrlKey: true }])(
+test.each([{ metaKey: true }, { ctrlKey: true }, { altKey: true }])(
   'a primary-modifier click opens an openable tree row beside the active tab (%o)',
   async (modifier) => {
     const { store } = mount()
@@ -722,8 +722,42 @@ test.each([{ metaKey: true }, { ctrlKey: true }])(
     expect(activeSplit(store.get(shellWorkspaceAtom))?.views).toHaveLength(2)
     expect(activeSplit(store.get(shellWorkspaceAtom))?.views[0]).toBe('B.md')
     expect(store.get(shellWorkspaceAtom).entries).toHaveLength(2)
+    expect(deck).toHaveAttribute('aria-expanded', 'false')
+    expect(deck).toHaveAttribute('aria-selected', 'true')
+    expect(deck).toHaveAttribute('data-focus', 'true')
   },
 )
+
+test('Option-clicking the active file keeps it selected without opening another pane', async () => {
+  const { store } = mount({ activePath: 'kunder/brief.md' })
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'kunder' }))
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'kunder/brief.md')))
+  const note = await screen.findByRole('treeitem', { name: /brief/ })
+  fireEvent.click(note.querySelector('[data-slot=tree-item-label]')!, { altKey: true })
+
+  expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
+  expect(activeSplit(store.get(shellWorkspaceAtom))).toBeNull()
+  expect(note).toHaveAttribute('aria-selected', 'true')
+  expect(note).toHaveAttribute('data-focus', 'true')
+})
+
+test('same-basename files retain visible extensions in the rendered tree', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      files: [
+        { path: 'report.csv', updatedAt: '2026-10-23T10:00:00Z' },
+        { path: 'report.xlsx', updatedAt: '2026-10-23T10:00:00Z' },
+      ],
+    }),
+  )
+
+  expect(await screen.findByText('report.csv')).toBeTruthy()
+  expect(screen.getByText('report.xlsx')).toBeTruthy()
+  expect(screen.getByRole('treeitem', { name: /report\.csv/ })).toBeTruthy()
+  expect(screen.getByRole('treeitem', { name: /report\.xlsx/ })).toBeTruthy()
+})
 
 test.each([
   { openPath: 'B.md', alreadyOpen: false },
