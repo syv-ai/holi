@@ -9,7 +9,8 @@ import {
   type Ref,
 } from 'react'
 import { ReactRenderer, type Editor } from '@tiptap/react'
-import type { SuggestionOptions, SuggestionProps } from '@tiptap/suggestion'
+import type { PluginKey } from '@tiptap/pm/state'
+import { exitSuggestion, type SuggestionOptions, type SuggestionProps } from '@tiptap/suggestion'
 import { cn } from '@/lib/cn'
 
 import {
@@ -166,9 +167,35 @@ type SuggestionListProps<I, S> = SuggestionProps<I, S> & {
   ref?: Ref<RichTextSuggestionHandle>
 }
 
-/** Mounts a list at the caret for one Suggestion plugin and tears it down on exit. */
+/**
+ * A list opened in a dialog joins the dialog's layer. On the body, a modal
+ * takes a press on the list for one outside it and closes. A modal also hears
+ * Escape first (capturing on the document), so Escape is taken a step earlier,
+ * on the window, and closes the list alone. Returns what undoes both.
+ */
+function joinDialog(editor: Editor, element: HTMLElement, pluginKey: PluginKey): () => void {
+  const dialog = editor.view.dom.closest('[role="dialog"]')
+  if (!dialog) return () => undefined
+  dialog.append(element)
+  const takeEscape = (event: KeyboardEvent) => {
+    // A list that shows nothing leaves Escape to the dialog.
+    if (event.key !== 'Escape' || event.isComposing || !element.firstElementChild) return
+    event.preventDefault()
+    event.stopPropagation()
+    exitSuggestion(editor.view, pluginKey)
+  }
+  window.addEventListener('keydown', takeEscape, true)
+  return () => {
+    window.removeEventListener('keydown', takeEscape, true)
+    element.remove()
+  }
+}
+
+/** Mounts a list at the caret for one Suggestion plugin (`pluginKey`, the
+ *  key it was created with) and tears it down on exit. */
 export function createRichTextSuggestionRender<I, S>(
   List: ComponentType<SuggestionListProps<I, S>>,
+  pluginKey: PluginKey,
 ): NonNullable<SuggestionOptions<I, S>['render']> {
   return () => {
     let renderer: ReactRenderer<RichTextSuggestionHandle, SuggestionListProps<I, S>> | null = null
@@ -197,7 +224,12 @@ export function createRichTextSuggestionRender<I, S>(
           props,
           className: 'z-50',
         })
-        unmount = props.mount(renderer.element)
+        const leaveDialog = joinDialog(props.editor, renderer.element, pluginKey)
+        const unmountList = props.mount(renderer.element)
+        unmount = () => {
+          unmountList()
+          leaveDialog()
+        }
       },
       // A lookup in flight resends the stale list; wait for its result.
       onUpdate: (props) => {
