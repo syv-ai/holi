@@ -25,6 +25,7 @@ import {
 } from '../../../main/plugin-api'
 import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
 import { chaseWho } from '../shared/contact'
+import { targetOf } from '../shared/log-place'
 import { claudeResumeUrl, sessionOf } from '../shared/progress'
 import { CLOSE_NOTE_LIMIT, CLOSE_WHYS, type CloseWhy } from '../shared/done-log'
 import { viewItems, type Item } from '../shared/rank'
@@ -292,6 +293,21 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
   }
 
   /** Something done in Dash, its refusal in words for the person. */
+  /** A conversation where it lives: the Dash task it is linked to or that
+   *  Dash has on its branch, else the Claude app on the session. */
+  async function openConversation(
+    session: string,
+    linked: string | null,
+  ): Promise<{ in: 'dash' | 'claude' }> {
+    const task = linked ?? (await deps.conversationTask(session))
+    if (task !== null) {
+      await inDash(() => deps.dash.open(task))
+      return { in: 'dash' }
+    }
+    await deps.openLink(claudeResumeUrl(session))
+    return { in: 'claude' }
+  }
+
   async function inDash<T>(run: () => Promise<T>): Promise<T> {
     try {
       return await run()
@@ -433,16 +449,26 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         if (item.source !== 'chats') {
           throw new CapabilityError('NOT_FOUND', 'this item is not a conversation')
         }
-        const session = sessionOf(item.signalId)
         const linked =
           item.dash !== undefined && item.dash.state !== 'finished' ? item.dash.task : null
-        const task = linked ?? (await deps.conversationTask(session))
-        if (task !== null) {
-          await inDash(() => deps.dash.open(task))
+        return openConversation(sessionOf(item.signalId), linked)
+      },
+    }),
+
+    /** Where a line of a case's log took place, for the places only main
+     *  opens (`shared/log-place.ts`): a Dash task in Dash, a conversation
+     *  where it lives. The renderer opens the rest itself. */
+    'radar.reveal': cap({
+      doors: ['ui'],
+      params: (raw) => ({ href: stringParam(paramsObject(raw), 'href').trim() }),
+      run: async (_ctx, { href }): Promise<{ in: 'dash' | 'claude' }> => {
+        const target = targetOf(href)
+        if (target?.kind === 'dash') {
+          await inDash(() => deps.dash.open(target.task))
           return { in: 'dash' }
         }
-        await deps.openLink(claudeResumeUrl(session))
-        return { in: 'claude' }
+        if (target?.kind === 'conversation') return openConversation(target.session, null)
+        throw new CapabilityError('BAD_REQUEST', `Radar opens no ${href} itself`)
       },
     }),
 

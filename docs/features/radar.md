@@ -271,7 +271,11 @@ reading: `on: me|them|none`, `who` it is with, `from` whom it came, `me` for the
 `since`, `at`). Its body is the person's as much as Radar's: the title, what it is, `## Done when`
 (a checklist; its ticked share is the case's progress) and `## Log`, dated lines that read as
 where the ball has been: a pass is written `<from> → <to>: <what>` (`2026-11-24 · Brian → me:
-Asked whether login is only via Intra`), and any other line is just what happened. Radar edits only the lines it is changing, under the file's
+Asked whether login is only via Intra`), and any other line is just what happened. A line ends
+with where it took place, when the keeper could point to it, as a Markdown link
+(`· [Mail](mail:18c2…)`, `shared/log-place.ts`): a mail thread or calendar event by its id, a Dash
+task, a conversation, a pull request's address, a meeting's folder or a note's path, so the note
+itself says where everything happened. Radar edits only the lines it is changing, under the file's
 lock, so the person's own lines stay. The notes collector skips the folder: a case's steps are not
 items.
 
@@ -290,7 +294,12 @@ own closed), at most every twenty minutes and not in the first five after the va
 case at once when the person asks (Read it again now), or when a case is started. It answers once
 with `holi radar keep`: per case, where the ball is and who passed it there, with its evidence and
 date, items to add (only ones it was shown) or remove, steps done or missing, and the passes since
-the log's last line; a log with no passes yet gets the story so far, at most six, oldest first. Main writes that into the
+the log's last line; a log with no passes yet gets the story so far, at most six, oldest first.
+Each pass names where it took place, and a line already in the log with no place may be given one
+(`placed`). Main keeps a place only when it can stand behind it: an item it showed the keeper (the
+address, path or id from the item itself), one of the case's items that closed, a mail thread or
+calendar event by its id, or a vault path; never a web address in the keeper's own words, since it
+reads mail a stranger wrote. Main writes that into the
 note, the ball dated from when the run started so a mail that came while it read still counts as
 newer. A case it was given counts as read whether it answered for it or not.
 
@@ -307,8 +316,12 @@ the whole card with its items in the column. Which cases are expanded is kept pe
 machine, as a way of looking, not part of the case. All items lists the open cases
 above Now. A case opens whole in a side sheet: where the ball is (the pass, since when,
 why, and how Radar knows), Who waits on whom (one row per person in its open items, waiting on you
-or you on them, and for how long), How it got here (the log's last passes as a timeline), what is
-open in it now, one line each, and Done when, folded to its progress until opened to tick; then
+or you on them, and for how long), How it got here (the log's last passes as a timeline, each with
+its date and where it took place in its source's colour: Mail, Calendar, Meeting, Note, Pull
+request, Dash task, Conversation, one click opening it there, as an item opens; a Dash task or a conversation through main,
+`radar.reveal`), what is open in it
+now, one line each with its own place beside it, and Done when, folded to its progress until opened
+to tick; then
 Open the note, Mark done and Read it again now. An item's menu has Add to case, a tick per open
 case. `holi radar cases` lists them for an agent
 session, `holi radar list` starts with them, and `holi radar caseItem` and `caseDone` change them.

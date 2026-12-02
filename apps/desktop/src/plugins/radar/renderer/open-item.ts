@@ -10,6 +10,8 @@
  *
  * Where an item came from (`useOpenSource`, the sheet's header) is the same
  * place, except that a chase opens what it was read from, not a message.
+ * Where a line of a case's log took place (`useOpenPlace`) opens the same
+ * ways, by the place the note keeps (`shared/log-place.ts`).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
@@ -21,9 +23,10 @@ import {
   useHasCapability,
 } from '@/plugin-api'
 import { chaseWho, mailtoTarget } from '../shared/contact'
-import type { Item } from '../shared/rank'
+import { targetOf, type LogPlace } from '../shared/log-place'
+import { viewItems, type Item } from '../shared/rank'
 import { radarCap } from './radar-cap'
-import { message } from './state'
+import { message, radarAtom, shownItemAtom } from './state'
 
 /** Mail is there to write in: the Google plugin is on in this vault. */
 const MAIL_SEARCH = 'google.search'
@@ -113,5 +116,47 @@ function useOpener(chase: boolean): Opener {
       }
     }
     return { label: place.label, open, write: place.kind === 'write' }
+  }
+}
+
+/** How to open where a case's log line took place, on `date` (its day, for
+ *  Calendar); null when it has no place that opens. */
+export function useOpenPlace(): (place: LogPlace, date?: string) => (() => void) | null {
+  const remote = useAtomValue(activeRemoteAtom)
+  const radar = useAtomValue(radarAtom)
+  const openApp = useSetAtom(openAppAtom)
+  const openPath = useSetAtom(openPathAtom)
+  const show = useSetAtom(shownItemAtom)
+  const reveal = (href: string) => {
+    if (remote === null) return
+    void radarCap
+      .reveal(remote, { href })
+      .catch((e: unknown) => toast(`Could not open it: ${message(e)}`))
+  }
+  return (place, date) => {
+    const target = targetOf(place.href)
+    switch (target?.kind) {
+      case undefined:
+        return null
+      case 'page':
+        return () => openExternal(target.url)
+      case 'mail':
+        return () => openApp('mail', target.thread)
+      case 'calendar':
+        return date === undefined ? null : () => openApp('calendar', `${date}T12:00:00`)
+      case 'path':
+        return () => openPath(target.path)
+      case 'dash':
+      case 'conversation':
+        return () => reveal(place.href)
+      case 'item': {
+        // Only while it is open: a closed item has no sheet.
+        const item =
+          radar === null
+            ? undefined
+            : viewItems(radar.view).find((i) => i.id === target.id || i.signalId === target.id)
+        return item === undefined ? null : () => show(item.id)
+      }
+    }
   }
 }

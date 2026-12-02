@@ -21,6 +21,8 @@ const CANDIDATES = 30
 
 const MAX_WHY = 300
 const MAX_LINE = 240
+/** The longest place a log line names: an id or a vault path. */
+const MAX_WHERE = 200
 const MAX_LIST = 10
 
 export const KEEP_SYSTEM = `You keep one person's cases current. A case is a larger piece of work that takes many meetings, mails, tasks and agent runs over weeks. Radar, a tool, collects the person's open items from GitHub, Dash, their branches, calendar, mail, Discord, meetings, task files and notes, and links some of them to cases. For each case you are given, work out:
@@ -29,6 +31,7 @@ export const KEEP_SYSTEM = `You keep one person's cases current. A case is a lar
 2. Which of the other open items listed belong to the case (add), and which linked items do not (remove).
 3. Which of its steps are now done (tick, by the step's exact text), and steps it is missing that a meeting or mail made part of it (steps). Never tick a step without evidence.
 4. Lines for its log, so the log reads as where the ball has been: each pass written "<from> → <to>: <what, in a few words>" with "me" for the person ("Brian → me: Asked whether login is only via Intra"), and its date as "YYYY-MM-DD | " in front. When the log has no such lines yet, write the story so far: the passes that brought the case here, oldest first, at most six. Otherwise only the passes since its last line; none when the ball has not moved.
+5. Where each log line took place, so the person can go and look: after it, " | " and one of: the id of an item listed here (open or no longer open), "mail:<thread id>" of a mail thread you read, or the vault path of the meeting's folder or the note. Leave it off when you cannot point to one; never a web address. Every log line shown that ends with no link ("· [Mail](…)") gets its place too, in "placed": the line exactly as shown, after "- ", and where; look it up as you would for a new line, and leave out only those you cannot point to.
 
 Look before you decide. You may run, as often as you need:
 - holi google search '<gmail query>' --mailbox sent   (what the person sent: e.g. 'to:anna@example.com newer_than:21d')
@@ -41,7 +44,7 @@ Answer once, at the end, for every case you were given, with one command:
 
 holi radar keep '<json>'
 
-where <json> is {"cases":[{"path":"<case path>","ball":{"on":"me|them|none","who":"…","from":"…","why":"…","since":"YYYY-MM-DD"},"add":["<item id>"],"remove":["<item id>"],"tick":["<step text>"],"steps":["…"],"log":["YYYY-MM-DD | <from> → <to>: …"]}]}.
+where <json> is {"cases":[{"path":"<case path>","ball":{"on":"me|them|none","who":"…","from":"…","why":"…","since":"YYYY-MM-DD"},"add":["<item id>"],"remove":["<item id>"],"tick":["<step text>"],"steps":["…"],"log":["YYYY-MM-DD | <from> → <to>: … | <where>"],"placed":[{"line":"<log line as shown>","at":"<where>"}]}]}.
 
 ${ANSWER_FORM}
 
@@ -125,8 +128,11 @@ export interface Kept {
   remove: string[]
   tick: string[]
   steps: string[]
-  /** Each with its date when the run gave one. */
-  log: { date?: string; text: string }[]
+  /** Each with its date when the run gave one, and where it took place as
+   *  the run named it (`log-place.ts` checks it). */
+  log: { date?: string; text: string; at?: string }[]
+  /** Places for log lines already there, as the run named them. */
+  placed: { line: string; at: string }[]
 }
 
 function text(value: unknown, max: number): string | undefined {
@@ -196,10 +202,23 @@ export function parseKeep(
       remove: list(o['remove'], (s) => g.linked.has(s)),
       tick: list(o['tick'], () => true),
       steps: list(o['steps'], () => true, 160),
-      log: list(o['log'], () => true).map((l) => {
+      log: list(o['log'], () => true, MAX_LINE + MAX_WHERE).map((l) => {
         const m = /^(\d{4}-\d{2}-\d{2})\s*\|\s*(.+)$/.exec(l)
-        return m === null ? { text: l } : { date: m[1]!, text: m[2]! }
+        if (m === null) return { text: l }
+        const cut = m[2]!.lastIndexOf(' | ')
+        const where = cut === -1 ? '' : m[2]!.slice(cut + 3).trim()
+        return where === ''
+          ? { date: m[1]!, text: m[2]!.slice(0, MAX_LINE) }
+          : { date: m[1]!, text: m[2]!.slice(0, cut).trim().slice(0, MAX_LINE), at: where }
       }),
+      placed: (Array.isArray(o['placed']) ? o['placed'] : [])
+        .flatMap((p: unknown) => {
+          const q = (typeof p === 'object' && p !== null ? p : {}) as Record<string, unknown>
+          const line = text(q['line'], MAX_LINE + MAX_WHERE)
+          const at = text(q['at'], MAX_WHERE)
+          return line === undefined || at === undefined ? [] : [{ line, at }]
+        })
+        .slice(0, MAX_LIST),
     })
   }
   return out

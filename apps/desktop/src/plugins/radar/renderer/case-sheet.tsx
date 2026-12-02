@@ -27,8 +27,9 @@ import {
 } from '@/components/ui/sheet'
 import { SectionLabel } from '@/composites/section-label'
 import type { CaseView } from '../shared/cases'
+import { itemPlace } from '../shared/log-place'
 import { TurnBadge } from './case-card'
-import { CasePass, People, shortDate, Story } from './case-visual'
+import { CasePass, People, PlaceLink, shortDate, Story } from './case-visual'
 import { radarCap } from './radar-cap'
 import { iconOf } from './radar-row'
 import { SourceMark } from './source-mark'
@@ -91,7 +92,8 @@ function Ball({ c }: { c: CaseView }): React.JSX.Element {
   )
 }
 
-/** What is open in the case now, one line each; the title opens it. */
+/** What is open in the case now, one line each: the title opens it in
+ *  Radar, and its place where it lives. */
 function OpenNow({ c }: { c: CaseView }): React.JSX.Element {
   const show = useSetAtom(shownItemAtom)
   return (
@@ -119,6 +121,12 @@ function OpenNow({ c }: { c: CaseView }): React.JSX.Element {
                   <span className="line-clamp-2">{i.title}</span>
                 </Button>
                 <span className="truncate text-xs text-muted-foreground">{i.reason}</span>
+                <div className="flex">
+                  <PlaceLink
+                    place={itemPlace(i)}
+                    {...(i.due === undefined ? {} : { date: i.due.slice(0, 10) })}
+                  />
+                </div>
               </div>
             </li>
           ))}

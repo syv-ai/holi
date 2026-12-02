@@ -1,7 +1,8 @@
 /**
  * The case keeper reads a case again only when its items changed, may look
  * things up but never write, and its answer lands in the case's file: the
- * ball as of when it started, items it was shown, steps and a log line.
+ * ball as of when it started, items it was shown, steps and a log line,
+ * each with where it took place when main can stand behind it.
  */
 import { describe, expect, it } from 'vitest'
 import type { JsonFileStore } from '../../../main/plugin-api'
@@ -99,7 +100,16 @@ describe('the case keeper', () => {
             ball: { on: 'me', why: 'Brian asked on 30 Nov; no reply yet.', since: '2026-11-30' },
             add: ['b', 'ghost'],
             tick: ['Login confirmed'],
-            log: ['2026-11-30 | Brian → me: Asked about login.', 'Read the case.'],
+            log: [
+              '2026-11-30 | Brian → me: Asked about login. | mail:t42',
+              // A web address of the keeper's own is never kept.
+              '2026-11-30 | me → Brian: Sent the setup. | https://example.com/x',
+              'Read the case.',
+            ],
+            placed: [
+              { line: '2026-11-24 · Brian → me: Asked.', at: 'Meetings/Kombit.meeting' },
+              { line: '2026-11-25 · me → Brian: Sent.', at: 'github:zz' },
+            ],
           },
         ],
       }),
@@ -113,9 +123,21 @@ describe('the case keeper', () => {
           tick: ['Login confirmed'],
           steps: [],
           log: [
-            { date: '2026-11-30', text: 'Brian → me: Asked about login.' },
+            {
+              date: '2026-11-30',
+              text: 'Brian → me: Asked about login.',
+              place: { label: 'Mail', href: 'mail:t42' },
+            },
+            { date: '2026-11-30', text: 'me → Brian: Sent the setup.' },
             // Undated, it is dated the day it was read.
             { date: '2026-12-01', text: 'Read the case.' },
+          ],
+          // An item it was never shown is no place.
+          placed: [
+            {
+              line: '2026-11-24 · Brian → me: Asked.',
+              place: { label: 'Meeting', href: 'Meetings/Kombit.meeting' },
+            },
           ],
           // As of when it started, so a mail that came while it read is newer.
           ball: {
@@ -176,6 +198,7 @@ it('keeps only what names a case it was given and an item it was shown', () => {
       tick: [],
       steps: [],
       log: [],
+      placed: [],
     },
   ])
   expect(() => parseKeep('nope', given)).toThrow('not JSON')

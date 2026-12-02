@@ -33,14 +33,18 @@
  *
  * ## Log
  *
- * - 2026-11-24 · Brian → me: Asked whether login is only via Intra.
+ * - 2026-11-24 · Brian → me: Asked whether login is only via Intra. · [Mail](mail:18c2…)
  * - 2026-11-26 · me → Brian: Sent the setup; he checks it with Chris.
  * ```
+ *
+ * A log line ends with where it took place, when the keeper could point to
+ * it (`log-place.ts`).
  *
  * Whose turn it is (the ball) is worked out from rules first and the
  * keeper's reading second (`ballOf`). Pure and browser-safe.
  */
 import { editYamlMapping, fileSlug, readYamlMapping } from '@holi/shared'
+import { placeText, splitPlace, type LogPlace } from './log-place'
 import type { Item } from './rank'
 
 export const CASES_FOLDER = 'Radar/cases'
@@ -245,8 +249,12 @@ export interface CaseChange {
   untick?: readonly string[]
   /** Steps added to what done means. */
   steps?: readonly string[]
-  /** Lines added to the log, each with its date (`YYYY-MM-DD`). */
-  log?: readonly { date: string; text: string }[]
+  /** Lines added to the log, each with its date (`YYYY-MM-DD`) and where
+   *  it took place. */
+  log?: readonly { date: string; text: string; place?: LogPlace }[]
+  /** Places for lines already in the log that have none, by the line as
+   *  written. */
+  placed?: readonly { line: string; place: LogPlace }[]
   done?: boolean
 }
 
@@ -325,32 +333,50 @@ export function editCase(text: string, change: CaseChange): string {
     fresh.map((s) => `- [ ] ${s}`),
     LOG,
   )
+  const placed = change.placed ?? []
+  const log = range(lines, LOG)
+  if (log !== null && placed.length > 0) {
+    for (let i = log[0]; i < log[1]; i++) {
+      const m = BULLET.exec(lines[i]!)
+      if (m === null) continue
+      const line = m[1]!.trim()
+      const p = placed.find((x) => x.line.trim() === line)
+      if (p !== undefined && splitPlace(line).place === undefined) {
+        lines[i] = `${lines[i]!.trimEnd()}${placeText(p.place)}`
+      }
+    }
+  }
   lines = addTo(
     lines,
     LOG,
-    (change.log ?? []).map((l) => `- ${l.date} · ${l.text}`),
+    (change.log ?? []).map(
+      (l) => `- ${l.date} · ${l.text}${l.place === undefined ? '' : placeText(l.place)}`,
+    ),
   )
   return `---\n${nextYaml.trimEnd()}\n---\n${lines.join('\n')}`
 }
 
 /** One line of a case's log. The keeper writes a pass of the ball as
  *  `<from> → <to>: <what>` (`me` for the person), so the log reads as where
- *  the ball has been; any other line is just what happened. */
+ *  the ball has been; any other line is just what happened. Either may end
+ *  with where it took place. */
 export interface LogLine {
   date?: string
   from?: string
   to?: string
   text: string
+  place?: LogPlace
 }
 
 export function logLine(line: string): LogLine {
   const d = /^(\d{4}-\d{2}-\d{2})\s+·\s+(.*)$/.exec(line)
   const date = d?.[1]
-  const rest = d?.[2] ?? line
+  const { text: rest, place } = splitPlace(d?.[2] ?? line)
   const h = /^(.+?)\s+(?:→|->)\s+(.+?):\s+(.+)$/.exec(rest)
   return {
     ...(date === undefined ? {} : { date }),
     ...(h === null ? { text: rest } : { from: h[1]!, to: h[2]!, text: h[3]! }),
+    ...(place === undefined ? {} : { place }),
   }
 }
 

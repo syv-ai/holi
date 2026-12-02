@@ -2,13 +2,15 @@
  * A case drawn rather than written (docs/features/radar.md, Cases): people
  * as faces, a pass of the ball as one face and an arrow to another, who
  * waits on whom as one row per person, and how the ball got where it is as a
- * timeline. The person is always "you", a face of their own.
+ * timeline, each step with where it took place, one click away. The person
+ * is always "you", a face of their own.
  */
-import { ArrowRight, User } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, User } from 'lucide-react'
 import { relativeAge } from '@holi/shared'
 import { useNow } from '@/plugin-api'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   Timeline,
   TimelineContent,
@@ -22,7 +24,10 @@ import {
 import { PersonAvatar } from '@/composites/person-avatar'
 import { SectionLabel } from '@/composites/section-label'
 import { logLine, type CaseView } from '../shared/cases'
+import { placeSource, type LogPlace } from '../shared/log-place'
 import { peopleOf } from '../shared/rank'
+import { useOpenPlace } from './open-item'
+import { SourceDot } from './source-mark'
 
 /** The most passes shown; the note has them all. */
 const LOG_SHOWN = 8
@@ -125,7 +130,30 @@ export function People({ c }: { c: CaseView }): React.JSX.Element | null {
   )
 }
 
-/** The log as a timeline, oldest first: each pass of the ball as faces. */
+/** Where something took place, in its source's colour: a link that opens
+ *  it there, or its name alone when it has no place that opens. */
+export function PlaceLink({ place, date }: { place: LogPlace; date?: string }): React.JSX.Element {
+  const open = useOpenPlace()(place, date)
+  const source = placeSource(place)
+  const what = (
+    <>
+      {source !== null && <SourceDot source={source} />}
+      {place.label}
+    </>
+  )
+  if (open === null) {
+    return <span className="flex items-center gap-1 text-xs text-muted-foreground">{what}</span>
+  }
+  return (
+    <Button type="button" variant="section" size="inline" onClick={open}>
+      {what}
+      <ArrowUpRight aria-hidden className="size-3.5" />
+    </Button>
+  )
+}
+
+/** The log as a timeline, oldest first: each pass of the ball as faces, and
+ *  where it took place. */
 export function Story({ c }: { c: CaseView }): React.JSX.Element | null {
   if (c.log.length === 0) return null
   // In date order: the keeper writes the story so far after the lines
@@ -154,10 +182,20 @@ export function Story({ c }: { c: CaseView }): React.JSX.Element | null {
             <TimelineContent>
               <div className="flex flex-col gap-0.5">
                 {l.from !== undefined && <span className="text-sm text-foreground">{l.text}</span>}
-                {l.date !== undefined && (
-                  <TimelineDate dateTime={l.date} className="mb-0">
-                    {shortDate(l.date)}
-                  </TimelineDate>
+                {(l.date !== undefined || l.place !== undefined) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {l.date !== undefined && (
+                      <TimelineDate dateTime={l.date} className="mb-0">
+                        {shortDate(l.date)}
+                      </TimelineDate>
+                    )}
+                    {l.place !== undefined && (
+                      <PlaceLink
+                        place={l.place}
+                        {...(l.date === undefined ? {} : { date: l.date })}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </TimelineContent>

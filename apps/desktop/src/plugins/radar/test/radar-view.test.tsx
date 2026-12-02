@@ -790,7 +790,8 @@ test('a case stands at the top of its column with where the ball is, and its ite
           '',
           '## Log',
           '',
-          '- 2026-11-24 · Brian → me: Asked whether login is only via Intra',
+          '- 2026-11-24 · Brian → me: Asked whether login is only via Intra · [Mail](mail:t42)',
+          '- 2026-11-25 · me → An agent: Started the fix · [Dash task](dash:d1)',
           '',
         ].join('\n'),
       ),
@@ -798,6 +799,11 @@ test('a case stands at the top of its column with where the ball is, and its ite
     [{ ...inCase, at: '2026-11-24T08:00:00Z' }],
     [],
   )
+  const shown = vi.fn()
+  function Apps() {
+    useAppTarget('mail', (at) => shown(at))
+    return null
+  }
   run.mockResolvedValue(payload())
   render(
     <Provider
@@ -808,6 +814,7 @@ test('a case stands at the top of its column with where the ball is, and its ite
       )}
     >
       <RadarView />
+      <Apps />
     </Provider>,
   )
   const column = screen.getByRole('region', { name: 'Memoctopus' })
@@ -833,6 +840,15 @@ test('a case stands at the top of its column with where the ball is, and its ite
   const story = within(sheet).getByRole('region', { name: 'How it got here' })
   expect(within(story).getByRole('img', { name: 'Brian to you' })).toBeInTheDocument()
   expect(story).toHaveTextContent('Asked whether login is only via Intra')
+  // Each step opens where it took place: the mail in Mail, the task in Dash.
+  await userEvent.click(within(story).getByRole('button', { name: 'Mail' }))
+  expect(shown).toHaveBeenCalledWith('t42')
+  await userEvent.click(within(story).getByRole('button', { name: 'Dash task' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.reveal',
+    paramsJson: JSON.stringify({ href: 'dash:d1' }),
+  })
   await userEvent.click(within(sheet).getByRole('button', { name: /Done when/ }))
   await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Roles mapped' }))
   expect(run).toHaveBeenCalledWith({

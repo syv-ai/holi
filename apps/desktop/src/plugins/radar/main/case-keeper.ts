@@ -10,7 +10,8 @@
  * It may read and search, never write itself: no file edits, no web, no
  * subagents, and of Holi's commands only searching and reading mail and the
  * agenda. What it writes lands in the case's note, which the person reads,
- * and git keeps every earlier version.
+ * and git keeps every earlier version. A place it names for a log line is
+ * kept only when main can stand behind it (`shared/log-place.ts`).
  *
  * It runs when a case's items changed and the last run is a while ago, or
  * when the person asks for one case. Claude Code only, as the curator.
@@ -25,6 +26,7 @@ import {
   parseKeep,
 } from '../shared/case-keep'
 import type { CaseChange, CaseView } from '../shared/cases'
+import { placeFor } from '../shared/log-place'
 import type { Item } from '../shared/rank'
 import type { RadarState } from '../shared/signal'
 import type { Launched, TriageStatus } from './triage'
@@ -218,15 +220,24 @@ export function createKeeper(deps: KeeperDeps): Keeper {
       const failed: string[] = []
       for (const k of kept) {
         const d = r.due.find((x) => x.c.path === k.path)!
-        const title = (id: string) =>
-          [...d.c.open, ...d.candidates].find((i) => i.id === id)?.title ?? id
+        const shown = [...d.c.open, ...d.candidates]
+        const title = (id: string) => shown.find((i) => i.id === id)?.title ?? id
+        const place = (at: string | undefined) =>
+          at === undefined ? null : placeFor(at, shown, d.c.gone)
         try {
           await deps.write(k.path, {
             add: k.add.map((id) => ({ id, title: title(id) })),
             remove: k.remove,
             tick: k.tick,
             steps: k.steps,
-            log: k.log.map((l) => ({ date: l.date ?? today, text: l.text })),
+            log: k.log.map((l) => {
+              const p = place(l.at)
+              return { date: l.date ?? today, text: l.text, ...(p === null ? {} : { place: p }) }
+            }),
+            placed: k.placed.flatMap((x) => {
+              const p = place(x.at)
+              return p === null ? [] : [{ line: x.line, place: p }]
+            }),
             ...(k.ball === undefined ? {} : { ball: { ...k.ball, at } }),
           })
         } catch (e) {
