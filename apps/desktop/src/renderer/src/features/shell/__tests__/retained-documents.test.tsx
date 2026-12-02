@@ -485,7 +485,9 @@ test('does not promise markdown recovery for other buffers', async () => {
   await waitFor(() => expect(errorToast).toHaveBeenCalled())
   const options = errorToast.mock.calls.at(-1)?.[1]
   const description = String((options as { description?: unknown } | undefined)?.description)
-  expect(description).not.toMatch(/markdown|copy|retry|discard/i)
+  expect(description).not.toMatch(/markdown/i)
+  expect(description).toContain('composer save unavailable')
+  expect(options).not.toHaveProperty('action')
   off()
 })
 
