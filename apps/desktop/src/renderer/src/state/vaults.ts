@@ -760,22 +760,29 @@ export const moveNotesAtom = atom(
  * gets a number (`report 2.pdf`) rather than replacing it. Nothing happens
  * to a file whose marker is not what keeps it local.
  */
-export const keepInVaultAtom = atom(null, async (get, set, path: string) => {
-  const kept = keptInVaultPath(path)
-  if (kept === null) return
-  const snapshot = get(snapshotAtom)
-  const taken = new Set(
-    [
-      ...snapshot.docs.map((doc) => doc.path),
-      ...snapshot.files.map((file) => file.path),
-      ...Object.values(snapshot.claimed).flatMap((claim) => claim.items.map((item) => item.path)),
-      ...snapshot.dirs,
-    ].map((known) => known.toLowerCase()),
-  )
-  let n = 1
-  while (taken.has(numberedPath(kept, n).toLowerCase())) n++
-  await set(moveNotesAtom, { moves: [{ from: path, to: numberedPath(kept, n) }] })
-})
+export const keepInVaultAtom = atom(
+  null,
+  async (get, set, path: string, expectedRemote?: string) => {
+    if (expectedRemote !== undefined && get(activeRemoteAtom) !== expectedRemote) return
+    const kept = keptInVaultPath(path)
+    if (kept === null) return
+    const snapshot = get(snapshotAtom)
+    const taken = new Set(
+      [
+        ...snapshot.docs.map((doc) => doc.path),
+        ...snapshot.files.map((file) => file.path),
+        ...Object.values(snapshot.claimed).flatMap((claim) => claim.items.map((item) => item.path)),
+        ...snapshot.dirs,
+      ].map((known) => known.toLowerCase()),
+    )
+    let n = 1
+    while (taken.has(numberedPath(kept, n).toLowerCase())) n++
+    await set(moveNotesAtom, {
+      moves: [{ from: path, to: numberedPath(kept, n) }],
+      expectedRemote,
+    })
+  },
+)
 
 /**
  * A drop from Finder (`docs/features/file-tree.md`).

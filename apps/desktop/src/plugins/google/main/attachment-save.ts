@@ -8,10 +8,10 @@
  *
  * No `electron` import: this loads under plain Node in the tests.
  */
-import { readdir } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import { numberedPath, vaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
-import { withFileLock, writeAtomic } from '../../../main/plugin-api'
+import { withFileLock } from '../../../main/plugin-api'
 
 const ATTACHMENTS_DIR = 'attachments'
 
@@ -82,18 +82,30 @@ export function attachmentPath(
 export async function saveAttachment(
   root: string,
   attachment: { filename: string; mimeType: string; bytes: Uint8Array },
+  publish = (path: string, bytes: Uint8Array) => writeFile(path, bytes, { flag: 'wx' }),
 ): Promise<string> {
   const folder = await exactPath(root, vaultRelPath(ATTACHMENTS_DIR))
   if (folder === null)
     throw new Error(`refused to write into ${ATTACHMENTS_DIR}: not a plain folder`)
   return withFileLock(folder, async () => {
-    const names = new Set((await readdir(folder).catch(() => [])).map((name) => name.toLowerCase()))
-    const path = attachmentPath(attachment.filename, attachment.mimeType, (candidate) =>
-      names.has(candidate.slice(ATTACHMENTS_DIR.length + 1).toLowerCase()),
-    )
-    const rel = vaultRelPath(path)
-    if ((await exactPath(root, rel)) === null) throw new Error(`refused to write ${path}`)
-    await writeAtomic(root, rel, attachment.bytes)
-    return path
+    while (true) {
+      const names = new Set(
+        (await readdir(folder).catch(() => [])).map((name) => name.toLowerCase()),
+      )
+      const path = attachmentPath(attachment.filename, attachment.mimeType, (candidate) =>
+        names.has(candidate.slice(ATTACHMENTS_DIR.length + 1).toLowerCase()),
+      )
+      const rel = vaultRelPath(path)
+      const abs = await exactPath(root, rel)
+      if (abs === null) throw new Error(`refused to write ${path}`)
+      try {
+        // Exclusive creation closes the gap between enumeration and publication:
+        // an unrelated writer may have occupied this name in the meantime.
+        await publish(abs, attachment.bytes)
+        return path
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
   })
 }

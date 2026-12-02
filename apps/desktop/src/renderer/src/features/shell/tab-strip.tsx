@@ -210,12 +210,17 @@ export function TabStrip({
       },
     }
   }
-  const menuContext = useRef<{ remote: string | null; workspace: ShellWorkspace } | null>(null)
+  const menuContext = useRef<{
+    remote: string | null
+    revision: number
+    workspace: ShellWorkspace
+  } | null>(null)
   const captureMenu = (open: boolean) => {
-    if (open) menuContext.current = { remote, workspace: ws }
+    if (open) menuContext.current = { remote, revision: vaultRevision, workspace: ws }
   }
   const menuCurrent = () =>
     menuContext.current?.remote === store.get(activeRemoteAtom) &&
+    menuContext.current?.revision === store.get(activeRemoteRevisionValueAtom) &&
     menuContext.current?.workspace === store.get(shellWorkspaceAtom)
   const menuAct = (change: (w: ShellWorkspace) => ShellWorkspace) => {
     if (menuCurrent()) setWs(change)
@@ -644,12 +649,15 @@ export function TabStrip({
                       onKeepInVault={
                         keepPath === null
                           ? null
-                          : () =>
-                              void keepInVault(keepPath).catch(() =>
+                          : () => {
+                              const expectedRemote = menuContext.current?.remote
+                              if (!menuCurrent() || expectedRemote == null) return
+                              void keepInVault(keepPath, expectedRemote).catch(() =>
                                 toast.error(
                                   `Couldn't keep “${basename(keepPath)}” in the vault. Check that the vault is reachable, then try again.`,
                                 ),
                               )
+                            }
                       }
                       last={index === count - 1}
                       only={count < 2}

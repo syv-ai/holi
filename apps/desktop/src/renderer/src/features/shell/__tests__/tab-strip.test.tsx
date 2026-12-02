@@ -14,7 +14,7 @@ import {
   selectEntry,
   setSticky,
 } from '@/state/shell-workspace'
-import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/state/vaults'
+import { activeRemoteRevisionValueAtom, activeRemoteAtom, keepInVaultAtom } from '@/state/vaults'
 import { tabDragAtom } from '../use-tab-drag'
 
 vi.mock('@/lib/trpc', () => {
@@ -771,15 +771,21 @@ test('the split member menu marks only that member while a group menu marks all 
   expect(store.get(shellWorkspaceAtom).sticky).toEqual(['A.md', 'B.md'])
 })
 
-test('a menu opened in one vault cannot mark the matching tab in the next vault', () => {
-  const { store } = setup()
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'A' }))
+test('a stale menu cannot change matching tabs or keep their local file in another vault', async () => {
+  const localPath = 'attachments/private.local.pdf'
+  const { store } = setup(openTab(emptyWorkspace(), localPath))
+  fireEvent.contextMenu(screen.getByRole('tab'))
   act(() => {
-    store.set(updateWorkspaceAtom, 'other/vault', openTab(emptyWorkspace(), 'A.md'))
+    store.set(updateWorkspaceAtom, 'other/vault', openTab(emptyWorkspace(), localPath))
     store.set(activeRemoteAtom, 'other/vault')
   })
-  const item = screen.queryByRole('menuitem', { name: 'Make sticky' })
-  if (item !== null) fireEvent.click(item)
+  await act(async () => store.set(keepInVaultAtom, localPath, 'owner/vault'))
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([localPath])
+  const item = screen.getByRole('menuitem', { name: 'Keep in vault' })
+  fireEvent.click(item)
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([localPath])
+  const sticky = screen.getByRole('menuitem', { name: 'Make sticky' })
+  fireEvent.click(sticky)
   expect(store.get(shellWorkspaceAtom).sticky).toEqual([])
 })
 

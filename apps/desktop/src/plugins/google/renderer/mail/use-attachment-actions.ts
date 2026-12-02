@@ -1,6 +1,13 @@
 import { useRef } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { activeRemoteAtom, openDocumentAtom, snapshotAtom, useAgentService } from '@/plugin-api'
+import {
+  activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
+  openDocumentAtom,
+  snapshotAtom,
+  useAgentService,
+} from '@/plugin-api'
+import { useStore } from 'jotai'
 import { googleCap } from '../google-cap'
 import type { MailAttachment } from '../mail-types'
 import { buildAttachmentPrompt } from '../summarize-prompt'
@@ -31,37 +38,55 @@ export interface AttachmentActions {
  */
 export function useAttachmentActions(): AttachmentActions {
   const remote = useAtomValue(activeRemoteAtom)
+  const revision = useAtomValue(activeRemoteRevisionValueAtom)
   const snapshot = useAtomValue(snapshotAtom)
+  const store = useStore()
   const openDocument = useSetAtom(openDocumentAtom)
   const agent = useAgentService()
   /** Saved paths by vault, message and place. */
   const saved = useRef(new Map<string, string>())
 
+  function currentRemote(): string {
+    if (
+      remote === null ||
+      store.get(activeRemoteAtom) !== remote ||
+      store.get(activeRemoteRevisionValueAtom) !== revision
+    )
+      throw new Error('The active vault changed while saving the attachment.')
+    return remote
+  }
+
   async function save({ messageId, index, attachment }: AttachmentRef): Promise<string> {
-    if (remote === null) throw new Error('No vault is open.')
-    const key = `${remote}\n${messageId}\n${index}`
+    const currentRemoteAtStart = currentRemote()
+    const key = `${currentRemoteAtStart}\n${messageId}\n${index}`
     const known = saved.current.get(key)
     if (
       known !== undefined &&
       [...snapshot.files, ...snapshot.docs].some((file) => file.path === known)
     )
       return known
-    const { path } = await googleCap.saveAttachment(remote, {
+    const { path } = await googleCap.saveAttachment(currentRemoteAtStart, {
       messageId,
       index,
       filename: attachment.filename,
     })
+    currentRemote()
     saved.current.set(key, path)
     return path
   }
 
   return {
-    open: async (ref) => openDocument(await save(ref)),
+    open: async (ref) => {
+      const path = await save(ref)
+      currentRemote()
+      openDocument(path)
+    },
     startSession:
       agent === null
         ? null
         : async (ref) => {
             const path = await save(ref)
+            currentRemote()
             const result = await agent.start({
               name: ref.attachment.filename,
               prompt: buildAttachmentPrompt(path),
