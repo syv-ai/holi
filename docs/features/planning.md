@@ -92,10 +92,10 @@ needs two projects is two vaults.
 
 - `packages/shared/src/statuses.ts`, `estimate.ts`: the statuses file and the estimate format.
 - `apps/desktop/src/renderer/src/state/planning.ts`: the statuses file, loaded once; the view's
-  layout, filter and sort.
+  layout, filter and sort, plus the Board's hidden columns per vault.
 - `apps/desktop/src/renderer/src/lib/planning.ts`: filtering, sorting, grouping, progress.
 - `apps/desktop/src/renderer/src/features/planning/`: the view (`planning-view.tsx`), Stats
   (`planning-stats.tsx`, `progress-stats.tsx`, `activity-timeline.tsx`), the toolbar, the New task
-  dialog and the task field chips (`task-fields.tsx`); `board/` (ReUI's `kanban-board-4`) and
-  `grid/` (ReUI's `data-grid-grouping-1`) are folders of it, each entry file carrying its
-  `// ReUI block: @reui/<name>` line.
+  dialog, task field chips (`task-fields.tsx`) and card actions (`use-task-menu.tsx`); `board/`
+  (ReUI's `kanban-board-4`) and `grid/` (ReUI's `data-grid-grouping-1`) are folders of it, each
+  entry file carrying its `// ReUI block: @reui/<name>` line.
