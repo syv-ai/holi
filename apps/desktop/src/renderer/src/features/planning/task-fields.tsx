@@ -7,7 +7,7 @@
  * One list, three arrangements (`TaskFieldsLayout`): a row of chips in New
  * task, each saying its value or what it is while unset; labelled rows in two
  * columns above a task document's text; and the same fields stacked, label
- * over value, in its sidebar. An unset value there reads Empty.
+ * over value, in its sidebar. An unset value there is left blank.
  *
  * Project is the task's folder: the vault root is no project, and a project
  * can be named here before the folder exists (the move or create makes it).
@@ -64,7 +64,7 @@ import { memberLoginsAtom } from '@/state/members'
 import { taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotAtom } from '@/state/vaults'
 import { PeopleStack } from '@/composites/person-avatar'
-import { PropertyRow, PropertyValue } from '@/composites/properties-section'
+import { PropertyValue } from '@/composites/properties-section'
 import { StatusIcon } from './task-bits'
 import { PlanningDropdownMenu, PlanningPopover } from './planning-visibility'
 
@@ -125,7 +125,7 @@ function dayStamp(day: Date, previous: string | undefined): string {
 
 type TaskFieldKey = keyof TaskFieldValues
 
-/** Each field's name and mark, wherever it is drawn. */
+/** Each field's name, and the mark its chip shows. */
 const FIELD_NAMES: Record<TaskFieldKey, { label: string; icon: LucideIcon }> = {
   status: { label: 'Status', icon: ContrastIcon },
   assignees: { label: 'Assignees', icon: UserIcon },
@@ -145,9 +145,9 @@ export type TaskFieldsLayout = 'chips' | 'rows' | 'stacked'
 /**
  * A field's control, which opens its picker. A chip is an outline button
  * showing its value, or its name muted while unset. A row is the whole line,
- * the name and its mark muted on the left and the value on the right, tinted
- * under the pointer; stacked, the name sits above the value, which is tinted.
- * An unset row or stacked value reads Empty.
+ * the name muted on the left and the value on the right, tinted under the
+ * pointer; stacked, the name sits above the value, which is tinted. An unset
+ * row or stacked value is blank: the name already says what goes there.
  *
  * The picker's trigger props land on the button, never on a wrapper, so a
  * menu opens from it and anchors to it.
@@ -187,22 +187,27 @@ function FieldTrigger({
       </Button>
     )
   }
+  // A long value ends in an ellipsis rather than leaving the row.
+  const value = set ? (
+    <span className="flex min-w-0 items-center gap-1.5">
+      {valueIcon}
+      <span className="truncate">{children}</span>
+    </span>
+  ) : (
+    // Holds a line's height, so a blank value is still a target to click.
+    <span className="min-h-5" />
+  )
   if (layout === 'rows') {
     return (
-      <PropertyRow
-        label={label}
-        icon={<Icon aria-hidden="true" />}
-        set={set}
-        valueIcon={valueIcon}
-        {...props}
-      >
-        {children}
-      </PropertyRow>
+      <Button type="button" variant="ghost" size="field" {...props}>
+        <span className="type-label w-28 shrink-0">{label}</span>
+        {value}
+      </Button>
     )
   }
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-muted-foreground text-xs">{label}</span>
+      <span className="type-caption">{label}</span>
       {/* The tint reaches past the label's edge, and the value sits under it. */}
       <div className="-mx-2 flex min-w-0">
         <Button type="button" variant="ghost" size="field" {...props}>

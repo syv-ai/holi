@@ -48,7 +48,7 @@ export function VaultBreadcrumb({ path, current }: { path: string; current: Reac
       type="button"
       variant="section"
       size="inline"
-      className="max-w-40 text-sm whitespace-nowrap"
+      className="max-w-40 min-w-0 shrink text-sm whitespace-nowrap"
       onClick={() => reveal({ path: dir, directory: true, remote })}
     >
       <span className="truncate">{basename(dir)}</span>
@@ -62,11 +62,11 @@ export function VaultBreadcrumb({ path, current }: { path: string; current: Reac
       <BreadcrumbList className="flex-nowrap">
         {shown.map((dir, index) => (
           <Fragment key={dir}>
-            <BreadcrumbItem className={trail}>{folder(dir)}</BreadcrumbItem>
-            <BreadcrumbSeparator className={trail} />
+            <BreadcrumbItem className={`${trail} min-w-0`}>{folder(dir)}</BreadcrumbItem>
+            <BreadcrumbSeparator className={`${trail} shrink-0`} />
             {index === 0 && folded.length > 0 ? (
               <>
-                <BreadcrumbItem className={trail}>
+                <BreadcrumbItem className={`${trail} shrink-0`}>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -90,12 +90,12 @@ export function VaultBreadcrumb({ path, current }: { path: string; current: Reac
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </BreadcrumbItem>
-                <BreadcrumbSeparator className={trail} />
+                <BreadcrumbSeparator className={`${trail} shrink-0`} />
               </>
             ) : null}
           </Fragment>
         ))}
-        <BreadcrumbItem className="min-w-0">
+        <BreadcrumbItem className="min-w-0 flex-1">
           <h1 className="min-w-0 truncate">
             <BreadcrumbPage className="font-medium">{current}</BreadcrumbPage>
           </h1>

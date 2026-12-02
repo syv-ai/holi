@@ -1,6 +1,6 @@
 import type { ComponentType, ReactElement } from 'react'
 import type { ItemInstance } from '@headless-tree/core'
-import { FolderIcon, FolderOpenIcon, TriangleAlertIcon } from 'lucide-react'
+import { TriangleAlertIcon } from 'lucide-react'
 
 import { FileType, getFileType } from '@/components/ui/file-type'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
@@ -37,30 +37,26 @@ export function RowHover({
   )
 }
 
-/** A row's name: the file's name without its extension, which the icon
- *  already says. Folders keep theirs whole. */
+/** A row's name. Notes and folder documents omit their structural extension;
+ *  other files keep theirs so formats sharing an icon remain distinguishable. */
 export function displayName(item: ItemInstance<TreeItemData>): string {
   const name = item.getItemName()
   if (item.isFolder() && !item.getItemData()?.isDocument) return name
+  const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+  if (!['md', 'app', 'deck'].includes(extension)) return name
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(0, dot) : name
 }
 
-/** Folders keep their folder glyph; every file shows ReUI's file-type icon
- *  for its kind, and a folder document (a deck, an app) its kind's glyph. */
+/** A row's icon from the one VS Code set `FileType` draws: a folder open or
+ *  shut, a file by its kind, a folder document (a deck, an app) by its kind. */
 export function FileGlyph({ item }: { item: ItemInstance<TreeItemData> }) {
   const data = item.getItemData()
   if (data?.isDocument === true) return <FolderDocumentMark name={item.getItemName()} />
-  if (item.isFolder()) {
-    return item.isExpanded() ? (
-      <FolderOpenIcon className="text-muted-foreground size-4" aria-hidden="true" />
-    ) : (
-      <FolderIcon className="text-muted-foreground size-4" aria-hidden="true" />
-    )
-  }
   return (
     <FileType
-      type={getFileType(item.getItemName())}
+      type={item.isFolder() ? 'folder' : getFileType(item.getItemName())}
+      open={item.isFolder() && item.isExpanded()}
       size="mini"
       aria-hidden="true"
       className="shrink-0"
@@ -78,15 +74,16 @@ function heldBackReason([first, ...rest]: readonly Held[]): string {
   return `Not synced: ${rest.length + 1} files ${over}`
 }
 
-/** The warning at a row's end on a file the large-file gate held back, and
- *  on a folder holding some: `held` is what the row holds, if anything. */
+/** The warning right after a row's name on a file the large-file gate held
+ *  back, and on a folder holding some: `held` is what the row holds, if
+ *  anything. A long name truncates before it, so the mark always shows. */
 export function HeldBackMark({ held }: { held: readonly Held[] | undefined }) {
   if (held === undefined || held.length === 0) return null
   const reason = heldBackReason(held)
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span role="img" aria-label={reason} className="ms-auto flex shrink-0">
+        <span role="img" aria-label={reason} className="flex shrink-0">
           <TriangleAlertIcon className="text-warning size-4" aria-hidden="true" />
         </span>
       </TooltipTrigger>

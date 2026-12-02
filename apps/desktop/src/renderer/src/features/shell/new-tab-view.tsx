@@ -145,14 +145,17 @@ export function NewTabView({
             <h1 className="text-2xl leading-tight font-semibold tracking-tight">
               {dayLabel(today)}
             </h1>
-            <p className="text-muted-foreground flex items-center text-sm">
+            {/* One sentence: the word that opens the board is a link inside
+                it, with no padding of its own. */}
+            <p className="type-label">
               <span className="text-foreground font-medium tabular-nums">
                 {openTasks === 0 ? 'No' : openTasks}
-              </span>
-              &nbsp;open
+              </span>{' '}
+              open{' '}
               <Button
                 type="button"
                 variant="link"
+                size="inline"
                 onClick={() => onOpen(BOARD_KEY)}
                 className="text-foreground"
               >
@@ -161,9 +164,11 @@ export function NewTabView({
             </p>
           </header>
 
-          {/* The arcade keeps clear of the mark (`data-arcade-keepout`). */}
+          {/* The arcade keeps clear of the mark (`data-arcade-keepout`). The
+              mark is the view's one point of colour: the vault's brand, so a
+              vault that sets its own sees itself here. */}
           <div data-arcade-keepout="" className="w-fit">
-            <BrandMark size="xl" className="text-foreground" />
+            <BrandMark size="xl" className="text-brand" />
           </div>
 
           <section aria-labelledby="start" className="flex flex-col gap-2">
@@ -195,6 +200,7 @@ export function NewTabView({
               <ArcadeTakeControl
                 ref={takeControlRef}
                 show={overBoard}
+                taking={playing}
                 onClick={() => setPlaying(true)}
               />
             </div>

@@ -43,7 +43,8 @@ export function TabView({
   settingsNavInSidebar: boolean
   /** Open a vault path or the board, the way the shell opens one. */
   onOpen: (key: string) => void
-  /** Open it beside this tab, in a split: where the graph opens a note. */
+  /** Open it beside this tab, in a split: where the graph opens a note and
+   *  the board a task, so either stays in sight. */
   onOpenBeside: (key: string) => void
   /** The document open beside this tab in its split, if any. */
   reading?: string | null
@@ -72,7 +73,7 @@ export function TabView({
         />
       )
     case 'board':
-      return <PlanningView onOpenTask={onOpen} visible={visible} focused={focused} />
+      return <PlanningView onOpenTask={onOpenBeside} visible={visible} focused={focused} />
     case 'graph':
       return <GraphView onOpen={onOpenBeside} reading={reading} displayed={visible} />
     case 'apps':
