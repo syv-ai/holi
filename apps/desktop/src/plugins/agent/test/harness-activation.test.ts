@@ -1388,6 +1388,7 @@ it.each([false, true] as const)(
       focusedPath,
       selection: null,
       openPaths: [focusedPath],
+      shownPaths: [focusedPath],
       recents: [],
     })
     let stopping: Promise<void> | undefined

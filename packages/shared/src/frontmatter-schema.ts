@@ -146,3 +146,28 @@ export function addableKey(
   if (existing.includes(key) || schema.some((f) => f.key === key)) return null
   return key
 }
+
+/**
+ * What a typed value means for a key that held `previous`: a number stays a
+ * number and a boolean a boolean while the text still reads as one, so editing
+ * `count: 3` to 4 does not write `count: "4"`. Anything else is the text as
+ * typed, a string, which is what a key never set or one holding text gets.
+ */
+export function scalarFromText(text: string, previous: unknown): string | number | boolean {
+  const trimmed = text.trim()
+  if (typeof previous === 'number' && trimmed !== '' && Number.isFinite(Number(trimmed))) {
+    return Number(trimmed)
+  }
+  if (typeof previous === 'boolean' && (trimmed === 'true' || trimmed === 'false')) {
+    return trimmed === 'true'
+  }
+  return text
+}
+
+/** A value the block edits as a row: a scalar or a list of strings. A nested
+ *  map, or a list holding anything but strings, is edited as YAML instead. */
+export function isRowEditable(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  if (Array.isArray(value)) return value.every((v) => typeof v === 'string')
+  return typeof value !== 'object'
+}
