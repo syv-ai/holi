@@ -33,6 +33,7 @@ import {
   MEMORY_INDEX,
   isHiddenPath,
   isSecretPath,
+  reconcileUnread,
   SCRATCHPAD_PATH,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
@@ -47,6 +48,7 @@ import { fileHistory, type FileHistory } from './vault/file-facts'
 import { existingFiles, feedEntries, readActivityLog, type FeedEntry } from './vault/activity-feed'
 import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
 import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
+import type { Unread } from './vault/unread'
 import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
 import { fileCards, type FileCard } from './vault/file-cards'
@@ -289,6 +291,11 @@ export interface RouterDeps {
    *  agent's focus file, the bridge's recents). Optional like the rest:
    *  absent, a report is dropped. */
   reportUi?: (remote: string, report: UiReport) => void
+  /** The file tree's unread marks (`vault/unread.ts`). Optional: absent, as in
+   *  tests, every file reads as read. */
+  unread?: Unread
+  /** Publish changed unread paths to the renderer after local file operations. */
+  onUnreadChanged?: (remote: string, paths: string[]) => void
   /** Updating Holi itself (`updates/updater.ts`). Optional: absent, as in
    *  tests, the app reads as a build that cannot update. */
   updates?: Omit<Updater, 'dispose'>
@@ -465,6 +472,13 @@ const FEED_COMMITS = 100
 export function createRouter(deps: RouterDeps) {
   const now = deps.now ?? (() => new Date().toISOString())
   const today = deps.today ?? (() => localDate(new Date()))
+  const reconcileUnreadFor = async (
+    remote: string,
+    changes: Parameters<typeof reconcileUnread>[1],
+  ): Promise<void> => {
+    const paths = await deps.unread?.update(remote, (unread) => reconcileUnread(unread, changes))
+    if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(remote, paths)
+  }
   let vaultOpenRevision = 0
   let completedVaultOpenRevision = 0
   // One token per live ownership context, shared by split source views. Never
@@ -1203,6 +1217,17 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string', path: 'string' }))
       .query(({ input }): Promise<string> => onDisk(input.remote, input.path)),
 
+    /** The files someone else changed since this person last looked. */
+    unread: t.procedure
+      .input(fields({ remote: 'string' }))
+      .query(async ({ input }): Promise<string[]> => (await deps.unread?.list(input.remote)) ?? []),
+
+    /** Mark every file in the vault read. */
+    markAllRead: t.procedure.input(fields({ remote: 'string' })).mutation(async ({ input }) => {
+      const paths = await deps.unread?.update(input.remote, () => [])
+      if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(input.remote, paths)
+    }),
+
     /** Show a vault file in Finder, Explorer or the file manager. */
     reveal: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
@@ -1710,7 +1735,11 @@ export function createRouter(deps: RouterDeps) {
         }
         mdxDiagnostics.invalidatePath(input.remote, from)
         mdxDiagnostics.invalidatePath(input.remote, to)
-        return renameNote(root, from, to, { localLinksOnly: input.localLinksOnly === true })
+        const result = await renameNote(root, from, to, {
+          localLinksOnly: input.localLinksOnly === true,
+        })
+        await reconcileUnreadFor(input.remote, [{ kind: 'renamed', from, path: to }])
+        return result
       }),
 
     // Batch move: one commit-pair from the renderer, one single-pass link
@@ -1747,6 +1776,10 @@ export function createRouter(deps: RouterDeps) {
         }
         const { rewritten } = await moveNotes(root, input.moves)
         for (const f of input.folders) await carryFolder(root, safe(f.from), safe(f.to))
+        await reconcileUnreadFor(
+          input.remote,
+          movedSources.map(({ from, to }) => ({ kind: 'renamed' as const, from, path: to })),
+        )
         return { rewritten }
       }),
 
@@ -1787,6 +1820,10 @@ export function createRouter(deps: RouterDeps) {
         for (const rel of rels) await removeDocFile(root, rel)
       })
       for (const f of input.folders) await pruneEmptiedFolder(root, safe(f))
+      await reconcileUnreadFor(
+        input.remote,
+        rels.map((path) => ({ kind: 'deleted' as const, path })),
+      )
       return { ok: true as const }
     }),
 
@@ -2347,6 +2384,7 @@ export function createRouter(deps: RouterDeps) {
           focusedPath?: unknown
           selection?: unknown
           openPaths?: unknown
+          shownPaths?: unknown
           recents?: unknown
         }
         const strings = (v: unknown) =>
@@ -2367,6 +2405,7 @@ export function createRouter(deps: RouterDeps) {
           focusedPath,
           selection: focusedPath === null ? null : lineRange(r.selection),
           openPaths: strings(r.openPaths),
+          shownPaths: strings(r.shownPaths),
           recents,
         }
       })
