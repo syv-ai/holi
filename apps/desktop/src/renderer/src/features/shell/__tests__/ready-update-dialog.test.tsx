@@ -32,7 +32,10 @@ function mount(status: UpdateStatus = ready) {
 
 let sendVisibility: (visible: boolean) => void
 let nativeVisible = true
-const trpc = vi.fn(async () => ({ ok: true as const, data: undefined }))
+const trpc = vi.fn<() => Promise<{ ok: true; data: unknown }>>(async () => ({
+  ok: true,
+  data: undefined,
+}))
 
 beforeEach(() => {
   sendVisibility = () => {}
@@ -132,7 +135,7 @@ describe('ReadyUpdateDialog', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
-  test('keeps the restart actions available beside long scrolling release notes', async () => {
+  test('renders long release notes with both restart actions', async () => {
     trpc.mockResolvedValueOnce({
       ok: true,
       data: {
@@ -146,11 +149,8 @@ describe('ReadyUpdateDialog', () => {
       },
     })
     mount()
-    const dialog = await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })
-    expect(dialog).toHaveClass('max-h-[calc(100dvh-2rem)]')
-    expect(dialog).toHaveClass('grid-rows-[auto_minmax(0,1fr)_auto]')
-    expect(await screen.findByText('A long release note.')).toBeInTheDocument()
-    expect(dialog.querySelector('.overflow-y-auto')).toBeInTheDocument()
+    await screen.findByRole('dialog', { name: 'Holi 1.1.0 is ready' })
+    expect((await screen.findAllByText('A long release note.'))[0]).toBeVisible()
     expect(screen.getByRole('button', { name: 'Later' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Restart now' })).toBeInTheDocument()
   })

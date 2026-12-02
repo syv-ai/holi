@@ -118,7 +118,6 @@ function RestartToUpdate() {
           {offers.version === null ? 'An update' : `Holi ${offers.version}`} is ready
         </DropdownMenuLabel>
         <DropdownMenuItem variant="primary" onSelect={() => void install()}>
-          <RefreshCwIcon aria-hidden="true" />
           Restart to update
         </DropdownMenuItem>
       </DropdownMenuGroup>
@@ -201,9 +200,7 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       <UpdateItems />
       <DropdownMenuGroup>
         <DropdownMenuLabel>Account</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => openSection('account')}>
-          Profile
-        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openSection('account')}>Profile</DropdownMenuItem>
         {/* Preferences are how Holi looks to you: Settings' Appearance. */}
         <DropdownMenuItem onSelect={() => openSection('appearance')}>Preferences</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openSettings()}>
