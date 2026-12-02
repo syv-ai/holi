@@ -8,7 +8,10 @@ function sanitize(text: string, roots: readonly string[]): string {
     .filter(Boolean)
     .sort((left, right) => right.length - left.length)
   let safe = text
-  for (const root of serializedRoots) safe = safe.replaceAll(root, '[path]')
+  for (const root of serializedRoots) {
+    const escapedRoot = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    safe = safe.replace(new RegExp(escapedRoot + String.raw`(?:[/\\][^\r\n"'<>]*)?`, 'g'), '[path]')
+  }
   return safe
     .replace(urlPattern, '[url]')
     .replace(pathPattern, '[path]')

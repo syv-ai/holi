@@ -30,6 +30,8 @@ describe('activity failure diagnostics', () => {
     expect(report).not.toContain('ghs_secretsecretsecret1')
     expect(report).not.toContain('User')
     expect(report).not.toContain('Support')
+    expect(report).not.toContain('with spaces')
+    expect(report).not.toContain('note.md')
     for (const root of [posixRoot, windowsRoot]) {
       expect(report).not.toContain(root)
       expect(report).not.toContain(JSON.stringify(root).slice(1, -1))
