@@ -132,6 +132,8 @@
         // GitHub's mobile device-auth session is a protocol entrypoint consumed by the native sign-in flow at runtime.
         "app/device-auth.ts!",
         "app/github-repositories.ts!",
+        // NativeScript's runtime HTTP binding is the mobile production composition seam.
+        "app/github-http.native.ts!",
         "test/*.test.mjs",
       ],
       "project": ["app/**/*.ts!", "scripts/*.{mjs,cjs}!", "test/*.test.mjs"],

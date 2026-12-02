@@ -1,6 +1,6 @@
 import { Http } from '@nativescript/core'
 import { createGitHubHttp, type NativeRequest } from './github-http'
 
-const nativeRequest: NativeRequest = (options) => Http.request(options)
+const request: NativeRequest = (options) => Http.request(options)
 
-export const githubHttp = createGitHubHttp(nativeRequest)
+export const nativeGitHubHttp = createGitHubHttp(request)
