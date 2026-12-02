@@ -365,6 +365,12 @@
 .app-drag :is(button, a, input, [role='button'], [role='tab']) {
   -webkit-app-region: no-drag;
 }
+/* A sheet runs the window's full height, over the band: its own clicks, its
+ * close button among them, would otherwise drag the window. */
+[data-slot='sheet-overlay'],
+[data-slot='sheet-content'] {
+  -webkit-app-region: no-drag;
+}
 [data-platform='mac']:not([data-fullscreen]) [data-window-band='lights'] {
   padding-inline-start: 5rem;
 }

@@ -27,6 +27,11 @@ a directory a plugin's folder claim makes one document, such as a community plug
 it. A folder document's tab follows its entry file when the folder moves, and only to a
 directory its claim still matches, and closes when the folder is deleted.
 
+**Another part can bring an app's tab forward on one thing in it** (`openAppAtom`,
+`state/app-target.ts`): Radar opens Mail on a thread and Calendar on a day. Core carries only the
+app's id and a string; the app reads it with `useAppTarget`, says what it means, and takes it once,
+so opening the app later shows it as it was.
+
 **The workspace** (`state/shell-workspace.ts`) is pure functions over
 `{entries, active, closed, seq, recent, sticky}`. An entry is a single view (its tab
 key) or a split `{id, views, shares, focused}`: two to four keys, each member's

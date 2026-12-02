@@ -104,6 +104,7 @@ export {
 } from '@/state/agents-slots'
 export { openNextBeside } from '@/state/alt-open'
 export { openSettingsSectionAtom } from '@/state/settings-section'
+export { openAppAtom, useAppTarget } from '@/state/app-target'
 export {
   activeSurfaceIdAtom,
   closeSurfaceTabAtom,

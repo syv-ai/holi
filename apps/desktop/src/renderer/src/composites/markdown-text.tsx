@@ -5,10 +5,12 @@
  *
  * The text may be someone else's, so it never becomes HTML: `marked`'s lexer
  * reads it into tokens and each token becomes a React element, whose text React
- * escapes. Raw HTML is shown as the text it is. A link is clickable only when
+ * escapes. Raw HTML is shown as the text it is. A task list's boxes show
+ * whether they are ticked. A link is clickable only when
  * it is `http:` or `https:`, and it opens in the browser; any other link is
  * shown as its words. Sizes and colours are inherited from the caller.
  */
+import { Square, SquareCheck } from 'lucide-react'
 import { Lexer, type Token, type Tokens } from 'marked'
 import { useMemo, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -60,6 +62,18 @@ function InlineToken({ token }: { token: Token }): ReactNode {
       return <code className="font-mono">{(token as Tokens.Codespan).text}</code>
     case 'br':
       return <br />
+    case 'checkbox': {
+      // A task list's box, shown as its state: nothing here ticks it.
+      const done = (token as Tokens.Checkbox).checked
+      const Box = done ? SquareCheck : Square
+      return (
+        <Box
+          role="img"
+          aria-label={done ? 'Done' : 'Not done'}
+          className="mr-1.5 inline size-3.5 align-middle text-muted-foreground"
+        />
+      )
+    }
     case 'link': {
       const link = token as Tokens.Link
       const url = openableUrl(link.href)
@@ -111,7 +125,7 @@ function Block({ token }: { token: Token }): ReactNode {
     case 'list': {
       const list = token as Tokens.List
       const items = list.items.map((item, i) => (
-        <li key={i} className="break-words">
+        <li key={i} className={cn('break-words', item.task && 'list-none')}>
           {item.tokens.map((child, j) => (
             <ListChild key={j} token={child} />
           ))}

@@ -1,0 +1,616 @@
+/**
+ * Radar in one vault (docs/features/radar.md): every source swept on its own
+ * clock and its answer merged into the state, triage started when messages
+ * wait, attention read from the session transcripts, the focus block and the
+ * day's plan, the ranked view and the week sent to the window on every
+ * change, and the notices: the morning's first three, something urgent
+ * handed to me, and a focus block's end.
+ *
+ * Radar suggests and explains; the person decides. Nothing here picks what
+ * to work on, starts a block or ends one by itself: a block that runs out
+ * asks how it went.
+ *
+ * No `electron` import: this runs under plain Node in the tests.
+ */
+import type { JsonFileStore } from '../../../main/plugin-api'
+import {
+  answerProposal,
+  applyOverride,
+  applyPlacement,
+  applySweep,
+  type OverrideChange,
+} from '../shared/merge'
+import { caseViews, type CaseFile, type CaseView } from '../shared/cases'
+import { EMPTY_CONFIG, projectOf, type RadarConfig } from '../shared/projects'
+import { rank, type Item, type RadarView } from '../shared/rank'
+import { review, type Review } from '../shared/review'
+import {
+  SOURCE_LABELS,
+  type AttentionEvent,
+  type Closed,
+  type DayPlan,
+  type Focus,
+  type FocusOutcome,
+  type Proposal,
+  type RadarState,
+  type SourceHealth,
+  type SourceId,
+} from '../shared/signal'
+import { closedLine, newCloses, type DoneLine } from '../shared/done-log'
+import { mergeAttention } from './attention'
+import type { Collector } from './collectors/types'
+import type { Writing } from './task-writer'
+import type { Triage, TriageStatus } from './triage'
+
+/** How many sweeps a source may miss before it reads as stale. */
+const STALE_AFTER = 3
+
+/** How often attention is read. */
+const ATTENTION_EVERY_MS = 2 * 60_000
+
+/** A focus block's length when the person names none. */
+const FOCUS_MINUTES = 50
+
+const WEEK_MS = 7 * 24 * 60 * 60_000
+
+/** The most closed items the window lists. */
+const CLOSED_SHOWN = 30
+
+/** How long before the next meeting a block ends by default. */
+const MEETING_MARGIN_MS = 5 * 60_000
+
+/** A source's place in the strip. */
+export type SourceState = 'ok' | 'off' | 'failing' | 'stale' | 'pending'
+
+export interface SourceRow {
+  id: SourceId
+  label: string
+  state: SourceState
+  health: SourceHealth
+  sweeping: boolean
+}
+
+/** The focus block as the window shows it. */
+export interface FocusView extends Focus {
+  /** Its time is up and it waits for how it went. */
+  over: boolean
+  /** Urgent items that arrived since it started. */
+  arrived: Item[]
+}
+
+/** What the window draws. */
+export interface RadarPayload {
+  view: RadarView
+  sources: SourceRow[]
+  triage: TriageStatus
+  review: Review
+  focus: FocusView | null
+  /** Today's plan, as items, in the person's order; an item that went is
+   *  left out. Null before a plan is made today. */
+  today: Item[] | null
+  /** What is wrong with `Radar/radar.yaml`. */
+  configWarnings: string[]
+  /** The person's own limit on projects at once (0: none). */
+  projectLimit: number
+  /** Open items a project may hold before it shows as too many (0: no
+   *  limit). */
+  projectItems: number
+  /** The curator's suggestions that still apply, oldest first. */
+  proposals: Proposal[]
+  curator: TriageStatus & { at?: string }
+  /** What closed in the last week, newest first. */
+  closed: Closed[]
+  /** The projects the projects file names, with or without open items. */
+  projectNames: string[]
+  /** Notes an agent is writing into tasks now. */
+  writing: Writing[]
+  /** The cases in `Radar/cases/`, those waiting on me first. */
+  cases: CaseView[]
+  /** The run that keeps the cases' ball and log current (`case-keeper.ts`). */
+  keeper: TriageStatus & { at?: string }
+}
+
+export interface RadarDeps {
+  store: JsonFileStore<RadarState>
+  collectors: readonly Collector[]
+  triage: Triage
+  /** The curator, which runs when the items changed (`curator.ts`). */
+  curator?: { kick(): void; status(): TriageStatus }
+  /** The case keeper, which runs when a case's items changed. */
+  keeper?: { kick(): void; status(): TriageStatus }
+  /** The case files, read fresh. */
+  cases?(): Promise<CaseFile[]>
+  now(): number
+  emit(payload: RadarPayload): void
+  notify(notice: { title: string; body: string }): void
+  /** The hour after which the morning notice goes; below 0 for never. */
+  morningHour(): Promise<number>
+  /** The projects and people file, read fresh. */
+  config?(): Promise<RadarConfig>
+  projectLimit?(): Promise<number>
+  projectItems?(): Promise<number>
+  /** Reads the prompts written since (`attention.ts`). */
+  attention?: {
+    read(
+      read: Readonly<Record<string, number>>,
+      now: number,
+    ): Promise<{
+      events: AttentionEvent[]
+      read: Record<string, number>
+      more: boolean
+      shipped: boolean
+    }>
+  }
+  /** Notes being written into tasks (`task-writer.ts`). */
+  writing?(): Writing[]
+  /** Close an item as Done does, where it lives (`radar.done`): for an
+   *  item whose Dash task was archived. */
+  done?(itemId: string, reason: string): Promise<void>
+  /** Adds lines to the vault's record of finished work (`shared/done-log.ts`). */
+  logDone?(lines: DoneLine[]): Promise<void>
+  log(message: string): void
+}
+
+interface StartFocus {
+  itemId?: string
+  title?: string
+  minutes?: number
+}
+
+export interface Radar {
+  start(): void
+  /** Sweep one source now, or all of them. */
+  sweep(source?: SourceId): Promise<void>
+  payload(): Promise<RadarPayload>
+  override(itemId: string, change: OverrideChange): Promise<RadarPayload>
+  startFocus(args: StartFocus): Promise<RadarPayload>
+  endFocus(outcome: FocusOutcome, minutes?: number): Promise<RadarPayload>
+  plan(ids: readonly string[]): Promise<RadarPayload>
+  /** The person moved an item to a project ('' for none). */
+  place(itemId: string, project: string): Promise<RadarPayload>
+  /** A suggestion answered: gone, and if declined, not made again. */
+  settle(key: string, declined: boolean): Promise<RadarPayload>
+  /** Radar started a Dash task for an item: the item shows its state. */
+  linkDash(itemId: string, task: string): Promise<RadarPayload>
+  /** Something outside a sweep changed (a verdict, triage's state). */
+  changed(): void
+  dispose(): void
+}
+
+/** The local date, `YYYY-MM-DD`. */
+const localDate = (ms: number): string => {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** @public exported for its test */
+export function stateOf(
+  health: SourceHealth | undefined,
+  everyMs: number,
+  now: number,
+): SourceState {
+  if (health === undefined || health.tried === undefined) return 'pending'
+  if (health.off !== undefined) return 'off'
+  if (health.ok === undefined) return 'failing'
+  if (now - Date.parse(health.ok) > STALE_AFTER * everyMs) return 'stale'
+  return health.error === undefined ? 'ok' : 'failing'
+}
+
+/** Whether an item is something someone handed me that cannot wait. */
+const handedUrgent = (i: Item): boolean =>
+  i.tier === 1 && (i.source === 'discord' || i.source === 'mail' || i.kind === 'task')
+
+const allItems = (v: RadarView): Item[] => [
+  ...v.now,
+  ...v.next,
+  ...v.followUps,
+  ...v.waiting,
+  ...v.later,
+]
+
+export function createRadar(deps: RadarDeps): Radar {
+  const timers = new Map<SourceId, ReturnType<typeof setTimeout>>()
+  const running = new Set<SourceId>()
+  let attentionTimer: ReturnType<typeof setTimeout> | null = null
+  let focusTimer: { key: string; timer: ReturnType<typeof setTimeout> } | null = null
+  let disposed = false
+  let emitting: Promise<void> | null = null
+  let again = false
+  /** Items already told about, so a notice is never repeated. */
+  let told: Set<string> | null = null
+
+  const byId = new Map(deps.collectors.map((c) => [c.source, c]))
+  const config = async (): Promise<RadarConfig> =>
+    deps.config === undefined ? EMPTY_CONFIG : deps.config().catch(() => EMPTY_CONFIG)
+
+  async function payloadOf(state: RadarState): Promise<RadarPayload> {
+    const now = deps.now()
+    const cfg = await config()
+    const view = rank(state, now, cfg)
+    const items = allItems(view)
+    const byItem = new Map(items.map((i) => [i.id, i]))
+    const files = deps.cases === undefined ? [] : await deps.cases()
+    const kept = new Set(files.map((f) => `case:${f.path}`))
+    const focus: FocusView | null =
+      state.focus === null
+        ? null
+        : {
+            ...state.focus,
+            over: Date.parse(state.focus.until) <= now,
+            arrived: view.now.filter(
+              (i) => handedUrgent(i) && Date.parse(i.at) >= Date.parse(state.focus!.started),
+            ),
+          }
+    const today =
+      state.today?.date === localDate(now)
+        ? state.today.ids.flatMap((id) => {
+            const item = byItem.get(id)
+            return item === undefined ? [] : [item]
+          })
+        : null
+    return {
+      view,
+      sources: deps.collectors.map((c) => ({
+        id: c.source,
+        label: SOURCE_LABELS[c.source],
+        state: stateOf(state.health[c.source], c.everyMs, now),
+        health: state.health[c.source] ?? {},
+        sweeping: running.has(c.source),
+      })),
+      triage: deps.triage.status(),
+      curator: {
+        ...(deps.curator?.status() ?? { state: 'idle' }),
+        ...(state.curation.at === undefined ? {} : { at: state.curation.at }),
+      },
+      proposals: state.curation.proposals.filter((p) =>
+        p.kind === 'close'
+          ? byItem.get(p.id)?.version === p.version
+          : p.kind === 'case'
+            ? !kept.has(p.key)
+            : !cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase()),
+      ),
+      cases: caseViews(files, items, state.closed),
+      keeper: {
+        ...(deps.keeper?.status() ?? { state: 'idle' }),
+        ...(state.keptAt === undefined ? {} : { at: state.keptAt }),
+      },
+      closed: state.closed
+        .filter((c) => now - Date.parse(c.at) < WEEK_MS)
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+        .slice(0, CLOSED_SHOWN),
+      projectNames: cfg.projects.map((p) => p.name),
+      writing: deps.writing?.() ?? [],
+      review: review(state, cfg, now),
+      focus,
+      today,
+      configWarnings: cfg.warnings,
+      projectLimit: deps.projectLimit === undefined ? 0 : await deps.projectLimit(),
+      projectItems: deps.projectItems === undefined ? 0 : await deps.projectItems(),
+    }
+  }
+
+  /** The focus block's end, told once when its time is up. */
+  function watchFocus(state: RadarState): void {
+    const f = state.focus
+    const key = f === null ? '' : `${f.started}|${f.until}`
+    if (focusTimer?.key === key) return
+    if (focusTimer !== null) clearTimeout(focusTimer.timer)
+    focusTimer = null
+    if (f === null) return
+    const left = Date.parse(f.until) - deps.now()
+    if (left <= 0) return
+    focusTimer = {
+      key,
+      timer: setTimeout(() => {
+        deps.notify({ title: 'Focus block over', body: `${f.title}: how did it go?` })
+        changed()
+      }, left),
+    }
+  }
+
+  async function notices(state: RadarState, payload: RadarPayload): Promise<void> {
+    const { view } = payload
+    const now = deps.now()
+    const urgent = view.now.filter(handedUrgent)
+    if (told === null) {
+      // What was there before Holi started is not news.
+      told = new Set(urgent.map((i) => i.id))
+    } else {
+      for (const i of urgent) {
+        if (told.has(i.id)) continue
+        told.add(i.id)
+        deps.notify({ title: `Urgent: ${i.title}`, body: i.reason })
+      }
+    }
+    if (state.focus !== null) return
+    const hour = await deps.morningHour()
+    const today = localDate(now)
+    if (hour < 0 || new Date(now).getHours() < hour || state.morningSent === today) return
+    if (view.now.length === 0 && view.next.length === 0) return
+    await deps.store.update((s) => ({ ...s, morningSent: today }))
+    const first = (view.now.length > 0 ? view.now : view.next).slice(0, 3)
+    deps.notify({
+      title: payload.today === null ? 'Plan your day' : 'First up today',
+      body: `${payload.today === null ? 'Radar suggests: ' : ''}${first.map((i) => i.title).join(' · ')}`,
+    })
+  }
+
+  /** Send the window the state as it is, one send at a time. */
+  function changed(): void {
+    if (disposed) return
+    if (emitting !== null) {
+      again = true
+      return
+    }
+    emitting = (async () => {
+      try {
+        const state = await deps.store.read()
+        const payload = await payloadOf(state)
+        deps.emit(payload)
+        watchFocus(state)
+        await notices(state, payload)
+      } catch (e) {
+        deps.log(`Radar could not update: ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        emitting = null
+        if (again) {
+          again = false
+          changed()
+        }
+      }
+    })()
+  }
+
+  async function sweepOne(c: Collector): Promise<void> {
+    if (running.has(c.source) || disposed) return
+    running.add(c.source)
+    const t = timers.get(c.source)
+    if (t !== undefined) clearTimeout(t)
+    changed()
+    try {
+      const before = await deps.store.read()
+      const result = await c.sweep({
+        previous: before.signals[c.source] ?? [],
+        now: deps.now(),
+        ...(before.cursors[c.source] === undefined ? {} : { cursor: before.cursors[c.source] }),
+      })
+      if (disposed) return
+      if (!result.ok && 'error' in result) {
+        deps.log(`Radar: ${SOURCE_LABELS[c.source]}: ${result.error}`)
+      }
+      await logged((s) => applySweep(s, c.source, result, deps.now()))
+      if (c.source === 'dash' && result.ok) await closeArchived()
+      deps.triage.kick()
+      deps.curator?.kick()
+      deps.keeper?.kick()
+    } catch (e) {
+      deps.log(`Radar: ${SOURCE_LABELS[c.source]}: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      running.delete(c.source)
+      if (!disposed)
+        timers.set(
+          c.source,
+          setTimeout(() => void sweepOne(c), c.everyMs),
+        )
+      changed()
+    }
+  }
+
+  /** An item whose Dash task was archived in Dash is done here too: closed
+   *  as Done closes it, once per task. */
+  async function closeArchived(): Promise<void> {
+    if (deps.done === undefined) return
+    const state = await deps.store.read()
+    const gone = allItems(rank(state, deps.now(), await config())).filter(
+      (i) => i.dash?.state === 'finished' && state.dashLinks[i.id]?.closed === undefined,
+    )
+    for (const item of gone) {
+      try {
+        await deps.done(item.id, 'Its Dash task was archived')
+      } catch (e) {
+        deps.log(
+          `Radar: could not close ${item.title}: ${e instanceof Error ? e.message : String(e)}`,
+        )
+      }
+      const at = new Date(deps.now()).toISOString()
+      // Marked tried either way, so a close that failed is not tried on
+      // every sweep; the item still says Done in Dash for the person.
+      await deps.store.update((s) => {
+        const link = s.dashLinks[item.id]
+        return link === undefined
+          ? s
+          : { ...s, dashLinks: { ...s.dashLinks, [item.id]: { ...link, closed: at } } }
+      })
+    }
+  }
+
+  async function readAttention(): Promise<void> {
+    const reader = deps.attention
+    if (reader === undefined || disposed) return
+    let more = false
+    try {
+      const before = await deps.store.read()
+      const now = deps.now()
+      const pass = await reader.read(before.attentionRead, now)
+      const { events, read } = pass
+      more = pass.more
+      // A merge, close or push in a session: GitHub and the branches now.
+      if (pass.shipped) {
+        for (const id of ['github', 'sessions'] as const) {
+          const c = byId.get(id)
+          if (c !== undefined) void sweepOne(c)
+        }
+      }
+      await deps.store.update((s) => ({
+        ...s,
+        attention: mergeAttention(s.attention, events, now),
+        attentionRead: read,
+      }))
+      if (events.length > 0) changed()
+    } catch (e) {
+      deps.log(`Radar: attention: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      // A first read goes in passes, a second apart.
+      if (!disposed) {
+        attentionTimer = setTimeout(() => void readAttention(), more ? 1_000 : ATTENTION_EVERY_MS)
+      }
+    }
+  }
+
+  /** Change the state, and add what the change closed, or brought back, to
+   *  the record of finished work. Before the change the items are still
+   *  there, so each line says what its item was. */
+  async function logged(change: (s: RadarState) => RadarState): Promise<void> {
+    let before: RadarState | undefined
+    const after = await deps.store.update((s) => {
+      before = s
+      return change(s)
+    })
+    if (deps.logDone === undefined || before === undefined) return
+    const was = before
+    const closes = newCloses(was.closed, after.closed)
+    const reopened = was.closed.filter(
+      (c) => c.byPerson === true && !after.closed.some((a) => a.id === c.id && a.at === c.at),
+    )
+    // What a month's pruning drops is not brought back: only a person's
+    // close that went while its override did.
+    const back = reopened.filter(
+      (c) => was.overrides[c.id] !== undefined && after.overrides[c.id] === undefined,
+    )
+    if (closes.length === 0 && back.length === 0) return
+    const items = closes.length === 0 ? [] : allItems(rank(was, deps.now(), await config()))
+    const at = new Date(deps.now()).toISOString()
+    const lines: DoneLine[] = [
+      ...closes.map((c) =>
+        closedLine(
+          c,
+          items.find((i) => i.id === c.id),
+        ),
+      ),
+      ...back.map((c): DoneLine => ({
+        event: 'reopened',
+        at,
+        id: c.id,
+        title: c.title,
+        source: c.source,
+      })),
+    ]
+    await deps.logDone(lines).catch((e: unknown) => {
+      deps.log(`Radar: the record of finished work: ${e instanceof Error ? e.message : String(e)}`)
+    })
+  }
+
+  async function update(change: (s: RadarState) => RadarState): Promise<RadarPayload> {
+    await logged(change)
+    changed()
+    return payloadOf(await deps.store.read())
+  }
+
+  return {
+    start() {
+      // Spread the first sweeps, so opening a vault is not ten requests at once.
+      deps.collectors.forEach((c, n) => {
+        timers.set(
+          c.source,
+          setTimeout(() => void sweepOne(c), 1_000 + n * 1_500),
+        )
+      })
+      attentionTimer = setTimeout(() => void readAttention(), 500)
+      changed()
+    },
+    async sweep(source) {
+      const list =
+        source === undefined ? deps.collectors : [byId.get(source)].filter((c) => c !== undefined)
+      await Promise.all(list.map((c) => sweepOne(c)))
+    },
+    payload: async () => payloadOf(await deps.store.read()),
+    override: (itemId, change) => update((s) => applyOverride(s, itemId, change, deps.now())),
+    async startFocus({ itemId, title, minutes }) {
+      const state = await deps.store.read()
+      const now = deps.now()
+      const cfg = await config()
+      const item =
+        itemId === undefined
+          ? undefined
+          : allItems(rank(state, now, cfg)).find((i) => i.id === itemId)
+      const name = item?.title ?? title?.trim()
+      if (name === undefined || name === '') throw new Error('say what the block is for')
+      let until = now + (minutes ?? FOCUS_MINUTES) * 60_000
+      const meeting = state.nextMeeting === null ? null : Date.parse(state.nextMeeting.start)
+      // A block the person did not size stops short of the next meeting.
+      if (
+        minutes === undefined &&
+        meeting !== null &&
+        meeting - MEETING_MARGIN_MS > now + 10 * 60_000
+      ) {
+        until = Math.min(until, meeting - MEETING_MARGIN_MS)
+      }
+      const project = item?.project ?? projectOf(cfg, { title: name }) ?? undefined
+      const focus: Focus = {
+        title: name,
+        started: new Date(now).toISOString(),
+        until: new Date(until).toISOString(),
+        ...(item === undefined ? {} : { itemId: item.id }),
+        ...(project === undefined ? {} : { project }),
+      }
+      return update((s) => ({ ...s, focus }))
+    },
+    async endFocus(outcome, minutes) {
+      const now = deps.now()
+      if (outcome === 'continue') {
+        return update((s) =>
+          s.focus === null
+            ? s
+            : {
+                ...s,
+                focus: {
+                  ...s.focus,
+                  until: new Date(
+                    Math.max(now, Date.parse(s.focus.until)) + (minutes ?? 25) * 60_000,
+                  ).toISOString(),
+                },
+              },
+        )
+      }
+      return update((s) => {
+        if (s.focus === null) return s
+        // Stopped early, it ends now; answered after it ran out, at its end.
+        const end = Math.min(now, Date.parse(s.focus.until))
+        return {
+          ...s,
+          focus: null,
+          focusLog: [
+            ...s.focusLog.filter((f) => now - Date.parse(f.end) < 30 * 24 * 60 * 60_000),
+            {
+              title: s.focus.title,
+              start: s.focus.started,
+              end: new Date(end).toISOString(),
+              outcome,
+              ...(s.focus.project === undefined ? {} : { project: s.focus.project }),
+            },
+          ],
+        }
+      })
+    },
+    place: (itemId, project) => update((s) => applyPlacement(s, itemId, project)),
+    settle: (key, declined) => update((s) => answerProposal(s, key, declined)),
+    linkDash: (itemId, task) =>
+      update((s) => ({
+        ...s,
+        dashLinks: { ...s.dashLinks, [itemId]: { task, at: new Date(deps.now()).toISOString() } },
+      })),
+    plan(ids) {
+      const plan: DayPlan = { date: localDate(deps.now()), ids: [...new Set(ids)] }
+      return update((s) => ({ ...s, today: plan }))
+    },
+    changed,
+    dispose() {
+      disposed = true
+      for (const t of timers.values()) clearTimeout(t)
+      timers.clear()
+      if (attentionTimer !== null) clearTimeout(attentionTimer)
+      if (focusTimer !== null) clearTimeout(focusTimer.timer)
+      deps.triage.dispose()
+    },
+  }
+}

@@ -18,9 +18,10 @@
 
 export const UNTRUSTED_TAG = 'untrusted'
 
-/** Where fenced text came from: the agent may weigh a mail, an invite and a
- *  web page differently, and the skills name each. */
-export type UntrustedSource = 'mail' | 'calendar' | 'web'
+/** Where fenced text came from: the agent may weigh a mail, an invite, a web
+ *  page, a chat message and a meeting's transcript differently, and the
+ *  skills name each. */
+export type UntrustedSource = 'mail' | 'calendar' | 'web' | 'chat' | 'meeting'
 
 /** Any opening or closing fence tag, spaced or cased however. */
 const MARKER = /<(\s*\/?\s*untrusted)/gi

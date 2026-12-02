@@ -1,0 +1,515 @@
+/**
+ * Radar's order (docs/features/radar.md, Ranking): every signal and verdict
+ * made into items, each with the reason it stands where it does, in four
+ * bands. Pure: the clock comes in.
+ *
+ * The order is a rule a person can read, never a model's opinion: triage
+ * fills in what a message asks, by when and who waits, and this decides
+ * where that goes.
+ *
+ * 0. Pinned by the person.
+ * 1. Overdue or due within a day, or marked urgent.
+ * 2. Somebody is held up until I act (a review, an invite, a question).
+ * 3. My own work has stopped and needs me (CI failing, an agent waiting).
+ * 4. Work in flight with no next step yet (a branch with no pull request).
+ * 5. The rest.
+ *
+ * Now holds at most three, from the first four tiers, and only what fits
+ * before the next meeting; Next holds seven; Later is counted. What I wait on
+ * others for is a band of its own, out of the way.
+ */
+import {
+  needsTriage,
+  SOURCE_LABELS,
+  type DashLink,
+  type DashState,
+  type NextMeeting,
+  type Override,
+  type RadarState,
+  type Signal,
+  type SignalKind,
+  type SourceId,
+  type Urgency,
+} from './signal'
+import { EMPTY_CONFIG, personOf, projectOf, type RadarConfig } from './projects'
+
+const NOW_SIZE = 3
+const NEXT_SIZE = 7
+
+/** How long a message may wait for triage before it shows unread, so a
+ *  triage that never runs hides nothing. */
+const UNREAD_GRACE_MS = 2 * 60 * 60_000
+
+/** Tries after which triage has given up on a message. */
+export const TRIAGE_TRIES = 3
+
+/** How long what triage set aside stays listed. */
+const SET_ASIDE_MS = 7 * 24 * 60 * 60_000
+
+const DAY_MS = 24 * 60 * 60_000
+
+/** How long I wait on somebody before it is time to follow up. */
+const FOLLOW_UP_MS = 2 * DAY_MS
+
+/** What the Dash task started for an item is doing: Dash's own state, or
+ *  `starting` until Dash lists it, `finished` once Dash no longer does
+ *  (archived, or done there). */
+interface ItemDash {
+  task: string
+  state: DashState | 'starting' | 'finished'
+  /** Since when it has been in this state, as far as Radar has seen. */
+  since?: string
+  /** What the agent asks, while it waits for the person. */
+  question?: string
+}
+
+export interface Item {
+  /** The signal's id, or `<signal id>#<n>` for the nth ask of a message. */
+  id: string
+  signalId: string
+  source: SourceId
+  kind: SignalKind
+  title: string
+  url?: string
+  path?: string
+  who?: string
+  due?: string
+  minutes?: number
+  detail?: string
+  /** Why it stands where it does, in words. */
+  reason: string
+  tier: number
+  pinned: boolean
+  version: string
+  at: string
+  /** The project it belongs to (`projects.ts`), when one claims it. */
+  project?: string
+  /** Who it is between me and somebody: I hold them up (`blocking`), or
+   *  they hold me up (`waiting`). The person is `who`, one name per person. */
+  stance?: 'blocking' | 'waiting'
+  /** Chosen for today. */
+  planned?: true
+  /** The repository (`owner/name`) and branch the work is on, when known:
+   *  where an agent started on it works. */
+  repo?: string
+  branch?: string
+  /** The Dash task Radar started for it, and what it is doing. */
+  dash?: ItemDash
+}
+
+/** Everything between me and one person. */
+export interface PersonRow {
+  name: string
+  /** What I owe them, most pressing first. */
+  owe: Item[]
+  /** What they owe me. */
+  owed: Item[]
+  projects: string[]
+}
+
+/** A message triage read and found asking nothing of me. */
+export interface SetAside {
+  id: string
+  source: SourceId
+  title: string
+  who?: string
+  url?: string
+  reason: string
+  at: string
+}
+
+export interface RadarView {
+  now: Item[]
+  next: Item[]
+  waiting: Item[]
+  /** What I have waited on long enough to chase. */
+  followUps: Item[]
+  later: Item[]
+  /** Everyone I owe something or who owes me, most owed first. */
+  people: PersonRow[]
+  /** Every project with an open item, by name. */
+  projects: string[]
+  setAside: SetAside[]
+  /** Messages triage has not read yet. */
+  unread: number
+  /** Messages triage gave up on, shown unread until it is asked again. */
+  unreadable: number
+  snoozed: number
+  nextMeeting: NextMeeting | null
+}
+
+/** Every open item of a view, in band order. */
+export const viewItems = (view: RadarView): Item[] => [
+  ...view.now,
+  ...view.next,
+  ...view.followUps,
+  ...view.waiting,
+  ...view.later,
+]
+
+const URGENCY_ORDER: Readonly<Record<Urgency, number>> = { urgent: 0, high: 1, medium: 2, low: 3 }
+
+/** `due` as an instant: a bare date is due by the end of that day. */
+function dueMs(due: string): number {
+  return /^\d{4}-\d{2}-\d{2}$/.test(due)
+    ? new Date(`${due}T23:59:59`).getTime()
+    : new Date(due).getTime()
+}
+
+/** "3 days", "5 hours", "20 minutes". */
+function span(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000))
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `${hours} hour${hours === 1 ? '' : 's'}`
+  const days = Math.round(hours / 24)
+  return `${days} days`
+}
+
+interface Draft extends Omit<Item, 'tier' | 'reason' | 'pinned'> {
+  blocking: boolean
+  stuck: boolean
+  waiting: boolean
+  urgency?: Urgency
+  email?: string
+  channel?: string
+}
+
+function tierOf(d: Draft, pinned: boolean, now: number): { tier: number; reason: string } {
+  if (pinned) return { tier: 0, reason: 'Pinned' }
+  if (d.due !== undefined) {
+    const left = dueMs(d.due) - now
+    if (left < 0) return { tier: 1, reason: `Overdue by ${span(-left)}` }
+    if (left < DAY_MS) return { tier: 1, reason: `Due in ${span(left)}` }
+  }
+  if (d.urgency === 'urgent') return { tier: 1, reason: 'Urgent' }
+  if (d.blocking) {
+    const who = d.who ?? 'Somebody'
+    return { tier: 2, reason: `${who} is waiting, for ${span(now - Date.parse(d.at))}` }
+  }
+  if (d.urgency === 'high') return { tier: 2, reason: 'High priority' }
+  if (d.stuck) return { tier: 3, reason: d.detail ?? 'Stopped, and needs you' }
+  if (d.kind === 'branch') return { tier: 4, reason: d.detail ?? 'A branch with no pull request' }
+  if (d.due !== undefined) return { tier: 5, reason: `Due in ${span(dueMs(d.due) - now)}` }
+  return { tier: 5, reason: d.detail ?? SOURCE_LABELS[d.source] }
+}
+
+function fromSignal(s: Signal): Draft {
+  return {
+    id: s.id,
+    signalId: s.id,
+    source: s.source,
+    kind: s.kind,
+    title: s.title,
+    version: s.version,
+    at: s.at,
+    blocking: s.blocking === true,
+    stuck: s.stuck === true,
+    waiting: s.waiting === true,
+    ...(s.url === undefined ? {} : { url: s.url }),
+    ...(s.path === undefined ? {} : { path: s.path }),
+    ...(s.who === undefined ? {} : { who: s.who }),
+    ...(s.due === undefined ? {} : { due: s.due }),
+    ...(s.minutes === undefined ? {} : { minutes: s.minutes }),
+    ...(s.detail === undefined ? {} : { detail: s.detail }),
+    ...(s.urgency === undefined ? {} : { urgency: s.urgency }),
+    ...(s.repo === undefined ? {} : { repo: s.repo }),
+    ...(s.branch === undefined ? {} : { branch: s.branch }),
+    ...(s.email === undefined ? {} : { email: s.email }),
+    ...(s.channel === undefined ? {} : { channel: s.channel }),
+  }
+}
+
+/** Whether an override hides an item now. */
+function hidden(o: Override | undefined, version: string, now: number): 'done' | 'snoozed' | null {
+  if (o === undefined) return null
+  if (o.dropped === true || o.doneVersion === version) return 'done'
+  if (o.snoozedUntil !== undefined && Date.parse(o.snoozedUntil) > now) return 'snoozed'
+  return null
+}
+
+/** One piece of work on one branch is one item. A branch goes when a pull
+ *  request or Dash task stands for it, and a Dash task with nothing to ask
+ *  goes when a pull request does. A source that knows no repository (Dash)
+ *  matches on the branch alone. */
+function standsFor(all: readonly Signal[], s: Signal): boolean {
+  if (s.branch === undefined) return false
+  const by = (kinds: readonly SignalKind[]) =>
+    all.some(
+      (o) =>
+        o !== s &&
+        kinds.includes(o.kind) &&
+        o.branch === s.branch &&
+        (o.repo === undefined || s.repo === undefined || o.repo === s.repo),
+    )
+  if (s.kind === 'branch') return by(['pull-request', 'review', 'dash-task'])
+  if (s.kind === 'dash-task' && s.stuck !== true) return by(['pull-request', 'review'])
+  return false
+}
+
+/** Every signal as the items it stands for. */
+function drafts(
+  state: RadarState,
+  now: number,
+): { drafts: Draft[]; setAside: SetAside[]; unread: number; unreadable: number } {
+  const all = Object.values(state.signals).flat()
+  const out: Draft[] = []
+  const setAside: SetAside[] = []
+  let unread = 0
+  let unreadable = 0
+  for (const s of all) {
+    if (standsFor(all, s)) continue
+    if (!needsTriage(s)) {
+      out.push(fromSignal(s))
+      continue
+    }
+    const verdict = state.verdicts[s.id]
+    if (verdict === undefined || verdict.version !== s.version) {
+      const tries = state.triageTries[`${s.id}@${s.version}`] ?? 0
+      if (tries < TRIAGE_TRIES && now - Date.parse(s.at) < UNREAD_GRACE_MS) {
+        unread++
+        continue
+      }
+      if (tries >= TRIAGE_TRIES) unreadable++
+      out.push({
+        ...fromSignal(s),
+        detail: tries >= TRIAGE_TRIES ? 'Triage could not read it' : 'Not read by triage yet',
+      })
+      continue
+    }
+    if (verdict.asks.length === 0 && (verdict.owed ?? []).length === 0) {
+      if (now - Date.parse(verdict.at) < SET_ASIDE_MS) {
+        setAside.push({
+          id: s.id,
+          source: s.source,
+          title: s.title,
+          reason: verdict.reason ?? 'Asks nothing of you',
+          at: verdict.at,
+          ...(s.who === undefined ? {} : { who: s.who }),
+          ...(s.url === undefined ? {} : { url: s.url }),
+        })
+      }
+      continue
+    }
+    ;(verdict.owed ?? []).forEach((ask, n) => {
+      const who = ask.who ?? s.who
+      out.push({
+        ...fromSignal(s),
+        id: `${s.id}~${n}`,
+        kind: 'follow-up',
+        title: ask.title,
+        detail: s.title,
+        blocking: false,
+        waiting: true,
+        ...(who === undefined ? {} : { who }),
+        ...(ask.due === undefined ? {} : { due: ask.due }),
+      })
+    })
+    if (verdict.asks.length === 0) continue
+    verdict.asks.forEach((ask, n) => {
+      const who = ask.who ?? s.who
+      out.push({
+        ...fromSignal(s),
+        id: `${s.id}#${n}`,
+        title: ask.title,
+        detail: s.title,
+        blocking: s.blocking ?? who !== undefined,
+        ...(who === undefined ? {} : { who }),
+        ...(ask.due === undefined ? {} : { due: ask.due }),
+        ...(ask.minutes === undefined ? {} : { minutes: ask.minutes }),
+        ...(ask.urgent === true ? { urgency: 'urgent' as const } : {}),
+      })
+    })
+  }
+  return { drafts: out, setAside, unread, unreadable }
+}
+
+function compare(a: Item & Draft, b: Item & Draft): number {
+  if (a.tier !== b.tier) return a.tier - b.tier
+  const ad = a.due === undefined ? Infinity : dueMs(a.due)
+  const bd = b.due === undefined ? Infinity : dueMs(b.due)
+  if (ad !== bd) return ad - bd
+  const au = a.urgency === undefined ? 4 : URGENCY_ORDER[a.urgency]
+  const bu = b.urgency === undefined ? 4 : URGENCY_ORDER[b.urgency]
+  if (au !== bu) return au - bu
+  // Whoever has waited longest first.
+  return Date.parse(a.at) - Date.parse(b.at)
+}
+
+const strip = ({
+  blocking: _b,
+  stuck: _s,
+  waiting: _w,
+  urgency: _u,
+  email: _e,
+  channel: _c,
+  ...item
+}: Item & Draft): Item => item
+
+/** Whether I have waited on it long enough to chase it. */
+const chase = (i: Item & Draft, now: number): boolean =>
+  now - Date.parse(i.at) >= FOLLOW_UP_MS || (i.due !== undefined && dueMs(i.due) < now)
+
+/** Everyone between me and the items, most owed first. */
+export function peopleOf(items: readonly Item[]): PersonRow[] {
+  const rows = new Map<string, PersonRow>()
+  for (const i of items) {
+    if (i.who === undefined || i.stance === undefined) continue
+    const row = rows.get(i.who) ?? { name: i.who, owe: [], owed: [], projects: [] }
+    ;(i.stance === 'blocking' ? row.owe : row.owed).push(i)
+    if (i.project !== undefined && !row.projects.includes(i.project)) row.projects.push(i.project)
+    rows.set(i.who, row)
+  }
+  return [...rows.values()].sort(
+    (a, b) =>
+      b.owe.length - a.owe.length || b.owed.length - a.owed.length || a.name.localeCompare(b.name),
+  )
+}
+
+/** Why an item whose Dash task stopped for me stands where it does. */
+function dashReason(dash: ItemDash): string {
+  if (dash.state === 'error') return 'Its Dash task stopped on an error'
+  if (dash.state === 'needs-trust') return 'Its Dash task needs you to trust the folder'
+  return dash.question === undefined
+    ? 'Its Dash task waits for you'
+    : `Its Dash task asks: ${dash.question}`
+}
+
+/** What a linked Dash task is doing, from Dash's last sweep. */
+function dashOf(state: RadarState, link: DashLink): ItemDash {
+  const task = (state.signals.dash ?? []).find((s) => s.id === `dash:${link.task}`)
+  if (task !== undefined) {
+    const question = /^Waiting for you in Dash: (.+)$/s.exec(task.detail ?? '')?.[1]
+    return {
+      task: link.task,
+      state: task.dashState ?? 'idle',
+      since: task.at,
+      ...(question === undefined ? {} : { question }),
+    }
+  }
+  // Not listed: archived since, or made after Dash was last read.
+  const read = state.health.dash?.ok
+  const swept = read !== undefined && Date.parse(read) > Date.parse(link.at)
+  return swept
+    ? { task: link.task, state: 'finished' }
+    : { task: link.task, state: 'starting', since: link.at }
+}
+
+export function rank(
+  state: RadarState,
+  now: number,
+  config: RadarConfig = EMPTY_CONFIG,
+): RadarView {
+  const { drafts: all, setAside, unread, unreadable } = drafts(state, now)
+  const planned = new Set(state.today?.ids ?? [])
+  // A Dash task Radar started for an item shows on that item while it is
+  // listed, not as an item of its own.
+  const shown = new Set(
+    all.filter((d) => hidden(state.overrides[d.id], d.version, now) === null).map((d) => d.id),
+  )
+  const folded = new Set(
+    Object.entries(state.dashLinks)
+      .filter(([id]) => shown.has(id))
+      .map(([, l]) => `dash:${l.task}`),
+  )
+  let snoozed = 0
+  const live: (Item & Draft)[] = []
+  for (const d of all) {
+    if (d.kind === 'dash-task' && folded.has(d.id)) continue
+    const o = state.overrides[d.id]
+    const why = hidden(o, d.version, now)
+    if (why === 'snoozed') snoozed++
+    if (why !== null) continue
+    const pinned = o?.pinned === true
+    const project = projectOf(config, {
+      ...(d.repo === undefined ? {} : { repo: d.repo }),
+      ...(d.path === undefined ? {} : { path: d.path }),
+      ...(d.email === undefined ? {} : { email: d.email }),
+      ...(d.channel === undefined ? {} : { channel: d.channel }),
+      title: d.detail === undefined ? d.title : `${d.title} ${d.detail}`,
+    })
+    const mine = state.placed[d.id]
+    const placed =
+      mine !== undefined
+        ? mine === ''
+          ? null
+          : mine
+        : (project ??
+          state.curation.assign[d.id] ??
+          state.curation.assign[d.signalId] ??
+          d.repo ??
+          null)
+    const who = d.who === undefined ? undefined : personOf(config, d.who)
+    const stance = d.blocking ? 'blocking' : d.waiting ? 'waiting' : undefined
+    const link = state.dashLinks[d.id]
+    const dash = link === undefined ? undefined : dashOf(state, link)
+    // Its Dash task waiting for me is my work stopped, as the task's own
+    // item would have been.
+    const dashStuck =
+      dash !== undefined &&
+      (dash.state === 'waiting' || dash.state === 'error' || dash.state === 'needs-trust')
+    live.push({
+      ...d,
+      pinned,
+      ...tierOf(
+        {
+          ...d,
+          ...(who === undefined ? {} : { who }),
+          ...(dashStuck ? { stuck: true, detail: dashReason(dash) } : {}),
+        },
+        pinned,
+        now,
+      ),
+      ...(dash === undefined ? {} : { dash }),
+      ...(who === undefined ? {} : { who }),
+      ...(placed === null ? {} : { project: placed }),
+      ...(stance === undefined ? {} : { stance }),
+      ...(planned.has(d.id) ? { planned: true as const } : {}),
+    })
+  }
+  live.sort(compare)
+
+  const waitingAll = live.filter((i) => i.waiting && i.tier > 1)
+  const followUps = waitingAll.filter((i) => chase(i, now))
+  const waiting = waitingAll.filter((i) => !chase(i, now))
+  const rest = live.filter((i) => !(i.waiting && i.tier > 1))
+
+  const meeting = state.nextMeeting
+  const before = meeting === null ? Infinity : (Date.parse(meeting.start) - now) / 60_000
+  const nowBand: (Item & Draft)[] = []
+  const queue: (Item & Draft)[] = []
+  for (const item of rest) {
+    if (nowBand.length < NOW_SIZE && item.tier <= 3) {
+      if (item.minutes !== undefined && item.minutes > before && meeting !== null) {
+        queue.push({
+          ...item,
+          reason: `${item.reason}. Longer than the time before ${meeting.title}`,
+        })
+        continue
+      }
+      nowBand.push(item)
+    } else {
+      queue.push(item)
+    }
+  }
+  queue.sort(compare)
+  return {
+    now: nowBand.map(strip),
+    next: queue.slice(0, NEXT_SIZE).map(strip),
+    later: queue.slice(NEXT_SIZE).map(strip),
+    waiting: waiting.map(strip),
+    followUps: followUps.map((i) => ({
+      ...strip(i),
+      reason: `Waiting ${span(now - Date.parse(i.at))}${i.who === undefined ? '' : ` on ${i.who}`}`,
+    })),
+    people: peopleOf(live.map(strip)),
+    projects: [
+      ...new Set(live.flatMap((i) => (i.project === undefined ? [] : [i.project]))),
+    ].sort(),
+    setAside: setAside.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+    unread,
+    unreadable,
+    snoozed,
+    nextMeeting: meeting,
+  }
+}

@@ -1,0 +1,355 @@
+/**
+ * Radar's main side (docs/features/radar.md): in the open vault, every
+ * source on its own clock, triage and the connected-tools run as agent
+ * sessions, the state on this machine, the ranked view sent to the window,
+ * and the `radar.*` capabilities. Its skill is seeded into the agent's
+ * `.claude/`.
+ */
+import { execFile } from 'node:child_process'
+import { access, readFile } from 'node:fs/promises'
+import { homedir, hostname } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { pluginSettingValue, vaultRelPath } from '@holi/shared'
+import {
+  completionStatuses,
+  lockPath,
+  readVaultSettings,
+  readVaultStatuses,
+  resolveBin,
+  runGit,
+  toolPath,
+  type MainPlugin,
+  type PluginCtx,
+} from '../../../main/plugin-api'
+import { RADAR_INFO } from '../info'
+import { machineName } from '../shared/done-log'
+import { PROJECTS_FILE, parseRadarConfig } from '../shared/projects'
+import { viewItems } from '../shared/rank'
+import { taskNotePrompt } from '../shared/task-note'
+import { attentionReader } from './attention'
+import { dashCollector, type RunDashctl } from './collectors/dash'
+import { githubRepo } from './collectors/sessions'
+import { discordCollector } from './collectors/discord'
+import { githubBody, githubCollector } from './collectors/github'
+import { calendarCollector, mailCollector } from './collectors/google'
+import { mcpCollector } from './collectors/mcp'
+import { sessionsCollector } from './collectors/sessions'
+import { meetingsCollector, notesCollector, tasksCollector } from './collectors/vault'
+import { RADAR_NAMESPACES, radarCapabilities } from './capabilities'
+import { taskAdder } from './add-task'
+import { caseFiles } from './case-files'
+import { createKeeper } from './case-keeper'
+import { createCurator } from './curator'
+import { dashLauncher } from './dash-launch'
+import { detailsReader } from './details'
+import { doneLogWriter } from './done-log'
+import { createRadar, type RadarPayload } from './radar'
+import { radarSeed } from './seed'
+import { secretFile } from './secret-file'
+import { radarStore } from './store'
+import { createTaskWriter } from './task-writer'
+import { createTriage, type Launched } from './triage'
+
+const exists = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+
+/** Where Dash keeps the `dashctl` it writes on each start, else one on the
+ *  PATH; null with no Dash on this machine. */
+const DASHCTL = join(
+  homedir(),
+  'Library',
+  'Application Support',
+  'Dash',
+  'control',
+  'bin',
+  'dashctl',
+)
+
+const runDashctl: RunDashctl = async (args) => {
+  const bin = (await exists(DASHCTL)) ? DASHCTL : resolveBin('dashctl')
+  if (bin === null) return null
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      [...args],
+      { timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, PATH: toolPath() } },
+      (error, stdout, stderr) => {
+        if (error !== null) reject(new Error(stderr.trim().split('\n')[0] || error.message))
+        else resolve(stdout)
+      },
+    )
+  })
+}
+
+/** This plugin's settings in the vault, read fresh each time. */
+async function setting<T>(root: string, key: string): Promise<T> {
+  const { pluginValues } = await readVaultSettings(root)
+  return pluginSettingValue(pluginValues, RADAR_INFO, key) as T
+}
+
+async function activate(ctx: PluginCtx) {
+  const { safeStorage } = await import('electron')
+  const discordToken = secretFile(join(ctx.userData, 'radar-discord-token.enc'), safeStorage)
+  const store = radarStore(ctx.root)
+  const provider = async () => (await readVaultSettings(ctx.root)).agentProvider
+  const launch = async (args: Record<string, unknown>) =>
+    (await ctx.call('agent.launch', args)) as Launched
+  const stop = (session: string) => ctx.call('agent.stop', { id: session })
+  const log = (message: string) => ctx.log('warn', message)
+  /** Where Claude Code writes its sessions' transcripts. */
+  const projectsDir = join(homedir(), '.claude', 'projects')
+
+  let snapshot: Parameters<Parameters<PluginCtx['onSnapshot']>[0]>[0] | null = null
+  let viewer: string | null = null
+
+  const vault = {
+    root: ctx.root,
+    snapshot: () => snapshot,
+    statuses: () => readVaultStatuses(ctx.root),
+    viewer: () => viewer,
+  }
+
+  // Forward-declared: the triage and the gateway tell Radar when they change.
+  let radar: ReturnType<typeof createRadar> | null = null
+  let heardTimer: ReturnType<typeof setTimeout> | null = null
+
+  const triage = createTriage({
+    store,
+    launch,
+    stop,
+    provider,
+    model: () => setting<string>(ctx.root, 'triageModel'),
+    now: Date.now,
+    changed: () => radar?.changed(),
+    log,
+  })
+
+  const mcp = mcpCollector({
+    provider,
+    launch,
+    stop,
+    async config() {
+      const path = (await setting<string>(ctx.root, 'mcpConfig')).trim()
+      if (path === '' || !isAbsolute(path) || !(await exists(path))) return null
+      return { path, allow: await setting<string[]>(ctx.root, 'mcpAllow') }
+    },
+  })
+
+  const discord = discordCollector({
+    token: () => discordToken.read(),
+    userId: () => setting<string>(ctx.root, 'discordUserId'),
+    channels: () => setting<string[]>(ctx.root, 'discordChannels'),
+    fetch: (url, init) => fetch(url, init),
+    heard: () => {
+      if (heardTimer !== null) return
+      heardTimer = setTimeout(() => {
+        heardTimer = null
+        void radar?.sweep('discord')
+      }, 3_000)
+    },
+    log,
+  })
+
+  const config = async () =>
+    parseRadarConfig(await readFile(join(ctx.root, PROJECTS_FILE), 'utf8').catch(() => null))
+
+  const curator = createCurator({
+    store,
+    async input() {
+      const p = (await radar?.payload()) as RadarPayload
+      const v = p.view
+      return {
+        items: [...v.now, ...v.next, ...v.followUps, ...v.waiting, ...v.later],
+        config: await config(),
+        known: v.projects,
+        cases: p.cases.map((c) => c.title),
+      }
+    },
+    launch,
+    stop,
+    provider,
+    model: () => setting<string>(ctx.root, 'curateModel'),
+    now: Date.now,
+    changed: () => radar?.changed(),
+    log,
+  })
+
+  const cases = caseFiles(ctx.root, log)
+  const keeper = createKeeper({
+    store,
+    async input() {
+      const p = (await radar?.payload()) as RadarPayload
+      return { cases: p.cases, items: viewItems(p.view) }
+    },
+    write: (path, change) => cases.edit(path, change),
+    launch,
+    stop,
+    provider,
+    model: () => setting<string>(ctx.root, 'curateModel'),
+    now: Date.now,
+    changed: () => radar?.changed(),
+    log,
+  })
+
+  const addTask = taskAdder({
+    createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
+    taskFolder: async () => (await setting<string>(ctx.root, 'taskFolder')).trim(),
+    place: (itemId, project) => radar!.place(itemId, project),
+    sweep: () => void radar?.sweep('tasks'),
+  })
+
+  const writer = createTaskWriter({
+    launch,
+    stop,
+    provider,
+    model: () => setting<string>(ctx.root, 'curateModel'),
+    async prompt(note, project) {
+      const today = new Date().toISOString().slice(0, 10)
+      if (project === undefined) return taskNotePrompt(note, null, today)
+      const v = ((await radar?.payload()) as RadarPayload).view
+      const items = [...v.now, ...v.next, ...v.followUps, ...v.waiting, ...v.later].filter(
+        (i) => i.project === project,
+      )
+      return taskNotePrompt(note, { name: project, config: await config(), items }, today)
+    },
+    create: addTask,
+    now: Date.now,
+    changed: () => radar?.changed(),
+    log,
+  })
+
+  radar = createRadar({
+    store,
+    triage,
+    curator,
+    keeper,
+    cases: () => cases.list(),
+    writing: () => writer.pending(),
+    now: Date.now,
+    collectors: [
+      githubCollector({
+        token: () => ctx.githubToken(),
+        fetch: (url, init) => fetch(url, init),
+        viewer: (login) => {
+          viewer = login
+        },
+      }),
+      dashCollector(runDashctl, async (path) =>
+        githubRepo(await runGit(path, ['remote', 'get-url', 'origin'])),
+      ),
+      sessionsCollector({
+        projectsDir,
+        git: (cwd, args) => runGit(cwd, args),
+        exists,
+      }),
+      calendarCollector((name, params) => ctx.call(name, params)),
+      mailCollector(
+        (name, params) => ctx.call(name, params),
+        () => setting<string>(ctx.root, 'mailQuery'),
+      ),
+      tasksCollector(vault),
+      notesCollector(vault),
+      meetingsCollector(vault),
+      discord,
+      mcp,
+    ],
+    emit: (payload) => ctx.emit(ctx.remote, 'radar', payload),
+    notify: (notice) => {
+      // Holi's banners never cover Holi: in front, the window shows it.
+      if (!ctx.notify({ ...notice, onClick: () => ctx.emit(ctx.remote, 'open', null) })) {
+        ctx.emit(ctx.remote, 'notice', notice)
+      }
+    },
+    morningHour: () => setting<number>(ctx.root, 'morningHour'),
+    config,
+    projectLimit: () => setting<number>(ctx.root, 'projectLimit'),
+    projectItems: () => setting<number>(ctx.root, 'projectItems'),
+    attention: attentionReader({ projectsDir, git: (cwd, args) => runGit(cwd, args) }),
+    logDone: doneLogWriter(ctx.root, machineName(hostname())),
+    done: async (id, reason) => {
+      await ctx.call('radar.done', { id, reason })
+    },
+    log,
+  })
+
+  const unsnapshot = ctx.onSnapshot((s) => {
+    const first = snapshot === null
+    snapshot = s
+    // The vault's own sources follow its scans, not a clock alone.
+    if (!first) {
+      void radar?.sweep('tasks')
+      void radar?.sweep('notes')
+    }
+  })
+  const unturns = ctx.hear('agent', 'turn-end', (p) => {
+    const id = (p as { id?: unknown } | null)?.id
+    if (typeof id !== 'string') return
+    triage.turnEnded(id)
+    curator.turnEnded(id)
+    keeper.turnEnded(id)
+    writer.turnEnded(id)
+    mcp.turnEnded(id)
+  })
+  const unregister = ctx.register(
+    RADAR_NAMESPACES,
+    radarCapabilities({
+      radar,
+      triage,
+      curator,
+      cases,
+      keeper,
+      mcp,
+      dash: dashLauncher({
+        run: runDashctl,
+        git: (cwd, args) => runGit(cwd, args),
+        reposOf: async (project) =>
+          (await config()).projects.find((p) => p.name === project)?.repos ?? [],
+      }),
+      now: Date.now,
+      addTask,
+      writer,
+      details: detailsReader({
+        readVault: async (path) =>
+          readFile(await lockPath(ctx.root, vaultRelPath(path)), 'utf8').catch(() => null),
+        call: (name, params) => ctx.call(name, params),
+        githubBody: (id) =>
+          githubBody(
+            { token: () => ctx.githubToken(), fetch: (url, init) => fetch(url, init) },
+            id,
+          ),
+      }),
+      createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
+      completeTask: async (path) => {
+        const { done } = completionStatuses(await readVaultStatuses(ctx.root))
+        await ctx.call('tasks.update', { path, patch: { status: done } })
+      },
+      taskFolder: async () => (await setting<string>(ctx.root, 'taskFolder')).trim(),
+      discord: {
+        hasToken: async () => (await discordToken.read()) !== null,
+        setToken: (token) => discordToken.write(token),
+      },
+    }),
+  )
+  radar.start()
+
+  return () => {
+    if (heardTimer !== null) clearTimeout(heardTimer)
+    unsnapshot()
+    unturns()
+    unregister()
+    discord.stop()
+    curator.dispose()
+    keeper.dispose()
+    writer.dispose()
+    radar?.dispose()
+  }
+}
+
+export const radarMain: MainPlugin = {
+  info: RADAR_INFO,
+  seed: radarSeed,
+  activate,
+}

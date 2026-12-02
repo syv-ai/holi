@@ -1,0 +1,150 @@
+/**
+ * Radar as the window knows it: main's last payload (the ranked view, each
+ * source's health and triage's state), kept in step by the `radar` event,
+ * and the few things the window itself decides (whether the quick add has
+ * focus asked of it).
+ */
+import { atom } from 'jotai'
+import { Plus, Radar } from 'lucide-react'
+import { toast } from 'sonner'
+import {
+  activeRemoteAtom,
+  openPathAtom,
+  openTabAtom,
+  type CommandMenuEntry,
+  type PluginEventHandler,
+  type PluginStore,
+} from '@/plugin-api'
+import type { RadarPayload } from '../main/radar'
+import type { HeldOrder } from '../shared/project-rank'
+import type { Item } from '../shared/rank'
+import { radarCap } from './radar-cap'
+
+export const RADAR_APP = 'radar'
+
+/** Main's last word; null until it answers. */
+export const radarAtom = atom<RadarPayload | null>(null)
+export const radarErrorAtom = atom<string | null>(null)
+
+export type RadarTab = 'overview' | 'time'
+
+/** The window's tab. */
+export const radarTabAtom = atom<RadarTab>('overview')
+
+export type OverviewGroup = 'priority' | 'project'
+
+/** How the Overview lists the items. */
+export const overviewGroupAtom = atom<OverviewGroup>('project')
+
+/** New task's dialog, open on the project it was asked from; null closed. */
+export const newTaskAtom = atom<{ project?: string } | null>(null)
+
+/** The board's column order for this app session, per vault
+ *  (`nextOrder`): gone on a restart, so the board ranks afresh. */
+export const projectOrderAtom = atom<({ remote: string } & HeldOrder) | null>(null)
+
+/** An item whose start the person enlarged to edit the whole prompt, with
+ *  what they had written so far (`start-dialog.tsx`). */
+export const clarifyAtom = atom<{
+  item: Item
+  on: 'agent' | 'dash'
+  note: string
+  project: string
+} | null>(null)
+
+/** The projects an item can be in: every one named or with work, by name. */
+export const projectChoices = (radar: RadarPayload): string[] =>
+  [...new Set([...radar.projectNames, ...radar.view.projects])].sort((a, b) => a.localeCompare(b))
+
+/** The item whose whole text is open in the side sheet, by id. */
+export const shownItemAtom = atom<string | null>(null)
+
+/** The case open in its side sheet, by its file's path. */
+export const shownCaseAtom = atom<string | null>(null)
+
+/** Whether New project's dialog is open. */
+export const newProjectAtom = atom(false)
+
+/** A failure in words to show. */
+export function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** Bring the Radar app forward, or open it. */
+export const openRadarAtom = atom(null, (_get, set): void => {
+  set(openTabAtom, { kind: 'app', id: RADAR_APP })
+})
+
+export const loadRadarAtom = atom(null, async (get, set): Promise<void> => {
+  const remote = get(activeRemoteAtom)
+  if (remote === null) return
+  set(radarErrorAtom, null)
+  try {
+    set(radarAtom, await radarCap.state(remote))
+  } catch (e) {
+    set(radarErrorAtom, message(e))
+  }
+})
+
+/** Open `Radar/radar.yaml`, made from its template when missing. */
+export const editProjectsAtom = atom(null, async (get, set): Promise<void> => {
+  const remote = get(activeRemoteAtom)
+  if (remote === null) return
+  const { path } = await radarCap.projects(remote)
+  set(openPathAtom, path)
+})
+
+export const radarEvents: Readonly<Record<string, PluginEventHandler>> = {
+  radar: ({ remote, payload }, store) => {
+    if (remote !== store.get(activeRemoteAtom)) return
+    const p = payload as RadarPayload | null
+    if (p?.view === undefined) return
+    store.set(radarAtom, p)
+    store.set(radarErrorAtom, null)
+  },
+  // A notice while Holi is in front, where no banner shows: a toast.
+  notice: ({ remote, payload }, store) => {
+    if (remote !== store.get(activeRemoteAtom)) return
+    const n = payload as { title?: unknown; body?: unknown } | null
+    if (typeof n?.title !== 'string') return
+    toast(n.title, {
+      ...(typeof n.body === 'string' ? { description: n.body } : {}),
+      action: { label: 'Open', onClick: () => store.set(openRadarAtom) },
+    })
+  },
+  // A notice was clicked.
+  open: ({ remote }, store) => {
+    if (remote !== store.get(activeRemoteAtom)) return
+    store.set(openRadarAtom)
+    // A block's end asks how it went, at the top of the Overview.
+    if (store.get(radarAtom)?.focus != null) store.set(radarTabAtom, 'overview')
+  },
+}
+
+/** While `remote` is open: its Radar, forgotten when it closes. */
+export function radarVault(_remote: string, store: PluginStore): () => void {
+  void store.set(loadRadarAtom)
+  return () => {
+    store.set(radarAtom, null)
+    store.set(radarErrorAtom, null)
+  }
+}
+
+export const radarMenuEntriesAtom = atom<readonly CommandMenuEntry[]>([
+  { id: 'open', label: 'Radar', group: 'go', icon: Radar, keywords: ['next', 'work', 'todo'] },
+  {
+    id: 'add',
+    label: 'New Radar task',
+    group: 'action',
+    icon: Plus,
+    keywords: ['task', 'todo', 'add', 'new'],
+  },
+])
+
+export const runRadarMenuEntryAtom = atom(null, (_get, set, id: string): void => {
+  set(openRadarAtom)
+  if (id === 'add') {
+    set(radarTabAtom, 'overview')
+    set(newTaskAtom, {})
+  }
+})

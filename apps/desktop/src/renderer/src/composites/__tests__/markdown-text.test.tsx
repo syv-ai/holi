@@ -1,6 +1,7 @@
 /**
  * Someone else's Markdown, shown read-only: http(s) links open in the
- * browser, any other link is its words, and raw HTML is never HTML.
+ * browser, any other link is its words, raw HTML is never HTML, and a task
+ * list's boxes say whether they are ticked.
  */
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
@@ -22,4 +23,11 @@ test('opens http(s) links externally and never renders HTML', async () => {
   expect(screen.queryByRole('button', { name: 'bad' })).toBeNull()
   expect(container.querySelector('img')).toBeNull()
   expect(container.textContent).toContain('<img src=x onerror=alert(1)>')
+})
+
+test("shows a task list's boxes as ticked or not", () => {
+  render(<MarkdownText body={'- [ ] ship it\n- [x] test it'} />)
+  expect(screen.getByRole('img', { name: 'Not done' })).toBeInTheDocument()
+  expect(screen.getByRole('img', { name: 'Done' })).toBeInTheDocument()
+  expect(screen.getByText('ship it')).toBeInTheDocument()
 })

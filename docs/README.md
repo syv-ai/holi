@@ -47,6 +47,7 @@ other rather than repeating each other.
 | [browser](features/browser.md)                     | Web pages in a tab, which the agent drives with `holi browser`           |
 | [vault-apps](features/vault-apps.md)               | Agent-written apps in their own origin, their records, slash commands    |
 | [meetings](features/meetings.md)                   | Live captions, minutes by topic, and tasks sent from a meeting           |
+| [radar](features/radar.md)                         | One ranked list of your work, kept by itself from every source           |
 | [community-plugins](features/community-plugins.md) | Plugins from other repositories, run as their own processes              |
 | [command-palette](features/command-palette.md)     | ⌘K: documents, views and the shell's actions                             |
 | [shortcuts](features/keyboard-shortcuts.md)        | The shell's keyboard shortcuts, their table and their dialog             |

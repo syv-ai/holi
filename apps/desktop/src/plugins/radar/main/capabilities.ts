@@ -1,0 +1,960 @@
+/**
+ * Radar's capabilities (docs/features/radar.md): what the window and the
+ * agent ask of it. The person's own verbs (list, add, done, snooze, drop,
+ * pin) are at the UI door and the CLI's, so "what should I do next" and
+ * "snooze the offer until Monday" work in any agent session. `verdict` and
+ * `report` are the CLI's alone, and answer only Radar's own runs.
+ *
+ * No `electron` import: this loads under plain Node in the tests.
+ */
+import { readFile } from 'node:fs/promises'
+import { tickCheckbox, vaultRelPath } from '@holi/shared'
+import {
+  cap,
+  CapabilityError,
+  flagParam,
+  lockPath,
+  noParams,
+  optionalStringParam,
+  paramsObject,
+  stringParam,
+  withFileLock,
+  writeAtomic,
+  type CapabilityContext,
+  type CapabilityTable,
+} from '../../../main/plugin-api'
+import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
+import { viewItems, type Item } from '../shared/rank'
+import { addProject, PROJECTS_FILE, PROJECTS_TEMPLATE } from '../shared/projects'
+import type { ItemDetails } from './details'
+import { formatMinutes } from '../shared/review'
+import { SOURCE_IDS, type FocusOutcome, type SourceId } from '../shared/signal'
+import { snoozeUntil } from '../shared/snooze'
+import type { CaseFiles } from './case-files'
+import type { Keeper } from './case-keeper'
+import type { McpCollector } from './collectors/mcp'
+import type { Radar, RadarPayload } from './radar'
+import type { Curator } from './curator'
+import { DashRefusal, type DashProjectChoice } from './dash-launch'
+import type { TaskDraft } from '../shared/task-note'
+import type { TaskWriter } from './task-writer'
+import type { Triage } from './triage'
+
+export const RADAR_NAMESPACES = ['radar'] as const
+
+export interface RadarCapabilityDeps {
+  radar: Radar
+  triage: Triage
+  curator: Curator
+  /** The case notes, and the run that keeps them current. */
+  cases: CaseFiles
+  keeper: Keeper
+  mcp: McpCollector
+  /** An item's Dash task (`dash-launch.ts`): started or opened, archived
+   *  on Done, restored when brought back. */
+  dash: {
+    choices(item: Item): Promise<{ projects: DashProjectChoice[]; suggested: string | null }>
+    start(
+      item: Item,
+      chosen?: string,
+      prompt?: string,
+    ): Promise<{ taskId: string; created: boolean }>
+    archive(item: Item): Promise<void>
+    restore(itemId: string): Promise<void>
+    open(taskId: string): Promise<void>
+  }
+  now(): number
+  /** Make a task (`tasks.create`). */
+  createTask(args: {
+    title: string
+    folder?: string
+    description?: string
+    extra: Record<string, unknown>
+  }): Promise<{ path: string }>
+  /** Make a task Radar adds, in a project (`add-task.ts`). */
+  addTask(draft: TaskDraft, project: string | undefined): Promise<{ path: string }>
+  /** Writes notes into tasks (`task-writer.ts`). */
+  writer: TaskWriter
+  /** An item's whole text, read from its source (`details.ts`). */
+  details(item: Item): Promise<ItemDetails | null>
+  /** Complete a task file (`tasks.update` to the vault's done status). */
+  completeTask(path: string): Promise<void>
+  taskFolder(): Promise<string>
+  discord: {
+    hasToken(): Promise<boolean>
+    setToken(token: string | null): Promise<void>
+  }
+}
+
+const allItems = (p: RadarPayload): Item[] => viewItems(p.view)
+
+/** The longest prompt a Dash task is started with. */
+const MAX_PROMPT = 20_000
+
+/** Whose turn a case is, in a word or two. */
+function turnText(c: CaseView): string {
+  if (c.done) return 'done'
+  if (c.turn.on === 'me') return 'on you'
+  if (c.turn.on === 'them') return `on ${c.turn.who ?? 'them'}`
+  return 'unclear'
+}
+
+/** The cases, for the agent: whose turn, how far, why, and where. */
+function casesText(cases: readonly CaseView[]): string[] {
+  return cases.map(
+    (c) =>
+      `  ${turnText(c)}\t${c.title}${c.project === undefined ? '' : ` (${c.project})`}\t${c.progress.done}/${c.progress.total} done\t${c.turn.why}\t${c.path}`,
+  )
+}
+
+/** The week, for the agent. */
+function weekText(p: RadarPayload): string {
+  const r = p.review
+  const rows = r.week.map(
+    (w) =>
+      `  ${w.project}\t${formatMinutes(Math.max(w.attention, w.focus))} at work\t${formatMinutes(w.meetings)} in meetings`,
+  )
+  return [
+    `this week: ${r.activeProjects} project${r.activeProjects === 1 ? '' : 's'}${p.projectLimit > 0 ? ` (your limit ${p.projectLimit})` : ''}, ${r.closedWeek} closed, ${formatMinutes(r.focusWeekMinutes)} in focus blocks`,
+    ...rows,
+    `today: ${r.closedToday} closed, ${r.switchesToday} switches between projects`,
+  ].join('\n')
+}
+
+/** Who I owe and who owes me, for the agent. */
+function peopleText(p: RadarPayload): string {
+  return p.view.people
+    .map((person) =>
+      [
+        person.name,
+        ...person.owe.map((i) => `  you owe: ${i.title}\t${i.reason}\t${i.id}`),
+        ...person.owed.map((i) => `  they owe: ${i.title}\t${i.reason}\t${i.id}`),
+      ].join('\n'),
+    )
+    .join('\n')
+}
+
+const idParams = (raw: unknown): { id: string } => ({
+  id: stringParam(paramsObject(raw), 'id').trim(),
+})
+
+/** One line per item, for the agent. */
+const line = (i: Item): string =>
+  [i.id, i.title, i.reason, i.url ?? i.path ?? ''].filter((x) => x !== '').join('\t')
+
+function listText(p: RadarPayload): string {
+  const { view } = p
+  const band = (name: string, items: readonly Item[]) =>
+    items.length === 0 ? [] : [name, ...items.map((i) => `  ${line(i)}`)]
+  const stale = p.sources.filter((s) => s.state === 'stale' || s.state === 'failing')
+  const focus =
+    p.focus === null
+      ? []
+      : [
+          `FOCUS: ${p.focus.title} until ${p.focus.until.slice(11, 16)} UTC${p.focus.over ? ' (over)' : ''}`,
+        ]
+  const today = p.today === null ? [] : band('TODAY (planned)', p.today)
+  return [
+    ...focus,
+    ...today,
+    ...(p.cases.some((c) => !c.done)
+      ? ['CASES', ...casesText(p.cases.filter((c) => !c.done))]
+      : []),
+    ...band('NOW', view.now),
+    ...band('NEXT', view.next),
+    ...band('FOLLOW UP', view.followUps),
+    ...band('WAITING ON OTHERS', view.waiting),
+    ...(p.proposals.length === 0
+      ? []
+      : [
+          'SUGGESTED (needs the person’s yes, in the Radar window)',
+          ...p.proposals.map((s) =>
+            s.kind === 'close'
+              ? `  close ${s.title}: ${s.reason}`
+              : s.kind === 'case'
+                ? `  case ${s.title}: ${s.reason}`
+                : `  project ${s.name}: ${s.reason}`,
+          ),
+        ]),
+    `later: ${view.later.length} · snoozed: ${view.snoozed} · not read by triage yet: ${view.unread} · triage could not read: ${view.unreadable}`,
+    ...(stale.length === 0
+      ? []
+      : [
+          `not current: ${stale.map((s) => `${s.label} (${s.health.error ?? 'stale'})`).join(', ')}`,
+        ]),
+  ].join('\n')
+}
+
+function sourceParam(raw: unknown): { source?: SourceId } {
+  const source = optionalStringParam(paramsObject(raw), 'source')
+  if (source === undefined) return {}
+  if (!SOURCE_IDS.includes(source as SourceId)) {
+    throw new CapabilityError('BAD_REQUEST', `no such source: ${source}`)
+  }
+  return { source: source as SourceId }
+}
+
+export function radarCapabilities(deps: RadarCapabilityDeps) {
+  const today = (): string => new Date(deps.now()).toISOString().slice(0, 10)
+
+  /** The item named, as Radar shows it now. */
+  async function itemOf(id: string): Promise<Item> {
+    const item = allItems(await deps.radar.payload()).find((i) => i.id === id)
+    if (item === undefined) {
+      throw new CapabilityError('NOT_FOUND', `no item ${id}`, 'List them with `holi radar list`.')
+    }
+    return item
+  }
+
+  /** Done, where the item lives: a task completed, a box ticked, a Dash
+   *  task archived, anything else hidden until something new happens there. */
+  async function doneItem(
+    ctx: CapabilityContext,
+    id: string,
+    reason?: string,
+  ): Promise<RadarPayload> {
+    const item = await itemOf(id)
+    if (
+      (item.kind === 'task' || item.kind === 'follow-up') &&
+      item.source === 'tasks' &&
+      item.path !== undefined
+    ) {
+      await deps.completeTask(item.path)
+      void deps.radar.sweep('tasks')
+      return deps.radar.payload()
+    }
+    if (item.kind === 'checkbox' && item.path !== undefined) {
+      const box = /#[0-9a-f]{8}:(\d+)$/.exec(item.id)
+      const rel = vaultRelPath(item.path)
+      const abs = await lockPath(ctx.root, rel)
+      const ticked = await withFileLock(abs, async () => {
+        const text = await readFile(abs, 'utf8')
+        const next = tickCheckbox(text, { text: item.title, occurrence: Number(box?.[1] ?? 0) })
+        if (next === null) return false
+        await writeAtomic(ctx.root, rel, next)
+        return true
+      })
+      if (!ticked) {
+        throw new CapabilityError('CONFLICT', 'the checkbox changed in the note', 'Open the note.')
+      }
+      void deps.radar.sweep('notes')
+      return deps.radar.payload()
+    }
+    const inDashToo = item.kind === 'dash-task' && item.source === 'dash'
+    // Archived in Dash first: if Dash refuses, nothing is marked done.
+    if (inDashToo) await inDash(() => deps.dash.archive(item))
+    const payload = await deps.radar.override(id, {
+      kind: 'done',
+      version: item.version,
+      title: item.title,
+      source: item.source,
+      ...(reason === undefined ? {} : { reason }),
+    })
+    // Read Dash again after the close is recorded, so it stays the person's.
+    if (inDashToo) void deps.radar.sweep('dash')
+    return payload
+  }
+
+  /** Add a project to the projects file, keeping what the person wrote there. */
+  async function writeProject(
+    ctx: CapabilityContext,
+    project: { name: string; repos: string[]; mail: string[]; keywords: string[] },
+  ): Promise<void> {
+    const rel = vaultRelPath(PROJECTS_FILE)
+    const abs = await lockPath(ctx.root, rel)
+    await withFileLock(abs, async () => {
+      const text = await readFile(abs, 'utf8').catch(() => null)
+      let next: string
+      try {
+        next = addProject(text, project)
+      } catch (e) {
+        throw new CapabilityError('CONFLICT', (e as Error).message, 'Open Radar/radar.yaml.')
+      }
+      await writeAtomic(ctx.root, rel, next)
+    })
+  }
+
+  /** Something done in Dash, its refusal in words for the person. */
+  async function inDash<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run()
+    } catch (e) {
+      if (e instanceof DashRefusal) throw new CapabilityError('BAD_REQUEST', e.message)
+      throw new CapabilityError('BAD_REQUEST', `Dash: ${(e as Error).message}`)
+    }
+  }
+
+  const keyParams = (raw: unknown): { key: string } => ({
+    key: stringParam(paramsObject(raw), 'key'),
+  })
+
+  async function proposalOf(key: string) {
+    const proposal = (await deps.radar.payload()).proposals.find((p) => p.key === key)
+    if (proposal === undefined) {
+      throw new CapabilityError('NOT_FOUND', 'that suggestion no longer applies')
+    }
+    return proposal
+  }
+
+  return {
+    'radar.state': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: () => deps.radar.payload(),
+    }),
+
+    'radar.sweep': cap({
+      doors: ['ui'],
+      params: sourceParam,
+      run: async (_ctx, { source }) => {
+        await deps.radar.sweep(source)
+        return deps.radar.payload()
+      },
+    }),
+
+    'radar.list': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: [],
+        summary: "the person's work, ranked: now, next, and what waits on others, each with its id",
+      },
+      params: noParams,
+      run: () => deps.radar.payload(),
+      text: listText,
+    }),
+
+    'radar.add': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['title'],
+        flags: ['urgent'],
+        summary:
+          'add something to do (a private task): --urgent, --due YYYY-MM-DD, --who name, --project name, --description text',
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const title = stringParam(p, 'title').trim()
+        if (title === '') throw new CapabilityError('BAD_REQUEST', 'say what to do')
+        const due = optionalStringParam(p, 'due')
+        if (due !== undefined && !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(due)) {
+          throw new CapabilityError('BAD_REQUEST', 'due is YYYY-MM-DD or YYYY-MM-DDTHH:MM')
+        }
+        const who = optionalStringParam(p, 'who')?.trim()
+        const project = optionalStringParam(p, 'project')?.trim()
+        const description = optionalStringParam(p, 'description')?.trim()
+        return {
+          title,
+          urgent: flagParam(p, 'urgent'),
+          ...(due === undefined ? {} : { due }),
+          ...(who === undefined || who === '' ? {} : { who }),
+          ...(project === undefined || project === '' ? {} : { project }),
+          ...(description === undefined || description === '' ? {} : { description }),
+        }
+      },
+      run: (_ctx, { project, ...draft }) => deps.addTask(draft, project),
+      text: (r) => r.path,
+    }),
+
+    'radar.done': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id'],
+        summary:
+          'mark an item done: ticks a note checkbox, completes a task, else hides it until something new happens there',
+      },
+      writes: true,
+      params: (raw) => {
+        // Why, when Radar closes it itself (its Dash task archived).
+        const reason = optionalStringParam(paramsObject(raw), 'reason')?.trim().slice(0, 300)
+        return { ...idParams(raw), ...(reason === undefined || reason === '' ? {} : { reason }) }
+      },
+      run: (ctx, { id, reason }) => doneItem(ctx, id, reason),
+      text: () => 'done',
+    }),
+
+    'radar.snooze': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id', 'until'],
+        summary: 'hide an item until: 3h, 2d, tomorrow, monday, next-week, or YYYY-MM-DD',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id').trim(), until: stringParam(p, 'until') }
+      },
+      run: async (_ctx, { id, until }) => {
+        const at = snoozeUntil(until, deps.now())
+        if (at === null) {
+          throw new CapabilityError('BAD_REQUEST', `not a time to come back: ${until}`)
+        }
+        await itemOf(id)
+        return deps.radar.override(id, { kind: 'snooze', until: at })
+      },
+      text: () => 'snoozed',
+    }),
+
+    'radar.drop': cap({
+      doors: ['ui', 'cli'],
+      cli: { args: ['id'], summary: 'never show an item again, whatever happens there' },
+      params: idParams,
+      run: async (_ctx, { id }) => {
+        await itemOf(id)
+        return deps.radar.override(id, { kind: 'drop' })
+      },
+      text: () => 'dropped',
+    }),
+
+    'radar.pin': cap({
+      doors: ['ui', 'cli'],
+      cli: { args: ['id'], flags: ['off'], summary: 'put an item first in Now; --off unpins it' },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id').trim(), off: flagParam(p, 'off') }
+      },
+      run: async (_ctx, { id, off }) => {
+        await itemOf(id)
+        return deps.radar.override(id, { kind: 'pin', pinned: !off })
+      },
+      text: ({ view }) => (view.now.some((i) => i.pinned) ? 'pinned' : 'unpinned'),
+    }),
+
+    /** Undo what the person said about an item: the window's Undo. */
+    'radar.restore': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (_ctx, { id }) => {
+        // A Dash task Done archived comes back to Dash's list too.
+        if (id.startsWith('dash:')) await inDash(() => deps.dash.restore(id))
+        return deps.radar.override(id, { kind: 'restore' })
+      },
+    }),
+
+    'radar.focus': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id?'],
+        summary:
+          'start a focus block on an item (or --title text); it runs --minutes, else until shortly before the next meeting',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const id = optionalStringParam(p, 'id')?.trim()
+        const title = optionalStringParam(p, 'title')?.trim()
+        const minutesRaw = p['minutes']
+        const minutes =
+          typeof minutesRaw === 'number'
+            ? minutesRaw
+            : minutesRaw === undefined
+              ? undefined
+              : Number(minutesRaw)
+        if (minutes !== undefined && (!Number.isFinite(minutes) || minutes < 5 || minutes > 240)) {
+          throw new CapabilityError('BAD_REQUEST', 'minutes is 5 to 240')
+        }
+        if ((id === undefined || id === '') && (title === undefined || title === '')) {
+          throw new CapabilityError('BAD_REQUEST', 'name an item, or give the block a --title')
+        }
+        return {
+          ...(id === undefined || id === '' ? {} : { id }),
+          ...(title === undefined || title === '' ? {} : { title }),
+          ...(minutes === undefined ? {} : { minutes: Math.round(minutes) }),
+        }
+      },
+      run: async (_ctx, { id, title, minutes }) => {
+        try {
+          return await deps.radar.startFocus({
+            ...(id === undefined ? {} : { itemId: id }),
+            ...(title === undefined ? {} : { title }),
+            ...(minutes === undefined ? {} : { minutes }),
+          })
+        } catch (e) {
+          throw new CapabilityError('BAD_REQUEST', (e as Error).message)
+        }
+      },
+      text: (p) =>
+        p.focus === null ? 'no focus' : `focus on ${p.focus.title} until ${p.focus.until}`,
+    }),
+
+    /** How the block went: done (the item too), continue (more minutes),
+     *  blocked (on whom: a follow-up is made), or stopped. */
+    'radar.focusEnd': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['outcome'],
+        summary:
+          'end the focus block: done, continue (--minutes), blocked (--who name), or stopped',
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const outcome = stringParam(p, 'outcome')
+        if (!['done', 'continue', 'blocked', 'stopped'].includes(outcome)) {
+          throw new CapabilityError('BAD_REQUEST', 'outcome is done, continue, blocked or stopped')
+        }
+        const who = optionalStringParam(p, 'who')?.trim()
+        if (outcome === 'blocked' && (who === undefined || who === '')) {
+          throw new CapabilityError('BAD_REQUEST', 'say who it waits on (--who)')
+        }
+        const minutesRaw = p['minutes']
+        const minutes = minutesRaw === undefined ? undefined : Number(minutesRaw)
+        return {
+          outcome: outcome as FocusOutcome,
+          ...(who === undefined || who === '' ? {} : { who }),
+          ...(minutes === undefined || !Number.isFinite(minutes)
+            ? {}
+            : { minutes: Math.min(240, Math.max(5, Math.round(minutes))) }),
+        }
+      },
+      run: async (ctx, { outcome, who, minutes }) => {
+        const before = await deps.radar.payload()
+        const focus = before.focus
+        if (focus === null) throw new CapabilityError('BAD_REQUEST', 'no focus block is running')
+        if (outcome === 'done' && focus.itemId !== undefined) {
+          await doneItem(ctx, focus.itemId).catch(() => undefined)
+        }
+        if (outcome === 'blocked' && who !== undefined) {
+          const folder = await deps.taskFolder()
+          await deps.createTask({
+            title: `Waiting on ${who}: ${focus.title}`,
+            ...(folder === '' ? {} : { folder }),
+            extra: { tags: ['radar', 'waiting'] },
+          })
+          void deps.radar.sweep('tasks')
+        }
+        return deps.radar.endFocus(outcome, minutes)
+      },
+      text: (p) => (p.focus === null ? 'focus ended' : `focus until ${p.focus.until}`),
+    }),
+
+    /** Today's plan: the items the person chose, in their order. */
+    'radar.plan': cap({
+      doors: ['ui', 'cli'],
+      cli: { args: ['ids'], many: ['ids'], summary: "choose today's items, in order, by id" },
+      params: (raw) => {
+        const v = paramsObject(raw)['ids']
+        const ids = (Array.isArray(v) ? v : [v]).filter(
+          (x): x is string => typeof x === 'string' && x.trim() !== '',
+        )
+        return { ids: ids.map((x) => x.trim()) }
+      },
+      run: (_ctx, { ids }) => deps.radar.plan(ids),
+      text: (p) => (p.today ?? []).map((i) => i.title).join('\n'),
+    }),
+
+    'radar.week': cap({
+      doors: ['cli'],
+      cli: {
+        args: [],
+        summary: 'where the week went: time per project, what closed, switches today',
+      },
+      params: noParams,
+      run: () => deps.radar.payload(),
+      text: weekText,
+    }),
+
+    'radar.people': cap({
+      doors: ['cli'],
+      cli: { args: [], summary: 'who you owe something, and who owes you, with item ids' },
+      params: noParams,
+      run: () => deps.radar.payload(),
+      text: peopleText,
+    }),
+
+    /** The projects and people file, made from the template when missing;
+     *  its path, for the window to open. */
+    'radar.projects': cap({
+      doors: ['ui'],
+      writes: true,
+      params: noParams,
+      run: async (ctx) => {
+        const rel = vaultRelPath(PROJECTS_FILE)
+        const abs = await lockPath(ctx.root, rel)
+        await withFileLock(abs, async () => {
+          if ((await readFile(abs, 'utf8').catch(() => null)) === null) {
+            await writeAtomic(ctx.root, rel, PROJECTS_TEMPLATE)
+          }
+        })
+        return { path: PROJECTS_FILE }
+      },
+    }),
+
+    /** The person moved an item to a project, or out of every one (''). */
+    'radar.place': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id', 'project'],
+        summary: 'move an item to another project, by its name in Radar/radar.yaml; "" for none',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          id: stringParam(p, 'id').trim(),
+          project: stringParam(p, 'project').trim().slice(0, 60),
+        }
+      },
+      run: async (_ctx, { id, project }) => {
+        await itemOf(id)
+        return deps.radar.place(id, project)
+      },
+      text: () => 'moved',
+    }),
+
+    /** Ask the curator to tidy up now, whenever it last ran. */
+    /** New project: written into the projects file, so it is a column on
+     *  the board at once and places what it names from now on. */
+    'radar.addProject': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['name'],
+        many: ['repos', 'mail', 'keywords'],
+        summary:
+          'add a project: --repos owner/name, --mail example.com, --keywords word (each repeatable)',
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const name = stringParam(p, 'name').trim()
+        if (name === '') throw new CapabilityError('BAD_REQUEST', 'name the project')
+        const list = (key: string): string[] => {
+          const v = p[key]
+          const all = Array.isArray(v) ? v : typeof v === 'string' ? [v] : []
+          return all
+            .flatMap((x) => (typeof x === 'string' ? x.split(',') : []))
+            .map((x) => x.trim().toLowerCase())
+            .filter((x) => x !== '')
+        }
+        return { name, repos: list('repos'), mail: list('mail'), keywords: list('keywords') }
+      },
+      run: async (ctx, project) => {
+        const known = (await deps.radar.payload()).projectNames
+        if (known.some((n) => n.toLowerCase() === project.name.toLowerCase())) {
+          throw new CapabilityError('CONFLICT', `there is already a project called ${project.name}`)
+        }
+        await writeProject(ctx, project)
+        return deps.radar.payload()
+      },
+      text: () => 'added',
+    }),
+
+    /** New task: an agent writes the person's note into a task in the project. */
+    'radar.write': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const note = stringParam(p, 'note').trim()
+        if (note === '') throw new CapabilityError('BAD_REQUEST', 'say what needs doing')
+        const project = optionalStringParam(p, 'project')?.trim()
+        return { note, ...(project === undefined || project === '' ? {} : { project }) }
+      },
+      run: async (_ctx, { note, project }) => {
+        await deps.writer.write(note.slice(0, 4_000), project)
+        return deps.radar.payload()
+      },
+    }),
+
+    'radar.task': cap({
+      doors: ['cli'],
+      cli: {
+        args: ['json?'],
+        summary: "the written task (Radar's own new-task run only)",
+        stdin: 'json',
+        job: 'session',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { session: stringParam(p, 'session'), json: stringParam(p, 'json') }
+      },
+      run: (_ctx, { session, json }) => deps.writer.answer(session, json),
+      text: ({ title, path }) => `added "${title}" (${path})`,
+    }),
+
+    /** Read again what triage gave up on, and start triage now. */
+    'radar.retriage': cap({
+      doors: ['ui', 'cli'],
+      cli: { args: [], summary: 'have triage read again the messages it could not read' },
+      params: noParams,
+      run: async () => {
+        await deps.triage.retry()
+        return deps.radar.payload()
+      },
+      text: () => 'reading again',
+    }),
+
+    'radar.tidy': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async () => {
+        deps.curator.kick(true)
+        return deps.radar.payload()
+      },
+    }),
+
+    /** Yes to a suggestion: the item closed (where it lives, as Done), or
+     *  the project written into the projects file. */
+    'radar.accept': cap({
+      doors: ['ui'],
+      writes: true,
+      params: keyParams,
+      run: async (ctx, { key }) => {
+        const p = await proposalOf(key)
+        if (p.kind === 'close') {
+          await doneItem(ctx, p.id, `Closed on Radar’s suggestion: ${p.reason}`)
+        } else if (p.kind === 'case') {
+          const path = casePathFor(p.title)
+          await deps.cases.create(
+            path,
+            newCaseText({ ...p, today: new Date(deps.now()).toISOString().slice(0, 10) }),
+          )
+          // Its first ball, now rather than at the next sweep.
+          deps.keeper.kick(path)
+        } else {
+          await writeProject(ctx, p)
+        }
+        return deps.radar.settle(key, false)
+      },
+    }),
+
+    /** No to a suggestion: it is not made again. */
+    'radar.decline': cap({
+      doors: ['ui'],
+      params: keyParams,
+      run: (_ctx, { key }) => deps.radar.settle(key, true),
+    }),
+
+    /** Work on an item in Dash: its task opened, or one made for it, in the
+     *  Dash project the person picked or the one it belongs in. */
+    'radar.dash': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const project = optionalStringParam(p, 'project')?.trim()
+        // The person's own words for the task, in place of Radar's brief.
+        const prompt = optionalStringParam(p, 'prompt')?.trim().slice(0, MAX_PROMPT)
+        return {
+          id: stringParam(p, 'id').trim(),
+          ...(project === undefined || project === '' ? {} : { project }),
+          ...(prompt === undefined || prompt === '' ? {} : { prompt }),
+        }
+      },
+      run: async (_ctx, { id, project, prompt }) => {
+        const item = await itemOf(id)
+        // One click on an item whose Dash task is still listed opens that
+        // task; a project or prompt of the person's own starts another.
+        const going = item.dash !== undefined && item.dash.state !== 'finished' ? item.dash : null
+        if (going !== null && project === undefined && prompt === undefined) {
+          await inDash(() => deps.dash.open(going.task))
+          return { taskId: going.task, created: false }
+        }
+        const started = await inDash(() => deps.dash.start(item, project, prompt))
+        if (started.created) await deps.radar.linkDash(item.id, started.taskId)
+        return started
+      },
+    }),
+
+    /** An item's whole text, for the person who opened it. */
+    'radar.details': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (_ctx, { id }) => deps.details(await itemOf(id)),
+    }),
+
+    /** The Dash projects an item can start in, the one it belongs in first. */
+    'radar.dashProjects': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (_ctx, { id }) => {
+        const item = await itemOf(id)
+        return inDash(() => deps.dash.choices(item))
+      },
+    }),
+
+    'radar.cases': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: [],
+        summary:
+          "the person's cases (larger work over weeks): whose turn each is, how far it is, why, and its file",
+      },
+      params: noParams,
+      run: async () => (await deps.radar.payload()).cases,
+      text: (cases) => (cases.length === 0 ? 'no cases yet' : casesText(cases).join('\n')),
+    }),
+
+    /** An item put in a case, or taken out of it. */
+    'radar.caseItem': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['path', 'id'],
+        flags: ['remove'],
+        summary:
+          "put an item in a case, by the case's file and the item's id; --remove takes it out",
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          path: stringParam(p, 'path'),
+          id: stringParam(p, 'id').trim(),
+          remove: flagParam(p, 'remove'),
+        }
+      },
+      run: async (_ctx, { path, id, remove }) => {
+        if (remove) {
+          await deps.cases.edit(path, { remove: [id] })
+        } else {
+          const item = await itemOf(id)
+          await deps.cases.edit(path, { add: [{ id: item.id, title: item.title }] })
+        }
+        deps.radar.changed()
+        return deps.radar.payload()
+      },
+      text: () => 'changed',
+    }),
+
+    /** A step of what done means ticked, or not. */
+    'radar.caseStep': cap({
+      doors: ['ui'],
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          path: stringParam(p, 'path'),
+          step: stringParam(p, 'step'),
+          done: flagParam(p, 'done'),
+        }
+      },
+      run: async (_ctx, { path, step, done }) => {
+        await deps.cases.edit(path, done ? { tick: [step] } : { untick: [step] })
+        deps.radar.changed()
+        return deps.radar.payload()
+      },
+    }),
+
+    /** A case marked done, or open again. */
+    'radar.caseDone': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['path'],
+        flags: ['done'],
+        summary: 'close a case by its file with --done; without it, open it again',
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { path: stringParam(p, 'path'), done: flagParam(p, 'done') }
+      },
+      run: async (_ctx, { path, done }) => {
+        await deps.cases.edit(path, {
+          done,
+          log: [{ date: today(), text: done ? 'Marked done.' : 'Opened again.' }],
+        })
+        deps.radar.changed()
+        return deps.radar.payload()
+      },
+      text: () => 'changed',
+    }),
+
+    /** Have the keeper read one case now. */
+    'radar.caseKeep': cap({
+      doors: ['ui'],
+      params: (raw) => ({ path: stringParam(paramsObject(raw), 'path') }),
+      run: async (_ctx, { path }) => {
+        deps.keeper.kick(path)
+        return deps.radar.payload()
+      },
+    }),
+
+    'radar.keep': cap({
+      doors: ['cli'],
+      cli: {
+        args: ['json?'],
+        summary: "the case keeper's answer (Radar's own case keeper run only)",
+        stdin: 'json',
+        job: 'session',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { session: stringParam(p, 'session'), json: stringParam(p, 'json') }
+      },
+      run: (_ctx, { session, json }) => deps.keeper.answer(session, json),
+      text: ({ kept }) => `updated ${kept} case${kept === 1 ? '' : 's'}`,
+    }),
+
+    'radar.curate': cap({
+      doors: ['cli'],
+      cli: {
+        args: ['json?'],
+        summary: "the tidy-up's answer (Radar's own tidy-up run only)",
+        stdin: 'json',
+        job: 'session',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { session: stringParam(p, 'session'), json: stringParam(p, 'json') }
+      },
+      run: (_ctx, { session, json }) => deps.curator.answer(session, json),
+      text: ({ assigned, suggested }) =>
+        `placed ${assigned} item${assigned === 1 ? '' : 's'}; ${suggested} suggestion${suggested === 1 ? '' : 's'} for the person`,
+    }),
+
+    'radar.verdict': cap({
+      doors: ['cli'],
+      cli: {
+        args: ['json?'],
+        summary: "triage's answer for its batch (Radar's triage run only)",
+        stdin: 'json',
+        job: 'session',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { session: stringParam(p, 'session'), json: stringParam(p, 'json') }
+      },
+      run: (_ctx, { session, json }) => deps.triage.verdict(session, json),
+      text: ({ saved, left }) =>
+        left === 0
+          ? `saved ${saved}; the batch is done`
+          : `saved ${saved}; ${left} still to answer`,
+    }),
+
+    'radar.report': cap({
+      doors: ['cli'],
+      cli: {
+        args: ['json?'],
+        summary: "what the connected tools hold (Radar's connected-tools run only)",
+        stdin: 'json',
+        job: 'session',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { session: stringParam(p, 'session'), json: stringParam(p, 'json') }
+      },
+      run: async (_ctx, { session, json }) => deps.mcp.report(session, json, deps.now()),
+      text: ({ items }) => `reported ${items} item${items === 1 ? '' : 's'}`,
+    }),
+
+    'radar.discordStatus': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async () => ({ hasToken: await deps.discord.hasToken() }),
+    }),
+
+    /** The bot's token, kept encrypted on this machine; null forgets it. */
+    'radar.setDiscordToken': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const token = paramsObject(raw)['token']
+        if (token !== null && typeof token !== 'string') {
+          throw new CapabilityError('BAD_REQUEST', 'token must be text or null')
+        }
+        return { token: token === null ? null : token.trim() || null }
+      },
+      run: async (_ctx, { token }) => {
+        await deps.discord.setToken(token)
+        void deps.radar.sweep('discord')
+        return { hasToken: token !== null }
+      },
+    }),
+  } satisfies CapabilityTable
+}
+
+export type RadarCapabilities = ReturnType<typeof radarCapabilities>

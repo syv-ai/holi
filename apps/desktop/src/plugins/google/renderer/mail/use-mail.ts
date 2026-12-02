@@ -214,6 +214,15 @@ export function useMail(account: string | null, visible = true) {
     if (thread.unread) void setRead(thread.id, true)
   }
 
+  /** Open a thread by its id alone, when another app asks (Radar's "Open
+   *  where it lives"): with its row when the list has it, else read whole. */
+  const openThreadById = (id: string) => {
+    const row = threads.find((thread) => thread.id === id)
+    if (row !== undefined) return openThread(row)
+    setOpenSummary(null)
+    threadReader.fetchThread(id)
+  }
+
   const threads = useMemo(() => (list.kind === 'ready' ? list.threads : []), [list])
   /** The open thread's row as the list has it now (flags move there), else
    *  as it was when opened. */
@@ -276,6 +285,7 @@ export function useMail(account: string | null, visible = true) {
     threadRefreshing: threadReader.refreshing,
     threadError: threadReader.error,
     openThread,
+    openThreadById,
     closeThread,
     reloadThread: threadReader.retry,
     load,

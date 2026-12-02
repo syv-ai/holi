@@ -20,6 +20,7 @@ import {
   openDocumentAtom,
   openSettingsSectionAtom,
   useAgentService,
+  useAppTarget,
   useCapabilityAvailability,
   useHasCapability,
   sessionAtom,
@@ -278,6 +279,8 @@ function MailAccountShell({
   const consumeMailNavigation = useSetAtom(consumeMailNavigationAtom)
   const handledMailNavigation = useRef(0)
 
+  // Another app opens Mail on a thread by its id.
+  useAppTarget('mail', mail.openThreadById)
   const openConnections = () => openSettingsSection('connections')
   const thread = mail.reader.kind === 'ready' ? mail.reader.thread : null
   const contextIsCurrent = (expectedRemote: string | null, expectedAccount: string | null) =>

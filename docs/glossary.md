@@ -46,6 +46,19 @@ holds it and no one else's. New tasks are private by default; sharing one rename
 `task.<name>.md`, a **shared task**, which syncs. Only the file's own name makes a task private: a
 task file inside a `.local.` folder is a plain local file. See [tasks](features/tasks.md).
 
+### Radar item
+
+One thing Radar ranks: a signal a source reported (a pull request, a Dash task, a branch, a task,
+a checkbox), or one ask triage read in a message. Derived, never kept by hand: it goes when its
+source stops reporting it. See [radar](features/radar.md).
+
+### Case
+
+A larger piece of work that takes many meetings, mails, tasks and agent runs over weeks, kept by
+Radar as one note in `Radar/cases/`: the items that serve it, what done means as a checklist, a
+log, and whose turn it is (the **ball**: mine, someone else's, or nobody's). Radar suggests a case;
+the person starts it. See [radar](features/radar.md#cases).
+
 ### Lane
 
 A task's containing folder, derived and never stored. The board groups by it; moving a task between

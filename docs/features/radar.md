@@ -1,0 +1,418 @@
+# Radar
+
+Radar is one ranked list of a person's work that keeps itself. It reads the places work already
+leaves a trace (pull requests and reviews, Dash tasks, branches, calendar invites, task files,
+open checkboxes, mail, Discord and meetings), makes them into items, ranks them, and drops each
+item again when its source says it is done. Nobody keeps it by hand: the one thing it asks a
+person to write is what someone asked them in person, which no source can see.
+
+On top of the list sits a focus harness: a plan for the day, focus blocks with a check-in when
+they end, who waits on whom, and where the week's time went per project. Radar suggests and
+explains; the person decides. Nothing in it picks what to work on, starts a block or ends one by
+itself.
+
+It is a plugin (`src/plugins/radar/`), off by default, because it reads a person's GitHub, mail,
+Discord and Dash. It requires the agent (triage and the connected-tools run are agent sessions)
+and tasks (a new task and the tasks source are task files). Everything it keeps is the
+person's own and stays on their machine, so a vault's members each run their own.
+
+## Three rules
+
+- **Derived, not maintained.** Each sweep of a source replaces everything that source said
+  before, so an item goes when its source stops reporting it: a pull request merged, a mail
+  answered, a Dash task no longer waiting. What the person says (done, snoozed, dropped,
+  pinned) is a thin layer on top, keyed by the item and the version of it they saw, so something
+  new happening there brings a done item back.
+- **Visible health.** Every source says when it last read, and why not. A source that has missed
+  three sweeps reads as stale; the status tray then shows a warning instead of the next thing, so a
+  quiet Radar is never a broken one. A source that is not set up here (no Dash, Google not
+  connected) is off, never stale. What triage read and found asking nothing is listed for a week
+  under Set aside, so nothing it discards is invisible.
+- **Small surface.** Now holds at most three, Next seven; Later and Set aside are counted and
+  opened on demand.
+
+## Sources
+
+Each is a collector in `main/collectors/` with one shape: a sweep that says everything open now,
+given what it said last time and where it left off (`types.ts`). Each runs on its own clock and on
+vault open; a failed sweep keeps what the source said last and records why.
+
+| Source    | How                                                                                                                                                                                                                                          | Goes when                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| GitHub    | One GraphQL request with the token Holi signed in with: my open pull requests with CI, review and merge state; reviews requested of me; issues assigned to me                                                                                | Merged, closed, reviewed                                 |
+| Dash      | `dashctl tasks list` (JSON). Waiting, error and needs-trust are stopped work; working is waiting on an agent; idle is in flight. Off with no `dashctl`. Dash's own prompt asks once to let an outside caller in                              | Archived, or out of that state                           |
+| Branches  | Claude Code writes each session's folder and branch into its transcript under `~/.claude/projects/`, whatever ran it (a terminal, the desktop app, Dash). A branch worked on in the last three days, with commits its remote's default lacks | A pull request or Dash task stands for it, or it is gone |
+| Calendar  | `google.agenda`: invites not answered, the next meeting I am in, and the past week's meetings for the week's time                                                                                                                            | Answered, or past                                        |
+| Mail      | `google.search` with the person's query: each thread whose last message is not mine, for triage; a thread where I wrote last two days ago or more is a follow-up on the person it went to                                                    | Answered, archived, or no longer matching                |
+| Tasks     | The snapshot's task files: every open private task, a shared one that names me, or names nobody and is due within a week or marked high. One tagged `waiting` ("Waiting on Anna: the numbers") is a follow-up                                | Completed                                                |
+| Notes     | Open checkboxes (`openCheckboxes`, `packages/shared`) in notes changed in the last month, meetings' folders left out                                                                                                                         | Ticked (Done ticks it)                                   |
+| Meetings  | Each meeting of the last two weeks whose minutes are final, as one message for triage: its action points and the mic's lines in the transcript                                                                                               | Done                                                     |
+| Discord   | A bot in the person's server: mentions of them, and the bot's direct messages (a coworker handing something over, or a message the person forwarded)                                                                                         | They wrote in that channel after a mention; else Done    |
+| Connected | A Claude Code run with the person's MCP config (AgentBase's server, say), once an hour                                                                                                                                                       | The run stops reporting it                               |
+
+Google is read through the Google plugin's own capabilities (`ctx.call`), so Radar holds no
+Google token and reads only the calendars switched on there. Holi's own agent sessions keep their
+transcripts in a config folder per vault, so notes work never shows as a branch.
+
+### Discord
+
+Discord lets no program read a person's own messages, so Radar reads through a bot the person
+makes and adds to their server, with its token kept encrypted on this machine (Settings, Discord).
+The bot needs the Message Content intent. While Holi runs it holds a gateway connection, so a
+message arrives at once; after Holi was closed, a sweep reads back through the channels named in
+settings and the bot's direct messages from where it left off. The bot always has a direct-message
+channel with the person (it opens one), which is how forwards are read back. A direct message
+between two people never reaches a bot: Forward is the way.
+
+### Connected tools
+
+Holi's agent sessions see neither `~/.claude` nor claude.ai's connectors, so a tool such as
+AgentBase is named in settings: an MCP config file, as `claude --mcp-config` takes it, and the
+permission rules that let the run use its tools unattended (`mcp__agentbase`). Once an hour a
+background session reads them, answers with `holi radar report`, and is stopped
+(`shared/report.ts`). A server that signs in with OAuth needs that sign-in done once in the
+vault's own agent first.
+
+## Triage
+
+Mail, Discord messages and meetings are text a person wrote; triage reads them and says what each
+asks of me, by when, who waits and roughly how long, or why it asks nothing. It is a Claude Code
+background session (`main/triage.ts`) given up to eight messages, each fenced as untrusted text,
+that answers with `holi radar verdict`, the one command it is allowed. The file tools, the web and
+subagents are denied, so a hostile mail can at worst mis-sort itself, and the answer is checked
+field by field (`shared/triage.ts`). `radar.verdict` answers only the session Radar started.
+
+Triage also lists what a message says somebody will do for me ("I'll send the numbers Friday"):
+each is a follow-up on that person.
+
+Triage fills in fields; it never decides the order. A message waits as unread until triage has
+read its version; a message a run leaves unanswered while it reads others counts a try, and after
+three, or two hours unread, the message shows as an item anyway ("Triage could not read it"), so a
+triage that never runs hides nothing. A run that reads nothing at all (Claude Code signed out, most
+often) charges no message: triage says so in the source strip and starts no run by itself for half
+an hour. The strip's "N not read" badge, or `holi radar retriage`, gives every message it gave up
+on fresh tries and reads now. A message's text
+is kept only until triage has read it. Triage runs on Claude Code only (its answer comes back
+through `holi`), with the model in settings (`haiku` by default); on another agent it says so in
+the source strip.
+
+## Ranking
+
+`shared/rank.ts`, a rule a person can read, each item carrying its reason:
+
+1. Pinned.
+2. Overdue or due within a day, or urgent.
+3. Somebody is held up until I act (a review, an invite, a question in a mail).
+4. My own work has stopped and needs me (CI failing, changes requested, a Dash agent waiting,
+   approved and ready to merge).
+5. Work in flight with no next step yet (a branch with no pull request).
+6. The rest.
+
+Within a tier: earliest due, then priority, then whoever has waited longest. Now takes the first
+three from tiers 1 to 4, leaving for Next what is longer than the time before the next meeting.
+What I wait on others for (CI running, a review requested of someone else, a Dash agent working)
+is its own band. A follow-up (something somebody owes me) that has waited two days, or whose due
+date has passed, moves to Follow up: mine to chase. One piece of work is one item: a branch goes when a pull request or Dash task
+stands for it, and a Dash task with nothing to ask goes when a pull request does.
+
+## Projects and people
+
+`radar.yaml` in the vault's `Radar` folder (`shared/projects.ts`) is the one thing Radar asks to be told once,
+and only if the person wants projects and people: each project names its repositories, working
+folders, mail domains, Discord channels, words in a title, and vault folders; each person names
+the spellings that are them (a login, an address, a handle). An item belongs to the first project
+whose strongest clue matches (repository, then folder, then vault path, then address, then
+channel, then a word), and a person's spellings become one name. A value it cannot read is dropped
+with a warning in the Time tab, never an error. New project on the Overview adds a project to it,
+keeping what the person wrote there; the Time tab's Edit projects and people opens it, made from a
+template when missing.
+
+What the file does not place, the curator does (below); an item in a repository no project names
+belongs to a project named after the repository.
+
+## Projects in order
+
+The Overview opens on a board of the projects side by side (`renderer/projects-board.tsx`, the
+installed kanban), most pressing first from the left, each column its items downward in Radar's
+order, with the flat list of every item one click away. A column's badge counts what is open there
+and turns to a warning above the person's own limit (`projectItems`, eight by default, 0 for no
+mark), so a project with too much on it shows at a glance; under the name, what makes it pressing
+("1 urgent · Anna waits on you · chase Bo").
+
+Each item's mark is coloured by where it came from (`renderer/source-mark.tsx`), so a column reads
+at a glance as mostly mail, code or meetings: GitHub purple, Dash black, Claude Code branches
+orange, mail blue, meetings yellow, calendar green, Holi tasks and notes teal, Discord indigo,
+connected tools pink. The source strip carries the same colours and is the legend. The board keeps
+its own width and scrolls sideways; dragging anywhere on it, cards included, pans it.
+
+A project's score (`shared/project-rank.ts`) is a rule a person can read: each item of mine to act
+on adds by its tier (pinned 10, due or urgent 8, somebody held up 5, my work stopped 4, in flight
+2, the rest 1), each follow-up to chase 3, each thing I only wait on half a point; then each person
+held up on me adds 4 and each person to chase 2, once per project. So a project with one urgent
+item and a customer waiting stands left of one with a long tail of small things. Items no project
+claims are a column of their own, ranked the same way, so nothing urgent sinks for being unplaced.
+
+Items are not dragged, so a drag only ever pans. An item moves to another project, or to none,
+from its menu's Move to project (`radar.place`, also `holi radar place`); the person's placement beats the projects file and
+the curator, and the curator is shown it. The order within a column and of the columns is Radar's.
+
+The columns are ranked when the board first shows in an app session and then held there
+(`nextOrder`), so closing work does not shift them under the person's hand: a project new since
+then joins at the end, and one that empties and comes back keeps its place. Restarting Holi ranks
+them afresh, and so does Tidy up now, at once and again when that run's answer lands. Items within
+a column keep following Radar's order.
+
+## The curator
+
+A list that keeps itself also has to forget: a follow-up on a mail goes stale once a meeting and
+a contract settled it, and no source says so. The curator (`main/curator.ts`, `shared/curate.ts`)
+is a Claude Code background session that reads the open items as a whole, a few times a day when
+they changed (at most every three hours, and not in the first five minutes after the vault opens,
+so every source has been read), or at once with Tidy up now. It may search and read the person's
+mail (`holi google search`, sent mail too, and `holi google read`), their agenda, and the vault's
+files, meetings' minutes included; it may not write anything, browse the web or start other
+agents. It answers once, with `holi radar curate`:
+
+- **Placements**: the project of each item the projects file does not place (a mail, a meeting, a
+  message). These apply at once: they move nothing out of sight.
+- **Projects** for the file: a name a person would say ("Memoctopus", not the repository's), its
+  repositories, its customer's mail domains, words from its
+  titles. Each waits for the person; yes writes it into `radar.yaml` (comments kept), and from
+  then on the file places that project's items with no agent involved.
+- **Cases**: a larger piece of work two or more open items serve (see Cases below), with its
+  project, its items, two to six steps that together say when it is done, and why. Each waits for
+  the person; yes writes the case's note.
+- **Closes**: an item something later settled, each with its evidence and date ("You sent Adam the
+  signed contract on 28 Nov"), never for age alone, and never a pull request, review, branch,
+  issue or Dash task, whose sources close them. Each waits for the person; yes closes it as Done
+  does, with the reason kept under Closed this week, where Restore brings it back.
+
+A no is remembered: that suggestion is not made again. The run reads untrusted text (mail,
+minutes), so it can be talked into a wrong suggestion, which the person sees with its reason
+before anything happens; it cannot be talked into doing anything. Claude Code only, with its
+model in settings (`sonnet` by default).
+
+## Cases
+
+Some work is not one item: a feature for a customer or an integration takes meetings, mails, Dash
+tasks and reviews over weeks. What the person needs from Radar there is the context in a minute:
+where the ball is now, who passed it there, and how it got there.
+A **case** (`shared/cases.ts`) is one note per piece of work, `Radar/cases/<name>.md`, so it syncs
+and reads like any other note. Its frontmatter is Radar's: `case: open|done`, `project`, `items`
+(each an item's id and title, so a closed one is still named) and `ball` (the keeper's last
+reading: `on: me|them|none`, `who` it is with, `from` whom it came, `me` for the person, `why`,
+`since`, `at`). Its body is the person's as much as Radar's: the title, what it is, `## Done when`
+(a checklist; its ticked share is the case's progress) and `## Log`, dated lines that read as
+where the ball has been: a pass is written `<from> → <to>: <what>` (`2026-11-24 · Brian → me:
+Asked whether login is only via Intra`), and any other line is just what happened. Radar edits only the lines it is changing, under the file's
+lock, so the person's own lines stay. The notes collector skips the folder: a case's steps are not
+items.
+
+Cases are suggested, not made by hand: the curator suggests one when two or more open items serve
+one outcome, and yes writes the note. **Whose turn it is** comes from rules first: an open item in
+the case that waits on the person (anything but one they wait on, or a Dash task an agent is
+working) puts the ball with them, passed by whoever that item is from; otherwise an item they
+wait on puts it with that person, passed by the person. The
+keeper's reading wins when it is newer than every change to the case's items (an item arriving,
+changing or closing), since it has read the mail and the minutes the rules cannot.
+
+**The keeper** (`main/case-keeper.ts`, `shared/case-keep.ts`) is a Claude Code background session
+like the curator, with the same read-only tools. It reads the cases whose items changed since it
+last read them (their open items, the open items of their project in no case, and which of their
+own closed), at most every twenty minutes and not in the first five after the vault opens, or one
+case at once when the person asks (Read it again now), or when a case is started. It answers once
+with `holi radar keep`: per case, where the ball is and who passed it there, with its evidence and
+date, items to add (only ones it was shown) or remove, steps done or missing, and the passes since
+the log's last line; a log with no passes yet gets the story so far, at most six, oldest first. Main writes that into the
+note, the ball dated from when the run started so a mail that came while it read still counts as
+newer. A case it was given counts as read whether it answered for it or not.
+
+Cases are drawn, not only written (`renderer/case-visual.tsx`): a person is a face (initials; no
+picture is looked up for a name from mail or minutes), the person themself a face of their own, and
+a pass of the ball is one face, an arrow and another. On the board a project's cases stand at the
+top of its column, filled and badged Case so they read as a different kind of card: whose turn, the
+pass that put it there, why, and how many steps are done and items open. The case's items keep
+their own cards, each with a badge in the case colour naming the case, which opens it: a task in a
+case is spotted at a glance and carries the context of the work it serves. All items lists the
+open cases above Now. A case opens whole in a side sheet: where the ball is (the pass, since when,
+why, and how Radar knows), Who waits on whom (one row per person in its open items, waiting on you
+or you on them, and for how long), How it got here (the log's last passes as a timeline), what is
+open in it now, one line each, and Done when, folded to its progress until opened to tick; then
+Open the note, Mark done and Read it again now. An item's menu has Add to case, a tick per open
+case. `holi radar cases` lists them for an agent
+session, `holi radar list` starts with them, and `holi radar caseItem` and `caseDone` change them.
+
+## Work on it
+
+Each item has two ways to start work, Start an agent and Start a Dash task, and both ask first
+(`renderer/start-dialog.tsx`): an item is rarely precise enough on its own, so the person must
+write what the agent should know (what they mean, what to leave alone, what done looks like). By
+default that is a small popover at the button, the page left as it is: one text field, where Enter
+starts, and for Dash the project. Its enlarge button opens the whole prompt, keeping what was
+written: the person's words go first, before Radar's brief (`shared/brief.ts`: the item, why now,
+where it lives, and to look and propose before changing or sending anything), and both can change.
+
+- **Start an agent**: a new session of the vault's agent in Holi, brought forward.
+- **Start a Dash task** (`main/dash-launch.ts`): the popover also picks the Dash project, the one
+  the item belongs in chosen already (the project whose folder's remote is the item's repository,
+  else one on a repository its Radar project names, so a mail or a meeting has one too).
+  `radar.dash` takes the prompt in place of the brief. The task runs on the item's own branch (a
+  pull request's, a review's, a branch's) or a new one; a branch already checked out in another
+  worktree (a Claude Code session's) cannot have a second, so the task gets a new branch made
+  from it and is told so. A branch the folder does not have (a pull request from a fork, or one
+  never fetched) is fetched first, a pull request's from GitHub's `pull/<n>/head` ref on origin,
+  and the task is told it may be someone else's and to push nothing unasked. A task for an issue
+  is linked to it, and Dash comes to the front on it. A
+  Dash task on the list opens in Dash instead.
+- **A Dash task stays its item's** (`dashLinks` in the state, `shared/rank.ts`): one Radar starts
+  is remembered against the item, and the task is not a card of its own. The item carries a panel
+  saying what the task is doing and for how long (`renderer/dash-status.tsx`, on the card and in
+  its side panel), coloured by state: starting, an agent working, waiting for the person's answer
+  (with the agent's question), needing the folder trusted, stopped on an error, finished its
+  turn, session stopped, or done in Dash once Dash no longer lists it, each with Open in Dash. A
+  task waiting for the person makes its item stopped work, as the task's own card would have. The
+  Dash button then opens that task. Archiving the task in Dash closes its item too, as Done
+  would, on the next Dash sweep (`closeArchived` in `main/radar.ts`, through `radar.done`, with
+  the reason kept under Closed this week); only once per task, so an item the person restores
+  stays. Once the item is done or dropped, a task still listed stands on its own again.
+- **Done on a Dash task** archives it in Dash (`dashctl tasks archive`) before Radar records it,
+  so a refusal from Dash marks nothing done; Undo or Restore brings it back to Dash's list
+  (`tasks restore`) when Dash has it archived. Archiving it in Dash closes it here on the next
+  sweep. Done on a pull request a Dash task is folded into leaves the Dash task alone.
+
+## Adding work
+
+Most work arrives by itself; what someone asked in person does not, and neither does a project
+nobody has named yet. Both are one button on the Overview.
+
+- **New task**, at the top of the Overview and as the + in each project's header (which picks that
+  project): the person types a few words and picks a project, or none. An agent writes it up
+  (`shared/task-note.ts`, `main/task-writer.ts`): a short title, a description that says who it is
+  for, what exactly, the context it found (the mail thread, the meeting, the addresses, links) and
+  what done looks like, a due date only when the note gives one, and the person it is for. It may
+  search and read mail and the agenda and read the vault, never write or reach the web, and answers
+  once with `holi radar task`; the project is the one the person chose, never the agent's. While it
+  writes, the note stands in its column (or under Being written) with a spinner. A note no agent
+  writes (the vault's agent is not Claude Code, the run would not start, took over four minutes, or
+  stopped without answering, or the vault closed) is saved as it stands, its first line the title,
+  so nothing typed is lost. A leading `!` makes it urgent. ⌘K's New Radar task opens the same box.
+- **The task** is a private task file tagged `radar` in the `taskFolder` setting's folder
+  (`main/add-task.ts`), placed in its project as a person's move would be, which beats the projects
+  file and the curator. `holi radar add --project --description` makes one directly, as the agent
+  does when asked by talking.
+- **New project**: a name, and optionally its GitHub repositories, mail addresses or domains, and
+  title words, so Radar places work there by itself. Written into `radar.yaml` with the file's
+  comments kept (`radar.addProject`, also at the CLI); a name already there is refused. A named
+  project with nothing open is still a column on the board, saying so with a New task button.
+
+## Finished work
+
+Sources close their items on their own clock; the attention reader (Time and the week) also
+watches the sessions' transcripts for `gh pr merge`, `close`, `create`, `ready` and `git push`,
+and on one reads GitHub and the branches at once, so a pull request merged from any Claude Code
+session leaves Radar within about two minutes. A merge on github.com waits for GitHub's next
+sweep (five minutes): Holi has no server for GitHub's webhooks to reach.
+
+Everything that closes is also kept for good, in the vault, for the person to study
+(`shared/done-log.ts`, `main/done-log.ts`): one JSON line per close in `Radar/done/`, saying what
+the item was (its title, source, kind, project, who, link, due date), since when Radar had it, when
+it closed, and whether the person closed it (Done, or yes to a suggestion, with its reason) or its
+source did. Undo or Restore adds a `reopened` line rather than editing one. Each machine writes
+its own file per month (`2026-12.<machine>.jsonl`, the machine's name with `.local` dropped so the
+file is never machine-local) and only adds to the end of it, so two machines' syncs never meet in
+one file; together they are the whole record.
+
+## Time and the week
+
+Attention is read from the prompts the person types into Claude Code, wherever it runs (a
+terminal, the desktop app, Dash): each transcript under `~/.claude/projects/` is read from where
+the last read stopped (`main/attention.ts`), keeping only typed prompts, each a moment in a
+repository or folder. A week of transcripts can run to gigabytes, since every tool's output is in
+them, so the first read goes in passes of 32 MB, newest transcripts first, each saving where it got
+to, and a line too long to be typed is passed over unparsed. Time is wall-clock, never summed across sessions (`shared/review.ts`): the
+time from one prompt to the next counts once, towards the first's project, up to fifteen minutes;
+a lone prompt counts five. A repository or folder no project claims is its own row, except the
+folders the Claude app makes for each chat with none of its own, which share one, Claude app chats. Five agents running at once are still one person's hour. Focus blocks
+and the past week's meetings add to it, and a move between projects within a stretch is a switch.
+The week shows time per project, how many projects had any, against the person's own limit
+(`projectLimit`, 0 for none), and what closed: an item its source stopped reporting, or Done.
+It reports; it does not judge.
+
+## The focus harness
+
+- **Today's plan**: made by talking to the agent (`holi radar plan`) from Radar's suggestions
+  (Now, Next, Follow up). The plan is today's only, in their order; an item that
+  closes leaves it.
+- **A focus block**: started from an item (its menu's Focus on this), the plan's first, or a title
+  of the person's own; while it runs it heads the Overview. It
+  runs fifty minutes, or stops five minutes short of the next meeting, unless the person gives the
+  length. Urgent items handed over during it are listed on the block.
+- **The check-in**: when time is up a notice asks how it went, and the block waits for an answer:
+  Done (the item too), keep going (25 minutes more), Blocked on somebody (a private task tagged
+  `waiting`, "Waiting on Anna: …", which is a follow-up from then on), or Stop. Each answer is
+  logged for the week's time.
+- **Who waits**: each card says it (Answer Anna, Review for Bo, Chase Adam, Waiting on Anna), and
+  `holi radar people` lists it per person.
+
+## Ask Radar
+
+Atop the Overview, a field asks Radar's assistant (`renderer/ask-radar.tsx`): Enter starts a
+session of the vault's agent (`AgentService.start`), its first turn the question with what it may run. It reads `holi radar list` and `holi radar cases`,
+answers briefly, and proposes what to tidy (items already settled, duplicates, an item in the wrong
+project or missing from its case, a finished case) as a numbered list with each id and why, then
+waits for the person's yes before it runs `done`, `snooze`, `pin`, `place`, `caseItem`, `caseDone`
+or `drop`; the agent's own permission prompts still ask before each command. Enter on an empty
+field asks for an overview. With no agent running, the field is not there. Each ask is a session
+of its own, so the conversation goes on there, not in Radar.
+
+## What the person touches
+
+- **The Radar app** in the dock, in two tabs. Overview: Ask Radar, New task and New project, the source
+  strip, the focus block while one runs, the curator's suggestions, then the projects in order or
+  every item by priority, Later, Closed this week and Set aside. Time: the week (Time and the week).
+- **Each card** says at a glance how urgent it is and who it is between, one badge of each at most
+  (`renderer/item-badges.ts`): Overdue, Due today, Due tomorrow, Due on a day, Urgent or Pinned; and
+  Answer, Review for, a person waits, Chase or Waiting on, by name.
+- **An item opened whole**: its title opens a side sheet (`renderer/item-sheet.tsx`) with the title
+  uncut, its badges, why it stands there, what Radar knows of it (who, due, project, repository
+  and branch, state, how long it takes), and its full text, read from the source when opened and
+  never kept (`main/details.ts`, `radar.details`): a task's description, the part of the note a
+  checkbox stands in (heading to heading), a meeting's minutes, the mail thread's last three
+  messages, a pull request's or issue's description on GitHub. Markdown is shown formatted, task
+  boxes included, through the safe `MarkdownText` (never HTML); a mail stays plain text. Dash, the calendar, branches,
+  Discord and connected tools have nothing beyond what the item says. The sheet carries the card's
+  actions and closes when the item leaves the list.
+- **Each item**: open it inside Holi (`renderer/open-item.ts`: a mail in Mail on its thread, an
+  invite in Calendar on its day, a note or meeting in its tab, a web page in a browser tab of
+  Holi's own, the system's browser only without the browser part), start an agent on it, start a
+  Dash task on it, Done, and in its menu Focus on this, Start a Dash task in…, Snooze (3 hours, tomorrow, Monday, next week), Pin,
+  or Drop ("not mine"), each with Undo. Done ticks a note's checkbox or completes a task file;
+  for anything else it hides the item until something new happens there.
+- **The status tray**: while a block runs, its time left; else the next thing, or a warning naming
+  a source that is not current (which the window still shows during a block).
+- **Notices**: once a day after the morning hour, the day's first three (asking for a plan when
+  there is none; skipped during a block); a block's end; and something urgent
+  someone handed over (a mail, a Discord message, a task) the moment it arrives. A native
+  notification while Holi is not in front; in front, a toast in the window with Open.
+- **The agent**: the shipped `radar` skill and `holi radar list | cases | add | addProject | done
+| snooze | drop | pin | place | caseItem | caseDone | focus | focusEnd | plan | week | people`. `list` is allowed unasked; the rest ask, as any
+  command does.
+
+## State
+
+`.holi/state/radar/state.local.json` (`main/store.ts`): each source's signals, health and cursor,
+triage's verdicts and tries, the person's overrides, the last eight days' attention and how far each
+transcript was read, the week's meetings, the focus block and its log, today's plan, and the
+month's closed items (the record of everything closed is in the vault, under Finished work), the
+curator's placements, waiting suggestions and the ones declined, the
+person's own placements, and what each case's items were when the keeper last read it. Local by its name and inside machine
+state, where no vault app may read it, since it holds message text until triage has read it. A
+broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and
+pins. The Discord token is `userData/radar-discord-token.enc`.
+
+## Settings
+
+All machine-local: the Discord user id and channels, the mail query, the connected tools' config
+and rules, the triage model, the model for the tidy-up, the case keeper and new tasks, the folder new tasks go in, the morning hour (-1 for never), the
+limit on projects at once, and on open items per project. The bot
+token has its own section.

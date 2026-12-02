@@ -12,6 +12,7 @@ import { googleMain } from './google/main'
 import { browserMain } from './browser/main'
 import { linksMain } from './links/main'
 import { pdfMain } from './pdf/main'
+import { radarMain } from './radar/main'
 import { readerMain } from './reader/main'
 import { tasksMain } from './tasks/main'
 import { transcribeMain } from './transcribe/main'
@@ -29,4 +30,5 @@ export const MAIN_PLUGINS: readonly MainPlugin[] = [
   appsMain,
   communityMain,
   transcribeMain,
+  radarMain,
 ]

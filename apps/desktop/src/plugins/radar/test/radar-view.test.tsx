@@ -1,0 +1,673 @@
+/**
+ * The Radar app: the bands main ranked, each row's Done going to main, a new
+ * task going to main's writer in the project it was asked for, a focus
+ * block's check-in going to main as the person chose, what each card says of
+ * urgency and people, Ask Radar starting an assistant, and the
+ * status tray naming a source that stopped or the block's time.
+ */
+import { act, render, screen, within } from '@/test/render'
+import userEvent from '@testing-library/user-event'
+import { Provider, createStore } from 'jotai'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { activeRemoteAtom, useAppTarget } from '@/plugin-api'
+import type { RadarPayload } from '../main/radar'
+import { caseViews, parseCase } from '../shared/cases'
+import type { Item } from '../shared/rank'
+import { RadarStatusItem } from '../renderer/radar-status-item'
+import { RadarView } from '../renderer/radar-view'
+import {
+  overviewGroupAtom,
+  radarAtom,
+  radarTabAtom,
+  type OverviewGroup,
+  type RadarTab,
+} from '../renderer/state'
+
+const run = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/trpc', () => ({
+  trpc: { cap: { run: { mutate: (input: unknown) => run(input) } } },
+}))
+
+const startAgent = vi.hoisted(() => vi.fn())
+vi.mock('@/state/agent-service', async (original) => {
+  const { atom } = await import('jotai')
+  // One service for the whole file: a new one per render would read as the
+  // agent coming and going.
+  const service = {
+    name: 'Claude',
+    sessions: atom([]),
+    targets: atom({ sessions: [], default: 'new' }),
+    ask: async () => ({ ok: true }),
+    start: (args: unknown) => startAgent(args),
+  }
+  return {
+    ...(await original<typeof import('@/state/agent-service')>()),
+    useAgentService: () => service,
+  }
+})
+
+const item = (id: string, over: Partial<Item> = {}): Item => ({
+  id,
+  signalId: id,
+  source: 'github',
+  kind: 'review',
+  title: `Item ${id}`,
+  reason: 'anna is waiting, for 2 hours',
+  tier: 2,
+  pinned: false,
+  version: 'v1',
+  at: '2026-12-01T08:00:00Z',
+  ...over,
+})
+
+const payload = (
+  over: Partial<RadarPayload['view']> = {},
+  sources: RadarPayload['sources'] = [],
+): RadarPayload => ({
+  view: {
+    now: [],
+    next: [],
+    waiting: [],
+    followUps: [],
+    later: [],
+    people: [],
+    projects: [],
+    setAside: [],
+    unread: 0,
+    unreadable: 0,
+    snoozed: 0,
+    nextMeeting: null,
+    ...over,
+  },
+  sources,
+  triage: { state: 'idle' },
+  review: {
+    today: [],
+    week: [],
+    switchesToday: 0,
+    closedToday: 0,
+    closedWeek: 0,
+    focusWeekMinutes: 0,
+    activeProjects: 0,
+  },
+  focus: null,
+  today: null,
+  configWarnings: [],
+  projectLimit: 0,
+  proposals: [],
+  curator: { state: 'idle' },
+  closed: [],
+  projectItems: 0,
+  projectNames: [],
+  writing: [],
+  cases: [],
+  keeper: { state: 'idle' },
+})
+
+const focus = (over: Partial<NonNullable<RadarPayload['focus']>> = {}) => ({
+  itemId: 'a',
+  title: 'Item a',
+  started: '2026-12-01T08:00:00Z',
+  until: '2026-12-01T08:50:00Z',
+  over: true,
+  arrived: [],
+  ...over,
+})
+
+function store(
+  p: RadarPayload | null,
+  tab: RadarTab = 'overview',
+  group: OverviewGroup = 'priority',
+) {
+  const s = createStore()
+  s.set(activeRemoteAtom, 'syv/vault')
+  s.set(radarAtom, p)
+  s.set(radarTabAtom, tab)
+  s.set(overviewGroupAtom, group)
+  return s
+}
+
+beforeEach(() => {
+  run.mockReset()
+  startAgent.mockReset()
+})
+
+test('shows Now, Next and what waits on others, and counts Later', () => {
+  render(
+    <Provider
+      store={store(
+        payload({
+          now: [item('a')],
+          next: [item('b')],
+          waiting: [item('w')],
+          later: [item('l1'), item('l2')],
+        }),
+      )}
+    >
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByRole('region', { name: 'Now' })).toHaveTextContent('Item a')
+  expect(screen.getByRole('region', { name: 'Next' })).toHaveTextContent('Item b')
+  expect(screen.getByRole('region', { name: 'Waiting on others' })).toHaveTextContent('Item w')
+  expect(screen.getByRole('button', { name: /Later/ })).toHaveTextContent('2')
+  expect(screen.queryByText('Item l1')).toBeNull()
+})
+
+test('says when nothing needs you, and offers to add something', () => {
+  render(
+    <Provider store={store(payload())}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByText('Nothing needs you')).toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: 'New task' }).length).toBeGreaterThan(0)
+})
+
+test('Done goes to main, and the view shows what main answers', async () => {
+  const s = store(payload({ now: [item('a')] }))
+  run.mockResolvedValueOnce(payload())
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.done',
+    paramsJson: JSON.stringify({ id: 'a' }),
+  })
+  expect(s.get(radarAtom)?.view.now).toEqual([])
+})
+
+test("a project's New task asks for a note, and main writes it in that project", async () => {
+  run.mockResolvedValue(payload())
+  render(
+    <Provider store={store({ ...payload(), projectNames: ['Memoctopus'] }, 'overview', 'project')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'New task in Memoctopus' }))
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'What needs doing?' }),
+    'send Adam the offer{Enter}',
+  )
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.write',
+    paramsJson: JSON.stringify({ note: 'send Adam the offer', project: 'Memoctopus' }),
+  })
+})
+
+test('a note being written stands in its column until the task is made', () => {
+  render(
+    <Provider
+      store={store(
+        {
+          ...payload(),
+          projectNames: ['Memoctopus'],
+          writing: [{ key: 'w1', note: 'send Adam the offer', project: 'Memoctopus', at: '' }],
+        },
+        'overview',
+        'project',
+      )}
+    >
+      <RadarView />
+    </Provider>,
+  )
+  const column = screen.getByRole('region', { name: 'Memoctopus' })
+  expect(column).toHaveTextContent('send Adam the offer')
+  expect(column).toHaveTextContent('An agent is writing it up')
+})
+
+test('a card says how urgent it is and who to write', () => {
+  const p = payload({
+    now: [
+      item('a', { stance: 'blocking', who: 'Anna', kind: 'message', due: '2020-01-01T09:00:00Z' }),
+    ],
+    followUps: [item('f', { kind: 'follow-up', who: 'Adam', title: 'No answer to: offer' })],
+  })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  const card = (title: string) => screen.getByText(title).closest('[data-slot="item"]')
+  expect(card('Item a')).toHaveTextContent('Overdue')
+  expect(card('Item a')).toHaveTextContent('Answer Anna')
+  expect(card('No answer to: offer')).toHaveTextContent('Chase Adam')
+})
+
+test('the status tray names a source that stopped, before the next thing', () => {
+  const failing: RadarPayload['sources'] = [
+    {
+      id: 'github',
+      label: 'GitHub',
+      state: 'failing',
+      health: { error: 'offline' },
+      sweeping: false,
+    },
+  ]
+  render(
+    <Provider store={store(payload({ now: [item('a')] }, failing))}>
+      <RadarStatusItem />
+    </Provider>,
+  )
+  expect(
+    screen.getByRole('button', { name: 'Radar has a source that is not current' }),
+  ).toBeInTheDocument()
+})
+
+test('a block whose time is up asks how it went, on the Overview', async () => {
+  run.mockResolvedValue(payload())
+  render(
+    <Provider store={store({ ...payload(), focus: focus() }, 'overview')}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByText('Time is up. How did it go?')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.focusEnd',
+    paramsJson: JSON.stringify({ outcome: 'done' }),
+  })
+})
+
+test('blocked asks on whom, and says so to main', async () => {
+  run.mockResolvedValue(payload())
+  render(
+    <Provider store={store({ ...payload(), focus: focus() }, 'overview')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Blocked…' }))
+  await userEvent.type(screen.getByRole('textbox', { name: 'Who you wait on' }), 'Anna{Enter}')
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.focusEnd',
+    paramsJson: JSON.stringify({ outcome: 'blocked', who: 'Anna' }),
+  })
+})
+
+test('the status tray shows a block that is over, before a stopped source', () => {
+  const failing: RadarPayload['sources'] = [
+    { id: 'dash', label: 'Dash', state: 'failing', health: { error: 'x' }, sweeping: false },
+  ]
+  render(
+    <Provider store={store({ ...payload({ now: [item('a')] }, failing), focus: focus() })}>
+      <RadarStatusItem />
+    </Provider>,
+  )
+  expect(screen.getByRole('button', { name: 'Focus block over' })).toBeInTheDocument()
+})
+
+test('a suggestion closes only on a yes, by its key', async () => {
+  run.mockResolvedValue(payload())
+  const proposal = {
+    kind: 'close' as const,
+    key: 'close:a@v1',
+    id: 'a',
+    version: 'v1',
+    title: 'No answer to: Samlet overslag',
+    source: 'mail' as const,
+    reason: 'You sent Adam the contract on 28 Nov.',
+    at: '2026-12-01T09:00:00Z',
+  }
+  render(
+    <Provider store={store({ ...payload({ now: [item('a')] }), proposals: [proposal] })}>
+      <RadarView />
+    </Provider>,
+  )
+  const suggested = screen.getByRole('region', { name: 'Suggested by Radar' })
+  expect(suggested).toHaveTextContent('You sent Adam the contract on 28 Nov.')
+  expect(run).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Close it' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.accept',
+    paramsJson: JSON.stringify({ key: 'close:a@v1' }),
+  })
+})
+
+test('Projects stand side by side, most pressing first, each counting its open items', () => {
+  const p = payload({
+    now: [item('a', { project: 'Memoctopus', stance: 'blocking', who: 'felipe' })],
+    next: [item('b', { tier: 5 }), item('d', { project: 'Memoctopus', tier: 5 })],
+    followUps: [
+      item('c', { project: 'Memoctopus', title: 'No answer to: Samlet overslag', who: 'Adam' }),
+    ],
+  })
+  render(
+    <Provider store={store({ ...p, projectItems: 2 }, 'overview', 'project')}>
+      <RadarView />
+    </Provider>,
+  )
+  const columns = screen
+    .getAllByRole('region')
+    .filter((r) => ['Memoctopus', 'Not in a project'].includes(r.getAttribute('aria-label') ?? ''))
+  expect(columns.map((c) => c.getAttribute('aria-label'))).toEqual([
+    'Memoctopus',
+    'Not in a project',
+  ])
+  const [memo, none] = columns
+  expect(memo).toHaveTextContent('felipe waits on you · chase Adam')
+  expect(memo).toHaveTextContent('Samlet overslag')
+  expect(screen.getByLabelText('3 open, more than your 2')).toBeInTheDocument()
+  expect(none).toHaveTextContent('Item b')
+})
+
+test("Each item carries its source's colour", () => {
+  const p = payload({
+    now: [item('a'), item('m', { source: 'mail', kind: 'message', title: 'A mail' })],
+  })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  const mark = (title: string) =>
+    screen
+      .getByText(title)
+      .closest('[data-slot="item"]')
+      ?.querySelector('[data-slot="item-media"] > span')
+  expect(mark('Item a')).toHaveClass('bg-purple-600')
+  expect(mark('A mail')).toHaveClass('bg-blue-600')
+})
+
+test('A mail opens in Mail on its thread, an invite in Calendar on its day', async () => {
+  const shown = vi.fn()
+  function Apps() {
+    useAppTarget('mail', (at) => shown('mail', at))
+    useAppTarget('calendar', (at) => shown('calendar', at))
+    return null
+  }
+  const p = payload({
+    now: [
+      item('mail:t1', { signalId: 'mail:t1', source: 'mail', kind: 'message', title: 'A mail' }),
+      item('calendar:e1', {
+        signalId: 'calendar:e1',
+        source: 'calendar',
+        kind: 'invite',
+        title: 'An invite',
+        due: '2026-12-03T09:00:00Z',
+        url: 'https://calendar.google.com/e1',
+      }),
+    ],
+  })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+      <Apps />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Open in Mail' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open in Calendar' }))
+  expect(shown.mock.calls).toEqual([
+    ['mail', 't1'],
+    ['calendar', '2026-12-03T09:00:00Z'],
+  ])
+})
+
+test('A title opens the whole item, with its text read from its source', async () => {
+  const p = payload({
+    now: [
+      item('tasks:T/a.md', { source: 'tasks', kind: 'task', title: 'Send the offer', who: 'Adam' }),
+    ],
+  })
+  run.mockResolvedValueOnce({
+    from: 'The task',
+    text: 'The revised one, with **hosting**.',
+    markdown: true,
+  })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send the offer' }))
+  const sheet = await screen.findByRole('dialog')
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.details',
+    paramsJson: JSON.stringify({ id: 'tasks:T/a.md' }),
+  })
+  expect(await within(sheet).findByText('hosting')).toHaveProperty('tagName', 'STRONG')
+  expect(sheet).toHaveTextContent('Adam')
+  expect(within(sheet).getByRole('button', { name: 'Done' })).toBeInTheDocument()
+})
+
+test('Closing work does not move the columns; Tidy up now ranks them again', async () => {
+  const columns = () =>
+    screen
+      .getAllByRole('region')
+      .map((r) => r.getAttribute('aria-label'))
+      .filter((n) => n === 'Holi' || n === 'Memoctopus')
+  const holiFirst = payload({
+    now: [item('a', { project: 'Holi', tier: 1 }), item('b', { project: 'Memoctopus' })],
+  })
+  const memoFirst = payload({
+    now: [item('b', { project: 'Memoctopus', tier: 1 })],
+    next: [item('c', { project: 'Holi', tier: 5 })],
+  })
+  const s = store(holiFirst, 'overview', 'project')
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(columns()).toEqual(['Holi', 'Memoctopus'])
+  act(() => s.set(radarAtom, memoFirst))
+  expect(columns()).toEqual(['Holi', 'Memoctopus'])
+
+  run.mockResolvedValueOnce(memoFirst)
+  await userEvent.click(screen.getByRole('button', { name: 'Tidy up now' }))
+  await vi.waitFor(() => expect(columns()).toEqual(['Memoctopus', 'Holi']))
+})
+
+test('A Dash task starts only with the context the person gives, before the brief', async () => {
+  const p = payload({ now: [item('a', { title: 'Send the offer' })] })
+  run
+    .mockResolvedValueOnce({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1' })
+    .mockResolvedValueOnce({ taskId: 'd9', created: true })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Start a Dash task' }))
+  expect(await screen.findByRole('combobox', { name: 'Dash project' })).toHaveTextContent('holi')
+  const start = screen.getByRole('button', { name: 'Start in Dash' })
+  expect(start).toBeDisabled()
+  expect(screen.queryByRole('dialog', { name: 'Start a Dash task on this' })).toBeNull()
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'What should it know?' }),
+    'Only the PDF.',
+  )
+  expect(start).toBeEnabled()
+  await userEvent.click(start)
+  const call = run.mock.calls.find((c) => (c[0] as { name: string }).name === 'radar.dash')
+  const params = JSON.parse((call![0] as { paramsJson: string }).paramsJson) as {
+    id: string
+    project: string
+    prompt: string
+  }
+  expect(params).toMatchObject({ id: 'a', project: 'p1' })
+  expect(params.prompt.startsWith('Only the PDF.\n\n')).toBe(true)
+  expect(params.prompt).toContain('From Radar (GitHub): Send the offer')
+})
+
+test('An item says what its Dash task does, with its question, and opens it in one click', async () => {
+  const p = payload({
+    now: [item('a', { dash: { task: 'd1', state: 'waiting', question: 'Which branch?' } })],
+  })
+  run.mockResolvedValueOnce({ taskId: 'd1', created: false })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  const status = screen.getByRole('status', { name: 'Dash' })
+  expect(status).toHaveTextContent('Dash needs an answer')
+  expect(status).toHaveTextContent('Which branch?')
+  await userEvent.click(within(status).getByRole('button', { name: 'Open in Dash' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.dash',
+    paramsJson: JSON.stringify({ id: 'a' }),
+  })
+  expect(screen.getByRole('button', { name: 'Open its Dash task' })).toBeInTheDocument()
+})
+
+test('An item moves to another project from its menu, not by dragging', async () => {
+  const p = {
+    ...payload({ now: [item('a', { project: 'Holi' })] }),
+    projectNames: ['Holi', 'Memoctopus'],
+  }
+  run.mockResolvedValueOnce(p)
+  render(
+    <Provider store={store(p, 'overview', 'project')}>
+      <RadarView />
+    </Provider>,
+  )
+  const holi = screen.getByRole('region', { name: 'Holi' })
+  expect(holi.querySelector('[data-slot="kanban-item"]')).toBeNull()
+  await userEvent.click(within(holi).getByRole('button', { name: 'More' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to project' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Memoctopus' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.place',
+    paramsJson: JSON.stringify({ id: 'a', project: 'Memoctopus' }),
+  })
+})
+
+test('Enlarging the start keeps what was written, and shows the whole prompt', async () => {
+  const p = payload({ now: [item('a', { title: 'Send the offer' })] })
+  run.mockResolvedValue({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1' })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Start a Dash task' }))
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'What should it know?' }),
+    'Only the PDF.',
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Edit the whole prompt' }))
+  const full = await screen.findByRole('dialog', { name: 'Start a Dash task on this' })
+  expect(
+    within(full).getByRole('textbox', { name: 'What should it know? (required)' }),
+  ).toHaveValue('Only the PDF.')
+  expect(
+    (within(full).getByRole('textbox', { name: "Radar's brief" }) as HTMLTextAreaElement).value,
+  ).toContain('From Radar (GitHub): Send the offer')
+})
+
+test('a case stands at the top of its column with where the ball is, and its items carry it', async () => {
+  const inCase = item('a', {
+    project: 'Memoctopus',
+    title: 'Login via Intra?',
+    who: 'Brian',
+    stance: 'blocking',
+  })
+  const kase = caseViews(
+    [
+      parseCase(
+        'Radar/cases/rollekatalog.md',
+        [
+          '---',
+          'project: Memoctopus',
+          'items: [a]',
+          'ball:',
+          '  on: me',
+          '  from: Brian',
+          '  why: Brian asked about login; no reply since.',
+          '  since: 2026-11-24',
+          '  at: 2026-12-01T09:00:00Z',
+          '---',
+          '# Rollekatalog',
+          '',
+          '## Done when',
+          '',
+          '- [x] Login confirmed',
+          '- [ ] Roles mapped',
+          '',
+          '## Log',
+          '',
+          '- 2026-11-24 · Brian → me: Asked whether login is only via Intra',
+          '',
+        ].join('\n'),
+      ),
+    ],
+    [{ ...inCase, at: '2026-11-24T08:00:00Z' }],
+    [],
+  )
+  run.mockResolvedValue(payload())
+  render(
+    <Provider
+      store={store(
+        { ...payload({ now: [inCase, item('b', { project: 'Memoctopus' })] }), cases: kase },
+        'overview',
+        'project',
+      )}
+    >
+      <RadarView />
+    </Provider>,
+  )
+  const column = screen.getByRole('region', { name: 'Memoctopus' })
+  const card = within(column).getByRole('listitem', { name: 'Case: Rollekatalog' })
+  expect(card).toHaveTextContent('On you')
+  expect(within(card).getByRole('img', { name: 'Brian to you' })).toBeInTheDocument()
+  expect(card).toHaveTextContent('1 of 2 done')
+  // Its item keeps its own card, tagged with the case, which opens it.
+  const tagged = within(column).getByText('Login via Intra?').closest('[role="listitem"]')!
+  expect(
+    within(tagged as HTMLElement).getByRole('button', { name: 'Case: Rollekatalog' }),
+  ).toBeInTheDocument()
+
+  await userEvent.click(within(card).getByRole('button', { name: 'Rollekatalog' }))
+  const sheet = await screen.findByRole('dialog')
+  expect(within(sheet).getByRole('status', { name: 'Where the ball is' })).toHaveTextContent(
+    'Your turn',
+  )
+  expect(within(sheet).getByRole('region', { name: 'Who waits on whom' })).toHaveTextContent(
+    'BrianWaits on you',
+  )
+  const story = within(sheet).getByRole('region', { name: 'How it got here' })
+  expect(within(story).getByRole('img', { name: 'Brian to you' })).toBeInTheDocument()
+  expect(story).toHaveTextContent('Asked whether login is only via Intra')
+  await userEvent.click(within(sheet).getByRole('button', { name: /Done when/ }))
+  await userEvent.click(within(sheet).getByRole('checkbox', { name: 'Roles mapped' }))
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.caseStep',
+    paramsJson: JSON.stringify({
+      path: 'Radar/cases/rollekatalog.md',
+      step: 'Roles mapped',
+      done: true,
+    }),
+  })
+})
+
+test('Ask Radar starts an assistant, set up to ask before it changes anything', async () => {
+  startAgent.mockResolvedValue({ ok: true })
+  render(
+    <Provider store={store(payload({ now: [item('a')] }))}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Ask Radar' }),
+    'what can I close?{Enter}',
+  )
+  expect(startAgent).toHaveBeenCalledTimes(1)
+  const args = startAgent.mock.calls[0]![0] as { prompt: string }
+  expect(args.prompt).toContain('holi radar list')
+  expect(args.prompt).toContain('wait for my yes')
+  expect(args.prompt.endsWith('What I want now: what can I close?')).toBe(true)
+  expect(screen.getByRole('textbox', { name: 'Ask Radar' })).toHaveValue('')
+  expect(run).not.toHaveBeenCalled()
+})

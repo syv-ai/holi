@@ -255,3 +255,20 @@ keeping speaker numbers stable across them.
 
 **Profiles shared with the team.** Profiles are per machine because they can hand sessions an MCP
 config. Shared profiles in the vault would need the per-machine approval Holis use.
+
+## Radar
+
+**Reacting to file a Discord message.** Today a message reaches Radar by mentioning the person or
+by being sent or forwarded to the bot ([radar](features/radar.md)). A reaction (a pin emoji) on any
+message the bot can see would be a lighter gesture; it needs the gateway's reaction events and a
+read of the message reacted to.
+
+**Live "working on now".** Radar learns what is in flight from session transcripts and Dash every
+few minutes. Claude Code hooks reporting each session's start and end to Holi would say it at once,
+and would let Radar tell work stopped mid-way from work finished.
+
+**A team's view.** Each person's Radar is their own, on their machine. A view of who is blocked on
+whom across a team would need items shared deliberately, not the state file synced.
+
+**One bot per person.** Coworkers who share one Discord bot token could each read what the others
+forwarded to it. A relay that hands each person only their own messages would end that.

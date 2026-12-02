@@ -54,6 +54,7 @@ import {
   cn,
   openDocumentAtom,
   openSettingsSectionAtom,
+  useAppTarget,
   useHasCapability,
   openExternal,
 } from '@/plugin-api'
@@ -200,6 +201,11 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   // The visible date, shared by the rail's mini calendar and the grid. One
   // source of truth: the mini calendar and grid nav both write it, both read it.
   const [date, setDate] = useState<Date>(() => new Date())
+  // Another app opens Calendar on a moment (an ISO date), shown on its day.
+  useAppTarget('calendar', (at) => {
+    const when = new Date(at)
+    if (!Number.isNaN(when.getTime())) setDate(when)
+  })
   const [railCollapsed, setRailCollapsed] = useState(false)
 
   // The primary calendar is the account's address: the one Holi writes to.

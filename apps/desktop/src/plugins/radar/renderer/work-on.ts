@@ -1,0 +1,75 @@
+/**
+ * Starting work on an item (docs/features/radar.md, Work on it): a Holi
+ * agent session or a Dash task, told the prompt the person settled on, and
+ * the Dash projects to choose from.
+ */
+import { useAtomValue } from 'jotai'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { activeRemoteAtom, useAgentService } from '@/plugin-api'
+import { briefOf } from '../shared/brief'
+import type { Item as RadarItem } from '../shared/rank'
+import { radarCap } from './radar-cap'
+import { message } from './state'
+
+/** Start a Holi agent session on an item, brought forward: told `prompt`
+ *  when the person wrote one, else Radar's brief. Null without the agent. */
+export function useStartAgent(): ((item: RadarItem, prompt?: string) => Promise<boolean>) | null {
+  const agent = useAgentService()
+  if (agent === null) return null
+  return async (item, prompt) => {
+    const res = await agent.start({
+      name: item.title.slice(0, 60),
+      prompt: prompt ?? briefOf(item),
+    })
+    if (!res.ok) toast(`Could not start the agent: ${res.message ?? 'unknown'}`)
+    return res.ok
+  }
+}
+
+/** Start or open the item's Dash task; Dash comes to the front. Told
+ *  `prompt` when the person wrote one, else Radar's brief. */
+export function useStartDash(): (
+  item: RadarItem,
+  project?: string,
+  prompt?: string,
+) => Promise<boolean> {
+  const remote = useAtomValue(activeRemoteAtom)
+  return async (item, project, prompt) => {
+    if (remote === null) return false
+    try {
+      const { created } = await radarCap.dash(remote, {
+        id: item.id,
+        ...(project === undefined ? {} : { project }),
+        ...(prompt === undefined ? {} : { prompt }),
+      })
+      toast(created ? 'Started in Dash' : 'Opened in Dash', { description: item.title })
+      return true
+    } catch (e) {
+      toast(`Dash could not take it: ${message(e)}`)
+      return false
+    }
+  }
+}
+
+export type DashChoices =
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; projects: { id: string; name: string }[]; suggested: string | null }
+
+/** Dash's projects for the item, asked for when wanted. */
+export function useDashChoices(item: RadarItem): [DashChoices, () => Promise<DashChoices>] {
+  const remote = useAtomValue(activeRemoteAtom)
+  const [choices, setChoices] = useState<DashChoices>({ kind: 'loading' })
+  const load = async (): Promise<DashChoices> => {
+    if (remote === null) return choices
+    setChoices({ kind: 'loading' })
+    const next: DashChoices = await radarCap.dashProjects(remote, { id: item.id }).then(
+      (c): DashChoices => ({ kind: 'ready', ...c }),
+      (e: unknown): DashChoices => ({ kind: 'error', message: message(e) }),
+    )
+    setChoices(next)
+    return next
+  }
+  return [choices, load]
+}
