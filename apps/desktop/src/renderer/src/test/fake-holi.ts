@@ -24,6 +24,7 @@ export interface FakeHoli {
   pushSyncState(remote: string, state: SyncState): void
   pushHeldBack(remote: string, files: HeldBackFile[]): void
   pushCommitted(remote: string, paths: string[] | null): void
+  pushUnread(remote: string, paths: string[]): void
   pushOpen(request: { remote: string; path: string; heading?: string; kind?: 'directory' }): void
   pushNavigate(request: { remote: string; plugin: string; name: string; payload: unknown }): void
   /** Main emitting `name` for the plugin `id`. */
@@ -47,6 +48,7 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
   const syncSubs = new Set<(s: { remote: string; state: SyncState }) => void>()
   const heldBackSubs = new Set<(f: { remote: string; files: HeldBackFile[] }) => void>()
   const committedSubs = new Set<(p: { remote: string; paths: string[] | null }) => void>()
+  const unreadSubs = new Set<(e: { remote: string; paths: string[] }) => void>()
   const flushSubs = new Set<(request: { id: string }) => void>()
   const openSubs = new Set<
     (p: {
@@ -88,6 +90,7 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
       onSyncState: subscribe(syncSubs),
       onHeldBack: subscribe(heldBackSubs),
       onCommitted: subscribe(committedSubs),
+      onUnread: subscribe(unreadSubs),
       // Never fires here: present for the activity feed, which subscribes.
       onCommitAuthors: subscribe(new Set<(event: { remote: string }) => void>()),
       // Never fires here: present for the skills watch, which subscribes.
@@ -149,6 +152,9 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
     },
     pushCommitted: (remote, paths) => {
       for (const cb of committedSubs) cb({ remote, paths })
+    },
+    pushUnread: (remote, paths) => {
+      for (const cb of unreadSubs) cb({ remote, paths })
     },
     pushOpen: (request) => {
       for (const cb of openSubs) cb(request)

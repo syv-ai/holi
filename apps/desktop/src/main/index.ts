@@ -27,12 +27,19 @@ import {
   shell,
   type Tray,
 } from 'electron'
-import { HOLI_LINK_SCHEME, MDX_RESOURCE_EVENTS, holiLinkInArgv } from '@holi/shared'
+import {
+  HOLI_LINK_SCHEME,
+  MDX_RESOURCE_EVENTS,
+  holiLinkInArgv,
+  markRead,
+  unreadAfterPull,
+} from '@holi/shared'
 import { openHoliLink as openCheckedHoliLink } from './holi-link-opener'
 import { requestFlush } from './flush'
 import { captureTab } from './tab-capture'
 import { isApplicationSender, unauthorizedApplicationSender } from './application-sender'
 import { vaultScheme } from './vault/asset-protocol'
+import { pageScheme } from './vault/page-protocol'
 import { createSession } from './github/electron'
 import { canonicalGitHubRemote, createMdxTrustStore } from './mdx-trust'
 import { createMdxConsentStore } from './mdx-consent'
@@ -85,6 +92,7 @@ import { createCoreServices, createUiReports } from './capabilities/services'
 import { createVaultHost } from './vault/active-vault'
 import { startRegisteredVaults } from './vault/startup'
 import { createSubscriptions } from './vault/subscriptions'
+import { createUnread, myEmails, pulledCommits } from './vault/unread'
 import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
@@ -144,10 +152,11 @@ let tray: Tray | null = null
  *  the background says. Empty, closing the last window quits, as in any app. */
 let inBackground: readonly string[] = []
 
-// Every scheme this build serves, core's then each plugin's: vault assets,
-// and whatever plugins add (vault apps' `holi-app:`). Electron takes them only before
-// app-ready, so they are declared at module top level, not in main().
-const SCHEMES = schemeEntries([vaultScheme], MAIN_PLUGINS)
+// Every scheme this build serves, core's then each plugin's: vault assets, an
+// html file's page, and whatever plugins add (vault apps' `holi-app:`).
+// Electron takes them only before app-ready, so they are declared at module
+// top level, not in main().
+const SCHEMES = schemeEntries([vaultScheme, pageScheme], MAIN_PLUGINS)
 protocol.registerSchemesAsPrivileged(
   SCHEMES.map(({ scheme }) => ({ scheme: scheme.scheme, privileges: scheme.privileges })),
 )
@@ -539,6 +548,7 @@ async function main(): Promise<void> {
   })
 
   const subscriptions = createSubscriptions(join(app.getPath('userData'), 'subscriptions.json'))
+  const unread = createUnread(join(userDataDir, 'unread.json'))
   const host = createVaultHost({
     registry,
     // Do not initialise vault tools or agent sessions until the login shell's
@@ -637,8 +647,29 @@ async function main(): Promise<void> {
     // (the agent's inbox). Best-effort: a mention missed is still in the panel.
     onPulled: ({ remote, root }, { from, to }) => {
       const runtime = gate.capture(remote)
+      if (!runtime) return
+      // What someone else changed is unread until it is shown; a file in view
+      // as the pull lands is read already.
+      void Promise.all([pulledCommits(root, from, to), myEmails(root, session.viewer ?? null)])
+        .then(([commits, mine]) =>
+          unread.update(remote, (paths) =>
+            unreadAfterPull(
+              paths,
+              commits,
+              mine,
+              mainWindow !== null &&
+                !mainWindow.isDestroyed() &&
+                mainWindow.isVisible() &&
+                plugins.displayed() === remote
+                ? uiReports.get(remote).shownPaths
+                : [],
+            ),
+          ),
+        )
+        .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
+        .catch((err) => console.error('[unread] after pull:', err))
       const login = session.viewer?.login
-      if (!runtime || !login) return
+      if (!login) return
       void pulledMentions(root, from, to, login)
         .then((found) => {
           if (!gate.isCurrent(remote, runtime)) return
@@ -1050,7 +1081,13 @@ async function main(): Promise<void> {
     reportUi: (remote, report) => {
       uiReports.set(remote, report)
       plugins.report(remote, report)
+      void unread
+        .update(remote, (paths) => markRead(paths, report.shownPaths))
+        .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
+        .catch((err) => console.error('[unread] mark read:', err))
     },
+    unread,
+    onUnreadChanged: (remote, paths) => send('vault:unread', { remote, paths }),
     registry,
     session,
     mdxTrust,
