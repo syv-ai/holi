@@ -86,7 +86,7 @@ describe('scoped flushes', () => {
     included()
   })
 
-  it('keeps global flushes fail-closed and identifies failed owned documents', async () => {
+  it('preserves the write reason while identifying a failed owned document', async () => {
     const failure = new Error('disk is full')
     const owned = registerBuffer(
       async () => {
@@ -97,10 +97,12 @@ describe('scoped flushes', () => {
       { remote: 'demo/first', path: 'Notes/keep.md' },
     )
     cleanups.push(owned)
-    await expect(flushAllBuffers()).rejects.toMatchObject({
+    const rejection = flushAllBuffers()
+    await expect(rejection).rejects.toMatchObject({
       message: expect.stringContaining('Notes/keep.md'),
       cause: failure,
     })
+    await expect(rejection).rejects.toThrow('disk is full')
     owned()
   })
 })

@@ -244,8 +244,12 @@ async function editorBox(path = PATH) {
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => (resolve = done))
-  return { promise, resolve }
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
 }
 
 test('a clean flush does not retry a failed retained-document reload', async () => {
@@ -257,6 +261,58 @@ test('a clean flush does not retry a failed retained-document reload', async () 
   await act(() => flushAllBuffers())
   expect(write).not.toHaveBeenCalled()
 })
+
+test('a clean failed reload retry installs the latest body before a later edit', async () => {
+  const initial = '# Original\n'
+  const latest = '---\ntitle: New\n---\n\n# From disk\n'
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(latest, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+
+  readOverride = () => Promise.resolve(latest)
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(editor.getMarkdown()).toContain('From disk'))
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  await act(() => flushAllBuffers())
+
+  expect(files.get(PATH)).toContain('From disk')
+  expect(files.get(PATH)).toContain('local edit')
+  expect(files.get(PATH)).toContain('title: New')
+})
+
+test.each(['fulfills', 'rejects'])(
+  'a stale retry that %s cannot replace a newer watcher result',
+  async (outcome) => {
+    const latest = '---\ntitle: Newest\n---\n\n# New body\n'
+    open('---\ntitle: Original\n---\n\n# Original body\n')
+    const editor = ((await editorBox()) as WithEditor).editor
+    act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+    readOverride = () => Promise.reject(new Error('first read failed'))
+    changeOnDisk('# External\n', '2026-10-23T10:00:05Z')
+    await screen.findByRole('alert')
+
+    const oldRetry = deferred<string>()
+    const newWatcher = deferred<string>()
+    let calls = 0
+    readOverride = () => (++calls === 1 ? oldRetry.promise : newWatcher.promise)
+    const retryClick = userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(calls).toBe(1))
+    changeOnDisk(latest, '2026-10-23T10:00:10Z')
+    await waitFor(() => expect(calls).toBe(2))
+    await act(async () => newWatcher.resolve(latest))
+    expect(editor.getMarkdown()).toContain('Original body')
+    expect(editor.getMarkdown()).toContain('local draft')
+    if (outcome === 'fulfills') await act(async () => oldRetry.resolve('# Stale\n'))
+    else await act(async () => oldRetry.reject(new Error('stale failure')))
+    await retryClick
+    await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
+    expect(files.get(PATH)).toContain('title: Newest')
+    expect(files.get(PATH)).not.toContain('stale failure')
+    expect(editor.getMarkdown()).toContain('Original body')
+  },
+)
 
 test('dirty reload recovery keeps local text and retries with the latest frontmatter', async () => {
   open('---\ntitle: Old\n---\n\nPlan\n')
