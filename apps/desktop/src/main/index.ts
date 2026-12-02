@@ -39,6 +39,7 @@ import { requestFlush } from './flush'
 import { captureTab } from './tab-capture'
 import { isApplicationSender, unauthorizedApplicationSender } from './application-sender'
 import { vaultScheme } from './vault/asset-protocol'
+import { pageScheme } from './vault/page-protocol'
 import { createSession } from './github/electron'
 import { canonicalGitHubRemote, createMdxTrustStore } from './mdx-trust'
 import { createMdxConsentStore } from './mdx-consent'
@@ -151,10 +152,11 @@ let tray: Tray | null = null
  *  the background says. Empty, closing the last window quits, as in any app. */
 let inBackground: readonly string[] = []
 
-// Every scheme this build serves, core's then each plugin's: vault assets,
-// and whatever plugins add (vault apps' `holi-app:`). Electron takes them only before
-// app-ready, so they are declared at module top level, not in main().
-const SCHEMES = schemeEntries([vaultScheme], MAIN_PLUGINS)
+// Every scheme this build serves, core's then each plugin's: vault assets, an
+// html file's page, and whatever plugins add (vault apps' `holi-app:`).
+// Electron takes them only before app-ready, so they are declared at module
+// top level, not in main().
+const SCHEMES = schemeEntries([vaultScheme, pageScheme], MAIN_PLUGINS)
 protocol.registerSchemesAsPrivileged(
   SCHEMES.map(({ scheme }) => ({ scheme: scheme.scheme, privileges: scheme.privileges })),
 )
