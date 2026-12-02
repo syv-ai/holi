@@ -501,17 +501,74 @@ describe('updater channel switching', () => {
     updater.dispose()
   })
 
-  it('reports an install on quit whose installer fails, and keeps the quit', async () => {
-    const installFailed = vi.fn()
+  it('leaves a failed install-on-quit to finish after its failure notice is acknowledged', async () => {
+    let acknowledge!: () => void
+    const notice = new Promise<void>((resolve) => {
+      acknowledge = resolve
+    })
+    const quit = vi.fn()
+    const installFailed = vi.fn(() => {
+      void notice.then(quit)
+    })
     const updater = createUpdater({ send: vi.fn(), beforeInstall: async () => true, installFailed })
     await tick()
     mocks.updater.emit('update-available', { version: '1.1.0' })
     mocks.updater.emit('update-downloaded', { version: '1.1.0' })
     failingInstall()
 
-    await expect(updater.installOnQuit()).resolves.toBe(false)
+    await finishQuit({ installOnQuit: updater.installOnQuit, quit })
 
     expect(installFailed).toHaveBeenCalledExactlyOnceWith('pkexec: authorization dismissed')
+    expect(quit).not.toHaveBeenCalled()
+    acknowledge()
+    await notice
+    await tick()
+    expect(quit).toHaveBeenCalledOnce()
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    updater.dispose()
+  })
+
+  it('drains every outstanding feed operation and freezes new work during quit handoff', async () => {
+    let finishA!: (result: { downloadPromise: Promise<void> }) => void
+    let finishB!: (result: { downloadPromise: Promise<void> }) => void
+    const feedA = new Promise<{ downloadPromise: Promise<void> }>((resolve) => {
+      finishA = resolve
+    })
+    const feedB = new Promise<{ downloadPromise: Promise<void> }>((resolve) => {
+      finishB = resolve
+    })
+    mocks.updater.checkForUpdates.mockReturnValueOnce(feedA).mockReturnValueOnce(feedB)
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: async () => true,
+      installFailed: vi.fn(),
+    })
+    await tick()
+    const checkA = updater.check()
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded', { version: '1.1.0' })
+    const checkB = updater.check()
+    await tick()
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(2)
+
+    const quit = updater.installOnQuit()
+    await updater.check()
+    await updater.download()
+    await updater.setChannel('dev')
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    expect(mocks.updater.channel).toBe('latest')
+
+    finishA({ downloadPromise: Promise.resolve() })
+    await checkA
+    await tick()
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    finishB({ downloadPromise: Promise.resolve() })
+    await checkB
+    await expect(quit).resolves.toBe(true)
+    expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(2)
+    expect(mocks.updater.channel).toBe('latest')
     updater.dispose()
   })
 
