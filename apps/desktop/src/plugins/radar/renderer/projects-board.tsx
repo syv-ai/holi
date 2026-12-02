@@ -283,10 +283,10 @@ export function ProjectsBoard({ radar }: { radar: RadarPayload }): React.JSX.Ele
       </ScrollArea>
       {zoom !== 1 && (
         <div className="sticky bottom-4 z-10 flex justify-end pt-2 pr-2">
-          <Button size="sm" variant="outline" onClick={reset}>
+          {/* The zoom as a number, which is also how to undo it. */}
+          <IconButton label="Reset zoom to 100%" variant="secondary" size="xs" onClick={reset}>
             <span className="tabular-nums">{Math.round(zoom * 100)}%</span>
-            Reset zoom
-          </Button>
+          </IconButton>
         </div>
       )}
     </div>

@@ -962,7 +962,8 @@ test('⌘ with the scroll wheel zooms the board, and Reset zoom puts it back', a
   fireEvent.wheel(board, { deltaY: 200 })
   expect(screen.queryByRole('button', { name: /Reset zoom/ })).toBeNull()
   fireEvent.wheel(board, { deltaY: 200, metaKey: true })
-  expect(screen.getByRole('button', { name: /Reset zoom/ })).toHaveTextContent('67%')
+  // Only the number shows; it is named for what clicking it does.
+  expect(screen.getByRole('button', { name: 'Reset zoom to 100%' })).toHaveTextContent(/^67%$/)
   await userEvent.click(screen.getByRole('button', { name: /Reset zoom/ }))
   expect(screen.queryByRole('button', { name: /Reset zoom/ })).toBeNull()
 })

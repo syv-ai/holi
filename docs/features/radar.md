@@ -199,7 +199,8 @@ orange, mail blue, meetings yellow, calendar green, Holi tasks and notes teal, D
 connected tools pink. The source strip carries the same colours and is the legend. The board keeps
 its own width and scrolls sideways; dragging anywhere on it, cards included, pans it. ⌘ with the
 scroll wheel, or a pinch, zooms it out to every column at once and back in, the spot under the
-pointer held still; Reset zoom, at the bottom while it is zoomed, puts it back to full size. The
+pointer held still; while it is zoomed, the zoom shows at the bottom as a percentage, and
+clicking it puts the board back to full size. The
 zoom is kept on this machine.
 
 A project's score (`shared/project-rank.ts`) is a rule a person can read: each item of mine to act
