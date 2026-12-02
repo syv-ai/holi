@@ -32,7 +32,7 @@ import type {
   Disposer,
   LiveVault,
   MainPlugin,
-  NoteMention,
+  Mention,
   Notice,
   PluginCtx,
   QuitQuestion,
@@ -163,8 +163,8 @@ export interface PluginHost {
   failures(remote: string): Record<string, string>
   /** What the renderer reports about the vault `remote`. */
   report(remote: string, report: UiReport): void
-  /** A pull brought comments into the vault `remote` that mention the person. */
-  mentioned(remote: string, mentions: readonly NoteMention[]): void
+  /** A pull brought comments or tasks into the vault `remote` that mention the person. */
+  mentioned(remote: string, mentions: readonly Mention[]): void
   /** A fresh scan of the vault `remote`, for the plugins started in it. */
   snapshot(remote: string, snapshot: VaultSnapshot): void
   /** The questions the started plugins' quit guards ask right now. */
@@ -265,7 +265,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const mentionListeners = new Set<{
     remote: string
     generation: number
-    cb: (mention: NoteMention) => void
+    cb: (mention: Mention) => void
   }>()
   const snapshotListeners = new Set<{
     remote: string
@@ -791,7 +791,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const entry = {
           remote,
           generation: activation,
-          cb: (mention: NoteMention) => {
+          cb: (mention: Mention) => {
             if (valid()) cb(mention)
           },
         }

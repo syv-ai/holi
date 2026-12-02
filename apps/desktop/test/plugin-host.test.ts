@@ -1123,7 +1123,7 @@ describe('the lifecycle', () => {
     await enteredDispose
     fromRenderer({ remote: 'A', name: 'input', payload: null })
     host.report('A', { focusedPath: 'a.md', selection: null, openPaths: [], recents: [] })
-    host.mentioned('A', [{ notePath: 'a.md' } as never])
+    host.mentioned('A', [{ path: 'a.md' } as never])
     host.snapshot('A', { root: 'A' } as never)
     ctx!.events.emit({
       type: 'during-drain',
@@ -1394,7 +1394,7 @@ describe('the lifecycle', () => {
         const got: string[] = []
         seen.set(ctx.remote, got)
         ctx.onReport((report) => got.push(`report:${report.focusedPath}`))
-        ctx.onMention((mention) => got.push(`mention:${mention.notePath}`))
+        ctx.onMention((mention) => got.push(`mention:${mention.path}`))
         ctx.onSnapshot((snapshot) => got.push(`snapshot:${snapshot.root}`))
         ctx.events.on((event) => got.push(`event:${event.type}`))
         ctx.events.emit({
@@ -1426,8 +1426,8 @@ describe('the lifecycle', () => {
 
     host.report('A', { focusedPath: 'a.md', selection: null, openPaths: [], recents: [] })
     host.report('B', { focusedPath: 'b.md', selection: null, openPaths: [], recents: [] })
-    host.mentioned('A', [{ notePath: 'a.md' } as never])
-    host.mentioned('B', [{ notePath: 'b.md' } as never])
+    host.mentioned('A', [{ path: 'a.md' } as never])
+    host.mentioned('B', [{ path: 'b.md' } as never])
     host.snapshot('A', { root: 'A' } as never)
     host.snapshot('B', { root: 'B' } as never)
     expect(seen.get('A')).toContain('report:a.md')

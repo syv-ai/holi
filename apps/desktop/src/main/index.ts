@@ -48,6 +48,7 @@ import { createCapabilityRegistry } from './capabilities/registry'
 import { vaultCapabilities, VAULT_NAMESPACES, type SkillsUpdated } from './capabilities/vault-caps'
 import { commentCapabilities, COMMENT_NAMESPACES } from './vault/comment-capabilities'
 import { pulledMentions } from './vault/note-comments'
+import { pulledTaskMentions } from './vault/task-mentions'
 import { coreSeed } from './vault/seed/core'
 import { MAIN_PLUGINS } from '../plugins/main'
 import { install } from './plugin-host/installed'
@@ -617,22 +618,33 @@ async function main(): Promise<void> {
       gate.run(remote, () => send('vault:committed', { remote, paths })),
     activity: activity.write,
     // A merge (a pull, or a reconcile landing) is the only way a teammate's
-    // comment arrives, so it is where a mention of the person signed in is
-    // found and handed to the plugins
-    // (the agent's inbox). Best-effort: a mention missed is still in the panel.
+    // comment or task arrives, so it is where a mention of the person signed
+    // in is found and handed to the plugins (the agent's inbox). Best-effort:
+    // a mention missed is still in the comments panel or the task.
     onPulled: ({ remote, root }, { from, to }) => {
       const runtime = gate.capture(remote)
       const login = session.viewer?.login
       if (!runtime || !login) return
-      void pulledMentions(root, from, to, login)
-        .then((found) => {
-          if (!gate.isCurrent(remote, runtime)) return
-          plugins.mentioned(
-            remote,
-            found.map(({ notePath, mention }) => ({ notePath, ...mention })),
-          )
+      // Each source on its own: a task that cannot be read loses no comment.
+      const found = <T>(what: string, search: Promise<T[]>): Promise<T[]> =>
+        search.catch((err: unknown) => {
+          console.error(`[${what}] mentions after pull:`, err)
+          return []
         })
-        .catch((err) => console.error('[comments] mentions after pull:', err))
+      void Promise.all([
+        found('comments', pulledMentions(root, from, to, login)),
+        found('tasks', pulledTaskMentions(root, from, to, login)),
+      ]).then(([comments, tasks]) => {
+        if (!gate.isCurrent(remote, runtime)) return
+        plugins.mentioned(remote, [
+          ...comments.map(({ notePath, mention }) => ({
+            kind: 'comment' as const,
+            path: notePath,
+            ...mention,
+          })),
+          ...tasks.map((task) => ({ kind: 'task' as const, ...task })),
+        ])
+      })
     },
     // What plugins run in the vault stops here, the only place that still
     // holds the vault they ran in. The panel's shells were started in its

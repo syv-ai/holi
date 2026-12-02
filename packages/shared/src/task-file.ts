@@ -31,7 +31,7 @@ import { isEstimate } from './estimate'
 import { fileSlug } from './file-slug'
 import { firstHeading } from './headings'
 import { FrontmatterError, splitFrontmatter } from './frontmatter'
-import { cleanLogins, hasLogin, sameLogin } from './logins'
+import { cleanLogins, hasLogin, mentionedLogins, sameLogin } from './logins'
 import { isLocalOnlyPath } from './path-safety'
 import { claimedFiles, type ClaimedFiles, type SnapshotClaim, type VaultSnapshot } from './types'
 import type {
@@ -374,6 +374,50 @@ export function isAssignedTo(task: Pick<Task, 'assignees'>, login: string | null
  */
 export function remindsViewer(task: Pick<Task, 'assignees'>, login: string | null): boolean {
   return task.assignees.length === 0 || isAssignedTo(task, login)
+}
+
+/** A task whose description newly names the person (`taskMentionAdded`). */
+export interface TaskMentioned {
+  title: string
+  /** The description's first line that names them. */
+  passage: string
+}
+
+/**
+ * Whether the task file `after` newly mentions `login`: its description names
+ * `@login` and the same file's text `before` (null for a new task) did not. A
+ * mention that was already there, or was taken out, is no news. The grammar is
+ * a comment's (`mentionedLogins`); only the description is read, never a key.
+ * Null for a file that does not parse as a task.
+ */
+export function taskMentionAdded(
+  before: string | null,
+  after: string,
+  path: string,
+  login: string,
+): TaskMentioned | null {
+  let task: Task
+  try {
+    task = parseTaskFile(after, path)
+  } catch (err) {
+    if (err instanceof TaskFileError) return null
+    throw err
+  }
+  const names = (text: string) => mentionedLogins(text).includes(login.toLowerCase())
+  const passage = task.description.split('\n').find(names)
+  if (passage === undefined) return null
+  if (before !== null && names(descriptionOf(before))) return null
+  return { title: task.title, passage: passage.trim() }
+}
+
+/** A task file's body, or the whole text when its frontmatter fence is broken. */
+function descriptionOf(text: string): string {
+  try {
+    return splitFrontmatter(text).body
+  } catch (err) {
+    if (err instanceof FrontmatterError) return text
+    throw err
+  }
 }
 
 /** A GitHub login after an `@`, at the start or after a space. */
