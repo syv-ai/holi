@@ -521,6 +521,7 @@ test('the board restores its scroll position when its retained tab returns', asy
 
   view.rerender(
     <Provider store={store}>
+      <input aria-label="Foreground input" />
       <PlanningView onOpenTask={() => {}} visible={false} focused={false} />
     </Provider>,
   )
@@ -528,6 +529,7 @@ test('the board restores its scroll position when its retained tab returns', asy
 
   view.rerender(
     <Provider store={store}>
+      <input aria-label="Foreground input" />
       <PlanningView onOpenTask={() => {}} visible focused />
     </Provider>,
   )
