@@ -333,6 +333,34 @@ it('allows corrected submission after a definitive refusal with no unresolved op
   )
 })
 
+it('Close parks a durable operation; Done clears it for the next editor', async () => {
+  let durable: MeetingOperation | null = op
+  cap.meetingState.mockImplementation(async () => ({ meetSupported: true, operation: durable }))
+  cap.finishMeeting.mockImplementation(async () => {
+    durable = null
+    return { ok: true }
+  })
+  const user = userEvent.setup()
+  const first = card()
+  expect(await screen.findByText(/Delivery is uncertain/)).toBeInTheDocument()
+  await user.click(screen.getByText('Close', { selector: 'button' }))
+  expect(cap.finishMeeting).not.toHaveBeenCalled()
+  first.unmount()
+
+  const recovery = card()
+  expect(await screen.findByText(/Delivery is uncertain/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Retry same meeting' }))
+  await waitFor(() => expect(cap.createMeeting).toHaveBeenCalledTimes(1))
+  await user.click(await screen.findByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(cap.finishMeeting).toHaveBeenCalledTimes(1))
+  recovery.unmount()
+
+  card()
+  await ready()
+  expect(screen.queryByText(/Delivery is uncertain/)).not.toBeInTheDocument()
+  expect(cap.createMeeting).toHaveBeenCalledTimes(1)
+})
+
 it('accepted Meet failure has status recovery and an external action, never a create retry', async () => {
   const accepted = {
     ...op,
