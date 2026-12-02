@@ -17,13 +17,15 @@
  * tinted in it (`document-comments.ts`): the format bubble's Comment, or
  * ⌘⌥M, starts one on the selection. A task's properties sit above the text or
  * in a panel beside it, as the person's `propertiesLayout` says; the header's
- * toggle flips it.
+ * toggle flips it. Any other document's frontmatter sits above the text in the
+ * same place (`document-frontmatter.tsx`), saved with the body.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   differsBeyondTidy,
+  headYaml,
   holiWebLink,
   isHoliLinkable,
   isResolved,
@@ -31,6 +33,7 @@ import {
   SCRATCHPAD_PATH,
   TASKS_CLAIM,
   type VaultSnapshot,
+  withHeadYaml,
 } from '@holi/shared'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { findNext, findPrev } from 'prosemirror-search'
@@ -109,6 +112,7 @@ import { useDocumentFind } from './use-document-find'
 import { useDocumentPosition } from './use-document-position'
 import { useSelectionReport } from './use-selection-report'
 import { DocumentFormatBubble } from './document-format-bubble'
+import { DocumentFrontmatter } from './document-frontmatter'
 import { DocumentHeader, type SaveState } from './document-header'
 import { configureRichTextVim, RichTextVim, type RichTextVimMode } from './rich-text-vim'
 import { vimCodeEditingAtom } from '@/state/preferences'
@@ -354,6 +358,13 @@ function DocumentEditor({
     return () => observer.disconnect()
   }, [])
   const head = useRef(initial.head)
+  /** The head as last set, for the frontmatter block to draw. */
+  const [headText, setHeadText] = useState(initial.head)
+  /** The frontmatter changed: on disk, or by the block. */
+  function setHead(next: string) {
+    head.current = next
+    setHeadText(next)
+  }
   /** The file as last read or written: what a change on disk is compared to. */
   const lastText = useRef(initial.text)
   const saveTimer = useRef<number | undefined>(undefined)
@@ -586,7 +597,9 @@ function DocumentEditor({
     return editor ? joinDocument(head.current, editor.getMarkdown()) : lastText.current
   }
 
-  function save(): Promise<void> {
+  /** Write what is pending. `editHead` changes the frontmatter too, applied to
+   *  the head as it is once pending reads are in, so it edits the latest. */
+  function save(editHead?: (head: string) => string): Promise<void> {
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
     // Capture the body while the editor is alive, but take frontmatter after
@@ -599,7 +612,7 @@ function DocumentEditor({
           const failed = reloadPending.current
           const text = await trpc.notes.read.query({ remote, path })
           if (reloadPending.current === failed) {
-            head.current = splitDocument(text).head
+            setHead(splitDocument(text).head)
             reloadFailed.current = false
             reloadPending.current = Promise.resolve()
           }
@@ -609,8 +622,11 @@ function DocumentEditor({
           pending = reloadPending.current
           await pending
         } while (pending !== reloadPending.current)
+        if (editHead !== undefined) setHead(editHead(head.current))
         // A clean snapshot has no local work to restore over a newer disk body.
-        if (capturedDirty) await write(joinDocument(head.current, body), true)
+        if (capturedDirty || editHead !== undefined) {
+          await write(joinDocument(head.current, body), true)
+        }
       })
       .catch((error: unknown) => {
         setSaveState('error')
@@ -710,7 +726,7 @@ function DocumentEditor({
       if (!live || editor.isDestroyed) {
         // A queued save outlives the editor too. Its captured body still needs
         // the latest metadata; a superseded read must never supply it.
-        if (reloadPending.current === reload) head.current = splitDocument(text).head
+        if (reloadPending.current === reload) setHead(splitDocument(text).head)
         return
       }
       if (text === lastText.current) return
@@ -723,13 +739,13 @@ function DocumentEditor({
       }
       const next = splitDocument(text)
       if (dirty.current && !locked) {
-        head.current = next.head
+        setHead(next.head)
         lastText.current = text
         return
       }
       try {
         const changed = applyReload(editor, next.body)
-        head.current = next.head
+        setHead(next.head)
         lastText.current = text
         if (changed) placeRef.current()
         setSaveState('saved')
@@ -1140,6 +1156,21 @@ function DocumentEditor({
                     propertiesLayout === 'sidebar' && sidebarFits.inline,
                   )}
                 />
+                {/* Any other document's frontmatter, in the same place; a file
+                  whose claim draws its own card above it (a link) has its own. */}
+                {!hasProperties && Banner === undefined ? (
+                  <DocumentFrontmatter
+                    path={path}
+                    head={headText}
+                    onEdit={(edit) =>
+                      save((current) => withHeadYaml(current, edit(headYaml(current) ?? '')))
+                    }
+                    className={cn(
+                      'mx-auto w-full px-4 pt-8 sm:px-16 sm:pt-12',
+                      fullWidth ? 'max-w-none' : 'max-w-3xl',
+                    )}
+                  />
+                ) : null}
                 <div ref={pageRef} className={cn('relative min-h-full', DROP_LINE)}>
                   {editor ? (
                     <div data-table-style={tableStyle} className={RICH_TEXT_TABLE_PROSE}>

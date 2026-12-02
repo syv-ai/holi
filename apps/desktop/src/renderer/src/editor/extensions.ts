@@ -1,6 +1,7 @@
 import { completionKeymap } from '@codemirror/autocomplete'
 import { markdownTableAutocompleter, markdownTables } from 'codemirror-markdown-tables'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { yaml } from '@codemirror/lang-yaml'
 import { emptyTaskMarker } from './empty-task'
 import { bracketMatching, indentOnInput, indentUnit } from '@codemirror/language'
 import { selectNextOccurrence } from '@codemirror/search'
@@ -52,6 +53,32 @@ export function plainMarkdownExtensions(): Extension[] {
     editorTheme,
     // …and which of `editorTheme`'s two halves CodeMirror should wear.
     colorModeAware(),
+  ]
+}
+
+/**
+ * A frontmatter block's YAML, edited in place above a document's text: the
+ * YAML grammar and the editing keys, none of the markdown layers (an errant
+ * ⌘B in YAML writes a file the parsers reject), and a field's padding rather
+ * than a page's.
+ */
+export function frontmatterYamlExtensions(): Extension[] {
+  return [
+    yaml(),
+    codeHighlighting,
+    history(),
+    drawSelection(),
+    indentOnInput(),
+    bracketMatching(),
+    indentUnit.of('  '),
+    EditorView.lineWrapping,
+    keymap.of([indentWithTab, ...historyKeymap, ...defaultKeymap]),
+    editorTheme,
+    colorModeAware(),
+    EditorView.theme({
+      '.cm-content': { padding: '6px 0' },
+      '.cm-line': { padding: '0 8px' },
+    }),
   ]
 }
 

@@ -82,6 +82,12 @@ export function readYamlMapping(text: string): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
+/** Whether text parses as YAML at all, whatever its shape: what the raw
+ *  frontmatter editor writes back, and what it holds while it does not. */
+export function yamlParses(text: string): boolean {
+  return parseDocument(text).errors.length === 0
+}
+
 /**
  * Set and delete keys in a mapping, keeping everything else exactly as written.
  *

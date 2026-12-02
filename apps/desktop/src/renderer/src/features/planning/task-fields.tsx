@@ -64,6 +64,7 @@ import { memberLoginsAtom } from '@/state/members'
 import { taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotAtom } from '@/state/vaults'
 import { PeopleStack } from '@/composites/person-avatar'
+import { PropertyRow, PropertyValue } from '@/composites/properties-section'
 import { StatusIcon } from './task-bits'
 import { PlanningDropdownMenu, PlanningPopover } from './planning-visibility'
 
@@ -186,24 +187,17 @@ function FieldTrigger({
       </Button>
     )
   }
-  // A long value ends in an ellipsis rather than leaving the row.
-  const value = set ? (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {valueIcon}
-      <span className="truncate">{children}</span>
-    </span>
-  ) : (
-    <span className="text-muted-foreground truncate">Empty</span>
-  )
   if (layout === 'rows') {
     return (
-      <Button type="button" variant="ghost" size="field" {...props}>
-        <span className="text-muted-foreground flex w-28 shrink-0 items-center gap-2">
-          <Icon aria-hidden="true" />
-          {label}
-        </span>
-        {value}
-      </Button>
+      <PropertyRow
+        label={label}
+        icon={<Icon aria-hidden="true" />}
+        set={set}
+        valueIcon={valueIcon}
+        {...props}
+      >
+        {children}
+      </PropertyRow>
     )
   }
   return (
@@ -212,7 +206,9 @@ function FieldTrigger({
       {/* The tint reaches past the label's edge, and the value sits under it. */}
       <div className="-mx-2 flex min-w-0">
         <Button type="button" variant="ghost" size="field" {...props}>
-          {value}
+          <PropertyValue set={set} icon={valueIcon}>
+            {children}
+          </PropertyValue>
         </Button>
       </div>
     </div>
@@ -410,8 +406,9 @@ function DateField({
   )
 }
 
-/** A searchable list that also takes a new name: labels and projects. */
-function PickList({
+/** A searchable list that also takes a new name: labels, projects, and a
+ *  note's list properties (`document-frontmatter.tsx`). */
+export function PickList({
   placeholder,
   options,
   selected,
