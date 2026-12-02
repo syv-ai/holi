@@ -2547,11 +2547,11 @@ test('catch-up displays a provider refusal and clears it after a successful retr
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(/Pi is not installed/)
+  await findToast(/Pi is not installed/)
 
-  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  await waitFor(() => expect(queryToast(/Pi is not installed/)).toBeNull())
   expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled()
 })
 
