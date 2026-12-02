@@ -94,6 +94,7 @@ import { claimsAtom } from '@/state/plugins'
 import { TabStrip } from './tab-strip'
 import { TabView } from './tab-view'
 import { TitleBar } from './title-bar'
+import { useActivityFeedSync } from '../activity/use-activity-feed-sync'
 import { placedByDrop } from './use-tab-drag'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useSidebarFold } from './use-sidebar-fold'
 import { useSettingsTab } from './use-settings-tab'
@@ -113,6 +114,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const snapshotLoaded = useAtomValue(snapshotLoadedAtom)
   const revealRequest = useAtomValue(revealInFilesRequestAtom)
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
+  // The sidebar's activity popover reads it; kept here so it is live and ready.
+  useActivityFeedSync()
   const showFilesForReveal =
     revealRequest?.directory === true &&
     revealRequest.remote === remote &&

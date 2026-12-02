@@ -21,6 +21,7 @@ other rather than repeating each other.
 | -------------------------------------------------- | ------------------------------------------------------------------------ |
 | [vaults-sync](features/vaults-sync.md)             | Managed clones, autosave commits, pull, push, reconcile, vault git hooks |
 | [history](features/history.md)                     | A file's and a vault's history, and restoring from it                    |
+| [activity](features/activity.md)                   | Who changed what lately: the sidebar's popover of recent commits         |
 | [settings](features/settings.md)                   | `.holi/settings/app.yaml`, its schema, the settings tab                  |
 | [file-tree](features/file-tree.md)                 | The tree, folders, hidden and local files, icons                         |
 | [auth](features/auth.md)                           | GitHub sign-in, the token, collaborators, access                         |
