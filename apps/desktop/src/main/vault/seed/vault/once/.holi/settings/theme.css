@@ -112,7 +112,7 @@
   --accent-foreground: var(--color-neutral-900);
 
   /* Warnings — Destructive actions, and anything that has gone wrong. */
-  --destructive: var(--color-red-600);
+  --destructive: var(--color-red-700);
   --destructive-foreground: #ffffff;
   --destructive-solid-foreground: #fafafa;
 

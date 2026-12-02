@@ -401,14 +401,11 @@ async function run() {
     )
     const { js, until, click, clickElement } = drive(window)
     const readCard = () => js<string>(`document.querySelector(${literal(card)})?.innerText ?? ''`)
-    const rowSelector = (view: 'shell' | 'surface', invite: typeof inline) => {
-      const scope = view === 'shell' ? 'Production MailShell' : 'Production MailView'
-      return `[aria-label="${scope}"] #${invite.id}`
-    }
-    const open = (view: 'shell' | 'surface', invite: typeof inline) => {
-      const row = rowSelector(view, invite)
-      // MailShell's listitem handles clicks on its subject; MailView uses a row button.
-      const selector = `${row} ${view === 'shell' ? 'p' : 'button'}`
+    const rowSelector = (invite: typeof inline) =>
+      `[aria-label="Production MailShell"] #${invite.id}`
+    const open = (invite: typeof inline) => {
+      // MailShell's listitem handles clicks on its subject.
+      const selector = `${rowSelector(invite)} p`
       return clickElement(
         invite.subject,
         `[...document.querySelectorAll(${literal(selector)})].find(e => e.innerText.includes(${literal(invite.subject)}))`,
@@ -474,8 +471,8 @@ async function run() {
     window.focus()
     contents.focus()
     const badge = '[aria-label="Meeting invite"]'
-    const inlineRow = rowSelector('shell', inline)
-    const attachedRow = rowSelector('shell', attachment)
+    const inlineRow = rowSelector(inline)
+    const attachedRow = rowSelector(attachment)
     await until('attached invite appears with a list badge', () =>
       js(
         `!!document.querySelector(${literal(`${attachedRow} ${badge}`)})?.getClientRects().length`,
@@ -484,7 +481,7 @@ async function run() {
     await until('filename-less inline invite appears with a list badge', () =>
       js(`!!document.querySelector(${literal(`${inlineRow} ${badge}`)})?.getClientRects().length`),
     )
-    await open('shell', inline)
+    await open(inline)
     await expectDetails(inline)
     await expectStatus('No response yet')
     mark('mail-shell-filename-less-inline-invite-has-list-badge-and-opens-a-card')
@@ -547,10 +544,9 @@ async function run() {
       mark(
         'mail-shell-calendar-patches-and-readback-including-read-only-retry-after-uncertain-patch',
       )
-      await click('Mail surface')
       await js('document.documentElement.dataset.theme = "dark"')
       transport.missAttachmentCollection()
-      await open('surface', attachment)
+      await open(attachment)
       await expectStatus('Calendar could not verify')
       assert(!(await readCard()).includes('Accept'))
       const writesBeforeCollectionRetry = transport.writes.length
@@ -560,8 +556,8 @@ async function run() {
       mark('calendar-collection-404-blocks-rsvp-until-a-read-confirms-absence')
       await expectDetails(attachment)
       await expectStatus('No response yet')
-      await capture('03-mail-view-before-dark')
-      mark('mail-view-attachment-without-calendar-copy-shows-invitation')
+      await capture('03-shell-attachment-before-dark')
+      mark('mail-shell-attachment-without-calendar-copy-shows-invitation')
 
       const expectUnverifiedAttachmentResponse = async () => {
         assert.doesNotMatch(await readCard(), /No response yet|Response:|Calendar:|Gmail Sent:/)
@@ -593,7 +589,7 @@ async function run() {
         'the real capability must classify the Gmail scope refusal',
       )
       assert.equal(transport.snapshot().sentReceiptReads, 0)
-      await capture('04-mail-view-refusal-dark')
+      await capture('04-shell-refusal-dark')
       const refusedWrites = transport.writes.length
       const callsBeforeRefusalRetry = responseCalls()
       const attachmentReadsBeforeRetry = transport.snapshot().attachmentReads
@@ -652,7 +648,7 @@ async function run() {
       assert.equal(settled.trashedReplyIndexHits, afterSent.trashedReplyIndexHits)
       assert.equal(settled.trashedReplyReads, afterSent.trashedReplyReads)
       assert.equal(statSync(journalPath).mode & 0o777, 0o600)
-      await capture('05-mail-view-sent-readback-dark')
+      await capture('05-shell-sent-readback-dark')
       mark('gmail-itip-reply-confirms-through-exact-id-readback-from-a-separate-sent-thread')
       await pause(700)
     } finally {
@@ -676,7 +672,7 @@ async function run() {
     })()`),
     )
     await expectStatus('Response: Accepted')
-    await capture('06-mail-view-narrow-dark')
+    await capture('06-shell-narrow-dark')
     window.setContentSize(1280, 920)
     const scopedCards = `${card} article`
     const matchesCard = (title: string) =>
@@ -688,12 +684,12 @@ async function run() {
     const realNow = Date.now
     Date.now = () => Date.parse('2026-11-25T16:00:00Z')
     try {
-      await open('surface', publication)
+      await open(publication)
       await until('the published series renders as a verified meeting', () =>
         containsCard(series.title, 'Whole series'),
       )
       assert(!/Join meeting|Open in Google Calendar|Open email link/.test(await readCard()))
-      await open('surface', series)
+      await open(series)
       await until(
         'series and occurrence are rendered separately',
         async () =>
@@ -730,12 +726,12 @@ async function run() {
     )
     assert.equal(transport.snapshot().seriesResponse, 'needsAction')
     assert.equal(transport.snapshot().occurrenceResponse, 'accepted')
-    mark('mail-view-series-and-moved-occurrence-have-independent-external-targets')
+    mark('mail-shell-series-and-moved-occurrence-have-independent-external-targets')
 
     const writesBeforeCalendarCopy = transport.writes.length
     const readsBeforeCalendarCopy = transport.snapshot()
     transport.setCalendarCopyOfAttachment('needsAction')
-    await open('surface', attachment)
+    await open(attachment)
     await until('the verified Sent answer survives the new Calendar copy', async () => {
       const observed = transport.snapshot()
       return (
@@ -750,13 +746,13 @@ async function run() {
     mark('a-new-unanswered-calendar-copy-does-not-erase-a-confirmed-itip-response')
 
     transport.setCalendarCopyOfAttachment('tentative')
-    await open('surface', attachment)
+    await open(attachment)
     await expectStatus('Calendar: Tentative')
     await expectStatus('Gmail Sent: Accepted')
     assert(!(await containsCard(attachment.title, 'Response: Accepted')))
     assert(await js(`(${target('Maybe', card)})?.disabled === true`))
     assert.equal(transport.writes.length, writesBeforeCalendarCopy)
-    await capture('07-mail-view-calendar-and-sent-conflict-dark')
+    await capture('07-shell-calendar-and-sent-conflict-dark')
 
     await click('Decline', card)
     await until(
@@ -769,9 +765,8 @@ async function run() {
     assert.equal(transport.snapshot().attachmentResponse, 'declined')
     mark('calendar-maybe-disagrees-with-gmail-sent-and-only-an-explicit-change-writes')
 
-    await click('Sidebar mail')
     await js('document.documentElement.dataset.theme = "light"')
-    await open('shell', inline)
+    await open(inline)
     await expectStatus('Response: Declined')
     const held = transport.holdCalendarRead(1)
     const writesBeforeSwitch = transport.writes.length
@@ -807,7 +802,7 @@ async function run() {
         ),
     )
     assert.equal(transport.writes.length, writesBeforeSwitch)
-    await open('shell', other)
+    await open(other)
     await until('same thread ID renders only the new mailbox invitation', async () =>
       (await readCard()).includes(other.title),
     )
