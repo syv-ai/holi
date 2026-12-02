@@ -8,10 +8,12 @@
  */
 import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { taskClaim } from '@holi/shared'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { openRepo, type GitRepo } from '../src/main/git'
+import { formatDiagnosticReport } from './diagnostic-report'
 import { createActivityLog, type ActivityLog } from '../src/main/activity/log'
 import { openActiveVault, type ActiveVault } from '../src/main/vault/active-vault'
 import { cleanupFixtures, makeClone, makeRemote, plainGit } from './helpers/git-fixtures'
@@ -145,11 +147,6 @@ describe('activity log — sync engine', () => {
           observe('working tree', () => inspectGit(dir, ['status', '--porcelain=v2'])),
         ],
       )
-      const sanitize = (text: string) =>
-        text
-          .replace(/https?:\/\/[^\s'\"]+/g, '[url]')
-          .replace(/(?:[A-Za-z]:\\|\/)[^\s'\"]+/g, '[path]')
-          .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[credential]')
       const details = [
         ...admitted,
         disk,
@@ -158,9 +155,14 @@ describe('activity log — sync engine', () => {
         remoteHead,
         remoteHeadNote,
         dirty,
-      ].join('\n')
+      ]
       throw new Error(
-        `${error instanceof Error ? error.message : String(error)}\n${sanitize(details)}`,
+        formatDiagnosticReport(error instanceof Error ? error.message : String(error), details, [
+          dir,
+          teammate,
+          origin,
+          tmpdir(),
+        ]),
         { cause: error },
       )
     }

@@ -314,6 +314,34 @@ test.each(['fulfills', 'rejects'])(
   },
 )
 
+test('keeps recovery actions after a read failure and watcher recovery', async () => {
+  const initial = '---\ntitle: Original\n---\n\nPlan\n'
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+
+  readOverride = () => Promise.reject(new Error('metadata temporarily unavailable'))
+  changeOnDisk(initial, '2026-10-23T10:00:05Z')
+  await screen.findByRole('alert')
+  await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+    cause: { message: 'metadata temporarily unavailable' },
+  })
+
+  const latest = '---\ntitle: Updated\n---\n\nPlan\n'
+  readOverride = () => Promise.resolve(latest)
+  changeOnDisk(latest, '2026-10-23T10:00:10Z')
+  await waitFor(() => expect(editor.getMarkdown()).toContain('local draft'))
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy Markdown' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Discard changes and close' })).toBeInTheDocument()
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
+  expect(files.get(PATH)).toContain('title: Updated')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 test('dirty reload recovery keeps local text and retries with the latest frontmatter', async () => {
   open('---\ntitle: Old\n---\n\nPlan\n')
   const editor = ((await editorBox()) as WithEditor).editor

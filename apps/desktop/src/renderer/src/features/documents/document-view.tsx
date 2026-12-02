@@ -702,19 +702,20 @@ function DocumentEditor({
     }
     if (text === lastText.current) {
       reloadFailed.current = false
-      setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
+      if (!dirty.current)
+        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
       return
     }
     if (!differsBeyondTidy(lastText.current, text, path, claimsRef.current)) {
       lastText.current = text
-      setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
+      if (!dirty.current)
+        setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
       return
     }
     const next = splitDocument(text)
     if (dirty.current && !lockedRef.current) {
       head.current = next.head
       lastText.current = text
-      setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
       return
     }
     const changed = applyReload(editor, next.body)
@@ -1240,36 +1241,40 @@ function DocumentEditor({
             }
           />
           {saveFailure ? (
-            <Alert variant="destructive" className="mx-4 my-2">
-              <AlertTitle>Could not save {path}</AlertTitle>
-              <AlertDescription>
-                <p>{saveFailure.message}</p>
-                <p>Your editor text is still here. Retry the {saveFailure.operation} or copy it.</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" onClick={() => void retrySaveFailure()}>
-                    Retry
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void copyMarkdown()}
-                  >
-                    Copy Markdown
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    onClick={() =>
-                      setDiscardIntent({ remote, workspace: store.get(shellWorkspaceAtom) })
-                    }
-                  >
-                    Discard changes and close
-                  </Button>
-                </div>
-              </AlertDescription>
-            </Alert>
+            <div className="mx-4 my-2">
+              <Alert variant="destructive">
+                <AlertTitle>Could not save {path}</AlertTitle>
+                <AlertDescription>
+                  <p>{saveFailure.message}</p>
+                  <p>
+                    Your editor text is still here. Retry the {saveFailure.operation} or copy it.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" onClick={() => void retrySaveFailure()}>
+                      Retry
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void copyMarkdown()}
+                    >
+                      Copy Markdown
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() =>
+                        setDiscardIntent({ remote, workspace: store.get(shellWorkspaceAtom) })
+                      }
+                    >
+                      Discard changes and close
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            </div>
           ) : null}
           <div inert={donePending} className="flex min-h-0 flex-1">
             <div className="@container/rewrite relative flex min-h-0 min-w-0 flex-1">
