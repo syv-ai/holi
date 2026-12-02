@@ -2,15 +2,14 @@
  * The planning view (docs/features/planning.md): the vault as one ongoing
  * project. One toolbar over the tasks in the layout the person picks from
  * it: Board (the default), List, Table or Stats. A task opens beside the
- * view, in a split, so the board stays in sight. The Board shows the columns
- * this person picked; a card's right-click menu edits it in place.
+ * view, in a split, so the board stays in sight.
  *
  * Tasks are the vault's task files and the columns are its statuses
  * (`.holi/statuses.yaml`); every write goes through the same task writes the
  * rest of Holi uses, then the vault is re-read. Nothing here keeps a copy of
  * a task: a drag keeps its arrangement only until its write lands.
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { columnFor, isOverdue, openingStatus, type Task } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ListTodoIcon, PlusIcon } from 'lucide-react'
@@ -72,6 +71,7 @@ function PlanningViewContent({
 
   const [newTask, setNewTask] = useState<{ status: string } | null>(null)
   const [inlineAddState, setInlineAddState] = useState<Record<string, InlineAddState>>({})
+  const boardScrollPosition = useRef({ left: 0, top: 0 })
 
   const tasks = useMemo(() => [...taskMap.values()], [taskMap])
   const shown = useMemo(
@@ -104,7 +104,6 @@ function PlanningViewContent({
   }
 
   const openNewTask = (status = openingStatus(statuses).id) => setNewTask({ status })
-
   const menu = useTaskMenu({ statuses, people, today, onOpenTask, onMove: moveTo })
 
   const noTasks = loaded && tasks.length === 0
@@ -124,7 +123,7 @@ function PlanningViewContent({
       extra={extra}
       columns={{
         statuses,
-        shown: columns.map((s) => s.id),
+        shown: columns.map((status) => status.id),
         onToggle: toggleColumn,
       }}
     />
@@ -191,6 +190,7 @@ function PlanningViewContent({
                 setInlineAddState((current) => ({ ...current, [status]: state }))
               }
               focused={focused}
+              scrollPosition={boardScrollPosition}
             />
           )}
         </PanelBody>

@@ -1,9 +1,11 @@
 /** Whole-entry close decisions for the shell's user-initiated close actions. */
 import type { createStore } from 'jotai'
-import { saveBeforeClosing } from '@/lib/buffer-registry'
+import { saveBeforeClosing, type BufferScope } from '@/lib/buffer-registry'
+import { tabPath } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 import { shellWorkspaceAtom } from './shell-tabs'
 import {
+  allTabs,
   closeAllTabs,
   closeEntry,
   closeTab,
@@ -36,10 +38,23 @@ export async function saveEntryClose(
     store.get(activeRemoteAtom) === intent.remote &&
     store.get(shellWorkspaceAtom) === intent.workspace
   if (!current() || applyEntryClose(intent.workspace, intent.request) === intent.workspace) return
-  await saveBeforeClosing(() => {
-    if (!current()) return
-    store.set(shellWorkspaceAtom, (ws) => confirmEntryClose(ws, intent.workspace, intent.request))
-  }, true)
+  const proposed = applyEntryClose(intent.workspace, intent.request)
+  const retained = new Set(allTabs(proposed))
+  const paths = new Set(
+    allTabs(intent.workspace)
+      .filter((key) => !retained.has(key))
+      .map((key) => tabPath(key))
+      .filter((path): path is string => path !== null),
+  )
+  const scope: BufferScope = { remote: intent.remote, paths }
+  await saveBeforeClosing(
+    () => {
+      if (!current()) return
+      store.set(shellWorkspaceAtom, (ws) => confirmEntryClose(ws, intent.workspace, intent.request))
+    },
+    true,
+    scope,
+  )
 }
 
 /** The workspace resulting from the requested whole-entry close.

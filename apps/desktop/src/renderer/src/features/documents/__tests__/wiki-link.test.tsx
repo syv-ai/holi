@@ -41,6 +41,14 @@ describe('a wiki link written in the editor', () => {
     expect(e.getMarkdown().trim()).toBe('See [[projects/q2/roadmap.md]]')
   })
 
+  it('renders with the readable brand text color', () => {
+    const e = empty()
+    type(e, '[[notes/Ideas|ideas]]')
+    expect(e.view.dom.querySelector('[data-wiki-link]')?.classList.contains('text-brand')).toBe(
+      true,
+    )
+  })
+
   it('keeps a label', () => {
     const e = empty()
     type(e, '[[notes/Ideas|ideas]]')

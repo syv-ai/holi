@@ -4,12 +4,9 @@
  * kanban-board-6's cards. The block's column grip is left out, since the
  * columns' order is `.holi/statuses.yaml`'s and the board does not write it.
  * The columns share the pane's width, so the board fits it; only a pane too
- * narrow for every column at its least scrolls sideways. `statuses` are the
- * columns this person shows; a hidden one's tasks are still in List and Table.
- * A finished column's header can clear it: its cards are deleted, once the
- * person has said yes (`useTaskMenu`).
+ * narrow for every column at its least scrolls sideways.
  */
-import { type ComponentProps } from 'react'
+import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import type { StatusDef, Task } from '@holi/shared'
 
 import { Button } from '@/components/ui/button'
@@ -82,7 +79,7 @@ function StatusColumn({
             {isDone && tasks.length > 0 ? (
               <Button
                 type="button"
-                variant="ghost"
+                variant="ghost-destructive"
                 size="xs"
                 aria-label={`Clear ${status.name}`}
                 onClick={() => onClear(tasks, status.name)}
@@ -127,6 +124,8 @@ export interface KanbanBoardProps {
   focused: boolean
   /** Ask, then delete a finished column's cards. */
   onClear: (tasks: readonly Task[], column: string) => void
+  /** Scroll is held by the retained planning tab, not the disposable drag surface. */
+  scrollPosition: { current: { left: number; top: number } }
 }
 
 export function KanbanBoard({
@@ -143,7 +142,23 @@ export function KanbanBoard({
   onInlineAddStateChange,
   focused,
   onClear,
+  scrollPosition,
 }: KanbanBoardProps) {
+  const scrollAreaRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const viewport = scrollAreaRef.current?.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )
+    if (viewport === undefined || viewport === null) return
+    viewport.scrollLeft = scrollPosition.current.left
+    viewport.scrollTop = scrollPosition.current.top
+    const capture = () => {
+      scrollPosition.current = { left: viewport.scrollLeft, top: viewport.scrollTop }
+    }
+    viewport.addEventListener('scroll', capture)
+    return () => viewport.removeEventListener('scroll', capture)
+  }, [scrollPosition])
+
   const find = (path: string) => {
     for (const [column, tasks] of Object.entries(value)) {
       const task = tasks.find((item) => item.path === path)
@@ -167,25 +182,27 @@ export function KanbanBoard({
       // column grows mid-drag.
       className="flex min-h-0 w-full flex-1 flex-col"
     >
-      <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
-        {/* Room under the columns, so the last card never meets the edge. */}
-        <KanbanBoardPrimitive variant="row" className="mb-8">
-          {statuses.map((status) => (
-            <StatusColumn
-              key={status.id}
-              status={status}
-              tasks={value[status.id] ?? []}
-              context={context}
-              onAddTask={onAddTask}
-              inlineAddState={inlineAddState}
-              onInlineAddStateChange={onInlineAddStateChange}
-              focused={focused}
-              onClear={onClear}
-            />
-          ))}
-        </KanbanBoardPrimitive>
-        <ScrollBar orientation="horizontal" />
-      </ScrollArea>
+      <div ref={scrollAreaRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
+        <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
+          {/* Room under the columns, so the last card never meets the edge. */}
+          <KanbanBoardPrimitive variant="row" className="mb-8">
+            {statuses.map((status) => (
+              <StatusColumn
+                key={status.id}
+                status={status}
+                tasks={value[status.id] ?? []}
+                context={context}
+                onAddTask={onAddTask}
+                inlineAddState={inlineAddState}
+                onInlineAddStateChange={onInlineAddStateChange}
+                focused={focused}
+                onClear={onClear}
+              />
+            ))}
+          </KanbanBoardPrimitive>
+          <ScrollBar orientation="horizontal" />
+        </ScrollArea>
+      </div>
 
       <KanbanOverlay>
         {({ value: path, variant }) => {

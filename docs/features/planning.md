@@ -36,21 +36,6 @@ needs two projects is two vaults.
   until someone moves it. Each column ends in **Add task**, a one-line title field that creates
   in that status and stays open for the next; it is the column's only add, so its header carries
   no + of its own.
-- **Which columns the Board shows** is each person's: the layout menu lists the vault's statuses
-  under Columns, any of them can be switched off, and the last one shown cannot. The choice is
-  kept on this machine, per vault, as the statuses hidden (`boardColumnsAtom`), so a status the
-  vault adds later shows until someone hides it, and an id the vault no longer lists hides
-  nothing. A hidden column's tasks still exist and show in List, Table and Stats.
-- **Clear** on a `completed` column's header deletes the task files it shows, after a confirmation
-  that says how many and what is lost: git history keeps a shared task, nothing keeps a private
-  one. It is the same delete as a card's (`tasks.delete`), every file at once and one re-read.
-- **A card's right-click menu** makes the edits a task's fields make without opening it: Move to
-  (the statuses), Open beside, Assign (the vault's members), Due date (Today, Tomorrow, Next week,
-  or Pick… for a calendar; a due time is kept), Priority, Start session with this task (when an
-  agent can start one, with the task file as its context), Copy link (a `[[wiki-link]]` to the
-  task) and Delete, which asks first. There is no Archive: `archive-done` is a commit transform
-  over every long-finished task, not an action on one, and an archived task still shows on the
-  board.
 - **List** is the tasks grouped by status under collapsible group rows, with Task, Status,
   Assignee, Priority, Due and Tags, and an Add task line in each group. **Table** is the same
   groups under a header with every field, Start and Estimate included, and Display switches
@@ -107,10 +92,10 @@ needs two projects is two vaults.
 
 - `packages/shared/src/statuses.ts`, `estimate.ts`: the statuses file and the estimate format.
 - `apps/desktop/src/renderer/src/state/planning.ts`: the statuses file, loaded once; the view's
-  layout, filter and sort; the Board's hidden columns, per vault.
+  layout, filter and sort, plus the Board's hidden columns per vault.
 - `apps/desktop/src/renderer/src/lib/planning.ts`: filtering, sorting, grouping, progress.
 - `apps/desktop/src/renderer/src/features/planning/`: the view (`planning-view.tsx`), Stats
   (`planning-stats.tsx`, `progress-stats.tsx`, `activity-timeline.tsx`), the toolbar, the New task
-  dialog, the task field chips (`task-fields.tsx`) and a card's menu (`use-task-menu.tsx`); `board/` (ReUI's `kanban-board-4`) and
-  `grid/` (ReUI's `data-grid-grouping-1`) are folders of it, each entry file carrying its
-  `// ReUI block: @reui/<name>` line.
+  dialog, task field chips (`task-fields.tsx`) and card actions (`use-task-menu.tsx`); `board/`
+  (ReUI's `kanban-board-4`) and `grid/` (ReUI's `data-grid-grouping-1`) are folders of it, each
+  entry file carrying its `// ReUI block: @reui/<name>` line.

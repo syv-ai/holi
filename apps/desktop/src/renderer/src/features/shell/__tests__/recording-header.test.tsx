@@ -17,9 +17,15 @@ function RecordingShortcut() {
 
 const noop = () => {}
 
-test.each(['desktop', 'compact'] as const)(
-  '%s header swaps its brand only while the recording contribution is visible',
-  (layout) => {
+// The desktop title band carries no mark (the traffic lights' corner); the
+// compact header's mark gives way to the recording.
+test.each([
+  ['desktop', false],
+  ['compact', true],
+] as const)(
+  '%s header shows the recording contribution only while it is visible',
+  (layout, idleBrand) => {
+    const brand = () => screen.queryByRole('img', { name: 'Holi' }) !== null
     const store = createStore()
     const visible = atom(false)
     store.set(activeRemoteAtom, 'team/meeting')
@@ -42,12 +48,12 @@ test.each(['desktop', 'compact'] as const)(
         )}
       </Provider>,
     )
-    expect(screen.getByRole('img', { name: 'Holi' })).toBeVisible()
+    expect(brand()).toBe(idleBrand)
     expect(screen.queryByRole('button', { name: 'Recording meeting' })).toBeNull()
 
     act(() => store.set(visible, true))
     expect(screen.getByRole('button', { name: 'Recording meeting' })).toBeVisible()
-    expect(screen.queryByRole('img', { name: 'Holi' })).toBeNull()
+    expect(brand()).toBe(false)
 
     // The recording belongs to A even when B disables the Meetings plugin.
     act(() => {
@@ -64,7 +70,7 @@ test.each(['desktop', 'compact'] as const)(
     expect(screen.getByRole('button', { name: 'Recording meeting' })).toBeVisible()
 
     act(() => store.set(visible, false))
-    expect(screen.getByRole('img', { name: 'Holi' })).toBeVisible()
+    expect(brand()).toBe(idleBrand)
     expect(screen.queryByRole('button', { name: 'Recording meeting' })).toBeNull()
     expect(
       screen.getByRole('button', {

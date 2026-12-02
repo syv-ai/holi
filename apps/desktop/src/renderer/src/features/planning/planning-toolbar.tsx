@@ -10,9 +10,6 @@
  * Search, Filter and Sort are icons while they do nothing. Search opens a
  * field that takes focus; Filter and Sort open their menus, and once either
  * narrows or orders the tasks its icon is followed by what it is set to.
- *
- * On the Board, the layout menu also picks which statuses are columns: this
- * person's choice, kept on this machine (`boardColumnsAtom`).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Priority, StatusDef } from '@holi/shared'
@@ -62,13 +59,6 @@ import {
 import type { PlanningLayout } from '@/state/planning'
 import { PlanningDropdownMenu, PlanningPeopleStack } from './planning-visibility'
 
-const LAYOUTS: { id: PlanningLayout; name: string; icon: LucideIcon }[] = [
-  { id: 'board', name: 'Board', icon: SquareKanbanIcon },
-  { id: 'list', name: 'List', icon: ListIcon },
-  { id: 'table', name: 'Table', icon: TableIcon },
-  { id: 'stats', name: 'Stats', icon: ChartColumnIcon },
-]
-
 /** The Board's column picker (`PlanningToolbar`'s `columns`). */
 interface BoardColumnsChoice {
   statuses: readonly StatusDef[]
@@ -76,6 +66,13 @@ interface BoardColumnsChoice {
   shown: readonly string[]
   onToggle: (id: string, shown: boolean) => void
 }
+
+const LAYOUTS: { id: PlanningLayout; name: string; icon: LucideIcon }[] = [
+  { id: 'board', name: 'Board', icon: SquareKanbanIcon },
+  { id: 'list', name: 'List', icon: ListIcon },
+  { id: 'table', name: 'Table', icon: TableIcon },
+  { id: 'stats', name: 'Stats', icon: ChartColumnIcon },
+]
 
 function toggled<T>(list: readonly T[], item: T, on: boolean): T[] {
   return on ? (list.includes(item) ? [...list] : [...list, item]) : list.filter((x) => x !== item)
@@ -181,7 +178,6 @@ export function PlanningToolbar({
                       <DropdownMenuCheckboxItem
                         key={status.id}
                         checked={shown}
-                        // The last column shown stays: a board has one at least.
                         disabled={shown && columns.shown.length === 1}
                         onSelect={(event) => event.preventDefault()}
                         onCheckedChange={(checked) => columns.onToggle(status.id, checked === true)}

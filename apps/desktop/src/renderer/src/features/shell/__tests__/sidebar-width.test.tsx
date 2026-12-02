@@ -359,6 +359,62 @@ describe('sidebar width consumer', () => {
     expect(localStorage.getItem('holi.sidebar.width')).toBeNull()
   })
 
+  it('reconciles an app opened before matching vault settings load', async () => {
+    installLayoutAdapter()
+    groupWidth = 1000
+    const store = createStore()
+    store.set(activeRemoteAtom, 'team/workspace')
+    const view = renderHarness('calendar', store)
+    deliverLayout()
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+
+    act(() => store.set(activeRemoteAtom, 'team/other'))
+    act(() =>
+      store.set(vaultSettingsAtom, {
+        remote: 'team/other',
+        settings: {
+          ...VAULT_SETTING_DEFAULTS,
+          warnings: [],
+          foldSidebarForApps: true,
+        },
+      }),
+    )
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    view.rerender(
+      <Provider store={store}>
+        <SidebarWidthHarness />
+      </Provider>,
+    )
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+  })
+
+  it('does not replace a manual toggle made while app settings are loading', async () => {
+    installLayoutAdapter()
+    groupWidth = 1000
+    const store = createStore()
+    store.set(activeRemoteAtom, 'team/workspace')
+    renderHarness('calendar', store)
+    deliverLayout()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    act(() =>
+      store.set(vaultSettingsAtom, {
+        remote: 'team/workspace',
+        settings: {
+          ...VAULT_SETTING_DEFAULTS,
+          warnings: [],
+          foldSidebarForApps: true,
+        },
+      }),
+    )
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+  })
+
   it('settles rapid double toggles at the final expanded allocation', async () => {
     installLayoutAdapter()
     groupWidth = 1000
