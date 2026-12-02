@@ -28,20 +28,38 @@ export async function runIOSLifecycle(options, work) {
   let result
   const resources = []
   const attemptedResources = new Set()
-  const command = (exe, args, commandOptions = {}) => {
+  const command = async (exe, args, commandOptions = {}) => {
     const remaining = workDeadline - Date.now()
     if (remaining <= 0) {
       deadlineController.abort(deadlineReason)
       return Promise.reject(deadlineReason)
     }
-    return (options.runCommand ?? runCommand)(exe, args, {
-      cwd: options.cwd,
-      ...commandOptions,
-      timeout: Math.min(commandOptions.timeout ?? 120_000, remaining),
-      signal: commandOptions.signal
-        ? AbortSignal.any([workSignal, commandOptions.signal])
-        : workSignal,
-    })
+    const tracksDrain = commandOptions.drainProcessGroup === true
+    const entry = tracksDrain
+      ? {
+          resource: `work-command-drain:${exe} ${args.join(' ')}`,
+          status: 'pending',
+        }
+      : undefined
+    if (entry) resources.push(entry)
+    try {
+      const output = await (options.runCommand ?? runCommand)(exe, args, {
+        cwd: options.cwd,
+        ...commandOptions,
+        timeout: Math.min(commandOptions.timeout ?? 120_000, remaining),
+        signal: commandOptions.signal
+          ? AbortSignal.any([workSignal, commandOptions.signal])
+          : workSignal,
+      })
+      if (entry) entry.status = 'confirmed'
+      return output
+    } catch (error) {
+      if (entry) {
+        entry.status = error?.drainUnconfirmed === true ? 'unconfirmed' : 'confirmed'
+        if (entry.status === 'unconfirmed') entry.error = String(error)
+      }
+      throw error
+    }
   }
   let finalizationStartedAt
   let finalizationDeadline

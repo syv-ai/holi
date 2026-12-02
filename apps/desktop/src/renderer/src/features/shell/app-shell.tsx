@@ -3,6 +3,8 @@ import { advanceNavigationEpochAtom } from '@/state/navigation'
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
+import { toast } from 'sonner'
+import { BufferWriteError } from '@/lib/buffer-registry'
 
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useClaudeFirstRun } from '@/hooks/use-claude-first-run'
@@ -262,12 +264,47 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       setPendingClose(intent)
       return
     }
-    void saveEntryClose(store, intent).catch(() => {})
+    void saveEntryClose(store, intent).catch(showCloseFailure)
+  }
+
+  function showCloseFailure(error: unknown) {
+    let current = error
+    while (current instanceof Error) {
+      if (current instanceof BufferWriteError) {
+        const owner = current.owner
+        const path = owner.remote === store.get(activeRemoteAtom) ? owner.path : null
+        toast.error(
+          path ? `Could not close ${path}. Your changes are still open.` : 'Could not close tabs.',
+          {
+            description: `${current.message} Resolve the save issue in the editor before closing.`,
+            ...(path
+              ? {
+                  action: {
+                    label: 'Open file',
+                    onClick: () => {
+                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(path)
+                    },
+                  },
+                }
+              : {}),
+          },
+        )
+        return
+      }
+      if (current.cause === undefined) break
+      current = current.cause
+    }
+    toast.error('Could not close tabs. Your changes are still open.', {
+      description: `${error instanceof Error ? error.message : String(error)} Resolve the save issue before closing.`,
+    })
   }
 
   function confirmPendingClose() {
     if (pendingClose === null) return
-    return saveEntryClose(store, pendingClose)
+    return saveEntryClose(store, pendingClose).catch((error: unknown) => {
+      showCloseFailure(error)
+      throw error
+    })
   }
 
   /** Open a vault path, the board, or any tab key: as a tab, or in the
