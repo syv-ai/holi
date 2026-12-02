@@ -15,7 +15,6 @@
  */
 import { isAppWritablePath, type AgentProviderId, type VaultSnapshot } from '@holi/shared'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
-import { AstroidIcon, LinkIcon, type LucideIcon } from 'lucide-react'
 import { useEffect } from 'react'
 
 import { parentOf } from '@/lib/tree-paths'
@@ -26,12 +25,10 @@ import { loadedAgentProviderAtom } from './settings'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
 
 /** The actions the document's menu and a note's row menu in the file tree
- *  share, drawn the same in both. Agentic ones carry the agent's mark. */
-export const NOTE_ACTIONS: Readonly<
-  Record<'copyLink' | 'createVaultApp', { label: string; icon: LucideIcon }>
-> = {
-  copyLink: { label: 'Copy Holi link', icon: LinkIcon },
-  createVaultApp: { label: 'Create vault app', icon: AstroidIcon },
+ *  share, drawn the same in both. */
+export const NOTE_ACTIONS: Readonly<Record<'copyLink' | 'createVaultApp', { label: string }>> = {
+  copyLink: { label: 'Copy Holi link' },
+  createVaultApp: { label: 'Create vault app' },
 }
 
 /** Claude Code's model for a document's runs; another agent runs on its own

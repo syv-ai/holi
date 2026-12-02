@@ -511,7 +511,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 isFocused && settingsActive && !showFilesForReveal && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
-              onOpenBeside={(id) => setWs((w) => openInSplit(w, keyFor(id)))}
+              onOpenBeside={(id) =>
+                setWs((w) =>
+                  openInSplit(w, keyFor(id), parseTabKey(key)?.kind === 'board' ? key : undefined),
+                )
+              }
               reading={
                 tab === null
                   ? null
@@ -690,7 +694,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 if (moved > 4) return
                 toggleSidebar()
               }}
-              variant="primary"
+              variant="grip"
             />
 
             <ResizablePanel minSize={360} className="min-h-0">

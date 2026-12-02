@@ -29,6 +29,18 @@ const badgeVariants = cva(
         lg: "px-1.5 py-0.5 text-xs h-5.5 min-w-5.5 gap-1",
         xl: "px-2 py-0.75 text-sm h-6 min-w-6 gap-1.5",
       },
+      // Holi: a categorical colour (a task label's), a light fill under the
+      // solid badges' dark text; it replaces the variant's fill.
+      hue: {
+        amber: "bg-amber-300 text-badge-solid-foreground dark:bg-amber-400",
+        lime: "bg-lime-300 text-badge-solid-foreground dark:bg-lime-400",
+        teal: "bg-teal-300 text-badge-solid-foreground dark:bg-teal-400",
+        cyan: "bg-cyan-300 text-badge-solid-foreground dark:bg-cyan-400",
+        indigo: "bg-indigo-300 text-badge-solid-foreground dark:bg-indigo-400",
+        purple: "bg-purple-300 text-badge-solid-foreground dark:bg-purple-400",
+        fuchsia: "bg-fuchsia-300 text-badge-solid-foreground dark:bg-fuchsia-400",
+        rose: "bg-rose-300 text-badge-solid-foreground dark:bg-rose-400",
+      },
       /** `default`: active style radius. `full`: pill radius. */
       radius: {
         default: "rounded-sm",
@@ -52,6 +64,7 @@ function Badge({
   className,
   variant,
   size,
+  hue,
   radius,
   asChild = false,
   ...props
@@ -61,7 +74,7 @@ function Badge({
   return (
     <Comp
       data-slot="badge"
-      className={cn(badgeVariants({ variant, size, radius, className }))}
+      className={cn(badgeVariants({ variant, size, hue, radius, className }))}
       {...props}
     />
   )

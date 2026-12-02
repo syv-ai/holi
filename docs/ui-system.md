@@ -95,7 +95,7 @@ element and at most three** that carry the brand; contextual colour (a destructi
 status) does not count. **Status is an icon, not text:** a toast, an alert or a dot carries its
 state in one coloured icon or dot, and its text stays the foreground. **Hue identifies, it does not decorate:** a brand mark, a file type, a task status, the destructive red. State is a `Badge` solid variant or an `Alert` variant. Solid badge text uses a neutral foreground with at least 4.5:1 contrast against its fill in both default themes. Solid destructive
 badges and buttons use `destructive` with `destructive-solid-foreground`; Alerts retain the
-distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. Never pair coloured text with a same-hue tinted background.
+distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. A coloured label is `Badge`'s `hue`, a light fill of the palette under the solid badges' dark text, picked from the label's name (`TagBadges` in `features/planning/task-bits.tsx`), never a class at the call site. Never pair coloured text with a same-hue tinted background.
 
 ### Window
 
@@ -128,6 +128,18 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
+  its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
+  the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
+  type, a check). The lint gate flags an icon held by a `ContextMenuItem`, `DropdownMenuItem` or
+  `SubTrigger`. A destructive row is `variant="destructive"`: the `destructive` token as its text,
+  on the same neutral focus fill as every row, never a red tint.
+- **A tooltip carries content, not only a word.** `TooltipContent` is `text-sm` on the popover
+  surface in two forms: plain children for a one-line tip, or the rich form, `title` with optional
+  `shortcut` key caps (`shortcutCaps(id, isMac())` from `lib/shortcuts.ts`, so a key shown is the
+  key that runs it) and a `body` status line. A rich tip passes `aria-label` with the sentence a
+  screen reader should hear, as the sidebar's rail buttons do (`railTooltip` in
+  `features/sidebar/rail-tooltip.ts`).
 - **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
   (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
   speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
@@ -139,10 +151,14 @@ would only fight them.
 
 - **Every animation names one of four behaviours; anything that cannot, does not animate.**
   - **R, respond**: under the pointer or caret only, always a transition (`motion-respond`), so
-    leaving reverses it.
+    leaving reverses it. Every `Button` responds: its fill on hover, and a press sinks it to 97%
+    so a click feels like one; an icon-only one's glyph grows to 110% and brightens from muted
+    (the sidebar rail's icon buttons too). Both scales are `motion-safe:` only.
   - **A, arrive**: entering or leaving the layout, leaving faster than arriving: a popup grows out
     of its trigger and shrinks back (`motion-in-origin`, `motion-out-origin`), anything else fades
-    in where it is (`motion-in-fade`), and a view's headline rises into place
+    in where it is (`motion-in-fade`, and out with `motion-out-fade`). The stock overlays use them
+    in place of upstream's 100ms `tw-animate-css` classes: menus, popovers and hover cards grow
+    from their trigger, a dialog grows from its centre, and its backdrop fades, and a view's headline rises into place
     (`motion-in-rise`; its fade alone under reduced motion). A view paged sideways comes in from
     the side it was paged towards (`motion-in-from-end`, `motion-in-from-start`; their fade alone
     under reduced motion), as the Calendar does on a swipe. An animation, not a transition,
@@ -212,7 +228,9 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
 - **Copy** is short, plain and specific: a button is a verb and its object; a lede says why, not
   what; reassurance appears once per screen; British spelling in the interface, as in the docs.
 - **A toast** is `toast()` from `sonner`, shown by the one `<Toaster />`
-  (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. A dialog is
+  (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. Its status is
+  the icon alone (`text-success`, `-info`, `-warning`, `destructive`) on the neutral popover
+  surface with foreground text: no tinted toast, no `richColors`. A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
 
 ### States
