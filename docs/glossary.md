@@ -60,8 +60,8 @@ A task's state: one of the vault's statuses in `.holi/statuses.yaml`, by default
 
 ### Project
 
-The vault itself, seen as one ongoing piece of work: `.holi/project.md` holds its name, status,
-lead, dates, milestones and About. There is one per vault. See [planning](features/planning.md).
+The vault itself, seen as one ongoing piece of work: its tasks, on the board. There is one per
+vault, and it has no file of its own. See [planning](features/planning.md).
 
 ### Autosave commit
 

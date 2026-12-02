@@ -27,7 +27,7 @@ export type StatsProps = {
   onSelectBucket?: (id: string) => void
 }
 
-export function OverviewStats({
+export function ProgressStats({
   title,
   action,
   doneLabel,
@@ -44,9 +44,9 @@ export function OverviewStats({
       <FramePanel>
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">{title}</h3>
+            <h3 className="type-heading">{title}</h3>
             {action ?? (
-              <span className="text-muted-foreground text-xs tabular-nums">
+              <span className="type-caption tabular-nums">
                 {done} of {total} {doneLabel.toLowerCase()}
               </span>
             )}

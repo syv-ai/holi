@@ -973,7 +973,7 @@ export function FilesSection({
 
   return (
     <SidebarGroup className="min-h-0 flex-1">
-      <SidebarGroupLabel>Files</SidebarGroupLabel>
+      <SidebarGroupLabel variant="eyebrow">Files</SidebarGroupLabel>
       {files.remote !== null && subscriptionData?.remote === files.remote ? (
         <Tooltip>
           <TooltipTrigger asChild>
