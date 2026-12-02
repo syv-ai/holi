@@ -120,12 +120,15 @@ describe('mdxDowngradeMove', () => {
     ).toBeNull()
   })
 
-  it.each(['14-11-2026.mdx', 'task.todo.mdx', 'notes/idea.local.mdx'])(
-    'refuses %s, whose Markdown name Holi reads as something else',
-    (path) => {
-      expect(mdxDowngradeMove(path, mdx(path), [])).toBeNull()
-    },
-  )
+  it.each([
+    '14-11-2026.mdx',
+    'task.todo.mdx',
+    'notes/idea.local.mdx',
+    'AGENTS.mdx',
+    'notes/AGENTS.mdx',
+  ])('refuses %s, whose Markdown name Holi reads as something else', (path) => {
+    expect(mdxDowngradeMove(path, mdx(path), [])).toBeNull()
+  })
 })
 
 describe('mdxOnlySyntax', () => {
@@ -147,6 +150,7 @@ describe('mdxOnlySyntax', () => {
     ['import { Chart } from "./chart"', 'esm'],
     ['export const meta = {}', 'esm'],
     ['Here: <Chart />', 'jsx'],
+    ['<ui.Chart />', 'jsx'],
     ['<>fragment</>', 'jsx'],
     ['Total {1 + 1}', 'expression'],
   ])('names what only MDX reads in %s', (text, kind) => {

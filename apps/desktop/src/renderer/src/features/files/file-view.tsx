@@ -436,7 +436,11 @@ function TextEditor({
           {mdx.resources ? (
             <MdxResourcesControl resources={mdx.resources} onRun={mdx.retry} />
           ) : null}
-          <MdxDowngradeButton path={path} syntax={mdxOnly} />
+          <MdxDowngradeButton
+            path={path}
+            syntax={mdxOnly}
+            source={() => viewRef.current?.state.doc.toString() ?? null}
+          />
         </div>
       ) : null}
       {view && find ? (

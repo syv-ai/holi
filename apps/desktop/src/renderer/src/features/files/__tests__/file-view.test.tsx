@@ -6,6 +6,7 @@
  */
 import {
   createFileViewStore,
+  commitNow,
   fileDiff,
   historyList,
   lastStore,
@@ -15,6 +16,7 @@ import {
   mdxCompile,
   mdxRevoke,
   mdxStatus,
+  move,
   read,
   setup,
   typeInto,
@@ -772,6 +774,59 @@ test('Vim-off find handling respects keys consumed inside CodeMirror', async () 
   content.focus()
   await user.keyboard('{Escape}')
   expect(screen.getByRole('textbox', { name: 'Find' })).toBeInTheDocument()
+})
+
+test('the downgrade control disables Markdown-incompatible member JSX', async () => {
+  read.mockResolvedValue('<ui.Chart />')
+  historyList.mockResolvedValue([])
+  mdxStatus.mockResolvedValue({ trusted: false, identityAvailable: true, context: 'consent-1' })
+  setup('content/page.mdx')
+
+  const downgrade = await screen.findByRole('button', { name: 'Downgrade to Markdown' })
+  expect(downgrade).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(downgrade)
+  expect(move).not.toHaveBeenCalled()
+})
+
+test('a failed downgrade restore point leaves the editor editable and file unmoved', async () => {
+  read.mockResolvedValue('# plain Markdown')
+  historyList.mockResolvedValue([])
+  mdxStatus.mockResolvedValue({ trusted: false, identityAvailable: true, context: 'consent-1' })
+  commitNow.mockRejectedValueOnce(new Error('offline'))
+  setup('content/page.mdx')
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Downgrade to Markdown' }))
+  expect(await screen.findByText('Could not downgrade to Markdown.')).toBeInTheDocument()
+  expect(move).not.toHaveBeenCalled()
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'true'),
+  )
+})
+
+test('downgrade freezes the editor until the restore point settles', async () => {
+  read.mockResolvedValue('# plain Markdown')
+  historyList.mockResolvedValue([])
+  mdxStatus.mockResolvedValue({ trusted: false, identityAvailable: true, context: 'consent-1' })
+  let releaseCommit!: () => void
+  commitNow.mockImplementationOnce(() => new Promise<void>((resolve) => (releaseCommit = resolve)))
+  setup('content/page.mdx')
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Downgrade to Markdown' }))
+  await waitFor(() => expect(commitNow).toHaveBeenCalledTimes(1))
+  const content = document.querySelector<HTMLElement>('.cm-content')!
+  const { EditorView } = await import('@codemirror/view')
+  const editor = EditorView.findFromDOM(content)!
+  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: '{1 + 1}' } })
+  expect(editor.state.doc.toString()).toBe('# plain Markdown')
+
+  await act(async () => releaseCommit())
+  await waitFor(() =>
+    expect(move).toHaveBeenCalledWith({
+      remote: 'syv-ai/site',
+      moves: [{ from: 'content/page.mdx', to: 'content/page.md' }],
+      folders: [],
+    }),
+  )
 })
 
 test('MDX trust requires explicit confirmation and can be cancelled or approved', async () => {

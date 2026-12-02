@@ -41,7 +41,7 @@ export function mdxDowngradeMove(
 ): { from: string; to: string } | null {
   if (!path.toLowerCase().endsWith('.mdx')) return null
   const to = `${path.slice(0, -4)}.md`
-  if (!isOrdinaryNotePath(to) || !isMovable(path, claims)) return null
+  if (!isOrdinaryNotePath(to) || !isMovable(to, claims) || !isMovable(path, claims)) return null
   if (!snapshot.files.some((file) => file.path === path)) return null
   if (isTaken(to, snapshot, claims)) return null
   return { from: path, to }
@@ -88,7 +88,7 @@ export function mdxOnlySyntax(source: string): MdxOnlySyntax | null {
     if (/^(import|export)\s/.test(line)) return 'esm'
     // An escaped `\{` or `\<` is text in both.
     const prose = line.replace(INLINE_CODE, '').replace(/\\[{}<]/g, '')
-    if (/<\/?(?:[A-Z]|>)/.test(prose)) return 'jsx'
+    if (/<\/?(?:[A-Z]|>|[a-z][\w$]*(?:\.[A-Za-z_$][\w$]*)+)/.test(prose)) return 'jsx'
     if (/[{}]/.test(prose)) return 'expression'
   }
   return null
