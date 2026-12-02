@@ -51,7 +51,13 @@ import { Tabs, TabsEntry, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/cn'
 import type { IconGlyph } from '@/lib/icon-glyph'
+import {
+  canStartConversationAtom,
+  startSessionLabel,
+  startSessionWithFilesAtom,
+} from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { tabContextFile } from '@/state/tab-descriptor'
 import { openingBeside } from '@/state/alt-open'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 import {
@@ -135,6 +141,8 @@ export function TabStrip({
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const setDrag = useSetAtom(tabDragAtom)
+  const canStartSession = useAtomValue(canStartConversationAtom)
+  const startSession = useSetAtom(startSessionWithFilesAtom)
   const stripGeometry = useRef<{
     list: HTMLElement
     scrollLeft: number
@@ -451,6 +459,15 @@ export function TabStrip({
                 const previewMembers =
                   changed && isSplit(presented) ? presented.views.map(look) : null
                 const previewTab = changed && typeof presented === 'string' ? look(presented) : null
+                // A session from the menu: the right-clicked member of a
+                // split, else every file the entry shows.
+                const menuFiles = (
+                  isSplit(entry)
+                    ? menuMember !== null && entry.views.includes(menuMember)
+                      ? [menuMember]
+                      : entry.views
+                    : [id]
+                ).flatMap((key) => tabContextFile(key) ?? [])
                 const label = isSplit(presented)
                   ? `Split view: ${presented.views.map((key) => spoken(look(key))).join(', ')}`
                   : spoken(look(presented))
@@ -643,6 +660,8 @@ export function TabStrip({
                       onCloseOthers={() => menuClose({ kind: 'others', id })}
                       onCloseRight={() => menuClose({ kind: 'right', id })}
                       onReopen={() => menuAct(reopenClosed)}
+                      sessionCount={canStartSession ? menuFiles.length : 0}
+                      onStartSession={() => void startSession(menuFiles)}
                     />
                   </ContextMenu>
                 )
@@ -788,6 +807,8 @@ function EntryMenu({
   onCloseOthers,
   onCloseRight,
   onReopen,
+  sessionCount,
+  onStartSession,
 }: {
   split: ShellSplit | null
   /** The right-clicked member of a split's pill, if any. */
@@ -805,6 +826,9 @@ function EntryMenu({
   onCloseOthers: () => void
   onCloseRight: () => void
   onReopen: () => void
+  /** How many files Start session takes as its context; 0 hides it. */
+  sessionCount: number
+  onStartSession: () => void
 }) {
   return (
     <ContextMenuContent className="w-56">
@@ -845,6 +869,14 @@ function EntryMenu({
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
+      {sessionCount > 0 ? (
+        <>
+          <ContextMenuItem onSelect={onStartSession}>
+            {startSessionLabel(sessionCount)}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      ) : null}
       <ContextMenuItem onSelect={onClose}>
         <XIcon aria-hidden="true" />
         Close

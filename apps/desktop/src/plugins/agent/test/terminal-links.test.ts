@@ -37,6 +37,36 @@ describe('a first message about an app', () => {
   })
 })
 
+describe('a first message about files', () => {
+  const files = (...entries: [string, boolean?][]) =>
+    contextLine({
+      kind: 'files',
+      files: entries.map(([path, folder = false]) => ({ path, folder })),
+    })
+
+  it('names one file and asks about this file', () => {
+    const text = files(['notes/a.md'])
+    expect(text).toContain('notes/a.md')
+    expect(text).toContain('with this file as context')
+    expect(text).not.toContain('Binary')
+  })
+
+  it('names a folder to look inside', () => {
+    const text = files(['research', true])
+    expect(text).toContain('research/ (a folder: look inside)')
+    expect(text).toContain('with this folder as context')
+  })
+
+  it('lists several, and names only the binary ones for the agent to extract', () => {
+    const text = files(['notes/a.md'], ['decks/q3.pptx'], ['scans/b.pdf'], ['media', true])
+    expect(text).toContain('with these files as context')
+    expect(text).toContain('- notes/a.md\n- decks/q3.pptx\n- scans/b.pdf\n- media/')
+    expect(text).toContain(
+      'extract them with your own tools (read a PDF directly): decks/q3.pptx, scans/b.pdf',
+    )
+  })
+})
+
 describe('vault paths in a terminal on Windows', () => {
   const WIN_ROOT = 'C:\\Users\\ada\\Holi\\syv\\vault'
   const FILES = new Set(['AGENTS.md', 'docs/guide.md', 'notes/a.md', 'src/a.ts'])

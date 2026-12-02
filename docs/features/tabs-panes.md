@@ -142,8 +142,10 @@ Sticky state follows views through splitting, combining and separating. Dragging
 reorders within the sticky or ordinary section; ordinary entries never precede
 sticky ones. Making another entry sticky appends it to the sticky section.
 
-A tab's right-click menu also offers **Open in split view**, **Close**, Close
-others, Close tabs to the right and Reopen closed tab. A split's offers **Separate**
+A tab's right-click menu also offers **Open in split view**, Start session with this context
+on a document or vault app ([agent sessions](agent-sessions.md); a split's, with every file it
+shows, or the right-clicked member's), **Close**, Close others, Close tabs to the right and
+Reopen closed tab. A split's offers **Separate**
 and the same closes. The strip's ⋯ holds Split view, Separate (with a split active),
 Reopen closed tab and Close all tabs.
 
