@@ -110,6 +110,7 @@ const SAVE_LABEL: Record<SaveState, string> = {
 type FileMode = 'rendered' | 'source'
 
 /** An html file opens as the page it is; every other text file as its text. */
+/** @public */
 export function initialFileMode(path: string): FileMode {
   return languageIdForPath(path) === 'html' ? 'rendered' : 'source'
 }
