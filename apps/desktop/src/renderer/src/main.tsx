@@ -13,6 +13,7 @@ import { reportUiToMain } from '@/state/ui-report'
 import { watchPendingSkills } from '@/state/skills'
 import { subscribeToUpdates } from '@/state/updates'
 import { subscribeToVault } from '@/state/vaults'
+import { subscribeToUnread } from '@/state/unread'
 import { RENDERER_PLUGINS } from '../../plugins/renderer'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -32,6 +33,7 @@ window.holi.window.onFullScreen((on) => {
 checkPluginCatalogue(RENDERER_PLUGINS.map((p) => p.info))
 store.set(installedPluginsAtom, RENDERER_PLUGINS)
 subscribeToVault(store, RENDERER_PLUGINS)
+subscribeToUnread(store)
 subscribeToUpdates(store)
 watchPendingSkills(store)
 hostPluginVaults(store)

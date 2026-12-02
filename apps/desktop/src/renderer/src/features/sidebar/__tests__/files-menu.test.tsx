@@ -34,6 +34,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
 import { installFakeHoli } from '@/test/fake-holi'
+import { subscribeToUnread } from '@/state/unread'
 import { revealInFilesAtom } from '@/state/reveal-in-files'
 import { activateHostHint, discoverHostHintTargets } from '@/lib/host-hints'
 import { installHintLayout } from '@/test/host-hint-layout'
@@ -101,6 +102,7 @@ const capRun = vi.hoisted(() =>
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     sync: { commitNow: { mutate: async () => undefined } },
+    files: { unread: { query: async () => [] } },
     notes: {
       deleteMany: { mutate: deleteMany },
       create: { mutate: createNote },
@@ -245,6 +247,28 @@ function mount({
   )
   return { run, makeLink, onOpen, store }
 }
+
+test('unread files and closed folders expose their status to assistive technology', async () => {
+  const { store } = mount()
+  const fake = installFakeHoli()
+  const stop = subscribeToUnread(store)
+  fake.pushUnread('mara/notes', ['kunder/brief.md'])
+
+  expect(
+    await screen.findByRole('treeitem', {
+      name: 'kunder, contains unread changes',
+    }),
+  ).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('treeitem', { name: 'kunder, contains unread changes' }))
+  expect(
+    await screen.findByRole('treeitem', {
+      name: 'brief.md, unread, changed since you last looked',
+    }),
+  ).toBeInTheDocument()
+
+  stop()
+  fake.restore()
+})
 
 function installAgent(store: ReturnType<typeof createStore>, started: ConversationStart[]) {
   store.set(installedPluginsAtom, [

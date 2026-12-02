@@ -91,7 +91,7 @@ function TreeItem<T = any>({
   const { indent } = parentContext
 
   const itemProps = typeof item.getProps === "function" ? item.getProps() : {}
-  const mergedProps = { ...props, children, ...itemProps }
+  const mergedProps = { ...props, children, ...itemProps, "aria-label": props["aria-label"] ?? itemProps["aria-label"] }
 
   // Extract style from mergedProps to merge with our custom styles
   const { style: propStyle, ...otherProps } = mergedProps

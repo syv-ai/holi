@@ -17,13 +17,15 @@
  * tinted in it (`document-comments.ts`): the format bubble's Comment, or
  * ⌘⌥M, starts one on the selection. A task's properties sit above the text or
  * in a panel beside it, as the person's `propertiesLayout` says; the header's
- * toggle flips it.
+ * toggle flips it. Any other document's frontmatter sits above the text in the
+ * same place (`document-frontmatter.tsx`), saved with the body.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   differsBeyondTidy,
+  headYaml,
   holiWebLink,
   isHoliLinkable,
   isResolved,
@@ -31,6 +33,7 @@ import {
   SCRATCHPAD_PATH,
   TASKS_CLAIM,
   type VaultSnapshot,
+  withHeadYaml,
 } from '@holi/shared'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { findNext, findPrev } from 'prosemirror-search'
@@ -114,6 +117,7 @@ import { useDocumentFind } from './use-document-find'
 import { useDocumentPosition } from './use-document-position'
 import { useSelectionReport } from './use-selection-report'
 import { DocumentFormatBubble } from './document-format-bubble'
+import { DocumentFrontmatter } from './document-frontmatter'
 import { DocumentHeader, type SaveState } from './document-header'
 import { configureRichTextVim, RichTextVim, type RichTextVimMode } from './rich-text-vim'
 import { vimCodeEditingAtom } from '@/state/preferences'
@@ -370,10 +374,19 @@ function DocumentEditor({
     return () => observer.disconnect()
   }, [])
   const head = useRef(initial.head)
+  /** The head as last set, for the frontmatter block to draw. */
+  const [headText, setHeadText] = useState(initial.head)
+  /** The frontmatter changed: on disk, or by the block. */
+  function setHead(next: string) {
+    head.current = next
+    setHeadText(next)
+  }
   /** The file as last read or written: what a change on disk is compared to. */
   const lastText = useRef(initial.text)
   const saveTimer = useRef<number | undefined>(undefined)
   const dirty = useRef(false)
+  const bodyDirty = useRef(false)
+  const metadataDirty = useRef(false)
   /** Writes are serialized so each one compares against the prior completed write. */
   const writing = useRef<Promise<void>>(Promise.resolve())
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
@@ -496,6 +509,7 @@ function DocumentEditor({
       onUpdate: ({ transaction }) => {
         if (!transaction.docChanged || transaction.getMeta('preventUpdate')) return
         dirty.current = true
+        bodyDirty.current = true
         setSaveState('saving')
         window.clearTimeout(saveTimer.current)
         saveTimer.current = window.setTimeout(
@@ -611,7 +625,8 @@ function DocumentEditor({
     return editor ? joinDocument(head.current, editor.getMarkdown()) : lastText.current
   }
 
-  function save(): Promise<void> {
+  /** Write pending body and metadata after queued reloads have settled. */
+  function save(editHead?: (head: string) => string): Promise<void> {
     if (discardRequested.current) {
       if (
         discardCommitted.current &&
@@ -622,10 +637,11 @@ function DocumentEditor({
     }
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
-    // Capture the body while the editor is alive, but take frontmatter after
-    // pending disk reads: task properties may have changed independently.
-    const capturedDirty = dirty.current
+    // Capture a dirty body while the editor is alive. Metadata-only changes
+    // must use the body after any pending disk reload has been applied.
+    const capturedBodyDirty = bodyDirty.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
+    const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
     const done = writing.current
       .then(async () => {
         if (discardRequested.current) {
@@ -636,14 +652,13 @@ function DocumentEditor({
             return
           throw new Error(`Discard of ${path} is still pending`)
         }
-        if (!capturedDirty) return
+        if (!hasPendingWork) return
         if (reloadFailed.current) await requestReload()
         let pending: Promise<void>
         do {
           pending = reloadPending.current
           await pending
         } while (pending !== reloadPending.current)
-        // A clean snapshot has no local work to restore over a newer disk body.
         if (discardRequested.current) {
           if (
             discardCommitted.current &&
@@ -652,7 +667,20 @@ function DocumentEditor({
             return
           throw new Error(`Discard of ${path} is still pending`)
         }
-        await write(joinDocument(head.current, body), true)
+        if (editHead !== undefined) {
+          setHead(editHead(head.current))
+          metadataDirty.current = true
+          dirty.current = true
+        }
+        const bodyToWrite = capturedBodyDirty
+          ? body
+          : editor && !editor.isDestroyed
+            ? editor.getMarkdown()
+            : splitDocument(lastText.current).body
+        if (bodyDirty.current || metadataDirty.current) {
+          await write(joinDocument(head.current, bodyToWrite), true)
+          metadataDirty.current = false
+        }
       })
       .catch((error: unknown) => {
         setSaveState('error')
@@ -673,6 +701,15 @@ function DocumentEditor({
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(lastText.current, markdown(), path, claimsRef.current)
           : false
+      bodyDirty.current =
+        mounted.current && editor !== null && !editor.isDestroyed
+          ? differsBeyondTidy(
+              splitDocument(lastText.current).body,
+              editor.getMarkdown(),
+              path,
+              claimsRef.current,
+            )
+          : false
       setSaveState(dirty.current ? 'saving' : 'saved')
       if (!dirty.current)
         setSaveFailure((failure) => (failure?.operation === 'write' ? null : failure))
@@ -686,7 +723,16 @@ function DocumentEditor({
       dirty.current =
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
-          : dirty.current && !captured
+          : dirty.current
+      bodyDirty.current =
+        mounted.current && editor !== null && !editor.isDestroyed
+          ? differsBeyondTidy(
+              splitDocument(text).body,
+              editor.getMarkdown(),
+              path,
+              claimsRef.current,
+            )
+          : bodyDirty.current
       setSaveState(dirty.current ? 'saving' : 'saved')
       if (mounted.current) placeRef.current()
     } catch (error) {
@@ -710,9 +756,9 @@ function DocumentEditor({
       const hasUnsavedWork =
         dirty.current && differsBeyondTidy(text, markdown(), path, claimsRef.current)
       if (!hasUnsavedWork) {
-        dirty.current = false
+        dirty.current = metadataDirty.current
         setSaveFailure(null)
-        setSaveState('saved')
+        setSaveState(metadataDirty.current ? 'saving' : 'saved')
       }
       return
     }
@@ -721,26 +767,27 @@ function DocumentEditor({
       const hasUnsavedWork =
         dirty.current && differsBeyondTidy(text, markdown(), path, claimsRef.current)
       if (!hasUnsavedWork) {
-        dirty.current = false
+        dirty.current = metadataDirty.current
         setSaveFailure(null)
-        setSaveState('saved')
+        setSaveState(metadataDirty.current ? 'saving' : 'saved')
       }
       return
     }
     const next = splitDocument(text)
-    if (dirty.current && !lockedRef.current) {
-      head.current = next.head
-      lastText.current = text
-      const hasUnsavedWork = differsBeyondTidy(text, markdown(), path, claimsRef.current)
-      dirty.current = hasUnsavedWork
-      if (!hasUnsavedWork) {
-        setSaveFailure(null)
-        setSaveState('saved')
+    if (bodyDirty.current && !lockedRef.current) {
+      if (!metadataDirty.current) {
+        head.current = next.head
+        setHeadText(next.head)
       }
+      lastText.current = text
+      dirty.current = true
       return
     }
     const changed = applyReload(editor, next.body)
-    head.current = next.head
+    if (!metadataDirty.current) {
+      head.current = next.head
+      setHeadText(next.head)
+    }
     lastText.current = text
     if (changed) placeRef.current()
     reloadFailed.current = false
@@ -1346,6 +1393,21 @@ function DocumentEditor({
                     propertiesLayout === 'sidebar' && sidebarFits.inline,
                   )}
                 />
+                {/* Any other document's frontmatter, in the same place; a file
+                  whose claim draws its own card above it (a link) has its own. */}
+                {!hasProperties && Banner === undefined ? (
+                  <DocumentFrontmatter
+                    path={path}
+                    head={headText}
+                    onEdit={(edit) =>
+                      save((current) => withHeadYaml(current, edit(headYaml(current) ?? '')))
+                    }
+                    className={cn(
+                      'mx-auto w-full px-4 pt-8 sm:px-16 sm:pt-12',
+                      fullWidth ? 'max-w-none' : 'max-w-3xl',
+                    )}
+                  />
+                ) : null}
                 <div ref={pageRef} className={cn('relative min-h-full', DROP_LINE)}>
                   {editor ? (
                     <div data-table-style={tableStyle} className={RICH_TEXT_TABLE_PROSE}>
