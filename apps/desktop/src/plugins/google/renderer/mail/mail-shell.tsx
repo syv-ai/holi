@@ -470,7 +470,7 @@ function MailAccountShell({
     compose: (address) => beginComposition({ kind: 'new', to: [address] }),
     filter: (email) => guardedMail.search(`from:${email} OR to:${email}`),
     newEvent: (guest) => {
-      if (remote !== null) requestNewEvent({ remote, guest })
+      if (remote !== null) requestNewEvent({ remote, sub: currentSub, guest })
     },
     startSession:
       agent === null

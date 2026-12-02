@@ -51,6 +51,7 @@ import { IconButton } from '@/composites/icon-button'
 import { toast } from 'sonner'
 import {
   activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
   cn,
   openDocumentAtom,
   openSettingsSectionAtom,
@@ -69,7 +70,7 @@ import {
   RepeatIcon,
   UsersIcon,
 } from 'lucide-react'
-import { useGoogleAccount } from '../account'
+import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import {
   FALLBACK_COLOR,
   midnightAfter,
@@ -146,6 +147,8 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
+  const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const {
     account,
     currentSub,
@@ -216,6 +219,9 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       ? { remote, sub: currentSub, openConnections }
       : null
   const newEventTrigger = useRef<HTMLButtonElement>(null)
+  const requestCardIdentity = useRef<number | null>(null)
+  const pausedRequestId = useRef<number | null>(null)
+  const [requestResume, setRequestResume] = useState(0)
   // The visible date, shared by the rail's mini calendar and the grid. One
   // source of truth: the mini calendar and grid nav both write it, both read it.
   const [date, setDate] = useState<Date>(() => new Date())
@@ -329,7 +335,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
   useEffect(() => {
     if (newEventRequest === null || !visible || !accountReady) return
-    if (newEventRequest.remote !== remote) {
+    if (pausedRequestId.current === newEventRequest.id) return
+    if (
+      newEventRequest.remote !== remote ||
+      newEventRequest.remoteRevision !== remoteRevision ||
+      newEventRequest.accountRevision !== accountRevision ||
+      newEventRequest.sub !== currentSub
+    ) {
       consumeNewEventRequest(newEventRequest.id)
       return
     }
@@ -347,16 +359,20 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       trigger === null ? null : { rect: trigger.getBoundingClientRect(), element: trigger },
       [newEventRequest.guest],
     )
-    if (accepted) consumeNewEventRequest(newEventRequest.id)
+    if (accepted) requestCardIdentity.current = cardIdentity.current
   }, [
     newEventRequest,
     consumeNewEventRequest,
     visible,
     accountReady,
     remote,
+    remoteRevision,
+    accountRevision,
+    currentSub,
     openCreate,
     card,
     saving,
+    requestResume,
   ])
 
   const openView = useCallback(
@@ -399,13 +415,56 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     setCard((prev) => (prev ? { ...prev, mode: 'edit', draft: prev.draft } : prev))
   }, [])
 
-  const closeCard = useCallback((open: boolean) => {
-    if (!open && !pending.current) {
-      cardIdentity.current += 1
-      setCard(null)
-      setCardAnchor(null)
-    }
-  }, [])
+  const closeCard = useCallback(
+    (open: boolean) => {
+      if (!open && !pending.current) {
+        if (requestCardIdentity.current === cardIdentity.current && newEventRequest !== null)
+          pausedRequestId.current = newEventRequest.id
+        cardIdentity.current += 1
+        setCard(null)
+        setCardAnchor(null)
+      }
+    },
+    [newEventRequest],
+  )
+
+  const acknowledgeRequestOptions = useCallback(
+    (identity: number, hasRecovery: boolean) => {
+      if (
+        identity !== cardIdentity.current ||
+        identity !== requestCardIdentity.current ||
+        !newEventRequest ||
+        newEventRequest.remote !== remote ||
+        newEventRequest.remoteRevision !== remoteRevision ||
+        newEventRequest.accountRevision !== accountRevision ||
+        newEventRequest.sub !== currentSub
+      )
+        return
+      if (!hasRecovery) {
+        consumeNewEventRequest(newEventRequest.id)
+        requestCardIdentity.current = null
+      }
+    },
+    [newEventRequest, consumeNewEventRequest, remote, remoteRevision, accountRevision, currentSub],
+  )
+
+  const finishRecovery = useCallback(
+    (identity: number) => {
+      if (
+        identity !== cardIdentity.current ||
+        identity !== requestCardIdentity.current ||
+        !newEventRequest ||
+        newEventRequest.remote !== remote ||
+        newEventRequest.remoteRevision !== remoteRevision ||
+        newEventRequest.accountRevision !== accountRevision ||
+        newEventRequest.sub !== currentSub
+      )
+        return
+      requestCardIdentity.current = null
+      pausedRequestId.current = null
+    },
+    [newEventRequest, remote, remoteRevision, accountRevision, currentSub],
+  )
 
   const saveDraft = async (draft: EventDraft): Promise<boolean> => {
     if (!card || card.mode !== 'edit' || pending.current) return false
@@ -826,12 +885,19 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
               <Button
                 ref={newEventTrigger}
                 className="flex-1 @min-[48rem]/calendar:flex-none"
-                onClick={(event) =>
+                onClick={(event) => {
+                  const resumesRequest =
+                    newEventRequest !== null && pausedRequestId.current === newEventRequest.id
+                  pausedRequestId.current = null
+                  if (resumesRequest) {
+                    setRequestResume((revision) => revision + 1)
+                    return
+                  }
                   openCreate(quickAddStart(date), false, undefined, {
                     rect: event.currentTarget.getBoundingClientRect(),
                     element: event.currentTarget,
                   })
-                }
+                }}
               >
                 <PlusIcon className="size-4" aria-hidden="true" />
                 New event
@@ -846,6 +912,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           meetingIdentity={remote && currentSub ? { remote, sub: currentSub } : null}
           attachmentContext={attachmentContext}
           onCreated={calendar.reload}
+          onInitialOptions={acknowledgeRequestOptions}
+          onRecoveryFinished={finishRecovery}
           meetingDraft={cardMeetingDraft.current}
           onMeetingDraftChange={updateMeetingDraft}
           state={
