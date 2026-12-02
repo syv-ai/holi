@@ -6,8 +6,8 @@
  * edge. It is the stock `ContextMenu` fed items: there is no per-surface
  * menu in this codebase (recorded on `ContextMenuContent`).
  *
- * **Nothing here talks to tRPC.** The actions arrive as callbacks from
- * [[MailView]], where they go through `write`: the optimistic paint, the
+ * **Nothing here talks to tRPC.** The actions arrive as callbacks from the
+ * list, which sends them through its one write path: the optimistic paint, the
  * generation check that decides whether an undo is still valid, and the failure
  * message. Without that message a silent revert is indistinguishable from the
  * click never registering.
