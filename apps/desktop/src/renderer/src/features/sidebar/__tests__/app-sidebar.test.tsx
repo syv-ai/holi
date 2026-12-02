@@ -1,7 +1,11 @@
 import { Provider, atom, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { installedPluginsAtom } from '@/state/plugins'
-import { activeSurfaceIdAtom } from '@/state/surfaces'
+import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { emptyWorkspace, openTab } from '@/state/shell-workspace'
+import { sessionKey } from '@/state/tab-descriptor'
+import { isMac } from '@/lib/platform'
+import { shortcutCaps } from '@/lib/shortcuts'
 import { render, within } from '@/test/render'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { expect, test, vi } from 'vitest'
@@ -23,7 +27,12 @@ vi.mock('../files-section', () => ({
 function renderSidebar(collapsed = false, activeId: string | null = null) {
   const onOpenSearch = vi.fn()
   const store = createStore()
-  if (activeId !== null) store.set(activeSurfaceIdAtom('agent'), activeId)
+  if (activeId !== null) {
+    store.set(
+      shellWorkspaceAtom,
+      openTab(emptyWorkspace(), sessionKey({ owner: 'agent', id: activeId })),
+    )
+  }
   store.set(installedPluginsAtom, [
     {
       info: { id: 'agent', label: 'Agent', default: true, builtIn: true },
@@ -81,7 +90,9 @@ test('New document tooltip omits its shortcut while an agent tab is active', asy
 
   const tooltip = await within(document.body).findByRole('tooltip')
   expect(tooltip).toHaveTextContent('New document')
-  expect(tooltip).not.toHaveTextContent('⌘N')
+  for (const key of shortcutCaps('document.new', isMac())) {
+    expect(within(document.body).queryByText(key)).not.toBeInTheDocument()
+  }
 })
 
 test('New document tooltip shows its shortcut outside an agent tab', async () => {
@@ -89,5 +100,8 @@ test('New document tooltip shows its shortcut outside an agent tab', async () =>
   const user = userEvent.setup()
   await user.hover(within(container).getByRole('button', { name: 'New document' }))
 
-  expect(await within(document.body).findByRole('tooltip')).toHaveTextContent('⌘N')
+  await within(document.body).findByRole('tooltip')
+  for (const key of shortcutCaps('document.new', isMac())) {
+    expect(within(document.body).getByText(key)).toBeVisible()
+  }
 })

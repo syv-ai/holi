@@ -67,7 +67,7 @@ export function AppSidebar({
                   tooltip={railTooltip(
                     'New document',
                     undefined,
-                    activeAgentTabId === activeId ? undefined : 'document.new',
+                    activeAgentTabId !== null ? undefined : 'document.new',
                   )}
                   onClick={onNewDocument}
                   aria-label="New document"
