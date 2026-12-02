@@ -422,7 +422,11 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const closeCard = useCallback(
     (open: boolean) => {
       if (!open && !pending.current) {
-        if (recoveredCardIdentity.current === cardIdentity.current && newEventRequest !== null)
+        if (
+          newEventRequest !== null &&
+          (recoveredCardIdentity.current === cardIdentity.current ||
+            requestCardIdentity.current === cardIdentity.current)
+        )
           pausedRequestId.current = newEventRequest.id
         cardIdentity.current += 1
         setCard(null)
