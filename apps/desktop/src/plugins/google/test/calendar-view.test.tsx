@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { localDate } from '@holi/shared'
 import { activeRemoteAtom } from '@/plugin-api'
 import { ShellShortcutHost } from '@/test/shell-shortcut-host'
+import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
 import { refreshGoogleAtom } from '../renderer/account'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -219,7 +220,11 @@ vi.mock('@/lib/trpc', () => ({
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', async (original) => {
   const actual = await original<typeof import('sonner')>()
-  return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { error: toastError }) }
+  const error = (...args: Parameters<typeof actual.toast.error>) => {
+    toastError(...args)
+    return actual.toast.error(...args)
+  }
+  return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { error }) }
 })
 /** The options of the error toast whose message matches, once it is raised. */
 const raised = (text: RegExp) =>
@@ -2465,16 +2470,22 @@ describe('the calendar view', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
   })
 
-  test('a failed load raises a toast, and its Retry asks again', async () => {
-    // The outage lasts through account initialization; only Retry recovers it.
+  test('a failed load keeps its Retry toast available after another failed attempt', async () => {
     agendaMock.mockRejectedValue(new Error('Google is down'))
-    render(<CalendarView />)
-    const toast = await raised(/Google is down/)
+    const user = userEvent.setup()
+    render(
+      <>
+        <CalendarView />
+        <Toaster />
+      </>,
+    )
+    await raised(/Google is down/)
+    const attempts = agendaMock.mock.calls.length
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    await user.click(retry)
+    await waitFor(() => expect(agendaMock.mock.calls.length).toBeGreaterThan(attempts))
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
-    agendaMock.mockResolvedValue([FOCUS, SYNC]).mockClear()
-    act(() => toast?.action?.onClick())
-    await waitFor(() => expect(agendaMock).toHaveBeenCalled())
-    expect((await screen.findAllByText('Focus block')).length).toBeGreaterThan(0)
   })
 
   test('parking closes calendar menus but retains the selected view and range', async () => {

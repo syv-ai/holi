@@ -588,7 +588,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const retryLoadRef = useRef(retryLoad)
   retryLoadRef.current = retryLoad
   useEffect(() => {
-    if (loadError === null || !visible) return
+    if (loadError === null || !visible || accountLoading || calendar.loading) return
     const id = toast.error(loadError, {
       duration: Infinity,
       action: { label: 'Retry', onClick: () => retryLoadRef.current() },
@@ -596,7 +596,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     return () => {
       toast.dismiss(id)
     }
-  }, [loadError, visible])
+  }, [loadError, visible, accountLoading, calendar.loading])
 
   if (
     calendar.status.kind === 'disconnected' ||

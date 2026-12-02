@@ -103,6 +103,7 @@ export interface EventCardAnchor {
 
 export interface MeetingFormDraft {
   guests: MailAddress[]
+  guestText?: string
   meet: boolean
 }
 
@@ -652,7 +653,7 @@ function EventForm({
   initialRef.current = initial
   const [guests, setGuests] = useState(meetingDraft.guests)
   /** An address typed but not yet a chip: it already makes this an invitation. */
-  const [guestText, setGuestText] = useState('')
+  const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
   const contacts = useContacts(identity?.remote ?? null)
   const meeting = useMeetingCreation(identity, onCreated)
@@ -681,8 +682,9 @@ function EventForm({
     onDraftChange(restoredDraft)
     const restoredGuests = restored.guests.map((email) => ({ name: email, email }))
     setGuests(restoredGuests)
+    setGuestText('')
     setMeet(restored.meet)
-    onMeetingDraftChange({ guests: restoredGuests, meet: restored.meet })
+    onMeetingDraftChange({ guests: restoredGuests, guestText: '', meet: restored.meet })
   }, [restored, onDraftChange, onMeetingDraftChange])
   const locked = meeting.busy || meeting.submitted !== null
   const disabled = saving || meeting.loading || meeting.busy
@@ -882,10 +884,13 @@ function EventForm({
                         placeholder="Add people"
                         disabled={locked || meeting.loading}
                         vimIdentity={`event-guests:${identity.remote}:${identity.sub}`}
-                        onTextChange={setGuestText}
+                        onTextChange={(text) => {
+                          setGuestText(text)
+                          onMeetingDraftChange({ guests, guestText: text, meet })
+                        }}
                         onChange={(next) => {
                           setGuests(next)
-                          onMeetingDraftChange({ guests: next, meet })
+                          onMeetingDraftChange({ guests: next, guestText, meet })
                         }}
                       />
                     </InputGroup>
@@ -901,7 +906,7 @@ function EventForm({
                       disabled={!meeting.supported}
                       onCheckedChange={(checked) => {
                         setMeet(checked)
-                        onMeetingDraftChange({ guests, meet: checked })
+                        onMeetingDraftChange({ guests, guestText, meet: checked })
                       }}
                     />
                   </Field>

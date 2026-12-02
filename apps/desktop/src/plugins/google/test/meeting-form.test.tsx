@@ -272,6 +272,7 @@ it('retains restored event fields after status clears a refusal and the card is 
   await user.click(screen.getByRole('button', { name: 'Check status' }))
   await waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled())
   expect(screen.getByRole('button', { name: 'Create and send invitations' })).toBeEnabled()
+  await user.type(screen.getByLabelText('Guests'), 'not-an-address')
   await user.click(screen.getByRole('button', { name: 'Park Calendar' }))
   await user.click(screen.getByRole('button', { name: 'Return to Calendar' }))
 
@@ -281,8 +282,11 @@ it('retains restored event fields after status clears a refusal and the card is 
   expect(screen.getByLabelText('Starts')).toHaveTextContent(startLabel)
   expect(screen.getByLabelText('Ends')).toHaveTextContent(endLabel)
   expect(screen.getByText('guest@example.com')).toBeInTheDocument()
+  expect(screen.getByLabelText('Guests')).toHaveValue('not-an-address')
   expect(screen.getByRole('switch', { name: 'Add Google Meet' })).toBeChecked()
   expect(screen.getByRole('button', { name: 'Create and send invitations' })).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
+  expect(toastError).toHaveBeenCalledWith('Enter a valid email address for each guest.')
   expect(cap.createMeeting).not.toHaveBeenCalled()
 })
 
