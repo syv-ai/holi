@@ -25,6 +25,7 @@ import { createMailMarkerStore, migrateMailMarkers } from './markers'
 import { googleSeed } from './seed'
 import { createMeetingCreation } from './meeting-creation'
 import { createPermissionReceipts } from './permission-receipts'
+import { createLocalEventUploads } from './local-event-uploads'
 import type { GoogleSession } from './session'
 import { startGoogleTriggers } from './triggers'
 
@@ -184,11 +185,19 @@ export const googleMain: MainPlugin = {
       notify: (notice) => ctx.notify(notice),
     })
 
+    const { chooseLocalEventFile } = await import('./electron')
+    const localEventUploads = createLocalEventUploads(
+      ctx.userData,
+      createPermissionReceipts(ctx.userData),
+    )
     const capabilities = googleCapabilities({
       accounts,
       mailInvitations,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       permissionReceipts: createPermissionReceipts(ctx.userData),
+      localEventUploads,
+      chooseLocalEventFile,
+      getWindow: ctx.window,
       dataFor,
       dataForSession,
       mailAttention: attention,
@@ -215,6 +224,7 @@ export const googleMain: MainPlugin = {
       stopped = true
       stopTriggers()
       disposeGoogleCapabilities(capabilities)
+      await localEventUploads.dispose()
       await attention.stop()
     }
   },

@@ -26,7 +26,6 @@ import {
 } from './mail-frame'
 import { sanitizeMailHtml } from './mail-html'
 import { useRemoteContent, type RemoteContentIdentity } from './mail-images'
-import { registerMailFrame } from './mail-frames'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
@@ -185,7 +184,6 @@ export function SandboxedHtml({
         palette={palette}
         allowRemoteContent={allowRemoteContent}
         label={label}
-        registerAs={identity.key}
         hintScope={`${activeRemote ?? 'no-vault'}:${activeRemoteRevision}:${identity.key ?? 'anonymous'}:${hintScope}`}
         mailHints={mailHints}
       />
@@ -202,12 +200,6 @@ interface HtmlFrameProps {
   palette: MailPalette
   allowRemoteContent: boolean
   label: string
-  /**
-   * Publish this frame's document under this key, so in-thread find can reach
-   * it (`mail-frames.ts`). `null` for a block with no stable identity,
-   * such as a calendar event description.
-   */
-  registerAs: string | null
   hintScope: string
   mailHints: boolean
 }
@@ -226,7 +218,6 @@ function HtmlFrame({
   palette,
   allowRemoteContent,
   label,
-  registerAs,
   hintScope,
   mailHints,
 }: HtmlFrameProps): React.JSX.Element {
@@ -340,18 +331,13 @@ function HtmlFrame({
     }
     document_.addEventListener('keydown', onFrameKeyDown)
 
-    // Published last: the document is written and wired by this point, so a
-    // searcher that reads the registry never gets a half-built page.
-    const unregister = registerAs === null ? undefined : registerMailFrame(registerAs, document_)
-
     return () => {
       document_.removeEventListener('click', onClick)
       document_.removeEventListener('load', measure, true)
       document_.removeEventListener('keydown', onFrameKeyDown)
       observer.disconnect()
-      unregister?.()
     }
-  }, [frame, html, css, palette, allowRemoteContent, registerAs, mailHints])
+  }, [frame, html, css, palette, allowRemoteContent, mailHints])
 
   // A hidden retained reader keeps its document, but Chromium clears that
   // frame's active Selection when the parent becomes display:none. Remember the
