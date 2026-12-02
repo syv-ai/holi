@@ -9,18 +9,20 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // Holi: status is the icon's colour alone; the text stays the
+      // foreground and the surface the neutral popover (docs/ui-system.md#colour).
       icons={{
         success: (
-          <CircleCheckIcon className="size-4" />
+          <CircleCheckIcon className="size-4 text-success" />
         ),
         info: (
-          <InfoIcon className="size-4" />
+          <InfoIcon className="size-4 text-info" />
         ),
         warning: (
-          <TriangleAlertIcon className="size-4" />
+          <TriangleAlertIcon className="size-4 text-warning" />
         ),
         error: (
-          <OctagonXIcon className="size-4" />
+          <OctagonXIcon className="size-4 text-destructive" />
         ),
         loading: (
           <Loader2Icon className="size-4 animate-spin" />
@@ -30,13 +32,20 @@ const Toaster = ({ ...props }: ToasterProps) => {
         {
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
-          "--normal-border": "var(--border)",
+          // Holi: a floating surface has a shadow and no border of its own.
+          "--normal-border": "transparent",
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+        },
+        // Holi: more room than sonner's 16px. Its stylesheet is unlayered, so
+        // a utility class cannot reach the toast's padding; its `style` can.
+        style: {
+          padding: "calc(var(--spacing) * 4) calc(var(--spacing) * 5)",
+          gap: "calc(var(--spacing) * 2.5)",
         },
       }}
       {...props}

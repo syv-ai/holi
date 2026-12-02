@@ -14,6 +14,7 @@ import { runningPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import type { Move } from '@/lib/tree-actions'
 import { SidebarApps } from './sidebar-apps'
+import { railTooltip } from './rail-tooltip'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
 import { BrandMark } from '@/composites/brand-mark'
@@ -61,7 +62,7 @@ export function AppSidebar({
             <SidebarMenu className="mt-2">
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  tooltip="New document"
+                  tooltip={railTooltip('New document', undefined, 'document.new')}
                   onClick={onNewDocument}
                   aria-label="New document"
                   variant="fill"
@@ -73,7 +74,7 @@ export function AppSidebar({
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  tooltip="Search"
+                  tooltip={railTooltip('Search', undefined, 'search.open')}
                   onClick={onOpenSearch}
                   aria-label="Search"
                   variant="fill"

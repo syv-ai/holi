@@ -12,7 +12,7 @@
  * Keys are glyph strings (`lib/hotkey.ts`): on a Mac `⌘` is Command and `⌃`
  * Control; elsewhere both are Ctrl.
  */
-import { matchShortcutKey } from './hotkey'
+import { hotkeyLabels, matchShortcutKey } from './hotkey'
 
 export type ShortcutGroup =
   'Navigation' | 'Tabs' | 'Split view' | 'Panel' | 'Files' | 'Apps' | 'Help'
@@ -393,6 +393,15 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
 ]
+
+/**
+ * A row's first key as key caps, the way a tooltip shows it (`['⇧', '⌘', 'M']`
+ * on a Mac), or undefined for an id the table has no key for.
+ */
+export function shortcutCaps(id: string, mac: boolean): string[] | undefined {
+  const spec = SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys[0]
+  return spec === undefined ? undefined : hotkeyLabels(spec, mac)
+}
 
 /** Where a key landed, as far as the table cares. */
 export type KeyTarget = 'page' | 'text' | 'terminal'
