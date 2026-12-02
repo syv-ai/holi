@@ -27,9 +27,9 @@ import { SCREENSHOT_DIR } from '../src/main/screenshot-files'
 import type { GoogleAccountsManager } from '../src/plugins/google/main/accounts'
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../src/plugins/google/main/capabilities'
 import { taskCapabilities, TASKS_NAMESPACES } from '../src/plugins/tasks/main/capabilities'
-import { parseTaskFile, taskClaim } from '@holi/shared'
+import { parseTaskFile, taskClaim, vaultRelPath } from '@holi/shared'
 import { MEMBERS_TTL_MS, createMembersCache } from '../src/main/github/members-cache'
-import { withFileLock } from '../src/main/vault/vault-files'
+import { lockPath, withFileLock } from '../src/main/vault/vault-files'
 
 const registry = createCapabilityRegistry()
 /** What `docs.open` asked to show, by vault path. */
@@ -528,7 +528,7 @@ describe('docs CLI writes', () => {
       let release!: () => void
       const locked = new Promise<void>((resolve) => (entered = resolve))
       const gate = new Promise<void>((resolve) => (release = resolve))
-      const editorSave = withFileLock(join(root, path), async () => {
+      const editorSave = withFileLock(await lockPath(root, vaultRelPath(path)), async () => {
         entered()
         await gate
         await writeFile(join(root, path), 'editor save')
@@ -539,9 +539,10 @@ describe('docs CLI writes', () => {
         revision: createHash('sha256').update('base').digest('hex'),
         ...(operation === 'docs.update' ? { body: 'CLI update' } : {}),
       })
+      const stale = expect(mutation).rejects.toThrow(/Stale revision/)
       release()
       await editorSave
-      await expect(mutation).rejects.toThrow(/Stale revision/)
+      await stale
       expect(await readText(join(root, path), 'utf8')).toBe('editor save')
     }
   })

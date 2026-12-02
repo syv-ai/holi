@@ -12,7 +12,11 @@
  * No Electron import: this loads under plain Node like the rest of the plugin.
  */
 import { randomUUID } from 'node:crypto'
-import type { JsonFileStore, Notice } from '../../../../main/plugin-api'
+import {
+  JsonFileUpdateCancelledError,
+  type JsonFileStore,
+  type Notice,
+} from '../../../../main/plugin-api'
 import {
   admit,
   viewOf,
@@ -54,16 +58,11 @@ export function createInbox(deps: InboxDeps): Inbox {
   const empty = (): InboxView => ({ entries: [], unread: 0 })
   const change = async (edit: (file: InboxFile) => InboxFile): Promise<InboxView> => {
     if (!(await enabled())) return empty()
-    try {
-      const file = await deps.store.update(edit, enabled)
-      if (!(await enabled())) return empty()
-      const view = viewOf(file)
-      deps.changed(view)
-      return view
-    } catch (error) {
-      if (!(await enabled())) return empty()
-      throw error
-    }
+    const file = await deps.store.update(edit, enabled)
+    if (!(await enabled())) return empty()
+    const view = viewOf(file)
+    deps.changed(view)
+    return view
   }
 
   return {
@@ -75,13 +74,18 @@ export function createInbox(deps: InboxDeps): Inbox {
       const file = await deps.store.read()
       if (!(await enabled())) return 'disabled'
       if (admit(file, notice, at.getTime(), lastBanner).kind === 'repeat') return 'repeat'
-      await change((current) => {
-        const decision = admit(current, notice, at.getTime(), lastBanner)
-        if (decision.kind === 'repeat') return current
-        outcome.entry = { id: randomUUID(), at: at.toISOString(), ...notice }
-        outcome.banner = decision.banner
-        return withEntry(current, outcome.entry)
-      })
+      try {
+        await change((current) => {
+          const decision = admit(current, notice, at.getTime(), lastBanner)
+          if (decision.kind === 'repeat') return current
+          outcome.entry = { id: randomUUID(), at: at.toISOString(), ...notice }
+          outcome.banner = decision.banner
+          return withEntry(current, outcome.entry)
+        })
+      } catch (error) {
+        if (error instanceof JsonFileUpdateCancelledError) return 'disabled'
+        throw error
+      }
       const { entry, banner } = outcome
       if (!(await enabled())) return 'disabled'
       if (entry === null) return 'repeat'
@@ -100,7 +104,15 @@ export function createInbox(deps: InboxDeps): Inbox {
       const file = await deps.store.read()
       return (await enabled()) ? viewOf(file) : empty()
     },
-    dismiss: (id) => change((file) => withoutEntry(file, id)),
-    seen: () => change((file) => ({ ...file, seen: now().toISOString() })),
+    dismiss: (id) =>
+      change((file) => withoutEntry(file, id)).catch((error: unknown) => {
+        if (error instanceof JsonFileUpdateCancelledError) return empty()
+        throw error
+      }),
+    seen: () =>
+      change((file) => ({ ...file, seen: now().toISOString() })).catch((error: unknown) => {
+        if (error instanceof JsonFileUpdateCancelledError) return empty()
+        throw error
+      }),
   }
 }
