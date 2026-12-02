@@ -148,8 +148,7 @@ describe('activity log — sync engine', () => {
       const sanitize = (text: string) =>
         text
           .replace(/https?:\/\/[^\s'\"]+/g, '[url]')
-          .replace(/(?:\/Users\/|\/private\/|\/tmp\/)[^\s'\"]+/g, '[path]')
-          .replace(/[A-Za-z]:\\[^\s'\"]+/g, '[path]')
+          .replace(/(?:[A-Za-z]:\\|\/)[^\s'\"]+/g, '[path]')
           .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[credential]')
       const details = [
         ...admitted,
