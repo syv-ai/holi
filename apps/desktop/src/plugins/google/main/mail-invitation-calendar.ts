@@ -1495,11 +1495,7 @@ function invitationCopy(
     proof,
     matchesProof: (stored) => stored === proof || matchesCalendarProof(event, stored),
     revision: details.identity,
-    // A verified equal-sequence copy has already proved this exact invitation
-    // revision. It is authoritative for omitted fields too, so Mail prose from
-    // an older revision cannot resurrect details the organizer removed.
-    supersedesMail:
-      !joinOnly && recurrenceId === null && (event.sequence ?? 0) >= details.identity.sequence,
+    supersedesMail: calendarSupersedesMail(event, invitation),
     title: event.summary,
     start: event.start?.date ?? event.start?.dateTime,
     end: event.end?.date ?? event.end?.dateTime,

@@ -1795,23 +1795,6 @@ it('clears mail location and conference details removed by a newer Calendar revi
   })
 })
 
-it('does not restore removed meeting details from superseded mail', async () => {
-  const { state, read } = await rig()
-  state.events.set('primary', [{ ...event(), sequence: 4, location: undefined }])
-  state.messages.push(
-    gmailMessage(
-      'newer-mail-details',
-      100,
-      invite('REQUEST', '', 4).replace(
-        'DESCRIPTION:https://meet.google.com/abc-defg-hij',
-        'DESCRIPTION:Join https://meet.google.com/abc-defg-hij',
-      ),
-    ),
-  )
-
-  expect(await read()).toMatchObject({ location: null, conferenceUrl: null })
-})
-
 it('keeps mail details when a newer DTSTAMP changes material at the same Calendar sequence', async () => {
   const { state, read, respond } = await rig()
   state.events.set('primary', [{ ...event(), location: 'Upstairs' }])
