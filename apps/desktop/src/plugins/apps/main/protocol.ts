@@ -22,7 +22,7 @@ import {
   type ThemeMode,
 } from '@holi/shared'
 import { appLeaseFromHost, bundleFromAppHost } from '../shared/bundle'
-import { mimeFor, readVaultTheme, type PluginScheme } from '../../../main/plugin-api'
+import { readVaultTheme, webMimeFor, type PluginScheme } from '../../../main/plugin-api'
 import { COMMAND_PARAM } from '../shared/commands'
 import { COMMAND_NAME } from '../shared/manifest'
 import { APP_HINTS_JS, BRIDGE_JS, COMMAND_JS } from './bridge-script'
@@ -109,34 +109,6 @@ export async function servableAppFile(
   const abs = appFileAbsPath(vaultRoot, bundle, rel)
   if (abs === null) return null
   return exactPath(vaultRoot, `${bundle}/${vaultRelPath(rel)}`)
-}
-
-/**
- * Content-type for a file inside an app.
- *
- * `mimeFor` is the vault asset map — images and PDFs, because that is all
- * `holi-vault://` ever serves. An app is a web page, so the web types are added
- * *here* rather than there: widening the shared map would make every `.html`
- * anywhere in the vault renderable on the trusted `holi-vault://` origin, which
- * is precisely the reach this scheme exists to avoid.
- */
-const APP_MIME: Record<string, string> = {
-  html: 'text/html; charset=utf-8',
-  htm: 'text/html; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  mjs: 'text/javascript; charset=utf-8',
-  css: 'text/css; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  map: 'application/json; charset=utf-8',
-  woff: 'font/woff',
-  woff2: 'font/woff2',
-  ttf: 'font/ttf',
-}
-
-function appMimeFor(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase() ?? ''
-  return APP_MIME[ext] ?? mimeFor(path)
 }
 
 /** Nothing themed may open a tag. The resolved theme is already whitelisted and
@@ -268,7 +240,7 @@ export const appScheme: PluginScheme = {
       const head = appHeadHtml(theme[parsed.mode], parsed.mode, lease.nonce)
       if (!current()) return new Response(null, { status: 404 })
       return new Response(commandRunnerHtml(head, spec.script), {
-        headers: { 'content-type': appMimeFor('runner.html') },
+        headers: { 'content-type': webMimeFor('runner.html') },
       })
     }
     const abs = await servableAppFile(vault.root, parsed.bundle, parsed.rel)
@@ -289,14 +261,14 @@ export const appScheme: PluginScheme = {
       if (!current()) return new Response(null, { status: 404 })
       const head = appHeadHtml(block, parsed.mode, lease.nonce)
       return new Response(injectAppHead(html, head), {
-        headers: { 'content-type': appMimeFor(abs) },
+        headers: { 'content-type': webMimeFor(abs) },
       })
     }
 
     try {
       const bytes = await readFile(abs)
       if (!current()) return new Response(null, { status: 404 })
-      return new Response(bytes, { headers: { 'content-type': appMimeFor(abs) } })
+      return new Response(bytes, { headers: { 'content-type': webMimeFor(abs) } })
     } catch {
       return new Response(null, { status: 404 })
     }

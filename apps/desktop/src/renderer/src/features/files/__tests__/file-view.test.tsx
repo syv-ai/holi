@@ -34,7 +34,7 @@ import {
 import { editorSelectionAtom } from '@/state/ui-report'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { snapshotAtom } from '@/state/vaults'
-import { FileView, isCoreTextFilePath } from '../file-view'
+import { FileView, initialFileMode, isCoreTextFilePath } from '../file-view'
 import { installHintLayout } from '@/test/host-hint-layout'
 
 test('only paths actually routed to the core text editor are retainable', () => {
@@ -52,6 +52,14 @@ test('only paths actually routed to the core text editor are retainable', () => 
   expect(isCoreTextFilePath('archive.docx', [])).toBe(false)
   expect(isCoreTextFilePath('paper.pdf', [pdfClaim])).toBe(false)
   expect(isCoreTextFilePath('item.custom', [nonViewerClaim])).toBe(true)
+})
+
+test('an html file opens rendered and every other text file as its source', () => {
+  expect(initialFileMode('site/index.html')).toBe('rendered')
+  expect(initialFileMode('site/OLD.HTM')).toBe('rendered')
+  expect(initialFileMode('site/style.css')).toBe('source')
+  expect(initialFileMode('page.mdx')).toBe('source')
+  expect(initialFileMode('extensionless')).toBe('source')
 })
 
 test('an image opens as an image', () => {

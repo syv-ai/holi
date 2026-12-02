@@ -16,10 +16,36 @@ const MIME: Record<string, string> = {
   pdf: 'application/pdf',
 }
 
+const extOf = (path: string): string => path.split('.').pop()?.toLowerCase() ?? ''
+
 /** Content-type from a path's extension; octet-stream when unknown. */
 export function mimeFor(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase() ?? ''
-  return MIME[ext] ?? 'application/octet-stream'
+  return MIME[extOf(path)] ?? 'application/octet-stream'
+}
+
+/**
+ * The types a web page is made of, for the schemes that serve pages into
+ * sandboxed frames (a vault app's `holi-app:`, an html file's `holi-page:`).
+ * Never `holi-vault:`'s: widening `mimeFor` would make every `.html` in the
+ * vault renderable on the trusted `holi-vault://` origin.
+ */
+const WEB_MIME: Record<string, string> = {
+  html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  map: 'application/json; charset=utf-8',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+}
+
+/** `mimeFor`, plus a web page's own types. */
+export function webMimeFor(path: string): string {
+  return WEB_MIME[extOf(path)] ?? mimeFor(path)
 }
 
 /**
