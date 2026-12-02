@@ -300,7 +300,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   from the branch you are on. Have it `git reset --hard <your commit>` first, and bring its
   work back with `git cherry-pick`.
 - Holi edits the stock files in place, and `shadcn add` would overwrite those edits if
-  you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section` and sizes `row`, `field`, `inline`, `media` (document image sizing); `DialogContent`, `PopoverContent`, `HoverCardContent` variant `flush`;
+  you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section`, `ghost-destructive` and sizes `row`, `field`, `inline`, `media` (document image sizing); `DialogContent`, `PopoverContent`, `HoverCardContent` variant `flush`;
   `DialogContent` `size` (the width of a dialog chosen at runtime, and `tall`, a palette's fixed height that `CommandDialog`'s `size` and `CommandList` fill); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents); the destructive `ContextMenuItem` and `DropdownMenuItem` on the neutral focus fill, not a red tint; `FileType`'s `deck`
   extension (a community plugin's presentation), its default `icon` variant (VS Code's Material Icon
   Theme icons, `file-type-icons.ts`) and its `open` folder; `SidebarGroupAction` `placement="inline"`

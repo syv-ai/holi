@@ -130,6 +130,9 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A button that deletes in place** (a toolbar's trash) is `Button` `variant="ghost-destructive"`:
+  the destructive glyph on ghost's neutral hover, so the danger shows before the click and no
+  same-hue tint appears on hover.
 - **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
   its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
   the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
