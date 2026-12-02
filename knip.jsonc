@@ -98,7 +98,13 @@
         "!src/main/vault/seed/vault/once/.holi/settings/theme.css",
       ],
       // The gate self-test and the public MDX fixture consume inert source inputs.
-      "ignore": ["test/fixtures/**", "scripts/fixtures/mdx-external/**"],
+      // Mail's row menu lost its only caller with the old Mail view; the live
+      // list adopts it next, and that change deletes this line.
+      "ignore": [
+        "test/fixtures/**",
+        "scripts/fixtures/mdx-external/**",
+        "src/plugins/google/renderer/thread-menu.tsx",
+      ],
       // plugin-api.ts is the facade plugins import core through. It re-exports
       // more than any one plugin uses today, deliberately.
       "ignoreIssues": {

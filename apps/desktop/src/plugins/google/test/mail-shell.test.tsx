@@ -12,12 +12,10 @@ import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import { MailShell } from '../renderer/mail/mail-shell'
-import { MailView } from '../renderer/mail-view'
 import type { googleCap } from '../renderer/google-cap'
 import { mailCatchUpByVaultAtom } from '../renderer/mail/mail-catch-up'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { resetMailImagesForTests } from '../renderer/mail-images'
-import { resetMailFramesForTests } from '../renderer/mail-frames'
 
 const searchMock = vi.fn()
 const statusMock = vi.fn()
@@ -311,7 +309,6 @@ beforeEach(async () => {
   getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
   await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
   resetMailImagesForTests()
-  resetMailFramesForTests()
   // @ts-expect-error: the preload bridge is not typed onto window in tests.
   window.holi = { openExternal }
 })
@@ -584,10 +581,9 @@ function invitations(
 }
 
 test.each(
-  [
-    { name: 'MailShell', Reader: MailShell, reply: 'Reply all' },
-    { name: 'MailView', Reader: MailView, reply: 'Reply' },
-  ].flatMap((surface) => ([404, 503] as const).map((status) => ({ ...surface, status }))),
+  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
+    ([404, 503] as const).map((status) => ({ ...surface, status })),
+  ),
 )(
   '$name handles continuation metadata $status while a reply is being edited',
   async ({ Reader, reply, status }) => {
@@ -709,10 +705,7 @@ test.each(
 )
 
 test.each(
-  [
-    { name: 'MailShell', Reader: MailShell, reply: 'Reply all' },
-    { name: 'MailView', Reader: MailView, reply: 'Reply' },
-  ].flatMap((surface) =>
+  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
     (['cached delta refresh', 'off-page retry'] as const).map((path) => ({ ...surface, path })),
   ),
 )(
@@ -846,10 +839,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-test.each([
-  { Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 'Reply all' },
-  { Reader: MailView, name: 'MailView', control: 'Refresh mail', reply: 'Reply' },
-])(
+test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 'Reply all' }])(
   '$name keeps healthy rows and honors exact absence when a history scan cannot finish',
   async ({ Reader, control, reply }) => {
     const selected = summary({ hasInvite: true, unread: false, snippet: 'Workshop invitation' })
@@ -952,41 +942,11 @@ test.each([
 )
 
 test.each([
-  {
-    Driver: MailShell,
-    name: 'MailShell',
-    Reader: MailView,
-    reply: 'Reply',
-    control: 'Try again',
-    verdict: 404,
-  },
-  {
-    Driver: MailView,
-    name: 'MailView',
-    Reader: MailShell,
-    reply: 'Reply all',
-    control: 'Refresh mail',
-    verdict: 200,
-  },
-  {
-    Driver: MailShell,
-    name: 'MailShell',
-    Reader: MailView,
-    reply: 'Reply',
-    control: 'Refresh mail',
-    verdict: 503,
-  },
-  {
-    Driver: MailView,
-    name: 'MailView',
-    Reader: MailShell,
-    reply: 'Reply all',
-    control: 'Try again',
-    verdict: 200,
-  },
+  { control: 'Try again', verdict: 404 },
+  { control: 'Refresh mail', verdict: 503 },
 ])(
-  '$name $control recovers history while the other reader checks the continuation thread ($verdict)',
-  async ({ Driver, Reader, reply, control, verdict }) => {
+  '$control recovers history while another reader checks the continuation thread ($verdict)',
+  async ({ control, verdict }) => {
     const started = performance.now()
     const phases: Array<{ name: string; elapsedMs: number }> = []
     const checkpoint = (name: string) => {
@@ -1060,10 +1020,10 @@ test.each([
     render(
       <Provider store={store}>
         <section aria-label="List that refreshes">
-          <Driver />
+          <MailShell />
         </section>
         <section aria-label="Other reader">
-          <Reader />
+          <MailShell />
         </section>
       </Provider>,
     )
@@ -1074,7 +1034,7 @@ test.each([
     await user.click(await reader.findByText(selected.subject))
     await user.click(await reader.findByRole('button', { name: 'Join meeting' }))
     await reader.findByText('Checking invitation link…')
-    await user.click(reader.getByRole('button', { name: reply }))
+    await user.click(reader.getByRole('button', { name: 'Reply all' }))
     const editor = await reader.findByRole('textbox', { name: 'Message' })
     checkpoint('type reply')
     await user.type(editor, 'Keep this unsent reply')
@@ -1154,10 +1114,7 @@ test.each([
   },
 )
 
-test.each([
-  { name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite: true },
-  { name: 'MailView', Reader: MailView, reply: 'Reply', hasInvite: false },
-])(
+test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite: true }])(
   '$name recovers an open invitation after a failed Google account read',
   async ({ Reader, reply, hasInvite }) => {
     searchMock.mockResolvedValue(page([summary({ hasInvite })]))
@@ -1400,10 +1357,7 @@ const workshopThread = {
   messages: thread.messages.map((message) => ({ ...message, hasCalendarPayload: true })),
 }
 
-test.each([
-  { name: 'MailShell', Reader: MailShell },
-  { name: 'MailView', Reader: MailView },
-])(
+test.each([{ name: 'MailShell', Reader: MailShell }])(
   '$name retires a pending occurrence Join when the series response needs a fresh thread read',
   async ({ Reader }) => {
     searchMock.mockResolvedValue(page([summary({ hasInvite: true })]))
