@@ -9,6 +9,7 @@
 import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import type { StatusDef, Task } from '@holi/shared'
 
+import { Button } from '@/components/ui/button'
 import { Frame, FrameHeader, FrameTitle } from '@/components/ui/frame'
 import {
   Kanban,
@@ -36,6 +37,7 @@ interface StatusColumnProps extends Omit<
   inlineAddState: Record<string, InlineAddState>
   onInlineAddStateChange: (status: string, state: InlineAddState) => void
   focused: boolean
+  onClear: (tasks: readonly Task[], column: string) => void
 }
 
 function StatusColumn({
@@ -46,6 +48,7 @@ function StatusColumn({
   inlineAddState,
   onInlineAddStateChange,
   focused,
+  onClear,
   ...props
 }: StatusColumnProps) {
   const isDone = status.category === 'completed'
@@ -73,6 +76,17 @@ function StatusColumn({
             >
               {tasks.length}
             </span>
+            {isDone && tasks.length > 0 ? (
+              <Button
+                type="button"
+                variant="ghost-destructive"
+                size="xs"
+                aria-label={`Clear ${status.name}`}
+                onClick={() => onClear(tasks, status.name)}
+              >
+                Clear
+              </Button>
+            ) : null}
           </div>
         </FrameHeader>
 
@@ -108,6 +122,8 @@ export interface KanbanBoardProps {
   inlineAddState: Record<string, InlineAddState>
   onInlineAddStateChange: (status: string, state: InlineAddState) => void
   focused: boolean
+  /** Ask, then delete a finished column's cards. */
+  onClear: (tasks: readonly Task[], column: string) => void
   /** Scroll is held by the retained planning tab, not the disposable drag surface. */
   scrollPosition: { current: { left: number; top: number } }
 }
@@ -125,6 +141,7 @@ export function KanbanBoard({
   inlineAddState,
   onInlineAddStateChange,
   focused,
+  onClear,
   scrollPosition,
 }: KanbanBoardProps) {
   const scrollAreaRef = useRef<HTMLDivElement>(null)
@@ -179,6 +196,7 @@ export function KanbanBoard({
                 inlineAddState={inlineAddState}
                 onInlineAddStateChange={onInlineAddStateChange}
                 focused={focused}
+                onClear={onClear}
               />
             ))}
           </KanbanBoardPrimitive>

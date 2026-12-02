@@ -42,6 +42,7 @@ the [command menu](command-palette.md) (⌘K).
   A row's menu offers Open to the side. The plugin's `tabLook` gives the name, status
   dot and mark; views paint no ground of their own over the window's glass.
 - **The bottom destination bar** is icon-only and wraps onto more rows when needed:
+  **Front page** first ([home](home.md); ⌘-click opens it beside), then
   **Mail, Calendar, Board, Apps, Meetings**, omitting unavailable features. Tooltips
   and accessible names retain each destination's label; positive unread or due counts
   remain visible, with no zero badges. A count sits on its icon's top-right corner in
