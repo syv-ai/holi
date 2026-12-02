@@ -86,7 +86,6 @@ export interface ClaimDecoration {
 export interface ClaimCreate {
   id: string
   label: string
-  icon: IconGlyph
   /** What its name field says while empty. */
   placeholder: string
   /** The New menu asks for the name first, in a field that says
