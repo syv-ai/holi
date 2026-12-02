@@ -158,75 +158,73 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
   })
 
   it('keeps startup defaults frosted and opaque outside macOS', () => {
-    expect(mac['--glass-chrome']).toBe('90%')
-    expect(mac['--glass-view']).toBe('95%')
+    expect(mac['--glass-ground']).toBe('95%')
     expect(token(':root', '--background')).toBe('oklch(1 0 0)')
-    expect(css).toMatch(/\[data-platform='mac'\][\s\S]*?--glass-chrome:/)
-    expect(declarations(':root')['--glass-chrome']).toBeUndefined()
+    expect(css).toMatch(/\[data-platform='mac'\][\s\S]*?--glass-ground:/)
+    expect(declarations(':root')['--glass-ground']).toBeUndefined()
   })
 
   it('keeps supporting theme surfaces opaque in both themes and Solid glass fully opaque', () => {
     for (const theme of [light, dark]) {
-      for (const name of ['--background', '--card', '--popover', '--sidebar', '--accent']) {
+      for (const name of ['--background', '--card', '--popover', '--accent']) {
         expect(theme[name], name).toMatch(/^oklch\([\d.]+\s+[\d.]+\s+[\d.]+\)$/)
       }
     }
-    expect(solid['--glass-chrome']).toBe('100%')
-    expect(solid['--glass-view']).toBe('100%')
+    // The sidebar is the page's ground, so it is opaque wherever the page is.
+    expect(light['--sidebar']).toBe('var(--background)')
+    expect(dark['--sidebar']).toBeUndefined()
+    expect(solid['--glass-ground']).toBe('100%')
     expect(darkSolid['--muted-foreground']).toBe('oklch(0.8 0 0)')
     expect(css).toMatch(
-      /\[data-platform='mac'\] \[data-slot='sidebar'\],[\s\S]*?background: color-mix\(in oklab, var\(--sidebar\) var\(--glass-chrome\), transparent\);/,
+      /\[data-platform='mac'\] \[data-slot='sidebar'\],[\s\S]*?background: color-mix\(in oklab, var\(--sidebar\) var\(--glass-ground\), transparent\);/,
     )
     expect(css).toMatch(
-      /\[data-platform='mac'\] main:not\(\[data-glass-ground\] \*\),[\s\S]*?background: color-mix\(in oklab, var\(--background\) var\(--glass-view\), transparent\);/,
+      /\[data-platform='mac'\] main:not\(\[data-glass-ground\] \*\),[\s\S]*?background: color-mix\(in oklab, var\(--background\) var\(--glass-ground\), transparent\);/,
     )
   })
 
   const modes = ['Solid', 'Frosted', 'Clear'] as const
   const themes = ['light', 'dark'] as const
-  const surfaces = ['chrome', 'main'] as const
   const backdrops = ['black', 'white'] as const
 
   for (const theme of themes) {
     for (const mode of modes) {
-      for (const surface of surfaces) {
-        it(`${theme} ${mode} ${surface} text clears AA over black and white`, () => {
-          const darkTheme = theme === 'dark'
-          const modeCss = mode === 'Clear' ? clear : mode === 'Solid' ? solid : {}
-          const themeCss = darkTheme ? dark : light
-          const glassTheme = darkTheme ? darkMac : mac
-          const colorSelector = darkTheme && mode === 'Solid' ? darkSolid : undefined
-          const ink = colorSelector
-            ? token(
-                "[data-platform='mac'][data-theme='dark'][data-glass='solid']",
-                '--muted-foreground',
-              )
-            : mode === 'Solid'
-              ? token("[data-platform='mac'][data-glass='solid']", '--muted-foreground')
-              : glassTheme['--muted-foreground']
-          if (!ink) throw new Error(`Missing muted foreground for ${theme}/${mode}`)
-          const alphaName = surface === 'chrome' ? '--glass-chrome' : '--glass-view'
-          const alphaValue = modeCss[alphaName] ?? mac[alphaName]
-          if (!alphaValue) throw new Error(`Missing ${alphaName}`)
-          const alpha = percentage(alphaValue)
-          const surfaceColor = themeCss[surface === 'chrome' ? '--sidebar' : '--background']
-          if (!surfaceColor) throw new Error(`Missing ${surface} color for ${theme}`)
-          const foreground = oklch(ink)
-          const ground = oklch(surfaceColor)
-          const ratios = backdrops.map((backdrop) => {
-            const compositedSurface = composite(
-              ground,
-              backdrop === 'black' ? [0, 0, 0] : [1, 1, 1],
-              alpha,
+      // The chrome and the view share one ground, so one check covers both.
+      it(`${theme} ${mode} text clears AA over black and white`, () => {
+        const darkTheme = theme === 'dark'
+        const modeCss = mode === 'Clear' ? clear : mode === 'Solid' ? solid : {}
+        const themeCss = darkTheme ? dark : light
+        const glassTheme = darkTheme ? darkMac : mac
+        const colorSelector = darkTheme && mode === 'Solid' ? darkSolid : undefined
+        const ink = colorSelector
+          ? token(
+              "[data-platform='mac'][data-theme='dark'][data-glass='solid']",
+              '--muted-foreground',
             )
-            return contrast(foreground, compositedSurface)
-          })
-          expect(
-            Math.min(...ratios),
-            `${theme}/${mode}/${surface}: ${ratios.join(', ')}`,
-          ).toBeGreaterThanOrEqual(4.5)
+          : mode === 'Solid'
+            ? token("[data-platform='mac'][data-glass='solid']", '--muted-foreground')
+            : glassTheme['--muted-foreground']
+        if (!ink) throw new Error(`Missing muted foreground for ${theme}/${mode}`)
+        const alphaValue = modeCss['--glass-ground'] ?? mac['--glass-ground']
+        if (!alphaValue) throw new Error('Missing --glass-ground')
+        const alpha = percentage(alphaValue)
+        const surfaceColor = themeCss['--background']
+        if (!surfaceColor) throw new Error(`Missing ground color for ${theme}`)
+        const foreground = oklch(ink)
+        const ground = oklch(surfaceColor)
+        const ratios = backdrops.map((backdrop) => {
+          const compositedSurface = composite(
+            ground,
+            backdrop === 'black' ? [0, 0, 0] : [1, 1, 1],
+            alpha,
+          )
+          return contrast(foreground, compositedSurface)
         })
-      }
+        expect(
+          Math.min(...ratios),
+          `${theme}/${mode}: ${ratios.join(', ')}`,
+        ).toBeGreaterThanOrEqual(4.5)
+      })
     }
   }
 
@@ -244,8 +242,9 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
     expect(fillAlphas).toEqual([0.1, 0.12])
     for (const theme of [light, dark]) {
       const ink = oklch(theme['--foreground']!)
-      const ground = oklch(theme['--sidebar']!)
-      for (const glassAlpha of [1, 0.9, 0.82]) {
+      const ground = oklch(theme['--background']!)
+      const glassAlphas = [solid, mac, clear].map((mode) => percentage(mode['--glass-ground']!))
+      for (const glassAlpha of glassAlphas) {
         for (const alpha of fillAlphas) {
           for (const backdrop of [black, white]) {
             const glassGround = composite(ground, backdrop, glassAlpha)
@@ -277,11 +276,11 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
       const themeCss = darkTheme ? dark : light
       const glassTheme = darkTheme ? darkMac : mac
       const foreground = oklch(themeCss['--foreground']!)
-      const sidebar = oklch(themeCss['--sidebar']!)
+      const sidebar = oklch(themeCss['--background']!)
 
       for (const mode of modes) {
         const modeCss = mode === 'Clear' ? clear : mode === 'Solid' ? solid : {}
-        const alpha = percentage(modeCss['--glass-chrome'] ?? mac['--glass-chrome']!)
+        const alpha = percentage(modeCss['--glass-ground'] ?? mac['--glass-ground']!)
         expect(glassTheme['--muted-foreground']).toBeDefined()
         for (const backdrop of backdrops) {
           const glassGround = composite(sidebar, backdrop, alpha)
@@ -297,7 +296,7 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
 
   it('grounds the rendered Last turn drawer with the shared glass ground', () => {
     expect(css).toMatch(
-      /\[data-platform='mac'\] \[data-drawer\]\[data-glass-ground\]:not\(main \*\) \{\s*background: color-mix\(in oklab, var\(--background\) var\(--glass-view\), transparent\);/,
+      /\[data-platform='mac'\] \[data-drawer\]\[data-glass-ground\]:not\(main \*\) \{\s*background: color-mix\(in oklab, var\(--background\) var\(--glass-ground\), transparent\);/,
     )
     expect(css).toMatch(
       /\[data-platform='mac'\] \[data-drawer\]\[data-glass-ground\] \{\s*background: transparent;/,
@@ -311,7 +310,10 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
     const white: RGB = [1, 1, 1]
     for (const theme of [light, dark]) {
       const drawerInk = oklch(theme === dark ? darkDrawerGlass! : drawerGlass!)
-      for (const alpha of [percentage(mac['--glass-view']!), percentage(clear['--glass-view']!)]) {
+      for (const alpha of [
+        percentage(mac['--glass-ground']!),
+        percentage(clear['--glass-ground']!),
+      ]) {
         for (const backdrop of [black, white]) {
           const ground = composite(oklch(theme['--background']!), backdrop, alpha)
           expect(contrast(drawerInk, ground)).toBeGreaterThanOrEqual(4.5)

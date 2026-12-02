@@ -79,7 +79,8 @@ counts or aligns is `tabular-nums`; a path, a slug or a code is Geist Mono.
 
 **Text picks a type role, not a size.** Six `@utility` roles in `index.css` set size, weight and
 colour together: `type-title` (a view's or dialog's name), `type-heading` (a section in a view),
-`type-eyebrow` (a section's name above its rows: Files, Sessions), `type-body`, `type-label`
+`type-eyebrow` (a section's name above its rows: Files, Sessions; stock `SidebarGroupLabel`
+takes it as `variant="eyebrow"`), `type-body`, `type-label`
 (secondary text in a row, a field's label) and `type-caption` (meta: a time, a size). Hand-assembling
 `text-xs font-medium text-muted-foreground` is how the app came to have a dozen near-identical
 captions. Exceptions, each with its reason:
@@ -100,9 +101,10 @@ distinct `destructive-foreground` text token. A neutral badge uses `secondary`. 
 ### Window
 
 **On macOS the window is glass** (`main/liquid-glass.ts`): the root, body and shadcn's sidebar
-wrapper paint no ground, and the sidebar and title band tint themselves by the vault's
-Transparency choice (`state/window-glass.ts`, `data-glass`, `--glass-chrome`, `--glass-view` in
-`index.css`). A new full-screen ground that should carry that tint once marks itself
+wrapper paint no ground, and the sidebar, title band and view lay one ground over it, the
+page's colour at the strength the vault's Transparency asks (`state/window-glass.ts`,
+`data-glass`, `--glass-ground` in `index.css`). The sidebar is flat with the page at every
+level: `--sidebar` is `--background`. A new full-screen ground that should carry that tint once marks itself
 `data-glass-ground`.
 
 ## Focus
@@ -134,6 +136,9 @@ would only fight them.
   key that runs it) and a `body` status line. A rich tip passes `aria-label` with the sentence a
   screen reader should hear, as the sidebar's rail buttons do (`railTooltip` in
   `features/sidebar/rail-tooltip.ts`).
+- **A rail icon** (`SidebarMenuButton size="rail"`) is muted at rest and, under the pointer, grows
+  a little and brightens (`motion-respond`, transform and colour), settling back on leave. Its count
+  (`SidebarMenuBadge placement="rail"`) sits on the icon's top-right corner in the brand's fill.
 - **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
   (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
   speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it

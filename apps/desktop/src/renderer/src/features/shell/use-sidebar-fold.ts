@@ -43,9 +43,9 @@ function writeSidebarWidth(width: number): void {
  * band's lead on their elements directly, and React state (`sidebarOpen`,
  * `sidebarWidth`) catches up once the motion has finished.
  *
- * An app in front (`app`: Mail, Calendar) folds the files to the rail, unless
- * this machine's `foldSidebarForApps` is off; leaving it for any other tab
- * gives them back as they were.
+ * An app in front (`app`: Mail, Calendar) folds the files to the rail when
+ * this machine's `foldSidebarForApps` is on (off by default); leaving it for
+ * any other tab gives them back as they were.
  *
  * The width a person drags to is this machine's: it is saved when the drag
  * ends and is the panel's starting width on the next load.
