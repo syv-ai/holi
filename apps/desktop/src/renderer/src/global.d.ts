@@ -27,6 +27,9 @@ declare global {
         /** The files someone else changed since this person last looked,
          *  whole, on every change. */
         onUnread(cb: (event: { remote: string; paths: string[] }) => void): () => void
+        /** GitHub named more of the vault's commit authors: the activity
+         *  feed's faces changed though its commits did not. */
+        onCommitAuthors(cb: (event: { remote: string }) => void): () => void
         /**
          * Main is quitting and wants the buffer on disk before it commits.
          * Freeze editors and write every dirty buffer, then acknowledge the

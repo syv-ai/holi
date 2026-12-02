@@ -250,6 +250,12 @@ function commitMessage(paths: string[]): string {
   return paths.length === 1 ? `Update ${paths[0]}` : `Update ${paths.length} files`
 }
 
+/** Whether a subject is one `commitMessage` writes: an autosave of what the
+ *  person typed, rather than a commit someone (or an agent) worded. */
+export function isAutosaveSubject(subject: string): boolean {
+  return /^Update \S/.test(subject)
+}
+
 /** @public exported for its test */
 export async function openActiveVault(args: {
   remote: string

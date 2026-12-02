@@ -167,6 +167,29 @@ export const EDITOR_FONT_STACKS: Readonly<Record<EditorFont, string>> = Object.f
   serif: 'ui-serif, Georgia, Cambria, "Times New Roman", serif',
 })
 
+/**
+ * A setting both files answer apart: the vault's in `app.yaml`, this
+ * machine's in `app.local.yaml`, each `null` where its file is silent.
+ * Kept apart rather than merged, so either can be shown and reset, and the
+ * vault's still answers when this machine's no longer can (a file deleted).
+ */
+export interface SettingLayers {
+  vault: string | null
+  user: string | null
+}
+
+/** The day's note as a front page: resolved when it opens, since its path
+ *  changes every day. No tab has this key (`holi:` keys name a known view). */
+export const DAILY_FRONT_PAGE = 'holi:daily'
+
+/** What a view's key may look like in a file: text on one line, of a sane
+ *  length. Whether it opens anything is the renderer's question. */
+const isViewValue = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 1024 &&
+  !/[\u0000-\u001f\u007f]/.test(value)
+
 /** What `app.yaml` and `app.local.yaml` answer: core's own settings. */
 export interface ResolvedAppSettings {
   agentInbox: boolean
@@ -190,6 +213,8 @@ export interface ResolvedAppSettings {
   foldSidebarForApps: boolean
   /** Warn before closing an entry that contains a split view. */
   confirmCloseSplitTabs: boolean
+  /** What the vault opens on, the vault's and this machine's apart. */
+  frontPage: SettingLayers
   hooks: VaultHooks
   maxCommittedFileBytes: number
   /** Whether Holi brings a release's newer skills and hooks in when the vault
@@ -285,6 +310,11 @@ export function resolveAppSettings(
       out[setting.key] = mergeFlags(setting, files, warnings)
       continue
     }
+    if (setting.type.kind === 'view') {
+      const [vault, user] = files.map((file) => readLayer(setting.key, file, warnings))
+      out[setting.key] = { vault: vault ?? null, user: user ?? null }
+      continue
+    }
     const raw = pick(files, setting.key)
     if (raw === undefined) {
       // A fresh object per read: the defaults are frozen and shared, and a
@@ -304,6 +334,15 @@ export function resolveAppSettings(
   }
 
   return { ...(out as Omit<ResolvedAppSettings, 'warnings'>), warnings }
+}
+
+/** One file's answer for a `view` setting: its key, or null when it says
+ *  nothing or something unreadable. */
+function readLayer(key: string, file: Record<string, unknown>, warnings: string[]): string | null {
+  if (!(key in file) || file[key] === null) return null
+  if (isViewValue(file[key])) return file[key]
+  warnings.push(`dropped "${key}": expected a view's key, got ${JSON.stringify(file[key])}`)
+  return null
 }
 
 /** A default, detached from the frozen shared object. Only the flags block is
@@ -347,6 +386,8 @@ export type VaultSettingControl =
     }
   /** A switch per installed plugin, which only the renderer knows. */
   | { kind: 'plugins' }
+  /** Something to open, from the vault's files and views. */
+  | { kind: 'view' }
 
 /** A key a setting in `app.yaml` can have: every setting the resolver answers, each
  *  with a row in the settings tab. A superset of what the ritual asks
@@ -367,6 +408,7 @@ export type VaultSettingKey =
   | 'gridArcade'
   | 'foldSidebarForApps'
   | 'confirmCloseSplitTabs'
+  | 'frontPage'
   | 'maxCommittedFileBytes'
   | 'autoUpdateSkills'
 
@@ -436,6 +478,13 @@ export type SettingType =
    * or one this machine added, which the agent checks against its harnesses.
    */
   | { kind: 'agent'; options: readonly VaultSettingOption[] }
+  /**
+   * Something Holi opens: a tab's key as the shell keeps it
+   * (docs/features/tabs-panes.md), or `DAILY_FRONT_PAGE`. **Answered per file,
+   * not merged**: the resolved value is `SettingLayers`, and a write of `null`
+   * removes the key from its file.
+   */
+  | { kind: 'view' }
 
 /**
  * One setting, declared once.
@@ -668,6 +717,20 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     section: 'appearance',
   },
   {
+    key: 'frontPage',
+    label: 'Front page',
+    explanation:
+      'What the vault opens on: a note, a file, the daily note, the board or an app. Yours comes before the vault’s; with neither, it opens on a New tab.',
+    type: { kind: 'view' },
+    default: Object.freeze({ vault: null, user: null }),
+    // A row writes the file it is asked to: the vault's default to the
+    // committed one, yours to this one. An unaddressed write is yours.
+    target: 'local',
+    askedAtBirth: false,
+    whereToChange: `The vault's in ${SETTINGS_FILE}, yours in ${SETTINGS_LOCAL_FILE}`,
+    section: 'general',
+  },
+  {
     key: 'editorFont',
     label: 'Notes are set in',
     explanation:
@@ -848,6 +911,8 @@ function controlFor(type: SettingType): VaultSettingControl {
       return { kind: 'toggle' }
     case 'flags':
       return { kind: 'group', toggles: type.flags }
+    case 'view':
+      return { kind: 'view' }
     // enum and number are both "pick one of these", and differ only in
     // what ELSE is legal, which is the validator's business, not the control's.
     default:
@@ -891,6 +956,11 @@ function readValue(
       return isAgentId(value)
         ? { ok: true, value }
         : { ok: false, expected: "an agent's id: lowercase letters, digits and dashes" }
+    // `null` is a write's "unset": the key leaves its file.
+    case 'view':
+      return value === null || isViewValue(value)
+        ? { ok: true, value }
+        : { ok: false, expected: "a view's key" }
   }
 }
 

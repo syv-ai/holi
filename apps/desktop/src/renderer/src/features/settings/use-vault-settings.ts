@@ -19,6 +19,7 @@ import { toast } from 'sonner'
 import {
   VAULT_SETTING_DESCRIPTORS,
   type ResolvedVaultSettings,
+  type SettingTarget,
   type VaultSettingKey,
 } from '@holi/shared'
 
@@ -26,7 +27,13 @@ import { trpc } from '@/lib/trpc'
 import { activeVaultSettingsAtom, loadVaultSettingsAtom, vaultSettingsAtom } from '@/state/settings'
 import { activeRemoteAtom } from '@/state/vaults'
 
-export type SettingsWrite = (key: VaultSettingKey | 'plugins', value: unknown) => Promise<void>
+/** Write one setting to its own file, or to `target` for a setting either
+ *  file answers apart (a front page: yours, or the vault's). */
+export type SettingsWrite = (
+  key: VaultSettingKey | 'plugins',
+  value: unknown,
+  target?: SettingTarget,
+) => Promise<void>
 
 export function useVaultSettings(): {
   /** `null` until the open vault's settings are read, never another vault's. */
@@ -54,12 +61,21 @@ export function useSettingsWrite(): SettingsWrite {
   const load = useSetAtom(loadVaultSettingsAtom)
 
   return useCallback<SettingsWrite>(
-    async (key, value) => {
+    async (key, value, to) => {
       if (remote === null || resolved === null) return
-      const target = VAULT_SETTING_DESCRIPTORS.find((d) => d.key === key)?.target ?? 'committed'
-      // The plugins row answers for the vault's half of its resolved value.
+      const descriptor = VAULT_SETTING_DESCRIPTORS.find((d) => d.key === key)
+      const target = to ?? descriptor?.target ?? 'committed'
+      // The plugins row answers for the vault's half of its resolved value,
+      // a view's write for its own file's half.
       const optimistic =
-        key === 'plugins' ? { ...resolved.plugins, vault: value as Record<string, boolean> } : value
+        key === 'plugins'
+          ? { ...resolved.plugins, vault: value as Record<string, boolean> }
+          : descriptor?.control.kind === 'view'
+            ? {
+                ...(resolved[key as keyof ResolvedVaultSettings] as object),
+                [target === 'local' ? 'user' : 'vault']: value,
+              }
+            : value
       setCached({ remote, settings: { ...resolved, [key]: optimistic } })
       const patch = JSON.stringify({ [key]: value })
       try {

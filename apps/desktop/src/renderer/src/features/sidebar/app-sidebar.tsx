@@ -15,6 +15,7 @@ import { activeRemoteAtom } from '@/state/vaults'
 import { activeSurfaceIdAtom } from '@/state/surfaces'
 import type { Move } from '@/lib/tree-actions'
 import { SidebarApps } from './sidebar-apps'
+import { FrontPageButton } from './front-page-button'
 import { railTooltip } from './rail-tooltip'
 import { FilesSection } from './files-section'
 import { AccountMenu } from './account-menu'
@@ -35,6 +36,7 @@ export function AppSidebar({
   onToggle,
   activeApp,
   onOpenApp,
+  onOpenFrontPage,
 }: {
   /** The open tab: a vault path, or the board. */
   activeId: string | null
@@ -48,6 +50,8 @@ export function AppSidebar({
   onToggle: () => void
   activeApp: string | null
   onOpenApp: (id: string) => void
+  /** The front page forward, or beside what is in front (`useFrontPage`). */
+  onOpenFrontPage: (beside: boolean) => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
   const activeAgentTabId = useAtomValue(activeSurfaceIdAtom('agent'))
@@ -95,6 +99,7 @@ export function AppSidebar({
         </SidebarContent>
         <SidebarFooter>
           <SidebarApps
+            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
             activeId={activeId}
             activeApp={activeApp}
             onOpen={onOpen}
@@ -171,6 +176,7 @@ export function AppSidebar({
       </SidebarContent>
       <SidebarFooter>
         <SidebarApps
+          lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
           activeId={activeId}
           activeApp={activeApp}
           onOpen={onOpen}

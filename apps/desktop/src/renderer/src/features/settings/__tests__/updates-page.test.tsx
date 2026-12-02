@@ -2,7 +2,8 @@
  * Settings → Updates: a release's notes open formatted, the open vault's
  * skills say where they stand and update on request, Update skills
  * automatically is the vault's committed setting, and the account menu
- * offers the update while there is one, with a dot on the avatar.
+ * offers the update while there is one, with a dot on the avatar that only a
+ * ready update earns.
  */
 import { VAULT_SETTING_DEFAULTS, type ResolvedVaultSettings } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
@@ -144,7 +145,7 @@ test('the account menu offers the update, with a dot on the avatar', async () =>
     </Provider>,
   )
   const trigger = await screen.findByRole('button', {
-    name: 'Open account menu, an update to look at',
+    name: 'Open account menu, an update ready',
   })
   expect(document.querySelector('[data-update-dot]')).not.toBeNull()
   await user.click(trigger)
@@ -154,4 +155,27 @@ test('the account menu offers the update, with a dot on the avatar', async () =>
   await user.click(trigger)
   expect(await screen.findByRole('menuitem', { name: /Restart to update/ })).toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: /Update skills/ })).toBeNull()
+})
+
+test('a skills offer alone is in the menu but puts no dot on the avatar', async () => {
+  // The test above put the offer off with Not now.
+  window.localStorage.clear()
+  const user = userEvent.setup()
+  const store = setup()
+  store.set(updateStatusAtom, {
+    ...store.get(updateStatusAtom)!,
+    state: 'idle',
+    availableVersion: null,
+  })
+  render(
+    <Provider store={store}>
+      <SidebarProvider>
+        <AccountMenu />
+      </SidebarProvider>
+    </Provider>,
+  )
+  await user.click(await screen.findByRole('button', { name: 'Open account menu' }))
+  expect(await screen.findByRole('menuitem', { name: /Update skills/ })).toBeInTheDocument()
+  expect(document.querySelector('[data-update-dot]')).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: /Restart to update/ })).toBeNull()
 })
