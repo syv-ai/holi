@@ -60,6 +60,7 @@ export function createUpdater(deps: {
   let cancellationToken: { cancel(): void } | null = null
   let installChannel: UpdateChannel | null = null
   let activeOperations = 0
+  const operations = new Set<Promise<unknown>>()
   let initialized = false
 
   const apply = (event: UpdateEvent): void => {
@@ -94,6 +95,8 @@ export function createUpdater(deps: {
       }
     })()
     operation = active
+    operations.add(active)
+    void active.finally(() => operations.delete(active))
     await active
     return status
   }
@@ -199,24 +202,30 @@ export function createUpdater(deps: {
         }
       })()
       operation = active
+      operations.add(active)
+      void active.finally(() => operations.delete(active))
       await active
       return status
     },
     async installOnQuit() {
-      await initialization
       if (!status.supported || status.state !== 'ready' || installChannel !== status.channel)
         return false
-      // An install started in the renderer can be waiting for this same quit
-      // coordinator. Treat installing as a feed lock, not terminal ownership:
-      // the ordinary quit takes over after draining feeds and its teardown.
-      await channelQueue
-      await operation
-      if (installHandoff) return true
-      if (switching || status.state !== 'ready' || installChannel !== status.channel) return false
+      // Lock before draining: feed events can announce another ready update
+      // while an earlier check is still settling.
       installing = true
-      // macOS returns before native staging finishes. Keep feed operations
-      // frozen after the call; a synchronous failure releases the lock above.
-      return quitAndInstall()
+      await initialization
+      await channelQueue
+      await drainOperations()
+      if (installHandoff) return true
+      if (switching || status.state !== 'ready' || installChannel !== status.channel) {
+        installing = false
+        return false
+      }
+      // macOS returns before native staging finishes. A synchronous installer
+      // failure opens a notice that owns the eventual quit, so keep terminal
+      // ownership with that notice rather than falling through to app.quit.
+      quitAndInstall()
+      return true
     },
     async install() {
       if (!status.supported || installing || status.state !== 'ready') return false
@@ -225,7 +234,7 @@ export function createUpdater(deps: {
       installing = true
       try {
         await channelQueue
-        await operation
+        await drainOperations()
         if (switching || status.state !== 'ready' || installChannel !== status.channel) return false
 
         // The person clicked "Restart to update": that is the confirmation.
@@ -264,6 +273,10 @@ export function createUpdater(deps: {
       // The updater's own listeners stay for a downloaded update's explicit
       // quit-and-install path.
     },
+  }
+
+  async function drainOperations(): Promise<void> {
+    while (operations.size > 0) await Promise.all([...operations])
   }
 
   async function switchChannel(channel: UpdateChannel): Promise<UpdateStatus> {
