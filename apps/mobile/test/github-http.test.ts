@@ -33,6 +33,54 @@ function nativeDouble(
 }
 
 describe('native GitHub HTTP', () => {
+  it('passes the canonical validated endpoint to native URL parsing', async () => {
+    let sentUrl: string | undefined
+    const http = createGitHubHttp(async ({ url }) => {
+      sentUrl = url
+      return response(200, {})
+    })
+    await http.deviceAuth(` ${deviceUrl}\n`, {
+      method: 'POST',
+      headers: {},
+      body: '',
+      signal: signal(),
+    })
+    expect(sentUrl).toBe(deviceUrl)
+  })
+
+  it('does not expose native errors that imitate adapter messages', async () => {
+    const nativeError = new Error('Invalid GitHub response', { cause: 'synthetic-secret' })
+    const http = createGitHubHttp(async () => {
+      throw nativeError
+    })
+    const error = await http
+      .deviceAuth(deviceUrl, {
+        method: 'POST',
+        headers: {},
+        body: '',
+        signal: signal(),
+      })
+      .catch((failure: unknown) => failure)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBe(nativeError)
+    expect((error as Error).cause).toBeUndefined()
+  })
+
+  it('treats response headers as wire values rather than object properties', async () => {
+    const http = createGitHubHttp(async () => response(200, {}, { CONSTRUCTOR: 'wire-value' }))
+    const result = await http.deviceAuth(deviceUrl, {
+      method: 'POST',
+      headers: {},
+      body: '',
+      signal: signal(),
+    })
+    expect(result.headers.get('constructor')).toBe('wire-value')
+    expect(result.headers.has('toString')).toBe(false)
+    expect(result.headers.get('toString')).toBeNull()
+    expect(result.headers.has('__proto__')).toBe(false)
+    expect(result.headers.get('__proto__')).toBeNull()
+  })
+
   it('runs device authorization and token exchange through native HTTP', async () => {
     const calls: Parameters<NativeRequest>[0][] = []
     const http = createGitHubHttp(

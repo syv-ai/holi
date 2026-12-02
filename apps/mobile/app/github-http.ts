@@ -11,7 +11,7 @@ const LOGIN = 'https://github.com'
 const TIMEOUT = 20_000
 const rejected = () => new Error('Unsupported GitHub request')
 
-function permitted(raw: string, method: 'GET' | 'POST'): void {
+function permitted(raw: string, method: 'GET' | 'POST'): string {
   let url: URL
   try {
     url = new URL(raw)
@@ -26,7 +26,7 @@ function permitted(raw: string, method: 'GET' | 'POST'): void {
     !url.search &&
     (url.pathname === '/login/device/code' || url.pathname === '/login/oauth/access_token')
   )
-    return
+    return url.href
   if (
     method === 'GET' &&
     url.origin === API &&
@@ -39,7 +39,7 @@ function permitted(raw: string, method: 'GET' | 'POST'): void {
     url.searchParams.getAll('page').length <= 1 &&
     (!url.searchParams.has('page') || /^[1-9]\d*$/.test(url.searchParams.get('page') ?? ''))
   )
-    return
+    return url.href
   throw rejected()
 }
 
@@ -54,7 +54,7 @@ export function createGitHubHttp(request: NativeRequest): {
     body: string | undefined,
     signal: Signal,
   ) => {
-    permitted(url, method)
+    const endpoint = permitted(url, method)
     if (signal.aborted) throw new Error('GitHub request cancelled')
     let listener: (() => void) | undefined
     let rejectAbort!: (error: Error) => void
@@ -67,7 +67,7 @@ export function createGitHubHttp(request: NativeRequest): {
     const pending = Promise.resolve().then(() => {
       if (signal.aborted) throw new Error('GitHub request cancelled')
       return request({
-        url,
+        url: endpoint,
         method,
         headers,
         ...(body === undefined ? {} : { content: body }),
@@ -79,18 +79,19 @@ export function createGitHubHttp(request: NativeRequest): {
     try {
       const response = await Promise.race([pending, aborted])
       if (signal.aborted) throw new Error('GitHub request cancelled')
-      const normalized: Record<string, string> = {}
+      const normalized = new Map<string, string>()
       for (const [key, value] of Object.entries(response.headers ?? {})) {
         const name = key.toLowerCase()
         const text = Array.isArray(value) ? value.join(', ') : value
-        normalized[name] = normalized[name] ? `${normalized[name]}, ${text}` : text
+        const previous = normalized.get(name)
+        normalized.set(name, previous === undefined ? text : `${previous}, ${text}`)
       }
       return {
         status: response.statusCode,
         ok: response.statusCode >= 200 && response.statusCode < 300,
         headers: {
-          get: (name: string) => normalized[name.toLowerCase()] ?? null,
-          has: (name: string) => name.toLowerCase() in normalized,
+          get: (name: string) => normalized.get(name.toLowerCase()) ?? null,
+          has: (name: string) => normalized.has(name.toLowerCase()),
         },
         json: async () => {
           if (signal.aborted) throw new Error('GitHub request cancelled')
@@ -107,10 +108,8 @@ export function createGitHubHttp(request: NativeRequest): {
           return value
         },
       }
-    } catch (error) {
+    } catch {
       if (signal.aborted) throw new Error('GitHub request cancelled')
-      if (error instanceof Error && error.message === 'GitHub redirect refused') throw error
-      if (error instanceof Error && error.message === 'Invalid GitHub response') throw error
       throw new Error('GitHub network request failed')
     } finally {
       if (listener) signal.removeEventListener('abort', listener)
