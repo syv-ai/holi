@@ -38,8 +38,10 @@ export function SaveStatus({
       <TooltipTrigger asChild>
         <span
           data-save-status={kind}
+          tabIndex={0}
+          aria-label={label}
           className={cn(
-            'flex size-7 shrink-0 items-center justify-center',
+            'flex size-7 shrink-0 items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-ring',
             kind === 'error' ? 'text-destructive' : 'text-muted-foreground',
           )}
         >
