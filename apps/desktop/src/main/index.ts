@@ -227,6 +227,15 @@ function bringForward(win: BrowserWindow): void {
   win.focus()
 }
 
+/** The title band's height: `h-11` on the header in
+ *  `renderer/src/features/shell/title-bar.tsx`. Change the two together. */
+const TITLE_BAND_HEIGHT = 44
+/** A macOS window button's frame (14×16pt); `trafficLightPosition` places the
+ *  frames' top-left corner, so `y` is the gap above them. */
+const TRAFFIC_LIGHT_HEIGHT = 16
+/** The lights' centre on the band's: (44 − 16) / 2 = 14. */
+const TRAFFIC_LIGHTS = { x: 14, y: (TITLE_BAND_HEIGHT - TRAFFIC_LIGHT_HEIGHT) / 2 }
+
 function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
   const liquid = wantsLiquidGlass()
   const win = new BrowserWindow({
@@ -235,7 +244,7 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     show,
     // No title bar on macOS: the traffic lights sit in the sidebar's top band
     // and the tab strip is the window's handle (docs/ui-system.md, Window).
-    // The lights' centre is the tab strip's (36px tall).
+    // The lights are centred on that band (TRAFFIC_LIGHTS).
     // On macOS the window is glass (after MonoCode's): transparent, with the
     // system's blur of what is behind it, which the shell's ground tints
     // (index.css, Window). Elsewhere the ground is opaque.
@@ -244,7 +253,7 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 14, y: 12 },
+          trafficLightPosition: TRAFFIC_LIGHTS,
           backgroundColor: '#00000000',
           ...(liquid
             ? { transparent: true }

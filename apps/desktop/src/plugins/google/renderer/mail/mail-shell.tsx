@@ -12,7 +12,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
@@ -520,74 +519,70 @@ function MailAccountShell({
     ) : null
 
   return (
-    <TooltipProvider delayDuration={0}>
-      <SidebarProvider
-        open
-        onOpenChange={keepOpen}
-        className={cn('relative h-full min-h-0', className)}
-        inert={!visible}
-        style={
-          {
-            '--sidebar-width': '440px',
-            '--header-height': '50px',
-            '--sidebar-accent': 'color-mix(in oklab, var(--color-primary) 5%, transparent)',
-            '--sidebar-accent-foreground': 'var(--color-primary)',
-          } as CSSProperties
-        }
+    <SidebarProvider
+      open
+      onOpenChange={keepOpen}
+      className={cn('relative h-full min-h-0', className)}
+      inert={!visible}
+      style={
+        {
+          '--sidebar-width': '440px',
+          '--header-height': '50px',
+          '--sidebar-accent': 'color-mix(in oklab, var(--color-primary) 5%, transparent)',
+          '--sidebar-accent-foreground': 'var(--color-primary)',
+        } as CSSProperties
+      }
+    >
+      {/* The list column, with the account and the mailbox menu atop it */}
+      <AppSidebar
+        expanded={expanded}
+        onToggle={() => setExpanded((value) => !value)}
+        visible={visible}
       >
-        {/* The list column, with the account and the mailbox menu atop it */}
-        <AppSidebar
-          expanded={expanded}
-          onToggle={() => setExpanded((value) => !value)}
+        <MailList
+          mail={guardedMail}
+          account={<NavUser onManage={openConnections} visible={visible} />}
+          onSelectFolder={(folder) => {
+            void navigate(() => mail.setFolder(folder))
+          }}
+          onSelectTab={(folder, unreadOnly) => {
+            void navigate(() => {
+              mail.setFolder(folder)
+              mail.setUnreadOnly(unreadOnly)
+            })
+          }}
+          onCompose={() => startCompose()}
+          onOpenDraft={openDraft}
+          onOpenConnections={openConnections}
+          onCatchUp={onCatchUp}
+          catchUpPending={catchUpPending}
+          catchUpError={catchUpError}
+          catchUpRetryable={catchUpRetryable}
+          catchUpRecovery={catchUpRecovery}
+          onCatchUpRecovery={onCatchUpRecovery}
+          catchUpCleanupPending={catchUpCleanupPending}
+          catchUpCleanupFailed={catchUpCleanupFailed}
+          onCatchUpCleanup={onCatchUpCleanup}
           visible={visible}
-        >
-          <MailList
-            mail={guardedMail}
-            account={<NavUser onManage={openConnections} visible={visible} />}
-            onSelectFolder={(folder) => {
-              void navigate(() => mail.setFolder(folder))
-            }}
-            onSelectTab={(folder, unreadOnly) => {
-              void navigate(() => {
-                mail.setFolder(folder)
-                mail.setUnreadOnly(unreadOnly)
-              })
-            }}
-            onCompose={() => startCompose()}
-            onOpenDraft={openDraft}
-            onOpenConnections={openConnections}
-            onCatchUp={onCatchUp}
-            catchUpPending={catchUpPending}
-            catchUpError={catchUpError}
-            catchUpRetryable={catchUpRetryable}
-            catchUpRecovery={catchUpRecovery}
-            onCatchUpRecovery={onCatchUpRecovery}
-            catchUpCleanupPending={catchUpCleanupPending}
-            catchUpCleanupFailed={catchUpCleanupFailed}
-            onCatchUpCleanup={onCatchUpCleanup}
-            visible={visible}
-          />
-        </AppSidebar>
+        />
+      </AppSidebar>
 
-        {/* No fill of its own: the window's surface shows through. */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <AppHeader
-            mail={
-              composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail
-            }
-            commands={commands}
-            visible={visible}
-          />
-          <MailReader
-            mail={guardedMail}
-            composer={inlineComposer}
-            onCompose={() => startCompose()}
-            standaloneComposer={standaloneComposer}
-            visible={visible}
-            accountSub={currentSub}
-          />
-        </div>
-      </SidebarProvider>
-    </TooltipProvider>
+      {/* No fill of its own: the window's surface shows through. */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <AppHeader
+          mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
+          commands={commands}
+          visible={visible}
+        />
+        <MailReader
+          mail={guardedMail}
+          composer={inlineComposer}
+          onCompose={() => startCompose()}
+          standaloneComposer={standaloneComposer}
+          visible={visible}
+          accountSub={currentSub}
+        />
+      </div>
+    </SidebarProvider>
   )
 }

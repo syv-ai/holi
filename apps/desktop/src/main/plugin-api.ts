@@ -423,7 +423,7 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
-export { jsonFileStore, type JsonFileStore } from './json-file-store'
+export { jsonFileStore, JsonFileUpdateCancelledError, type JsonFileStore } from './json-file-store'
 export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'

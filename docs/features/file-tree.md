@@ -14,7 +14,7 @@ The sidebar explorer shows the vault as the folders and files on disk. It reads 
 - `expansion` is `single` by default: opening a folder closes the other branches, so one path is open. `multi` lets folders stay open. The open file's branch always opens.
 - A `@headless-tree/react` instance turns the tree data and the open set into the flat, indented rows and their `aria` tree semantics. It is fed controlled state and nothing else: the clicks, keys, drag and drop, menus and name fields below are the explorer's own handlers on the rows.
 
-**Opening.** A click opens a preview tab, a double click pins it, and ⌘-click opens the file in a new pane (see [tabs and panes](tabs-panes.md)). A click on a folder opens or closes it.
+**Opening.** A click opens a preview tab, a double click pins it, and ⌘-click or ⌥-click opens the file in a new pane beside the view in front (see [tabs and panes](tabs-panes.md)); on the file already in front it only selects the row, since a view is open once. A click on a folder opens or closes it.
 
 **Selection.** ⌘⇧-click adds or removes one row, ⇧-click selects the range from the last clicked row, ⇧↑/↓ extends it and ⌘A selects every visible row. The row menu, the keys and a drag act on the whole selection when the row is part of it, and on just that row otherwise. A selection shows a fill only once it holds more than one row: a single one is already shown by the open file's weight and the focus ring. Clicking blank space in the explorer clears the selection and row focus; clicks on rows, menus and name fields keep their own behavior.
 
