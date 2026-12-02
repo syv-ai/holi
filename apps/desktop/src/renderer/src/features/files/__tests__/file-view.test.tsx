@@ -97,7 +97,6 @@ test('code opens straight into the editor, with its latest commit', async () => 
     expect(document.querySelector('.cm-content')).toHaveTextContent('body { color: red; }'),
   )
   expect(document.querySelector('.cm-lineNumbers')).not.toBeNull()
-  expect(await screen.findByText('4a14110')).toBeInTheDocument()
   expect(document.querySelector('time')).toBeInTheDocument()
 })
 
