@@ -32,7 +32,7 @@ import {
   mailCatchUpByVaultAtom,
   reportMailCatchUpRecoveryError,
 } from './mail-catch-up'
-import type { ComposeIntent } from '../compose-intent'
+import { mailtoAddresses, type ComposeIntent } from '../compose-intent'
 import { MailComposer, type MailComposerHandle } from '../mail-composer'
 import { ComposeSessionGate } from '../compose-session'
 import { buildSummarizePrompt } from '../summarize-prompt'
@@ -279,8 +279,12 @@ function MailAccountShell({
   const consumeMailNavigation = useSetAtom(consumeMailNavigationAtom)
   const handledMailNavigation = useRef(0)
 
-  // Another app opens Mail on a thread by its id.
-  useAppTarget('mail', mail.openThreadById)
+  // Another app opens Mail on a thread by its id, or to write to someone.
+  useAppTarget('mail', (target) => {
+    const to = mailtoAddresses(target)
+    if (to === null) mail.openThreadById(target)
+    else beginComposition({ kind: 'new', to })
+  })
   const openConnections = () => openSettingsSection('connections')
   const thread = mail.reader.kind === 'ready' ? mail.reader.thread : null
   const contextIsCurrent = (expectedRemote: string | null, expectedAccount: string | null) =>

@@ -25,7 +25,7 @@ import {
 import { RADAR_INFO } from '../info'
 import { machineName } from '../shared/done-log'
 import { PROJECTS_FILE, parseRadarConfig } from '../shared/projects'
-import { wentOnCloses } from '../shared/progress'
+import { resumeCommand, wentOnCloses } from '../shared/progress'
 import { viewItems } from '../shared/rank'
 import { taskNotePrompt } from '../shared/task-note'
 import { attentionReader } from './attention'
@@ -34,13 +34,14 @@ import { githubRepo } from './collectors/sessions'
 import { discordCollector } from './collectors/discord'
 import { githubBody, githubCollector } from './collectors/github'
 import { calendarCollector, mailCollector } from './collectors/google'
+import { contactFinder } from './contact'
 import { mcpCollector } from './collectors/mcp'
 import { sessionsCollector } from './collectors/sessions'
 import { meetingsCollector, notesCollector, tasksCollector } from './collectors/vault'
 import { RADAR_NAMESPACES, radarCapabilities } from './capabilities'
 import { taskAdder } from './add-task'
 import { caseFiles } from './case-files'
-import { createConversations } from './conversations'
+import { createConversations, lastTurns } from './conversations'
 import { createKeeper } from './case-keeper'
 import { createCurator } from './curator'
 import { dashLauncher } from './dash-launch'
@@ -367,7 +368,16 @@ async function activate(ctx: PluginCtx) {
             { token: () => ctx.githubToken(), fetch: (url, init) => fetch(url, init) },
             id,
           ),
+        async reading(session) {
+          const progress = (await store.read()).progress[session]
+          return progress === undefined ? null : { progress, turns: await lastTurns(progress.file) }
+        },
       }),
+      contact: contactFinder((name, params) => ctx.call(name, params)),
+      async resume(session) {
+        const progress = (await store.read()).progress[session]
+        return progress === undefined ? null : resumeCommand(progress)
+      },
       createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
       completeTask: async (path) => {
         const { done } = completionStatuses(await readVaultStatuses(ctx.root))

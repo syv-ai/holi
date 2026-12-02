@@ -3,7 +3,7 @@
  * to the sender and obvious to everybody else on the thread.
  */
 import { describe, expect, it } from 'vitest'
-import { composeFrom, type ComposeIntent } from '../renderer/compose-intent'
+import { composeFrom, mailtoAddresses, type ComposeIntent } from '../renderer/compose-intent'
 import type { ThreadMessage } from '../renderer/mail-types'
 
 const SELF = ['ada@syv.ai', 'ada.holm@syv.ai']
@@ -31,6 +31,20 @@ function reply(overrides: Partial<ThreadMessage> = {}, all = false): ComposeInte
 describe('composeFrom — new', () => {
   it('is empty in every field', () => {
     expect(composeFrom({ kind: 'new' }, SELF)).toEqual({ to: [], cc: [], subject: '', body: '' })
+  })
+
+  it('is to whom another app said, and nothing else', () => {
+    const to = mailtoAddresses('mailto:chris%40syddjurs.dk?name=Chris%20Holm')
+    expect(to).toEqual([{ name: 'Chris Holm', email: 'chris@syddjurs.dk' }])
+    expect(composeFrom({ kind: 'new', to: to! }, SELF)).toEqual({
+      to: [{ name: 'Chris Holm', email: 'chris@syddjurs.dk' }],
+      cc: [],
+      subject: '',
+      body: '',
+    })
+    // A bare mailto is a message to no one yet; anything else is a thread.
+    expect(mailtoAddresses('mailto:')).toEqual([])
+    expect(mailtoAddresses('18c2f0a9')).toBeNull()
   })
 })
 

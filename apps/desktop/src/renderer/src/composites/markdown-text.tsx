@@ -146,8 +146,11 @@ function Block({ token }: { token: Token }): ReactNode {
         </div>
       )
     case 'code':
+      // As wide as where it stands, its long lines scrolled: no wider, so a
+      // container that grows to its content (a scroll area) is not pushed
+      // past the window by one line of code.
       return (
-        <pre className="overflow-x-auto font-mono whitespace-pre">
+        <pre className="w-0 min-w-full overflow-x-auto font-mono whitespace-pre">
           {(token as Tokens.Code).text}
         </pre>
       )

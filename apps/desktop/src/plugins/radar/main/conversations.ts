@@ -30,6 +30,7 @@ import {
   turnsOf,
   type ConversationRead,
   type Progress,
+  type Turn,
   type WentOn,
 } from '../shared/progress'
 import type { RadarState } from '../shared/signal'
@@ -116,6 +117,13 @@ interface Run {
   batch: Map<string, ConversationRead>
   answered: Set<string>
   timer: ReturnType<typeof setTimeout>
+}
+
+/** A transcript's last turns, read when the person opens its card; none
+ *  when it is gone. */
+export async function lastTurns(file: string): Promise<Turn[]> {
+  const read = await linesFrom(file, 0).catch(() => null)
+  return read === null ? [] : turnsOf(read.lines).turns
 }
 
 /** The whole lines of a transcript from `from` (or its last stretch, when

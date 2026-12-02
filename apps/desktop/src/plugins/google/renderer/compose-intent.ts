@@ -13,7 +13,8 @@ import { mailHtmlToMarkdown, quoteAsMarkdown } from './mail-unmarkdown'
 import type { MailAddress, ThreadMessage } from './mail-types'
 
 export type ComposeIntent =
-  | { kind: 'new' }
+  /** A new message, to `to` when another app said whom (`mailtoAddresses`). */
+  | { kind: 'new'; to?: MailAddress[] }
   | {
       kind: 'reply'
       threadId: string
@@ -112,7 +113,7 @@ function forwardBody(parent: ThreadMessage, subject: string): string {
  * message sent to an alias would copy the user on their own reply.
  */
 export function composeFrom(intent: ComposeIntent, self: string[]): ComposeDraft {
-  if (intent.kind === 'new') return { to: [], cc: [], subject: '', body: '' }
+  if (intent.kind === 'new') return { to: intent.to ?? [], cc: [], subject: '', body: '' }
 
   if (intent.kind === 'forward') {
     return {
@@ -139,4 +140,18 @@ export function composeFrom(intent: ComposeIntent, self: string[]): ComposeDraft
   const cc = intent.all ? pickAddresses([...parent.to, ...parent.cc], taken) : []
 
   return { to, cc, subject: prefixed(intent.subject, 'Re'), body: replyBody(parent) }
+}
+
+/**
+ * Whom another app opens Mail to write to (`openAppAtom`'s target):
+ * `mailto:<address>`, with `?name=` for whom it is, or a bare `mailto:` for
+ * a message to no one yet. Radar's Write uses it. Null for any other
+ * target, which is a thread's id.
+ */
+export function mailtoAddresses(target: string): MailAddress[] | null {
+  if (!target.startsWith('mailto:')) return null
+  const [address = '', query = ''] = target.slice('mailto:'.length).split('?', 2)
+  const email = decodeURIComponent(address).trim()
+  if (!email.includes('@')) return []
+  return [{ name: new URLSearchParams(query).get('name')?.trim() ?? '', email }]
 }

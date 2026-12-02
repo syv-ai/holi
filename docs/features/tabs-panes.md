@@ -28,7 +28,8 @@ it. A folder document's tab follows its entry file when the folder moves, and on
 directory its claim still matches, and closes when the folder is deleted.
 
 **Another part can bring an app's tab forward on one thing in it** (`openAppAtom`,
-`state/app-target.ts`): Radar opens Mail on a thread and Calendar on a day. Core carries only the
+`state/app-target.ts`): Radar opens Mail on a thread (or, with `mailto:<address>?name=…`, on a
+new message to someone) and Calendar on a day. Core carries only the
 app's id and a string; the app reads it with `useAppTarget`, says what it means, and takes it once,
 so opening the app later shows it as it was.
 

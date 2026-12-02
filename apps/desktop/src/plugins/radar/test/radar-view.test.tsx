@@ -5,7 +5,7 @@
  * urgency and people, Ask Radar starting an assistant, and the
  * status tray naming a source that stopped or the block's time.
  */
-import { act, fireEvent, render, screen, within } from '@/test/render'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -25,8 +25,27 @@ import {
 } from '../renderer/state'
 
 const run = vi.hoisted(() => vi.fn())
+// The vault's capabilities at the UI door: none but Radar's, unless a test
+// says otherwise.
+const capNames = vi.hoisted(() => vi.fn((): string[] => []))
+// The bottom panel's shells: what a conversation is resumed in.
+const typed = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/trpc', () => ({
-  trpc: { cap: { run: { mutate: (input: unknown) => run(input) } } },
+  trpc: {
+    cap: {
+      run: { mutate: (input: unknown) => run(input) },
+      names: { query: async () => capNames() },
+    },
+    terminal: {
+      create: {
+        mutate: async () => ({
+          ok: true,
+          terminal: { id: 't1', title: 'zsh', exitCode: null, context: null },
+        }),
+      },
+      write: { mutate: async (input: unknown) => typed(input) },
+    },
+  },
 }))
 
 const startAgent = vi.hoisted(() => vi.fn())
@@ -469,6 +488,40 @@ test('A mail opens in Mail on its thread, an invite in Calendar on its day', asy
   ])
 })
 
+test('A chase writes to whom it waits on, the address found in the mail', async () => {
+  capNames.mockReturnValue(['google.search'])
+  const shown = vi.fn()
+  function Apps() {
+    useAppTarget('mail', (at) => shown(at))
+    return null
+  }
+  const chase = item('chats:s1~0', {
+    signalId: 'chats:s1',
+    source: 'chats',
+    kind: 'follow-up',
+    title: 'Written OK from Syddjurs before the move',
+    who: 'the Syddjurs admin',
+    stance: 'waiting',
+  })
+  render(
+    <Provider store={store(payload({ waiting: [chase] }), 'overview', 'priority')}>
+      <RadarView />
+      <Apps />
+    </Provider>,
+  )
+  run.mockResolvedValueOnce({ name: 'Chris Holm', email: 'chris@syddjurs.dk' })
+  await userEvent.click(await screen.findByRole('button', { name: 'Write to the Syddjurs admin' }))
+  await waitFor(() =>
+    expect(shown).toHaveBeenCalledWith('mailto:chris%40syddjurs.dk?name=Chris%20Holm'),
+  )
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.contact',
+    paramsJson: JSON.stringify({ id: 'chats:s1~0' }),
+  })
+  capNames.mockReturnValue([])
+})
+
 test('A title opens the whole item, with its text read from its source', async () => {
   const p = payload({
     now: [
@@ -495,6 +548,81 @@ test('A title opens the whole item, with its text read from its source', async (
   expect(await within(sheet).findByText('hosting')).toHaveProperty('tagName', 'STRONG')
   expect(sheet).toHaveTextContent('Adam')
   expect(within(sheet).getByRole('button', { name: 'Done' })).toBeInTheDocument()
+})
+
+test('A conversation opens on how it was made, and copies the command that resumes it', async () => {
+  const user = userEvent.setup()
+  const p = payload({
+    now: [item('chats:s1', { source: 'chats', kind: 'conversation', title: 'Mistral OCR' })],
+  })
+  run.mockResolvedValueOnce({
+    from: 'The conversation',
+    text: '**Its last turns**\n\n**You**\n\n> OCR the scanned pages too',
+    markdown: true,
+    resume: "cd '/w/flows' && claude --resume s1",
+  })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Mistral OCR' }))
+  const sheet = await screen.findByRole('dialog')
+  expect(await within(sheet).findByText('OCR the scanned pages too')).toBeInTheDocument()
+  await user.click(within(sheet).getByRole('button', { name: 'Copy the command that resumes it' }))
+  expect(await navigator.clipboard.readText()).toBe("cd '/w/flows' && claude --resume s1")
+})
+
+test('The sheet opens where an item came from: the conversation, resumed in a terminal', async () => {
+  const p = payload({
+    now: [item('chats:s1', { source: 'chats', kind: 'conversation', title: 'Mistral OCR' })],
+  })
+  run.mockResolvedValueOnce(null)
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Mistral OCR' }))
+  const sheet = await screen.findByRole('dialog')
+  run.mockResolvedValueOnce({ command: "cd '/w/flows' && claude --resume s1" })
+  // The header's, the first of the two: the card's own sits in the footer.
+  await userEvent.click(within(sheet).getAllByRole('button', { name: 'Open the conversation' })[0]!)
+  await waitFor(() =>
+    expect(typed).toHaveBeenCalledWith({
+      remote: 'syv/vault',
+      id: 't1',
+      data: "cd '/w/flows' && claude --resume s1\r",
+    }),
+  )
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.resume',
+    paramsJson: JSON.stringify({ id: 'chats:s1' }),
+  })
+})
+
+test('A chase from a conversation writes from its card, and its sheet opens the conversation', async () => {
+  capNames.mockReturnValue(['google.search'])
+  const chase = item('chats:s1~0', {
+    signalId: 'chats:s1',
+    source: 'chats',
+    kind: 'follow-up',
+    title: 'Written OK from Syddjurs',
+    who: 'Syddjurs',
+    stance: 'waiting',
+  })
+  run.mockResolvedValueOnce(null)
+  render(
+    <Provider store={store(payload({ waiting: [chase] }), 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(await screen.findByRole('button', { name: 'Written OK from Syddjurs' }))
+  const sheet = await screen.findByRole('dialog')
+  expect(within(sheet).getByRole('button', { name: 'Open the conversation' })).toBeInTheDocument()
+  expect(within(sheet).getByRole('button', { name: 'Write to Syddjurs' })).toBeInTheDocument()
+  capNames.mockReturnValue([])
 })
 
 test('Closing work does not move the columns; Tidy up now ranks them again', async () => {

@@ -7,12 +7,15 @@
  * - a note's checkbox: the part of the note it stands in, heading to heading;
  * - a meeting: its minutes;
  * - a mail: the thread's last three messages;
- * - a pull request, review or issue: its description on GitHub.
+ * - a pull request, review or issue: its description on GitHub;
+ * - a conversation's card: what its reading said, and the conversation's
+ *   last turns from its transcript, with the command that resumes it.
  *
  * Other sources (Dash, calendar, branches, Discord, connected tools) have no
  * text beyond what the item already says, so they have none here.
  */
 import { parseTaskFile } from '@holi/shared'
+import { readingText, resumeCommand, type Progress, type Turn } from '../shared/progress'
 import type { Item } from '../shared/rank'
 import { threadText, type CallCapability, type Thread } from './collectors/google'
 
@@ -23,6 +26,8 @@ export interface ItemDetails {
   /** Markdown, to be shown formatted; a mail is plain text, its line
    *  breaks its own. */
   markdown: boolean
+  /** The shell command that takes a conversation up again. */
+  resume?: string
 }
 
 export interface DetailsDeps {
@@ -32,6 +37,9 @@ export interface DetailsDeps {
   /** A pull request's or issue's description by its GitHub node id; null
    *  when not signed in or GitHub has none. */
   githubBody(nodeId: string): Promise<string | null>
+  /** A conversation's last reading and its transcript's last turns, or
+   *  null when Radar has no reading of it. */
+  reading(session: string): Promise<{ progress: Progress; turns: Turn[] } | null>
 }
 
 /** Enough to read; a longer text is cut, with the source one click away. */
@@ -106,6 +114,17 @@ export function detailsReader(deps: DetailsDeps) {
         const body = await deps.githubBody(sid.replace(/^github:(review:)?/, ''))
         const text = body?.trim() ?? ''
         return text === '' ? null : { from: 'On GitHub', text, markdown: true }
+      }
+      if (item.source === 'chats') {
+        const r = await deps.reading(sid.replace(/^chats:/, ''))
+        return r === null
+          ? null
+          : {
+              from: 'The conversation',
+              text: readingText(r.progress, r.turns),
+              markdown: true,
+              resume: resumeCommand(r.progress),
+            }
       }
       return null
     })()

@@ -312,7 +312,7 @@ export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element 
     <>
       {where !== null ? (
         <IconButton label={where.label} onClick={where.open}>
-          <ExternalLink aria-hidden />
+          {where.write ? <Mail aria-hidden /> : <ExternalLink aria-hidden />}
         </IconButton>
       ) : (
         inDash && (

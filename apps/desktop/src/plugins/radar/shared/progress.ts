@@ -530,3 +530,67 @@ export function finishedCloses(state: RadarState, items: readonly Item[]): Propo
   }
   return out
 }
+
+/** Turns of a conversation shown under its reading, newest last. */
+const TURNS_SHOWN = 6
+/** The most of one shown turn: a prompt's start, an answer's end. */
+const SHOWN_LIMIT = 1_200
+
+const day = (iso: string): string => iso.slice(0, 10)
+
+const FENCE = /^\s*```/gm
+
+/** A turn cut inside a code block would turn the rest inside out: its
+ *  closing fence would open one. Cut at the start, the stray close goes
+ *  with the text before it; cut at the end, the open block is closed. */
+function fenced(body: string, cutAtStart: boolean): string {
+  if ((body.match(FENCE) ?? []).length % 2 === 0) return body
+  if (!cutAtStart) return `${body}\n\`\`\``
+  const close = /^\s*```[^\n]*\n?/m.exec(body)
+  return close === null ? body : `… ${body.slice(close.index + close[0].length)}`
+}
+
+/** One turn, quoted: who, when, and its useful end. */
+function quoted(t: Turn): string {
+  const who = t.who === 'me' ? 'You' : t.who === 'agent' ? 'The agent' : 'Summary of earlier turns'
+  const body =
+    t.text.length <= SHOWN_LIMIT
+      ? t.text
+      : t.who === 'me'
+        ? fenced(`${t.text.slice(0, SHOWN_LIMIT)} …`, false)
+        : fenced(`… ${t.text.slice(-SHOWN_LIMIT)}`, true)
+  const quote = body
+    .trim()
+    .split('\n')
+    .map((l) => `> ${l}`)
+    .join('\n')
+  return `**${who}**${t.at === undefined ? '' : `, ${day(t.at)}`}\n\n${quote}`
+}
+
+const list = (title: string, lines: readonly string[]): string[] =>
+  lines.length === 0 ? [] : [`**${title}**`, lines.map((l) => `- ${l}`).join('\n')]
+
+/** What a conversation's card is made from, to read in its sheet: what the
+ *  reading said and when, and the conversation's last turns as they were
+ *  written. Markdown. */
+export function readingText(p: Progress, turns: readonly Turn[]): string {
+  const where = [p.repo, p.branch === undefined ? undefined : `branch \`${p.branch}\``]
+    .filter((x) => x !== undefined)
+    .join(', ')
+  return [
+    `Read ${day(p.read)} from a conversation in \`${p.cwd}\`${where === '' ? '' : ` (${where})`} that last moved ${day(p.at)}.`,
+    ...list('Done', p.done),
+    ...list('Decided', p.decisions),
+    ...list(
+      'Waiting on',
+      p.waiting.map((w) => `${w.title} (${w.who})`),
+    ),
+    ...(turns.length === 0 ? [] : ['**Its last turns**', ...turns.slice(-TURNS_SHOWN).map(quoted)]),
+  ].join('\n\n')
+}
+
+/** The shell command that takes the conversation up again in Claude Code,
+ *  from the folder it ran in: a session is found by its folder. */
+export function resumeCommand(p: Pick<Progress, 'cwd' | 'session'>): string {
+  return `cd '${p.cwd.replace(/'/g, `'\\''`)}' && claude --resume ${p.session}`
+}

@@ -24,6 +24,7 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
+import { chaseWho } from '../shared/contact'
 import { CLOSE_NOTE_LIMIT, CLOSE_WHYS, type CloseWhy } from '../shared/done-log'
 import { viewItems, type Item } from '../shared/rank'
 import { addProject, PROJECTS_FILE, PROJECTS_TEMPLATE } from '../shared/projects'
@@ -85,6 +86,12 @@ export interface RadarCapabilityDeps {
   writer: TaskWriter
   /** An item's whole text, read from its source (`details.ts`). */
   details(item: Item): Promise<ItemDetails | null>
+  /** The address in the person's mail that answers to a chase's `who`
+   *  (`contact.ts`). */
+  contact(who: string): Promise<{ name: string; email: string } | null>
+  /** The shell command that takes a conversation up again, or null when
+   *  Radar has no reading of it. */
+  resume(session: string): Promise<string | null>
   /** Complete a task file (`tasks.update` to the vault's done status). */
   completeTask(path: string): Promise<void>
   taskFolder(): Promise<string>
@@ -397,6 +404,35 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         return deps.radar.payload()
       },
       text: () => 'done',
+    }),
+
+    /** Whom to write to about a chase: the address its `who` answers to
+     *  in the person's mail, or null when none does. */
+    'radar.contact': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (_ctx, { id }) => {
+        const who = chaseWho(await itemOf(id))
+        if (who === null) return null
+        const found = await deps.contact(who)
+        return found === null ? null : { name: found.name, email: found.email }
+      },
+    }),
+
+    /** The command that takes a conversation's card back to the
+     *  conversation: Claude Code resuming it in its folder. */
+    'radar.resume': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (_ctx, { id }) => {
+        const item = await itemOf(id)
+        const command =
+          item.source === 'chats' ? await deps.resume(item.signalId.replace(/^chats:/, '')) : null
+        if (command === null) {
+          throw new CapabilityError('NOT_FOUND', 'Radar has no conversation for this item')
+        }
+        return { command }
+      },
     }),
 
     'radar.snooze': cap({

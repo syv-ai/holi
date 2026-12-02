@@ -456,20 +456,38 @@ of its own, so the conversation goes on there, not in Radar.
   (`renderer/item-badges.ts`): Overdue, Due today, Due tomorrow, Due on a day, Urgent or Pinned; and
   Answer, Review for, a person waits, Chase or Waiting on, by name.
 - **An item opened whole**: its title opens a side sheet (`renderer/item-sheet.tsx`) with the title
-  uncut, its badges, why it stands there, what Radar knows of it (who, due, project, repository
+  uncut, its badges, why it stands there, and at its top a button that opens where it came from
+  (`useOpenSource`: the place the card's Open goes, except that a chase opens what it was read
+  from, the conversation say, rather than a message to write; a Dash task in Dash), then what Radar
+  knows of it (who, due, project, repository
   and branch, state, how long it takes), and its full text, read from the source when opened and
   never kept (`main/details.ts`, `radar.details`): a task's description, the part of the note a
   checkbox stands in (heading to heading), a meeting's minutes, the mail thread's last three
-  messages, a pull request's or issue's description on GitHub. Markdown is shown formatted, task
+  messages, a pull request's or issue's description on GitHub, and for a conversation's card (or
+  what it waits on) how it was made: what the reading said and when, what got done and decided,
+  and the conversation's last six turns from its transcript, each cut to its useful end, with Copy
+  the command that resumes it (`cd '<folder>' && claude --resume <session>`, since Claude Code
+  finds a session by its folder). Markdown is shown formatted, task
   boxes included, through the safe `MarkdownText` (never HTML); a mail stays plain text. Dash, the calendar, branches,
   Discord and connected tools have nothing beyond what the item says. The sheet carries the card's
   actions and closes when the item leaves the list.
 - **Each item**: open it inside Holi (`renderer/open-item.ts`: a mail in Mail on its thread, an
   invite in Calendar on its day, a note or meeting in its tab, a web page in a browser tab of
-  Holi's own, the system's browser only without the browser part), start an agent on it, start a
+  Holi's own, the system's browser only without the browser part, a conversation's card the
+  conversation itself: `radar.resume` gives `cd '<folder>' && claude --resume <session>`, run in a
+  new terminal of the bottom panel), start an agent on it, start a
   Dash task on it, Done, and in its menu Focus on this, Start a Dash task in…, Snooze (3 hours, tomorrow, Monday, next week), Pin,
   or Drop ("not mine"), each with Undo. Done ticks a note's checkbox or completes a task file;
   for anything else it hides the item until something new happens there.
+- **Write to whom a chase waits on**: a follow-up, or an item waiting on someone, with no place of
+  its own (a conversation's "Waiting on Syddjurs") has Write to <who> in place of Open, with Google
+  on. It finds the address in the person's own mail (`radar.contact`, `main/contact.ts`): the words
+  of who it waits on that name someone rather than a role ("the Syddjurs admin" is `syddjurs`,
+  `shared/contact.ts`), Gmail's threads to, from or copied to them, the addresses on their newest six
+  counted, and the address book beside them. The address matching most of the words wins, then the
+  one mailed most, never a no-reply. Mail opens a new message to it, otherwise empty
+  (`mailto:` as Mail's target); with no address found it opens to no one and says so. Mail's own
+  follow-ups open on their thread instead, where the answer belongs.
 - **The status tray**: while a block runs, its time left; else the next thing, or a warning naming
   a source that is not current (which the window still shows during a block).
 - **Notices**: once a day after the morning hour, the day's first three (asking for a plan when

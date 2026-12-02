@@ -4,12 +4,16 @@
  * where it does, what Radar knows of it, and its full text read from the
  * source (`radar.details`): a task's description, the part of the note a
  * checkbox stands in, a meeting's minutes, the mail thread, a pull request's
- * or issue's description, formatted when it is markdown (a mail is plain
- * text). Its actions are the card's. It closes by itself
+ * or issue's description, a conversation's reading and last turns with the
+ * command that resumes it, formatted when it is markdown (a mail is plain
+ * text). At its top, a button opens where it came from. Its actions are
+ * the card's. It closes by itself
  * when the item leaves the list, Done included.
  */
 import { useAtom, useAtomValue } from 'jotai'
+import { Copy, ExternalLink } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { activeRemoteAtom, useNow } from '@/plugin-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -32,6 +36,7 @@ import { shortDate } from './case-visual'
 import { badgesOf } from './item-badges'
 import { radarCap } from './radar-cap'
 import { DashStatus } from './dash-status'
+import { useOpenSource } from './open-item'
 import { iconOf, ItemActionBar } from './radar-row'
 import { SourceMark } from './source-mark'
 import { useStartDash } from './work-on'
@@ -121,6 +126,7 @@ function Text({ item }: { item: Item }): React.JSX.Element {
       </p>
     )
   }
+  const { resume } = loaded.details
   return (
     <section className="flex flex-col gap-1" aria-label={loaded.details.from}>
       <SectionLabel>{loaded.details.from}</SectionLabel>
@@ -128,6 +134,23 @@ function Text({ item }: { item: Item }): React.JSX.Element {
         <MarkdownText body={loaded.details.text} className="text-sm wrap-anywhere" />
       ) : (
         <p className="text-sm wrap-anywhere whitespace-pre-wrap">{loaded.details.text}</p>
+      )}
+      {resume !== undefined && (
+        <div className="flex">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void navigator.clipboard.writeText(resume).then(
+                () => toast('Copied', { description: 'Paste it in a terminal to go on with it.' }),
+                () => toast('Could not copy the command'),
+              )
+            }
+          >
+            <Copy aria-hidden />
+            Copy the command that resumes it
+          </Button>
+        </div>
       )}
     </section>
   )
@@ -172,6 +195,26 @@ function Earlier({ item }: { item: Item }): React.JSX.Element | null {
   )
 }
 
+/** Where the item came from, opened there: the mail in Mail, the page, the
+ *  note, the conversation resumed in a terminal, the task in Dash. At the
+ *  top, so it is the first thing to reach for. */
+function SourceButton({ item }: { item: Item }): React.JSX.Element | null {
+  const where = useOpenSource()(item)
+  const startDash = useStartDash()
+  const open =
+    where ??
+    (item.kind === 'dash-task' ? { label: 'Open in Dash', open: () => void startDash(item) } : null)
+  if (open === null) return null
+  return (
+    <div className="flex">
+      <Button size="sm" variant="outline" onClick={open.open}>
+        <ExternalLink aria-hidden />
+        {open.label}
+      </Button>
+    </div>
+  )
+}
+
 function Body({ item }: { item: Item }): React.JSX.Element {
   const now = useNow(60_000)
   const badges = badgesOf(item, now)
@@ -186,6 +229,7 @@ function Body({ item }: { item: Item }): React.JSX.Element {
         </div>
         <SheetTitle>{item.title}</SheetTitle>
         <SheetDescription>{item.reason}</SheetDescription>
+        <SourceButton item={item} />
         {badges.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {badges.map((b) => (

@@ -2,7 +2,8 @@
  * An item opened whole: its text read from its source when opened, the
  * task's description without its title, the part of a note its checkbox
  * stands in, a meeting's minutes, the mail thread, the description on
- * GitHub; nothing for a source with no more to say.
+ * GitHub, a conversation's reading and last turns; nothing for a source with
+ * no more to say.
  */
 import { describe, expect, it } from 'vitest'
 import { detailsReader, type DetailsDeps } from '../main/details'
@@ -33,6 +34,7 @@ function reader(over: Partial<DetailsDeps> = {}, files: Record<string, string> =
       }
     },
     githubBody: async () => null,
+    reading: async () => null,
     ...over,
   })
   return { read, calls }
@@ -98,6 +100,73 @@ describe('the text of an item', () => {
       await read(item({ signalId: 'github:review:PR_1', source: 'github', kind: 'review' })),
     ).toEqual({ from: 'On GitHub', text: 'Fixes the sync.', markdown: true })
     expect(asked).toEqual(['PR_1'])
+  })
+
+  it("is a conversation's reading and its last turns, with the command that resumes it", async () => {
+    const asked: string[] = []
+    const { read } = reader({
+      reading: async (session) => {
+        asked.push(session)
+        return {
+          progress: {
+            session: 's1',
+            file: '/p/s1.jsonl',
+            cwd: "/Users/me/Nik's flows",
+            repo: 'syv-ai/flows',
+            branch: 'main',
+            topic: 'Mistral OCR for image-only PDF pages',
+            next: { on: 'me', title: 'Restart the dev backend and run ret_app again' },
+            waiting: [],
+            done: ['Added Mistral OCR for pages with no text'],
+            decisions: [],
+            at: '2026-11-30T15:00:00Z',
+            read: '2026-12-02T09:00:00Z',
+          },
+          turns: [
+            { who: 'me', text: 'OCR the scanned pages too', at: '2026-11-30T14:00:00Z' },
+            { who: 'agent', text: 'Done.\nRestart the backend and run ret_app.' },
+          ],
+        }
+      },
+    })
+    const d = await read(item({ id: 'chats:s1~0', signalId: 'chats:s1', source: 'chats' }))
+    expect(asked).toEqual(['s1'])
+    expect(d).toEqual({
+      from: 'The conversation',
+      markdown: true,
+      text: [
+        "Read 2026-12-02 from a conversation in `/Users/me/Nik's flows` (syv-ai/flows, branch `main`) that last moved 2026-11-30.",
+        '**Done**',
+        '- Added Mistral OCR for pages with no text',
+        '**Its last turns**',
+        '**You**, 2026-11-30\n\n> OCR the scanned pages too',
+        '**The agent**\n\n> Done.\n> Restart the backend and run ret_app.',
+      ].join('\n\n'),
+      resume: "cd '/Users/me/Nik'\\''s flows' && claude --resume s1",
+    })
+  })
+
+  it('keeps a turn cut inside a code block from turning the rest into code', async () => {
+    const answer = ['```', 'x'.repeat(1_500), '```', 'Restart the backend.'].join('\n')
+    const { read } = reader({
+      reading: async () => ({
+        progress: {
+          session: 's1',
+          file: '/p/s1.jsonl',
+          cwd: '/w',
+          topic: 'OCR',
+          next: { on: 'none' },
+          waiting: [],
+          done: [],
+          decisions: [],
+          at: '2026-11-30T15:00:00Z',
+          read: '2026-12-02T09:00:00Z',
+        },
+        turns: [{ who: 'agent', text: answer }],
+      }),
+    })
+    const d = await read(item({ id: 'chats:s1', signalId: 'chats:s1', source: 'chats' }))
+    expect(d?.text.endsWith('**The agent**\n\n> … Restart the backend.')).toBe(true)
   })
 
   it('is nothing for a source with no more to say', async () => {
