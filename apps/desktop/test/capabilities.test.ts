@@ -27,9 +27,9 @@ import { SCREENSHOT_DIR } from '../src/main/screenshot-files'
 import type { GoogleAccountsManager } from '../src/plugins/google/main/accounts'
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../src/plugins/google/main/capabilities'
 import { taskCapabilities, TASKS_NAMESPACES } from '../src/plugins/tasks/main/capabilities'
-import { parseTaskFile, taskClaim } from '@holi/shared'
+import { parseTaskFile, taskClaim, vaultRelPath } from '@holi/shared'
 import { MEMBERS_TTL_MS, createMembersCache } from '../src/main/github/members-cache'
-import { withFileLock } from '../src/main/vault/vault-files'
+import { lockPath, withFileLock } from '../src/main/vault/vault-files'
 
 const registry = createCapabilityRegistry()
 /** What `docs.open` asked to show, by vault path. */
@@ -520,7 +520,11 @@ describe('docs CLI writes', () => {
     await expect(readText(join(root, 'unscanned.md'), 'utf8')).rejects.toThrow()
   })
 
-  it('rechecks update and delete revisions after a competing editor save', async () => {
+  it('rejects stale update and delete after an editor save through an aliased vault root', async () => {
+    const aliasedRoot = join(root, 'vault-alias')
+    await symlink(root, aliasedRoot)
+    const aliasedContext = { ...cliCtx(), root: aliasedRoot }
+
     for (const operation of ['docs.update', 'docs.delete'] as const) {
       const path = `${operation.split('.')[1]}.md`
       await writeFile(join(root, path), 'base')
@@ -528,20 +532,21 @@ describe('docs CLI writes', () => {
       let release!: () => void
       const locked = new Promise<void>((resolve) => (entered = resolve))
       const gate = new Promise<void>((resolve) => (release = resolve))
-      const editorSave = withFileLock(join(root, path), async () => {
+      const editorSave = withFileLock(await lockPath(aliasedRoot, vaultRelPath(path)), async () => {
         entered()
         await gate
         await writeFile(join(root, path), 'editor save')
       })
       await locked
-      const mutation = runCapability('docs.' + operation.split('.')[1], 'cli', cliCtx(), {
+      const mutation = runCapability('docs.' + operation.split('.')[1], 'cli', aliasedContext, {
         path,
         revision: createHash('sha256').update('base').digest('hex'),
         ...(operation === 'docs.update' ? { body: 'CLI update' } : {}),
       })
+      const stale = expect(mutation).rejects.toThrow(/Stale revision/)
       release()
       await editorSave
-      await expect(mutation).rejects.toThrow(/Stale revision/)
+      await stale
       expect(await readText(join(root, path), 'utf8')).toBe('editor save')
     }
   })

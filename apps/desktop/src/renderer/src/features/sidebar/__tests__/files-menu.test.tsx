@@ -15,6 +15,8 @@ import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { vaultSettingsAtom } from '@/state/settings'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeSplit, openTab } from '@/state/shell-workspace'
+import { shellTabForPathAtom } from '@/state/surfaces'
+import { tabKey } from '@/state/tab-descriptor'
 import {
   activeRemoteAtom,
   openedRemoteAtom,
@@ -116,13 +118,15 @@ vi.mock('@/lib/trpc', () => ({
 function KeyedFiles({
   onOpen,
   onOpenSearch = () => undefined,
+  activeId = null,
 }: {
   onOpen: (path: string) => void
   onOpenSearch?: () => void
+  activeId?: string | null
 }) {
   return (
     <FilesSection
-      activeId={null}
+      activeId={activeId}
       onOpen={onOpen}
       onMoved={() => undefined}
       onOpenSearch={onOpenSearch}
@@ -133,7 +137,14 @@ function KeyedFiles({
 function mount({
   tasks = true,
   onOpenSearch = () => undefined,
-}: { tasks?: boolean; onOpenSearch?: () => void } = {}) {
+  activeId = null,
+  activePath,
+}: {
+  tasks?: boolean
+  onOpenSearch?: () => void
+  activeId?: string | null
+  activePath?: string
+} = {}) {
   subscriptionScopes.values = []
   subscriptionList.mockClear()
   subscriptionSet.mockClear()
@@ -223,10 +234,13 @@ function mount({
     })
   }
   const onOpen = vi.fn()
+  const resolvedActiveId = activePath
+    ? tabKey(store.get(shellTabForPathAtom)(activePath))
+    : activeId
   render(
     <Provider store={store}>
       <SidebarProvider>
-        <KeyedFiles onOpen={onOpen} onOpenSearch={onOpenSearch} />
+        <KeyedFiles onOpen={onOpen} onOpenSearch={onOpenSearch} activeId={resolvedActiveId} />
       </SidebarProvider>
     </Provider>,
   )
@@ -721,6 +735,36 @@ test('same-basename files retain visible extensions in the rendered tree', async
   expect(screen.getByRole('treeitem', { name: /report\.csv/ })).toBeTruthy()
   expect(screen.getByRole('treeitem', { name: /report\.xlsx/ })).toBeTruthy()
 })
+
+test.each([
+  { openPath: 'B.md', alreadyOpen: false },
+  { openPath: 'talk.deck', alreadyOpen: true },
+])(
+  'Option-clicking a deck label does not toggle its expansion (%o)',
+  async ({ openPath, alreadyOpen }) => {
+    const { store } = mount({ activePath: alreadyOpen ? 'talk.deck' : undefined })
+    const openTabKey = tabKey(store.get(shellTabForPathAtom)(openPath))
+    act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, openTabKey)))
+    const deck = await screen.findByRole('treeitem', { name: 'talk.deck' })
+    const label = deck.querySelector<HTMLElement>('[data-slot=tree-item-label]')!
+
+    fireEvent.click(label, { altKey: true })
+
+    await waitFor(() => expect(deck).toHaveAttribute('data-focus', 'true'))
+    expect(deck).toHaveAttribute('aria-selected', 'true')
+    expect(deck).toHaveAttribute('aria-expanded', 'false')
+    if (alreadyOpen) {
+      expect(activeSplit(store.get(shellWorkspaceAtom))).toBeNull()
+      expect(store.get(shellWorkspaceAtom).entries).toEqual([openTabKey])
+    } else {
+      await waitFor(() => expect(activeSplit(store.get(shellWorkspaceAtom))).not.toBeNull())
+      expect(activeSplit(store.get(shellWorkspaceAtom))?.views).toEqual([
+        tabKey(store.get(shellTabForPathAtom)('B.md')),
+        tabKey(store.get(shellTabForPathAtom)('talk.deck')),
+      ])
+    }
+  },
+)
 
 test('a hinted deck label opens the folder document without expanding its chevron', async () => {
   const { onOpen } = mount()

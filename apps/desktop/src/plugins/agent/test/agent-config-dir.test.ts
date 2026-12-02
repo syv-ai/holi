@@ -1,11 +1,24 @@
 import { SETTINGS_LOCAL_FILE } from '@holi/shared'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { lock } from 'proper-lockfile'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AGENT_CONFIG_DIR_NAME,
   agentConfigSlug,
+  claudeStateWithTrust,
   ensureAgentConfigDir,
   takeFirstSpawn,
   resolveVaultAgentConfig,
@@ -298,5 +311,183 @@ describe('resolveVaultAgentConfig', () => {
     const { dir } = await resolveVaultAgentConfig(args)
     expect(dir).toContain(agentConfigSlug('owner/repo'))
     expect(await takeFirstSpawn(dir)).toBe(true)
+  })
+
+  it('normalizes the real workspace path to NFC before saving Claude trust', async () => {
+    const userDataDir = await tempDir()
+    const parent = await tempDir()
+    const root = join(parent, 'cafe\u0301', 'clone')
+    await mkdir(root, { recursive: true })
+    const { dir } = await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/unicode',
+      root,
+      systemPrefersDark: false,
+    })
+    const state = JSON.parse(await readFile(join(dir, '.claude.json'), 'utf8')) as {
+      projects: Record<string, { hasTrustDialogAccepted?: boolean }>
+    }
+    const key = (await realpath(root)).normalize('NFC').replaceAll('\\', '/')
+    expect(state.projects[key]?.hasTrustDialogAccepted).toBe(true)
+  })
+
+  it('retains the existing Claude state file permissions when adding trust', async () => {
+    if (process.platform === 'win32') return
+    const root = await vault()
+    const userDataDir = await tempDir()
+    const { dir } = await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/private-state',
+      root,
+      systemPrefersDark: false,
+    })
+    const statePath = join(dir, '.claude.json')
+    await writeFile(statePath, JSON.stringify({ oauthAccount: { accountUuid: 'kept' } }))
+    await chmod(statePath, 0o400)
+
+    await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/private-state',
+      root,
+      systemPrefersDark: false,
+    })
+
+    expect((await stat(statePath)).mode & 0o777).toBe(0o400)
+    expect(JSON.parse(await readFile(statePath, 'utf8')).oauthAccount).toEqual({
+      accountUuid: 'kept',
+    })
+  })
+
+  it('waits for Claude Code’s state lock before writing trust', async () => {
+    const root = await vault()
+    const userDataDir = await tempDir()
+    const { dir } = await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/locked-state',
+      root,
+      systemPrefersDark: false,
+    })
+    const statePath = join(dir, '.claude.json')
+    await rm(statePath)
+    const release = await lock(statePath, {
+      lockfilePath: `${statePath}.lock`,
+      realpath: false,
+    })
+
+    let finished = false
+    const resolving = resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/locked-state',
+      root,
+      systemPrefersDark: false,
+    }).then(() => {
+      finished = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(finished).toBe(false)
+
+    await release()
+    await resolving
+    expect(finished).toBe(true)
+  })
+
+  it('recovers a stale Claude Code lock and writes trust', async () => {
+    const root = await vault()
+    const userDataDir = await tempDir()
+    const { dir } = await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/stale-state',
+      root,
+      systemPrefersDark: false,
+    })
+    const statePath = join(dir, '.claude.json')
+    await rm(statePath)
+    const lockPath = `${statePath}.lock`
+    await mkdir(lockPath)
+    const stale = new Date(Date.now() - 20_000)
+    await utimes(lockPath, stale, stale)
+
+    await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/stale-state',
+      root,
+      systemPrefersDark: false,
+    })
+
+    expect(JSON.parse(await readFile(statePath, 'utf8')).projects).toBeDefined()
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('does not replace Claude state when reading it fails for a reason other than absence', async () => {
+    const root = await vault()
+    const userDataDir = await tempDir()
+    const { dir } = await resolveVaultAgentConfig({
+      userDataDir,
+      remote: 'owner/unreadable-state',
+      root,
+      systemPrefersDark: false,
+    })
+    const statePath = join(dir, '.claude.json')
+    await rm(statePath)
+    await mkdir(statePath)
+
+    await expect(
+      resolveVaultAgentConfig({
+        userDataDir,
+        remote: 'owner/unreadable-state',
+        root,
+        systemPrefersDark: false,
+      }),
+    ).rejects.toMatchObject({ code: 'EISDIR' })
+    expect((await stat(statePath)).isDirectory()).toBe(true)
+  })
+
+  it('trusts the vault clone under its real path, where Claude Code looks it up', async () => {
+    // A background session cannot show the trust dialog (stdin is closed), and
+    // trust is read from this directory's `.claude.json`, not the machine's.
+    const root = await vault()
+    const { dir } = await resolveVaultAgentConfig({
+      userDataDir: await tempDir(),
+      remote: 'owner/repo',
+      root,
+      systemPrefersDark: false,
+    })
+    const state = JSON.parse(await readFile(join(dir, '.claude.json'), 'utf8')) as {
+      projects: Record<string, { hasTrustDialogAccepted?: boolean }>
+    }
+    const key = await realpath(root)
+    expect(state.projects[key.replaceAll('\\', '/')]?.hasTrustDialogAccepted).toBe(true)
+  })
+})
+
+describe('claudeStateWithTrust', () => {
+  it("sets the flag and keeps every other key, the project's own included", () => {
+    const existing = JSON.stringify({
+      oauthAccount: { emailAddress: 'ada@syv.ai' },
+      projects: { '/v': { allowedTools: ['Bash'] }, '/other': { hasTrustDialogAccepted: false } },
+    })
+    expect(JSON.parse(claudeStateWithTrust(existing, '/v')!)).toEqual({
+      oauthAccount: { emailAddress: 'ada@syv.ai' },
+      projects: {
+        '/v': { allowedTools: ['Bash'], hasTrustDialogAccepted: true },
+        '/other': { hasTrustDialogAccepted: false },
+      },
+    })
+  })
+
+  it('creates the file when there is none', () => {
+    expect(JSON.parse(claudeStateWithTrust(null, '/v')!)).toEqual({
+      projects: { '/v': { hasTrustDialogAccepted: true } },
+    })
+  })
+
+  it('writes nothing when the folder is already trusted', () => {
+    const trusted = JSON.stringify({ projects: { '/v': { hasTrustDialogAccepted: true } } })
+    expect(claudeStateWithTrust(trusted, '/v')).toBeNull()
+  })
+
+  it('leaves a malformed file alone rather than overwriting it', () => {
+    expect(claudeStateWithTrust('{ not json', '/v')).toBeNull()
+    expect(claudeStateWithTrust('[]', '/v')).toBeNull()
   })
 })
