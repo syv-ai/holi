@@ -38,6 +38,7 @@ function CommandDialog({
   className,
   showCloseButton = false,
   onEscapeKeyDown,
+  size,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string
@@ -45,6 +46,9 @@ function CommandDialog({
   className?: string
   showCloseButton?: boolean
   onEscapeKeyDown?: React.ComponentProps<typeof DialogContent>['onEscapeKeyDown']
+  /** Holi: `tall` sits centred at a fixed height its list fills, so the
+   *  palette does not jump as results filter. */
+  size?: React.ComponentProps<typeof DialogContent>['size']
 }) {
   return (
     <Dialog {...props}>
@@ -53,8 +57,10 @@ function CommandDialog({
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogContent
+        size={size}
         className={cn(
-          "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
+          size !== "tall" && "top-1/3 translate-y-0",
+          "overflow-hidden rounded-xl! p-0",
           className
         )}
         showCloseButton={showCloseButton}
@@ -96,8 +102,9 @@ function CommandList({
   return (
     <CommandPrimitive.List
       data-slot="command-list"
+      // Holi: in a tall dialog the list takes the height the dialog leaves it.
       className={cn(
-        "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none supports-[animation-timeline:scroll()]:scroll-fade-y",
+        "no-scrollbar max-h-72 in-[[data-slot=dialog-content][data-size=tall]]:max-h-none in-[[data-slot=dialog-content][data-size=tall]]:flex-1 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none supports-[animation-timeline:scroll()]:scroll-fade-y",
         className
       )}
       {...props}

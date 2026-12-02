@@ -127,7 +127,7 @@ export function ShortcutsDialog() {
           if (id !== null) runShortcut(id)
         }}
         variant="flush"
-        className="sm:max-w-lg"
+        size="tall"
       >
         <div className="flex flex-col gap-2 p-4 pb-2">
           <DialogTitle>Keyboard shortcuts</DialogTitle>
@@ -177,21 +177,21 @@ export function ShortcutsDialog() {
                 ))}
               </CommandGroup>
             ))}
+            {sections.length === 0 ? (
+              <EmptyState
+                title="No shortcuts found"
+                description="Try an action, a section or a key name."
+                action={{
+                  label: 'Clear search',
+                  onClick: () => {
+                    setQuery('')
+                    searchRef.current?.focus()
+                  },
+                }}
+                className="h-auto"
+              />
+            ) : null}
           </CommandList>
-          {sections.length === 0 ? (
-            <EmptyState
-              title="No shortcuts found"
-              description="Try an action, a section or a key name."
-              action={{
-                label: 'Clear search',
-                onClick: () => {
-                  setQuery('')
-                  searchRef.current?.focus()
-                },
-              }}
-              className="h-auto"
-            />
-          ) : null}
         </Command>
       </DialogContent>
     </Dialog>

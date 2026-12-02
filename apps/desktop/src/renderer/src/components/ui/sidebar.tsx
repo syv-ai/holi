@@ -482,8 +482,10 @@ const sidebarMenuButtonVariants = cva(
         sm: "h-7 text-xs",
         lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
         // A square icon button for a rail that is always narrow: the label
-        // stays for assistive tech and is hidden on screen.
-        rail: "size-8 p-2 text-sm [&>span:last-child]:sr-only",
+        // stays for assistive tech and is hidden on screen. Its glyph rests
+        // muted and brightens and grows a little under the pointer, as an
+        // icon-only `Button`'s does.
+        rail: "size-8 p-2 text-sm text-muted-foreground [&>span:last-child]:sr-only [&_svg]:motion-respond motion-safe:hover:[&_svg]:scale-110",
       },
     },
     defaultVariants: {
