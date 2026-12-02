@@ -11,6 +11,9 @@ import { useTimeFormat } from '../calendar/calendar-settings'
 import { googleEventUrl, httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
 import type { ThreadMessage } from '../mail-types'
 import { useErrorToast } from '../use-error-toast'
+import { EventFacts, eventDate } from './event-facts'
+import { MailEventCard } from './mail-event-card'
+import { useMailEvents } from './use-mail-events'
 import {
   invitationResponse,
   useMailInvitation,
@@ -119,10 +122,23 @@ function InvitationScope({
 }
 
 function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
-  const { cards, readError, recoveryReason, busy, openLink, read, respond } =
-    useMailInvitation(scope)
+  const invitations = useMailInvitation(scope)
+  const { readError, recoveryReason, busy, openLink, read, respond } = invitations
+  const shared = useMailEvents(scope)
   const clock = useTimeFormat()
   useErrorToast('mail-invitation-read', readError ?? recoveryReason)
+  useErrorToast('mail-events-read', shared.readError, {
+    action: { label: 'Retry', onClick: () => void shared.read() },
+  })
+  // An event main offers to add is not an invitation to this person, so its
+  // card stands in for the invitation reader's card of the same UID. Hold the
+  // invitation cards until the events have answered, so none shows and goes.
+  const added = new Set(shared.events.map((event) => event.uid))
+  const cards = shared.settled
+    ? invitations.cards.filter(
+        (card) => card.invitation.kind !== 'meeting' || !added.has(card.invitation.identity.uid),
+      )
+    : []
   const retry =
     readError !== null ||
     recoveryReason !== null ||
@@ -134,13 +150,14 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
           !card.invitation.canRespond &&
           !card.invitation.cancelled),
     )
-  if (cards.length === 0 && busy === null && !retry) return null
+  const reading = busy === 'reading' || !shared.settled
+  if (cards.length === 0 && shared.events.length === 0 && !reading && !retry) return null
 
   return (
     <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
       {/* A re-read keeps the cards in place with their actions disabled; only a
           first read has nothing to show yet. */}
-      {busy === 'reading' && cards.length === 0 && (
+      {reading && cards.length === 0 && shared.events.length === 0 && (
         <div role="status" aria-label="Loading calendar invitation" className="flex flex-col gap-2">
           <Skeleton className="h-5 w-1/2" />
           <Skeleton className="h-4 w-2/3" />
@@ -159,6 +176,15 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
           linkBlocked={busy !== null || readError !== null}
           open={(url) => void openLink(card, url)}
           respond={(answer) => void respond(card, answer)}
+        />
+      ))}
+      {shared.events.map((event) => (
+        <MailEventCard
+          key={event.uid}
+          event={event}
+          clock={clock}
+          add={shared.add}
+          open={shared.open}
         />
       ))}
       {retry && (
@@ -206,7 +232,6 @@ function InvitationCard({
   const { current, calendarOnly, differingSent } = invitationResponse(card)
   const response = isInvitation ? (calendarOnly ?? current) : null
   const responseBadge = response === null ? null : responseBadges[response]
-  const date = invitationDate(invitation, clock)
   const { organizer, location } = invitation
   const status =
     action === 'responding' ? 'Sending your response…' : responseNotice(card, canRespond)
@@ -237,30 +262,7 @@ function InvitationCard({
           </Badge>
         )}
       </div>
-      {(date || organizer || location) && (
-        <dl className="flex flex-col gap-1 text-sm">
-          {date && (
-            <div className="flex gap-2">
-              <dt className="text-muted-foreground">When</dt>
-              <dd>{date}</dd>
-            </div>
-          )}
-          {organizer && (
-            <div className="flex gap-2">
-              <dt className="text-muted-foreground">Organiser</dt>
-              <dd className="min-w-0 wrap-anywhere">
-                {organizer.name ? `${organizer.name} <${organizer.email}>` : organizer.email}
-              </dd>
-            </div>
-          )}
-          {location && (
-            <div className="flex gap-2">
-              <dt className="text-muted-foreground">Location</dt>
-              <dd className="min-w-0 wrap-anywhere">{location}</dd>
-            </div>
-          )}
-        </dl>
-      )}
+      <EventFacts when={eventDate(invitation, clock)} organizer={organizer} location={location} />
       <div className="flex flex-wrap items-center gap-2">
         {canRespond &&
           answerButtons.map(([answer, label]) => (
@@ -395,36 +397,4 @@ function InvitationLink({
       </TooltipContent>
     </Tooltip>
   )
-}
-
-function invitationDate(
-  { start, end, allDay, floating }: Invitation,
-  clock: TimeFormat,
-): string | null {
-  if (start === null) return null
-  // UTC is just a formatting axis for floating ISO values. Parsing them in the
-  // host zone would silently move a time that falls inside a DST gap.
-  const first = new Date(floating ? `${start}Z` : start)
-  if (Number.isNaN(first.getTime())) return null
-  const last = end === null ? null : new Date(floating ? `${end}Z` : end)
-  const timeZone = allDay || floating ? 'UTC' : undefined
-  const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeZone })
-  const firstDay = day.format(first)
-  const later = last !== null && last > first
-  if (allDay) {
-    // iCalendar and Google both describe all-day dates with an exclusive end.
-    if (later) last.setUTCDate(last.getUTCDate() - 1)
-    const lastDay = later ? day.format(last) : firstDay
-    return `${firstDay === lastDay ? firstDay : `${firstDay} – ${lastDay}`} · All day`
-  }
-  const time = new Intl.DateTimeFormat(
-    undefined,
-    clock === '12h'
-      ? { hour: 'numeric', minute: '2-digit', hour12: true, timeZone }
-      : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone },
-  )
-  const begins = `${firstDay}, ${time.format(first)}`
-  if (!later) return begins
-  const lastDay = day.format(last)
-  return `${begins} – ${lastDay === firstDay ? '' : `${lastDay}, `}${time.format(last)}`
 }

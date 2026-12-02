@@ -44,6 +44,7 @@ import type { GoogleAccountsManager, GoogleAccountsOverview } from './accounts'
 import type { GoogleSession } from './session'
 import { vaultAttachments } from './attachments'
 import { saveAttachment } from './attachment-save'
+import { addMailEvent, readMailEvents } from './mail-events'
 import { GoogleApi, GoogleApiError, untilGoogleAbort, type GoogleErrorCode } from './api'
 import {
   createEvent,
@@ -1194,6 +1195,36 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
             // dispatch does not turn an accepted or uncertain write into a refusal.
             return { ...result, invitation: null, refreshPending: true }
           }
+        }),
+    }),
+
+    /** Events the thread's calendar files carry that are not an invitation to
+     *  the person, each with their own copy when it is on their calendar. */
+    'google.mailEvents': cap({
+      doors: ['ui'],
+      params: invitationParams,
+      run: (ctx, input) =>
+        google(async () => {
+          const target = await invitationTarget(ctx, input)
+          const events = await readMailEvents(target.api, target.threadId, target.email)
+          target.assertBinding()
+          return { events, bindingRevision: target.bindingRevision }
+        }),
+    }),
+    /** Add one of those events, named by its UID, to the primary calendar. */
+    'google.addMailEvent': cap({
+      doors: ['ui'],
+      params: (raw) => ({
+        ...invitationParams(raw),
+        expectedBindingRevision: stringParam(paramsObject(raw), 'expectedBindingRevision'),
+        uid: stringParam(paramsObject(raw), 'uid'),
+      }),
+      run: (ctx, { uid, ...input }) =>
+        google(async () => {
+          const target = await invitationTarget(ctx, input)
+          const copy = await addMailEvent(target.api, target.threadId, target.email, uid)
+          target.assertBinding()
+          return copy
         }),
     }),
 
