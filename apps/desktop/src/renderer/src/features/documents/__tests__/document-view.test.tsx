@@ -324,6 +324,9 @@ test.each(['fulfills', 'rejects'])(
     readOverride = () => Promise.reject(new Error('first read failed'))
     changeOnDisk('# External\n', '2026-10-23T10:00:05Z')
     await screen.findByRole('alert')
+    await expect(act(() => flushAllBuffers())).rejects.toMatchObject({
+      cause: { message: 'first read failed' },
+    })
 
     const oldRetry = deferred<string>()
     const newWatcher = deferred<string>()
@@ -345,6 +348,39 @@ test.each(['fulfills', 'rejects'])(
     expect(editor.getMarkdown()).toContain('Original body')
   },
 )
+
+test('follows a newer successful read after an obsolete read rejects', async () => {
+  const initial = '---\ntitle: Original\n---\n\nPlan\n'
+  const latest = '---\ntitle: Latest\nstatus: doing\n---\n\nPlan\n'
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+
+  const obsoleteRead = deferred<string>()
+  const latestRead = deferred<string>()
+  let calls = 0
+  readOverride = () => (++calls === 1 ? obsoleteRead.promise : latestRead.promise)
+  changeOnDisk('# External\n', '2026-10-23T10:00:05Z')
+  await waitFor(() => expect(calls).toBe(1))
+
+  let flush!: Promise<void>
+  act(() => {
+    flush = flushAllBuffers()
+  })
+  void flush.catch(() => undefined)
+  await act(async () => Promise.resolve())
+  changeOnDisk(latest, '2026-10-23T10:00:10Z')
+  await waitFor(() => expect(calls).toBe(2))
+  await act(async () => latestRead.resolve(latest))
+  await act(async () => obsoleteRead.reject(new Error('obsolete read failed')))
+
+  await expect(flush).resolves.toBeUndefined()
+  expect(files.get(PATH)).toContain('local draft')
+  expect(files.get(PATH)).toContain('title: Latest')
+  expect(files.get(PATH)).toContain('status: doing')
+  expect(files.get(PATH)).not.toContain('obsolete read failed')
+  expect(editor.getMarkdown()).toContain('local draft')
+})
 
 test('keeps recovery actions after a read failure and watcher recovery', async () => {
   const initial = '---\ntitle: Original\n---\n\nPlan\n'

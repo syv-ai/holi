@@ -753,11 +753,10 @@ function DocumentEditor({
         reconcile(text)
       },
       (error: unknown) => {
-        if (generation === reloadGeneration.current) {
-          reloadFailed.current = true
-          setSaveState('error')
-          setSaveFailure({ operation: 'read', message: errorMessage(error) })
-        }
+        if (generation !== reloadGeneration.current) return reloadPending.current
+        reloadFailed.current = true
+        setSaveState('error')
+        setSaveFailure({ operation: 'read', message: errorMessage(error) })
         throw error
       },
     )
