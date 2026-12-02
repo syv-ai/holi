@@ -8,7 +8,7 @@
  * rest of Holi uses, then the vault is re-read. Nothing here keeps a copy of
  * a task: a drag keeps its arrangement only until its write lands.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { columnFor, isOverdue, openingStatus, type Task } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
@@ -101,9 +101,6 @@ function PlanningViewContent({
   const [newTask, setNewTask] = useState<{ status: string } | null>(null)
   const [editingProject, setEditingProject] = useState(false)
   const [inlineAddState, setInlineAddState] = useState<Record<string, InlineAddState>>({})
-  const boardScrollPosition = useRef({ top: 0, left: 0 })
-  const visibleRef = useRef(visible)
-  visibleRef.current = visible
 
   const vaultName =
     vaults.find((v) => v.remote === remote)?.name ?? remote?.split('/').at(-1) ?? 'Vault'
@@ -232,10 +229,6 @@ function PlanningViewContent({
                 statuses={statuses}
                 {...board}
                 context={{ today, isOverdue: overdue, onOpenTask }}
-                scrollPosition={boardScrollPosition.current}
-                onScrollPositionChange={(position) => {
-                  if (visibleRef.current) boardScrollPosition.current = position
-                }}
                 onAddTask={addTask}
                 inlineAddState={inlineAddState}
                 onInlineAddStateChange={(status, state) =>
