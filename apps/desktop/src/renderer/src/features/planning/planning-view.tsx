@@ -170,7 +170,7 @@ function PlanningViewContent({
     ) : layout === 'board' ? (
       <>
         {toolbar()}
-        <PanelBody>
+        <PanelBody flush="bottom">
           {notices}
           {!loaded ? (
             <TasksSkeleton variant="board" />

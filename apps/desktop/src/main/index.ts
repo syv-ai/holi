@@ -46,6 +46,7 @@ import { createMdxConsentStore } from './mdx-consent'
 import { trackMdxDocument } from './mdx-document-lifetime'
 import { createMdxResources } from './mdx-resources'
 import { createMembersCache } from './github/members-cache'
+import { createCommitAuthors } from './github/commit-authors'
 import { installHoliCli } from './bridge/cli'
 import { installNodeFallback } from './bridge/node-fallback'
 import { loadLoginPath } from './bin'
@@ -380,6 +381,9 @@ async function main(): Promise<void> {
 
   // After whenReady: the keychain is not available before it.
   const session = await createSession()
+  // The GitHub accounts behind commit emails, shared by the activity feed and
+  // a task mention's author.
+  const commitAuthors = createCommitAuthors((remote) => session.api.commitAccounts(remote))
   // One app-owned handle; never construct a separate trust store per renderer request.
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
   const mdxConsent = createMdxConsentStore(join(app.getPath('userData'), 'mdx-consent.json'))
@@ -669,19 +673,31 @@ async function main(): Promise<void> {
         )
         .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
         .catch((err) => console.error('[unread] after pull:', err))
-      const login = session.viewer?.login
-      if (!runtime || !login) return
+      const viewer = session.viewer
+      const generation = session.generation
+      const login = viewer?.login
+      if (!login) return
       // Each source on its own: a task that cannot be read loses no comment.
       const found = <T>(what: string, search: Promise<T[]>): Promise<T[]> =>
         search.catch((err: unknown) => {
           console.error(`[${what}] mentions after pull:`, err)
           return []
         })
+      // A task's author as the activity feed shows them: their GitHub login,
+      // asking GitHub when it is not known yet. Null offline or for no match.
+      const accountOf = async (sha: string, email: string): Promise<string | null> => {
+        if (session.generation !== generation) return null
+        const known = commitAuthors.identify(remote, sha, email)
+        if (known !== null || session.token() === null) return known?.login ?? null
+        await commitAuthors.learn(remote, [{ sha, email }])
+        if (session.generation !== generation) return null
+        return commitAuthors.identify(remote, sha, email)?.login ?? null
+      }
       void Promise.all([
         found('comments', pulledMentions(root, from, to, login)),
-        found('tasks', pulledTaskMentions(root, from, to, login)),
+        found('tasks', pulledTaskMentions(root, from, to, login, accountOf)),
       ]).then(([comments, tasks]) => {
-        if (!gate.isCurrent(remote, runtime)) return
+        if (session.generation !== generation || !gate.isCurrent(remote, runtime)) return
         plugins.mentioned(remote, [
           ...comments.map(({ notePath, mention }) => ({
             kind: 'comment' as const,
@@ -1088,6 +1104,7 @@ async function main(): Promise<void> {
     plugins,
     opened: updateSkillsOnOpen,
     members,
+    commitAuthors,
     // GitHub named more of the feed's people: the activity popover reads again.
     onCommitAuthors: (remote) => gate.run(remote, () => send('vault:authors', { remote })),
     reportUi: (remote, report) => {

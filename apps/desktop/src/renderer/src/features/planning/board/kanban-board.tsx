@@ -184,8 +184,7 @@ export function KanbanBoard({
     >
       <div ref={scrollAreaRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
-          {/* Room under the columns, so the last card never meets the edge. */}
-          <KanbanBoardPrimitive variant="row" className="mb-8">
+          <KanbanBoardPrimitive variant="row">
             {statuses.map((status) => (
               <StatusColumn
                 key={status.id}

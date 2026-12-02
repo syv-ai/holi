@@ -32,7 +32,7 @@ const RICH_TEXT_BLOCKS = cn(
 
 /** A note's text on its page. */
 export const RICH_TEXT_PROSE = cn(
-  'text-foreground flex min-h-full flex-col text-base/7',
+  'text-foreground flex min-h-full flex-col text-base',
   RICH_TEXT_BLOCKS,
 )
 
