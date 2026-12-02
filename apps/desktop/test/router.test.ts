@@ -1,7 +1,17 @@
 import { parse as parseYaml } from 'yaml'
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +23,7 @@ import { seedVault } from './helpers/seed'
 import { makeClone, makeNonVaultRemote, makeRemote, plainGit } from './helpers/git-fixtures'
 import { cap } from '../src/main/capabilities/registry'
 import { createRouter } from '../src/main/router'
+import { toEnvelope } from '../src/main/trpc-call'
 import { withFileLock } from '../src/main/vault/vault-files'
 import { exactPath } from '@holi/shared/path-safety-node'
 
@@ -540,6 +551,79 @@ describe('notes', () => {
 
     await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n' })
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
+  })
+
+  describe('existing-document writes', () => {
+    it('keeps host paths out of read failures sent across IPC', async () => {
+      const { caller, root } = await rig({ 'read-error.md': '# Private fixture\n' })
+      const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0
+      const path = canDenyRead ? 'read-error.md' : 'directory.md'
+      if (canDenyRead) await chmod(join(root, path), 0o000)
+      else await mkdir(join(root, path))
+      try {
+        const envelope = await toEnvelope(caller.notes.read({ remote: REMOTE, path }))
+        expect(envelope).toMatchObject({
+          ok: false,
+          code: 'INTERNAL_SERVER_ERROR',
+          message: expect.stringContaining(path),
+        })
+        expect(JSON.stringify(envelope)).not.toContain(root)
+      } finally {
+        if (canDenyRead) await chmod(join(root, path), 0o644)
+      }
+    })
+
+    it('replaces an existing document while preserving ordinary upserts', async () => {
+      const { caller, root } = await rig({ 'a.md': '# A\n' })
+      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n', mustExist: true })
+      expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
+
+      await caller.notes.write({ remote: REMOTE, path: 'fresh.md', text: 'created\n' })
+      expect(await readFile(join(root, 'fresh.md'), 'utf8')).toBe('created\n')
+    })
+
+    it('does not recreate a deleted document on read or protected write', async () => {
+      const { caller, root } = await rig({ 'a.md': 'unsaved text\n' })
+      await caller.notes.delete({ remote: REMOTE, path: 'a.md' })
+
+      await expect(caller.notes.read({ remote: REMOTE, path: 'a.md' })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      })
+      await expect(
+        caller.notes.write({
+          remote: REMOTE,
+          path: 'a.md',
+          text: 'unsaved text\n',
+          mustExist: true,
+        }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      await expect(readFile(join(root, 'a.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it('checks existence after a queued delete and reports directory reads as I/O failures', async () => {
+      const { caller, root } = await rig({ 'a.md': 'before\n' })
+      let release!: () => void
+      const held = withFileLock((await exactPath(root, 'a.md'))!, async () => {
+        await new Promise<void>((resolve) => (release = resolve))
+        await rm(join(root, 'a.md'))
+      })
+      const save = caller.notes.write({
+        remote: REMOTE,
+        path: 'a.md',
+        text: 'after\n',
+        mustExist: true,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      release()
+      await held
+      await expect(save).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      await expect(readFile(join(root, 'a.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+      await mkdir(join(root, 'directory.md'))
+      await expect(
+        caller.notes.read({ remote: REMOTE, path: 'directory.md' }),
+      ).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR' })
+    })
   })
 
   it("waits for an app's write to the same note before saving", async () => {
