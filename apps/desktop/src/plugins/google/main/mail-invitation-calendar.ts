@@ -57,6 +57,7 @@ type InvitationCalendarCopy = CalendarMeetingFacts & {
   proof: string
   matchesProof: (proof: string) => boolean
   revision: Parsed['details']['identity']
+  supersedesMail: boolean
   responseStatus: RsvpStatus | null
   canEdit: boolean
   canNavigate: boolean
@@ -115,6 +116,7 @@ type LegacyMeeting = CalendarMeetingFacts & {
   kind: 'meeting'
   organizer: NonNullable<Parsed['details']['organizer']>
   recurring: boolean
+  supersedesMail: false
   onCalendar: (locator: string) => boolean
   canNavigate: () => boolean
   navigation: () => Promise<InvitationNavigation>
@@ -1344,6 +1346,7 @@ function legacyMeeting(
     kind: 'meeting',
     organizer: { email: organizer, ...(typeof name === 'string' && name.trim() ? { name } : {}) },
     recurring,
+    supersedesMail: false,
     title: event.summary,
     start: event.start?.date ?? event.start?.dateTime,
     end: event.end?.date ?? event.end?.dateTime,
@@ -1465,7 +1468,9 @@ function invitationCopy(
   if (organizerConflict) return blocked('You organize this event')
   const links = invitationEventLinks(event)
   const requiresRoster = rosterChanged(invitation)
-  const mismatch = calendarRevisionMismatch(event, invitation, links, { requiresRoster })
+  const mismatch = calendarSupersedesMail(event, invitation)
+    ? currentCalendarMismatch(event, details)
+    : calendarRevisionMismatch(event, invitation, links, { requiresRoster })
   if (mismatch) return blocked(mismatch)
   const etag = strongEventEtag(event.etag)
   // Only an explicit needsAction is a reset. An omitted status cannot
@@ -1490,6 +1495,7 @@ function invitationCopy(
     proof,
     matchesProof: (stored) => stored === proof || matchesCalendarProof(event, stored),
     revision: details.identity,
+    supersedesMail: calendarSupersedesMail(event, invitation),
     title: event.summary,
     start: event.start?.date ?? event.start?.dateTime,
     end: event.end?.date ?? event.end?.dateTime,
@@ -1573,6 +1579,9 @@ function invitationCopy(
               !calendarRevisionMismatch(instance, revision, links, {
                 expanded: slot === null,
                 navigationOnly: true,
+                ...(slot === null && calendarSupersedesMail(event, invitation)
+                  ? { sequence: event.sequence ?? 0, materialMaster: event }
+                  : {}),
               })
             )
           },
@@ -1636,19 +1645,82 @@ function rosterChanged({ evidence, predecessors }: InvitationRevision) {
   return predecessors.some((prior) => prior.attendees !== evidence.attendees)
 }
 
+/** The organizer revised a live meeting after this mail: Calendar's copy is the
+ * meeting now. Its own identity, organizer and the mailbox's place on it are
+ * verified as for any copy; the card then shows Calendar's details and an RSVP
+ * patches that copy by ID behind its ETag. Mail material cannot describe it, so
+ * it is not compared. An occurrence or a join-only mail stays bound to its revision. */
+function calendarSupersedesMail(event: RawEvent, { details, joinOnly }: InvitationRevision) {
+  const { sequence, recurrenceId } = details.identity
+  return (
+    !joinOnly &&
+    recurrenceId === null &&
+    event.status !== 'cancelled' &&
+    (event.sequence ?? 0) > sequence
+  )
+}
+
+/** What a newer Calendar copy must still agree with: the card's scope and a coherent time. */
+function currentCalendarMismatch(event: RawEvent, details: Parsed['details']): string | null {
+  if (Boolean(event.recurrence?.length) !== details.recurring)
+    return 'The Calendar recurrence scope does not match this invitation'
+  if (!coherentEventTimes(event)) return 'Calendar could not verify the start and end of this event'
+  return null
+}
+
+function matchesCurrentMasterMaterial(
+  master: RawEvent,
+  instance: RawEvent,
+  instanceConference: string | null,
+  invitation: InvitationRevision,
+): boolean {
+  const { details, material } = invitation
+  if (invitation.predecessors.some((prior) => prior.exceptions !== invitation.evidence.exceptions))
+    return false
+  const masterConference = invitationEventLinks(master).conferenceUrl
+  const changedTitle = words(master.summary) !== words(details.title)
+  const changedLocation = words(master.location) !== words(details.location)
+  const changedStatus =
+    master.status !== undefined && master.status.toUpperCase() !== material.status
+  const changedConference = masterConference !== null && masterConference !== details.conferenceUrl
+  const changedDescription =
+    textOf(master.description) !== words(material.description) &&
+    textOf(master.description) !== undefined
+  return (
+    (!changedTitle || words(instance.summary) === words(master.summary)) &&
+    (!changedLocation || words(instance.location) === words(master.location)) &&
+    (!changedStatus || instance.status?.toUpperCase() === master.status?.toUpperCase()) &&
+    (!changedConference || instanceConference === masterConference) &&
+    (!changedDescription || words(instance.description) === words(master.description))
+  )
+}
+
 /** Both an occurrence card and a series' Join must verify the same mail material.
  * Membership and permission to respond are separate from this comparison. */
 function calendarRevisionMismatch(
   event: RawEvent,
   invitation: InvitationRevision,
   { conferenceUrl, htmlLink }: InvitationLinks,
-  { requiresRoster = rosterChanged(invitation), expanded = false, navigationOnly = false } = {},
+  {
+    requiresRoster = rosterChanged(invitation),
+    expanded = false,
+    navigationOnly = false,
+    sequence: baselineSequence,
+    materialMaster,
+  }: {
+    requiresRoster?: boolean
+    expanded?: boolean
+    navigationOnly?: boolean
+    sequence?: number
+    materialMaster?: RawEvent
+  } = {},
 ): string | null {
   const { details, fields, material, joinOnly } = invitation
   const { sequence, recurrenceId } = details.identity
+  const expectedSequence = baselineSequence ?? sequence
   const cancelled = event.status === 'cancelled'
-  if ((event.sequence ?? 0) !== sequence)
-    return (event.sequence ?? 0) > sequence
+  if ((event.sequence ?? 0) !== expectedSequence)
+    return (event.sequence ?? 0) > expectedSequence
       ? 'Calendar has a newer revision of this event'
       : 'Calendar has not received this revision of the invitation yet'
   const recurrenceKnown = !cancelled || Boolean(event.recurrence?.length)
@@ -1684,6 +1756,9 @@ function calendarRevisionMismatch(
   const timeMatches = (mail: string | null, calendar: string) =>
     mail !== null && (details.allDay ? mail === calendar : instant(mail) === instant(calendar))
   const observedRoster = requiresRoster ? calendarRoster(event) : undefined
+  const matchesCurrentMaster = materialMaster
+    ? matchesCurrentMasterMaterial(materialMaster, event, calendarConference, invitation)
+    : null
   // An omitted DTEND/DURATION still gives an active REQUEST an effective end.
   // Series Join's separate link lookup keeps its existing material requirements.
   const compareEnd =
@@ -1691,7 +1766,7 @@ function calendarRevisionMismatch(
   if (
     (explicitFields.title &&
       event.summary !== undefined &&
-      words(event.summary) !== words(details.title)) ||
+      words(event.summary) !== words(materialMaster?.summary ?? details.title)) ||
     (!expanded &&
       (joinOnly || explicitFields.start) &&
       start !== undefined &&
@@ -1699,7 +1774,7 @@ function calendarRevisionMismatch(
     (compareEnd && end !== undefined && !timeMatches(details.end, end)) ||
     (explicitFields.location &&
       event.location !== undefined &&
-      words(event.location) !== words(details.location)) ||
+      words(event.location) !== words(materialMaster?.location ?? details.location)) ||
     (!expanded &&
       explicitFields.conferenceUrl &&
       details.conferenceUrl &&
@@ -1714,11 +1789,15 @@ function calendarRevisionMismatch(
       ((!joinOnly &&
         (material.status === 'CONFIRMED' || material.status === 'TENTATIVE') &&
         event.status !== undefined &&
-        event.status.toUpperCase() !== material.status) ||
+        event.status.toUpperCase() !==
+          (materialMaster?.status?.toUpperCase() ?? material.status)) ||
         (requiresRoster &&
           (observedRoster === undefined ||
             materialDigest(observedRoster) !== invitation.evidence.attendees)) ||
-        !provesChangedMaterial(invitation, event, calendarConference, htmlLink, expanded)))
+        !(
+          matchesCurrentMaster ??
+          provesChangedMaterial(invitation, event, calendarConference, htmlLink, expanded)
+        )))
   )
     return 'The Calendar details do not match this revision of the invitation'
   if (joinOnly && (!start || !end || !explicitFields.start))
