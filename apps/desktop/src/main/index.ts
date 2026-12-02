@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   dialog,
   ipcMain,
@@ -88,6 +89,8 @@ import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
 import { drainShutdown, settleVaultForQuit } from './shutdown'
+import { createQuitCoordinator } from './quit-coordination'
+import { formatAppLogDiagnostic } from './logs/diagnostic'
 import { VaultRegistry, vaultRoot } from './vault/registry'
 import { scanVault } from './vault/vault-store'
 import { showNotification, type NativeNotice } from './notifications'
@@ -1220,8 +1223,6 @@ async function main(): Promise<void> {
    * second pass fall through, or this vetoes forever.
    */
   let quitting = false
-  /** A quit confirm is on screen: a second ⌘Q must not stack another. */
-  let confirmingQuit = false
   /**
    * What the plugins' quit guards ask, asked at the start, before anything
    * is torn down. Several questions are put as one.
@@ -1243,6 +1244,29 @@ async function main(): Promise<void> {
         : await dialog.showMessageBox(mainWindow, options)
     return response === 0
   }
+  const quitCoordinator = createQuitCoordinator({
+    confirm: confirmQuit,
+    teardown,
+    recover: async (error) => {
+      const diagnostics = formatAppLogDiagnostic(error)
+      console.error('[quit] cleanup unconfirmed; keeping Holi open:', diagnostics)
+      const options: Electron.MessageBoxOptions = {
+        type: 'error',
+        buttons: ['Keep Holi open', 'Copy diagnostics'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Holi could not confirm that cleanup finished.',
+        detail:
+          'Some features may have stopped, and cleanup is unconfirmed. Keep this window open and preserve any editor work. Check that the affected local files and processes are available, save or copy your work, then try quitting again. Do not restart Holi until you have preserved your work. Copy diagnostics to share the cleanup failure.',
+      }
+      const result =
+        mainWindow === null
+          ? await dialog.showMessageBox(options)
+          : await dialog.showMessageBox(mainWindow, options)
+      if (result.response === 1) clipboard.writeText(diagnostics)
+    },
+  })
+
   app.on('before-quit', (event) => {
     if (quitting) return
     event.preventDefault()
@@ -1250,18 +1274,9 @@ async function main(): Promise<void> {
   })
 
   async function prepareQuit(): Promise<boolean> {
-    if (quitting || confirmingQuit) return false
-    confirmingQuit = true
-    try {
-      quitting = (await confirmQuit()) && (await teardown())
-      return quitting
-    } catch (error) {
-      // In particular, the updater must never interpret a rejected preflight as approval.
-      console.error('[quit] preflight failed; quit cancelled:', error)
-      return false
-    } finally {
-      confirmingQuit = false
-    }
+    const accepted = await quitCoordinator.request()
+    if (accepted) quitting = true
+    return accepted
   }
 
   async function teardownAndQuit(): Promise<void> {
@@ -1336,9 +1351,9 @@ async function main(): Promise<void> {
         },
       })
     } catch (err) {
-      console.error('[quit] teardown failed; quit cancelled so edits remain available:', err)
+      console.error('[quit] teardown failed; cleanup is unconfirmed:', err)
       channel?.cancel?.()
-      return false
+      throw err
     }
   }
 }

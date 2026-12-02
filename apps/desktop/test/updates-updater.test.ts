@@ -51,6 +51,7 @@ vi.mock('../src/main/json-file-store', () => ({
 
 import { createUpdater } from '../src/main/updates/updater'
 import { createMdxConsentStore, withMdxConsentQuit } from '../src/main/mdx-consent'
+import { createQuitCoordinator } from '../src/main/quit-coordination'
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -254,6 +255,28 @@ describe('updater channel switching', () => {
       updater.dispose()
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it('does not install after shared quit coordination reports unconfirmed cleanup', async () => {
+    const coordinator = createQuitCoordinator({
+      confirm: async () => true,
+      teardown: async () => {
+        throw new AggregateError([new Error('plugin cleanup failed')], 'cleanup unconfirmed')
+      },
+      recover: vi.fn(async () => {}),
+    })
+    const updater = createUpdater({
+      send: vi.fn(),
+      beforeInstall: coordinator.request,
+      installFailed: vi.fn(),
+    })
+    await tick()
+    mocks.updater.emit('update-available', { version: '1.1.0' })
+    mocks.updater.emit('update-downloaded')
+
+    await expect(updater.install()).resolves.toBe(false)
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    updater.dispose()
   })
 
   it('waits for the guarded install outcome before reporting success', async () => {

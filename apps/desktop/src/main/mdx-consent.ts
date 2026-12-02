@@ -378,7 +378,7 @@ export async function withMdxConsentQuit(options: {
   proceed(): Promise<boolean>
 }): Promise<boolean> {
   options.pauseAdmission()
-  let accepted = false
+  let resume = true
   let blocked: { error: unknown } | undefined
   try {
     try {
@@ -387,10 +387,18 @@ export async function withMdxConsentQuit(options: {
       blocked = { error }
       return false
     }
-    accepted = await options.proceed()
-    return accepted
+    // Once irreversible teardown starts, an exception may mean part of the app
+    // is already stopped. Keep admission paused rather than pretending recovery.
+    let proceeded: boolean
+    try {
+      proceeded = await options.proceed()
+    } catch (error) {
+      resume = false
+      throw error
+    }
+    return proceeded
   } finally {
-    if (!accepted) options.resumeAdmission()
+    if (resume) options.resumeAdmission()
     if (blocked) await options.reportBlocked(blocked.error)
   }
 }

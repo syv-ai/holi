@@ -18,6 +18,7 @@ import { cap, noParams, type MainPlugin, type PluginCtx } from '../src/main/plug
 import type { PluginEvent } from '../src/main/plugin-host/events'
 import { schemeEntries, serveScheme } from '../src/main/plugin-host/schemes'
 import { createPluginHost, type OpenVault } from '../src/main/plugin-host/host'
+import { createQuitCoordinator } from '../src/main/quit-coordination'
 import { install } from '../src/main/plugin-host/installed'
 import { coreSeed } from '../src/main/vault/seed/core'
 import { readSeedState } from '../src/main/vault/seed/state'
@@ -216,6 +217,47 @@ function rig(
 
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
+
+describe('quit coordination with plugin shutdown', () => {
+  it('keeps a partial PluginHost.stopAll failure fail-closed', async () => {
+    const root = await tempDir()
+    let cleanupCalls = 0
+    const plugin: MainPlugin = {
+      info: { id: 'partial', label: 'Partial', default: true },
+      activate() {
+        return () => {
+          cleanupCalls++
+          throw new Error('plugin resources could not be released')
+        }
+      },
+    }
+    const { host } = rig({ plugins: [plugin] })
+    await host.reconcile(openVault('o/r', root), 'open')
+    const recover = vi.fn(async () => {})
+    const coordinator = createQuitCoordinator({
+      confirm: async () => true,
+      teardown: async () => {
+        await host.stopAll()
+        return true
+      },
+      recover,
+    })
+
+    await expect(coordinator.request()).resolves.toBe(false)
+    expect(recover).toHaveBeenCalledOnce()
+    expect(recover.mock.calls[0]?.[0]).toMatchObject({
+      message: 'plugins in o/r failed to stop',
+      errors: [
+        expect.objectContaining({
+          message: 'plugin partial teardown failed',
+          errors: [expect.objectContaining({ message: 'plugin resources could not be released' })],
+        }),
+      ],
+    })
+    await expect(host.stopAll()).rejects.toThrow('plugins in o/r failed to stop')
+    expect(cleanupCalls).toBe(1)
+  })
+})
 
 describe('app frame activation leases', () => {
   it('reports startup failure after a plugin invalidates its own activation', async () => {
