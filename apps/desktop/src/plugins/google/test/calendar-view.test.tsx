@@ -933,10 +933,13 @@ describe('the calendar view', () => {
     const review = within(reviewDialog)
     expect(review.getByText('minutes.pdf')).toBeInTheDocument()
     expect(reviewDialog).toHaveTextContent(/1[,.]536 bytes/)
-    expect(reviewDialog).toHaveTextContent(/current guests/i)
+    expect(reviewDialog).toHaveTextContent(/current eligible guests/i)
+    expect(reviewDialog).toHaveTextContent(/private viewer access/i)
+    expect(reviewDialog).toHaveTextContent(/preserving existing stronger access/i)
+    expect(reviewDialog).toHaveTextContent(/no public access will be granted/i)
     expect(reviewDialog).toHaveTextContent(/may email guests/i)
     expect(submitLocalEventFileMock).not.toHaveBeenCalled()
-    const upload = review.getByRole('button', { name: 'Upload and attach' })
+    const upload = review.getByRole('button', { name: 'Upload, attach and share' })
     upload.focus()
     await user.keyboard('{Enter}')
     expect(submitLocalEventFileMock).not.toHaveBeenCalled()
@@ -974,7 +977,7 @@ describe('the calendar view', () => {
     const review = within(
       await screen.findByRole('dialog', { name: 'Upload and attach this file?' }),
     )
-    await user.click(review.getByRole('button', { name: 'Upload and attach' }))
+    await user.click(review.getByRole('button', { name: 'Upload, attach and share' }))
     localEventFileStatusMock.mockResolvedValue({
       operationId: selection.operationId,
       name: selection.name,
