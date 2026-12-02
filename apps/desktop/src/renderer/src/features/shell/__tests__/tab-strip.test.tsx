@@ -334,19 +334,20 @@ test('entry slots anchor close controls and shrink while triggers fill their slo
   const entry = document.querySelector<HTMLElement>('[data-entry-id]')!
   const trigger = entry.querySelector<HTMLElement>('[role="tab"]')!
   expect(entry.className).toContain('relative')
-  expect(entry.className).toContain('w-44')
+  expect(entry.className).toContain('w-auto')
   expect(entry.className).toContain('min-w-28')
+  expect(entry.className).toContain('max-w-60')
   expect(entry.className).not.toMatch(/(?:^| )flex-(?:1|\[)/)
   expect(trigger.className).toContain('w-full')
   expect(trigger.className).toContain('flex-1')
 })
 
 test.each([
-  ['tab', 'w-44', 'min-w-28'],
+  ['tab', 'w-auto', 'min-w-28'],
   ['tab-group', 'w-60', 'min-w-44'],
   ['tab-wide', 'w-80', 'min-w-60'],
 ] as const)(
-  '%s entries have a fixed intrinsic width and a smaller shrink floor',
+  '%s entries have an intrinsic width and a smaller shrink floor',
   (size, width, minWidth) => {
     const { container } = render(<TabsEntry size={size} />)
     const entry = container.firstElementChild as HTMLElement

@@ -10,17 +10,7 @@
  * A copy confirms in place on its item; only a failure toasts.
  */
 import type { Editor } from '@tiptap/react'
-import {
-  ArrowLeftRightIcon,
-  CheckIcon,
-  CodeIcon,
-  CopyIcon,
-  FileCode2Icon,
-  FileTextIcon,
-  HashIcon,
-  MoreHorizontalIcon,
-  TypeIcon,
-} from 'lucide-react'
+import { MoreHorizontalIcon } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -109,7 +99,6 @@ export function DocumentActions({
             onCheckedChange={onFullWidthChange}
             onSelect={(event) => event.preventDefault()}
           >
-            <ArrowLeftRightIcon aria-hidden="true" />
             Full width
           </DropdownMenuCheckboxItem>
           <DropdownMenuCheckboxItem
@@ -117,7 +106,6 @@ export function DocumentActions({
             onCheckedChange={onSmallTextChange}
             onSelect={(event) => event.preventDefault()}
           >
-            <TypeIcon aria-hidden="true" />
             Small text
           </DropdownMenuCheckboxItem>
         </DropdownMenuGroup>
@@ -129,11 +117,6 @@ export function DocumentActions({
               disabled={!editor || !currentHeadingLink}
               onClick={() => void copy('heading-link', currentHeadingLink)}
             >
-              {copied === 'heading-link' ? (
-                <CheckIcon aria-hidden="true" />
-              ) : (
-                <HashIcon aria-hidden="true" />
-              )}
               {copied === 'heading-link' ? 'Copied' : 'Copy link to heading'}
             </DropdownMenuItem>
           ) : null}
@@ -144,40 +127,22 @@ export function DocumentActions({
               disabled={!editor}
               onClick={() => copyAs('link')}
             >
-              {copied === 'link' ? (
-                <CheckIcon aria-hidden="true" />
-              ) : (
-                <COPY_LINK.icon aria-hidden="true" />
-              )}
               {copied === 'link' ? 'Copied' : COPY_LINK.label}
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={!editor}>
-              <CopyIcon aria-hidden="true" />
-              Copy as
-            </DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger disabled={!editor}>Copy as</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
               <DropdownMenuItem
                 onSelect={(event) => event.preventDefault()}
                 onClick={() => copyAs('markdown')}
               >
-                {copied === 'markdown' ? (
-                  <CheckIcon aria-hidden="true" />
-                ) : (
-                  <FileTextIcon aria-hidden="true" />
-                )}
                 {copied === 'markdown' ? 'Copied' : 'Markdown'}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={(event) => event.preventDefault()}
                 onClick={() => copyAs('html')}
               >
-                {copied === 'html' ? (
-                  <CheckIcon aria-hidden="true" />
-                ) : (
-                  <CodeIcon aria-hidden="true" />
-                )}
                 {copied === 'html' ? 'Copied' : 'HTML'}
               </DropdownMenuItem>
             </DropdownMenuSubContent>
@@ -187,7 +152,6 @@ export function DocumentActions({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem disabled={!editor} onClick={onUpgradeToMdx}>
-              <FileCode2Icon aria-hidden="true" />
               Upgrade to MDX
             </DropdownMenuItem>
           </>
@@ -197,7 +161,6 @@ export function DocumentActions({
           <DropdownMenuItem onClick={onStartSession}>{startSessionLabel(1)}</DropdownMenuItem>
         ) : null}
         <DropdownMenuItem disabled={onCreateVaultApp === null} onClick={() => onCreateVaultApp?.()}>
-          <CREATE_VAULT_APP.icon aria-hidden="true" />
           {CREATE_VAULT_APP.label}
         </DropdownMenuItem>
       </DropdownMenuContent>
