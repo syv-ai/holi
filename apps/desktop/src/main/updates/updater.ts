@@ -51,11 +51,15 @@ export function createUpdater(deps: {
   let interval: ReturnType<typeof setInterval> | null = null
   let firstCheck: ReturnType<typeof setTimeout> | null = null
   let switching = false
+  let installing = false
+  let installHandoff = false
+  let installCallActive = false
   let generation = 0
   let operation: Promise<unknown> = Promise.resolve()
   let channelQueue: Promise<unknown> = Promise.resolve()
   let cancellationToken: { cancel(): void } | null = null
   let installChannel: UpdateChannel | null = null
+  let activeOperations = 0
   let initialized = false
 
   const apply = (event: UpdateEvent): void => {
@@ -67,9 +71,10 @@ export function createUpdater(deps: {
 
   const run = async (source: 'user' | 'background'): Promise<UpdateStatus> => {
     await initialization
-    if (switching || !shouldCheck(status, source, Date.now())) return status
+    if (switching || installing || !shouldCheck(status, source, Date.now())) return status
     apply({ type: 'check-started' })
     const runGeneration = generation
+    activeOperations += 1
     const active = (async () => {
       try {
         const result = await autoUpdater.checkForUpdates()
@@ -85,6 +90,7 @@ export function createUpdater(deps: {
         }
       } finally {
         if (runGeneration === generation) cancellationToken = null
+        activeOperations -= 1
       }
     })()
     operation = active
@@ -104,15 +110,20 @@ export function createUpdater(deps: {
     const onError = (err: Error): void => {
       failure = err
     }
+    installHandoff = true
+    installCallActive = true
     autoUpdater.on('error', onError)
     try {
       autoUpdater.quitAndInstall()
     } catch (err) {
       failure = err instanceof Error ? err : new Error(String(err))
     } finally {
+      installCallActive = false
       autoUpdater.removeListener('error', onError)
     }
     if (failure === null) return true
+    installHandoff = false
+    installing = false
     deps.installFailed(failure.message)
     return false
   }
@@ -132,8 +143,19 @@ export function createUpdater(deps: {
     autoUpdater.on('download-progress', (p: ProgressInfo) =>
       apply({ type: 'progress', percent: p.percent }),
     )
-    autoUpdater.on('update-downloaded', () => apply({ type: 'downloaded' }))
-    autoUpdater.on('error', (err: Error) => apply({ type: 'error', message: err.message }))
+    autoUpdater.on('update-downloaded', (info: UpdateInfo) =>
+      apply({ type: 'downloaded', version: info.version }),
+    )
+    autoUpdater.on('error', (err: Error) => {
+      apply({ type: 'error', message: err.message })
+      // macOS stages the update after quitAndInstall returns. Its native error
+      // is the only signal that this asynchronous handoff did not take over.
+      if (installHandoff && !installCallActive) {
+        installHandoff = false
+        installing = false
+        deps.installFailed(err.message)
+      }
+    })
 
     // A laptop shut for a week notices on the way back, not hours later;
     // `shouldCheck` holds both to the cooldown.
@@ -163,13 +185,16 @@ export function createUpdater(deps: {
     check: () => run('user'),
     async download() {
       await initialization
-      if (!status.supported || status.state !== 'available') return status
+      if (!status.supported || installing || status.state !== 'available') return status
       apply({ type: 'progress', percent: 0 })
+      activeOperations += 1
       const active = (async () => {
         try {
           await autoUpdater.downloadUpdate()
         } catch (err) {
           apply({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+        } finally {
+          activeOperations -= 1
         }
       })()
       operation = active
@@ -179,27 +204,43 @@ export function createUpdater(deps: {
     installOnQuit() {
       if (!status.supported || status.state !== 'ready' || installChannel !== status.channel)
         return false
-      // A failed installer is reported and `installFailed` ends the quit, so
-      // either way the quit is no longer the caller's to finish.
+      // A renderer install may already be finishing its guarded teardown. Do
+      // not race it with a second native handoff; it now owns the quit.
+      if (installing) return true
+      if (switching || activeOperations > 0) return false
+      installing = true
+      // macOS returns before native staging finishes. Keep feed operations
+      // frozen after the call; a synchronous failure releases the lock above.
       quitAndInstall()
       return true
     },
     async install() {
-      if (!status.supported || status.state !== 'ready') return false
-      // The person clicked "Restart to update": that is the confirmation. The
-      // vault is flushed, committed and pushed first, as on any quit.
-      let go: boolean
+      if (!status.supported || installing || status.state !== 'ready') return false
+      // Freeze feed activity and drain any check/download before teardown. A
+      // replacement download can remove the ready installer before it finishes.
+      installing = true
       try {
-        go = await deps.beforeInstall()
-      } catch (err) {
-        console.error('[updates] teardown before install failed:', err)
-        go = true
+        await channelQueue
+        await operation
+        if (switching || status.state !== 'ready' || installChannel !== status.channel) return false
+
+        // The person clicked "Restart to update": that is the confirmation.
+        // Flush, commit and push first, as on any quit.
+        let go: boolean
+        try {
+          go = await deps.beforeInstall()
+        } catch (err) {
+          console.error('[updates] teardown before install failed:', err)
+          go = true
+        }
+        if (!go || status.state !== 'ready' || installChannel !== status.channel) return false
+        return quitAndInstall()
+      } finally {
+        if (!installHandoff) installing = false
       }
-      if (!go || switching || status.state !== 'ready' || installChannel !== status.channel)
-        return false
-      return quitAndInstall()
     },
     setChannel(channel) {
+      if (installing) return Promise.resolve(status)
       const request = channelQueue.then(() => switchChannel(channel))
       channelQueue = request.catch(() => {})
       return request
@@ -222,7 +263,7 @@ export function createUpdater(deps: {
 
   async function switchChannel(channel: UpdateChannel): Promise<UpdateStatus> {
     await initialization
-    if (channel === status.channel) return status
+    if (installing || channel === status.channel) return status
     switching = true
     generation += 1
     cancellationToken?.cancel()
