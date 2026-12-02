@@ -38,6 +38,11 @@ describe('the frontmatter block round trip', () => {
     })
   })
 
+  test('aliases that cannot become safe property rows fall back to YAML', () => {
+    expect(readYamlMapping('value: *missing')).toBeNull()
+    expect(readYamlMapping('value: &self [*self]')).toBeNull()
+  })
+
   test('an empty block reads as no keys and takes the first one', () => {
     expect(headYaml('---\n---\n')).toBe('')
     expect(readYamlMapping('')).toEqual({})

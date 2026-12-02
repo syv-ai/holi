@@ -369,6 +369,8 @@ function DocumentEditor({
   const lastText = useRef(initial.text)
   const saveTimer = useRef<number | undefined>(undefined)
   const dirty = useRef(false)
+  const bodyDirty = useRef(false)
+  const metadataDirty = useRef(false)
   /** Writes are serialized so each one compares against the prior completed write. */
   const writing = useRef<Promise<void>>(Promise.resolve())
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
@@ -487,6 +489,7 @@ function DocumentEditor({
       onUpdate: ({ transaction }) => {
         if (!transaction.docChanged || transaction.getMeta('preventUpdate')) return
         dirty.current = true
+        bodyDirty.current = true
         setSaveState('saving')
         window.clearTimeout(saveTimer.current)
         saveTimer.current = window.setTimeout(
@@ -604,7 +607,7 @@ function DocumentEditor({
     saveTimer.current = undefined
     // Capture the body while the editor is alive, but take frontmatter after
     // pending disk reads: task properties may have changed independently.
-    const capturedDirty = dirty.current
+    const capturedBodyDirty = bodyDirty.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const done = writing.current
       .then(async () => {
@@ -622,10 +625,21 @@ function DocumentEditor({
           pending = reloadPending.current
           await pending
         } while (pending !== reloadPending.current)
-        if (editHead !== undefined) setHead(editHead(head.current))
-        // A clean snapshot has no local work to restore over a newer disk body.
-        if (capturedDirty || editHead !== undefined) {
-          await write(joinDocument(head.current, body), true)
+        if (editHead !== undefined) {
+          setHead(editHead(head.current))
+          metadataDirty.current = true
+          dirty.current = true
+        }
+        // A metadata-only edit must use the body from after pending reloads.
+        // A captured dirty body still wins over an external change.
+        const bodyToWrite = capturedBodyDirty
+          ? body
+          : editor && !editor.isDestroyed
+            ? editor.getMarkdown()
+            : splitDocument(lastText.current).body
+        if (capturedBodyDirty || metadataDirty.current) {
+          await write(joinDocument(head.current, bodyToWrite), true)
+          metadataDirty.current = false
         }
       })
       .catch((error: unknown) => {
@@ -647,6 +661,15 @@ function DocumentEditor({
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(lastText.current, markdown(), path, claimsRef.current)
           : false
+      bodyDirty.current =
+        mounted.current && editor !== null && !editor.isDestroyed
+          ? differsBeyondTidy(
+              splitDocument(lastText.current).body,
+              editor.getMarkdown(),
+              path,
+              claimsRef.current,
+            )
+          : false
       setSaveState(dirty.current ? 'saving' : 'saved')
       return
     }
@@ -658,6 +681,15 @@ function DocumentEditor({
         mounted.current && editor !== null && !editor.isDestroyed
           ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
           : dirty.current && !captured
+      bodyDirty.current =
+        mounted.current && editor !== null && !editor.isDestroyed
+          ? differsBeyondTidy(
+              splitDocument(text).body,
+              editor.getMarkdown(),
+              path,
+              claimsRef.current,
+            )
+          : bodyDirty.current && !captured
       setSaveState(dirty.current ? 'saving' : 'saved')
       if (mounted.current) placeRef.current()
     } catch (error) {
@@ -738,7 +770,7 @@ function DocumentEditor({
         return
       }
       const next = splitDocument(text)
-      if (dirty.current && !locked) {
+      if (bodyDirty.current && !locked) {
         setHead(next.head)
         lastText.current = text
         return

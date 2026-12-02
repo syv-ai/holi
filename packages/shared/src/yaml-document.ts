@@ -77,9 +77,17 @@ export function readYamlMapping(text: string): Record<string, unknown> | null {
   const doc = parseDocument(text)
   if (doc.errors.length === 0 && doc.contents === null) return {}
   if (doc.errors.length > 0 || !isMap(doc.contents)) return null
-  const value: unknown = doc.toJS()
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  return value as Record<string, unknown>
+  try {
+    const value: unknown = doc.toJS()
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+    // Cyclic aliases are valid YAML but cannot be represented by the property
+    // rows, which serialize nested values for display. Keep them in YAML mode.
+    JSON.stringify(value)
+    return value as Record<string, unknown>
+  } catch {
+    // Missing aliases and cyclic references are still editable as raw YAML.
+    return null
+  }
 }
 
 /** Whether text parses as YAML at all, whatever its shape: what the raw

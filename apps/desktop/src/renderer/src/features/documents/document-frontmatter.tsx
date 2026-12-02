@@ -43,6 +43,7 @@ import { PropertiesSection, PropertyRow } from '@/composites/properties-section'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 import { useVimField } from '@/hooks/use-vim-field'
 import { PickList } from '@/features/planning/task-fields'
+import { flushAllBuffers } from '@/lib/buffer-registry'
 import { taskTagsAtom } from '@/state/tasks'
 
 import { FrontmatterYaml } from './frontmatter-yaml'
@@ -77,18 +78,20 @@ export function DocumentFrontmatter({
   // A file with no frontmatter and no rows to offer has nothing to show.
   if (schema === null && yaml === null) return null
 
-  const write = (edit: FrontmatterEdit) =>
-    void onEdit(edit).then(
-      () => setFailed(false),
-      (err: unknown) => {
-        setFailed(true)
-        toast.error('The properties could not be saved', {
-          description: err instanceof Error ? err.message : String(err),
-        })
-      },
-    )
+  const write = async (edit: FrontmatterEdit) => {
+    try {
+      await onEdit(edit)
+      setFailed(false)
+    } catch (err) {
+      setFailed(true)
+      toast.error('The properties could not be saved', {
+        description: err instanceof Error ? err.message : String(err),
+      })
+      throw err
+    }
+  }
   const set = (key: string, value: unknown) =>
-    write((current) => editYamlMapping(current, { [key]: value }))
+    void write((current) => editYamlMapping(current, { [key]: value })).catch(() => undefined)
 
   const rows = schema !== null && values !== null && !asYaml
   return (
@@ -110,7 +113,14 @@ export function DocumentFrontmatter({
             />
             {schema !== null && values !== null && !invalid ? (
               <div className="-mx-2 flex">
-                <Button type="button" variant="quiet" size="sm" onClick={() => setAsYaml(false)}>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="sm"
+                  onClick={() =>
+                    void flushAllBuffers().then(() => setAsYaml(false)).catch(() => undefined)
+                  }
+                >
                   Show as properties
                 </Button>
               </div>

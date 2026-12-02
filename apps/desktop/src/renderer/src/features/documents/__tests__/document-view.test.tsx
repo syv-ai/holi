@@ -373,10 +373,92 @@ test('relative markdown links leave malformed, external, modified and missing li
   expect(onOpen).not.toHaveBeenCalled()
 })
 
+test('frontmatter aliases that cannot be represented as rows remain editable as YAML', async () => {
+  open('---\nvalue: *missing\n---\n\nBody\n')
+  await editorBox()
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Properties' }))
+  expect(await screen.findByRole('textbox', { name: 'Frontmatter YAML' })).toBeInTheDocument()
+})
+
 test('ordinary notes do not show Done', async () => {
   open('# Plan\n')
   await editorBox()
   expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument()
+})
+
+test('frontmatter YAML drafts flush immediately and remain retryable after a failed write', async () => {
+  const user = userEvent.setup()
+  open('---\ntags: [old]\n---\n\nBody\n')
+  await editorBox()
+  await user.click(screen.getByRole('button', { name: 'Properties' }))
+  await user.click(await screen.findByRole('button', { name: 'Edit as YAML' }))
+  const field = await screen.findByRole('textbox', { name: 'Frontmatter YAML' })
+  await user.click(field)
+  await user.keyboard('{Control>}a{/Control}')
+  await user.type(field, 'tags: [new]')
+  write.mockRejectedValueOnce(new Error('still offline'))
+  await expect(act(() => flushAllBuffers())).rejects.toThrow('still offline')
+  expect(files.get(PATH)).toContain('tags: [old]')
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('tags: [new]')
+})
+
+test('a metadata save waits for disk reload without restoring its older body', async () => {
+  const user = userEvent.setup()
+  open('---\ntags: [old]\n---\n\nOriginal body\n')
+  await editorBox()
+  await user.click(screen.getByRole('button', { name: 'Properties' }))
+  await user.click(await screen.findByRole('button', { name: 'Edit as YAML' }))
+  const field = await screen.findByRole('textbox', { name: 'Frontmatter YAML' })
+  await user.click(field)
+  await user.keyboard('{Control>}a{/Control}')
+  await user.type(field, 'tags: [new]')
+  const disk = deferred<string>()
+  let reads = 0
+  readOverride = () => {
+    reads += 1
+    return disk.promise
+  }
+  const external = '---\ntags: [old]\n---\n\nExternal body\n'
+  changeOnDisk(external, '2026-10-23T10:00:08Z')
+  await waitFor(() => expect(reads).toBeGreaterThan(0))
+  const flushing = act(() => flushAllBuffers())
+  await Promise.resolve()
+  disk.resolve(external)
+  await flushing
+  expect(files.get(PATH)).toContain('tags: [new]')
+  expect(files.get(PATH)).toContain('External body')
+  expect(files.get(PATH)).not.toContain('Original body')
+})
+
+test('focusing YAML without editing accepts an external frontmatter change', async () => {
+  const user = userEvent.setup()
+  open('---\ntags: [old]\n---\n\nBody\n')
+  await editorBox()
+  await user.click(screen.getByRole('button', { name: 'Properties' }))
+  await user.click(await screen.findByRole('button', { name: 'Edit as YAML' }))
+  const field = await screen.findByRole('textbox', { name: 'Frontmatter YAML' })
+  await user.click(field)
+  changeOnDisk('---\ntags: [external]\n---\n\nBody\n', '2026-10-23T10:00:09Z')
+  await waitFor(() => expect(field).toHaveTextContent('external'))
+  fireEvent.blur(field)
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('tags: [external]')
+  expect(write).not.toHaveBeenCalled()
+})
+
+test('valid YAML document markers are not embedded inside frontmatter fences', async () => {
+  const user = userEvent.setup()
+  open('---\ntags: [old]\n---\n\nBody\n')
+  await editorBox()
+  await user.click(screen.getByRole('button', { name: 'Properties' }))
+  await user.click(await screen.findByRole('button', { name: 'Edit as YAML' }))
+  const field = await screen.findByRole('textbox', { name: 'Frontmatter YAML' })
+  await user.click(field)
+  await user.keyboard('{Control>}a{/Control}')
+  await user.type(field, '---{Enter}tags: [new]')
+  await expect(act(() => flushAllBuffers())).rejects.toThrow('not valid')
+  expect(files.get(PATH)).toContain('tags: [old]')
 })
 
 test('ordinary code captions autosave, flush, and reopen without changing frontmatter or fences', async () => {

@@ -1,24 +1,21 @@
 /**
  * A document's frontmatter as YAML text, in a CodeMirror field of its own
- * (`frontmatterYamlExtensions`): for a file whose frontmatter is not ours to
- * draw as rows (a skill, the agent surface), one that is not a mapping, or a
- * note someone asked to see as YAML.
- *
- * What is typed goes back to the file once it parses: after a pause, on leaving
- * the field, and when the field goes away. YAML that does not parse is held,
- * never written, and `onValidChange` says so for the section's chevron; folded
- * away while it does not parse, it is dropped rather than written. A change
- * from disk replaces the text only while the field is not being typed in.
+ * (`frontmatterYamlExtensions`).
  */
 import { useEffect, useRef } from 'react'
 import { yamlParses } from '@holi/shared'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
+import { registerBuffer } from '@/lib/buffer-registry'
 import { frontmatterYamlExtensions } from '@/editor/extensions'
 
 /** How long typing pauses before the YAML is written back. */
 const COMMIT_DELAY_MS = 600
+
+function validFrontmatterYaml(text: string): boolean {
+  return yamlParses(text) && !/^(?:---|\.\.\.)(?:\s+#.*)?\s*$/m.test(text)
+}
 
 export function FrontmatterYaml({
   yaml,
@@ -26,14 +23,13 @@ export function FrontmatterYaml({
   onValidChange,
 }: {
   yaml: string
-  onCommit: (text: string) => void
+  onCommit: (text: string) => Promise<void>
   onValidChange: (valid: boolean) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  /** The YAML the file holds, so a commit of the same text writes nothing. */
+  /** The latest YAML supplied by the file, distinct from an in-progress draft. */
   const written = useRef(yaml)
-  written.current = yaml
   const commitRef = useRef(onCommit)
   commitRef.current = onCommit
   const validRef = useRef(onValidChange)
@@ -42,11 +38,16 @@ export function FrontmatterYaml({
   useEffect(() => {
     if (host.current === null) return
     let timer: number | undefined
-    const flush = (editor: EditorView) => {
+    let changed = false
+    const flush = async (editor: EditorView) => {
       window.clearTimeout(timer)
       timer = undefined
       const text = editor.state.doc.toString()
-      if (text !== written.current && yamlParses(text)) commitRef.current(text)
+      if (!changed || text === written.current) return
+      if (!validFrontmatterYaml(text)) throw new Error('Frontmatter YAML is not valid.')
+      await commitRef.current(text)
+      written.current = text
+      changed = false
     }
     const editor = new EditorView({
       parent: host.current,
@@ -57,14 +58,21 @@ export function FrontmatterYaml({
           EditorView.contentAttributes.of({ 'aria-label': 'Frontmatter YAML' }),
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
-            const valid = yamlParses(update.state.doc.toString())
+            changed = update.state.doc.toString() !== written.current
+            const valid = validFrontmatterYaml(update.state.doc.toString())
             validRef.current(valid)
             window.clearTimeout(timer)
-            timer = valid ? window.setTimeout(() => flush(update.view), COMMIT_DELAY_MS) : undefined
+            timer =
+              valid && changed
+                ? window.setTimeout(
+                    () => void flush(update.view).catch(() => undefined),
+                    COMMIT_DELAY_MS,
+                  )
+                : undefined
           }),
           EditorView.domEventHandlers({
-            blur: (_event, editor) => {
-              flush(editor)
+            blur: (_event, current) => {
+              void flush(current).catch(() => undefined)
               return false
             },
           }),
@@ -72,22 +80,37 @@ export function FrontmatterYaml({
       }),
     })
     view.current = editor
+    validRef.current(validFrontmatterYaml(editor.state.doc.toString()))
+    const deregister = registerBuffer(
+      () => flush(editor),
+      async () => {
+        if (validFrontmatterYaml(editor.state.doc.toString())) await flush(editor)
+      },
+    )
     return () => {
-      flush(editor)
-      // YAML that never parsed goes with the field; nothing is held any more.
+      window.clearTimeout(timer)
+      deregister()
+      // Buffer lifecycle callers flush before unmount. Do not start an
+      // unawaited write from cleanup, where rename/quit cannot observe errors.
       validRef.current(true)
       view.current = null
       editor.destroy()
     }
   }, [])
 
-  // The file changed under the field: take it, unless it is being typed in.
+  // A file change replaces the field unless there is an actual local draft.
   useEffect(() => {
     const editor = view.current
-    if (editor === null || editor.hasFocus) return
-    const text = editor.state.doc.toString()
-    if (text === yaml) return
-    editor.dispatch({ changes: { from: 0, to: text.length, insert: yaml } })
+    if (editor === null) return
+    const previous = written.current
+    written.current = yaml
+    if (previous === yaml) return
+    const current = editor.state.doc.toString()
+    const localDraft = current !== previous
+    if (!localDraft) {
+      editor.dispatch({ changes: { from: 0, to: current.length, insert: yaml } })
+      validRef.current(validFrontmatterYaml(yaml))
+    }
   }, [yaml])
 
   return <div ref={host} className="bg-muted overflow-hidden rounded-md" />
