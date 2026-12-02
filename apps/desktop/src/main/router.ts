@@ -1826,8 +1826,8 @@ export function createRouter(deps: RouterDeps) {
     state: t.procedure.query((): SyncState => activeOrThrow().syncState()),
 
     /**
-     * What the status bar shows beside the state: the branch, whether the
-     * tree has uncommitted changes, ahead and behind, and when the remote
+     * What the status bar shows beside the state: the branch and origin's
+     * default one, whether the tree has uncommitted changes, ahead and behind, and when the remote
      * last answered. Read live (one `git status`), on the bar's own schedule.
      */
     info: t.procedure.query(
@@ -1835,6 +1835,7 @@ export function createRouter(deps: RouterDeps) {
         | (SyncInfo & {
             remote: string
             branch: string
+            defaultBranch: string | null
             dirty: boolean
             ahead: number
             behind: number
@@ -1848,6 +1849,7 @@ export function createRouter(deps: RouterDeps) {
         return {
           remote: active.remote,
           branch: status.branch,
+          defaultBranch: status.defaultBranch,
           dirty: status.dirty,
           ahead: status.ahead,
           behind: status.behind,
