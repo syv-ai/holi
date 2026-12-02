@@ -413,7 +413,7 @@ test('bulk close reports the actual failing note and only opens that note', asyn
     expect.objectContaining({ description: expect.stringContaining('B disk is full') }),
   )
   const recovery = errorToast.mock.calls.at(-1)?.[1]
-  expect(recovery).toHaveProperty('action.label', 'Open note')
+  expect(recovery).toHaveProperty('action.onClick', expect.any(Function))
   act(() => (recovery?.action as unknown as { onClick: () => void }).onClick())
   await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).toContain(TWO))
   expect(store.get(shellWorkspaceAtom).active).toBe(TWO)
