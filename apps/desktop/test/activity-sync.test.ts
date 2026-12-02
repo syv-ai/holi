@@ -72,7 +72,7 @@ async function theyPublish(teammate: string, rel: string, text: string) {
 describe('activity log — sync engine', () => {
   it('logs an autosave commit with its sha, then the push', async () => {
     const gitOperations: string[] = []
-    const { active, dir, origin, log, lines } = await rig({
+    const { active, dir, teammate, origin, log, lines } = await rig({
       repo: (real) =>
         new Proxy(real, {
           get(target, property, receiver) {
