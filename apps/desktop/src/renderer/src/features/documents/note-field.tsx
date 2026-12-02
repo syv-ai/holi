@@ -15,7 +15,7 @@ import { cn } from '@/lib/cn'
 import { memberLoginsAtom } from '@/state/members'
 import { createNoteFieldExtensions } from './document-extensions'
 import { RICH_TEXT_FIELD_PROSE } from './rich-text/rich-text-content'
-import { configureRichTextVim, RichTextVim, type RichTextVimMode } from './rich-text-vim'
+import { configureRichTextVim, handleRichTextVimEscape, RichTextVim } from './rich-text-vim'
 
 export function NoteField({
   label,
@@ -36,9 +36,7 @@ export function NoteField({
 }) {
   const members = useAtomValue(memberLoginsAtom)
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
-  const vimMode = useRef<RichTextVimMode>('')
   const vimActive = useRef(false)
-  const escapeHandledByVim = useRef(false)
   const latest = useRef({ members, onChange, onSubmit })
   latest.current = { members, onChange, onSubmit }
 
@@ -49,9 +47,6 @@ export function NoteField({
       enabled: vimEnabled,
       active: false,
       editable: () => true,
-      onModeChange: (mode) => {
-        vimMode.current = mode
-      },
     }),
     Extension.create({
       name: 'noteFieldSubmit',
@@ -91,6 +86,43 @@ export function NoteField({
     if (editor) configureRichTextVim(editor.view, vimEnabled, vimActive.current, () => true)
   }, [editor, vimEnabled])
 
+  useEffect(() => {
+    if (!editor) return
+    const view = editor.view
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (
+        !(event.target instanceof Node) ||
+        !view.dom.contains(event.target) ||
+        document.activeElement !== view.dom
+      )
+        return
+      if (event.isComposing || event.keyCode === 229) {
+        if (event.key === 'Escape' || event.key === 'Enter') event.stopImmediatePropagation()
+        return
+      }
+      if (event.defaultPrevented) return
+      if (
+        event.key !== 'Escape' ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return
+      if (view.dom.getAttribute('aria-haspopup') === 'listbox') {
+        // Let the suggestion extension dismiss its list, but not the owning dialog.
+        event.preventDefault()
+        return
+      }
+      if (handleRichTextVimEscape(view)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+    }
+    window.addEventListener('keydown', onWindowKeyDown, true)
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true)
+  }, [editor])
+
   return (
     <InputGroup>
       <EditorContent
@@ -98,18 +130,6 @@ export function NoteField({
         onFocusCapture={() => setVimActive(true)}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setVimActive(false)
-        }}
-        onKeyDownCapture={(event) => {
-          escapeHandledByVim.current =
-            vimEnabled &&
-            vimMode.current === 'insert' &&
-            event.key === 'Escape' &&
-            editor?.view.dom.getAttribute('aria-haspopup') !== 'listbox'
-        }}
-        onKeyDown={(event) => {
-          if (!escapeHandledByVim.current) return
-          escapeHandledByVim.current = false
-          event.stopPropagation()
         }}
         className={cn(
           RICH_TEXT_FIELD_PROSE,

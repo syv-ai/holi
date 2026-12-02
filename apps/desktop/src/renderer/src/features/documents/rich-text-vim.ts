@@ -294,6 +294,19 @@ function leaveInsert(view: EditorView) {
   setMode(view, 'normal')
 }
 
+/** Leave insert mode when an owning UI must claim Escape before document capture. */
+export function handleRichTextVimEscape(view: EditorView): boolean {
+  const state = KEY.getState(view.state)
+  if (
+    !state?.enabled ||
+    state.mode !== 'insert' ||
+    view.dom.getAttribute('aria-haspopup') === 'listbox'
+  )
+    return false
+  leaveInsert(view)
+  return true
+}
+
 type Motion = 'w' | 'b' | 'e' | 'h' | 'l' | 'j' | 'k' | '0' | '^' | '$'
 
 function executeVimOperator(

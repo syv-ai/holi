@@ -102,6 +102,7 @@ test('Vim Escape leaves the description in normal mode without dismissing the di
 
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(screen.getByPlaceholderText('Task title')).toHaveValue('Keep the draft')
+  expect(description).toHaveTextContent('Description text')
   expect(description).toHaveAttribute('data-vim-mode', 'normal')
 })
 
