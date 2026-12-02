@@ -18,6 +18,16 @@ export const timeOf = (date: Date, clock: TimeFormat): string =>
       : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' },
   )
 
+/** An instant's time of day as an event chip writes it, without zero
+ *  minutes: 10 and 11.30 (in the locale's separator), or 10 AM. */
+export function chipTimeOf(date: Date, clock: TimeFormat): string {
+  if (date.getMinutes() !== 0) return timeOf(date, clock)
+  return date.toLocaleTimeString(
+    undefined,
+    clock === '12h' ? { hour: 'numeric', hour12: true } : { hour: 'numeric', hourCycle: 'h23' },
+  )
+}
+
 /** "HH:mm" written on the given clock. */
 export function clockLabel(hhmm: string, clock: TimeFormat): string {
   const [h = 0, m = 0] = hhmm.split(':').map(Number)
