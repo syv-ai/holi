@@ -37,6 +37,7 @@ import { editorSelectionAtom } from '@/state/ui-report'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { snapshotAtom } from '@/state/vaults'
 import { FileView, isCoreTextFilePath } from '../file-view'
+import { Toaster } from '@/components/ui/sonner'
 import { installHintLayout } from '@/test/host-hint-layout'
 
 test('only paths actually routed to the core text editor are retainable', () => {
@@ -794,6 +795,7 @@ test('a failed downgrade restore point leaves the editor editable and file unmov
   mdxStatus.mockResolvedValue({ trusted: false, identityAvailable: true, context: 'consent-1' })
   commitNow.mockRejectedValueOnce(new Error('offline'))
   setup('content/page.mdx')
+  render(<Toaster />)
 
   await userEvent.click(await screen.findByRole('button', { name: 'Downgrade to Markdown' }))
   expect(await screen.findByText('Could not downgrade to Markdown.')).toBeInTheDocument()
