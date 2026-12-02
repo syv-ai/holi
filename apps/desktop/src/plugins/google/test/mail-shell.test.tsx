@@ -2477,6 +2477,23 @@ test('catch-up ignores duplicate clicks and permits retry after a failed launch'
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
 })
 
+test('catch-up displays a provider refusal and clears it after a successful retry', async () => {
+  const user = userEvent.setup()
+  agentStartMock.mockResolvedValueOnce({
+    ok: false,
+    message: 'Pi is not installed. Install Pi before starting this session.',
+  })
+  render(<MailShell />)
+  await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Pi is not installed/)
+
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled()
+})
+
 test.each(['returned', 'thrown'] as const)(
   'a %s clean catch-up failure is shared with Mail remounted before settlement',
   async (failure) => {
