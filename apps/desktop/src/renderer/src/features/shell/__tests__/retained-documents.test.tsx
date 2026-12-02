@@ -524,7 +524,10 @@ test('a pending discard keeps dirty status and blocks global flush after context
   expect(one.getMarkdown()).toContain('safe draft')
   const pendingWrite = deferred<{ ok: boolean }>()
   write.mockImplementationOnce(() => pendingWrite.promise)
-  const firstFlush = flushAllBuffers()
+  const firstFlush = flushAllBuffers().then(
+    () => 'flushed',
+    () => 'blocked',
+  )
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
   read.mockRejectedValueOnce(new Error('temporary read failure'))
   change(store, ONE, disk.get(`${REMOTE}:${ONE}`)!, 'changed')
@@ -533,29 +536,28 @@ test('a pending discard keeps dirty status and blocks global flush after context
   const confirmation = userEvent
     .setup()
     .click(screen.getByRole('button', { name: 'Discard changes and close' }))
-  await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).toContain(ONE))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /Discard changes and close/ })).toBeDisabled(),
+  )
   select(store, TWO)
   const globalFlush = flushAllBuffers().then(
     () => 'flushed',
     () => 'blocked',
   )
-  const flushState = await Promise.race([
-    globalFlush,
-    new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 10)),
-  ])
-  expect(['blocked', 'waiting']).toContain(flushState)
   expect(write).toHaveBeenCalledTimes(1)
-  pendingWrite.resolve({ ok: true })
   await act(async () => {
-    await pendingWrite.promise
-    await firstFlush
+    pendingWrite.reject(new Error('write failed during discard'))
+    expect(await firstFlush).toBe('blocked')
   })
   await confirmation
-  expect(['flushed', 'blocked']).toContain(await globalFlush)
+  expect(await globalFlush).toBe('blocked')
   expect(host(ONE)?.querySelector('.tiptap')).toBe(one.view.dom)
   select(store, ONE)
   expect(await editor(ONE)).toBe(one)
+  expect(one.getMarkdown()).toContain('safe draft')
+  expect(disk.get(`${REMOTE}:${ONE}`)).not.toContain('safe draft')
   await act(() => flushAllBuffers())
+  expect(disk.get(`${REMOTE}:${ONE}`)).toContain('safe draft')
 })
 
 test.each(['tab strip', 'native menu command'])(
