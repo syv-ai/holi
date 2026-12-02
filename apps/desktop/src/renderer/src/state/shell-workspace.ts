@@ -606,11 +606,22 @@ export function splitActive(ws: ShellWorkspace): ShellWorkspace {
  * active tab itself it is ⌘\ (that tab and a New tab); a view not open yet
  * joins the same way.
  */
-export function openInSplit(ws: ShellWorkspace, key: string): ShellWorkspace {
+export function openInSplit(ws: ShellWorkspace, key: string, preserve?: string): ShellWorkspace {
   const entry = activeEntry(ws)
   if (entry === null) return insertEntry(ws, key, ws.entries.length)
   if (entryViews(entry).includes(key)) {
     return isSplit(entry) ? focusMember(ws, entry.id, key) : splitActive(ws)
+  }
+  // A board opens tasks beside itself. If the split is full, replace another
+  // member rather than the board that initiated the open.
+  if (
+    preserve !== undefined &&
+    isSplit(entry) &&
+    entry.views.includes(preserve) &&
+    entry.views.length >= MAX_SPLIT
+  ) {
+    const replace = entry.views.find((view) => view !== preserve)
+    if (replace !== undefined) return replaceIn(detach(ws, key), entry.id, replace, key)
   }
   // `key` is not in the active entry, so taking it out leaves that alone.
   return addToActive(detach(ws, key), key, 'right')

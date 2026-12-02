@@ -1,14 +1,17 @@
 # Sidebar
 
-The sidebar sits on the window's own ground, and the content floats beside it as one
-rounded panel. Files and agent sessions share the sidebar rather than separate modes;
+The sidebar is flat with the page: one ground (`--sidebar` is `--background`, so a vault
+theme reaches it), with the resize hairline between them and no tint of its own. On macOS
+both lay the same glass strength over the window (`--glass-ground`), so even Clear does not
+make the sidebar a lighter pane. Files and agent sessions share the sidebar rather than separate modes;
 compact controls leave room for their lists. Other actions are one keystroke away in
 the [command menu](command-palette.md) (⌘K).
 
 ## How it works
 
 - **Vault switcher** (after shadcn's team switcher): the vault's initial on a tile, its
-  name and owner, and a menu of vaults with Add vault.
+  name and owner, and a menu of vaults with Add vault. Its row is the switcher's tall
+  size, so the hover fill has room around the mark.
 - **The window's band** is the sidebar's top row: on macOS the traffic lights, then
   the sidebar toggle, with the rest a handle to drag the window by. Fullscreen hides
   the lights (`window:fullscreen`), moving the toggle to the band's start.
@@ -41,12 +44,15 @@ the [command menu](command-palette.md) (⌘K).
 - **The bottom destination bar** is icon-only and wraps onto more rows when needed:
   **Mail, Calendar, Board, Apps, Meetings**, omitting unavailable features. Tooltips
   and accessible names retain each destination's label; positive unread or due counts
-  remain visible, with no zero badges. Board's badge counts due tasks and its tooltip
+  remain visible, with no zero badges. A count sits on its icon's top-right corner in
+  the brand's fill (`SidebarMenuBadge placement="rail"`). The icons are muted at rest
+  and, under the pointer, grow a little and brighten, settling back on leave. Board's badge counts due tasks and its tooltip
   and accessible name include overdue, due-today and open totals. Board remains
   draggable, and Board and Apps still open tabs rather than plugin app destinations.
   Other plugin destinations follow the standard ones.
 - **Type and alignment.** Every row is `text-nav` (13px on an 18px line, medium, muted
-  until hovered or current); section labels are `text-xs`. Current is a fill, never
+  until hovered or current); section labels (Files, Sessions, a settings group) are the
+  `type-eyebrow` role. Current is a fill, never
   an outline.
 - **Profile** (after ReUI's app-shell nav-user): the avatar, name and handle, with a
   dot while an update waits or sync needs a hand. Its menu: Settings, GitHub profile,
@@ -67,8 +73,9 @@ The sidebar's edge still resizes it by dragging and with the arrow keys.
   where people look for one.
 - Hiding the sidebar to nothing: the destinations went with it, and the lights then
   sat over the first pane's tabs.
-- The content flush beside the sidebar on one hairline: sidebar and page read as one
-  surface. A panel floating on the ground tells them apart at a glance.
+- A sidebar lighter than the page: shadcn's own `--sidebar` grey, which no vault theme
+  reached, sat beside a near-black page as a second, unthemed surface. Flat with the page,
+  the hairline and the rows' type tell them apart.
 
 **Not built in the fresh sidebar:** the Pinned group and Pin to Sidebar, and folder
 colours and counts in Files ([not-built](../not-built.md)).
