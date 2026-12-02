@@ -64,6 +64,7 @@ import { memberLoginsAtom } from '@/state/members'
 import { taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotAtom } from '@/state/vaults'
 import { PeopleStack } from '@/composites/person-avatar'
+import { PropertyValue } from '@/composites/properties-section'
 import { StatusIcon } from './task-bits'
 import { PlanningDropdownMenu, PlanningPopover } from './planning-visibility'
 
@@ -203,7 +204,9 @@ function FieldTrigger({
       {/* The tint reaches past the label's edge, and the value sits under it. */}
       <div className="-mx-2 flex min-w-0">
         <Button type="button" variant="ghost" size="field" {...props}>
-          {value}
+          <PropertyValue set={set} icon={valueIcon}>
+            {children}
+          </PropertyValue>
         </Button>
       </div>
     </div>
@@ -401,8 +404,9 @@ function DateField({
   )
 }
 
-/** A searchable list that also takes a new name: labels and projects. */
-function PickList({
+/** A searchable list that also takes a new name: labels, projects, and a
+ *  note's list properties (`document-frontmatter.tsx`). */
+export function PickList({
   placeholder,
   options,
   selected,

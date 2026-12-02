@@ -171,10 +171,6 @@ in the editor. See [links](features/links.md).
 **The rest of the browser.** Open in Holi for a saved link, toasts drawn over a page, and find in
 page. See [browser](features/browser.md).
 
-**The frontmatter block.** The summary bar and typed rows above a note, and the raw YAML fallback
-([frontmatter](features/frontmatter.md)). The rich-text editor keeps the block byte for byte and does
-not show it; the schema per file kind (`frontmatterSchema`) is built.
-
 **The Home library.** The tabs and table of recent files, notes, tasks and activity, and the nav
 menu that listed the places that are not files ([home](features/home.md),
 [nav-menu](features/nav-menu.md)). An empty pane shows the New tab.
