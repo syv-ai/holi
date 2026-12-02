@@ -258,9 +258,7 @@ test('unread files and closed folders expose their status to assistive technolog
       name: 'kunder, contains unread changes',
     }),
   ).toBeInTheDocument()
-  fireEvent.keyDown(screen.getByRole('treeitem', { name: 'kunder, contains unread changes' }), {
-    key: ' ',
-  })
+  fireEvent.click(screen.getByRole('treeitem', { name: 'kunder, contains unread changes' }))
   expect(
     await screen.findByRole('treeitem', {
       name: 'brief, unread, changed since you last looked',
