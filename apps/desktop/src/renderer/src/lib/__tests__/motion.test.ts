@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { compile } from 'tailwindcss'
 import { describe, expect, test } from 'vitest'
 
 // ── Guards over the vocabulary itself ─────────────────────────────────
@@ -49,4 +50,34 @@ describe('index.css is the one motion vocabulary', () => {
       expect(css).toMatch(declared)
     },
   )
+
+  test('compiled reduced-motion rules cover state-prefixed overlay entrances and exits', async () => {
+    const utilities = [...css.matchAll(/@utility motion-(?:in|out)-[\w-]+\s*\{/g)]
+      .map((match) => {
+        let depth = 0
+        let i = match.index + match[0].length - 1
+        do {
+          if (css[i] === '{') depth++
+          else if (css[i] === '}') depth--
+          i++
+        } while (depth > 0 && i < css.length)
+        return css.slice(match.index, i)
+      })
+      .join('\n')
+    const compiler = await compile(`@import "tailwindcss";\n${utilities}`, {
+      base: join(__dirname, '../../../../..'),
+    })
+    const built = compiler.build([
+      'data-open:motion-in-origin',
+      'data-closed:motion-out-origin',
+      'data-open:motion-in-fade',
+      'data-closed:motion-out-fade',
+    ])
+
+    expect(built).toMatch(/@media \(prefers-reduced-motion: reduce\)/)
+    expect(built).toMatch(/data-open\\:motion-in-origin[^}]*animation:\s*motion-in-fade 150ms/)
+    expect(built).toMatch(/data-closed\\:motion-out-origin[^}]*animation:\s*motion-out-fade 150ms/)
+    expect(built).toMatch(/data-open\\:motion-in-fade[^}]*animation-duration:\s*150ms/)
+    expect(built).toMatch(/data-closed\\:motion-out-fade[^}]*animation-duration:\s*150ms/)
+  })
 })

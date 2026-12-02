@@ -549,26 +549,47 @@
    (`origin`); anything else fades, or fades and rises a few pixels. */
 @utility motion-in-origin {
   animation: motion-in-origin var(--motion-pop) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 @utility motion-out-origin {
   animation: motion-out-origin var(--motion-pop) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-out-fade 150ms var(--ease-settle) both;
+  }
 }
 @utility motion-in-fade {
   animation: motion-in-fade var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 150ms;
+  }
 }
 /* A dialog's backdrop leaves as its dialog shrinks away. */
 @utility motion-out-fade {
   animation: motion-out-fade var(--motion-leave) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 150ms;
+  }
 }
 @utility motion-in-rise {
   animation: motion-in-rise var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 /* A view paged sideways comes in from the side it was paged towards. */
 @utility motion-in-from-end {
   animation: motion-in-from-end var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 @utility motion-in-from-start {
   animation: motion-in-from-start var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
 }
 
 /* Acknowledging an act the user committed: one beat, once (`hooks/use-ack.ts`
@@ -705,17 +726,6 @@
   .motion-ack-tick,
   .motion-ack-nudge {
     animation: none;
-  }
-  .motion-in-origin,
-  .motion-in-fade,
-  .motion-out-origin,
-  .motion-out-fade {
-    animation-duration: 1ms;
-  }
-  .motion-in-rise,
-  .motion-in-from-end,
-  .motion-in-from-start {
-    animation-name: motion-in-fade;
   }
 }
 
