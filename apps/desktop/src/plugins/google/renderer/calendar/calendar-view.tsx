@@ -45,7 +45,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { IconButton } from '@/composites/icon-button'
 import { toast } from 'sonner'
@@ -588,7 +587,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const firstLoad = calendar.status.kind === 'loading'
 
   return (
-    <TooltipProvider delayDuration={0}>
+    <>
       {/* The calendar is the page: no card, inset or fill of its own, so the
           window's surface shows through and the rail's border is the only
           divider. */}
@@ -789,6 +788,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           onOpenExternal={(url) => openExternal(url)}
         />
       </div>
-    </TooltipProvider>
+    </>
   )
 }
