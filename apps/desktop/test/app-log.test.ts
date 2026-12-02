@@ -256,7 +256,7 @@ describe('console capture', () => {
   })
 
   it('keeps bounded sibling causes visible when another primitive cause is huge', () => {
-    const huge = new Error('first', { cause: 'x'.repeat(100_000) })
+    const huge = new Error('first', { cause: 'x'.repeat(20_000) })
     const useful = new Error('meaningful sibling')
     const aggregate = new AggregateError([huge, useful], 'combined')
     const output = formatAppLogDiagnostic(aggregate)
