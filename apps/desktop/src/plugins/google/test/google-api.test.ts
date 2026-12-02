@@ -97,6 +97,25 @@ it('distinguishes invalid JSON in a resource GET from a non-JSON HTTP refusal', 
   }
 })
 
+it('keeps an ambiguous HTTP write refusal uncertain when body reading is aborted', async () => {
+  const controller = new AbortController()
+  const api = new GoogleApi({
+    accessToken: async () => 'fixture-token',
+    fetch: async () =>
+      ({
+        ok: false,
+        status: 500,
+        text: () => new Promise<string>(() => {}),
+      }) as Response,
+  })
+  const write = api.request('POST', 'https://www.googleapis.com/drive/v3/files', {}, undefined, {
+    signal: controller.signal,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  controller.abort(new Error('deadline'))
+  await expect(write).rejects.toMatchObject({ name: 'GoogleWriteUncertainError' })
+})
+
 describe('post', () => {
   it('sends a POST carrying the bearer token and a JSON body', async () => {
     const { calls, api } = apiWith({ json: async () => ({ id: 't1' }) })
