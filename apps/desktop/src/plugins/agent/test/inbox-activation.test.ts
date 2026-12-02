@@ -1,9 +1,10 @@
 import { A, B, adapters, deferred, nestedErrors, rig } from './activation-fixture'
 
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workLogPath } from '../main/inbox/work-log'
+import { CapabilityError } from '../../../main/plugin-api'
 
 describe('activation-owned inbox writes', () => {
   beforeEach(() => {
@@ -197,6 +198,7 @@ describe('activation-owned inbox writes', () => {
         (error: unknown) => ({ error }),
       )
       await entered.promise
+      if (!isLog) await writeFile(join(roots[A], '.holi/settings/app.yaml'), 'agentInbox: false\n')
       expectFailedDrain()
       const stopping = host.stop(A).then(
         () => ({ error: new Error('vault stop unexpectedly succeeded') }),
@@ -330,6 +332,249 @@ describe('activation-owned inbox writes', () => {
     expect(await call(A, 'agent.inbox')).toMatchObject({
       entries: [expect.objectContaining({ title: 'Durable', line: 'Inbox entry' })],
     })
+  })
+
+  it('refuses disabled notifications without poisoning teardown or creating effects', async () => {
+    const { host, enter, machineCall, roots, notifications } = await rig(undefined, undefined, true)
+    await enter(A)
+    const settings = join(roots[A], '.holi/settings/app.yaml')
+    await writeFile(settings, 'agentInbox: false\n')
+
+    const refused = await machineCall(A, 'agent', 'notify', 'Disabled', 'No delivery')
+    expect(refused.status).toBe(422)
+    expect(refused.body).toContain('FORBIDDEN')
+    const inboxPath = join(roots[A], '.holi/state/inbox.local.json')
+    await expect(readFile(inboxPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(roots[A], workLogPath(new Date())), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(notifications).toHaveLength(0)
+
+    await host.stop(A)
+    await enter(A)
+    await writeFile(settings, 'agentInbox: true\n')
+    await expect(machineCall(A, 'agent', 'notify', 'Enabled', 'Delivered')).resolves.toMatchObject({
+      status: 200,
+    })
+    await host.stop(A)
+  })
+
+  it('retains a FORBIDDEN-shaped admitted failure while settings disable inbox', async () => {
+    const { host, enter, machineCall, roots, expectFailedDrain } = await rig(
+      undefined,
+      undefined,
+      true,
+    )
+    await enter(A)
+    const settings = join(roots[A], '.holi/settings/app.yaml')
+    const entered = deferred()
+    const release = deferred()
+    const failure = new CapabilityError('FORBIDDEN', 'publication failed')
+    adapters.writeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: entered.resolve,
+      wait: release.promise,
+      error: failure,
+    })
+    adapters.writeGateReleases.push(release.resolve)
+    const pending = machineCall(A, 'agent', 'notify', 'Failure', 'Still fails')
+    await entered.promise
+    await writeFile(settings, 'agentInbox: false\n')
+    expectFailedDrain()
+    release.resolve()
+    const result = await pending
+    expect(result.status).toBe(422)
+    expect(result.body).toContain(failure.message)
+    await writeFile(settings, 'agentInbox: true\n')
+    const stopFailure = await host.stop(A).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    const enterFailure = await enter(A).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(stopFailure).toBeInstanceOf(AggregateError)
+    expect(nestedErrors(stopFailure)).toContain(failure)
+    expect(enterFailure).toBe(stopFailure)
+  })
+
+  it('cancels disabled publication without a phantom notice when re-enabled', async () => {
+    const { host, enter, machineCall, roots, notifications, sent, call } = await rig(
+      undefined,
+      undefined,
+      true,
+    )
+    await enter(A)
+    const settings = join(roots[A], '.holi/settings/app.yaml')
+    const entered = deferred()
+    const release = deferred()
+    adapters.writeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: entered.resolve,
+      wait: release.promise,
+    })
+    adapters.writeGateReleases.push(release.resolve)
+    const cleanupEntered = deferred()
+    const releaseCleanup = deferred()
+    adapters.removeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: cleanupEntered.resolve,
+      wait: releaseCleanup.promise,
+    })
+    adapters.cleanupReleases.push(releaseCleanup.resolve)
+    const eventsAtStart = sent.filter(
+      (event) => event.remote === A && event.name === 'inbox',
+    ).length
+    const pending = machineCall(A, 'agent', 'notify', 'Cancelled', 'No phantom')
+    await entered.promise
+    await writeFile(settings, 'agentInbox: false\n')
+    release.resolve()
+    await cleanupEntered.promise
+    await writeFile(settings, 'agentInbox: true\n')
+    releaseCleanup.resolve()
+    const refused = await pending
+    expect(refused.status).toBe(422)
+    expect(refused.body).toContain('FORBIDDEN')
+    expect(notifications).toHaveLength(0)
+    expect(sent.filter((event) => event.remote === A && event.name === 'inbox')).toHaveLength(
+      eventsAtStart,
+    )
+    await host.stop(A)
+    const inboxPath = join(roots[A], '.holi/state/inbox.local.json')
+    await expect(readFile(inboxPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(roots[A], workLogPath(new Date())), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(notifications).toHaveLength(0)
+    await enter(A)
+    await expect(machineCall(A, 'agent', 'notify', 'Enabled', 'Reopened')).resolves.toMatchObject({
+      status: 200,
+    })
+    expect(await call(A, 'agent.inbox')).toMatchObject({
+      entries: [expect.objectContaining({ title: 'Enabled', line: 'Reopened' })],
+    })
+    expect(await readFile(join(roots[A], workLogPath(new Date())), 'utf8')).toContain(
+      'Enabled: Reopened',
+    )
+    expect(sent.filter((event) => event.remote === A && event.name === 'inbox')).toHaveLength(
+      eventsAtStart + 1,
+    )
+    await host.stop(A)
+  })
+
+  it.each(['dismiss', 'seen'] as const)(
+    'cancels disabled %s publication without changing existing inbox state',
+    async (operation) => {
+      const { host, enter, machineCall, call, capabilities, roots, sent } = await rig(
+        undefined,
+        undefined,
+        true,
+      )
+      await enter(A)
+      await expect(machineCall(A, 'agent', 'notify', 'Seed', 'Existing')).resolves.toMatchObject({
+        status: 200,
+      })
+      const initialView = (await call(A, 'agent.inbox')) as {
+        entries: { id: string; title: string; line: string }[]
+      }
+      const initialFile = JSON.parse(
+        await readFile(join(roots[A], '.holi/state/inbox.local.json'), 'utf8'),
+      ) as { entries: { id: string; title: string; line: string }[]; seen: string | null }
+      const initialLog = await readFile(join(roots[A], workLogPath(new Date())), 'utf8')
+      const settings = join(roots[A], '.holi/settings/app.yaml')
+      const entered = deferred()
+      const release = deferred()
+      adapters.writeGates.push({
+        fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+        entered: entered.resolve,
+        wait: release.promise,
+      })
+      adapters.writeGateReleases.push(release.resolve)
+      const eventsBefore = sent.filter(
+        (event) => event.remote === A && event.name === 'inbox',
+      ).length
+      const mutation = capabilities.dispatch({
+        door: 'ui',
+        remote: A,
+        name: operation === 'dismiss' ? 'agent.inboxDismiss' : 'agent.inboxSeen',
+        params: operation === 'dismiss' ? { id: initialView.entries[0]!.id } : {},
+      })
+      await entered.promise
+      await writeFile(settings, 'agentInbox: false\n')
+      release.resolve()
+      await expect(mutation).resolves.toMatchObject({
+        value: { entries: [], unread: 0 },
+      })
+      await writeFile(settings, 'agentInbox: true\n')
+      await host.stop(A)
+      await enter(A)
+      expect(await call(A, 'agent.inbox')).toMatchObject({ entries: initialView.entries })
+      expect(
+        JSON.parse(await readFile(join(roots[A], '.holi/state/inbox.local.json'), 'utf8')),
+      ).toEqual(initialFile)
+      expect(await readFile(join(roots[A], workLogPath(new Date())), 'utf8')).toBe(initialLog)
+      expect(sent.filter((event) => event.remote === A && event.name === 'inbox')).toHaveLength(
+        eventsBefore,
+      )
+      await host.stop(A)
+    },
+  )
+
+  it('fails closed when admitted notification callbacks exceed teardown deadline', async () => {
+    const { host, enter, machineCall, roots, expectFailedDrain } = await rig(
+      undefined,
+      undefined,
+      true,
+    )
+    await enter(A)
+    const entered = deferred()
+    const release = deferred()
+    adapters.writeGates.push({
+      fragment: `${roots[A]}/.holi/state/inbox.local.json.tmp`,
+      entered: entered.resolve,
+      wait: release.promise,
+    })
+    adapters.writeGateReleases.push(release.resolve)
+    const pending = machineCall(A, 'agent', 'notify', 'Deadline', 'Still held')
+    await entered.promise
+    expectFailedDrain()
+    const stopResult = host.stop(A).then(
+      () => ({ error: new Error('stop unexpectedly succeeded') }),
+      (error: unknown) => ({ error }),
+    )
+    const enterResult = enter(A).then(
+      () => ({ error: new Error('replacement unexpectedly succeeded') }),
+      (error: unknown) => ({ error }),
+    )
+    let bothSettled = false
+    const bothResults = Promise.all([stopResult, enterResult]).then((results) => {
+      bothSettled = true
+      return results
+    })
+    await vi.waitFor(() => expect(bothSettled).toBe(true), { timeout: 10_000, interval: 100 })
+    const [stop, replacement] = await bothResults
+    expect(stop.error).toBeInstanceOf(AggregateError)
+    expect(
+      nestedErrors(stop.error).some(
+        (error) =>
+          error instanceof Error &&
+          error.message === 'Agent callbacks did not finish before teardown timed out.',
+      ),
+    ).toBe(true)
+    expect(replacement.error).toBe(stop.error)
+    release.resolve()
+    const lateResult = await pending
+    expect(lateResult.status).toBe(200)
+    expect(await readFile(join(roots[A], '.holi/state/inbox.local.json'), 'utf8')).toContain(
+      'Deadline',
+    )
+    const repeatedStop = await host.stop(A).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(repeatedStop).toBe(stop.error)
+    await expect(enter(A)).rejects.toBe(stop.error)
   })
 
   it('does not poison later teardown for invalid or not-open requests', async () => {

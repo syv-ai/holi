@@ -42,8 +42,10 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   Mail RSVP does not paint an unconfirmed answer.
 - **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
   account and the thread list, whose title switches mailbox (Inbox, Starred, Sent,
-  Drafts), beside the open thread. The thread's header keeps Star, Archive and Trash
-  on the row; Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
+  Drafts), beside the open thread. The thread's single-row header truncates its
+  subject and keeps Star, Archive and Trash visible. At `sm` and wider, Reply all
+  also appears unless the sender is a no-reply, mailer-daemon or notifications
+  address. Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
   task, the sender's unsubscribe page and Open in Gmail sit in **More actions**.
   Loading uses skeleton rows, and a list that failed offers **Try again**.
 - **Meeting invitations in Mail** are cards in the reader. A calendar
@@ -68,6 +70,9 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   unanswered Calendar copy does not erase a confirmed reply. Google's acceptance
   of a write does not prove organizer delivery.
   Main binds the response to the vault's linked account and exact invitation revision.
+  When the organizer revised a live meeting (or series) after the mail, Calendar's
+  higher sequence makes its copy the meeting: the card shows Calendar's details and
+  the RSVP patches that copy behind its ETag. An occurrence stays bound to its revision.
   Opening a card link checks the binding revision in main without contacting Google,
   then rechecks that the reader still owns the card. A pending or refused response is
   not shown as confirmed. After a write without readback, the card keeps the meeting
