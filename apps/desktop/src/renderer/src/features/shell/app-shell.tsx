@@ -270,13 +270,22 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     let current = error
     while (current instanceof Error) {
       if (current instanceof BufferWriteError) {
-        const path =
-          current.owner.remote === store.get(activeRemoteAtom) ? current.owner.path : null
+        const owner = current.owner
+        const path = owner.remote === store.get(activeRemoteAtom) ? owner.path : null
         toast.error(
           path ? `Could not close ${path}. Your changes are still open.` : 'Could not close tabs.',
           {
             description: `${current.message} Open the note to retry, copy its Markdown, or explicitly discard.`,
-            ...(path ? { action: { label: 'Open note', onClick: () => openTabKey(path) } } : {}),
+            ...(path
+              ? {
+                  action: {
+                    label: 'Open note',
+                    onClick: () => {
+                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(path)
+                    },
+                  },
+                }
+              : {}),
           },
         )
         return
@@ -293,6 +302,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     if (pendingClose === null) return
     return saveEntryClose(store, pendingClose).catch((error: unknown) => {
       showCloseFailure(error)
+      throw error
     })
   }
 

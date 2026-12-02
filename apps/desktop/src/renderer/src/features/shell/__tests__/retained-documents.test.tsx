@@ -419,6 +419,10 @@ test('bulk close reports the actual failing note and only opens that note', asyn
   expect(store.get(shellWorkspaceAtom).active).toBe(TWO)
   expect(disk.get(`${REMOTE}:${TWO}`)).not.toContain('draft B')
   expect(two.getMarkdown()).toContain('draft B')
+  act(() => store.set(activeRemoteAtom, 'another/repo'))
+  const otherWorkspace = store.get(shellWorkspaceAtom)
+  act(() => (recovery?.action as unknown as { onClick: () => void }).onClick())
+  expect(store.get(shellWorkspaceAtom)).toBe(otherWorkspace)
 })
 
 test('a confirmed split close reports the failing path and its write reason', async () => {

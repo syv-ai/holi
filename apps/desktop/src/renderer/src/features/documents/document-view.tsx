@@ -696,7 +696,10 @@ function DocumentEditor({
   }
 
   function reconcileReload(text: string) {
-    if (!editor || editor.isDestroyed) return
+    if (!editor || editor.isDestroyed || !mounted.current) {
+      head.current = splitDocument(text).head
+      return
+    }
     if (text === lastText.current) {
       reloadFailed.current = false
       setSaveFailure((failure) => (failure?.operation === 'read' ? null : failure))
@@ -879,7 +882,7 @@ function DocumentEditor({
     const generation = ++reloadGeneration.current
     const reload = trpc.notes.read.query({ remote, path }).then(
       (text) => {
-        if (generation !== reloadGeneration.current || editor.isDestroyed) return
+        if (generation !== reloadGeneration.current) return
         try {
           reconcileReload(text)
         } catch {
@@ -893,10 +896,12 @@ function DocumentEditor({
           setSaveState('error')
           setSaveFailure({ operation: 'read', message: errorMessage(error) })
         }
+        throw error
       },
     )
     reloadPending.current = reload
     reloadFailed.current = false
+    void reload.catch(() => undefined)
     return () => {
       // A newer mtime/read owns all subsequent success and failure state.
     }

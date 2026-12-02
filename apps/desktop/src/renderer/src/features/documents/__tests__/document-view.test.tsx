@@ -1563,7 +1563,10 @@ test.each([false, true])(
     const flushed = flushAllBuffers()
     await Promise.resolve()
     expect(write).not.toHaveBeenCalled()
-    if (unmount) view.unmount()
+    if (unmount) {
+      view.unmount()
+      await waitFor(() => expect(editor.isDestroyed).toBe(true))
+    }
     // A queued write must not access an editor after its owner has gone.
     const getMarkdown = unmount
       ? vi.spyOn(editor, 'getMarkdown').mockImplementation(() => {
@@ -1582,6 +1585,44 @@ test.each([false, true])(
     }
   },
 )
+
+test('a read that fails while a dirty flush is waiting cannot publish stale metadata', async () => {
+  const taskPath = 'task.plan.md'
+  const before = '---\nstatus: todo\n---\n\nOriginal\n'
+  const after = '---\nstatus: in-progress\n---\n\nOriginal\n'
+  files.set(taskPath, before)
+  store.set(snapshotAtom, taskSnapshot(before))
+  render(
+    <Provider store={store}>
+      <DocumentView path={taskPath} onOpen={() => undefined} />
+    </Provider>,
+  )
+  const editor = (
+    (await screen.findByRole('textbox', { name: 'task.plan document' })) as WithEditor
+  ).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local'))
+  let rejectRead!: (error: Error) => void
+  const pending = new Promise<string>((_resolve, reject) => {
+    rejectRead = reject
+  })
+  readOverride = () => pending
+  files.set(taskPath, after)
+  act(() => store.set(snapshotAtom, taskSnapshot(after)))
+  const outcome = flushAllBuffers().then(
+    () => 'saved',
+    () => 'blocked',
+  )
+  await act(async () => {
+    await Promise.resolve()
+    rejectRead(new Error('metadata unavailable'))
+    await outcome
+  })
+  expect(await outcome).toBe('blocked')
+  expect(write).not.toHaveBeenCalled()
+  expect(files.get(taskPath)).toBe(after)
+  expect(editor.getMarkdown()).toContain('local')
+  readOverride = () => Promise.resolve(after)
+})
 
 test('a failed metadata read blocks stale writes and the next flush retries it', async () => {
   const taskPath = 'task.plan.md'
