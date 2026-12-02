@@ -56,7 +56,6 @@ import {
   RichTextTable,
   RichTextTableBubble,
 } from '@/features/documents/rich-text/rich-text-table'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -1195,7 +1194,7 @@ function DocumentEditor({
   )
 
   return (
-    <TooltipProvider delayDuration={300}>
+    <>
       <div
         ref={viewRef}
         className="text-foreground @container/document relative flex h-full min-h-0 w-full flex-col"
@@ -1548,6 +1547,6 @@ function DocumentEditor({
         onConfirm={discardAndClose}
       />
       <DeleteTableDialog editor={editor} open={deleteTableOpen} onOpenChange={setDeleteTableOpen} />
-    </TooltipProvider>
+    </>
   )
 }
