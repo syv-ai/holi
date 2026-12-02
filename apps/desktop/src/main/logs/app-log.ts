@@ -132,9 +132,10 @@ const LEVELS: Record<ConsoleMethod, AppLogLevel> = {
   error: 'error',
 }
 
-type ErrorRecord = { error: Error; depth: number; path: string }
+type DiagnosticRecord = { value: unknown; depth: number; path: string }
 const MAX_ARGS = 32
 const MAX_PRIMITIVE = 160
+const MAX_OBJECT_FIELDS = 8
 
 function isError(value: unknown): value is Error {
   return types.isNativeError(value)
@@ -154,10 +155,7 @@ function ownData(value: object, key: PropertyKey): unknown {
 }
 
 function scrubCap(text: string, limit: number): string {
-  // Retain enough lookahead to finish scrubbing a secret whose key starts
-  // just before the visible edge, without regex-scanning an unbounded dump.
-  const window = text.slice(0, limit + 1024)
-  const scrubbed = scrubSecrets(window)
+  const scrubbed = scrubSecrets(text)
   const marker = '…[truncated]'
   return scrubbed.length > limit
     ? `${scrubbed.slice(0, Math.max(0, limit - marker.length))}${marker}`
@@ -182,7 +180,7 @@ function errorName(error: Error): string {
   } catch {
     return 'Error'
   }
-  while (prototype) {
+  for (let depth = 0; prototype && depth < 8; depth++) {
     const name = ownData(prototype, 'name')
     if (typeof name === 'string' && name) return name
     try {
@@ -207,34 +205,64 @@ function errorSummary(error: Error): string {
   return `${label}${text ? `: ${text}` : ''}${codePart}`
 }
 
-function safeValue(value: unknown, depth = 0): string {
+function safeValue(value: unknown, depth = 0, seen = new Set<object>()): string {
   if (isError(value)) return errorSummary(value)
   const primitive = scalar(value)
   if (primitive !== undefined) return scrubCap(primitive, MAX_PRIMITIVE)
-  if (depth >= 2) return '[Array]'
+  if (typeof value !== 'object' || value === null) return '[Object]'
+  if (seen.has(value)) return '[cycle]'
+  if (depth >= 2) return Array.isArray(value) ? '[Array]' : '[Object]'
+  seen.add(value)
   if (Array.isArray(value)) {
     const items: string[] = []
     const lengthDescriptor = ownDescriptor(value, 'length')
     const length = lengthDescriptor && 'value' in lengthDescriptor ? lengthDescriptor.value : 0
-    const count = typeof length === 'number' ? Math.min(length, 8) : 0
+    const count = typeof length === 'number' ? Math.min(length, MAX_OBJECT_FIELDS) : 0
     for (let index = 0; index < count; index++) {
       const item = ownData(value, String(index))
-      items.push(item === undefined ? '[empty]' : safeValue(item, depth + 1))
+      items.push(item === undefined ? '[empty]' : safeValue(item, depth + 1, seen))
     }
     return `[${items.join(', ')}${count < (typeof length === 'number' ? length : 0) ? ', …[truncated]' : ''}]`
   }
-  return '[Object]'
+  let prototype: object | null
+  try {
+    prototype = Object.getPrototypeOf(value)
+  } catch {
+    return '[Object]'
+  }
+  if (prototype !== Object.prototype && prototype !== null) return '[Object]'
+  const fields: string[] = []
+  let count = 0
+  let truncated = false
+  let keys: PropertyKey[]
+  try {
+    keys = Reflect.ownKeys(value)
+  } catch {
+    return '[Object]'
+  }
+  for (const key of keys) {
+    const descriptor = ownDescriptor(value, key)
+    if (!descriptor?.enumerable) continue
+    if (!('value' in descriptor)) continue
+    if (count++ >= MAX_OBJECT_FIELDS) {
+      truncated = true
+      break
+    }
+    const name = typeof key === 'string' ? key : key.toString()
+    fields.push(`${scrubCap(name, MAX_PRIMITIVE)}: ${safeValue(descriptor.value, depth + 1, seen)}`)
+  }
+  return `{${fields.join(', ')}${truncated ? ', …' : ''}}`
 }
 
-function boundedFormat(args: unknown[]): string {
+function boundedFormat(args: unknown[], limit = MAX_TEXT): string {
   const selected = args.slice(0, MAX_ARGS)
   if (selected.length === 0) return ''
   let first = isError(selected[0]) ? errorSummary(selected[0]) : safeValue(selected[0])
   let argIndex = 1
   if (typeof selected[0] === 'string') {
-    const template = selected[0]
+    const template = scrubSecrets(selected[0])
     first = ''
-    for (let index = 0; index < template.length && first.length < MAX_TEXT;) {
+    for (let index = 0; index < template.length && first.length < limit;) {
       if (template[index] === '%' && index + 1 < template.length) {
         const specifier = template[index + 1]!
         if (specifier === '%') {
@@ -251,29 +279,30 @@ function boundedFormat(args: unknown[]): string {
       }
       first += template[index++]
     }
-    if (template.length > MAX_TEXT) first += '…[truncated]'
+    if (template.length > limit) first += '…[truncated]'
   }
-  for (; argIndex < selected.length && first.length < MAX_TEXT + 1024; argIndex++)
+  for (; argIndex < selected.length && first.length < limit; argIndex++)
     first += ` ${safeValue(selected[argIndex])}`
   if (args.length > selected.length || argIndex < selected.length)
     first += ' …[arguments truncated]'
-  return scrubCap(first, MAX_TEXT)
+  return scrubCap(first, limit)
 }
 
 /**
  * Format without Node's unbounded formatter: only own data fields are read,
- * and custom inspection, JSON hooks and accessors are never invoked. Error
- * traversal is breadth-first (12 nodes, 8 levels), with 180-character error
- * fields, 160-character primitive causes, 32 arguments and an 8000-character
- * final line. Summaries precede stacks, and every shortened output is marked.
+ * and custom inspection, JSON hooks and arbitrary accessors are never invoked.
+ * The recognized native Error stack getter is read under a guard. Error
+ * traversal is breadth-first (12 total records, 8 levels), with 180-character
+ * error fields, 160-character primitive values, 32 arguments and an
+ * 8000-character final line. Summaries precede stacks, and shortened output is marked.
  */
 export function formatAppLogDiagnostic(...args: unknown[]): string {
   const roots = args.slice(0, MAX_ARGS).filter(isError)
-  const context = boundedFormat(args)
+  const context = boundedFormat(args, roots.length ? 1200 : MAX_TEXT)
   if (roots.length === 0) return context
 
-  const queue: ErrorRecord[] = roots.map((error, index) => ({
-    error,
+  const queue: DiagnosticRecord[] = roots.map((error, index) => ({
+    value: error,
     depth: 0,
     path: `error ${index + 1}`,
   }))
@@ -281,31 +310,47 @@ export function formatAppLogDiagnostic(...args: unknown[]): string {
   const summaries: string[] = []
   const stacks: string[] = []
   let truncated = args.length > MAX_ARGS
+  let records = 0
+  const nativeStackGetter = ownDescriptor(new Error(), 'stack')?.get
 
-  while (queue.length > 0 && seen.size < MAX_ERROR_NODES) {
+  while (queue.length > 0 && records < MAX_ERROR_NODES) {
     const current = queue.shift()!
-    if (seen.has(current.error)) {
+    records++
+    if (!isError(current.value)) {
+      if (typeof current.value === 'string' && current.value.length > MAX_PRIMITIVE)
+        truncated = true
+      summaries.push(`${current.path}: ${safeValue(current.value)}`)
+      continue
+    }
+    const error = current.value
+    if (seen.has(error)) {
       summaries.push(`${current.path}: [cycle]`)
       continue
     }
-    seen.add(current.error)
-    summaries.push(`${current.path}: ${errorSummary(current.error)}`)
-    const stack = ownData(current.error, 'stack')
+    seen.add(error)
+    summaries.push(`${current.path}: ${errorSummary(error)}`)
+    const stackDescriptor = ownDescriptor(error, 'stack')
+    let stack = stackDescriptor && 'value' in stackDescriptor ? stackDescriptor.value : undefined
+    if (stack === undefined && nativeStackGetter && stackDescriptor?.get === nativeStackGetter) {
+      try {
+        stack = nativeStackGetter.call(error)
+      } catch {
+        stack = undefined
+      }
+    }
     if (typeof stack === 'string') stacks.push(scrubCap(stack, MAX_ERROR_FIELD * 4))
-    const causeDescriptor = ownDescriptor(current.error, 'cause')
-    const errors = ownData(current.error, 'errors')
+    const causeDescriptor = ownDescriptor(error, 'cause')
+    const errors = ownData(error, 'errors')
     if (current.depth >= MAX_ERROR_DEPTH) {
       if ((causeDescriptor && 'value' in causeDescriptor) || errors !== undefined) truncated = true
       continue
     }
-    const cause = causeDescriptor && 'value' in causeDescriptor ? causeDescriptor.value : undefined
     if (causeDescriptor && 'value' in causeDescriptor) {
-      if (isError(cause)) {
-        queue.push({ error: cause, depth: current.depth + 1, path: `${current.path} cause` })
-      } else {
-        if (typeof cause === 'string' && cause.length > MAX_PRIMITIVE) truncated = true
-        summaries.push(`${current.path} cause: ${safeValue(cause)}`)
-      }
+      queue.push({
+        value: causeDescriptor.value,
+        depth: current.depth + 1,
+        path: `${current.path} cause`,
+      })
     }
     if (Array.isArray(errors)) {
       const lengthDescriptor = ownDescriptor(errors, 'length')
@@ -317,28 +362,20 @@ export function formatAppLogDiagnostic(...args: unknown[]): string {
           : 0
       for (let index = 0; index < Math.min(length, MAX_ERROR_NODES); index++) {
         const value = ownData(errors, String(index))
-        if (isError(value)) {
+        if (value !== undefined)
           queue.push({
-            error: value,
+            value,
             depth: current.depth + 1,
             path: `${current.path} error ${index + 1}`,
           })
-        } else if (value !== undefined) {
-          summaries.push(`${current.path} error ${index + 1}: ${safeValue(value)}`)
-        }
       }
       if (length > MAX_ERROR_NODES) truncated = true
     }
   }
   if (queue.length > 0) truncated = true
   if (truncated) summaries.push('[error diagnostics truncated]')
-  const nested = summaries.length > roots.length
-  if (!nested && !truncated) return context
   const pieces = [context, summaries.join('\n'), ...stacks].filter(Boolean)
-  let output = scrubCap(pieces.join('\n'), MAX_TEXT)
-  if (pieces.join('\n').length > MAX_TEXT && !output.includes('[truncated]'))
-    output = `${output.slice(0, MAX_TEXT - 14)}…[truncated]`
-  return output
+  return scrubCap(pieces.join('\n'), MAX_TEXT)
 }
 
 /**
