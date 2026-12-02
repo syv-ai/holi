@@ -22,11 +22,37 @@ Write the issue and show it to the user before it goes anywhere:
   `A skill or instruction is unclear or wrong`, `Other`.
 - **Feedback:** what you were doing, where it got stuck, and what would have
   made it easy.
-- **Context:** the skill, `holi` command or Holi feature involved, and the
-  two lines `holi agent version` prints (Holi's version and Claude Code's).
+- **Context:** the skill, `holi` command or Holi feature involved, Holi's version,
+  and the coding-assistant versions collected below.
 
 One issue per problem, so each can be closed on its own. Leave it unassigned:
 the Holi team triages new issues. Assign someone only when the user names them.
+
+## Collect versions for context
+
+Run `holi agent version` for Holi and Claude Code, then `codex --version` and
+`pi --version` for Codex and Pi. Always include all three assistants; write `N/A`
+when one is not installed. If an installed assistant cannot report its version,
+write `unknown` rather than treating it as missing. Do not install or update
+anything to collect versions. Use short timeouts for version probes. If Holi
+reports Claude Code as `unknown`, check whether it is installed before choosing
+`N/A` or `unknown`.
+
+Read the vault's `agentProvider` in `.holi/settings/app.local.yaml` to identify
+the assistant the user selected. Mark that assistant with `(user preference)`
+before the colon, even if its version is `N/A`. Do not infer this preference
+from the assistant drafting the issue or which binaries are installed. If the
+selection is unavailable or unset, leave the marker off rather than guessing.
+Include another selected assistant too when the preference names one beyond
+Claude Code, Codex and Pi. Include only names and versions, not local settings
+or executable paths. Format the context like this (example versions only):
+
+```text
+Holi: 0.5.0
+Claude Code: 2.1.312
+Codex: N/A
+Pi (user preference): X.Y.Z
+```
 
 ## Then one of two ways
 

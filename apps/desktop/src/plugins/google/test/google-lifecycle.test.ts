@@ -20,7 +20,10 @@ import { createVaultAccounts } from '../main/vault-accounts'
 import { createMailMarkerStore } from '../main/markers'
 import type { LoopbackServer } from '../main/loopback-flow'
 
-vi.mock('../main/electron', () => ({ createGoogleAccountsManager: vi.fn() }))
+vi.mock('../main/electron', () => ({
+  createGoogleAccountsManager: vi.fn(),
+  chooseLocalEventFile: vi.fn(async () => null),
+}))
 
 const storage = {
   isEncryptionAvailable: () => true,
