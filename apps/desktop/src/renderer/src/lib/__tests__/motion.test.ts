@@ -64,9 +64,15 @@ describe('index.css is the one motion vocabulary', () => {
         return css.slice(match.index, i)
       })
       .join('\n')
-    const compiler = await compile(`@import "tailwindcss";\n${utilities}`, {
-      base: join(__dirname, '../../../../..'),
-    })
+    const compiler = await compile(
+      `${utilities}
+@custom-variant data-open (&[data-state="open"]);
+@custom-variant data-closed (&[data-state="closed"]);
+@tailwind utilities;`,
+      {
+        base: join(__dirname, '../../../../..'),
+      },
+    )
     const built = compiler.build([
       'data-open:motion-in-origin',
       'data-closed:motion-out-origin',
