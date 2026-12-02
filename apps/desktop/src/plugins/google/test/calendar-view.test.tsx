@@ -14,6 +14,7 @@ import { ShellShortcutHost } from '@/test/shell-shortcut-host'
 import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
 import { refreshGoogleAtom } from '../renderer/account'
+import { requestNewEventAtom } from '../renderer/new-event-request'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { clockLabel, type TimeFormat } from '../renderer/calendar/calendar-format'
 import { GOOGLE_INFO } from '../info'
@@ -148,6 +149,7 @@ const setCalendarMock = vi.fn()
 const namesMock = vi.fn()
 const taskMock = vi.fn()
 const meetingStateMock = vi.fn()
+const finishMeetingMock = vi.fn()
 const checkMeetingMock = vi.fn()
 const eventAttachmentsMock = vi.fn()
 const driveFilesMock = vi.fn()
@@ -173,7 +175,7 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
   'google.meetingState': () => meetingStateMock(),
   'google.createMeeting': (p) => scheduleMock(p),
   'google.checkMeeting': (p) => checkMeetingMock(p),
-  'google.finishMeeting': () => ({ ok: true }),
+  'google.finishMeeting': (p) => finishMeetingMock(p),
   'google.eventAttachments': (p, remote) => eventAttachmentsMock(remote, p),
   'google.driveFiles': (p, remote) => driveFilesMock(remote, p),
   'google.attachEventFiles': (p, remote) => attachEventFilesMock(remote, p),
@@ -272,6 +274,7 @@ beforeEach(async () => {
   namesMock.mockReset().mockResolvedValue([])
   taskMock.mockReset().mockResolvedValue({ path: 'Tasks/focus.md' })
   meetingStateMock.mockReset().mockResolvedValue({ meetSupported: true, operation: null })
+  finishMeetingMock.mockReset().mockResolvedValue({ ok: true })
   checkMeetingMock.mockReset()
   eventAttachmentsMock.mockReset().mockResolvedValue({ attachments: [], canAttach: false })
   driveFilesMock.mockReset()
@@ -2612,5 +2615,142 @@ describe('the calendar view', () => {
     render(<CalendarView />)
     expect(await screen.findByText('Google isn’t connected')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Connections' })).toBeInTheDocument()
+  })
+
+  describe('mail event handoff', () => {
+    const requestBob = () =>
+      act(() =>
+        store.set(requestNewEventAtom, {
+          remote: NOTES,
+          sub: '1',
+          guest: { name: 'Bob', email: 'bob@example.com' },
+        }),
+      )
+
+    test('sends a guest-prefilled event spanning midnight on the next day', async () => {
+      const user = userEvent.setup()
+      const RealDate = Date
+      const fixedNow = new RealDate(2026, 9, 30, 23, 10)
+      vi.spyOn(globalThis, 'Date').mockImplementation(
+        class extends RealDate {
+          constructor(...args: ConstructorParameters<typeof Date>) {
+            if (args.length === 0) super(fixedNow.getTime())
+            else super(...(args as [string | number]))
+          }
+        },
+      )
+      try {
+        render(<CalendarView />)
+        await screen.findAllByText('Focus block')
+        requestBob()
+        expect(await screen.findByRole('textbox', { name: 'Title' })).toBeInTheDocument()
+        expect(screen.getByText('Bob')).toBeInTheDocument()
+        await user.type(screen.getByRole('textbox', { name: 'Title' }), 'Late meeting')
+        await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
+        await waitFor(() => expect(scheduleMock).toHaveBeenCalledTimes(1))
+        expect(scheduleMock.mock.calls[0]![0]).toMatchObject({
+          title: 'Late meeting',
+          guests: ['bob@example.com'],
+          start: new Date(2026, 9, 31, 23, 30).toISOString(),
+          end: new Date(2026, 10, 1, 0, 0).toISOString(),
+        })
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
+    test('defers for an open draft and reveals Bob after cancel or a pending save', async () => {
+      const user = userEvent.setup()
+      render(<CalendarView />)
+      await screen.findAllByText('Focus block')
+      await user.click(screen.getByRole('button', { name: 'New event' }))
+      await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Existing draft')
+      requestBob()
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Existing draft')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
+      expect(screen.getByText('Bob')).toBeInTheDocument()
+      expect(scheduleMock).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await user.click((await screen.findAllByText('Focus block'))[0]!)
+      const card = await screen.findByRole('dialog', { name: 'Focus block' })
+      await user.click(within(card).getByRole('button', { name: 'Edit' }))
+      const title = await screen.findByRole('textbox', { name: 'Title' })
+      await user.clear(title)
+      await user.type(title, 'Edited focus')
+      const saved = deferred<{ ok: boolean }>()
+      rescheduleMock.mockReturnValueOnce(saved.promise)
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      requestBob()
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited focus')
+      await act(async () => saved.resolve({ ok: true }))
+      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
+      expect(screen.getByText('Bob')).toBeInTheDocument()
+      expect(scheduleMock).not.toHaveBeenCalled()
+    })
+
+    test('preserves accepted operation until Done, then opens Bob without resending', async () => {
+      const user = userEvent.setup()
+      const operation: MeetingOperation = {
+        input: {
+          operation: '11111111-1111-4111-8111-111111111111',
+          accountSub: '1',
+          calendarId: ME,
+          title: 'Alice meeting',
+          location: 'Room 4',
+          description: 'Bring the notes',
+          start: '2026-10-30T10:00:00.000Z',
+          end: '2026-10-30T11:00:00.000Z',
+          allDay: false,
+          guests: ['alice@example.com'],
+          meet: false,
+        },
+        eventId: 'alice-event',
+        conferenceRequestId: '22222222-2222-4222-8222-222222222222',
+        fingerprint: 'alice-fingerprint',
+        attempts: 1,
+        accepted: true,
+        conference: 'none',
+        htmlLink: 'https://calendar.google.com/event?eid=alice',
+        conferenceUrl: null,
+      }
+      meetingStateMock.mockResolvedValue({ meetSupported: true, operation })
+      render(<CalendarView />)
+      await screen.findAllByText('Focus block')
+      await user.click(screen.getByRole('button', { name: 'New event' }))
+      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting')
+      requestBob()
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting')
+      expect(screen.getByText('alice@example.com')).toBeInTheDocument()
+      await user.click(
+        within(screen.getByRole('dialog', { name: 'New event' })).getByRole('button', {
+          name: 'Close',
+          exact: true,
+        }),
+      )
+      expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull()
+      expect(scheduleMock).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'New event' }))
+      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting')
+      await user.click(screen.getByRole('button', { name: 'Done' }))
+      expect(finishMeetingMock).toHaveBeenCalled()
+      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
+      expect(screen.getByText('Bob')).toBeInTheDocument()
+      expect(scheduleMock).not.toHaveBeenCalled()
+    })
+
+    test('discards a deferred request when the vault changes', async () => {
+      const user = userEvent.setup()
+      render(<CalendarView />)
+      await screen.findAllByText('Focus block')
+      await user.click(screen.getByRole('button', { name: 'New event' }))
+      requestBob()
+      await act(async () => vaultWorkflow(store).open('git@github.com:syv-ai/other.git'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull()
+      expect(screen.queryByText('Bob')).toBeNull()
+      expect(scheduleMock).not.toHaveBeenCalled()
+    })
   })
 })
