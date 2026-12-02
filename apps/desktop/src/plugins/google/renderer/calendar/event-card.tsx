@@ -318,6 +318,14 @@ export function EventCard({
             else escapeClose.current = true
           }}
           onCloseAutoFocus={(event) => {
+            // A queued card may already be open when the old focus scope settles.
+            if (
+              activeCardIdentity.current !== null &&
+              activeCardIdentity.current !== state.identity
+            ) {
+              event.preventDefault()
+              return
+            }
             const origin = anchor.element
             const target =
               origin?.isConnected &&

@@ -2627,35 +2627,38 @@ describe('the calendar view', () => {
         }),
       )
 
-    test('sends a guest-prefilled event spanning midnight on the next day', async () => {
+    test.each([
+      {
+        now: new Date(2026, 9, 30, 23, 10),
+        start: new Date(2026, 9, 30, 23, 30),
+        end: new Date(2026, 9, 31, 0, 0),
+      },
+      {
+        now: new Date(2026, 9, 30, 23, 40),
+        start: new Date(2026, 9, 31, 0, 0),
+        end: new Date(2026, 9, 31, 0, 30),
+      },
+    ])('submits the correct overnight interval at $now', async ({ now, start, end }) => {
       const user = userEvent.setup()
-      const RealDate = Date
-      const fixedNow = new RealDate(2026, 9, 30, 23, 10)
-      vi.spyOn(globalThis, 'Date').mockImplementation(
-        class extends RealDate {
-          constructor(...args: ConstructorParameters<typeof Date>) {
-            if (args.length === 0) super(fixedNow.getTime())
-            else super(...(args as [string | number]))
-          }
-        },
-      )
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(now)
       try {
         render(<CalendarView />)
-        await screen.findAllByText('Focus block')
+        await waitFor(() => expect(screen.getByRole('button', { name: 'New event' })).toBeEnabled())
         requestBob()
-        expect(await screen.findByRole('textbox', { name: 'Title' })).toBeInTheDocument()
-        expect(screen.getByText('Bob')).toBeInTheDocument()
-        await user.type(screen.getByRole('textbox', { name: 'Title' }), 'Late meeting')
+        const title = await screen.findByRole('textbox', { name: 'Title' })
+        expect(await screen.findByText('Bob')).toBeInTheDocument()
+        await user.type(title, 'Late meeting')
         await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
         await waitFor(() => expect(scheduleMock).toHaveBeenCalledTimes(1))
         expect(scheduleMock.mock.calls[0]![0]).toMatchObject({
           title: 'Late meeting',
           guests: ['bob@example.com'],
-          start: new Date(2026, 9, 31, 23, 30).toISOString(),
-          end: new Date(2026, 10, 1, 0, 0).toISOString(),
+          start: start.toISOString(),
+          end: end.toISOString(),
         })
       } finally {
-        vi.restoreAllMocks()
+        vi.useRealTimers()
       }
     })
 
@@ -2668,8 +2671,8 @@ describe('the calendar view', () => {
       requestBob()
       expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Existing draft')
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
-      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
-      expect(screen.getByText('Bob')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
+      expect(await screen.findByText('Bob')).toBeInTheDocument()
       expect(scheduleMock).not.toHaveBeenCalled()
 
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -2685,8 +2688,8 @@ describe('the calendar view', () => {
       requestBob()
       expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited focus')
       await act(async () => saved.resolve({ ok: true }))
-      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
-      expect(screen.getByText('Bob')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
+      expect(await screen.findByText('Bob')).toBeInTheDocument()
       expect(scheduleMock).not.toHaveBeenCalled()
     })
 
@@ -2715,7 +2718,12 @@ describe('the calendar view', () => {
         htmlLink: 'https://calendar.google.com/event?eid=alice',
         conferenceUrl: null,
       }
-      meetingStateMock.mockResolvedValue({ meetSupported: true, operation })
+      let durable: MeetingOperation | null = operation
+      meetingStateMock.mockImplementation(async () => ({ meetSupported: true, operation: durable }))
+      finishMeetingMock.mockImplementation(async () => {
+        durable = null
+        return { ok: true }
+      })
       render(<CalendarView />)
       await screen.findAllByText('Focus block')
       await user.click(screen.getByRole('button', { name: 'New event' }))
@@ -2723,20 +2731,15 @@ describe('the calendar view', () => {
       requestBob()
       expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting')
       expect(screen.getByText('alice@example.com')).toBeInTheDocument()
-      await user.click(
-        within(screen.getByRole('dialog', { name: 'New event' })).getByRole('button', {
-          name: 'Close',
-          exact: true,
-        }),
-      )
+      await user.click(screen.getByText('Close', { selector: 'button' }))
       expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull()
       expect(scheduleMock).not.toHaveBeenCalled()
       await user.click(screen.getByRole('button', { name: 'New event' }))
       expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting')
       await user.click(screen.getByRole('button', { name: 'Done' }))
       expect(finishMeetingMock).toHaveBeenCalled()
-      expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
-      expect(screen.getByText('Bob')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
+      expect(await screen.findByText('Bob')).toBeInTheDocument()
       expect(scheduleMock).not.toHaveBeenCalled()
     })
 

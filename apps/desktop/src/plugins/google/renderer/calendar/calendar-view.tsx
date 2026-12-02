@@ -220,7 +220,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       : null
   const newEventTrigger = useRef<HTMLButtonElement>(null)
   const requestCardIdentity = useRef<number | null>(null)
-  const requestHadRecovery = useRef(false)
+  const recoveredCardIdentity = useRef<number | null>(null)
   const pausedRequestId = useRef<number | null>(null)
   const [requestResume, setRequestResume] = useState(0)
   // The visible date, shared by the rail's mini calendar and the grid. One
@@ -336,7 +336,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
   useEffect(() => {
     if (newEventRequest === null || !visible || !accountReady) return
-    if (pausedRequestId.current === newEventRequest.id) return
     if (
       newEventRequest.remote !== remote ||
       newEventRequest.remoteRevision !== remoteRevision ||
@@ -346,6 +345,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       consumeNewEventRequest(newEventRequest.id)
       return
     }
+    if (pausedRequestId.current === newEventRequest.id) return
     if (card !== null || saving || pending.current) {
       toast.info('Finish or close the current event before opening this request.')
       return
@@ -362,7 +362,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     )
     if (accepted) {
       requestCardIdentity.current = cardIdentity.current
-      requestHadRecovery.current = false
+      recoveredCardIdentity.current = null
     }
   }, [
     newEventRequest,
@@ -422,7 +422,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const closeCard = useCallback(
     (open: boolean) => {
       if (!open && !pending.current) {
-        if (requestCardIdentity.current === cardIdentity.current && newEventRequest !== null)
+        if (recoveredCardIdentity.current === cardIdentity.current && newEventRequest !== null)
           pausedRequestId.current = newEventRequest.id
         cardIdentity.current += 1
         setCard(null)
@@ -434,6 +434,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   const acknowledgeRequestOptions = useCallback(
     (identity: number, hasRecovery: boolean) => {
+      if (identity !== cardIdentity.current) return
+      if (hasRecovery) recoveredCardIdentity.current = identity
       if (
         identity !== cardIdentity.current ||
         identity !== requestCardIdentity.current ||
@@ -444,8 +446,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         newEventRequest.sub !== currentSub
       )
         return
-      requestHadRecovery.current ||= hasRecovery
-      if (!requestHadRecovery.current) {
+      if (recoveredCardIdentity.current !== identity) {
         consumeNewEventRequest(newEventRequest.id)
         requestCardIdentity.current = null
       }
@@ -457,7 +458,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     (identity: number) => {
       if (
         identity !== cardIdentity.current ||
-        identity !== requestCardIdentity.current ||
         !newEventRequest ||
         newEventRequest.remote !== remote ||
         newEventRequest.remoteRevision !== remoteRevision ||
@@ -466,6 +466,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       )
         return
       requestCardIdentity.current = null
+      recoveredCardIdentity.current = null
       pausedRequestId.current = null
     },
     [newEventRequest, remote, remoteRevision, accountRevision, currentSub],
