@@ -229,7 +229,7 @@ export function SessionList(): React.JSX.Element {
   return (
     <section aria-label="Sessions" className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 pe-1">
-        <h3 className="flex min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground select-none">
+        <h3 className="type-eyebrow flex min-w-0 items-center gap-1.5 px-2 select-none">
           Sessions
           {rows.length > 0 && <span className="tabular-nums">{rows.length}</span>}
         </h3>
@@ -292,7 +292,7 @@ export function SessionList(): React.JSX.Element {
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent className="flex-row justify-center">
-              <Button variant="outline" size="sm" onClick={() => void create()}>
+              <Button size="sm" onClick={() => void create()}>
                 <MessageSquarePlusIcon aria-hidden="true" />
                 New session
               </Button>
@@ -348,7 +348,7 @@ export function SessionHistory(): React.JSX.Element {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button variant="outline" size="sm" onClick={() => void create()}>
+            <Button size="sm" onClick={() => void create()}>
               <MessageSquarePlusIcon aria-hidden="true" />
               New session
             </Button>

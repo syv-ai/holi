@@ -67,7 +67,7 @@ export function MailColumns({ list, children }: { list: ReactNode; children: Rea
 
       <ResizableHandle
         withHandle
-        variant="primary"
+        variant="grip"
         aria-label={folded ? 'Show the mail list' : 'Resize the mail list'}
         onPointerDown={(event) => {
           pressX.current = event.clientX

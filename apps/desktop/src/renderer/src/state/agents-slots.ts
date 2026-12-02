@@ -4,8 +4,11 @@
  * so the provider and the plugins adding to it never import each other.
  */
 import { atom } from 'jotai'
-import type { AgentsSlot, ConversationStart } from '@/state/plugin-types'
+import { toast } from 'sonner'
+import type { AgentsSlot, ContextFile, ConversationStart } from '@/state/plugin-types'
 import { runningPluginsAtom } from './plugins'
+import { withSavedBuffers } from '@/lib/buffer-registry'
+import { activeRemoteAtom } from './vaults'
 
 /** What the Agents mode shows: a row of `owner`'s (a plugin id), by its own
  *  id. Null shows the provider's default. */
@@ -45,6 +48,43 @@ export const startConversationAtom = atom(
     return slot === undefined
       ? Promise.resolve({ ok: false, message: 'No agent is running in this vault.' })
       : set(slot, typeof start === 'string' ? { text: start } : start)
+  },
+)
+
+/** The file tree's, a document's and a tab's menu item for
+ *  `startSessionWithFilesAtom`, for `count` files. */
+export function startSessionLabel(count: number): string {
+  return count > 1 ? 'Start session with these files' : 'Start session with this context'
+}
+
+/** A new session, in a tab that comes forward, that starts with `files` as
+ *  its context and asks the person what to do with them: no further click.
+ *  A failure says so in a toast. */
+export const startSessionWithFilesAtom = atom(
+  null,
+  async (get, set, files: readonly ContextFile[]): Promise<void> => {
+    if (files.length === 0) return
+    const remote = get(activeRemoteAtom)
+    try {
+      await withSavedBuffers(async () => {
+        // A vault switch can happen while flushing. Never route the captured
+        // file paths through the newly active vault's agent.
+        if (get(activeRemoteAtom) !== remote) return
+        try {
+          const res = await set(startConversationAtom, {
+            text: '',
+            context: [{ kind: 'files', files }],
+          })
+          if (!res.ok) toast.error(`Couldn’t start the session. ${res.message}`)
+        } catch (error) {
+          toast.error(
+            `Couldn’t start the session. ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      })
+    } catch {
+      toast.error('Couldn’t start the session. Your edits could not be saved.')
+    }
   },
 )
 

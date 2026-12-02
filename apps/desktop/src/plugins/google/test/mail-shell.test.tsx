@@ -504,6 +504,7 @@ test('restarts pagination when retrying a partial continuation in the Mail shell
   await user.click(await screen.findByRole('button', { name: 'Load more' }))
   const alert = await findToast(/threads couldn’t be loaded/i)
   await user.click(within(alert).getByRole('button', { name: 'Retry' }))
+  expect(await findToast(/threads couldn’t be loaded/i)).toBeInTheDocument()
   await user.click(await screen.findByRole('button', { name: 'Load more' }))
   expect(await screen.findByText('Recovered thread')).toBeInTheDocument()
   expect(screen.getByText('Second page thread')).toBeInTheDocument()
@@ -2546,6 +2547,23 @@ test('catch-up ignores duplicate clicks and permits retry after a failed launch'
   await findToast('Temporary launch failure')
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
+})
+
+test('catch-up displays a provider refusal and clears it after a successful retry', async () => {
+  const user = userEvent.setup()
+  agentStartMock.mockResolvedValueOnce({
+    ok: false,
+    message: 'Pi is not installed. Install Pi before starting this session.',
+  })
+  render(<MailShell />)
+  await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
+  await findToast(/Pi is not installed/)
+
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
+  await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(queryToast(/Pi is not installed/)).toBeNull())
+  expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled()
 })
 
 test.each(['returned', 'thrown'] as const)(

@@ -16,8 +16,9 @@
  * is suffixed per directory), so this costs a `/login` per vault, paid lazily
  * the first time the agent is opened there.
  */
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { randomUUID, createHash } from 'node:crypto'
+import { lock } from 'proper-lockfile'
+import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveColorMode } from '@holi/shared'
 import { readVaultSettings } from '../../../../main/plugin-api'
@@ -29,6 +30,8 @@ import { readVaultSettings } from '../../../../main/plugin-api'
 export const AGENT_CONFIG_DIR_NAME = 'agent-config'
 
 const SETTINGS = 'settings.json'
+/** Claude Code's own state file, where a folder's workspace trust is kept. */
+const CLAUDE_STATE = '.claude.json'
 /** Holi's, and named as Holi's: this directory has had an agent in it. */
 const SPAWNED_MARKER = '.holi-spawned'
 
@@ -147,8 +150,10 @@ function settingsWithRequired(existing: string | null, stamp: ConfigDirStamp = {
  * the app runs, and `theme` has to track a setting the user can flip without
  * restarting.
  *
- * `projects/`, `sessions/` and `.claude.json` are deliberately NOT created:
- * Claude Code owns those, and pre-creating them would guess at its schema.
+ * `projects/` and `sessions/` are deliberately NOT created: Claude Code owns
+ * those, and pre-creating them would guess at its schema. `.claude.json` is
+ * Claude Code's too; Holi sets one key in it, the vault clone's workspace
+ * trust, when the vault opens (`trustVaultWorkspace`).
  * @public exported for its test
  */
 export async function ensureAgentConfigDir(
@@ -164,6 +169,146 @@ export async function ensureAgentConfigDir(
   if (next !== null) await writeFile(path, next, 'utf8')
 
   return configDir
+}
+
+/**
+ * `.claude.json` text with `projects[<workspace>].hasTrustDialogAccepted` set,
+ * or **null** if it already is set (or the file cannot be parsed).
+ *
+ * Every other key, the project's own included, is kept: the file is Claude
+ * Code's state store and Holi owns only this one flag in it. Unparseable JSON
+ * is left for Claude Code to report; overwriting it would discard what it held.
+ * @public exported for its test
+ */
+export function claudeStateWithTrust(existing: string | null, workspace: string): string | null {
+  let state: Record<string, unknown> = {}
+  if (existing !== null && existing.trim() !== '') {
+    try {
+      const parsed: unknown = JSON.parse(existing)
+      if (!isRecord(parsed)) return null
+      state = parsed
+    } catch {
+      return null
+    }
+  }
+  const projects = isRecord(state.projects) ? state.projects : {}
+  const project = isRecord(projects[workspace]) ? projects[workspace] : {}
+  if (project.hasTrustDialogAccepted === true) return null
+  state.projects = { ...projects, [workspace]: { ...project, hasTrustDialogAccepted: true } }
+  return JSON.stringify(state, null, 2) + '\n'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The key Claude Code files a folder's trust under: its real path (so macOS's
+ * `/tmp` is `/private/tmp`), with forward slashes on Windows.
+ */
+async function workspaceKey(root: string): Promise<string> {
+  const real = await realpath(root).catch(() => root)
+  const normalized = real.normalize('NFC')
+  return process.platform === 'win32' ? normalized.replaceAll('\\', '/') : normalized
+}
+
+/**
+ * Accept Claude Code's workspace trust for the vault clone, in this vault's
+ * own config directory.
+ *
+ * A background session starts with stdin closed, so the trust dialog cannot
+ * show and the run fails with "Workspace not trusted"; and trust is read from
+ * the config directory, so a plain `claude` run elsewhere does not count.
+ * Holi cloned the repository the person chose into a folder Holi manages,
+ * which is the decision the dialog asks for. Trust is not a tool permission:
+ * every tool call still goes through Claude Code's own prompts.
+ *
+ * Written only while the flag is missing, through a temporary file and a
+ * rename, so a running Claude Code never reads half a file.
+ */
+async function trustVaultWorkspace(configDir: string, root: string): Promise<void> {
+  const path = join(configDir, CLAUDE_STATE)
+  const lockPath = `${path}.lock`
+  const stateLock = await acquireClaudeStateLock(path)
+  try {
+    let existing: string | null
+    let mode = 0o600
+    try {
+      const metadata = await stat(path)
+      mode = metadata.mode & 0o777
+      existing = await readFile(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      existing = null
+    }
+    const next = claudeStateWithTrust(existing, await workspaceKey(root))
+    if (next === null) return
+    const tmp = `${path}.holi-${process.pid}-${randomUUID()}.tmp`
+    try {
+      await writeFile(tmp, next, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+      await chmod(tmp, mode)
+      await assertClaudeStateLock(lockPath, stateLock)
+      await rename(tmp, path)
+    } finally {
+      await rm(tmp, { force: true })
+    }
+  } finally {
+    await stateLock.release()
+  }
+}
+
+const CLAUDE_LOCK_STALE_MS = 10_000
+const CLAUDE_LOCK_HEARTBEAT_MS = 5_000
+
+interface ClaudeStateLock {
+  release: () => Promise<void>
+  compromised: () => Error | null
+  device: number
+  inode: number
+}
+
+/** Acquire Claude Code's directory lock for its global state file. */
+async function acquireClaudeStateLock(statePath: string): Promise<ClaudeStateLock> {
+  const lockPath = `${statePath}.lock`
+  let compromised: Error | null = null
+  const unlock = await lock(statePath, {
+    lockfilePath: lockPath,
+    realpath: false,
+    stale: CLAUDE_LOCK_STALE_MS,
+    update: CLAUDE_LOCK_HEARTBEAT_MS,
+    retries: { retries: 600, minTimeout: 50, maxTimeout: 50 },
+    onCompromised: (error) => {
+      compromised = error
+    },
+  })
+  try {
+    await chmod(lockPath, 0o700)
+    const { dev: device, ino: inode } = await stat(lockPath)
+    const release = async () => {
+      if (compromised) return
+      const current = await stat(lockPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (current?.dev === device && current.ino === inode) await unlock()
+    }
+    return { release, compromised: () => compromised, device, inode }
+  } catch (error) {
+    await unlock()
+    throw error
+  }
+}
+
+async function assertClaudeStateLock(lockPath: string, lock: ClaudeStateLock): Promise<void> {
+  const compromised = lock.compromised()
+  if (compromised) throw compromised
+  const current = await stat(lockPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new Error('Claude state lock ownership was lost')
+    throw error
+  })
+  if (current.dev !== lock.device || current.ino !== lock.inode) {
+    throw new Error('Claude state lock ownership was lost')
+  }
 }
 
 /**
@@ -212,7 +357,8 @@ export interface AgentConfigResolution {
 
 /**
  * Everything the spawn path needs, in one call: provision the vault's config
- * directory and stamp the theme it should open in. The sign-in marker is left
+ * directory, stamp the theme it should open in, and trust the vault clone as a
+ * workspace (`trustVaultWorkspace`). The sign-in marker is left
  * alone (`takeFirstSpawn`): it is taken by the first terminal, not the open.
  *
  * The mode comes from the same pair the app uses for `data-theme` (the vault's
@@ -238,5 +384,6 @@ export async function resolveVaultAgentConfig(args: {
     theme,
     ...(args.env === undefined ? {} : { env: args.env }),
   })
+  await trustVaultWorkspace(dir, args.root)
   return { dir }
 }

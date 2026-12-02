@@ -1,5 +1,5 @@
 import { saveEntryClose } from '@/state/shell-close'
-import { Provider, createStore } from 'jotai'
+import { atom, Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { TabsEntry } from '@/components/ui/tabs'
@@ -14,7 +14,9 @@ import {
   selectEntry,
   setSticky,
 } from '@/state/shell-workspace'
-import { activeRemoteRevisionValueAtom, activeRemoteAtom, keepInVaultAtom } from '@/state/vaults'
+import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/state/vaults'
+import { installedPluginsAtom } from '@/state/plugins'
+import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
 
 vi.mock('@/lib/trpc', () => {
@@ -332,19 +334,20 @@ test('entry slots anchor close controls and shrink while triggers fill their slo
   const entry = document.querySelector<HTMLElement>('[data-entry-id]')!
   const trigger = entry.querySelector<HTMLElement>('[role="tab"]')!
   expect(entry.className).toContain('relative')
-  expect(entry.className).toContain('w-44')
+  expect(entry.className).toContain('w-auto')
   expect(entry.className).toContain('min-w-28')
+  expect(entry.className).toContain('max-w-60')
   expect(entry.className).not.toMatch(/(?:^| )flex-(?:1|\[)/)
   expect(trigger.className).toContain('w-full')
   expect(trigger.className).toContain('flex-1')
 })
 
 test.each([
-  ['tab', 'w-44', 'min-w-28'],
+  ['tab', 'w-auto', 'min-w-28'],
   ['tab-group', 'w-60', 'min-w-44'],
   ['tab-wide', 'w-80', 'min-w-60'],
 ] as const)(
-  '%s entries have a fixed intrinsic width and a smaller shrink floor',
+  '%s entries have an intrinsic width and a smaller shrink floor',
   (size, width, minWidth) => {
     const { container } = render(<TabsEntry size={size} />)
     const entry = container.firstElementChild as HTMLElement
@@ -771,22 +774,66 @@ test('the split member menu marks only that member while a group menu marks all 
   expect(store.get(shellWorkspaceAtom).sticky).toEqual(['A.md', 'B.md'])
 })
 
-test('a stale menu cannot change matching tabs or keep their local file in another vault', async () => {
-  const localPath = 'attachments/private.local.pdf'
-  const { store } = setup(openTab(emptyWorkspace(), localPath))
-  fireEvent.contextMenu(screen.getByRole('tab'))
+test('a menu opened in one vault cannot mark the matching tab in the next vault', () => {
+  const { store } = setup()
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'A' }))
   act(() => {
-    store.set(updateWorkspaceAtom, 'other/vault', openTab(emptyWorkspace(), localPath))
+    store.set(updateWorkspaceAtom, 'other/vault', openTab(emptyWorkspace(), 'A.md'))
     store.set(activeRemoteAtom, 'other/vault')
   })
-  await act(async () => store.set(keepInVaultAtom, localPath, 'owner/vault'))
-  expect(store.get(shellWorkspaceAtom).entries).toEqual([localPath])
-  const item = screen.getByRole('menuitem', { name: 'Keep in vault' })
-  fireEvent.click(item)
-  expect(store.get(shellWorkspaceAtom).entries).toEqual([localPath])
-  const sticky = screen.getByRole('menuitem', { name: 'Make sticky' })
-  fireEvent.click(sticky)
+  const item = screen.queryByRole('menuitem', { name: 'Make sticky' })
+  if (item !== null) fireEvent.click(item)
   expect(store.get(shellWorkspaceAtom).sticky).toEqual([])
+})
+
+test('a split-member context session uses only the member that opened its menu', async () => {
+  const { store } = setup(openInSplit(openTab(emptyWorkspace(), 'A.md'), 'B.md'))
+  const started: ConversationStart[] = []
+  store.set(installedPluginsAtom, [
+    {
+      info: { id: 'agent', label: 'Agent', default: true },
+      agentsSlot: {
+        start: atom(null, async (_get, _set, args: ConversationStart) => {
+          started.push(args)
+          return { ok: true as const }
+        }),
+      },
+    },
+  ] as never)
+  fireEvent.contextMenu(screen.getByRole('tab').querySelector('[data-member="B.md"]')!)
+
+  const action = screen.getByRole('menuitem', { name: 'Start session with this context' })
+  fireEvent.click(action)
+  await waitFor(() => expect(started).toHaveLength(1))
+  expect(started[0]).toMatchObject({
+    text: '',
+    context: [{ kind: 'files', files: [{ path: 'B.md', folder: false }] }],
+  })
+})
+
+test('a stale tab menu cannot start a context session in a different vault', async () => {
+  const { store } = setup()
+  const started: ConversationStart[] = []
+  store.set(installedPluginsAtom, [
+    {
+      info: { id: 'agent', label: 'Agent', default: true },
+      agentsSlot: {
+        start: atom(null, async (_get, _set, args: ConversationStart) => {
+          started.push(args)
+          return { ok: true as const }
+        }),
+      },
+    },
+  ] as never)
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'A' }))
+  const action = screen.getByRole('menuitem', { name: 'Start session with this context' })
+  act(() => {
+    store.set(updateWorkspaceAtom, 'other/vault', openTab(emptyWorkspace(), 'A.md'))
+    store.set(activeRemoteAtom, 'other/vault')
+  })
+  fireEvent.click(action)
+  await Promise.resolve()
+  expect(started).toEqual([])
 })
 
 test('switching away and back cannot commit the old strip preview', () => {

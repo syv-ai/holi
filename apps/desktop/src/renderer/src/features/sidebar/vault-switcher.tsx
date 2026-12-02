@@ -18,7 +18,7 @@ import {
 import { BrandMark } from '@/composites/brand-mark'
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 
-import { CheckIcon, MoreHorizontalIcon, PlusIcon } from 'lucide-react'
+import { CheckIcon, MoreHorizontalIcon } from 'lucide-react'
 
 function getVaultInitials(name: string): string {
   return name.charAt(0).toUpperCase()
@@ -92,8 +92,10 @@ export function VaultSwitcher({ onAddVault }: { onAddVault: () => void }) {
       {/* Sidebar */}
       <SidebarMenuItem>
         <DropdownMenu>
+          {/* Taller than a nav row, as shadcn's team switcher is, so its
+              hover fill has room around the mark. */}
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton aria-label="Switch vault">
+            <SidebarMenuButton aria-label="Switch vault" size="lg">
               <SidebarLogo />
               <div className="truncate font-semibold">{active?.name}</div>
               <MoreHorizontalIcon aria-hidden="true" className="ml-auto size-3.5 opacity-60" />
@@ -115,7 +117,6 @@ export function VaultSwitcher({ onAddVault }: { onAddVault: () => void }) {
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={onAddVault}>
-                <PlusIcon aria-hidden="true" className="mx-1 size-4" />
                 <div className="flex flex-col items-start">
                   <span className="text-sm">New vault</span>
                   <span className="text-muted-foreground ml-auto text-xs">

@@ -111,6 +111,11 @@ describe('native elements, colour and title', () => {
     const m = msgs('renderer/features/b/native-title.tsx')
     expect(m.some((x) => /native title=/.test(x.message))).toBe(true)
   })
+
+  test('an icon in a menu row is flagged, its avatar and shortcut are not', () => {
+    const m = msgs('renderer/features/b/menu-icon.tsx').filter((x) => /menu row/.test(x.message))
+    expect(m).toHaveLength(2)
+  })
 })
 
 /**

@@ -1,27 +1,12 @@
 import type { ItemInstance } from '@headless-tree/core'
 import type { VaultSnapshot } from '@holi/shared'
-import { isHoliLinkable, keptInVaultPath } from '@holi/shared'
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CloudUploadIcon,
-  FilePlusIcon,
-  FileSymlinkIcon,
-  FolderInputIcon,
-  FolderOpenIcon,
-  FolderPlusIcon,
-  HardDriveIcon,
-  LockIcon,
-  PencilIcon,
-  SquareSplitHorizontalIcon,
-  Trash2Icon,
-  UploadIcon,
-} from 'lucide-react'
+import { isHoliLinkable } from '@holi/shared'
 
 import type { MenuAction } from '@/composites/menu-actions'
 import type { TreeItemData } from '@/lib/tree-data'
 import { fileManagerName } from '@/lib/platform'
 import { parentOf } from '@/lib/tree-paths'
+import { startSessionLabel } from '@/state/agents-slots'
 import type { ActiveDialog } from '@/state/dialogs'
 import { NOTE_ACTIONS } from '@/state/document-runs'
 import type { ClaimCreate, PathClaim } from '@/state/plugin-types'
@@ -40,6 +25,7 @@ export function rowActions({
   remote,
   vaultApp,
   heldBack,
+  session,
   pluginActions,
   on,
 }: {
@@ -51,10 +37,14 @@ export function rowActions({
   /** The row is a file the large-file gate held back: it offers the gate's
    *  two ways out. */
   heldBack: boolean
+  /** How many files a session started from this row takes as its context
+   *  (the selection, when the row is in it); 0 when no agent can start one. */
+  session: number
   /** What plugin claims add (`pluginRowActions`). */
   pluginActions: MenuAction[]
   on: {
     openBeside: (id: string) => void
+    startSession: (id: string) => void
     reveal: (id: string) => void
     copyPath: (id: string, form: 'relative' | 'absolute') => void
     copyLink: (id: string) => void
@@ -65,7 +55,6 @@ export function rowActions({
     createVaultApp: (id: string) => void
     commitAnyway: (id: string) => void
     keepLocal: (id: string) => void
-    keepInVault: (id: string) => void
   }
 }): MenuAction[] {
   const id = item.getId()
@@ -86,9 +75,6 @@ export function rowActions({
   // none (docs/features/holi-links.md).
   const linkable = remote !== null && isHoliLinkable(id)
   const note = openable && /\.md$/i.test(id)
-  // A file (not a folder, nor a folder document such as a personal app) local
-  // by the `.local.` in its own name can be kept in the vault.
-  const keepable = item.getItemData()?.isFolder !== true && keptInVaultPath(id) !== null
   const { copyLink, createVaultApp } = NOTE_ACTIONS
   return [
     ...(heldBack
@@ -96,13 +82,11 @@ export function rowActions({
           {
             kind: 'item',
             label: 'Commit anyway',
-            icon: <UploadIcon aria-hidden="true" />,
             run: () => on.commitAnyway(id),
           },
           {
             kind: 'item',
             label: 'Keep local',
-            icon: <LockIcon aria-hidden="true" />,
             run: () => on.keepLocal(id),
           },
           { kind: 'separator' },
@@ -113,7 +97,6 @@ export function rowActions({
           {
             kind: 'item',
             label: 'Open in split view',
-            icon: <SquareSplitHorizontalIcon aria-hidden="true" />,
             run: () => on.openBeside(id),
           },
           { kind: 'separator' },
@@ -122,7 +105,6 @@ export function rowActions({
                 {
                   kind: 'item',
                   label: createVaultApp.label,
-                  icon: <createVaultApp.icon aria-hidden="true" />,
                   disabled: !vaultApp(id),
                   run: () => on.createVaultApp(id),
                 },
@@ -131,23 +113,26 @@ export function rowActions({
             : []),
         ] satisfies MenuAction[])
       : []),
+    ...(session > 0
+      ? ([
+          { kind: 'item', label: startSessionLabel(session), run: () => on.startSession(id) },
+          { kind: 'separator' },
+        ] satisfies MenuAction[])
+      : []),
     {
       kind: 'item',
       label: `Open in ${fileManagerName()}`,
-      icon: <FolderOpenIcon aria-hidden="true" />,
       run: () => on.reveal(id),
     },
     {
       kind: 'item',
       label: 'Copy relative path',
-      icon: <FileSymlinkIcon aria-hidden="true" />,
       shortcut: '⌥⇧⌘C',
       run: () => on.copyPath(id, 'relative'),
     },
     {
       kind: 'item',
       label: 'Copy absolute path',
-      icon: <HardDriveIcon aria-hidden="true" />,
       shortcut: '⌥⌘C',
       run: () => on.copyPath(id, 'absolute'),
     },
@@ -156,47 +141,32 @@ export function rowActions({
           {
             kind: 'item',
             label: copyLink.label,
-            icon: <copyLink.icon aria-hidden="true" />,
             run: () => on.copyLink(id),
           },
         ] satisfies MenuAction[])
       : []),
     { kind: 'separator' },
-    ...(keepable
-      ? ([
-          {
-            kind: 'item',
-            label: 'Keep in vault',
-            icon: <CloudUploadIcon aria-hidden="true" />,
-            run: () => on.keepInVault(id),
-          },
-        ] satisfies MenuAction[])
-      : []),
     {
       kind: 'item',
       label: 'Rename',
-      icon: <PencilIcon aria-hidden="true" />,
       shortcut: 'F2',
       run: () => on.rename(id),
     },
     {
       kind: 'item',
       label: 'Move up',
-      icon: <ArrowUpIcon aria-hidden="true" />,
       disabled: index <= 0,
       run: () => on.shift(id, -1),
     },
     {
       kind: 'item',
       label: 'Move down',
-      icon: <ArrowDownIcon aria-hidden="true" />,
       disabled: index < 0 || index >= siblings.length - 1,
       run: () => on.shift(id, 1),
     },
     {
       kind: 'sub',
       label: 'Move to',
-      icon: <FolderInputIcon aria-hidden="true" />,
       items: destinations.map((dest) => ({
         kind: 'item',
         label: dest === '' ? 'Vault root' : dest,
@@ -208,7 +178,6 @@ export function rowActions({
     {
       kind: 'item',
       label: 'Delete',
-      icon: <Trash2Icon aria-hidden="true" />,
       destructive: true,
       run: () => on.remove(id),
     },
@@ -269,19 +238,16 @@ export function newActions({
     {
       kind: 'item',
       label: 'New document',
-      icon: <FilePlusIcon aria-hidden="true" />,
       run: on.newNote,
     },
     {
       kind: 'item',
       label: 'New folder',
-      icon: <FolderPlusIcon aria-hidden="true" />,
       run: on.newFolder,
     },
     ...creates.map((create): MenuAction => ({
       kind: 'item',
       label: create.label,
-      icon: <create.icon aria-hidden={true} />,
       disabled: remote === null,
       run: () => on.make(create),
     })),

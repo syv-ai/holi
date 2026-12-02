@@ -2,7 +2,6 @@
 // which React Compiler cannot see.
 'use no memo'
 
-import { EyeOffIcon, FilterIcon } from 'lucide-react'
 import { type DataGridFeatures } from '@/components/ui/data-grid/data-grid'
 import { DataGridColumnHeader } from '@/components/ui/data-grid/data-grid-column-header'
 import { type ColumnDef } from '@tanstack/react-table'
@@ -55,14 +54,8 @@ function ChannelCell({
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-48">
-        <ContextMenuItem onSelect={() => onFilter(channel, 'only')}>
-          <FilterIcon aria-hidden />
-          Only {label}
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => onFilter(channel, 'hide')}>
-          <EyeOffIcon aria-hidden />
-          Hide {label}
-        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => onFilter(channel, 'only')}>Only {label}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => onFilter(channel, 'hide')}>Hide {label}</ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   )
