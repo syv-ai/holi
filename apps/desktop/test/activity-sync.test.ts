@@ -6,6 +6,7 @@
  * Real git, as `active-vault.test.ts`: a bare remote, our clone and a
  * teammate's.
  */
+import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { taskClaim } from '@holi/shared'
@@ -56,7 +57,7 @@ async function rig(opts: { pullIntervalMs?: number; repo?: (real: GitRepo) => Gi
   })
   open.push(active)
   const lines = () => log.entries().map((e) => `${e.channel}:${e.level}:${e.message}`)
-  return { active, dir, teammate, log, lines }
+  return { active, dir, teammate, origin, log, lines }
 }
 
 async function theyPublish(teammate: string, rel: string, text: string) {
@@ -68,9 +69,102 @@ async function theyPublish(teammate: string, rel: string, text: string) {
 
 describe('activity log — sync engine', () => {
   it('logs an autosave commit with its sha, then the push', async () => {
-    const { dir, log, lines } = await rig()
+    const gitOperations: string[] = []
+    const { active, dir, origin, log, lines } = await rig({
+      repo: (real) =>
+        new Proxy(real, {
+          get(target, property, receiver) {
+            const method = Reflect.get(target, property, receiver)
+            if (
+              typeof property !== 'string' ||
+              !['status', 'head', 'commitAll', 'push', 'pull'].includes(property) ||
+              typeof method !== 'function'
+            )
+              return method
+            return async (...args: unknown[]) => {
+              const operation = `${property}(${args.map(String).join(', ')})`
+              gitOperations.push(`${operation}: started`)
+              try {
+                const result = await method.apply(target, args)
+                const outcome =
+                  result === null || typeof result !== 'object'
+                    ? String(result)
+                    : JSON.stringify(result)
+                gitOperations.push(`${operation}: completed ${outcome}`)
+                return result
+              } catch (error) {
+                gitOperations.push(
+                  `${operation}: failed ${error instanceof Error ? error.name : 'unknown error'}`,
+                )
+                throw error
+              }
+            }
+          },
+        }) as GitRepo,
+    })
     await writeFile(join(dir, 'note.md'), 'hello\n', 'utf8')
-    await waitFor('the push line', () => lines().some((l) => l.startsWith('git:info:Pushed')))
+    try {
+      await waitFor('the push line', () => lines().some((l) => l.startsWith('git:info:Pushed')))
+    } catch (error) {
+      const admitted = [
+        `git operations: ${gitOperations.join(' | ') || 'none observed'}`,
+        `sync state: ${JSON.stringify(active.syncState())}`,
+        `sync info: ${JSON.stringify(active.syncInfo())}`,
+        `activity: ${JSON.stringify(log.entries())}`,
+      ]
+      const inspectGit = (cwd: string, args: string[]) =>
+        new Promise<string>((resolve, reject) => {
+          execFile(
+            'git',
+            ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args],
+            { cwd, timeout: 1_000, maxBuffer: 65_536, killSignal: 'SIGKILL' },
+            (failure, stdout) => (failure ? reject(failure) : resolve(stdout.trim())),
+          )
+        })
+      const observe = async (label: string, operation: () => Promise<unknown>) => {
+        try {
+          return `${label}: ${JSON.stringify(await operation())}`
+        } catch (failure) {
+          return `${label}: unavailable (${failure instanceof Error ? failure.name : 'error'})`
+        }
+      }
+      const [disk, localHead, localHeadNote, remoteHead, remoteHeadNote, dirty] = await Promise.all(
+        [
+          observe('disk note', () =>
+            readFile(join(dir, 'note.md'), {
+              encoding: 'utf8',
+              signal: AbortSignal.timeout(1_000),
+            }),
+          ),
+          observe('local HEAD', () => inspectGit(dir, ['rev-parse', 'HEAD'])),
+          observe('note at local HEAD', () => inspectGit(dir, ['show', 'HEAD:note.md'])),
+          observe('bare remote main', () => inspectGit(origin, ['rev-parse', 'refs/heads/main'])),
+          observe('note at bare remote main', () =>
+            inspectGit(origin, ['show', 'refs/heads/main:note.md']),
+          ),
+          observe('working tree', () => inspectGit(dir, ['status', '--porcelain=v2'])),
+        ],
+      )
+      const sanitize = (text: string) =>
+        text
+          .replace(/https?:\/\/[^\s'\"]+/g, '[url]')
+          .replace(/(?:\/Users\/|\/private\/|\/tmp\/)[^\s'\"]+/g, '[path]')
+          .replace(/[A-Za-z]:\\[^\s'\"]+/g, '[path]')
+          .replace(/(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, '[credential]')
+      const details = [
+        ...admitted,
+        disk,
+        localHead,
+        localHeadNote,
+        remoteHead,
+        remoteHeadNote,
+        dirty,
+      ].join('\n')
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\n${sanitize(details)}`,
+        { cause: error },
+      )
+    }
     const sha = (await plainGit(dir, ['rev-parse', '--short=7', 'HEAD'])).trim()
     const commit = log.entries().find((e) => e.message.startsWith('Committed'))!
     expect(commit).toMatchObject({
