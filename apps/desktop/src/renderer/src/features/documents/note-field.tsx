@@ -45,7 +45,6 @@ export function NoteField({
     ...createNoteFieldExtensions({ placeholder, members: () => latest.current.members }),
     RichTextVim.configure({
       enabled: vimEnabled,
-      active: false,
       editable: () => true,
     }),
     Extension.create({
