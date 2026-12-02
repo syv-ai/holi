@@ -100,6 +100,7 @@ import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useSidebarFold } from './use-side
 import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
+import { useFrontPage } from './use-front-page'
 
 /** Split tabs: the view slot of an empty strip, which shows the New tab's
  *  view. No tab key reads this way (`holi:` keys name a known kind). */
@@ -324,6 +325,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setMobileNavOpen(false)
   }
 
+  const openFrontPage = useFrontPage({
+    open: (key, beside) => (beside ? setWs((w) => openInSplit(w, keyFor(key))) : openTabKey(key)),
+    openNewTab: (beside) => setWs(beside ? splitActive : openNewTabIn),
+  })
+
   /** A moved file's tab follows it to its new path, splits included. */
   function retargetTabs(moves: Move[]) {
     setWs((w) => retargetTabsIn(w, moves, folders))
@@ -428,6 +434,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         onAddVault={onAddVault}
         activeApp={app}
         onOpenApp={openApp}
+        onOpenFrontPage={openFrontPage}
       />
     )
 
@@ -443,6 +450,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onAddVault={onAddVault}
       activeApp={app}
       onOpenApp={openApp}
+      onOpenFrontPage={openFrontPage}
     />
   )
 

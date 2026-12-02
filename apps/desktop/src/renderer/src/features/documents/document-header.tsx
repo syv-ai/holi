@@ -184,7 +184,7 @@ export function DocumentHeader({
             <RichTextHistory editor={editor} state={state} />
             <RichTextToolbarSeparator />
           </div>
-          <DocumentActions editor={editor} compact={compact} {...actions} />
+          <DocumentActions editor={editor} path={path} compact={compact} {...actions} />
           {taskDone ? (
             <Button
               type="button"

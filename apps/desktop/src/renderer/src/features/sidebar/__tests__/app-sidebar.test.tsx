@@ -58,6 +58,7 @@ function renderSidebar(collapsed = false, activeId: string | null = null) {
           onToggle={() => undefined}
           activeApp={null}
           onOpenApp={() => undefined}
+          onOpenFrontPage={() => undefined}
         />
       </SidebarProvider>
     </Provider>,

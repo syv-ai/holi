@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsEntry, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ContextMenuActions } from '@/composites/menu-actions'
 import { cn } from '@/lib/cn'
 import type { IconGlyph } from '@/lib/icon-glyph'
 import {
@@ -52,6 +53,7 @@ import {
   startSessionWithFilesAtom,
 } from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { useFrontPageMenu } from './use-front-page'
 import { tabContextFile } from '@/state/tab-descriptor'
 import { openingBeside } from '@/state/alt-open'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
@@ -623,6 +625,11 @@ export function TabStrip({
                       </TabsEntry>
                     </ContextMenuTrigger>
                     <EntryMenu
+                      view={
+                        menuMember !== null && isSplit(entry) && entry.views.includes(menuMember)
+                          ? menuMember
+                          : id
+                      }
                       split={isSplit(entry) ? entry : null}
                       member={
                         isSplit(entry) && menuMember !== null && entry.views.includes(menuMember)
@@ -785,6 +792,7 @@ function SplitMembers({
 
 /** A strip entry's right-click menu. */
 function EntryMenu({
+  view,
   split,
   member,
   onMoveOut,
@@ -803,6 +811,8 @@ function EntryMenu({
   sessionCount,
   onStartSession,
 }: {
+  /** The view the menu is about: the tab, or the right-clicked member. */
+  view: string
   split: ShellSplit | null
   /** The right-clicked member of a split's pill, if any. */
   member: HeaderTab | null
@@ -823,11 +833,13 @@ function EntryMenu({
   sessionCount: number
   onStartSession: () => void
 }) {
+  const frontPage = useFrontPageMenu(view)
   return (
     <ContextMenuContent className="w-56">
       <ContextMenuItem onSelect={onSticky}>
         {sticky ? 'Make non-sticky' : 'Make sticky'}
       </ContextMenuItem>
+      {frontPage !== null ? <ContextMenuActions actions={[frontPage]} /> : null}
       <ContextMenuSeparator />
       {member !== null ? (
         <>
