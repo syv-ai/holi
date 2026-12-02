@@ -9,17 +9,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { EditorState } from '@tiptap/pm/state'
 import { isTextSelection, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
-import {
-  ChevronDownIcon,
-  MessageCircleIcon,
-  MessageSquarePlusIcon,
-  MinimizeIcon,
-  PencilLineIcon,
-  SparklesIcon,
-  SpellCheckIcon,
-  WandSparklesIcon,
-  ScissorsIcon,
-} from 'lucide-react'
+import { ChevronDownIcon, MessageSquarePlusIcon, SparklesIcon } from 'lucide-react'
 
 import { RichTextBubbleBar } from '@/features/documents/rich-text/rich-text-bubble-bar'
 import {
@@ -66,21 +56,18 @@ const QUICK_COMMANDS = [
     id: 'improve',
     label: 'Improve writing',
     instruction: 'Improve the writing',
-    icon: WandSparklesIcon,
   },
   {
     id: 'grammar',
     label: 'Fix spelling and grammar',
     instruction: 'Fix the spelling and grammar',
-    icon: SpellCheckIcon,
   },
   {
     id: 'simplify',
     label: 'Simplify',
     instruction: 'Simplify the language',
-    icon: MinimizeIcon,
   },
-  { id: 'shorter', label: 'Make shorter', instruction: 'Make it shorter', icon: ScissorsIcon },
+  { id: 'shorter', label: 'Make shorter', instruction: 'Make it shorter' },
 ] as const
 
 interface ShouldShowProps {
@@ -314,14 +301,10 @@ export function DocumentFormatBubble({
                         key={command.id}
                         onClick={() => runCommand(command.instruction)}
                       >
-                        <command.icon aria-hidden="true" />
                         {command.label}
                       </DropdownMenuItem>
                     ))}
-                    <DropdownMenuItem onClick={openCustom}>
-                      <PencilLineIcon aria-hidden="true" />
-                      Custom instruction…
-                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={openCustom}>Custom instruction…</DropdownMenuItem>
                     {onAddToBatch ? (
                       <DropdownMenuItem
                         disabled={!singleTextBlock}
@@ -339,7 +322,6 @@ export function DocumentFormatBubble({
                           setCustomPassage(passage)
                         }}
                       >
-                        <PencilLineIcon aria-hidden="true" />
                         Add to batch…
                       </DropdownMenuItem>
                     ) : null}
@@ -347,10 +329,7 @@ export function DocumentFormatBubble({
                   {onStartChat ? (
                     <>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem onClick={startChat}>
-                        <MessageCircleIcon aria-hidden="true" />
-                        Start chat
-                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={startChat}>Start chat</DropdownMenuItem>
                     </>
                   ) : null}
                 </DropdownMenuContent>

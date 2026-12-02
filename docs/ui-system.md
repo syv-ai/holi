@@ -130,6 +130,12 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
+  its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
+  the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
+  type, a check). The lint gate flags an icon held by a `ContextMenuItem`, `DropdownMenuItem` or
+  `SubTrigger`. A destructive row is `variant="destructive"`: the `destructive` token as its text,
+  on the same neutral focus fill as every row, never a red tint.
 - **A tooltip carries content, not only a word.** `TooltipContent` is `text-sm` on the popover
   surface in two forms: plain children for a one-line tip, or the rich form, `title` with optional
   `shortcut` key caps (`shortcutCaps(id, isMac())` from `lib/shortcuts.ts`, so a key shown is the
@@ -147,10 +153,14 @@ would only fight them.
 
 - **Every animation names one of four behaviours; anything that cannot, does not animate.**
   - **R, respond**: under the pointer or caret only, always a transition (`motion-respond`), so
-    leaving reverses it.
+    leaving reverses it. Every `Button` responds: its fill on hover, and a press sinks it to 97%
+    so a click feels like one; an icon-only one's glyph grows to 110% and brightens from muted
+    (the sidebar rail's icon buttons too). Both scales are `motion-safe:` only.
   - **A, arrive**: entering or leaving the layout, leaving faster than arriving: a popup grows out
     of its trigger and shrinks back (`motion-in-origin`, `motion-out-origin`), anything else fades
-    in where it is (`motion-in-fade`), and a view's headline rises into place
+    in where it is (`motion-in-fade`, and out with `motion-out-fade`). The stock overlays use them
+    in place of upstream's 100ms `tw-animate-css` classes: menus, popovers and hover cards grow
+    from their trigger, a dialog grows from its centre, and its backdrop fades, and a view's headline rises into place
     (`motion-in-rise`; its fade alone under reduced motion). A view paged sideways comes in from
     the side it was paged towards (`motion-in-from-end`, `motion-in-from-start`; their fade alone
     under reduced motion), as the Calendar does on a swipe, once the next period is drawn so
