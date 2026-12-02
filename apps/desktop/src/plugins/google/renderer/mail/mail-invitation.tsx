@@ -1,9 +1,7 @@
 import { useId } from 'react'
 import { useAtomValue } from 'jotai'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/plugin-api'
@@ -12,6 +10,7 @@ import type { TimeFormat } from '../calendar/calendar-format'
 import { useTimeFormat } from '../calendar/calendar-settings'
 import { googleEventUrl, httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
 import type { ThreadMessage } from '../mail-types'
+import { useErrorToast } from '../use-error-toast'
 import {
   invitationResponse,
   useMailInvitation,
@@ -69,24 +68,24 @@ function InvitationScope({
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const { currentSub, loading, readError, refresh } = useGoogleAccount()
+  useErrorToast(
+    'mail-invitation-account',
+    readError && !loading
+      ? 'Could not verify the Google account for this vault. Retry to check the connection before responding or opening invitation links.'
+      : null,
+    { action: { label: 'Retry', onClick: refresh } },
+  )
   if (remote === null) return null
   // The shared read can hold the last good subject through refresh and failure.
   // Do not mount an actionable reader until the current read verifies it again.
   if (loading || readError) {
     return (
       <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
-        {loading ? (
+        {loading && (
           <div role="status" className="flex flex-col gap-2">
             <p className="text-muted-foreground text-sm">Checking the Google connection…</p>
             <Skeleton className="h-5 w-1/2" />
           </div>
-        ) : (
-          <Alert variant="destructive">
-            <AlertDescription className="min-w-0 wrap-anywhere">
-              Could not verify the Google account for this vault. Retry to check the connection
-              before responding or opening invitation links.
-            </AlertDescription>
-          </Alert>
         )}
         {readError && (
           <div>
@@ -95,7 +94,6 @@ function InvitationScope({
             </Button>
           </div>
         )}
-        <Separator />
       </section>
     )
   }
@@ -124,6 +122,7 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
   const { cards, readError, recoveryReason, busy, openLink, read, respond } =
     useMailInvitation(scope)
   const clock = useTimeFormat()
+  useErrorToast('mail-invitation-read', readError ?? recoveryReason)
   const retry =
     readError !== null ||
     recoveryReason !== null ||
@@ -162,13 +161,6 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
           respond={(answer) => void respond(card, answer)}
         />
       ))}
-      {(readError ?? recoveryReason) !== null && (
-        <Alert variant="destructive">
-          <AlertDescription className="min-w-0 wrap-anywhere">
-            {readError ?? recoveryReason}
-          </AlertDescription>
-        </Alert>
-      )}
       {retry && (
         <div>
           <Button
@@ -182,7 +174,6 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
           </Button>
         </div>
       )}
-      <Separator />
     </section>
   )
 }
@@ -209,6 +200,7 @@ function InvitationCard({
   const { invitation, error, refreshPending, responseFresh } = card
   const stale = error !== null || !responseFresh
   const headingId = useId()
+  useErrorToast(`mail-invitation-${card.key}`, error)
   const isInvitation = invitation.kind === 'invitation'
   const canRespond = isInvitation && invitation.canRespond && !invitation.cancelled
   const { current, calendarOnly, differingSent } = invitationResponse(card)
@@ -230,9 +222,8 @@ function InvitationCard({
 
   return (
     <article aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
-      <Separator />
       <div className="flex flex-wrap items-center gap-2">
-        <h4 id={headingId} className="min-w-0 text-sm font-medium tracking-tight wrap-anywhere">
+        <h4 id={headingId} className="type-title min-w-0 wrap-anywhere">
           {invitation.title}
         </h4>
         {invitation.scope !== 'single' && (
@@ -313,11 +304,6 @@ function InvitationCard({
         <p role="status" className="text-muted-foreground text-sm">
           {reason}
         </p>
-      )}
-      {error !== null && (
-        <Alert variant="destructive">
-          <AlertDescription className="min-w-0 wrap-anywhere">{error}</AlertDescription>
-        </Alert>
       )}
     </article>
   )
