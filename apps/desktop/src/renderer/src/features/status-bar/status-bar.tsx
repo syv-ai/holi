@@ -72,6 +72,8 @@ export function StatusBarItem({
 /** What `sync.info` answers: the branch, the tree, ahead and behind. */
 interface SyncInfoView {
   branch: string
+  /** `origin/HEAD`'s target; null when the remote never published one. */
+  defaultBranch: string | null
   dirty: boolean
   ahead: number
   behind: number
@@ -211,7 +213,10 @@ function SyncItems() {
   if (info === null) return null
   const label = syncLabel(state)
   const busy = view.busy || running
-  const counts = `${info.behind}↓ ${info.ahead}↑`
+  const counts = info.ahead > 0 || info.behind > 0 ? `${info.behind}↓ ${info.ahead}↑` : null
+  // The branch is git's business until the vault leaves its default one; with
+  // no default known, the branch it is on is taken as the default, as sync does.
+  const offDefault = info.branch !== (info.defaultBranch ?? info.branch)
   const pending = state.kind === 'unsynced' || info.ahead > 0 || info.behind > 0
   const tooltip = [
     `Sync: ${label.text}`,
@@ -234,10 +239,12 @@ function SyncItems() {
             label={`Branch ${info.branch}${info.dirty ? ', uncommitted changes' : ''}`}
           >
             <GitBranchIcon aria-hidden />
-            <span className="max-w-40 truncate">
-              {info.branch}
-              {info.dirty ? '*' : ''}
-            </span>
+            {offDefault ? (
+              <span className="max-w-40 truncate">
+                {info.branch}
+                {info.dirty ? '*' : ''}
+              </span>
+            ) : null}
           </StatusBarItem>
         }
       />
@@ -263,7 +270,7 @@ function SyncItems() {
             )}
           />
         )}
-        <span className="tabular-nums">{counts}</span>
+        {counts === null ? null : <span className="tabular-nums">{counts}</span>}
         {view.problem === null ? null : <span className="max-w-48 truncate">{label.text}</span>}
       </StatusBarItem>
       {info.lastSyncAt === null ? null : (
