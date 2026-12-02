@@ -19,7 +19,7 @@ export function createPhaseReceipts({ artifacts, runId, now = Date.now }) {
   const path = join(artifacts, 'phase-receipts.json')
   const temporaryPath = `${path}.tmp`
   const phases = []
-  let active
+  const active = new Set()
   let write = Promise.resolve()
 
   const persist = () => {
@@ -32,27 +32,47 @@ export function createPhaseReceipts({ artifacts, runId, now = Date.now }) {
     return operation
   }
 
+  const begin = async (name) => {
+    if (!phaseNames.has(name)) throw new Error(`Unknown iOS phase: ${name}`)
+    const phase = { name, startedAt: now(), status: 'started' }
+    phases.push(phase)
+    active.add(phase)
+    await persist()
+    return phase
+  }
+  const finish = async (phase, outcome = 'completed') => {
+    if (!outcomes.has(outcome)) throw new Error(`Unknown iOS phase outcome: ${outcome}`)
+    if (!active.has(phase)) throw new Error('No matching iOS phase is active')
+    phase.status = outcome
+    phase.finishedAt = now()
+    phase.durationMs = Math.max(0, phase.finishedAt - phase.startedAt)
+    active.delete(phase)
+    await persist()
+  }
+
   return {
     async start(name) {
-      if (!phaseNames.has(name)) throw new Error(`Unknown iOS phase: ${name}`)
-      if (active) throw new Error(`iOS phase already active: ${active.name}`)
-      active = { name, startedAt: now() }
-      phases.push({ ...active, status: 'started' })
-      await persist()
+      await begin(name)
     },
     async finish({ outcome = 'completed' } = {}) {
-      if (!outcomes.has(outcome)) throw new Error(`Unknown iOS phase outcome: ${outcome}`)
-      if (!active) throw new Error('No iOS phase is active')
-      const phase = phases.at(-1)
-      phase.status = outcome
-      phase.finishedAt = now()
-      phase.durationMs = Math.max(0, phase.finishedAt - active.startedAt)
-      active = undefined
-      await persist()
+      const phase = [...active].at(-1)
+      if (!phase) throw new Error('No iOS phase is active')
+      await finish(phase, outcome)
     },
     async failActive(outcome = 'failed') {
-      if (!active) return
-      await this.finish({ outcome })
+      const phase = [...active].at(-1)
+      if (phase) await finish(phase, outcome)
+    },
+    async measure(name, action) {
+      const phase = await begin(name)
+      try {
+        const result = await action()
+        await finish(phase)
+        return result
+      } catch (error) {
+        await finish(phase, phaseOutcomeForError(error))
+        throw error
+      }
     },
   }
 }

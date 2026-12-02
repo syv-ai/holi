@@ -17,8 +17,8 @@
  * fake must check the params, not just the URL (see `google-people`).
  *
  * **Never throws.** A refusal, a cold API, a timeout: all answer `[]`, because
- * completion has a second source (senders across loaded threads, in `MailView`)
- * and degrading to it is correct.
+ * completion is a convenience: without it the composer still takes any
+ * address typed in full.
  */
 import type { GoogleApi } from './api'
 import type { MailAddress } from './gmail-headers'

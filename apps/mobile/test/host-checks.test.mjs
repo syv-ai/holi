@@ -583,6 +583,11 @@ test('native move crash matrix covers every durable event and rejects forged che
   const cases = moveCrashCases()
   assert.equal(cases.length, 13)
   assert.deepEqual(
+    cases.filter(({ interruption }) => interruption === 'os-death').map(({ id }) => id),
+    ['journal-after', 'file-after-from.md', 'cleanup-before-journal', 'recovery-file-before-to'],
+  )
+  assert.equal(cases.filter(({ interruption }) => interruption === 'warm').length, 9)
+  assert.deepEqual(
     cases.map(({ ordinal, phase, path }) => [ordinal, phase, path]),
     [
       [0, 'journal-before', null],
@@ -666,6 +671,27 @@ test('host command failures and timeouts cannot pass', async () => {
   await assert.rejects(
     runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { timeout: 50 }),
     /Timed out/,
+  )
+  const deadline = new AbortController()
+  const timer = setTimeout(
+    () => deadline.abort(Object.assign(new Error('workflow deadline'), { timedOut: true })),
+    50,
+  )
+  try {
+    await assert.rejects(
+      runCommand(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        signal: deadline.signal,
+      }),
+      (error) => error.timedOut === true,
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+  const expired = new AbortController()
+  expired.abort(Object.assign(new Error('workflow deadline'), { timedOut: true }))
+  await assert.rejects(
+    runCommand(process.execPath, ['-e', 'process.exit(0)'], { signal: expired.signal }),
+    (error) => error.timedOut === true,
   )
 })
 

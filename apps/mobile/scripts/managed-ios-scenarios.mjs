@@ -21,6 +21,7 @@ import {
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { selectIOSIntegrationCases, selectIOSReclamationCases } from './ios-acceptance-plan.mjs'
 
 /** Preserve the primary failure even when evidence or cleanup is unavailable. */
 async function preserveManagedIOSFailure({
@@ -37,6 +38,8 @@ async function preserveManagedIOSFailure({
   roots,
   http,
   stop,
+  closeFixture,
+  removeRequest,
 }) {
   const failures = []
   const attempt = async (name, action) => {
@@ -67,6 +70,8 @@ async function preserveManagedIOSFailure({
     ),
   )
   await attempt('stop', stop)
+  await attempt('fixture-cleanup', closeFixture)
+  await attempt('request-cleanup', removeRequest)
   await attempt('http', () =>
     writeFile(join(artifacts, 'managed-http.json'), JSON.stringify(http, null, 2)),
   )
@@ -216,6 +221,31 @@ async function preserveManagedIOSFailure({
   if (failures.length) console.error('Managed evidence omissions:', JSON.stringify(failures))
 }
 
+/** @public Real-process regression interface for owned app exit confirmation. */
+export async function stopManagedIOSProcess({ pid, deadline, terminate }) {
+  const isAlive = () => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      if (error.code === 'ESRCH') return false
+      throw error
+    }
+  }
+  if (!isAlive()) return
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) throw new Error('Managed app cleanup budget expired')
+  await terminate(remaining)
+  // Termination itself can take the whole budget on a loaded simulator. Always
+  // verify its result once before deciding whether the app drained in time.
+  if (!isAlive()) return
+  while (Date.now() < deadline) {
+    await sleep(Math.min(50, Math.max(1, deadline - Date.now())))
+    if (!isAlive()) return
+  }
+  throw new Error('Owned managed app did not drain before the cleanup budget')
+}
+
 /** Real app requests, with independent host Git/filesystem assertions. */
 export async function runManagedIOSScenarios({
   simulator,
@@ -224,9 +254,15 @@ export async function runManagedIOSScenarios({
   artifacts,
   runId,
   command,
+  session,
+  cleanupCommand = command,
+  finalizationDeadline: finalizationDeadlineLimit,
+  finalizationBudgetMs = 10_000,
+  beginFinalization,
   signal,
 }) {
-  const fixture = await createManagedGitFixture(artifacts)
+  let finalizationDeadline
+  let fixture
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
   const requestPath = join(documents, `managed-request-${runId}.json`)
@@ -238,40 +274,64 @@ export async function runManagedIOSScenarios({
   const ownedRoots = new Set()
   const cleanupFailures = []
   let primaryFailure = false
+  let fixtureClosed = false
+  let requestRemoved = false
   let proof
+  let sessionDeaths = 0
+  const sessionDeathBaseline = session?.summary().verifiedDeaths ?? 0
   let active,
     ordinal = 0
   const simctl = (...args) => command('xcrun', ['simctl', ...args])
-  const stop = async () => {
-    if (!active) return
+  const withinFinalizationBudget = async (label, action) => {
+    const remaining = finalizationDeadline - Date.now()
+    if (remaining <= 0) throw new Error(`${label}: managed finalization budget expired`)
+    let timer
     try {
-      process.kill(active.pid, 0)
-    } catch (error) {
-      if (error.code === 'ESRCH') {
-        active = undefined
-        return
-      }
-      throw error
+      return await Promise.race([
+        action(),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`${label}: managed cleanup is unconfirmed`)),
+            remaining,
+          )
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
     }
-    await simctl('terminate', simulator, bundleId)
-    for (let i = 0; i < 100; i++) {
-      try {
-        process.kill(active.pid, 0)
-      } catch (error) {
-        if (error.code === 'ESRCH') {
-          active = undefined
-          return
-        }
-        throw error
-      }
-      await sleep(50)
-    }
-    throw new Error('Owned managed app did not drain')
   }
-  const wait = async (path, matches = () => true) => {
+  const closeFixture = async () => {
+    if (fixtureClosed || !fixture) return
+    await fixture.close({ deadline: finalizationDeadline })
+    fixtureClosed = true
+  }
+  const removeRequest = async () => {
+    if (requestRemoved) return
+    await rm(requestPath, { force: true })
+    requestRemoved = true
+  }
+  const stop = async ({ finalizing = false } = {}) => {
+    if (session || !active) return
+    const deadline = finalizing ? finalizationDeadline : Date.now() + 5_000
+    // Finalization must remain usable after the work signal is aborted. The
+    // command adapter's options override the runner's aborted work signal.
+    const pid = active.pid
+    await stopManagedIOSProcess({
+      pid,
+      deadline,
+      terminate: (remaining) =>
+        finalizing
+          ? cleanupCommand('xcrun', ['simctl', 'terminate', simulator, bundleId], {
+              timeout: Math.min(3_000, remaining),
+            })
+          : simctl('terminate', simulator, bundleId),
+    })
+    active = undefined
+  }
+  const wait = async (path, matches = () => true, requestSignal = signal) => {
     const deadline = Date.now() + 45000
     while (Date.now() < deadline) {
-      signal?.throwIfAborted()
+      requestSignal?.throwIfAborted()
       process.kill(active.pid, 0)
       try {
         const value = JSON.parse(await readFile(path, 'utf8'))
@@ -279,14 +339,14 @@ export async function runManagedIOSScenarios({
       } catch (error) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
       }
-      await sleep(100, undefined, { signal })
+      await sleep(100, undefined, { signal: requestSignal })
     }
     throw Object.assign(new Error(`Managed app evidence timed out: ${path}`), {
       timedOut: true,
     })
   }
   const request = async (name, action, target, options = {}) => {
-    await stop()
+    if (!session) await stop()
     const caseId = `${++ordinal}-${name}`
     const payload = {
       runId,
@@ -299,20 +359,74 @@ export async function runManagedIOSScenarios({
     }
     const token = payload.token ?? fixture.password
     delete payload.token
-    await writeFile(requestPath, JSON.stringify(payload))
-    await rm(reportPath, { force: true })
-    const output = await command('xcrun', ['simctl', 'launch', simulator, bundleId], {
-      env: {
-        ...process.env,
-        SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
-        SIMCTL_CHILD_HOLI_STORAGE_PHASE: 'managed-git',
-        SIMCTL_CHILD_HOLI_MANAGED_GIT_REQUEST: requestPath,
-        SIMCTL_CHILD_HOLI_MANAGED_GIT_CREDENTIAL: token,
-      },
-    })
-    const pid = Number(output.match(/: (\d+)$/)?.[1])
-    assert.ok(Number.isSafeInteger(pid) && pid > 0)
-    active = { pid, caseId, action, target, launchedAt: Date.now() }
+    let pid
+    let managedResult
+    if (session) {
+      const acceptanceCommand = { phase: 'managed-git', managedRequest: payload }
+      if (options.holdAt) {
+        const receipt = await session.interrupt(acceptanceCommand, {
+          caseId,
+          credential: token,
+          signal,
+          observeCheckpoint: async (identity) => {
+            pid = identity.pid
+            active = { pid, caseId, action, target, launchedAt: Date.now() }
+            return wait(
+              join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
+              (value) =>
+                value.runId === runId &&
+                value.caseId === caseId &&
+                value.pid === pid &&
+                value.held === true &&
+                value.phase === options.holdAt &&
+                (options.holdPath === undefined || value.path === options.holdPath) &&
+                value.occurrence === (options.holdOccurrence ?? 1),
+              identity.signal,
+            )
+          },
+        })
+        active = undefined
+        managedResult = receipt.result
+        const marker = receipt.checkpoint
+        assert.equal(receipt.interruptedPid, pid)
+        assert.equal(marker.runId, runId)
+        assert.equal(marker.caseId, caseId)
+        assert.equal(marker.pid, pid)
+        assert.equal(marker.phase, options.holdAt)
+        assert.equal(marker.action, action)
+        assert.ok(marker.holdDeadline > Date.now())
+        assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
+        marker.interruptionReceipt = {
+          pid: receipt.interruptedPid,
+          verified: true,
+          interruptedAt: Date.now(),
+        }
+        return marker
+      }
+      managedResult = await session.request(acceptanceCommand, {
+        caseId,
+        credential: token,
+        signal,
+      })
+      pid = session.summary().pid
+      assert.ok(Number.isSafeInteger(pid) && pid > 0)
+      active = { pid, caseId, action, target, launchedAt: Date.now() }
+    } else {
+      await writeFile(requestPath, JSON.stringify(payload))
+      await rm(reportPath, { force: true })
+      const output = await command('xcrun', ['simctl', 'launch', simulator, bundleId], {
+        env: {
+          ...process.env,
+          SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
+          SIMCTL_CHILD_HOLI_STORAGE_PHASE: 'managed-git',
+          SIMCTL_CHILD_HOLI_MANAGED_GIT_REQUEST: requestPath,
+          SIMCTL_CHILD_HOLI_MANAGED_GIT_CREDENTIAL: token,
+        },
+      })
+      pid = Number(output.match(/: (\d+)$/)?.[1])
+      assert.ok(Number.isSafeInteger(pid) && pid > 0)
+      active = { pid, caseId, action, target, launchedAt: Date.now() }
+    }
     if (options.holdAt) {
       const marker = await wait(
         join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
@@ -335,13 +449,15 @@ export async function runManagedIOSScenarios({
       assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
       return marker
     }
-    const report = await wait(
-      reportPath,
-      (value) =>
-        value.runId === runId &&
-        value.managedGit?.caseId === caseId &&
-        value.managedGit?.pid === pid,
-    )
+    const report = session
+      ? managedResult?.report
+      : await wait(
+          reportPath,
+          (value) =>
+            value.runId === runId &&
+            value.managedGit?.caseId === caseId &&
+            value.managedGit?.pid === pid,
+        )
     assert.equal(report.runId, runId)
     assert.equal(report.phase, 'managed-git')
     assert.ok(report.managedGit, JSON.stringify(report))
@@ -357,6 +473,21 @@ export async function runManagedIOSScenarios({
     return report.managedGit
   }
   const killOwned = async (marker) => {
+    if (session) {
+      assert.equal(marker.runId, runId)
+      assert.equal(marker.held, true)
+      assert.ok(active === undefined, 'Interrupted session process is still considered active')
+      assert.equal(marker.interruptionReceipt?.verified, true)
+      const receipt = {
+        pid: marker.interruptionReceipt.pid,
+        caseId: marker.caseId,
+        deathObservedAt: marker.interruptionReceipt.interruptedAt,
+        signal: 'SIGKILL',
+      }
+      sessionDeaths++
+      assert.equal(session.summary().verifiedDeaths, sessionDeathBaseline + sessionDeaths)
+      return receipt
+    }
     assert.ok(active, 'No owned app to interrupt')
     assert.equal(marker.runId, runId)
     assert.equal(marker.caseId, active.caseId)
@@ -390,6 +521,7 @@ export async function runManagedIOSScenarios({
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
   try {
+    fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
     const target = targetFor('selected')
     const unrelatedBefore = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main')
@@ -1045,11 +1177,22 @@ export async function runManagedIOSScenarios({
         refusal: true,
       },
     ]
+    const iosIntegrationCases = selectIOSIntegrationCases(cases, pilotResult.nativeCheckpoints)
     await writeFile(
       join(artifacts, 'managed-integration-plan.json'),
-      JSON.stringify({ runId, history, cases }, null, 2),
+      JSON.stringify(
+        {
+          runId,
+          history,
+          candidateCases: cases,
+          additionalNativeCoverage: 'pnpm --filter @holi/mobile test:native-host',
+          iosPhysicalDeaths: iosIntegrationCases,
+        },
+        null,
+        2,
+      ),
     )
-    for (const scenario of cases) {
+    for (const scenario of iosIntegrationCases) {
       signal?.throwIfAborted()
       const receiver = await freshReceiver(scenario.name)
       const { target } = receiver
@@ -1297,47 +1440,19 @@ export async function runManagedIOSScenarios({
         'Both owned leaf deletion windows must be observable',
       )
     const readyWindow = reclamationWindows.find(({ phase }) => phase === 'journal-reclaim-ready')
-    const proofWindow = reclamationWindows.find(({ phase }) => phase === 'journal-proof-durable')
-    const emptyWindow = reclamationWindows.find(
-      ({ phase, occurrence }) => phase === 'journal-leaf-durable' && occurrence === 2,
-    )
-    const reclamationCases = [
-      ...reclamationWindows,
-      ...reclamationWindows.map((window) => ({
-        ...window,
-        name: `cold-${window.name}`,
-        reinterrupt: true,
-      })),
-      { ...readyWindow, name: 'legacy-newer', newer: true },
-      { ...readyWindow, name: 'legacy-protected', newer: true, mutation: 'protected-child' },
-      { ...emptyWindow, name: 'empty-protected', mutation: 'protected-child' },
-      ...['proof-occupied', 'protected-child'].map((mutation) => ({
-        ...readyWindow,
-        name: mutation,
-        mutation,
-      })),
-      ...[
-        'proof-replaced',
-        'proof-linked',
-        'proof-symlink',
-        'proof-malformed',
-        'child-replaced',
-        'child-linked',
-        'child-symlink',
-        'txn-replaced',
-        'base-replaced',
-        'root-replaced',
-        'git-replaced',
-      ].map((mutation) => ({
-        ...proofWindow,
-        name: mutation,
-        mutation,
-      })),
-    ]
+    assert.ok(readyWindow, 'Missing the recovery-ready checkpoint for cold reclamation')
+    const iosReclamationCases = selectIOSReclamationCases(reclamationWindows)
+    const reclamationCases = iosReclamationCases.map((scenario) => ({ ...scenario }))
     await writeFile(
       join(artifacts, 'managed-reclamation-plan.json'),
       JSON.stringify(
-        { runId, history, windows: reclamationWindows, cases: reclamationCases },
+        {
+          runId,
+          history,
+          observedReclamationWindows: reclamationWindows,
+          additionalNativeCoverage: 'pnpm --filter @holi/mobile test:native-host',
+          iosPhysicalDeaths: reclamationCases,
+        },
         null,
         2,
       ),
@@ -1659,10 +1774,14 @@ export async function runManagedIOSScenarios({
       cases: outcomes.length,
       integrationInterruptionCases: interruptions.length,
       reclamationCases: reclamations.length,
+      iosPhysicalDeaths: deaths.length + 2,
       reclamationWindows: reclamationWindows.length,
       reclamationRecoveryInterruptions: reclamations.filter(({ initial }) => initial).length,
       reclamationRefusals: reclamations.filter(({ mutation }) => mutation).length,
-      integrationArtifactsInterrupted: artifactsToInterrupt.length,
+      integrationArtifactsObserved: artifactsToInterrupt.length,
+      integrationArtifactCheckpointDeaths: interruptions.filter(({ phase }) =>
+        phase.startsWith('artifact-'),
+      ).length,
       branch: target.branch,
       binaryBytes: 256,
       executableMode: '100755',
@@ -1675,40 +1794,92 @@ export async function runManagedIOSScenarios({
       ownedCleanup: false,
     }
     await writeFile(join(artifacts, 'managed-proof.json'), JSON.stringify(proof, null, 2))
-  } catch (error) {
+  } catch (caught) {
+    const finalization = beginFinalization?.() ?? {
+      startedAt: Date.now(),
+      deadline: Math.min(
+        finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
+        Date.now() + finalizationBudgetMs,
+      ),
+    }
+    finalizationDeadline = finalization.deadline
+    const error =
+      caught?.name === 'AbortError' && signal?.aborted && signal.reason ? signal.reason : caught
     primaryFailure = true
     try {
-      await preserveManagedIOSFailure({
-        error,
-        artifacts,
-        documents,
-        runId,
-        active,
-        outcomes,
-        interruptions,
-        reclamations,
-        metadataOnlyPaths,
-        deaths,
-        roots: [...ownedRoots],
-        http: { requests: fixture.requests, backendFailures: fixture.backendFailures },
-        stop,
-      })
+      await withinFinalizationBudget('Managed failure evidence', () =>
+        preserveManagedIOSFailure({
+          error,
+          artifacts,
+          documents,
+          runId,
+          active,
+          outcomes,
+          interruptions,
+          reclamations,
+          metadataOnlyPaths,
+          deaths,
+          roots: [...ownedRoots],
+          http: {
+            requests: fixture?.requests ?? [],
+            backendFailures: fixture?.backendFailures ?? 0,
+          },
+          stop: () => stop({ finalizing: true }),
+          closeFixture,
+          removeRequest,
+        }),
+      )
     } catch (secondary) {
       console.error('Managed failure capture failed:', secondary)
     }
     throw error
   } finally {
-    for (const cleanup of [stop, () => fixture.close(), () => rm(requestPath, { force: true })]) {
+    if (finalizationDeadline === undefined) {
+      const finalization = beginFinalization?.() ?? {
+        startedAt: Date.now(),
+        deadline: Math.min(
+          finalizationDeadlineLimit ?? Number.POSITIVE_INFINITY,
+          Date.now() + finalizationBudgetMs,
+        ),
+      }
+      finalizationDeadline = finalization.deadline
+    }
+    const cleanupResults = []
+    for (const [name, cleanup] of [
+      ['managed-app', () => stop({ finalizing: true })],
+      ['git-fixture', closeFixture],
+      ['request-file', removeRequest],
+    ]) {
       try {
-        await cleanup()
+        await withinFinalizationBudget(name, cleanup)
+        cleanupResults.push({ resource: name, status: 'confirmed', finishedAt: Date.now() })
       } catch (error) {
         cleanupFailures.push(error)
+        cleanupResults.push({
+          resource: name,
+          status: 'failed',
+          closure: 'unconfirmed',
+          finishedAt: Date.now(),
+          error: String(error),
+        })
       }
+    }
+    try {
+      await writeFile(
+        join(artifacts, 'managed-cleanup.json'),
+        JSON.stringify({ runId, finishedAt: Date.now(), resources: cleanupResults }, null, 2),
+      )
+    } catch (error) {
+      cleanupFailures.push(error)
     }
     if (primaryFailure && cleanupFailures.length)
       console.error('Managed cleanup failures after primary error:', cleanupFailures)
   }
-  if (cleanupFailures.length)
+  if (cleanupFailures.length) {
+    await rm(join(artifacts, 'managed-proof.json'), { force: true }).catch((error) =>
+      cleanupFailures.push(error),
+    )
     throw new AggregateError(cleanupFailures, 'Managed scenario cleanup failed')
+  }
   return proof
 }

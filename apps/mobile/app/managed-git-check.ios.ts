@@ -5,13 +5,21 @@ import { nativeFiles } from './native-files.ios'
 import { withVaultOperation } from './operation-gate'
 
 /** Executes a run-correlated request from the disposable Simulator controller. */
-export async function runManagedGitCheck(runId: string) {
+export async function runManagedGitCheck(
+  runId: string,
+  managedRequest?: Record<string, unknown>,
+  suppliedCredential?: string,
+) {
   const environment = NSProcessInfo.processInfo.environment
   const requestPath = environment.objectForKey('HOLI_MANAGED_GIT_REQUEST')
   const documents = knownFolders.documents().path
-  if (typeof requestPath !== 'string' || !requestPath.startsWith(`${documents}/`))
+  if (
+    !managedRequest &&
+    (typeof requestPath !== 'string' || !requestPath.startsWith(`${documents}/`))
+  )
     throw new Error('Missing owned managed Git request')
-  const request = JSON.parse(File.fromPath(requestPath).readTextSync()) as {
+  const request = (managedRequest ??
+    JSON.parse(File.fromPath(requestPath as string).readTextSync())) as {
     runId: string
     caseId: string
     action:
@@ -50,7 +58,7 @@ export async function runManagedGitCheck(runId: string) {
         request.holdOccurrence > 1000))
   )
     throw new Error('Invalid managed Git request identity')
-  const credential = environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
+  const credential = suppliedCredential ?? environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
   if (typeof credential !== 'string' || !credential) throw new Error('Missing fixture credential')
   const context = {
     runId,

@@ -45,6 +45,44 @@ test('phase receipts retain completed durations and the latest started phase', a
   ])
 })
 
+test('overlapping phases keep their own completion and failure outcomes', async () => {
+  const directory = await receiptDirectory()
+  let now = 100
+  const receipts = createPhaseReceipts({
+    artifacts: directory,
+    runId: 'run-overlap',
+    now: () => now,
+  })
+  let releaseBuild
+  const buildGate = new Promise((resolve) => {
+    releaseBuild = resolve
+  })
+
+  const build = receipts.measure('native-build', async () => buildGate)
+  const boot = receipts.measure('simulator-boot', async () => {
+    now = 125
+    throw new Error('boot failed')
+  })
+  await assert.rejects(boot, /boot failed/)
+  now = 140
+  releaseBuild('built')
+  assert.equal(await build, 'built')
+
+  const receipt = JSON.parse(await readFile(join(directory, 'phase-receipts.json'), 'utf8'))
+  assert.deepEqual(
+    receipt.phases.map(({ name, status, startedAt, finishedAt }) => ({
+      name,
+      status,
+      startedAt,
+      finishedAt,
+    })),
+    [
+      { name: 'native-build', status: 'completed', startedAt: 100, finishedAt: 140 },
+      { name: 'simulator-boot', status: 'failed', startedAt: 100, finishedAt: 125 },
+    ],
+  )
+})
+
 test('phase receipts resume persistence after a failed artifact write', async () => {
   const directory = await receiptDirectory()
   const artifacts = join(directory, 'missing')

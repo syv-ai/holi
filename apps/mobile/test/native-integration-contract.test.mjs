@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
   chmod,
+  cp,
   link,
   lstat,
   mkdtemp,
@@ -262,6 +263,45 @@ async function userState(root) {
     working: await namespace(await realpath(root), ['.git']),
   }
 }
+async function integrationFixture(name) {
+  const root = join(base, name)
+  await mkdir(join(root, 'assets'), { recursive: true })
+  await mkdir(join(root, 'flip-dir/deep'), { recursive: true })
+  await mkdir(join(root, 'flip-file/deep'), { recursive: true })
+  const oldFiles = [
+    ['assets/binary.bin', Buffer.from([0, 1, 2, 255])],
+    ['main.md', Buffer.from('old main\n')],
+    ['flip-dir/deep/old.md', Buffer.from('old nested\n')],
+    ['flip-file/deep/new.md', Buffer.from('old file ancestor\n')],
+    ['selected.md', Buffer.from('old selected\n')],
+    ['run.sh', Buffer.from('#!/bin/sh\necho old\n')],
+  ]
+  for (const [path, bytes] of oldFiles) await writeFile(join(root, path), bytes)
+  await chmod(join(root, 'run.sh'), 0o755)
+  git(root, 'init', '-q', '-b', 'main')
+  git(root, 'remote', 'add', 'origin', 'https://127.0.0.1:1/fixture/vault.git')
+  git(root, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
+  git(root, 'add', '.')
+  git(root, 'commit', '-qm', 'old integration tree')
+  const old = git(root, 'rev-parse', 'HEAD')
+
+  await rm(join(root, 'main.md'))
+  await rm(join(root, 'flip-dir'), { recursive: true })
+  await rm(join(root, 'flip-file'), { recursive: true })
+  await mkdir(join(root, 'flip-file/deep'), { recursive: true })
+  await writeFile(join(root, 'assets/binary.bin'), Buffer.from([9, 8, 7, 0]))
+  await writeFile(join(root, 'flip-dir'), 'nested directory became file\n')
+  await writeFile(join(root, 'flip-file/deep/new.md'), 'ancestor became nested file\n')
+  await writeFile(join(root, 'selected.md'), 'new selected\n')
+  await writeFile(join(root, 'run.sh'), '#!/bin/sh\necho new\n')
+  await chmod(join(root, 'run.sh'), 0o755)
+  git(root, 'add', '--all')
+  git(root, 'commit', '-qm', 'new integration tree')
+  const tip = git(root, 'rev-parse', 'HEAD')
+  git(root, 'update-ref', 'refs/remotes/origin/main', tip)
+  git(root, 'reset', '--hard', old)
+  return { root, old, tip }
+}
 async function probeUnchanged(root, pending) {
   const before = await evidence(root)
   const working = await namespace(root, ['.git'])
@@ -273,6 +313,10 @@ async function probeUnchanged(root, pending) {
 }
 
 beforeAll(async () => {
+  if (process.env.HOLI_NATIVE_CONTRACT_REQUIRED === '1') {
+    assert.equal(process.platform, 'darwin', 'native host contract requires macOS')
+    assert.ok(archive && headers, 'native host libgit2 archive and headers are required')
+  }
   if (!enabled) return
   vi.stubGlobal('NSArray', NativeArray)
   vi.stubGlobal('NSDictionary', NativeDictionary)
@@ -755,6 +799,173 @@ test.skipIf(!enabled).each(unsafeEvidence)(
     if (kind === 'unreadable') await chmod(path, 0o600)
   },
 )
+
+const interruptedMutationCases = [
+  {
+    id: 'replaced-publication-scratch',
+    phase: 'file-scratch-claimed',
+    path: 'assets/binary.bin',
+    mutation: 'replaced-scratch',
+  },
+  {
+    id: 'unknown-working-file-after-displacement',
+    phase: 'file-old-displaced',
+    path: 'assets/binary.bin',
+    mutation: 'unknown-file',
+  },
+  { id: 'unknown-transaction-entry', phase: 'staged', mutation: 'unknown-namespace' },
+  { id: 'replaced-transaction-namespace', phase: 'staged', mutation: 'replaced-namespace' },
+  {
+    id: 'replaced-working-parent',
+    phase: 'file-new-published',
+    path: 'assets/binary.bin',
+    mutation: 'replaced-file-parent',
+  },
+  {
+    id: 'replaced-index-lock',
+    phase: 'lock-acquired',
+    path: 'index.lock',
+    mutation: 'replaced-lock',
+  },
+  ...['file-new-consumed', 'file-new-published'].flatMap((phase) =>
+    ['assets/binary.bin', 'flip-dir', 'flip-file/deep/new.md'].flatMap((path) => [
+      { id: `${phase}-${path}-newer-edit`, phase, path, mutation: 'newer-edit' },
+      { id: `${phase}-${path}-newer-deletion`, phase, path, mutation: 'newer-deletion' },
+    ]),
+  ),
+  {
+    id: 'byte-identical-new-inode-replacement',
+    phase: 'file-new-published',
+    path: 'assets/binary.bin',
+    mutation: 'identical-replacement',
+  },
+  {
+    id: 'recreated-cleaned-lock',
+    phase: 'lock-cleaned',
+    path: 'index.lock',
+    mutation: 'replaced-lock',
+  },
+  { id: 'reappeared-cleaned-artifact', phase: 'artifact-cleaned', mutation: 'reappeared-artifact' },
+]
+
+test.skipIf(!enabled).each(interruptedMutationCases)(
+  '$id recovers safely or repeatedly refuses user-state mutation',
+  async ({ id, phase, path, mutation }) => {
+    const { root } = await integrationFixture(`mutation-${id}`)
+    const marker = interrupt(root, 'integrate', { phase, ...(path ? { path } : {}) })
+    assert.equal(marker.phase, phase)
+    if (path) assert.equal(marker.path, path)
+    const transactionRoot = join(root, '.git/holi-integration')
+    const [transactionName] = await readdir(transactionRoot)
+    const transaction = join(transactionRoot, transactionName)
+    let sentinel, retained
+    const changedFile = join(root, path ?? 'assets/binary.bin')
+    if (mutation === 'replaced-scratch') {
+      const scratch = (await readdir(transaction)).filter((name) => name.endsWith('.publish'))
+      assert.equal(scratch.length, 1)
+      sentinel = join(transaction, scratch[0])
+      if (mutation === 'replaced-scratch') {
+        retained = `${sentinel}.retained`
+        await rename(sentinel, retained)
+      }
+      await writeFile(sentinel, 'unowned publication bytes')
+    } else if (mutation === 'unknown-file') {
+      sentinel = changedFile
+      await writeFile(sentinel, 'unknown working content must stay')
+    } else if (mutation === 'unknown-namespace') {
+      sentinel = join(transactionRoot, 'unknown-user-namespace')
+      await mkdir(sentinel)
+      await writeFile(join(sentinel, 'keep'), 'unowned namespace must stay')
+    } else if (mutation === 'replaced-namespace') {
+      retained = `${transactionRoot}.retained`
+      await rename(transactionRoot, retained)
+      await mkdir(transactionRoot)
+      await cp(join(retained, transactionName), transaction, { recursive: true })
+      sentinel = transactionRoot
+    } else if (mutation === 'replaced-file-parent') {
+      retained = join(root, 'assets-retained')
+      await rename(join(root, 'assets'), retained)
+      await cp(retained, join(root, 'assets'), { recursive: true })
+      sentinel = join(root, 'assets')
+    } else if (mutation === 'replaced-lock') {
+      sentinel = join(root, '.git/index.lock')
+      const existing = await lstat(sentinel).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (existing) {
+        retained = `${sentinel}.retained`
+        await rename(sentinel, retained)
+      }
+      await writeFile(sentinel, Buffer.alloc(0))
+    } else if (mutation === 'newer-edit' || mutation === 'newer-deletion') {
+      sentinel = changedFile
+      if (mutation === 'newer-edit') await writeFile(changedFile, 'newer user edit must stay')
+      else await rm(changedFile)
+    } else if (mutation === 'identical-replacement') {
+      sentinel = changedFile
+      retained = join(root, '.git/acceptance-retained-file')
+      const bytes = await readFile(changedFile)
+      const mode = (await lstat(changedFile)).mode & 0o777
+      await rename(changedFile, retained)
+      await writeFile(changedFile, bytes, { mode })
+    } else if (mutation === 'reappeared-artifact') {
+      assert.ok(marker.path.startsWith(`holi-integration/${transactionName}/`))
+      sentinel = join(root, '.git', marker.path)
+      await writeFile(sentinel, 'unowned recreated artifact')
+    }
+
+    const before = await userState(root)
+    const retainedEvidence = await evidence(root)
+    const sentinelBefore = sentinel ? await namespace(sentinel) : null
+    const retainedBefore = retained ? await namespace(retained) : null
+    let previousPending, previousRecovery
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const pending = invoke(root, 'pending')
+      assert.ok(pending.result === true || pending.result === false || pending.result === null)
+      if (previousPending) assert.deepEqual(pending, previousPending)
+      previousPending = pending
+      assert.deepEqual(await evidence(root), retainedEvidence)
+      assert.deepEqual(await userState(root), before)
+      if (sentinel) assert.deepEqual(await namespace(sentinel), sentinelBefore)
+      if (retained) assert.deepEqual(await namespace(retained), retainedBefore)
+
+      const recovery = invoke(root, 'recover')
+      assert.notEqual(recovery.error, null, `${id}: recovery must refuse`)
+      assert.ok(recovery.result === false || recovery.result === null)
+      if (previousRecovery) assert.deepEqual(recovery, previousRecovery)
+      previousRecovery = recovery
+      assert.deepEqual(await evidence(root), retainedEvidence)
+      assert.deepEqual(await userState(root), before)
+      if (sentinel) assert.deepEqual(await namespace(sentinel), sentinelBefore)
+      if (retained) assert.deepEqual(await namespace(retained), retainedBefore)
+    }
+  },
+)
+
+test.skipIf(!enabled)('partial publication scratch is safely replayed and reclaimed', async () => {
+  const { root, tip } = await integrationFixture('mutation-partial-publication-replay')
+  const marker = interrupt(root, 'integrate', {
+    phase: 'file-scratch-claimed',
+    path: 'assets/binary.bin',
+  })
+  assert.equal(marker.path, 'assets/binary.bin')
+  const transactionName = (await readdir(join(root, '.git/holi-integration'))).find((name) =>
+    name.startsWith('txn-'),
+  )
+  assert.ok(transactionName)
+  const transaction = join(root, '.git/holi-integration', transactionName)
+  const scratch = (await readdir(transaction)).find((name) => name.endsWith('.publish'))
+  assert.ok(scratch)
+  await writeFile(join(transaction, scratch), 'partial publication bytes')
+  assert.deepEqual(invoke(root, 'recover'), { error: null, result: true })
+  assert.equal(git(root, 'rev-parse', 'HEAD'), tip)
+  assert.equal(git(root, 'write-tree'), git(root, 'rev-parse', `${tip}^{tree}`))
+  assert.equal(git(root, 'status', '--porcelain=v1'), '')
+  assert.deepEqual(await readFile(join(root, 'assets/binary.bin')), Buffer.from([9, 8, 7, 0]))
+  await reclaimed(root)
+  assert.deepEqual(invoke(root, 'recover'), { error: null, result: true })
+})
 
 test.skipIf(!enabled).each([
   { action: 'integrate', phase: 'journal-reclaim-ready' },
