@@ -45,9 +45,9 @@ afterEach(async () => {
 })
 
 it.each([
-  ['successful teardown', async () => true, true],
-  ['non-destructive refusal', async () => false, false],
-] as const)('keeps admission state correct after %s', async (_label, proceed, shouldResume) => {
+  ['successful teardown', true],
+  ['non-destructive refusal', false],
+] as const)('keeps admission state correct after %s', async (_label, accepted) => {
   let admitted = true
   const quit = withMdxConsentQuit({
     consent: { drain: async () => {} },
@@ -58,11 +58,11 @@ it.each([
       admitted = true
     },
     reportBlocked: async () => {},
-    proceed,
+    proceed: async () => accepted,
   })
 
-  await expect(quit()).resolves.toBe(shouldResume)
-  expect(admitted).toBe(shouldResume)
+  await expect(quit).resolves.toBe(accepted)
+  expect(admitted).toBe(!accepted)
 })
 
 it('keeps admission paused when teardown throws because it may be partial', async () => {
@@ -82,7 +82,7 @@ it('keeps admission paused when teardown throws because it may be partial', asyn
     },
   })
 
-  await expect(quit()).rejects.toBe(failure)
+  await expect(quit).rejects.toBe(failure)
   expect(admitted).toBe(false)
 })
 
