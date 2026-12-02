@@ -150,6 +150,9 @@ would only fight them.
 - **A rail icon** (`SidebarMenuButton size="rail"`) is muted at rest and, under the pointer, grows
   a little and brightens (`motion-respond`, transform and colour), settling back on leave. Its count
   (`SidebarMenuBadge placement="rail"`) sits on the icon's top-right corner in the brand's fill.
+- **A menu's one call to act** is `DropdownMenuItem variant="primary"`, filled in the brand and
+  first in the menu (Restart to update in the account menu). One per menu, and only while it
+  waits on a click; every other item stays plain.
 - **File icons are VS Code's.** `FileType` (`components/ui/file-type.tsx`) draws Material Icon
   Theme's icon for a type by default (`variant="icon"`, the icons in `file-type-icons.ts`), the
   set a vault's developers know from their editor, and a folder (`open` or shut) comes from the
