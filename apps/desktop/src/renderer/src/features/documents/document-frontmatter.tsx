@@ -118,7 +118,9 @@ export function DocumentFrontmatter({
                   variant="quiet"
                   size="sm"
                   onClick={() =>
-                    void flushAllBuffers().then(() => setAsYaml(false)).catch(() => undefined)
+                    void flushAllBuffers()
+                      .then(() => setAsYaml(false))
+                      .catch(() => undefined)
                   }
                 >
                   Show as properties
