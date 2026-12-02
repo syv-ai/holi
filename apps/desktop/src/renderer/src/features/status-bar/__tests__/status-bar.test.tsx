@@ -241,10 +241,11 @@ describe('pure rules', () => {
 })
 
 describe('status bar', () => {
-  test('shows the branch with a star when dirty, the counts, and when it last synced', async () => {
+  test('shows a branch off the default with a star when dirty, the counts, and when it last synced', async () => {
     syncInfo = {
       remote: 'o/r',
-      branch: 'main',
+      branch: 'draft',
+      defaultBranch: 'main',
       dirty: true,
       ahead: 0,
       behind: 2,
@@ -254,7 +255,7 @@ describe('status bar', () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'o/r')
     shell(store)
-    expect(await screen.findByText('main*')).toBeInTheDocument()
+    expect(await screen.findByText('draft*')).toBeInTheDocument()
     expect(screen.getByText('2↓ 0↑')).toBeInTheDocument()
     expect(screen.getByText('Synced 2m ago')).toBeInTheDocument()
   })

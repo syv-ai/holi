@@ -1,7 +1,7 @@
 /**
  * The planning view (docs/features/planning.md): the vault as one ongoing
- * project, after gr8r's project page. A header with the project's name,
- * status and people over four tabs: Overview, Board, List and Table.
+ * project, after gr8r's project page. A header with the project's people
+ * over four tabs: Overview, Board, List and Table.
  *
  * Tasks are the vault's task files and the columns are its statuses
  * (`.holi/statuses.yaml`); every write goes through the same task writes the
@@ -45,7 +45,6 @@ import { EditProjectDialog } from './edit-project-dialog'
 import { NewTaskDialog, type NewTaskInput } from './new-task-dialog'
 import type { InlineAddState } from './inline-add'
 import { Overview, type ProjectState } from './overview'
-import { ProjectStatusBadge } from './task-bits'
 import { usePlanningNotices } from './planning-notices'
 import { reportError } from './report-error'
 import { NoMatches, RegionEmpty, TasksSkeleton } from './states'
@@ -186,8 +185,6 @@ function PlanningViewContent({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-planning-view>
       <Navbar
-        title="Board"
-        status={project !== undefined ? <ProjectStatusBadge status={project.status} /> : null}
         actions={
           <Button variant="ghost" size="sm" onClick={() => setEditingProject(true)}>
             <PencilIcon data-icon="inline-start" aria-hidden="true" />
