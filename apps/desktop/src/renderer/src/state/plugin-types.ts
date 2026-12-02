@@ -531,16 +531,27 @@ export interface AgentsSessionsSource {
   close?: WritableAtom<null, [key: string], unknown>
 }
 
+/** A file or folder a conversation starts with, by its vault path. */
+export interface ContextFile {
+  path: string
+  folder: boolean
+}
+
 /** Something a conversation is about besides its words (`AgentsSlot.start`):
- *  a vault app, by its bundle path, which the agent reads itself; or a passage
- *  selected in a document, quoted with the document's path. */
+ *  a vault app, by its bundle path, which the agent reads itself; a passage
+ *  selected in a document, quoted with the document's path; or files and
+ *  folders the person started it with, by path, which the agent opens itself
+ *  and asks what to do with. */
 export type ConversationContext =
-  { kind: 'app'; path: string; name: string } | { kind: 'passage'; path: string; text: string }
+  | { kind: 'app'; path: string; name: string }
+  | { kind: 'passage'; path: string; text: string }
+  | { kind: 'files'; files: readonly ContextFile[] }
 
 /** How a conversation starts (`AgentsSlot.start`). */
 export interface ConversationStart {
   /** Its first message. Empty, with `context`, opens the new-session page
-   *  with that context in its composer, for the person to ask. */
+   *  with that context in its composer, for the person to ask; a `files`
+   *  context carries its own ask, so it is sent at once. */
   text: string
   context?: readonly ConversationContext[]
   /** Open it in split view beside what is in front, as ⌥-click does. */
