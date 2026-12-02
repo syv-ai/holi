@@ -502,6 +502,7 @@ test('restarts pagination when retrying a partial continuation in the Mail shell
   await user.click(await screen.findByRole('button', { name: 'Load more' }))
   const alert = await findToast(/threads couldn’t be loaded/i)
   await user.click(within(alert).getByRole('button', { name: 'Retry' }))
+  expect(await findToast(/threads couldn’t be loaded/i)).toBeInTheDocument()
   await user.click(await screen.findByRole('button', { name: 'Load more' }))
   expect(await screen.findByText('Recovered thread')).toBeInTheDocument()
   expect(screen.getByText('Second page thread')).toBeInTheDocument()

@@ -12,6 +12,7 @@
  * message. Without that message a silent revert is indistinguishable from the
  * click never registering.
  */
+import { useEffect, useState } from 'react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -52,14 +53,20 @@ export function ThreadMenu({
   actions,
   onOpen,
   children,
+  visible = true,
 }: {
   thread: MenuThread
   actions: ThreadActions
   onOpen: () => void
   children: React.ReactNode
+  visible?: boolean
 }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!visible) setOpen(false)
+  }, [visible])
   return (
-    <ContextMenu>
+    <ContextMenu open={open} onOpenChange={setOpen}>
       {/* A wrapping element, not `asChild` onto the row itself: the row is a
           plain function component that would swallow Radix's ref, and the
           trigger would silently never bind. */}

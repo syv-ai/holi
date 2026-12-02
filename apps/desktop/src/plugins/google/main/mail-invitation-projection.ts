@@ -72,7 +72,9 @@ export function projectMailInvitation({
     start: calendar?.start ?? details.start,
     end: calendar?.end ?? details.end,
     allDay: calendar?.start ? calendar.allDay : details.allDay,
-    location: calendar?.location ?? details.location,
+    location: calendarLinksOnly
+      ? (calendar?.location ?? null)
+      : (calendar?.location ?? details.location),
     ...(navigation.kind === 'withheld'
       ? {
           conferenceUrl: null,
