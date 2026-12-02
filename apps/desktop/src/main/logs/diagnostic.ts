@@ -83,7 +83,16 @@ function errorSummary(error: Error): string {
 function safeValue(value: unknown, depth = 0, seen = new Set<object>()): string {
   if (isError(value)) return errorSummary(value)
   const primitive = scalar(value)
-  if (primitive !== undefined) return scrubCap(primitive, MAX_PRIMITIVE)
+  if (primitive !== undefined) {
+    const text = scrubCap(primitive, MAX_PRIMITIVE)
+    // Keep clipped strings syntactically complete in a printf credential
+    // context. A missing closing quote would leave the secret tail unmasked.
+    return typeof value === 'string' &&
+      value.length > MAX_PRIMITIVE &&
+      text.endsWith('…[truncated]')
+      ? JSON.stringify(text)
+      : text
+  }
   if (typeof value !== 'object' || value === null) return '[Object]'
   if (seen.has(value)) return '[cycle]'
   if (depth >= 2) return Array.isArray(value) ? '[Array]' : '[Object]'
@@ -146,9 +155,10 @@ function boundedFormat(args: unknown[], limit = MAX_TEXT): string {
 }
 
 /**
- * Format without Node's unbounded formatter: only own data fields are read,
- * and custom inspection, JSON hooks and arbitrary accessors are never invoked.
- * The recognized native Error stack getter is read under a guard. Error
+ * Format bounded data rather than handing original objects to Node's formatter.
+ * Descriptors avoid custom inspection, JSON hooks and ordinary field accessors.
+ * Native stack formatting is guarded but may invoke Error.prepareStackTrace or
+ * error metadata accessors; proxy reflection is not sandboxed. Error
  * traversal is breadth-first (12 total records, 8 levels), with 180-character
  * error fields, 160-character primitive values, 32 arguments and an
  * 8000-character final line. Summaries precede stacks, and shortened output is marked.
@@ -176,7 +186,7 @@ export function formatAppLogDiagnostic(...args: unknown[]): string {
     if (!isError(current.value)) {
       if (typeof current.value === 'string' && current.value.length > MAX_PRIMITIVE)
         truncated = true
-      summaries.push(`${current.path}: ${safeValue(current.value)}`)
+      summaries.push(`${current.path}: ${scrubCap(safeValue(current.value), MAX_ERROR_FIELD)}`)
       continue
     }
     const error = current.value

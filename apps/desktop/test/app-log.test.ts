@@ -266,6 +266,22 @@ describe('console capture', () => {
     expect(output.length).toBeLessThanOrEqual(8000)
   })
 
+  it('keeps a reachable leaf visible after a large object-valued cause', () => {
+    const noisy = Array.from({ length: 8 }, () => Array(8).fill('x'.repeat(160)))
+    const error = new AggregateError([
+      new Error('a', { cause: noisy }),
+      new Error('b', { cause: new Error('reachable leaf') }),
+    ])
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+
+    target.error('[quit] failed:', error)
+
+    const entry = log.entries()[0]!
+    expect(`${entry.message}\n${entry.detail ?? ''}`).toContain('reachable leaf')
+  })
+
   it('scrubs each error field before clipping its bounded summary', () => {
     const error = new Error(
       `${'x'.repeat(170)} PASSWORD=${'syntheticSecret'.repeat(3)}`,
@@ -346,6 +362,9 @@ describe('console capture', () => {
     [{ access_token: 'synthetic-record-secret' }],
     ['%j', { api_key: 'synthetic-record-secret' }],
     ['PASSWORD=%s', 'synthetic-record-secret'],
+    ['PASSWORD=%s', `"prefix ${'synthetic-record-secret'.repeat(20)}"`],
+    ['PASSWORD=%s', `'prefix ${'synthetic-record-secret'.repeat(20)}'`],
+    ['{"api_key":%s}', `"prefix ${'synthetic-record-secret'.repeat(20)}"`],
     ['{"access_token":"%s"}', 'synthetic-record-secret'],
   ])('scrubs structured and substituted credentials before capture: %j', (...args) => {
     const log = createAppLog()
