@@ -3,15 +3,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CornerUpLeftIcon,
-  ExternalLinkIcon,
-  FilePenIcon,
-  ForwardIcon,
-  Link2Icon,
-  MailIcon,
-  MailMinusIcon,
   MoreHorizontalIcon,
-  ReplyIcon,
-  SparklesIcon,
   StarIcon,
   Trash2Icon,
 } from 'lucide-react'
@@ -108,9 +100,7 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
         <Separator orientation="vertical" className="h-5" />
       </div>
 
-      <h3 className="text-foreground w-0 flex-1 truncate text-sm leading-snug font-semibold">
-        {subject}
-      </h3>
+      <h3 className="type-title w-0 flex-1 truncate">{subject}</h3>
       {openId !== null && marker !== null && marker.kind !== 'ready' && (
         <MailMarkerStatus
           state={marker}
@@ -218,21 +208,17 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
             <DropdownMenuContent align="end" className="w-60">
               <DropdownMenuGroup>
                 <DropdownMenuItem disabled={thread === null} onSelect={() => commands.reply(false)}>
-                  <ReplyIcon aria-hidden="true" />
                   Reply
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={thread === null} onSelect={commands.forward}>
-                  <ForwardIcon aria-hidden="true" />
                   Forward
                 </DropdownMenuItem>
                 {row?.hasDraft === true && (
                   <DropdownMenuItem onSelect={commands.continueDraft}>
-                    <FilePenIcon aria-hidden="true" />
                     Continue your draft
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onSelect={() => void mail.setRead(openId, false)}>
-                  <MailIcon aria-hidden="true" />
                   Mark as unread
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -243,13 +229,11 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
                   <DropdownMenuGroup>
                     {commands.summarize !== null && (
                       <DropdownMenuItem disabled={thread === null} onSelect={commands.summarize}>
-                        <SparklesIcon aria-hidden="true" />
                         Summarize with the assistant
                       </DropdownMenuItem>
                     )}
                     {commands.linkToTask !== null && (
                       <DropdownMenuItem onSelect={commands.linkToTask}>
-                        <Link2Icon aria-hidden="true" />
                         Make a task linking this thread
                       </DropdownMenuItem>
                     )}
@@ -263,13 +247,11 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
                 {/* Advertised by the sender; opened, never requested. */}
                 {row?.unsubscribeUrl != null && (
                   <DropdownMenuItem onSelect={() => openExternal(row.unsubscribeUrl!)}>
-                    <MailMinusIcon aria-hidden="true" />
                     Open the sender’s unsubscribe page
                   </DropdownMenuItem>
                 )}
                 {(thread?.webUrl ?? row?.webUrl) !== undefined && (
                   <DropdownMenuItem onSelect={() => openExternal((thread?.webUrl ?? row?.webUrl)!)}>
-                    <ExternalLinkIcon aria-hidden="true" />
                     Open in Gmail
                   </DropdownMenuItem>
                 )}

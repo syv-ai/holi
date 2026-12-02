@@ -527,9 +527,16 @@ function bindsConfirmation(
   )
 }
 
-function responseTargetKey(channel: Channel, target: string): string {
+function responseTargetKey(
+  channel: Channel,
+  target: string,
+  calendarProof?: string,
+  calendarResponseStatus?: RsvpStatus | null,
+): string {
   return createHash('sha256')
-    .update(JSON.stringify([channel, target]))
+    .update(
+      JSON.stringify([channel, target, calendarProof ?? null, calendarResponseStatus ?? null]),
+    )
     .digest('hex')
 }
 
@@ -1026,7 +1033,14 @@ export function createMailInvitationReconciler(
         sentStatus: null,
         recordedCalendarStatus: verifiedCopy?.responseStatus ?? null,
         targetKey:
-          verifiedCopy && !joinOnly ? responseTargetKey('calendar', verifiedCopy.target) : null,
+          verifiedCopy && !joinOnly
+            ? responseTargetKey(
+                'calendar',
+                verifiedCopy.target,
+                verifiedCopy.proof,
+                verifiedCopy.responseStatus,
+              )
+            : null,
         pending: false,
       }
       let reply: Reply | null = verifiedCopy?.reply
@@ -1230,11 +1244,21 @@ export function createMailInvitationReconciler(
           !responseUnverified
         ) {
           exactNoop = { target: delivery.target, answer: historical }
-          responseFacts.targetKey = responseTargetKey('calendar', delivery.target)
+          responseFacts.targetKey = responseTargetKey(
+            'calendar',
+            delivery.target,
+            verifiedCopy?.proof,
+            verifiedCopy?.responseStatus,
+          )
         }
         if (reply?.channel === 'gmail') {
           reply.responseStatus = gmailUnverified ? null : responseFacts.sentStatus
-          responseFacts.targetKey = responseTargetKey('gmail', reply.target)
+          responseFacts.targetKey = responseTargetKey(
+            'gmail',
+            reply.target,
+            verifiedCopy?.proof,
+            verifiedCopy?.responseStatus,
+          )
         }
         if (reply)
           reply.key = JSON.stringify([

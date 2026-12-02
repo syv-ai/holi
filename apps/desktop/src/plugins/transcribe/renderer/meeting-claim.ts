@@ -31,7 +31,6 @@ export const MEETING_CLAIM: PathClaim = {
   create: {
     id: 'meeting',
     label: 'New meeting',
-    icon: AudioLines,
     placeholder: 'Meeting title',
     run: ({ remote, parent, name }) =>
       meetingCap.prepare(remote, { folder: parent, title: name }).then(

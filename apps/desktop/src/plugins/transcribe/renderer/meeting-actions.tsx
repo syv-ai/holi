@@ -7,7 +7,7 @@
  * be deleted.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { Ellipsis, Pencil, Trash2 } from 'lucide-react'
+import { Ellipsis } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
 import {
@@ -157,7 +157,6 @@ export function MeetingMenu({
               renaming.current = true
             }}
           >
-            <Pencil aria-hidden />
             Rename
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -165,7 +164,6 @@ export function MeetingMenu({
             disabled={running}
             onSelect={() => setDeleting(true)}
           >
-            <Trash2 aria-hidden />
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>

@@ -9,6 +9,7 @@ import { useState, type ReactNode } from 'react'
 import {
   columnFor,
   DAY_MS,
+  hasLogin,
   dayAfter,
   formatDate,
   formatWikiLink,
@@ -16,6 +17,7 @@ import {
   localDate,
   parseDate,
   stampTime,
+  toggleLogin,
   withTime,
   type StatusDef,
   type Task,
@@ -152,17 +154,12 @@ export function useTaskMenu({
               kind: 'sub',
               label: 'Assign',
               items: people.map((login) => {
-                const on = task.assignees.includes(login)
+                const on = hasLogin(task.assignees, login)
                 return {
                   kind: 'check',
                   label: login,
                   checked: on,
-                  toggle: () =>
-                    write(task, {
-                      assignees: on
-                        ? task.assignees.filter((l) => l !== login)
-                        : [...task.assignees, login],
-                    }),
+                  toggle: () => write(task, { assignees: toggleLogin(task.assignees, login) }),
                 }
               }),
             },

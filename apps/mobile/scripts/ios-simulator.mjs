@@ -262,6 +262,7 @@ await runIOSLifecycle(
         // Force a fresh unsigned build. Never touch desktop/out or use Electron.
         await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
         await startupCommand('pnpm', ['run', 'build:ios'], {
+          drainProcessGroup: true,
           timeout: 600_000,
           log: join(artifacts, 'build.log'),
           env: { ...process.env, CI: '1', ELECTRON_SKIP_BINARY_DOWNLOAD: '1' },

@@ -91,6 +91,9 @@ vi.mock('sonner', async (original) => ({
   ...(await original<typeof import('sonner')>()),
   toast: Object.assign((...args: unknown[]) => toastMock(...args), {
     dismiss: (...args: unknown[]) => toastMock.dismiss(...args),
+    // Mail reports a failure as an error toast; these tests read the composer.
+    error: (...args: unknown[]) => toastMock(...args),
+    warning: (...args: unknown[]) => toastMock(...args),
   }),
 }))
 

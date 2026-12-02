@@ -186,7 +186,7 @@ export interface ResolvedAppSettings {
   agentProvider: AgentProviderId
   /** The Holis' game plays behind the empty view (a New tab). */
   gridArcade: boolean
-  /** Mail or Calendar in front folds the files sidebar to its rail. */
+  /** An app in front folds the files sidebar to its rail. */
   foldSidebarForApps: boolean
   /** Warn before closing an entry that contains a split view. */
   confirmCloseSplitTabs: boolean
@@ -642,11 +642,12 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   },
   {
     key: 'foldSidebarForApps',
-    label: 'Fold the sidebar in Mail and Calendar',
+    label: 'Fold the sidebar when an app opens',
     explanation:
-      'Mail or Calendar in front folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way.',
+      'An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way.',
     type: { kind: 'boolean' },
-    default: true,
+    // Off: the sidebar stays put unless a person asks for the room.
+    default: false,
     // Machine-local, like Appearance: how much room one person's mail gets
     // is their own layout, not the vault's.
     target: 'local',

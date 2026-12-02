@@ -28,6 +28,13 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { renameSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
+export class JsonFileUpdateCancelledError extends Error {
+  constructor() {
+    super('JSON file update publication was cancelled')
+    this.name = 'JsonFileUpdateCancelledError'
+  }
+}
+
 interface FileState {
   tail: Promise<void>
   pending: number
@@ -47,14 +54,13 @@ function stateFor(path: string): FileState {
 
 export interface JsonFileStore<T> {
   read(): Promise<T>
-  /** Replace the contents with `change(current)`, queued behind every earlier
-   *  update. Resolves to what was written; a `change` that throws writes nothing.
-   *  `change` returns a new value rather than editing `current`, which may be
-   *  the cached one. */
+  /** Replace contents via a queued change; a false ownership guard cancels publication.
+   *  The async guard checks after preparation; the sync guard checks immediately
+   *  before rename without yielding. `change` returns a new value rather than editing
+   *  `current`, which may be the cached one. */
   update(
     change: (current: T) => T | Promise<T>,
     stillOwned?: () => boolean | Promise<boolean>,
-    /** Runs without yielding immediately before rename, after async preparation. */
     publishOwned?: () => boolean,
   ): Promise<T>
 }
@@ -105,9 +111,8 @@ export function jsonFileStore<T>(
       if (stillOwned === undefined && publishOwned === undefined) await rename(temporary, filename)
       else {
         if (stillOwned !== undefined && !(await stillOwned()))
-          throw new Error('Update ownership changed')
-        if (publishOwned !== undefined && !publishOwned())
-          throw new Error('Update ownership changed')
+          throw new JsonFileUpdateCancelledError()
+        if (publishOwned !== undefined && !publishOwned()) throw new JsonFileUpdateCancelledError()
         renameSync(temporary, filename)
       }
     } finally {

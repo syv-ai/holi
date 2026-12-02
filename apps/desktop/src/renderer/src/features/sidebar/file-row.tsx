@@ -37,11 +37,13 @@ export function RowHover({
   )
 }
 
-/** A row's name: the file's name without its extension, which the icon
- *  already says. Folders keep theirs whole. */
+/** A row's name. Notes and folder documents omit their structural extension;
+ *  other files keep theirs so formats sharing an icon remain distinguishable. */
 export function displayName(item: ItemInstance<TreeItemData>): string {
   const name = item.getItemName()
   if (item.isFolder() && !item.getItemData()?.isDocument) return name
+  const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+  if (!['md', 'app', 'deck'].includes(extension)) return name
   const dot = name.lastIndexOf('.')
   return dot > 0 ? name.slice(0, dot) : name
 }

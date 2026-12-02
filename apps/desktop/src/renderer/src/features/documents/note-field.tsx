@@ -5,8 +5,9 @@
  * member; no slash menu and no block handles. It grows with its text up to a
  * cap, then scrolls. Enter is a new line; ⌘Enter submits.
  */
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
+import { vimCodeEditingAtom } from '@/state/preferences'
 import { EditorContent, Extension, useEditor } from '@tiptap/react'
 
 import { InputGroup } from '@/components/ui/input-group'
@@ -14,6 +15,7 @@ import { cn } from '@/lib/cn'
 import { memberLoginsAtom } from '@/state/members'
 import { createNoteFieldExtensions } from './document-extensions'
 import { RICH_TEXT_FIELD_PROSE } from './rich-text/rich-text-content'
+import { configureRichTextVim, RichTextVim, type RichTextVimMode } from './rich-text-vim'
 
 export function NoteField({
   label,
@@ -33,12 +35,24 @@ export function NoteField({
   onSubmit?: () => void
 }) {
   const members = useAtomValue(memberLoginsAtom)
+  const vimEnabled = useAtomValue(vimCodeEditingAtom)
+  const vimMode = useRef<RichTextVimMode>('')
+  const vimActive = useRef(false)
+  const escapeHandledByVim = useRef(false)
   const latest = useRef({ members, onChange, onSubmit })
   latest.current = { members, onChange, onSubmit }
 
   // Built once: useEditor rebuilds the editor when its extensions change.
   const [extensions] = useState(() => [
     ...createNoteFieldExtensions({ placeholder, members: () => latest.current.members }),
+    RichTextVim.configure({
+      enabled: vimEnabled,
+      active: false,
+      editable: () => true,
+      onModeChange: (mode) => {
+        vimMode.current = mode
+      },
+    }),
     Extension.create({
       name: 'noteFieldSubmit',
       // Above StarterKit's 100, whose hard break also claims ⌘Enter.
@@ -69,10 +83,34 @@ export function NoteField({
     onUpdate: ({ editor: current }) => latest.current.onChange(current.getMarkdown()),
   })
 
+  const setVimActive = (active: boolean) => {
+    vimActive.current = active
+    if (editor) configureRichTextVim(editor.view, vimEnabled, active, () => true)
+  }
+  useEffect(() => {
+    if (editor) configureRichTextVim(editor.view, vimEnabled, vimActive.current, () => true)
+  }, [editor, vimEnabled])
+
   return (
     <InputGroup>
       <EditorContent
         editor={editor}
+        onFocusCapture={() => setVimActive(true)}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setVimActive(false)
+        }}
+        onKeyDownCapture={(event) => {
+          escapeHandledByVim.current =
+            vimEnabled &&
+            vimMode.current === 'insert' &&
+            event.key === 'Escape' &&
+            editor?.view.dom.getAttribute('aria-haspopup') !== 'listbox'
+        }}
+        onKeyDown={(event) => {
+          if (!escapeHandledByVim.current) return
+          escapeHandledByVim.current = false
+          event.stopPropagation()
+        }}
         className={cn(
           RICH_TEXT_FIELD_PROSE,
           'max-h-60 min-h-16 w-full overflow-y-auto px-2.5 py-2',

@@ -6,7 +6,7 @@
  * plugin's folder document (a deck) opens from its row and expands from its
  * chevron. A note's menu has Create vault app, as the document's own does.
  */
-import { Provider, createStore } from 'jotai'
+import { atom, Provider, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { emptyVaultSnapshot, isSecretPath, TASKS_CLAIM, VAULT_SETTING_DEFAULTS } from '@holi/shared'
@@ -15,6 +15,8 @@ import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { vaultSettingsAtom } from '@/state/settings'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeSplit, openTab } from '@/state/shell-workspace'
+import { shellTabForPathAtom } from '@/state/surfaces'
+import { tabKey } from '@/state/tab-descriptor'
 import {
   activeRemoteAtom,
   openedRemoteAtom,
@@ -35,6 +37,7 @@ import { installFakeHoli } from '@/test/fake-holi'
 import { revealInFilesAtom } from '@/state/reveal-in-files'
 import { activateHostHint, discoverHostHintTargets } from '@/lib/host-hints'
 import { installHintLayout } from '@/test/host-hint-layout'
+import type { ConversationStart } from '@/state/plugin-types'
 
 const deleteMany = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
 const createNote = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
@@ -116,13 +119,15 @@ vi.mock('@/lib/trpc', () => ({
 function KeyedFiles({
   onOpen,
   onOpenSearch = () => undefined,
+  activeId = null,
 }: {
   onOpen: (path: string) => void
   onOpenSearch?: () => void
+  activeId?: string | null
 }) {
   return (
     <FilesSection
-      activeId={null}
+      activeId={activeId}
       onOpen={onOpen}
       onMoved={() => undefined}
       onOpenSearch={onOpenSearch}
@@ -133,7 +138,14 @@ function KeyedFiles({
 function mount({
   tasks = true,
   onOpenSearch = () => undefined,
-}: { tasks?: boolean; onOpenSearch?: () => void } = {}) {
+  activeId = null,
+  activePath,
+}: {
+  tasks?: boolean
+  onOpenSearch?: () => void
+  activeId?: string | null
+  activePath?: string
+} = {}) {
   subscriptionScopes.values = []
   subscriptionList.mockClear()
   subscriptionSet.mockClear()
@@ -185,7 +197,6 @@ function mount({
         create: {
           id: 'app',
           label: 'New app',
-          icon: () => null,
           placeholder: 'App name',
           run,
         },
@@ -199,7 +210,6 @@ function mount({
         create: {
           id: 'link',
           label: 'New Link',
-          icon: () => null,
           placeholder: 'Paste a web address',
           asksName: true as const,
           fromUrl: true as const,
@@ -223,15 +233,85 @@ function mount({
     })
   }
   const onOpen = vi.fn()
+  const resolvedActiveId = activePath
+    ? tabKey(store.get(shellTabForPathAtom)(activePath))
+    : activeId
   render(
     <Provider store={store}>
       <SidebarProvider>
-        <KeyedFiles onOpen={onOpen} onOpenSearch={onOpenSearch} />
+        <KeyedFiles onOpen={onOpen} onOpenSearch={onOpenSearch} activeId={resolvedActiveId} />
       </SidebarProvider>
     </Provider>,
   )
   return { run, makeLink, onOpen, store }
 }
+
+function installAgent(store: ReturnType<typeof createStore>, started: ConversationStart[]) {
+  store.set(installedPluginsAtom, [
+    ...store.get(installedPluginsAtom),
+    {
+      info: { id: 'agent-stand-in', label: 'Agent', default: true },
+      agentsSlot: {
+        start: atom(null, async (_get, _set, args: ConversationStart) => {
+          started.push(args)
+          return { ok: true as const }
+        }),
+      },
+    },
+  ] as never)
+}
+
+test('a context session from an unrevealed app row describes its bundle as a folder', async () => {
+  const { store } = mount()
+  const started: ConversationStart[] = []
+  installAgent(store, started)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      dirs: [...store.get(snapshotAtom)!.dirs, 'Budget.app'],
+    }),
+  )
+  fireEvent.contextMenu(await screen.findByText('Budget.app'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Start session with this context' }))
+  await waitFor(() => expect(started).toHaveLength(1))
+  expect(started[0]).toMatchObject({
+    context: [{ kind: 'files', files: [{ path: 'Budget.app', folder: true }] }],
+  })
+})
+
+test('a context session from a selected row includes the whole multi-selection', async () => {
+  const { store } = mount()
+  const started: ConversationStart[] = []
+  installAgent(store, started)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      docs: [
+        ...store.get(snapshotAtom)!.docs,
+        { path: 'first-a.md', title: 'first', updatedAt: '2026-10-23T10:00:00Z' },
+        { path: 'first-b.md', title: 'second', updatedAt: '2026-10-23T10:00:00Z' },
+      ] as never,
+    }),
+  )
+  const first = await screen.findByRole('treeitem', { name: 'first-a.md' })
+  const second = await screen.findByRole('treeitem', { name: 'first-b.md' })
+  fireEvent.click(first.querySelector('[data-slot=tree-item-label]')!)
+  fireEvent.click(second.querySelector('[data-slot=tree-item-label]')!, { shiftKey: true })
+  fireEvent.contextMenu(second)
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Start session with these files' }))
+  await waitFor(() => expect(started).toHaveLength(1))
+  expect(started[0]).toMatchObject({
+    context: [
+      {
+        kind: 'files',
+        files: [
+          { path: 'first-a.md', folder: false },
+          { path: 'first-b.md', folder: false },
+        ],
+      },
+    ],
+  })
+})
 
 test('Files header search opens search without displacing its other actions', async () => {
   const user = userEvent.setup()
@@ -675,7 +755,7 @@ test.each(['header New', 'More file actions', 'context menu'])(
   },
 )
 
-test.each([{ metaKey: true }, { ctrlKey: true }])(
+test.each([{ metaKey: true }, { ctrlKey: true }, { altKey: true }])(
   'a primary-modifier click opens an openable tree row beside the active tab (%o)',
   async (modifier) => {
     const { store } = mount()
@@ -686,6 +766,70 @@ test.each([{ metaKey: true }, { ctrlKey: true }])(
     expect(activeSplit(store.get(shellWorkspaceAtom))?.views).toHaveLength(2)
     expect(activeSplit(store.get(shellWorkspaceAtom))?.views[0]).toBe('B.md')
     expect(store.get(shellWorkspaceAtom).entries).toHaveLength(2)
+    expect(deck).toHaveAttribute('aria-expanded', 'false')
+    expect(deck).toHaveAttribute('aria-selected', 'true')
+    expect(deck).toHaveAttribute('data-focus', 'true')
+  },
+)
+
+test('Option-clicking the active file keeps it selected without opening another pane', async () => {
+  const { store } = mount({ activePath: 'kunder/brief.md' })
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'kunder' }))
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'kunder/brief.md')))
+  const note = await screen.findByRole('treeitem', { name: /brief/ })
+  fireEvent.click(note.querySelector('[data-slot=tree-item-label]')!, { altKey: true })
+
+  expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
+  expect(activeSplit(store.get(shellWorkspaceAtom))).toBeNull()
+  expect(note).toHaveAttribute('aria-selected', 'true')
+  expect(note).toHaveAttribute('data-focus', 'true')
+})
+
+test('same-basename files retain visible extensions in the rendered tree', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      files: [
+        { path: 'report.csv', updatedAt: '2026-10-23T10:00:00Z' },
+        { path: 'report.xlsx', updatedAt: '2026-10-23T10:00:00Z' },
+      ],
+    }),
+  )
+
+  expect(await screen.findByText('report.csv')).toBeTruthy()
+  expect(screen.getByText('report.xlsx')).toBeTruthy()
+  expect(screen.getByRole('treeitem', { name: /report\.csv/ })).toBeTruthy()
+  expect(screen.getByRole('treeitem', { name: /report\.xlsx/ })).toBeTruthy()
+})
+
+test.each([
+  { openPath: 'B.md', alreadyOpen: false },
+  { openPath: 'talk.deck', alreadyOpen: true },
+])(
+  'Option-clicking a deck label does not toggle its expansion (%o)',
+  async ({ openPath, alreadyOpen }) => {
+    const { store } = mount({ activePath: alreadyOpen ? 'talk.deck' : undefined })
+    const openTabKey = tabKey(store.get(shellTabForPathAtom)(openPath))
+    act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, openTabKey)))
+    const deck = await screen.findByRole('treeitem', { name: 'talk.deck' })
+    const label = deck.querySelector<HTMLElement>('[data-slot=tree-item-label]')!
+
+    fireEvent.click(label, { altKey: true })
+
+    await waitFor(() => expect(deck).toHaveAttribute('data-focus', 'true'))
+    expect(deck).toHaveAttribute('aria-selected', 'true')
+    expect(deck).toHaveAttribute('aria-expanded', 'false')
+    if (alreadyOpen) {
+      expect(activeSplit(store.get(shellWorkspaceAtom))).toBeNull()
+      expect(store.get(shellWorkspaceAtom).entries).toEqual([openTabKey])
+    } else {
+      await waitFor(() => expect(activeSplit(store.get(shellWorkspaceAtom))).not.toBeNull())
+      expect(activeSplit(store.get(shellWorkspaceAtom))?.views).toEqual([
+        tabKey(store.get(shellTabForPathAtom)('B.md')),
+        tabKey(store.get(shellTabForPathAtom)('talk.deck')),
+      ])
+    }
   },
 )
 

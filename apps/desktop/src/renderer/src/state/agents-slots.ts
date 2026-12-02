@@ -7,6 +7,8 @@ import { atom } from 'jotai'
 import { toast } from 'sonner'
 import type { AgentsSlot, ContextFile, ConversationStart } from '@/state/plugin-types'
 import { runningPluginsAtom } from './plugins'
+import { withSavedBuffers } from '@/lib/buffer-registry'
+import { activeRemoteAtom } from './vaults'
 
 /** What the Agents mode shows: a row of `owner`'s (a plugin id), by its own
  *  id. Null shows the provider's default. */
@@ -60,10 +62,29 @@ export function startSessionLabel(count: number): string {
  *  A failure says so in a toast. */
 export const startSessionWithFilesAtom = atom(
   null,
-  async (_get, set, files: readonly ContextFile[]): Promise<void> => {
+  async (get, set, files: readonly ContextFile[]): Promise<void> => {
     if (files.length === 0) return
-    const res = await set(startConversationAtom, { text: '', context: [{ kind: 'files', files }] })
-    if (!res.ok) toast.error(`Couldn’t start the session. ${res.message}`)
+    const remote = get(activeRemoteAtom)
+    try {
+      await withSavedBuffers(async () => {
+        // A vault switch can happen while flushing. Never route the captured
+        // file paths through the newly active vault's agent.
+        if (get(activeRemoteAtom) !== remote) return
+        try {
+          const res = await set(startConversationAtom, {
+            text: '',
+            context: [{ kind: 'files', files }],
+          })
+          if (!res.ok) toast.error(`Couldn’t start the session. ${res.message}`)
+        } catch (error) {
+          toast.error(
+            `Couldn’t start the session. ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      })
+    } catch {
+      toast.error('Couldn’t start the session. Your edits could not be saved.')
+    }
   },
 )
 

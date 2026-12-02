@@ -251,6 +251,8 @@ export function useMail(account: string | null, visible = true) {
     setUnreadOnly,
     submitted,
     search: setSubmitted,
+    /** The query the list shows, whoever sent it (the field, an address menu). */
+    searchQuery: submitted,
     searching,
     showsDrafts,
     list,

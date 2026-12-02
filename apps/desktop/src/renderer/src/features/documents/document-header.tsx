@@ -1,7 +1,8 @@
 /**
  * The document's band, after the rich-text block's page header: its
- * name and save state, who has written it (GitHub), the comments and
- * properties toggles, undo and redo, and the document menu.
+ * breadcrumb from the vault down to its name, who has written it (GitHub),
+ * then one cluster of quiet controls: the save state, History, the comments
+ * and properties toggles, undo and redo, and the document menu.
  */
 import { type Ref } from 'react'
 import type { Editor } from '@tiptap/react'
@@ -14,6 +15,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/u
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
+import { SaveStatus } from '@/composites/save-status'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import {
   Avatar,
@@ -32,6 +34,12 @@ import { DocumentActions, type DocumentActionsProps } from './document-actions'
 
 export type SaveState = 'saved' | 'saving' | 'error'
 
+const SAVE_LABEL: Record<SaveState, string> = {
+  saved: 'Saved',
+  saving: 'Saving…',
+  error: 'Not saved',
+}
+
 /** Faces shown before the rest fold into "+N". */
 const MAX_FACES = 4
 const VIM_MODE_LABELS: Record<string, string> = {
@@ -39,10 +47,6 @@ const VIM_MODE_LABELS: Record<string, string> = {
   insert: 'insert',
   visual: 'Visual',
   'visual-line': 'Visual Line',
-}
-
-function Dot() {
-  return <span aria-hidden="true" className="bg-muted-foreground/40 size-1 shrink-0 rounded-full" />
 }
 
 /** Who has written the file: GitHub accounts where commits link to one. */
@@ -124,74 +128,74 @@ export function DocumentHeader({
   ...actions
 }: DocumentHeaderProps) {
   const state = useRichTextState(editor)
-  const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : null
+  const commentsLabel =
+    comments && comments.count > 0 ? `Comments, ${comments.count} open` : 'Comments'
 
-  // One row at every width (`ViewHeader`): as the pane narrows the commit
-  // line goes first, then the faces, History's label, and undo and redo
-  // (⌘Z still works); the title truncates and the menu always stays.
+  // One row at every width (`ViewHeader`): as the pane narrows the
+  // breadcrumb's folders go first, then the faces and undo and redo (⌘Z
+  // still works); the title truncates and the menu always stays.
   return (
     <>
       <ViewHeader ref={ref}>
         <ViewHeaderTitle
+          path={path}
           title={title}
           badge={
-            locked ? (
-              <Badge variant="secondary" className="shrink-0 font-normal">
-                Locked
-              </Badge>
-            ) : undefined
-          }
-          meta={
             <>
-              {folder ? (
-                <>
-                  <span className="truncate">{folder}</span>
-                  <Dot />
-                </>
+              {locked ? (
+                <Badge variant="secondary" className="shrink-0 font-normal">
+                  Locked
+                </Badge>
               ) : null}
-              <span aria-live="polite" className="shrink-0">
-                {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Not saved' : 'Saved'}
-              </span>
               {vimMode ? (
-                <Badge variant="secondary">Vim {VIM_MODE_LABELS[vimMode] ?? vimMode}</Badge>
+                <Badge variant="secondary" className="shrink-0">
+                  Vim {VIM_MODE_LABELS[vimMode] ?? vimMode}
+                </Badge>
               ) : null}
             </>
           }
         />
 
         <Contributors path={path} />
-        <FileHistoryButton path={path} visible={visible} />
-        {comments ? (
-          <Toggle
-            size="sm"
-            pressed={comments.open}
-            onPressedChange={comments.onOpenChange}
-            aria-label={comments.count > 0 ? `Comments, ${comments.count} open` : 'Comments'}
-            className="shrink-0"
-          >
-            <MessagesSquareIcon aria-hidden="true" />
-            {comments.count > 0 ? <span className="tabular-nums">{comments.count}</span> : null}
-          </Toggle>
-        ) : null}
-        {properties ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                size="sm"
-                pressed={properties.sidebar}
-                disabled={properties.disabled}
-                onPressedChange={properties.onSidebarChange}
-                aria-label="Properties in a sidebar"
-                className="shrink-0"
-              >
-                <PanelRightIcon aria-hidden="true" />
-              </Toggle>
-            </TooltipTrigger>
-            <TooltipContent>Properties in a sidebar</TooltipContent>
-          </Tooltip>
-        ) : null}
-
         <div className="flex shrink-0 items-center gap-1">
+          <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={title} />
+          <FileHistoryButton path={path} visible={visible} />
+          {comments ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Toggle
+                  size="sm"
+                  pressed={comments.open}
+                  onPressedChange={comments.onOpenChange}
+                  aria-label={commentsLabel}
+                  className="shrink-0"
+                >
+                  <MessagesSquareIcon aria-hidden="true" />
+                  {comments.count > 0 ? (
+                    <span className="tabular-nums">{comments.count}</span>
+                  ) : null}
+                </Toggle>
+              </TooltipTrigger>
+              <TooltipContent>{commentsLabel}</TooltipContent>
+            </Tooltip>
+          ) : null}
+          {properties ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Toggle
+                  size="sm"
+                  pressed={properties.sidebar}
+                  disabled={properties.disabled}
+                  onPressedChange={properties.onSidebarChange}
+                  aria-label="Properties in a sidebar"
+                  className="shrink-0"
+                >
+                  <PanelRightIcon aria-hidden="true" />
+                </Toggle>
+              </TooltipTrigger>
+              <TooltipContent>Properties in a sidebar</TooltipContent>
+            </Tooltip>
+          ) : null}
           <div className="hidden items-center gap-1 @md/view-header:flex">
             <RichTextHistory editor={editor} state={state} />
             <RichTextToolbarSeparator />

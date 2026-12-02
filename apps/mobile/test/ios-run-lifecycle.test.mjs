@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
@@ -179,6 +179,73 @@ test('lifecycle boot failure still runs bounded diagnostic commands independentl
     await rm(base, { recursive: true, force: true })
   }
 })
+
+test('naturally completed drain-tracked work keeps its success artifact', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'ios-drain-success-'))
+  const artifacts = join(base, 'artifacts')
+  const receipts = []
+  await mkdir(artifacts)
+  const artifact = join(artifacts, 'acceptance.json')
+  await writeFile(artifact, '{}')
+  try {
+    const result = await runIOSLifecycle(
+      { artifacts, writeReceipt: persist(receipts) },
+      ({ command }) =>
+        command(process.execPath, ['-e', 'process.stdout.write("built")'], {
+          drainProcessGroup: true,
+        }),
+    )
+    assert.equal(result, 'built')
+    assert.equal(receipts[0].cleanupOutcome, 'completed')
+    assert.equal(receipts[0].resources[0].status, 'confirmed')
+    assert.equal(await readFile(artifact, 'utf8'), '{}')
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform === 'win32')(
+  'unconfirmed forced work-command drain preserves failure and withholds success artifacts',
+  async () => {
+    const base = await mkdtemp(join(tmpdir(), 'ios-drain-timeout-'))
+    const artifacts = join(base, 'artifacts')
+    const receipts = []
+    const sentinel = await readyChild()
+    const processTree = [
+      'const { spawn } = require("node:child_process")',
+      'spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" })',
+      'process.on("SIGTERM", () => process.exit(0))',
+      'setInterval(() => {}, 1000)',
+    ].join('; ')
+    await mkdir(artifacts)
+    for (const name of ['acceptance.json', 'managed-proof.json'])
+      await writeFile(join(artifacts, name), '{}')
+    try {
+      await assert.rejects(
+        runIOSLifecycle(
+          { artifacts, finalizationBudgetMs: 2_000, writeReceipt: persist(receipts) },
+          ({ command }) =>
+            command(process.execPath, ['-e', processTree], {
+              timeout: 100,
+              killGrace: 20,
+              drainProcessGroup: true,
+            }),
+        ),
+        (error) => error.timedOut === true && error.drainUnconfirmed === true,
+      )
+      assert.equal(receipts[0].primaryOutcome, 'timed-out')
+      assert.equal(receipts[0].cleanupOutcome, 'incomplete')
+      assert.equal(receipts[0].resources[0].status, 'unconfirmed')
+      for (const name of ['acceptance.json', 'managed-proof.json'])
+        await assert.rejects(readFile(join(artifacts, name)))
+      assert.equal(sentinel.exitCode, null)
+      assert.equal(sentinel.signalCode, null)
+    } finally {
+      await reap(sentinel)
+      await rm(base, { recursive: true, force: true })
+    }
+  },
+)
 
 test('stalled cleanup is unconfirmed and receipt persistence failure fails invocation', async () => {
   const receipts = []

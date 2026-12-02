@@ -111,7 +111,9 @@ export function NewTaskDialog({
         status,
         folder,
         shared,
-        ...(description.trim() !== '' ? { description: description.trim() } : {}),
+        ...(description.trim() !== ''
+          ? { description: `# ${title.trim()}\n\n${description.trim()}` }
+          : {}),
         extra: {
           ...(priority !== undefined ? { priority } : {}),
           ...(start !== undefined ? { start } : {}),

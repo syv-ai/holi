@@ -477,6 +477,7 @@ export function FilesSection({
 
   // A file's row drags as its tab too, beside the tree's own move.
   const tabDrag = useTabDrag()
+  const handledFolderDocumentClick = useRef<string | null>(null)
   const tree = useTree<TreeItemData>({
     rootItemId: ROOT_ID,
     indent: INDENT,
@@ -497,7 +498,12 @@ export function FilesSection({
       getChildren: (id) => data[id]?.children ?? [],
     },
     onPrimaryAction: (item) => {
-      if (!item.isFolder() || browsable.has(item.getId())) onOpen(item.getId())
+      const path = item.getId()
+      if (handledFolderDocumentClick.current === path) {
+        handledFolderDocumentClick.current = null
+        return
+      }
+      if (!item.isFolder() || browsable.has(path)) onOpen(path)
     },
     canRename: (item) => item.getId() !== ROOT_ID,
     onRename: (item, value) =>
@@ -633,10 +639,18 @@ export function FilesSection({
     const openable = !item.isFolder() || browsable.has(path)
     const beside = !event.shiftKey && (event.metaKey || event.ctrlKey || event.altKey)
     if (openable && beside) {
+      // Headless-tree treats Ctrl/Meta as selection-only clicks. Treat Option
+      // the same way so its own handler keeps selection and focus without
+      // toggling this folder.
+      if (event.altKey) event.ctrlKey = true
+      if (item.isFolder()) handledFolderDocumentClick.current = path
       // Spent here, so the tree's own open that follows is a plain one and
       // finds the view where this put it.
       if (event.altKey) openingBeside()
       event.preventDefault()
+      // Its own modified-click handler selects the row and sets the range
+      // anchor. Start empty so it selects rather than toggling the row off.
+      tree.setSelectedItems([])
       item.setFocused()
       tree.updateDomFocus()
       // A view is open once: the file in front has no pane to move to, and
@@ -800,7 +814,7 @@ export function FilesSection({
   function sessionFiles(id: string) {
     const item = tree.getItemInstance(id)
     const rows = item.isSelected() ? tree.getSelectedItems() : [item]
-    return rows.map((row) => ({ path: row.getId(), folder: row.isFolder() }))
+    return rows.map((row) => ({ path: row.getId(), folder: snapshot.dirs.includes(row.getId()) }))
   }
 
   /** The actions on one row: what right-click on it, or ⋯ with it focused, offers. */
@@ -993,7 +1007,7 @@ export function FilesSection({
   return (
     <SidebarGroup className="min-h-0 flex-1">
       <div className="flex items-center">
-        <SidebarGroupLabel>Files</SidebarGroupLabel>
+        <SidebarGroupLabel variant="eyebrow">Files</SidebarGroupLabel>
         <div className="ms-auto flex items-center gap-1">
           {files.remote !== null && subscriptionData?.remote === files.remote ? (
             <Tooltip>

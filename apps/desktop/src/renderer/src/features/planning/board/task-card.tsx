@@ -8,9 +8,6 @@
  *
  * A done card leads with a success check and mutes its title, unstruck, and
  * drops its priority: the work is finished, so how urgent it was is noise.
- *
- * Right-click opens the card's menu (`useTaskMenu`): the same edits the
- * task's own fields make, without opening it.
  */
 import { useState, type ComponentProps } from 'react'
 import { stampTime, type Task } from '@holi/shared'
@@ -21,8 +18,8 @@ import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { KanbanItem, KanbanItemHandle } from '@/components/ui/kanban'
 import { cn } from '@/lib/cn'
-import { ContextMenuActions, type MenuAction } from '@/composites/menu-actions'
 import { PersonAvatar } from '@/composites/person-avatar'
+import { ContextMenuActions, type MenuAction } from '@/composites/menu-actions'
 import { usePlanningVisible } from '../planning-visibility'
 import { PriorityBadge, PrivateMark, TagBadges } from '../task-bits'
 import { daysUntil, shortDate } from '@/lib/planning'

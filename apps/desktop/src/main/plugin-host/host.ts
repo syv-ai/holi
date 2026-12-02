@@ -155,6 +155,8 @@ export interface PluginHost {
   stop(remote: string): Promise<void>
   /** Stop all remote lifetimes, newest first within each vault. */
   stopAll(): Promise<void>
+  /** Permanently prevent new vault and background plugin work in this process. */
+  preventActivation(): void
   /** The renderer's currently displayed remote; independent of running lifetimes. */
   displayed(): string | null
   setDisplayed(remote: string | null): void
@@ -337,6 +339,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   /** The plugins working across vaults now, by id, in start order. */
   const inBackground = new Map<string, { why: string; dispose: Disposer }>()
   let backgroundQueue: Promise<void> = Promise.resolve()
+  let activationPrevented = false
 
   /** The registered vaults that run `plugin`. */
   async function vaultsRunning(plugin: MainPlugin): Promise<LiveVault[]> {
@@ -355,12 +358,13 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
 
   async function syncBackgroundNow(): Promise<void> {
     const bg = deps.background
-    if (bg === undefined) return
+    if (activationPrevented || bg === undefined) return
     for (const plugin of deps.plugins) {
       const work = plugin.background
       if (work === undefined) continue
       const id = plugin.info.id
       const wanted = (await vaultsRunning(plugin)).length > 0
+      if (activationPrevented) return
       const running = inBackground.get(id)
       if (!wanted && running !== undefined) {
         inBackground.delete(id)
@@ -1053,6 +1057,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     scheduledGeneration: number,
     configuration: number,
   ): Promise<void> {
+    if (activationPrevented) return
     const { remote, root } = vault
     let state = runsByRemote.get(remote)
     if (state === undefined) {
@@ -1071,6 +1076,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     const activation = state.generation
     const want = (await read(root)).running
     if (
+      activationPrevented ||
       runsByRemote.get(remote) !== state ||
       state.generation !== activation ||
       state.configuration !== configuration ||
@@ -1103,6 +1109,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     }
     for (const plugin of joining) {
       if (
+        activationPrevented ||
         runsByRemote.get(remote) !== state ||
         state.generation !== activation ||
         state.configuration !== configuration ||
@@ -1190,6 +1197,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     },
 
     reconcile: async (vault, why) => {
+      if (activationPrevented) return
       const state = runsByRemote.get(vault.remote) ?? makeRun(vault)
       runsByRemote.set(vault.remote, state)
       if (why !== 'open' && state.closed) return
@@ -1280,6 +1288,9 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         throw new AggregateError(failures, 'one or more plugin lifetimes failed to stop')
     },
 
+    preventActivation() {
+      activationPrevented = true
+    },
     displayed: () => displayed,
     setDisplayed(remote) {
       if (displayed === remote) return

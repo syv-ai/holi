@@ -1,21 +1,6 @@
 import type { ItemInstance } from '@headless-tree/core'
 import type { VaultSnapshot } from '@holi/shared'
 import { isHoliLinkable } from '@holi/shared'
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  FilePlusIcon,
-  FileSymlinkIcon,
-  FolderInputIcon,
-  FolderOpenIcon,
-  FolderPlusIcon,
-  HardDriveIcon,
-  LockIcon,
-  PencilIcon,
-  SquareSplitHorizontalIcon,
-  Trash2Icon,
-  UploadIcon,
-} from 'lucide-react'
 
 import type { MenuAction } from '@/composites/menu-actions'
 import type { TreeItemData } from '@/lib/tree-data'
@@ -97,13 +82,11 @@ export function rowActions({
           {
             kind: 'item',
             label: 'Commit anyway',
-            icon: <UploadIcon aria-hidden="true" />,
             run: () => on.commitAnyway(id),
           },
           {
             kind: 'item',
             label: 'Keep local',
-            icon: <LockIcon aria-hidden="true" />,
             run: () => on.keepLocal(id),
           },
           { kind: 'separator' },
@@ -114,7 +97,6 @@ export function rowActions({
           {
             kind: 'item',
             label: 'Open in split view',
-            icon: <SquareSplitHorizontalIcon aria-hidden="true" />,
             run: () => on.openBeside(id),
           },
           { kind: 'separator' },
@@ -123,7 +105,6 @@ export function rowActions({
                 {
                   kind: 'item',
                   label: createVaultApp.label,
-                  icon: <createVaultApp.icon aria-hidden="true" />,
                   disabled: !vaultApp(id),
                   run: () => on.createVaultApp(id),
                 },
@@ -141,20 +122,17 @@ export function rowActions({
     {
       kind: 'item',
       label: `Open in ${fileManagerName()}`,
-      icon: <FolderOpenIcon aria-hidden="true" />,
       run: () => on.reveal(id),
     },
     {
       kind: 'item',
       label: 'Copy relative path',
-      icon: <FileSymlinkIcon aria-hidden="true" />,
       shortcut: '⌥⇧⌘C',
       run: () => on.copyPath(id, 'relative'),
     },
     {
       kind: 'item',
       label: 'Copy absolute path',
-      icon: <HardDriveIcon aria-hidden="true" />,
       shortcut: '⌥⌘C',
       run: () => on.copyPath(id, 'absolute'),
     },
@@ -163,7 +141,6 @@ export function rowActions({
           {
             kind: 'item',
             label: copyLink.label,
-            icon: <copyLink.icon aria-hidden="true" />,
             run: () => on.copyLink(id),
           },
         ] satisfies MenuAction[])
@@ -172,28 +149,24 @@ export function rowActions({
     {
       kind: 'item',
       label: 'Rename',
-      icon: <PencilIcon aria-hidden="true" />,
       shortcut: 'F2',
       run: () => on.rename(id),
     },
     {
       kind: 'item',
       label: 'Move up',
-      icon: <ArrowUpIcon aria-hidden="true" />,
       disabled: index <= 0,
       run: () => on.shift(id, -1),
     },
     {
       kind: 'item',
       label: 'Move down',
-      icon: <ArrowDownIcon aria-hidden="true" />,
       disabled: index < 0 || index >= siblings.length - 1,
       run: () => on.shift(id, 1),
     },
     {
       kind: 'sub',
       label: 'Move to',
-      icon: <FolderInputIcon aria-hidden="true" />,
       items: destinations.map((dest) => ({
         kind: 'item',
         label: dest === '' ? 'Vault root' : dest,
@@ -205,7 +178,6 @@ export function rowActions({
     {
       kind: 'item',
       label: 'Delete',
-      icon: <Trash2Icon aria-hidden="true" />,
       destructive: true,
       run: () => on.remove(id),
     },
@@ -266,19 +238,16 @@ export function newActions({
     {
       kind: 'item',
       label: 'New document',
-      icon: <FilePlusIcon aria-hidden="true" />,
       run: on.newNote,
     },
     {
       kind: 'item',
       label: 'New folder',
-      icon: <FolderPlusIcon aria-hidden="true" />,
       run: on.newFolder,
     },
     ...creates.map((create): MenuAction => ({
       kind: 'item',
       label: create.label,
-      icon: <create.icon aria-hidden={true} />,
       disabled: remote === null,
       run: () => on.make(create),
     })),
