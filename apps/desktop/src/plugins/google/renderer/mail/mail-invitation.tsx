@@ -135,7 +135,10 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
   // invitation cards until the events have answered, so none shows and goes.
   const added = new Set(shared.events.map((event) => event.uid))
   const cards = shared.settled
-    ? invitations.cards.filter((card) => !added.has(card.invitation.identity.uid))
+    ? invitations.cards.filter(
+        (card) =>
+          card.invitation.kind !== 'meeting' || !added.has(card.invitation.identity.uid),
+      )
     : []
   const retry =
     readError !== null ||

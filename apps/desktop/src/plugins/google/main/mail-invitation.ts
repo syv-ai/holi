@@ -865,33 +865,46 @@ export function parseMailInvitation(
  * part cannot be read.
  */
 export function readCalendarEvents(source: string, mimeMethod: string | undefined) {
-  const { calendar, intervals, resolveTimes } = openCalendarPart(source)
-  const declared = single(calendar, 'method')
-  const method =
-    (declared?.type === 'text' ? methodOf(declared.getFirstValue()) : undefined) ??
-    methodOf(mimeMethod) ??
-    null
-  const times = resolveTimes()
-  const entries = calendar.getAllSubcomponents('vevent')
-  if (entries.length !== intervals.length) malformed()
-  return {
-    method,
-    times,
-    events: entries.map((entry, index) => {
-      const { material, recurrenceTimeBasis, invalidInterval } = eventMaterial(
-        entry,
-        times,
-        intervals[index]!,
-        false,
-      )
-      return {
-        entry,
-        identity: identityOf('', entry, times.resolveTime),
-        material,
-        recurrenceTimeBasis,
-        invalidInterval,
-      }
-    }),
+  try {
+    const { calendar, intervals, resolveTimes } = openCalendarPart(source)
+    const declared = single(calendar, 'method')
+    if (declared && declared.type !== 'text') malformed()
+    const declaredMethod = methodOf(declared?.getFirstValue())
+    const mimeDeclaration = methodOf(mimeMethod)
+    if (
+      (declaredMethod !== undefined && !/^(REQUEST|PUBLISH|CANCEL)$/.test(declaredMethod)) ||
+      (mimeDeclaration !== undefined && !/^(REQUEST|PUBLISH|CANCEL)$/.test(mimeDeclaration)) ||
+      (declaredMethod !== undefined &&
+        mimeDeclaration !== undefined &&
+        declaredMethod !== mimeDeclaration)
+    )
+      malformed()
+    const method = declaredMethod ?? mimeDeclaration ?? null
+    const times = resolveTimes()
+    const entries = calendar.getAllSubcomponents('vevent')
+    if (entries.length !== intervals.length) malformed()
+    return {
+      method,
+      times,
+      events: entries.map((entry, index) => {
+        const { material, recurrenceTimeBasis, invalidInterval } = eventMaterial(
+          entry,
+          times,
+          intervals[index]!,
+          false,
+        )
+        return {
+          entry,
+          identity: identityOf('', entry, times.resolveTime),
+          material,
+          recurrenceTimeBasis,
+          invalidInterval,
+        }
+      }),
+    }
+  } catch (error) {
+    if (error instanceof CalendarPartError) throw error
+    throw new CalendarPartError('Calendar event is malformed or unsupported')
   }
 }
 

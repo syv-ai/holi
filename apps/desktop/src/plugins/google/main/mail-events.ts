@@ -114,10 +114,6 @@ function titleOf({ entry }: ParsedEvent): string {
   return text(entry.getFirstPropertyValue('summary')) ?? 'Untitled event'
 }
 
-function sequenceOf({ master, occurrences }: SharedEvent): number {
-  return Math.max(master?.identity.sequence ?? 0, ...occurrences.map((o) => o.identity.sequence))
-}
-
 /**
  * The events a thread's calendar parts offer to add, in mail order. A UID
  * delivered more than once (an inline part and its `.ics` twin, or a later
@@ -135,9 +131,38 @@ export function sharedEventsIn(parts: CalendarPart[], email: string): SharedEven
       if (error instanceof CalendarPartError) continue
       throw error
     }
-    for (const shared of found) {
-      const earlier = byUid.get(shared.uid)
-      if (!earlier || sequenceOf(shared) >= sequenceOf(earlier)) byUid.set(shared.uid, shared)
+    for (const incoming of found) {
+      const earlier = byUid.get(incoming.uid)
+      if (!earlier) {
+        byUid.set(incoming.uid, incoming)
+        continue
+      }
+      // Revisions belong to a recurrence scope. A newer master must not erase
+      // a separately delivered exception (or vice versa).
+      const master = incoming.master &&
+        (!earlier.master || incoming.master.identity.sequence >= earlier.master.identity.sequence)
+        ? incoming.master
+        : earlier.master
+      const byRecurrence = new Map(
+        [...earlier.occurrences, ...incoming.occurrences].map((event) => [
+          event.identity.recurrenceId!,
+          event,
+        ]),
+      )
+      for (const event of incoming.occurrences) {
+        const previous = earlier.occurrences.find(
+          (candidate) => candidate.identity.recurrenceId === event.identity.recurrenceId,
+        )
+        if (!previous || event.identity.sequence >= previous.identity.sequence)
+          byRecurrence.set(event.identity.recurrenceId!, event)
+      }
+      byUid.set(incoming.uid, {
+        uid: incoming.uid,
+        method: incoming.method,
+        times: incoming.times,
+        master,
+        occurrences: [...byRecurrence.values()],
+      })
     }
   }
   return [...byUid.values()]
@@ -253,9 +278,21 @@ function ownCopy(event: RawEvent): InCalendar {
 
 /** The person's copy is the primary calendar's live event with this UID. */
 async function findOwnCopy(api: Pick<GoogleApi, 'get'>, uid: string): Promise<InCalendar | null> {
-  const { items } = await api.get<{ items?: RawEvent[] }>(PRIMARY_EVENTS, { iCalUID: uid })
-  const copy = items?.find((item) => item.status !== 'cancelled')
-  return copy ? ownCopy(copy) : null
+  let pageToken: string | undefined
+  const seenTokens = new Set<string>()
+  do {
+    const page = await api.get<{ items?: RawEvent[]; nextPageToken?: string }>(PRIMARY_EVENTS, {
+      iCalUID: uid,
+      ...(pageToken ? { pageToken } : {}),
+    })
+    const copy = page.items?.find((item) => item.status !== 'cancelled')
+    if (copy) return ownCopy(copy)
+    pageToken = page.nextPageToken
+    if (pageToken && seenTokens.has(pageToken))
+      throw new Error('Calendar returned a repeated page token')
+    if (pageToken) seenTokens.add(pageToken)
+  } while (pageToken)
+  return null
 }
 
 /** The thread's addable events, each with the person's copy when there is one. */

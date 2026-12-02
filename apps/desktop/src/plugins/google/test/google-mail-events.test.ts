@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { importPlan, sharedEventsIn } from '../main/mail-events'
+import { describe, expect, it, vi } from 'vitest'
+import { addMailEvent, importPlan, sharedEventsIn } from '../main/mail-events'
 
 const me = 'ada@example.org'
 
@@ -78,8 +78,77 @@ describe('which calendar events a mail offers to add', () => {
     expect(events[0]!.master!.material.details.location).toBe('New')
   })
 
-  it('skips a part it cannot read', () => {
-    expect(sharedEventsIn([{ source: 'not a calendar', mimeMethod: undefined }], me)).toEqual([])
+  it('skips malformed parts and calendar methods that contradict their MIME declaration', () => {
+    const invalidRecurrence = timed('bad', ['RRULE:FREQ=NOT-A-FREQUENCY'])
+    const valid = timed('good')
+    expect(
+      sharedEventsIn(
+        [
+          { source: ics([valid]), mimeMethod: undefined },
+          { source: ics([timed('conflict')], 'PUBLISH'), mimeMethod: 'CANCEL' },
+          { source: ics([invalidRecurrence]), mimeMethod: undefined },
+          { source: 'not a calendar', mimeMethod: undefined },
+        ],
+        me,
+      ).map(({ uid }) => uid),
+    ).toEqual(['good'])
+  })
+
+  it('keeps moved recurrence exceptions from separate calendar parts', () => {
+    const master = timed('series', ['SEQUENCE:1', 'RRULE:FREQ=WEEKLY;COUNT=4'])
+    const moved = [
+      'UID:series',
+      'SEQUENCE:0',
+      'RECURRENCE-ID:20261217T180000Z',
+      'DTSTART:20261218T180000Z',
+      'DTEND:20261218T200000Z',
+    ]
+    const event = sharedEventsIn(
+      [
+        { source: ics([master]), mimeMethod: undefined },
+        { source: ics([moved]), mimeMethod: undefined },
+      ],
+      me,
+    )[0]!
+    expect(importPlan(event, 'UTC')).toHaveProperty('refusal')
+  })
+})
+
+describe('adding a mail event', () => {
+  it('finds an existing copy on a later Calendar page instead of importing twice', async () => {
+    const source = ics([timed('already-added')])
+    const encoded = Buffer.from(source).toString('base64url')
+    const get = vi.fn(async (url: string, params?: Record<string, unknown>) => {
+      if (url.endsWith('/threads/t1'))
+        return {
+          id: 't1',
+          messages: [
+            {
+              id: 'm1',
+              threadId: 't1',
+              payload: {
+                mimeType: 'text/calendar',
+                body: { data: encoded, size: Buffer.byteLength(source) },
+              },
+            },
+          ],
+        }
+      if (params?.pageToken === undefined) return { items: [], nextPageToken: 'next' }
+      expect(params).toMatchObject({ iCalUID: 'already-added', pageToken: 'next' })
+      return { items: [{ status: 'confirmed', htmlLink: 'https://calendar.google.com/event' }] }
+    })
+    const postJson = vi.fn()
+
+    const result = await addMailEvent(
+      { get, postJson } as never,
+      't1',
+      me,
+      'already-added',
+    )
+
+    expect(result.htmlLink).toBe('https://calendar.google.com/event')
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(postJson).not.toHaveBeenCalled()
   })
 })
 
