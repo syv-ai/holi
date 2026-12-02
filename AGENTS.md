@@ -302,7 +302,9 @@ Gotchas of a fresh checkout or worktree that no file states.
 - Holi edits the stock files in place, and `shadcn add` would overwrite those edits if
   you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section`, `ghost-destructive` and sizes `row`, `field`, `inline`, `media` (document image sizing); `DialogContent`, `PopoverContent`, `HoverCardContent` variant `flush`;
   `DialogContent` `size` (the width of a dialog chosen at runtime, and `tall`, a palette's fixed height that `CommandDialog`'s `size` and `CommandList` fill); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents); the destructive `ContextMenuItem` and `DropdownMenuItem` on the neutral focus fill, not a red tint; `FileType`'s `deck`
-  extension (a community plugin's presentation);
+  extension (a community plugin's presentation), its default `icon` variant (VS Code's Material Icon
+  Theme icons, `file-type-icons.ts`) and its `open` folder; `SidebarGroupAction` `placement="inline"`
+  (a row of header actions) and its brand colour while `aria-pressed`;
   `SidebarMenuButton` variant `fill` and size `rail` (muted, growing under the pointer);
   `SidebarMenuBadge` `placement="rail"` (a brand count on the icon's corner); `SidebarGroupLabel`
   variant `eyebrow`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour);

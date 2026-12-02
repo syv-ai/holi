@@ -10,8 +10,8 @@
  * line numbers. It saves like a note: shortly after the last
  * keystroke, the file whole. A json or yaml file that does not parse is not
  * saved until it does (`syntaxValid`; the editor's own strip says why), so a
- * half-typed settings file never reaches the vault. Its header carries the
- * latest commit and History, the same as a document's (`FileHistoryButton`).
+ * half-typed settings file never reaches the vault. Its header is a
+ * document's: the breadcrumb, the save state and History (`FileHistoryButton`).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fileKind, readableDoc } from '@holi/shared'
@@ -23,6 +23,7 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import { FileTextIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
+import { SaveStatus, type SaveStatusKind } from '@/composites/save-status'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { plainTextExtensions } from '@/editor/extensions'
@@ -57,50 +58,41 @@ const isMdxPath = (path: string) => /\.mdx$/i.test(path)
 
 function FileHeader({
   path,
-  status,
+  saveState,
   editorMode,
   actions,
 }: {
   path: string
-  status?: string
+  saveState?: SaveState
   editorMode?: string
   actions?: ReactNode
 }) {
-  const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : null
   return (
     <ViewHeader>
       <ViewHeaderTitle
+        path={path}
         title={basename(path)}
-        meta={
-          folder === null && status === undefined && editorMode === undefined ? undefined : (
-            <>
-              {folder !== null ? <span className="truncate">{folder}</span> : null}
-              {folder !== null && status !== undefined ? (
-                <span
-                  aria-hidden="true"
-                  className="bg-muted-foreground/40 size-1 shrink-0 rounded-full"
-                />
-              ) : null}
-              {status !== undefined ? (
-                <span aria-live="polite" className="shrink-0">
-                  {status}
-                </span>
-              ) : null}
-              {editorMode !== undefined ? (
-                <Badge variant="secondary" aria-label={`Vim ${editorMode} mode`}>
-                  {editorMode.toUpperCase()}
-                </Badge>
-              ) : null}
-            </>
-          )
+        badge={
+          editorMode !== undefined ? (
+            <Badge variant="secondary" aria-label={`Vim ${editorMode} mode`}>
+              {editorMode.toUpperCase()}
+            </Badge>
+          ) : undefined
         }
       />
-      {actions}
+      {saveState === undefined && actions === undefined ? null : (
+        <div className="flex shrink-0 items-center gap-1">
+          {saveState !== undefined ? (
+            <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={basename(path)} />
+          ) : null}
+          {actions}
+        </div>
+      )}
     </ViewHeader>
   )
 }
 
-type SaveState = 'saved' | 'saving' | 'held' | 'error'
+type SaveState = SaveStatusKind
 
 /** How long after the last keystroke a text file is written. */
 const SAVE_DELAY_MS = 600
@@ -549,7 +541,7 @@ function TextFileView({
     <div className="flex min-h-0 flex-1 flex-col">
       <FileHeader
         path={path}
-        status={ready ? SAVE_LABEL[saveState] : undefined}
+        saveState={ready ? saveState : undefined}
         editorMode={vimMode || undefined}
         actions={<FileHistoryButton path={path} visible={visible} />}
       />
