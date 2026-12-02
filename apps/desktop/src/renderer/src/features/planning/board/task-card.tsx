@@ -153,11 +153,11 @@ function TaskItem({
               size="inline"
               onClick={() => context.onOpenTask(task.path)}
               className={cn(
-                'hover:text-primary min-w-0 text-start leading-5 font-medium',
+                'hover:text-primary min-w-0 shrink text-start leading-5 font-medium',
                 isDone && 'text-muted-foreground',
               )}
             >
-              <span className="line-clamp-2">{task.title}</span>
+              <span className="line-clamp-2 break-words whitespace-normal">{task.title}</span>
             </Button>
             <PrivateMark path={task.path} className="mt-0.5 ms-auto" />
           </div>
