@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { markRead, unreadAfterPull, unreadFolders, type PulledCommit } from '../src/unread'
+import {
+  markRead,
+  reconcileUnread,
+  unreadAfterPull,
+  unreadFolders,
+  type PulledCommit,
+} from '../src/unread'
 
 const ME = ['ada@syv.ai']
 const theirs = (...files: PulledCommit['files']): PulledCommit => ({ author: 'bo@syv.ai', files })
@@ -41,6 +47,18 @@ describe('unreadAfterPull', () => {
 describe('markRead', () => {
   it('clears what was shown and keeps the rest', () => {
     expect(markRead(['a.md', 'b.md'], ['a.md', 'c.md'])).toEqual(['b.md'])
+  })
+})
+
+describe('reconcileUnread', () => {
+  it('carries marks through local moves and drops local deletions without marking edits', () => {
+    expect(
+      reconcileUnread(['a.md', 'folder/b.md', 'c.md'], [
+        { kind: 'renamed', from: 'a.md', path: 'folder/a.md' },
+        { kind: 'deleted', path: 'c.md' },
+        { kind: 'changed', path: 'folder/b.md' },
+      ]),
+    ).toEqual(['folder/a.md', 'folder/b.md'])
   })
 })
 

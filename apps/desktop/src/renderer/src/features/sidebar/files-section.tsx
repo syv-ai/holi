@@ -1163,6 +1163,13 @@ export function FilesSection({
                       aria-current={
                         tabKey(tabForPath(item.getId())) === activeId ? 'page' : undefined
                       }
+                      aria-label={`${displayName(item)}${
+                        unread.has(item.getId())
+                          ? ', unread, changed since you last looked'
+                          : !item.isExpanded() && unreadUnder.has(item.getId())
+                            ? ', contains unread changes'
+                            : ''
+                      }`}
                       onContextMenu={() => setMenuTarget(item.getId())}
                       {...tabDrag(
                         item.isFolder() && !browsable.has(item.getId())

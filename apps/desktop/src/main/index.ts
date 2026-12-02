@@ -636,7 +636,17 @@ async function main(): Promise<void> {
       void Promise.all([pulledCommits(root, from, to), myEmails(root, session.viewer ?? null)])
         .then(([commits, mine]) =>
           unread.update(remote, (paths) =>
-            unreadAfterPull(paths, commits, mine, uiReports.get(remote).shownPaths),
+            unreadAfterPull(
+              paths,
+              commits,
+              mine,
+              mainWindow !== null &&
+                !mainWindow.isDestroyed() &&
+                mainWindow.isVisible() &&
+                plugins.displayed() === remote
+                ? uiReports.get(remote).shownPaths
+                : [],
+            ),
           ),
         )
         .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
@@ -1058,6 +1068,7 @@ async function main(): Promise<void> {
         .catch((err) => console.error('[unread] mark read:', err))
     },
     unread,
+    onUnreadChanged: (remote, paths) => send('vault:unread', { remote, paths }),
     registry,
     session,
     mdxTrust,

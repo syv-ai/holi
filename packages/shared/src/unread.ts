@@ -56,6 +56,27 @@ export function markRead(unread: readonly string[], paths: readonly string[]): s
   return unread.filter((path) => !seen.has(path))
 }
 
+/** Apply local moves and deletions to unread paths without marking edits unread. */
+export function reconcileUnread(
+  unread: readonly string[],
+  changes: readonly PulledFileChange[],
+): string[] {
+  const moved = new Map(
+    changes
+      .filter((change): change is Extract<PulledFileChange, { kind: 'renamed' }> =>
+        change.kind === 'renamed',
+      )
+      .map(({ from, path }) => [from, path]),
+  )
+  const deleted = new Set(
+    changes.filter((change) => change.kind === 'deleted').map((change) => change.path),
+  )
+  return [...new Set(unread.flatMap((path) => {
+    if (deleted.has(path)) return []
+    return [moved.get(path) ?? path]
+  }))].sort()
+}
+
 /** Every folder above an unread file: a closed folder shows that something
  *  inside it is unread. The vault root (`''`) is not a folder row. */
 export function unreadFolders(unread: Iterable<string>): Set<string> {

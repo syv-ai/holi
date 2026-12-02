@@ -33,6 +33,7 @@ import {
   MEMORY_INDEX,
   isHiddenPath,
   isSecretPath,
+  reconcileUnread,
   SCRATCHPAD_PATH,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
@@ -291,6 +292,8 @@ export interface RouterDeps {
   /** The file tree's unread marks (`vault/unread.ts`). Optional: absent, as in
    *  tests, every file reads as read. */
   unread?: Unread
+  /** Publish changed unread paths to the renderer after local file operations. */
+  onUnreadChanged?: (remote: string, paths: string[]) => void
   /** Updating Holi itself (`updates/updater.ts`). Optional: absent, as in
    *  tests, the app reads as a build that cannot update. */
   updates?: Omit<Updater, 'dispose'>
@@ -462,6 +465,13 @@ const ACTIVITY_FILES = 5
 export function createRouter(deps: RouterDeps) {
   const now = deps.now ?? (() => new Date().toISOString())
   const today = deps.today ?? (() => localDate(new Date()))
+  const reconcileUnreadFor = async (
+    remote: string,
+    changes: Parameters<typeof reconcileUnread>[1],
+  ): Promise<void> => {
+    const paths = await deps.unread?.update(remote, (unread) => reconcileUnread(unread, changes))
+    if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(remote, paths)
+  }
   let vaultOpenRevision = 0
   let completedVaultOpenRevision = 0
   // One token per live ownership context, shared by split source views. Never
@@ -1205,7 +1215,8 @@ export function createRouter(deps: RouterDeps) {
 
     /** Mark every file in the vault read. */
     markAllRead: t.procedure.input(fields({ remote: 'string' })).mutation(async ({ input }) => {
-      await deps.unread?.update(input.remote, () => [])
+      const paths = await deps.unread?.update(input.remote, () => [])
+      if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(input.remote, paths)
     }),
 
     /** Show a vault file in Finder, Explorer or the file manager. */
@@ -1693,7 +1704,11 @@ export function createRouter(deps: RouterDeps) {
         }
         mdxDiagnostics.invalidatePath(input.remote, from)
         mdxDiagnostics.invalidatePath(input.remote, to)
-        return renameNote(root, from, to, { localLinksOnly: input.localLinksOnly === true })
+        const result = await renameNote(root, from, to, {
+          localLinksOnly: input.localLinksOnly === true,
+        })
+        await reconcileUnreadFor(input.remote, [{ kind: 'renamed', from, path: to }])
+        return result
       }),
 
     // Batch move: one commit-pair from the renderer, one single-pass link
@@ -1730,6 +1745,10 @@ export function createRouter(deps: RouterDeps) {
         }
         const { rewritten } = await moveNotes(root, input.moves)
         for (const f of input.folders) await carryFolder(root, safe(f.from), safe(f.to))
+        await reconcileUnreadFor(
+          input.remote,
+          movedSources.map(({ from, to }) => ({ kind: 'renamed' as const, from, path: to })),
+        )
         return { rewritten }
       }),
 
@@ -1770,6 +1789,10 @@ export function createRouter(deps: RouterDeps) {
         for (const rel of rels) await removeDocFile(root, rel)
       })
       for (const f of input.folders) await pruneEmptiedFolder(root, safe(f))
+      await reconcileUnreadFor(
+        input.remote,
+        rels.map((path) => ({ kind: 'deleted' as const, path })),
+      )
       return { ok: true as const }
     }),
 
