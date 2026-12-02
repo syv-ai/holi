@@ -29,7 +29,6 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/component
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
@@ -61,6 +60,8 @@ import {
 import { canMoveInto } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
+import { openingBeside } from '@/state/alt-open'
+import { canStartConversationAtom, startSessionWithFilesAtom } from '@/state/agents-slots'
 import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -164,6 +165,8 @@ export function FilesSection({
   const openDialog = useSetAtom(openDialogAtom)
   const vaultAppOffer = useAtomValue(vaultAppOfferAtom)
   const startVaultApp = useSetAtom(startVaultAppAtom)
+  const canStartSession = useAtomValue(canStartConversationAtom)
+  const startSession = useSetAtom(startSessionWithFilesAtom)
   const openTab = useSetAtom(openTabAtom)
   /** The tab a row opens as: a plugin's folder document (a deck) is its
    *  surface, so the row, its drag and its highlight all go by that. */
@@ -622,17 +625,24 @@ export function FilesSection({
     { catchUp: true },
   )
 
-  /** A deck's row: its chevron expands it, the rest opens it, where the
-   *  tree's own press would do both. */
+  /** ⌘-, ⌃- or ⌥-click opens the row beside what is in front. A deck's row:
+   *  its chevron expands it, the rest opens it, where the tree's own press
+   *  would do both. */
   function onLabelClick(item: ItemInstance<TreeItemData>, event: MouseEvent<HTMLElement>) {
     const path = item.getId()
     const openable = !item.isFolder() || browsable.has(path)
-    const primaryModifier = event.metaKey || event.ctrlKey
-    if (openable && !event.shiftKey && primaryModifier) {
+    const beside = !event.shiftKey && (event.metaKey || event.ctrlKey || event.altKey)
+    if (openable && beside) {
+      // Spent here, so the tree's own open that follows is a plain one and
+      // finds the view where this put it.
+      if (event.altKey) openingBeside()
       event.preventDefault()
       item.setFocused()
       tree.updateDomFocus()
-      openTab(tabForPath(path), { beside: true })
+      // A view is open once: the file in front has no pane to move to, and
+      // a split of it would put a New tab beside it instead.
+      const tab = tabForPath(path)
+      if (tabKey(tab) !== activeId) openTab(tab, { beside: true })
       return
     }
     if (!browsable.has(path) || event.shiftKey || event.metaKey || event.ctrlKey) return
@@ -785,6 +795,14 @@ export function FilesSection({
     land([id])
   }
 
+  /** What a session started from a row takes as its context: the whole
+   *  selection when the row is part of it, else that row. */
+  function sessionFiles(id: string) {
+    const item = tree.getItemInstance(id)
+    const rows = item.isSelected() ? tree.getSelectedItems() : [item]
+    return rows.map((row) => ({ path: row.getId(), folder: row.isFolder() }))
+  }
+
   /** The actions on one row: what right-click on it, or ⋯ with it focused, offers. */
   function rowActionsOf(id: string): MenuAction[] {
     return rowActions({
@@ -793,6 +811,7 @@ export function FilesSection({
       remote: files.remote,
       vaultApp: vaultAppOffer,
       heldBack: heldBack.some((file) => file.path === id),
+      session: canStartSession ? sessionFiles(id).length : 0,
       pluginActions: pluginRowActions({
         id,
         remote: files.remote,
@@ -802,6 +821,7 @@ export function FilesSection({
       }),
       on: {
         openBeside: (path) => openTab(tabForPath(path), { beside: true }),
+        startSession: (path) => void startSession(sessionFiles(path)),
         reveal: (path) => {
           const remote = files.remote
           if (remote !== null)
@@ -948,95 +968,109 @@ export function FilesSection({
   }
 
   const empty = (data[ROOT_ID]?.children.length ?? 0) === 0
-  // The row the ⋯ menu acts on: the one picked in the tree, never the
-  // first row headless-tree focuses by default.
+  // Where the header's New items make things: beside the row picked in the
+  // tree, never the first row headless-tree focuses by default. What acts on
+  // a row itself is in that row's context menu only.
   const focused = empty ? null : (tree.getSelectedItems()[0] ?? null)
+  const vaultScope =
+    subscriptionData?.remote === files.remote
+      ? subscriptionData.scopes.find((scope) => scope.path === '')
+      : undefined
+  const vaultSubscribed = vaultScope?.explicit === true
+  const vaultTip = vaultSubscribed
+    ? {
+        title: 'Subscribed to this vault',
+        body:
+          vaultScope.baseline === null
+            ? 'Holi starts tracking what others change here once it has recorded where you are.'
+            : 'Holi is tracking what others change here since you subscribed.',
+      }
+    : {
+        title: 'Subscribe to this vault',
+        body: 'Track what others change here from now on.',
+      }
 
   return (
     <SidebarGroup className="min-h-0 flex-1">
-      <SidebarGroupLabel>Files</SidebarGroupLabel>
-      {files.remote !== null && subscriptionData?.remote === files.remote ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <SidebarGroupAction
-              className="right-28"
-              aria-label={
-                subscriptionData.scopes.find((scope) => scope.path === '')?.explicit
-                  ? subscriptionData.scopes.find((scope) => scope.path === '')?.baseline === null
-                    ? 'Unsubscribe this vault (starting revision pending)'
-                    : 'Unsubscribe this vault'
-                  : 'Subscribe this vault'
-              }
-              disabled={subscriptionData.pending !== null || subscriptionData.loading}
-              onClick={() => void toggleSubscription('')}
-            >
-              {subscriptionData.scopes.find((scope) => scope.path === '')?.explicit ? (
-                <BellRingIcon aria-hidden="true" />
-              ) : (
-                <BellIcon aria-hidden="true" />
-              )}
-            </SidebarGroupAction>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {subscriptionData.scopes.find((scope) => scope.path === '')?.explicit
-              ? subscriptionData.scopes.find((scope) => scope.path === '')?.baseline === null
-                ? 'Unsubscribe this vault · starting revision pending'
-                : 'Unsubscribe this vault'
-              : 'Subscribe this vault'}
-          </TooltipContent>
-        </Tooltip>
-      ) : null}
-      {/* What to add sits beside the menu, where the section's actions are,
-          made where the ⋯ menu's New items make it. */}
-      <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
+      <div className="flex items-center">
+        <SidebarGroupLabel>Files</SidebarGroupLabel>
+        <div className="ms-auto flex items-center gap-1">
+          {files.remote !== null && subscriptionData?.remote === files.remote ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <SidebarGroupAction
+                  placement="inline"
+                  aria-label={
+                    vaultSubscribed
+                      ? vaultScope.baseline === null
+                        ? 'Unsubscribe this vault (starting revision pending)'
+                        : 'Unsubscribe this vault'
+                      : 'Subscribe this vault'
+                  }
+                  aria-pressed={vaultSubscribed}
+                  disabled={subscriptionData.pending !== null || subscriptionData.loading}
+                  onClick={() => void toggleSubscription('')}
+                >
+                  {vaultSubscribed ? (
+                    <BellRingIcon aria-hidden="true" />
+                  ) : (
+                    <BellIcon aria-hidden="true" />
+                  )}
+                </SidebarGroupAction>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                title={vaultTip.title}
+                body={vaultTip.body}
+                aria-label={`${vaultTip.title}. ${vaultTip.body}`}
+              />
+            </Tooltip>
+          ) : null}
+          {/* What to add sits beside the menu, where the section's actions are,
+              made where the ⋯ menu's New items make it. */}
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuTrigger asChild>
+                  <SidebarGroupAction placement="inline">
+                    <PlusIcon aria-hidden="true" />
+                    <span className="sr-only">New</span>
+                  </SidebarGroupAction>
+                </DropdownMenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
+              <DropdownMenuActions actions={newActionsOf(focused?.getId() ?? null)} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <SidebarGroupAction placement="inline" aria-label="Search" onClick={onOpenSearch}>
+                <SearchIcon aria-hidden="true" />
+              </SidebarGroupAction>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Search</TooltipContent>
+          </Tooltip>
+          <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <SidebarGroupAction className="right-18">
-                <PlusIcon aria-hidden="true" />
-                <span className="sr-only">New</span>
+              <SidebarGroupAction placement="inline">
+                <EllipsisIcon aria-hidden="true" />
+                <span className="sr-only">More file actions</span>
               </SidebarGroupAction>
             </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">New</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
-          <DropdownMenuActions actions={newActionsOf(focused?.getId() ?? null)} />
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <SidebarGroupAction className="right-9" aria-label="Search" onClick={onOpenSearch}>
-            <SearchIcon aria-hidden="true" />
-          </SidebarGroupAction>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">Search</TooltipContent>
-      </Tooltip>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <SidebarGroupAction>
-            <EllipsisIcon aria-hidden="true" />
-            <span className="sr-only">More file actions</span>
-          </SidebarGroupAction>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
-          {focused ? (
-            <>
-              <DropdownMenuLabel className="text-muted-foreground truncate text-xs font-normal">
-                {focused.getItemName()}
-              </DropdownMenuLabel>
-              <DropdownMenuActions actions={rowActionsOf(focused.getId())} />
-            </>
-          ) : null}
-          <DropdownMenuActions
-            actions={[
-              ...newActionsOf(focused?.getId() ?? null),
-              { kind: 'separator' },
-              ...viewMenu,
-            ]}
-          />
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
+              <DropdownMenuActions
+                actions={[
+                  ...newActionsOf(focused?.getId() ?? null),
+                  { kind: 'separator' },
+                  ...viewMenu,
+                ]}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
 
       {subscriptionData?.remote === files.remote &&
       subscriptionData.loading &&
@@ -1057,7 +1091,6 @@ export function FilesSection({
           </Button>
         </div>
       ) : null}
-      {/* The rows fade out at the tree's foot (the mask below). */}
       <div className="relative flex min-h-24 flex-1 flex-col">
         <ContextMenu>
           <ContextMenuTrigger asChild>
@@ -1081,10 +1114,12 @@ export function FilesSection({
                 const row = (event.target as Element).closest('[data-slot=tree-item]')
                 if (!row) setMenuTarget(null)
               }}
-              // Rows fade out toward the foot; at the end of the list the
-              // bottom padding lifts the last row clear of the fade.
+              // Rows fade out under either edge while there is more to
+              // scroll that way (scroll-fade-y's fade is at most 2.5rem, so a
+              // row scrolled into view lands clear of it), and run to the
+              // edge the tree scrolls in.
               className={cn(
-                'fade-foot relative min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-md pe-5 pb-12 scroll-pb-12 motion-respond',
+                'relative min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-md scroll-py-10 motion-respond supports-[animation-timeline:scroll()]:scroll-fade-y',
                 'data-dropping:bg-foreground/5 data-dropping:ring-ring/50 data-dropping:ring-1',
               )}
             >

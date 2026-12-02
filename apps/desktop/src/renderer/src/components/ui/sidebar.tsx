@@ -399,8 +399,14 @@ function SidebarGroupLabel({
 function SidebarGroupAction({
   className,
   asChild = false,
+  placement = "corner",
   ...props
-}: React.ComponentProps<"button"> & { asChild?: boolean }) {
+}: React.ComponentProps<"button"> & {
+  asChild?: boolean
+  // Holi: `inline` sits in a row of the group's actions beside its label,
+  // spaced by the row's gap, where `corner` pins the one action to the corner.
+  placement?: "corner" | "inline"
+}) {
   const Comp = asChild ? Slot.Root : "button"
 
   return (
@@ -408,7 +414,10 @@ function SidebarGroupAction({
       data-slot="sidebar-group-action"
       data-sidebar="group-action"
       className={cn(
-        "absolute top-3.5 right-3 flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground ring-sidebar-ring outline-hidden transition-transform group-data-[collapsible=icon]:hidden after:absolute after:-inset-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 md:after:hidden [&>svg]:size-4 [&>svg]:shrink-0",
+        "relative flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground ring-sidebar-ring outline-hidden transition-transform group-data-[collapsible=icon]:hidden after:absolute after:-inset-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 md:after:hidden [&>svg]:size-4 [&>svg]:shrink-0",
+        placement === "corner" && "absolute top-3.5 right-3",
+        // Holi: a toggle that is on (`aria-pressed`) takes the brand.
+        "aria-pressed:text-brand",
         className
       )}
       {...props}

@@ -5,7 +5,7 @@
  * lands in the view.
  */
 import { atom } from 'jotai'
-import type { AgentProviderId } from '@holi/shared'
+import { fileKind, type AgentProviderId } from '@holi/shared'
 import {
   activeRemoteAtom,
   appModeAtom,
@@ -23,10 +23,12 @@ import { toast } from 'sonner'
 /** What an ask opens with for each thing it is about. An app is named by its
  *  folder, which the agent reads itself, in the clone, with its own
  *  permissions; a passage is quoted, as context for the conversation rather
- *  than something to change.
+ *  than something to change; files are listed by path, with the ones the
+ *  agent has to extract named, and the ask that it find out what to do.
  * @public exported for its test
  */
 export function contextLine(item: ConversationContext): string {
+  if (item.kind === 'files') return filesContext(item.files)
   if (item.kind === 'passage') {
     return [
       `This is about a passage I selected in ${item.path}. It is context for our conversation, not a request to change the document:`,
@@ -37,6 +39,41 @@ export function contextLine(item: ConversationContext): string {
     ].join('\n')
   }
   return `This is about the vault app "${item.name}", the folder ${item.path} (its page is index.html, its manifest app.yaml).`
+}
+
+type ContextFile = Extract<ConversationContext, { kind: 'files' }>['files'][number]
+
+/** Files Holi does not read as text (PDFs, images, office documents): the
+ *  agent opens them with its own tools, which read a PDF natively. */
+function isBinary(path: string): boolean {
+  const kind = fileKind(path)
+  return kind === 'pdf' || kind === 'image' || kind === 'doc'
+}
+
+/** Files and folders a session starts with: their paths, a folder marked to
+ *  look inside, which of them are binary, and the ask. Holi converts nothing;
+ *  the agent reads each in the clone, with its own permissions. */
+function filesContext(files: readonly ContextFile[]): string {
+  const named = (file: ContextFile) =>
+    file.folder ? `${file.path}/ (a folder: look inside)` : file.path
+  const binary = files
+    .filter((file) => !file.folder && isBinary(file.path))
+    .map((file) => file.path)
+  const one = files.length === 1 ? files[0] : undefined
+  const these = one === undefined ? 'these files' : one.folder ? 'this folder' : 'this file'
+  return [
+    one === undefined
+      ? [`${files.length} files in the vault:`, ...files.map((file) => `- ${named(file)}`)].join(
+          '\n',
+        )
+      : `${one.folder ? 'A folder' : 'A file'} in the vault: ${named(one)}`,
+    ...(binary.length === 0
+      ? []
+      : [
+          `Binary, so extract ${binary.length === 1 ? 'it' : 'them'} with your own tools (read a PDF directly): ${binary.join(', ')}`,
+        ]),
+    `[the user started this session with ${these} as context. Ask what to do with it, the user will instruct. Briefly list 1-2 ideas]`,
+  ].join('\n\n')
 }
 
 /**
@@ -92,15 +129,17 @@ export const startViewSessionAtom = atom(
 
 /**
  * The Agents slot's `start` (the command menu's Ask the agent, an app card's
- * Ask about this app): a new session in the default agent whose first turn
- * is the text, its context named ahead of it. With only context, the context
- * goes in unsent, for the person to finish the ask.
+ * Ask about this app, a file's Start session with this context): a new
+ * session in the default agent whose first turn is the text, its context
+ * named ahead of it. With only context, the context goes in unsent, for the
+ * person to finish the ask, unless it is files, which carry their own ask.
  */
 export const startConversationViewAtom = atom(
   null,
   async (get, set, start: ConversationStart): Promise<AgentResult> => {
     const beside = start.beside ? { beside: true } : {}
-    if (start.text.trim() !== '') {
+    const asks = start.context?.some((item) => item.kind === 'files') ?? false
+    if (asks || start.text.trim() !== '') {
       const res = await set(startViewSessionAtom, {
         prompt: withContext(start.text, start.context),
         ...beside,

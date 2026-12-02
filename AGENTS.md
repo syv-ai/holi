@@ -304,6 +304,10 @@ Gotchas of a fresh checkout or worktree that no file states.
   `DialogContent` `size` (the width of a dialog chosen at runtime); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents); `FileType`'s `deck`
   extension (a community plugin's presentation);
   `SidebarMenuButton` variant `fill` and size `rail`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour);
+  extension (a community plugin's presentation), its default `icon` variant (VS Code's Material Icon
+  Theme icons, `file-type-icons.ts`) and its `open` folder; `SidebarGroupAction` `placement="inline"`
+  (a row of header actions) and its brand colour while `aria-pressed`;
+  `SidebarMenuButton` variant `fill` and size `rail`; `Avatar` `shape="square"`;
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab`, `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `ResizableHandle` variant `primary`
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
   `TooltipContent`'s rich form (`title`, `shortcut`, `body`) and its `text-sm` padding;
