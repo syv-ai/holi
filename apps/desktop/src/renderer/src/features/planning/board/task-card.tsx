@@ -157,7 +157,7 @@ function TaskItem({
                 isDone && 'text-muted-foreground',
               )}
             >
-              <span className="line-clamp-2 break-words whitespace-normal">{task.title}</span>
+              <span className="break-words whitespace-normal">{task.title}</span>
             </Button>
             <PrivateMark path={task.path} className="mt-0.5 ms-auto" />
           </div>
