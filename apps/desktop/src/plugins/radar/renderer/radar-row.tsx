@@ -1,9 +1,9 @@
 /**
  * One item of Radar: where it came from, what it is, why it stands where it
- * does, and what the person can do about it. On its card, opening it where
- * it lives sits in the top corner; along the bottom, closing it with a note
- * on the left, and on the right sending it to an agent, snoozing it, the
- * rest in a menu, and Done last. Done, snooze and drop say so in a toast
+ * does, and what the person can do about it. Along its card's bottom,
+ * closing it with a note on the left, and on the right opening it where it
+ * lives, sending it to an agent, snoozing it, the rest in a menu, and Done
+ * last. Done, snooze and drop say so in a toast
  * with Undo.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
@@ -246,24 +246,12 @@ function CaseMenu({ item }: { item: RadarItem }): React.JSX.Element | null {
   )
 }
 
-/** How urgent it is, who it is between, and the cases it serves. */
-function useTags(item: RadarItem): {
-  badges: ReturnType<typeof badgesOf>
-  cases: ReturnType<typeof useCasesOf>
-} {
+/** How urgent it is, who it is between, and the cases it serves, in a row
+ *  of their own. Null when it has none. */
+function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
   const now = useNow(60_000)
-  return { badges: badgesOf(item, now), cases: useCasesOf(item) }
-}
-
-/** An item's tags in a row of their own; on a card, `end` beside them in
- *  the top corner. Null when it has none. */
-function Badges({
-  tags: { badges, cases },
-  end,
-}: {
-  tags: ReturnType<typeof useTags>
-  end?: React.ReactNode
-}): React.JSX.Element | null {
+  const badges = badgesOf(item, now)
+  const cases = useCasesOf(item)
   if (badges.length === 0 && cases.length === 0) return null
   return (
     <ItemHeader>
@@ -275,7 +263,6 @@ function Badges({
         ))}
         <CaseTags cases={cases} />
       </div>
-      {end}
     </ItemHeader>
   )
 }
@@ -292,26 +279,19 @@ function subline(item: RadarItem): string {
 /** Open an item where it lives: the mail, the invite, the page, the note,
  *  the conversation, its Dash task; for a chase, a message to whom it waits
  *  on. Null when it has no place of its own. */
-export function OpenButton({
-  item,
-  size,
-}: {
-  item: RadarItem
-  /** `icon-xs` in a card's corner, so it adds no height to the row it is in. */
-  size?: 'icon-xs'
-}): React.JSX.Element | null {
+export function OpenButton({ item }: { item: RadarItem }): React.JSX.Element | null {
   const startDash = useStartDash()
   const where = useOpenItem()(item)
   if (where !== null) {
     return (
-      <IconButton label={where.label} size={size} onClick={where.open}>
+      <IconButton label={where.label} onClick={where.open}>
         {where.write ? <Mail aria-hidden /> : <ArrowUpRight aria-hidden />}
       </IconButton>
     )
   }
   if (item.kind !== 'dash-task') return null
   return (
-    <IconButton label="Open in Dash" size={size} onClick={() => void startDash(item)}>
+    <IconButton label="Open in Dash" onClick={() => void startDash(item)}>
       <ArrowUpRight aria-hidden />
     </IconButton>
   )
@@ -399,7 +379,6 @@ export function RadarRow({
 }): React.JSX.Element {
   const show = useSetAtom(shownItemAtom)
   const startDash = useStartDash()
-  const tags = useTags(item)
   const actions = <ItemActionBar item={item} />
   const dash = item.dash !== undefined && (
     <DashStatus dash={item.dash} onOpen={() => void startDash(item)} />
@@ -413,13 +392,9 @@ export function RadarRow({
     <Pin aria-label="Pinned" className="size-3 shrink-0 text-muted-foreground" />
   )
   if (card) {
-    // Open sits in the card's top corner: at the end of its tags, or beside
-    // its title when it has none, never on a row of its own.
-    const open = <OpenButton item={item} size="icon-xs" />
-    const tagged = tags.badges.length > 0 || tags.cases.length > 0
     return (
       <Item variant="outline" size="sm" role="listitem">
-        <Badges tags={tags} end={open} />
+        <Badges item={item} />
         {media}
         <ItemContent className="min-w-0">
           <ItemTitle className="w-full">
@@ -438,17 +413,19 @@ export function RadarRow({
           <ItemDescription>{subline(item)}</ItemDescription>
           {dash}
         </ItemContent>
-        {!tagged && <ItemActions className="self-start">{open}</ItemActions>}
         <ItemFooter>
           <CloseWithNote item={item} />
-          <ItemActions>{actions}</ItemActions>
+          <ItemActions>
+            <OpenButton item={item} />
+            {actions}
+          </ItemActions>
         </ItemFooter>
       </Item>
     )
   }
   return (
     <Item size="sm" role="listitem">
-      <Badges tags={tags} />
+      <Badges item={item} />
       {media}
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full">

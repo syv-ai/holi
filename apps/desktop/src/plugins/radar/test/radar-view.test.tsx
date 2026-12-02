@@ -721,36 +721,29 @@ test('Sent to the Claude app, the prompt is written into a new chat there, and t
   expect(screen.getByRole('radio', { name: 'The Claude app' })).toBeChecked()
 })
 
-test('A card opens in its top corner, closes with a note bottom left, and has Done last', () => {
-  const url = 'https://github.com/syv/holi/pull/1'
+test('A card has its actions along the bottom: a note on the left, open first and Done last on the right', () => {
   const p = payload({
-    now: [
-      item('a', { project: 'Holi', url }),
-      item('b', { project: 'Holi', url, tier: 1, title: 'Urgent one' }),
-    ],
+    now: [item('a', { project: 'Holi', url: 'https://github.com/syv/holi/pull/1' })],
   })
   render(
     <Provider store={store(p, 'overview', 'project')}>
       <RadarView />
     </Provider>,
   )
-  const cards = within(screen.getByRole('region', { name: 'Holi' })).getAllByRole('listitem')
-  const tagged = cards.find((c) => c.textContent?.includes('Urgent one'))
-  const plain = cards.find((c) => c !== tagged)
-  // With no tags it sits beside the title, not on a row of its own.
-  expect(plain!.querySelector('[data-slot="item-header"]')).toBeNull()
-  const beside = plain!.querySelector<HTMLElement>('[data-slot="item-actions"]')!
-  expect(within(beside).getByRole('button', { name: 'Open in your browser' })).toBeInTheDocument()
-  // With tags it ends their row.
-  const head = tagged!.querySelector<HTMLElement>('[data-slot="item-header"]')!
-  expect(within(head).getByText('Urgent')).toBeInTheDocument()
-  expect(within(head).getByRole('button', { name: 'Open in your browser' })).toBeInTheDocument()
-  const foot = plain!.querySelector<HTMLElement>('[data-slot="item-footer"]')!
+  const card = within(screen.getByRole('region', { name: 'Holi' })).getByRole('listitem')
+  const foot = card.querySelector<HTMLElement>('[data-slot="item-footer"]')!
   expect(
     within(foot)
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label')),
-  ).toEqual(['Close with a note', 'Send to an agent', 'Snooze', 'More', 'Done'])
+  ).toEqual([
+    'Close with a note',
+    'Open in your browser',
+    'Send to an agent',
+    'Snooze',
+    'More',
+    'Done',
+  ])
 })
 
 test('An item says what its Dash task does, with its question, and opens it in one click', async () => {

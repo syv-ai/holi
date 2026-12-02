@@ -497,8 +497,8 @@ of its own, so the conversation goes on there, not in Radar.
   where the person is signed in; a conversation's card the conversation itself, through
   `radar.conversation`: its Dash task in Dash when it is linked to one or Dash has one on its
   branch, otherwise the Claude app on the session (`claude://resume?session=<id>`, which takes in a
-  session that ran in a terminal), never an agent of Holi's), in the card's top corner; along its
-  bottom, Close with a note on the left, and on the right Send to an agent, Snooze (3 hours,
+  session that ran in a terminal), never an agent of Holi's). Along the card's bottom, Close with a
+  note on the left, and on the right that open, Send to an agent, Snooze (3 hours,
   tomorrow, Monday, next week), a menu with Focus on this, Move to project, Add to case, Pin and
   Drop ("not mine"), and Done last; the sheet's footer has the same. Done, Snooze and Drop each
   offer Undo. Done ticks a note's checkbox or completes a task file;
