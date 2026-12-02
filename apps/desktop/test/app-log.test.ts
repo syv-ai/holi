@@ -4,7 +4,12 @@
  * credentials as it is written.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { captureConsole, createAppLog, rendererLevel } from '../src/main/logs/app-log'
+import {
+  captureConsole,
+  createAppLog,
+  formatAppLogDiagnostic,
+  rendererLevel,
+} from '../src/main/logs/app-log'
 
 const AT = '2026-10-24T10:00:00.000Z'
 
@@ -81,20 +86,110 @@ describe('console capture', () => {
     return { debug: vi.fn(), log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
   }
 
-  it('still prints, keeps a copy at the right level, and undoes', () => {
+  it('still prints original arguments with the original binding and undoes', () => {
     const target = fakeConsole()
+    const originalArgs = ['[vaults] could not push %s:', 'o/r', new Error('offline')]
+    let forwarded: { receiver: unknown; args: unknown[] } | undefined
+    target.error = function (this: unknown, ...args: unknown[]) {
+      forwarded = { receiver: this, args }
+    } as typeof target.error
     const printed = target.error
     const log = createAppLog()
     const undo = captureConsole(log, target)
-    target.error('[vaults] could not push %s:', 'o/r', new Error('offline'))
+    target.error(...originalArgs)
     target.log('started')
-    expect(printed).toHaveBeenCalledOnce()
+    expect(forwarded).toEqual({ receiver: target, args: originalArgs })
     expect(log.entries().map((e) => [e.level, e.scope, e.message])).toEqual([
       ['error', 'vaults', 'could not push o/r: Error: offline'],
       ['info', undefined, 'started'],
     ])
     undo()
     expect(target.error).toBe(printed)
+  })
+
+  it('keeps nested aggregate and causal errors past a large ancestor stack', () => {
+    const previousLimit = Error.stackTraceLimit
+    Error.stackTraceLimit = 1000
+    const makeOuter = (depth: number): Error =>
+      depth === 0
+        ? new Error('outer', {
+            cause: new AggregateError(
+              [new Error('sibling diagnostic'), new Error('leaf diagnostic')],
+              'nested',
+            ),
+          })
+        : makeOuter(depth - 1)
+    const outer = makeOuter(500)
+    Error.stackTraceLimit = previousLimit
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+
+    target.error(outer)
+
+    const output = log
+      .entries()
+      .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
+      .join('\n')
+    expect(output).toContain('leaf diagnostic')
+    expect(output).toContain('sibling diagnostic')
+  })
+
+  it('exposes bounded diagnostics for cycles, wide aggregates, and primitive causes', () => {
+    const cycle = new Error('cycle root')
+    ;(cycle as Error & { cause?: unknown }).cause = cycle
+    const wide = new AggregateError(
+      Array.from({ length: 30 }, (_, index) => new Error(`child ${index}`)),
+      'wide',
+    )
+    const primitive = new Error('primitive cause', { cause: 'network unavailable' })
+    let deep = new Error('deep leaf')
+    for (let index = 0; index < 12; index++) deep = new Error(`level ${index}`, { cause: deep })
+
+    const cyclicText = formatAppLogDiagnostic(cycle)
+    const wideText = formatAppLogDiagnostic(wide)
+    const deepText = formatAppLogDiagnostic(deep)
+    const primitiveText = formatAppLogDiagnostic(primitive)
+
+    expect(cyclicText).toContain('[cycle]')
+    expect(wideText).toContain('[error diagnostics truncated]')
+    expect(wideText.length).toBeLessThanOrEqual(8000)
+    expect(deepText).toContain('[error diagnostics truncated]')
+    expect(primitiveText).toContain('network unavailable')
+  })
+
+  it('scrubs nested messages, codes, and stacks before storing a bounded diagnostic', () => {
+    const nearLimit = formatAppLogDiagnostic(
+      `${'x'.repeat(7985)} PASSWORD=${'edgeSecret'.repeat(4)}`,
+    )
+    expect(nearLimit).toContain('PASSWORD=***')
+    expect(nearLimit).not.toContain('edgeSecret')
+    expect(nearLimit.length).toBeLessThanOrEqual(8000)
+
+    const cause = new Error('PASSWORD=messageSecret') as Error & { code?: string }
+    cause.code = 'API_KEY=codeSecret'
+    cause.stack = `${cause.stack}\nPASSWORD=stackSecret`
+    const outer = new Error('outer', { cause })
+    const target = fakeConsole()
+    const log = createAppLog()
+    captureConsole(log, target)
+
+    target.error(outer)
+    target.error(`${'x'.repeat(7985)} PASSWORD=${'edgeSecret'.repeat(4)}`)
+
+    const output = log
+      .entries()
+      .map((entry) => `${entry.message}\n${entry.detail ?? ''}`)
+      .join('\n')
+    expect(output).toContain('PASSWORD=***')
+    expect(output).not.toContain('edgeSecret')
+    expect(output).toContain('API_KEY=***')
+    expect(output).not.toContain('messageSecret')
+    expect(output).not.toContain('codeSecret')
+    expect(output).not.toContain('stackSecret')
+    expect(
+      log.entries().every((entry) => `${entry.message}\n${entry.detail ?? ''}`.length <= 8000),
+    ).toBe(true)
   })
 
   it('does not log what the log itself prints while writing', () => {

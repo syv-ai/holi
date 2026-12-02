@@ -54,6 +54,9 @@ const APP_LOG_CAPACITY = 5000
 /** A line longer than this is cut: one runaway dump must not fill the ring's
  *  memory. */
 const MAX_TEXT = 8000
+const MAX_ERROR_NODES = 12
+const MAX_ERROR_DEPTH = 8
+const MAX_ERROR_FIELD = 180
 
 /** `[router] post-write rescan: …` opens with its scope; so does
  *  `[plugin:pdf]`. */
@@ -77,7 +80,7 @@ export function createAppLog(
 
   return {
     write({ level, source, text }) {
-      const clean = scrubSecrets(text.slice(0, MAX_TEXT)).trimEnd()
+      const clean = scrubSecrets(text).slice(0, MAX_TEXT).trimEnd()
       if (clean.trim() === '') return
       const newline = clean.indexOf('\n')
       const head = newline < 0 ? clean : clean.slice(0, newline)
@@ -136,6 +139,131 @@ const LEVELS: Record<ConsoleMethod, AppLogLevel> = {
  * A line the log's own push prints (a failure while sending to the window)
  * is not logged again, or one failure would print forever.
  */
+type ErrorRecord = { error: Error; depth: number; path: string }
+
+function ownDescriptor(error: Error, key: string): PropertyDescriptor | undefined {
+  try {
+    return Object.getOwnPropertyDescriptor(error, key)
+  } catch {
+    return undefined
+  }
+}
+
+function ownData(error: Error, key: string): unknown {
+  const descriptor = ownDescriptor(error, key)
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined
+}
+
+function scalar(value: unknown): string | undefined {
+  if (value === null) return 'null'
+  if (['string', 'number', 'boolean', 'bigint', 'undefined'].includes(typeof value)) {
+    return String(value)
+  }
+  return undefined
+}
+
+function errorSummary(error: Error): string {
+  const name = ownData(error, 'name')
+  const message = ownData(error, 'message')
+  const code = ownData(error, 'code')
+  const label = typeof name === 'string' && name ? name : 'Error'
+  const text = typeof message === 'string' && message ? message : ''
+  const codeText = code === undefined ? undefined : scalar(code)
+  return `${label}${text ? `: ${text}` : ''}${codeText ? ` [code: ${codeText}]` : ''}`.slice(
+    0,
+    MAX_ERROR_FIELD,
+  )
+}
+
+/**
+ * Format a console diagnostic while bringing nested Error causes and aggregate
+ * siblings ahead of stacks that may otherwise consume the log's text limit.
+ * Error graphs are bounded to 12 nodes and 8 levels; output is scrubbed and
+ * bounded to the same 8000 characters as a stored log line. Non-error objects
+ * are not traversed, and Error fields are read only from own data properties.
+ */
+export function formatAppLogDiagnostic(...args: unknown[]): string {
+  const standard = format(...args)
+  const roots = args.filter((arg): arg is Error => arg instanceof Error)
+  if (roots.length === 0) return scrubSecrets(standard).slice(0, MAX_TEXT)
+
+  const queue: ErrorRecord[] = roots.map((error, index) => ({
+    error,
+    depth: 0,
+    path: `error ${index + 1}`,
+  }))
+  const seen = new Set<Error>()
+  const summaries: string[] = []
+  let truncated = false
+
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    if (seen.has(current.error)) {
+      summaries.push(`${current.path}: [cycle]`)
+      continue
+    }
+    if (seen.size >= MAX_ERROR_NODES) {
+      truncated = true
+      break
+    }
+    seen.add(current.error)
+    summaries.push(`${current.path}: ${errorSummary(current.error)}`)
+    const causeDescriptor = ownDescriptor(current.error, 'cause')
+    if (current.depth >= MAX_ERROR_DEPTH) {
+      if (
+        (causeDescriptor && 'value' in causeDescriptor) ||
+        ownData(current.error, 'errors') !== undefined
+      ) {
+        truncated = true
+      }
+      continue
+    }
+
+    const cause = causeDescriptor && 'value' in causeDescriptor ? causeDescriptor.value : undefined
+    if (causeDescriptor && 'value' in causeDescriptor) {
+      if (cause instanceof Error) {
+        queue.push({ error: cause, depth: current.depth + 1, path: `${current.path} cause` })
+      } else {
+        const causeText = scalar(cause)
+        summaries.push(`${current.path} cause: ${causeText ?? '[non-Error cause]'}`)
+      }
+    }
+
+    const errors = ownData(current.error, 'errors')
+    if (Array.isArray(errors)) {
+      const length = Math.min(errors.length, MAX_ERROR_NODES)
+      for (let index = 0; index < length; index++) {
+        let value: unknown
+        try {
+          const descriptor = Object.getOwnPropertyDescriptor(errors, String(index))
+          value = descriptor && 'value' in descriptor ? descriptor.value : undefined
+        } catch {
+          continue
+        }
+        if (value instanceof Error) {
+          queue.push({
+            error: value,
+            depth: current.depth + 1,
+            path: `${current.path} error ${index + 1}`,
+          })
+        } else {
+          const valueText = scalar(value)
+          if (valueText !== undefined)
+            summaries.push(`${current.path} error ${index + 1}: ${valueText}`)
+        }
+      }
+      if (errors.length > length) truncated = true
+    }
+  }
+
+  if (queue.length > 0) truncated = true
+  if (truncated) summaries.push('[error diagnostics truncated]')
+  // Simple Errors keep Node's established formatting unchanged.
+  const nested = summaries.length > roots.length
+  if (!nested) return scrubSecrets(standard).slice(0, MAX_TEXT)
+  return scrubSecrets(`Error diagnostics:\n${summaries.join('\n')}\n${standard}`).slice(0, MAX_TEXT)
+}
+
 export function captureConsole(
   log: AppLog,
   target: Pick<Console, ConsoleMethod> = console,
@@ -151,7 +279,7 @@ export function captureConsole(
       if (writing) return
       writing = true
       try {
-        log.write({ level: LEVELS[method], source, text: format(...args) })
+        log.write({ level: LEVELS[method], source, text: formatAppLogDiagnostic(...args) })
       } finally {
         writing = false
       }
