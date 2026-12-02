@@ -260,11 +260,20 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
               !newest ||
               !sameInvitation(newest.source.details.identity, identity) ||
               newest.response?.responseStatus !== current.response?.responseStatus ||
-              newest.response?.rsvp !== current.response?.rsvp ||
-              newest.responseFacts.targetKey !== expectedResponseTargetKey
+              newest.response?.rsvp !== current.response?.rsvp
             )
               throw conflict()
             const recorded = unchanged(newest)
+            const targetChanged = newest.responseFacts.targetKey !== expectedResponseTargetKey
+            if (
+              targetChanged &&
+              !(
+                recorded?.channel === 'calendar' &&
+                canWrite(newest) &&
+                sameWriteTarget(newest.reply, reply)
+              )
+            )
+              throw conflict()
             if (
               recorded &&
               (recorded.channel === 'calendar' ||
