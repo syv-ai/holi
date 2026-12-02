@@ -21,7 +21,7 @@ design system on top of the stock one.
   to its file in `components/ui`, so every caller gets it.
 - **Composites** (`composites/`) are Holi's reusable pieces, built only from `components/*`:
   `icon-button`, `confirm-dialog`, `empty-state`, `setting-card`, `pane-toolbar`, `panel-header`,
-  `drawer-shell`, `section-label`, `person-avatar`, `find-bar`. One concept, one file; see
+  `drawer-shell`, `section-label`, `person-avatar`, `find-bar`, `vault-breadcrumb`, `save-status`. One concept, one file; see
   [renderer](renderer.md#where-does-it-go) for how to decide.
 - **A ReUI block is a layout, not a design.** It is installed with the CLI and moved into the
   feature it becomes; its markup and classes stay as published, and its first line
@@ -96,7 +96,7 @@ element and at most three** that carry the brand; contextual colour (a destructi
 status) does not count. **Status is an icon, not text:** a toast, an alert or a dot carries its
 state in one coloured icon or dot, and its text stays the foreground. **Hue identifies, it does not decorate:** a brand mark, a file type, a task status, the destructive red. State is a `Badge` solid variant or an `Alert` variant. Solid badge text uses a neutral foreground with at least 4.5:1 contrast against its fill in both default themes. Solid destructive
 badges and buttons use `destructive` with `destructive-solid-foreground`; Alerts retain the
-distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. Never pair coloured text with a same-hue tinted background.
+distinct `destructive-foreground` text token. A neutral badge uses `secondary`. A raw palette class is for categorical identity only (a tag or folder colour) and always carries its `dark:` pair. A coloured label is `Badge`'s `hue`, a light fill of the palette under the solid badges' dark text, picked from the label's name (`TagBadges` in `features/planning/task-bits.tsx`), never a class at the call site. Never pair coloured text with a same-hue tinted background.
 
 ### Window
 
@@ -130,6 +130,9 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A button that deletes in place** (a toolbar's trash) is `Button` `variant="ghost-destructive"`:
+  the destructive glyph on ghost's neutral hover, so the danger shows before the click and no
+  same-hue tint appears on hover.
 - **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
   its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
   the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
@@ -148,9 +151,11 @@ would only fight them.
 - **A menu's one call to act** is `DropdownMenuItem variant="primary"`, filled in the brand and
   first in the menu (Restart to update in the account menu). One per menu, and only while it
   waits on a click; every other item stays plain.
-- **File-type colours** are `--file-*` tokens, not hex at the call site. ReUI's `FileType`
-  (`components/ui/file-type.tsx`) is the larger form; `variant="mono"` where the shape should
-  speak, not the hue. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
+- **File icons are VS Code's.** `FileType` (`components/ui/file-type.tsx`) draws Material Icon
+  Theme's icon for a type by default (`variant="icon"`, the icons in `file-type-icons.ts`), the
+  set a vault's developers know from their editor, and a folder (`open` or shut) comes from the
+  same set. ReUI's page variants (`outline`, `solid`, `light`, `mono`) remain for a larger,
+  labelled form. **Marks** (`composites/marks.tsx`) are what the app shows for the things it
   plugs into: a brand's own mark where there is a brand (Claude, Google, a PDF page), a lucide
   glyph where the thing is Holi's own, `Plug` for anything without one; `pluginMark(id)` is keyed
   by plugin id. A mark sits on an `IconTile` (`components/ui/icon-tile.tsx`).

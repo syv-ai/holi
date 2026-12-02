@@ -2,6 +2,7 @@
 import type { ComponentProps, CSSProperties, ReactNode } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/cn"
+import { fileTypeIconSources, type FileTypeIcon } from "./file-type-icons"
 
 /* -------------------------------------------------------------------------- */
 /*                                    Types                                   */
@@ -30,6 +31,9 @@ type FileTypeExtension = {
   color: string
   /** A short label for a key too long for the band, as DOCK for Dockerfile. */
   label?: string
+  /** Holi: the `icon` variant's icon, the one VS Code's Material Icon Theme
+   * draws for this extension; unset, the family's. */
+  icon?: FileTypeIcon
 }
 
 /* -------------------------------------------------------------------------- */
@@ -66,6 +70,25 @@ const CATEGORY_COLORS: Record<FileTypeCategory, string> = {
   video: "text-blue-600",
 }
 
+/** Holi: the `icon` variant's icon for a family, and for a format the set has
+ * no icon of its own for. */
+const CATEGORY_ICONS: Record<FileTypeCategory, FileTypeIcon> = {
+  archive: "zip",
+  audio: "audio",
+  code: "file",
+  design: "image",
+  document: "document",
+  empty: "file",
+  executable: "exe",
+  file: "file",
+  folder: "folder",
+  font: "font",
+  image: "image",
+  presentation: "powerpoint",
+  spreadsheet: "table",
+  video: "video",
+}
+
 const CATEGORY_NAMES: Record<FileTypeCategory, string> = {
   archive: "Archive",
   audio: "Audio file",
@@ -98,190 +121,190 @@ const CATEGORY_NAMES: Record<FileTypeCategory, string> = {
  */
 const FILE_TYPE_EXTENSIONS = {
   // Documents
-  pdf: { category: "document", color: "text-red-600" },
-  doc: { category: "document", color: "text-blue-600" },
-  docx: { category: "document", color: "text-blue-600" },
-  odt: { category: "document", color: "text-blue-600" },
-  rtf: { category: "document", color: "text-blue-600" },
+  pdf: { category: "document", color: "text-red-600", icon: "pdf" },
+  doc: { category: "document", color: "text-blue-600", icon: "word" },
+  docx: { category: "document", color: "text-blue-600", icon: "word" },
+  odt: { category: "document", color: "text-blue-600", icon: "word" },
+  rtf: { category: "document", color: "text-blue-600", icon: "word" },
   pages: { category: "document", color: "text-amber-600" },
-  txt: { category: "document", color: NEUTRAL },
-  md: { category: "document", color: NEUTRAL },
-  log: { category: "document", color: NEUTRAL },
-  mdx: { category: "document", color: YELLOW },
-  mdc: { category: "document", color: NEUTRAL },
-  eml: { category: "document", color: NEUTRAL },
-  srt: { category: "document", color: NEUTRAL },
-  vtt: { category: "document", color: NEUTRAL },
+  txt: { category: "document", color: NEUTRAL, icon: "document" },
+  md: { category: "document", color: NEUTRAL, icon: "markdown" },
+  log: { category: "document", color: NEUTRAL, icon: "log" },
+  mdx: { category: "document", color: YELLOW, icon: "mdx" },
+  mdc: { category: "document", color: NEUTRAL, icon: "image" },
+  eml: { category: "document", color: NEUTRAL, icon: "email" },
+  srt: { category: "document", color: NEUTRAL, icon: "subtitles" },
+  vtt: { category: "document", color: NEUTRAL, icon: "subtitles" },
   // Spreadsheets
-  xls: { category: "spreadsheet", color: "text-green-600" },
-  xlsx: { category: "spreadsheet", color: "text-green-600" },
-  xlsm: { category: "spreadsheet", color: "text-green-600" },
-  ods: { category: "spreadsheet", color: "text-green-600" },
-  csv: { category: "spreadsheet", color: "text-teal-600" },
-  tsv: { category: "spreadsheet", color: "text-teal-600" },
+  xls: { category: "spreadsheet", color: "text-green-600", icon: "table" },
+  xlsx: { category: "spreadsheet", color: "text-green-600", icon: "table" },
+  xlsm: { category: "spreadsheet", color: "text-green-600", icon: "table" },
+  ods: { category: "spreadsheet", color: "text-green-600", icon: "table" },
+  csv: { category: "spreadsheet", color: "text-teal-600", icon: "table" },
+  tsv: { category: "spreadsheet", color: "text-teal-600", icon: "table" },
   numbers: { category: "spreadsheet", color: "text-green-600", label: "NUM" },
-  parquet: { category: "spreadsheet", color: NEUTRAL, label: "PARQ" },
-  sqlite: { category: "spreadsheet", color: "text-sky-600" },
-  db: { category: "spreadsheet", color: NEUTRAL },
+  parquet: { category: "spreadsheet", color: NEUTRAL, label: "PARQ", icon: "database" },
+  sqlite: { category: "spreadsheet", color: "text-sky-600", icon: "database" },
+  db: { category: "spreadsheet", color: NEUTRAL, icon: "database" },
   // Presentations
-  ppt: { category: "presentation", color: "text-amber-600" },
-  pptx: { category: "presentation", color: "text-amber-600" },
-  odp: { category: "presentation", color: "text-amber-600" },
-  key: { category: "presentation", color: "text-blue-600" },
-  deck: { category: "presentation", color: "text-fuchsia-600" },
+  ppt: { category: "presentation", color: "text-amber-600", icon: "powerpoint" },
+  pptx: { category: "presentation", color: "text-amber-600", icon: "powerpoint" },
+  odp: { category: "presentation", color: "text-amber-600", icon: "powerpoint" },
+  key: { category: "presentation", color: "text-blue-600", icon: "key" },
+  deck: { category: "presentation", color: "text-fuchsia-600", icon: "powerpoint" },
   // Images
-  png: { category: "image", color: YELLOW },
-  jpg: { category: "image", color: "text-violet-600" },
-  jpeg: { category: "image", color: "text-violet-600" },
-  gif: { category: "image", color: "text-violet-600" },
-  webp: { category: "image", color: "text-violet-600" },
-  avif: { category: "image", color: "text-violet-600" },
-  heic: { category: "image", color: "text-violet-600" },
-  bmp: { category: "image", color: "text-violet-600" },
-  tif: { category: "image", color: "text-violet-600" },
-  tiff: { category: "image", color: "text-violet-600" },
-  ico: { category: "image", color: "text-violet-600" },
-  raw: { category: "image", color: NEUTRAL },
-  svg: { category: "image", color: "text-pink-600" },
-  jxl: { category: "image", color: "text-violet-600" },
+  png: { category: "image", color: YELLOW, icon: "image" },
+  jpg: { category: "image", color: "text-violet-600", icon: "image" },
+  jpeg: { category: "image", color: "text-violet-600", icon: "image" },
+  gif: { category: "image", color: "text-violet-600", icon: "image" },
+  webp: { category: "image", color: "text-violet-600", icon: "image" },
+  avif: { category: "image", color: "text-violet-600", icon: "image" },
+  heic: { category: "image", color: "text-violet-600", icon: "image" },
+  bmp: { category: "image", color: "text-violet-600", icon: "image" },
+  tif: { category: "image", color: "text-violet-600", icon: "image" },
+  tiff: { category: "image", color: "text-violet-600", icon: "image" },
+  ico: { category: "image", color: "text-violet-600", icon: "image" },
+  raw: { category: "image", color: NEUTRAL, icon: "image" },
+  svg: { category: "image", color: "text-pink-600", icon: "svg" },
+  jxl: { category: "image", color: "text-violet-600", icon: "image" },
   // Video
-  mp4: { category: "video", color: "text-blue-600" },
-  mov: { category: "video", color: "text-blue-600" },
-  avi: { category: "video", color: "text-blue-600" },
-  mkv: { category: "video", color: "text-blue-600" },
-  webm: { category: "video", color: "text-blue-600" },
-  mpeg: { category: "video", color: "text-blue-600" },
-  mpg: { category: "video", color: "text-blue-600" },
-  wmv: { category: "video", color: "text-blue-600" },
-  m3u8: { category: "video", color: "text-blue-600" },
+  mp4: { category: "video", color: "text-blue-600", icon: "video" },
+  mov: { category: "video", color: "text-blue-600", icon: "video" },
+  avi: { category: "video", color: "text-blue-600", icon: "video" },
+  mkv: { category: "video", color: "text-blue-600", icon: "video" },
+  webm: { category: "video", color: "text-blue-600", icon: "video" },
+  mpeg: { category: "video", color: "text-blue-600", icon: "video" },
+  mpg: { category: "video", color: "text-blue-600", icon: "video" },
+  wmv: { category: "video", color: "text-blue-600", icon: "video" },
+  m3u8: { category: "video", color: "text-blue-600", icon: "audio" },
   // Audio
-  mp3: { category: "audio", color: "text-pink-600" },
-  wav: { category: "audio", color: "text-pink-600" },
-  aac: { category: "audio", color: "text-pink-600" },
-  flac: { category: "audio", color: "text-pink-600" },
-  ogg: { category: "audio", color: "text-pink-600" },
-  m4a: { category: "audio", color: "text-pink-600" },
-  aiff: { category: "audio", color: "text-pink-600" },
-  opus: { category: "audio", color: "text-pink-600" },
+  mp3: { category: "audio", color: "text-pink-600", icon: "audio" },
+  wav: { category: "audio", color: "text-pink-600", icon: "audio" },
+  aac: { category: "audio", color: "text-pink-600", icon: "audio" },
+  flac: { category: "audio", color: "text-pink-600", icon: "audio" },
+  ogg: { category: "audio", color: "text-pink-600", icon: "video" },
+  m4a: { category: "audio", color: "text-pink-600", icon: "audio" },
+  aiff: { category: "audio", color: "text-pink-600", icon: "audio" },
+  opus: { category: "audio", color: "text-pink-600", icon: "audio" },
   // Code and data
-  js: { category: "code", color: YELLOW },
-  jsx: { category: "code", color: YELLOW },
-  mjs: { category: "code", color: YELLOW },
-  ts: { category: "code", color: "text-blue-600" },
-  tsx: { category: "code", color: "text-blue-600" },
-  html: { category: "code", color: "text-orange-600" },
-  htm: { category: "code", color: "text-orange-600" },
-  css: { category: "code", color: "text-purple-600" },
-  scss: { category: "code", color: "text-pink-600" },
-  json: { category: "code", color: NEUTRAL },
-  xml: { category: "code", color: NEUTRAL },
-  yaml: { category: "code", color: NEUTRAL },
-  yml: { category: "code", color: NEUTRAL },
-  sql: { category: "code", color: NEUTRAL },
-  py: { category: "code", color: "text-blue-600" },
-  java: { category: "code", color: "text-orange-600" },
-  php: { category: "code", color: "text-indigo-600" },
-  rb: { category: "code", color: "text-red-600" },
-  go: { category: "code", color: "text-cyan-600" },
-  rs: { category: "code", color: "text-orange-600" },
-  c: { category: "code", color: NEUTRAL },
-  cpp: { category: "code", color: "text-blue-600" },
-  h: { category: "code", color: NEUTRAL },
-  cs: { category: "code", color: "text-purple-600" },
-  sh: { category: "code", color: "text-green-600" },
-  rss: { category: "code", color: "text-orange-600" },
-  cjs: { category: "code", color: YELLOW },
-  mts: { category: "code", color: "text-blue-600" },
-  vue: { category: "code", color: "text-emerald-600" },
-  svelte: { category: "code", color: "text-orange-600" },
-  astro: { category: "code", color: "text-orange-600" },
-  graphql: { category: "code", color: "text-pink-600", label: "GQL" },
-  gql: { category: "code", color: "text-pink-600" },
-  prisma: { category: "code", color: "text-sky-600" },
-  wasm: { category: "code", color: "text-indigo-600" },
+  js: { category: "code", color: YELLOW, icon: "javascript" },
+  jsx: { category: "code", color: YELLOW, icon: "react" },
+  mjs: { category: "code", color: YELLOW, icon: "javascript" },
+  ts: { category: "code", color: "text-blue-600", icon: "typescript" },
+  tsx: { category: "code", color: "text-blue-600", icon: "react_ts" },
+  html: { category: "code", color: "text-orange-600", icon: "html" },
+  htm: { category: "code", color: "text-orange-600", icon: "html" },
+  css: { category: "code", color: "text-purple-600", icon: "css" },
+  scss: { category: "code", color: "text-pink-600", icon: "sass" },
+  json: { category: "code", color: NEUTRAL, icon: "json" },
+  xml: { category: "code", color: NEUTRAL, icon: "xml" },
+  yaml: { category: "code", color: NEUTRAL, icon: "yaml" },
+  yml: { category: "code", color: NEUTRAL, icon: "yaml" },
+  sql: { category: "code", color: NEUTRAL, icon: "database" },
+  py: { category: "code", color: "text-blue-600", icon: "python" },
+  java: { category: "code", color: "text-orange-600", icon: "java" },
+  php: { category: "code", color: "text-indigo-600", icon: "php" },
+  rb: { category: "code", color: "text-red-600", icon: "ruby" },
+  go: { category: "code", color: "text-cyan-600", icon: "go" },
+  rs: { category: "code", color: "text-orange-600", icon: "rust" },
+  c: { category: "code", color: NEUTRAL, icon: "c" },
+  cpp: { category: "code", color: "text-blue-600", icon: "cpp" },
+  h: { category: "code", color: NEUTRAL, icon: "h" },
+  cs: { category: "code", color: "text-purple-600", icon: "csharp" },
+  sh: { category: "code", color: "text-green-600", icon: "console" },
+  rss: { category: "code", color: "text-orange-600", icon: "xml" },
+  cjs: { category: "code", color: YELLOW, icon: "javascript" },
+  mts: { category: "code", color: "text-blue-600", icon: "typescript" },
+  vue: { category: "code", color: "text-emerald-600", icon: "vue" },
+  svelte: { category: "code", color: "text-orange-600", icon: "svelte" },
+  astro: { category: "code", color: "text-orange-600", icon: "astro" },
+  graphql: { category: "code", color: "text-pink-600", label: "GQL", icon: "graphql" },
+  gql: { category: "code", color: "text-pink-600", icon: "graphql" },
+  prisma: { category: "code", color: "text-sky-600", icon: "prisma" },
+  wasm: { category: "code", color: "text-indigo-600", icon: "webassembly" },
   map: { category: "code", color: NEUTRAL },
-  kt: { category: "code", color: "text-violet-600" },
-  kts: { category: "code", color: "text-violet-600" },
-  swift: { category: "code", color: "text-red-600" },
-  dart: { category: "code", color: "text-teal-600" },
-  lua: { category: "code", color: "text-blue-600" },
-  r: { category: "code", color: "text-sky-600" },
-  scala: { category: "code", color: "text-rose-600" },
-  ex: { category: "code", color: "text-purple-600" },
-  exs: { category: "code", color: "text-purple-600" },
-  hpp: { category: "code", color: "text-blue-600" },
-  cc: { category: "code", color: "text-blue-600" },
-  cu: { category: "code", color: "text-green-600" },
-  ps1: { category: "code", color: "text-blue-600" },
-  bat: { category: "code", color: "text-green-600" },
-  bash: { category: "code", color: "text-green-600" },
-  zsh: { category: "code", color: "text-green-600" },
-  gradle: { category: "code", color: "text-cyan-600" },
-  ipynb: { category: "code", color: "text-orange-600" },
+  kt: { category: "code", color: "text-violet-600", icon: "kotlin" },
+  kts: { category: "code", color: "text-violet-600", icon: "kotlin" },
+  swift: { category: "code", color: "text-red-600", icon: "swift" },
+  dart: { category: "code", color: "text-teal-600", icon: "dart" },
+  lua: { category: "code", color: "text-blue-600", icon: "lua" },
+  r: { category: "code", color: "text-sky-600", icon: "r" },
+  scala: { category: "code", color: "text-rose-600", icon: "scala" },
+  ex: { category: "code", color: "text-purple-600", icon: "elixir" },
+  exs: { category: "code", color: "text-purple-600", icon: "elixir" },
+  hpp: { category: "code", color: "text-blue-600", icon: "hpp" },
+  cc: { category: "code", color: "text-blue-600", icon: "cpp" },
+  cu: { category: "code", color: "text-green-600", icon: "cuda" },
+  ps1: { category: "code", color: "text-blue-600", icon: "powershell" },
+  bat: { category: "code", color: "text-green-600", icon: "console" },
+  bash: { category: "code", color: "text-green-600", icon: "console" },
+  zsh: { category: "code", color: "text-green-600", icon: "console" },
+  gradle: { category: "code", color: "text-cyan-600", icon: "gradle" },
+  ipynb: { category: "code", color: "text-orange-600", icon: "jupyter" },
   // Config and infrastructure
-  env: { category: "code", color: NEUTRAL },
-  toml: { category: "code", color: NEUTRAL },
-  ini: { category: "code", color: NEUTRAL },
-  conf: { category: "code", color: NEUTRAL },
-  jsonc: { category: "code", color: NEUTRAL },
-  lock: { category: "code", color: NEUTRAL },
-  git: { category: "code", color: "text-red-600" },
-  ignore: { category: "code", color: NEUTRAL },
-  dockerfile: { category: "code", color: "text-blue-600", label: "DOCK" },
-  makefile: { category: "code", color: "text-green-600", label: "MAKE" },
-  tf: { category: "code", color: "text-purple-600" },
-  tfvars: { category: "code", color: "text-purple-600" },
-  hcl: { category: "code", color: "text-purple-600" },
-  proto: { category: "code", color: "text-blue-600" },
-  jsonl: { category: "code", color: NEUTRAL },
-  ndjson: { category: "code", color: NEUTRAL },
-  diff: { category: "code", color: NEUTRAL },
-  patch: { category: "code", color: NEUTRAL },
-  pem: { category: "code", color: NEUTRAL },
-  crt: { category: "code", color: NEUTRAL },
+  env: { category: "code", color: NEUTRAL, icon: "tune" },
+  toml: { category: "code", color: NEUTRAL, icon: "toml" },
+  ini: { category: "code", color: NEUTRAL, icon: "settings" },
+  conf: { category: "code", color: NEUTRAL, icon: "settings" },
+  jsonc: { category: "code", color: NEUTRAL, icon: "json" },
+  lock: { category: "code", color: NEUTRAL, icon: "lock" },
+  git: { category: "code", color: "text-red-600", icon: "git" },
+  ignore: { category: "code", color: NEUTRAL, icon: "git" },
+  dockerfile: { category: "code", color: "text-blue-600", label: "DOCK", icon: "docker" },
+  makefile: { category: "code", color: "text-green-600", label: "MAKE", icon: "makefile" },
+  tf: { category: "code", color: "text-purple-600", icon: "terraform" },
+  tfvars: { category: "code", color: "text-purple-600", icon: "terraform" },
+  hcl: { category: "code", color: "text-purple-600", icon: "hcl" },
+  proto: { category: "code", color: "text-blue-600", icon: "proto" },
+  jsonl: { category: "code", color: NEUTRAL, icon: "json" },
+  ndjson: { category: "code", color: NEUTRAL, icon: "json" },
+  diff: { category: "code", color: NEUTRAL, icon: "diff" },
+  patch: { category: "code", color: NEUTRAL, icon: "git" },
+  pem: { category: "code", color: NEUTRAL, icon: "key" },
+  crt: { category: "code", color: NEUTRAL, icon: "certificate" },
   // Archives
-  zip: { category: "archive", color: NEUTRAL },
-  rar: { category: "archive", color: NEUTRAL },
-  "7z": { category: "archive", color: NEUTRAL },
-  tar: { category: "archive", color: NEUTRAL },
-  gz: { category: "archive", color: NEUTRAL },
-  tgz: { category: "archive", color: NEUTRAL },
-  bz2: { category: "archive", color: NEUTRAL },
-  xz: { category: "archive", color: NEUTRAL },
-  zst: { category: "archive", color: NEUTRAL },
-  jar: { category: "archive", color: "text-orange-600" },
-  whl: { category: "archive", color: "text-blue-600" },
+  zip: { category: "archive", color: NEUTRAL, icon: "zip" },
+  rar: { category: "archive", color: NEUTRAL, icon: "zip" },
+  "7z": { category: "archive", color: NEUTRAL, icon: "zip" },
+  tar: { category: "archive", color: NEUTRAL, icon: "zip" },
+  gz: { category: "archive", color: NEUTRAL, icon: "zip" },
+  tgz: { category: "archive", color: NEUTRAL, icon: "zip" },
+  bz2: { category: "archive", color: NEUTRAL, icon: "zip" },
+  xz: { category: "archive", color: NEUTRAL, icon: "zip" },
+  zst: { category: "archive", color: NEUTRAL, icon: "zip" },
+  jar: { category: "archive", color: "text-orange-600", icon: "jar" },
+  whl: { category: "archive", color: "text-blue-600", icon: "python-misc" },
   // Model weights, packed like an archive
   safetensors: { category: "archive", color: NEUTRAL, label: "SAFE" },
   gguf: { category: "archive", color: NEUTRAL },
-  onnx: { category: "archive", color: NEUTRAL },
-  pt: { category: "archive", color: "text-red-600" },
+  onnx: { category: "archive", color: NEUTRAL, icon: "onnx" },
+  pt: { category: "archive", color: "text-red-600", icon: "pytorch" },
   // Design
-  fig: { category: "design", color: "text-purple-600" },
-  sketch: { category: "design", color: "text-amber-600" },
-  psd: { category: "design", color: "text-sky-600" },
-  ai: { category: "design", color: "text-orange-600" },
-  eps: { category: "design", color: "text-purple-600" },
+  fig: { category: "design", color: "text-purple-600", icon: "figma" },
+  sketch: { category: "design", color: "text-amber-600", icon: "sketch" },
+  psd: { category: "design", color: "text-sky-600", icon: "adobe-photoshop" },
+  ai: { category: "design", color: "text-orange-600", icon: "adobe-illustrator" },
+  eps: { category: "design", color: "text-purple-600", icon: "image" },
   indd: { category: "design", color: "text-pink-600" },
   aep: { category: "design", color: "text-violet-600" },
   xd: { category: "design", color: "text-fuchsia-600" },
   // Applications
-  exe: { category: "executable", color: NEUTRAL },
-  msi: { category: "executable", color: NEUTRAL },
-  dmg: { category: "executable", color: NEUTRAL },
-  apk: { category: "executable", color: "text-green-600" },
-  deb: { category: "executable", color: "text-rose-600" },
-  iso: { category: "executable", color: NEUTRAL },
-  app: { category: "executable", color: NEUTRAL },
+  exe: { category: "executable", color: NEUTRAL, icon: "exe" },
+  msi: { category: "executable", color: NEUTRAL, icon: "exe" },
+  dmg: { category: "executable", color: NEUTRAL, icon: "disc" },
+  apk: { category: "executable", color: "text-green-600", icon: "android" },
+  deb: { category: "executable", color: "text-rose-600", icon: "zip" },
+  iso: { category: "executable", color: NEUTRAL, icon: "disc" },
+  app: { category: "executable", color: NEUTRAL, icon: "folder-app" },
   pkg: { category: "executable", color: NEUTRAL },
-  ipa: { category: "executable", color: NEUTRAL },
+  ipa: { category: "executable", color: NEUTRAL, icon: "applescript" },
   aab: { category: "executable", color: "text-green-600" },
-  rpm: { category: "executable", color: "text-red-600" },
+  rpm: { category: "executable", color: "text-red-600", icon: "zip" },
   // Fonts
-  ttf: { category: "font", color: NEUTRAL },
-  otf: { category: "font", color: NEUTRAL },
-  woff: { category: "font", color: NEUTRAL },
-  woff2: { category: "font", color: NEUTRAL },
+  ttf: { category: "font", color: NEUTRAL, icon: "font" },
+  otf: { category: "font", color: NEUTRAL, icon: "font" },
+  woff: { category: "font", color: NEUTRAL, icon: "font" },
+  woff2: { category: "font", color: NEUTRAL, icon: "font" },
 } satisfies Record<string, FileTypeExtension>
 
 /** The families that can be passed as a `type` on their own, glyph only. */
@@ -322,6 +345,8 @@ type ResolvedFileType = {
   /** The extension label, or undefined for a family or an empty file. */
   label?: string
   color: string
+  /** The `icon` variant's icon; unset, the family's. */
+  icon?: FileTypeIcon
 }
 
 const extensions: Record<string, FileTypeExtension> = FILE_TYPE_EXTENSIONS
@@ -349,6 +374,7 @@ function resolveFileType(type?: string): ResolvedFileType {
       category: extension.category,
       label: extension.label ?? key.toUpperCase(),
       color: extension.color,
+      icon: extension.icon,
     }
   }
 
@@ -779,7 +805,13 @@ const fileTypeVariants = cva(
   }
 )
 
-type FileTypeVariant = "outline" | "solid" | "light" | "mono"
+/**
+ * Holi: `icon`, the default, draws the type's VS Code icon (Material Icon
+ * Theme's, from `file-type-icons.ts`) in place of ReUI's page, as the editor a
+ * vault's developers know draws it. The page variants below stay ReUI's.
+ */
+type FileTypeVariant = "icon" | "outline" | "solid" | "light" | "mono"
+type PageVariant = Exclude<FileTypeVariant, "icon">
 
 /**
  * Every type in `mono`: the theme's muted gray in place of its own color, with
@@ -787,7 +819,7 @@ type FileTypeVariant = "outline" | "solid" | "light" | "mono"
  */
 const MONO = "text-muted-foreground [--file-type-foreground:var(--background)]"
 
-const PAGE_CLASS: Record<FileTypeVariant, string> = {
+const PAGE_CLASS: Record<PageVariant, string> = {
   outline: "fill-transparent stroke-(color:--file-type-outline)",
   light: "fill-muted stroke-(color:--file-type-outline)",
   solid:
@@ -795,7 +827,7 @@ const PAGE_CLASS: Record<FileTypeVariant, string> = {
   mono: "fill-transparent stroke-(color:--file-type-outline)",
 }
 
-const FOLD_CLASS: Record<FileTypeVariant, string> = {
+const FOLD_CLASS: Record<PageVariant, string> = {
   outline: "stroke-(color:--file-type-outline)",
   light: "stroke-(color:--file-type-outline)",
   solid: "stroke-white/45",
@@ -808,7 +840,7 @@ const FOLD_CLASS: Record<FileTypeVariant, string> = {
  * mode: a 1px line in a 600 shade is near 3:1 on a near-black page, while the
  * label keeps the shade its white text needs.
  */
-const GLYPH_CLASS: Record<FileTypeVariant, string> = {
+const GLYPH_CLASS: Record<PageVariant, string> = {
   outline: "dark:text-[color-mix(in_oklab,currentColor_70%,white)]",
   light: "dark:text-[color-mix(in_oklab,currentColor_70%,white)]",
   solid: "text-[color:var(--file-type-glyph,var(--file-type-foreground))]",
@@ -838,7 +870,7 @@ const GLYPH_CLASS: Record<FileTypeVariant, string> = {
  * center in the band whatever the font's ascent; the padding keeps a
  * descender from clipping.
  */
-const LABEL_TEXT_CLASS: Record<FileTypeVariant, string> = {
+const LABEL_TEXT_CLASS: Record<PageVariant, string> = {
   outline: "text-(color:--file-type-foreground)",
   light: "text-(color:--file-type-foreground)",
   solid:
@@ -846,7 +878,7 @@ const LABEL_TEXT_CLASS: Record<FileTypeVariant, string> = {
   mono: "text-(color:--file-type-foreground)",
 }
 
-const LABEL_CLASS: Record<FileTypeVariant, string> = {
+const LABEL_CLASS: Record<PageVariant, string> = {
   outline: "bg-current",
   light: "bg-current",
   solid:
@@ -865,8 +897,15 @@ type FileTypeProps = Omit<ComponentProps<"span">, "children"> & {
    * Use `getFileType` to resolve a file name or MIME type.
    */
   type?: FileTypeName | (string & {})
-  /** `mono` draws every type in the theme's gray instead of its own color. */
+  /**
+   * `icon` (the default) draws the type's VS Code icon; the page variants draw
+   * ReUI's page, and `mono` draws every type in the theme's gray instead of its
+   * own color. `label`, `glyph`, `icon` and `labelClassName` dress the page
+   * only.
+   */
   variant?: FileTypeVariant
+  /** Holi: a folder drawn open, as a tree draws an expanded one (`icon` only). */
+  open?: boolean
   /** A preset box size. A Tailwind `size-*` class in `className` overrides it. */
   size?: VariantProps<typeof fileTypeVariants>["size"]
   /** Replaces the extension label, for a version tag or a document code. */
@@ -891,7 +930,8 @@ type FileTypeProps = Omit<ComponentProps<"span">, "children"> & {
 
 function FileType({
   type,
-  variant = "outline",
+  variant = "icon",
+  open = false,
   size = "default",
   label,
   glyph,
@@ -915,6 +955,47 @@ function FileType({
     custom && custom !== resolved.label && custom !== spelled
       ? `${label}, ${typeName}`
       : typeName
+
+  if (variant === "icon") {
+    const setIcon =
+      resolved.category === "folder" && open
+        ? "folder-open"
+        : (resolved.icon ?? CATEGORY_ICONS[resolved.category])
+    const { dark, light } = fileTypeIconSources(setIcon)
+    return (
+      <span
+        role="img"
+        aria-label={name}
+        data-slot="file-type"
+        data-type={resolved.type}
+        data-category={resolved.category}
+        data-variant={variant}
+        data-size={size}
+        className={cn(fileTypeVariants({ size }), className)}
+        {...props}
+      >
+        {/* The set draws a few icons again for a light theme, where the
+            original fades; the theme picks which one shows. */}
+        <img
+          data-slot="file-type-icon"
+          src={light ?? dark}
+          alt=""
+          draggable={false}
+          className={cn("size-full", light && "dark:hidden")}
+        />
+        {light ? (
+          <img
+            data-slot="file-type-icon"
+            src={dark}
+            alt=""
+            draggable={false}
+            className="hidden size-full dark:block"
+          />
+        ) : null}
+      </span>
+    )
+  }
+
   const hasIcon = icon !== undefined && icon !== null && icon !== false
   const showLabel = hasText && !glyph && !hasIcon
   const glyphNode = showLabel || hasIcon ? null : GLYPHS[resolved.category]
