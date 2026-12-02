@@ -18,6 +18,7 @@ import {
   ListTodo,
   Mail,
   MessageCircle,
+  MessageSquareText,
   MoreHorizontal,
   Pin,
   Play,
@@ -76,6 +77,7 @@ const KIND_ICON: Readonly<Record<SignalKind, LucideIcon>> = {
   message: MessageCircle,
   external: Plug,
   'follow-up': Hourglass,
+  conversation: MessageSquareText,
 }
 
 export function iconOf(item: RadarItem): LucideIcon {
@@ -283,6 +285,7 @@ function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
 function subline(item: RadarItem): string {
   const parts = [item.reason]
   if (item.who !== undefined && !item.reason.includes(item.who)) parts.push(item.who)
+  if (item.next !== undefined && !item.reason.includes(item.next)) parts.push(`Next: ${item.next}`)
   if (item.detail !== undefined && item.detail !== item.reason) parts.push(item.detail)
   return parts.join(' · ')
 }

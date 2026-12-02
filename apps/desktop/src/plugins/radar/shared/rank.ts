@@ -95,6 +95,9 @@ export interface Item {
   branch?: string
   /** The Dash task Radar started for it, and what it is doing. */
   dash?: ItemDash
+  /** Its next step, from a conversation about it (`progress.ts`): mine, or
+   *  `<who>: <step>` when it is somebody else's. */
+  next?: string
 }
 
 /** Everything between me and one person. */
@@ -188,10 +191,15 @@ function tierOf(d: Draft, pinned: boolean, now: number): { tier: number; reason:
     return { tier: 2, reason: `${who} is waiting, for ${span(now - Date.parse(d.at))}` }
   }
   if (d.urgency === 'high') return { tier: 2, reason: 'High priority' }
-  if (d.stuck) return { tier: 3, reason: d.detail ?? 'Stopped, and needs you' }
+  if (d.stuck) {
+    return {
+      tier: 3,
+      reason: d.next !== undefined ? `Next: ${d.next}` : (d.detail ?? 'Stopped, and needs you'),
+    }
+  }
   if (d.kind === 'branch') return { tier: 4, reason: d.detail ?? 'A branch with no pull request' }
   if (d.due !== undefined) return { tier: 5, reason: `Due in ${span(dueMs(d.due) - now)}` }
-  return { tier: 5, reason: d.detail ?? SOURCE_LABELS[d.source] }
+  return { tier: 5, reason: d.next ?? d.detail ?? SOURCE_LABELS[d.source] }
 }
 
 function fromSignal(s: Signal): Draft {
@@ -217,6 +225,7 @@ function fromSignal(s: Signal): Draft {
     ...(s.branch === undefined ? {} : { branch: s.branch }),
     ...(s.email === undefined ? {} : { email: s.email }),
     ...(s.channel === undefined ? {} : { channel: s.channel }),
+    ...(s.next === undefined ? {} : { next: s.next }),
   }
 }
 
@@ -247,20 +256,78 @@ function standsFor(all: readonly Signal[], s: Signal): boolean {
   return false
 }
 
+/** Which item a conversation's step goes on: the one its branch already is,
+ *  a pull request first, then a Dash task, then the branch. */
+const HOST_KINDS: readonly SignalKind[] = ['pull-request', 'dash-task', 'branch']
+
+/** The conversations that are about an item another source reports: the
+ *  newest by that item's signal id (`onItem`), and every one so placed
+ *  (`placed`), which is no item of its own. */
+function hostsOf(all: readonly Signal[]): { onItem: Map<string, Signal>; placed: Set<string> } {
+  const onItem = new Map<string, Signal>()
+  const placed = new Set<string>()
+  const talks = all
+    .filter((s) => s.kind === 'conversation' && s.branch !== undefined)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  for (const c of talks) {
+    const host = HOST_KINDS.flatMap((kind) =>
+      all.filter(
+        (o) =>
+          o.kind === kind &&
+          o.branch === c.branch &&
+          (o.repo === undefined || c.repo === undefined || o.repo === c.repo),
+      ),
+    )[0]
+    if (host === undefined) continue
+    placed.add(c.id)
+    if (!onItem.has(host.id)) onItem.set(host.id, c)
+  }
+  return { onItem, placed }
+}
+
+/** An item with the step a conversation about it says: newer by it, and a
+ *  new version, so the case keeper reads its case again. A step of mine is
+ *  my work stopped; one of somebody else's is waiting, unless the item
+ *  already needs me. */
+function withNext<T extends Draft>(d: T, c: Signal): T {
+  return {
+    ...d,
+    at: Date.parse(c.at) > Date.parse(d.at) ? c.at : d.at,
+    version: `${d.version}|${c.version}`,
+    ...(c.next === undefined ? {} : { next: c.next }),
+    ...(c.stuck === true
+      ? { stuck: true, waiting: false }
+      : c.waiting === true && !d.stuck
+        ? { waiting: true }
+        : {}),
+    ...(d.who === undefined && c.who !== undefined ? { who: c.who } : {}),
+  }
+}
+
 /** Every signal as the items it stands for. */
 function drafts(
   state: RadarState,
   now: number,
-): { drafts: Draft[]; setAside: SetAside[]; unread: number; unreadable: number } {
+): {
+  drafts: Draft[]
+  setAside: SetAside[]
+  unread: number
+  unreadable: number
+  hosted: Map<string, Signal>
+} {
   const all = Object.values(state.signals).flat()
+  const { onItem: hosted, placed } = hostsOf(all)
   const out: Draft[] = []
   const setAside: SetAside[] = []
   let unread = 0
   let unreadable = 0
   for (const s of all) {
     if (standsFor(all, s)) continue
+    // A conversation about an item another source reports is that item's.
+    if (placed.has(s.id)) continue
     if (!needsTriage(s)) {
-      out.push(fromSignal(s))
+      const talk = hosted.get(s.id)
+      out.push(talk === undefined ? fromSignal(s) : withNext(fromSignal(s), talk))
       continue
     }
     const verdict = state.verdicts[s.id]
@@ -321,7 +388,7 @@ function drafts(
       })
     })
   }
-  return { drafts: out, setAside, unread, unreadable }
+  return { drafts: out, setAside, unread, unreadable, hosted }
 }
 
 function compare(a: Item & Draft, b: Item & Draft): number {
@@ -400,7 +467,7 @@ export function rank(
   now: number,
   config: RadarConfig = EMPTY_CONFIG,
 ): RadarView {
-  const { drafts: all, setAside, unread, unreadable } = drafts(state, now)
+  const { drafts: all, setAside, unread, unreadable, hosted } = drafts(state, now)
   const planned = new Set(state.today?.ids ?? [])
   // A Dash task Radar started for an item shows on that item while it is
   // listed, not as an item of its own.
@@ -414,8 +481,12 @@ export function rank(
   )
   let snoozed = 0
   const live: (Item & Draft)[] = []
-  for (const d of all) {
-    if (d.kind === 'dash-task' && folded.has(d.id)) continue
+  for (const drafted of all) {
+    if (drafted.kind === 'dash-task' && folded.has(drafted.id)) continue
+    // The Dash task folded into this item takes its conversation with it.
+    const linked = state.dashLinks[drafted.id]
+    const talk = linked === undefined ? undefined : hosted.get(`dash:${linked.task}`)
+    const d = talk === undefined ? drafted : withNext(drafted, talk)
     const o = state.overrides[d.id]
     const why = hidden(o, d.version, now)
     if (why === 'snoozed') snoozed++
@@ -441,8 +512,7 @@ export function rank(
           null)
     const who = d.who === undefined ? undefined : personOf(config, d.who)
     const stance = d.blocking ? 'blocking' : d.waiting ? 'waiting' : undefined
-    const link = state.dashLinks[d.id]
-    const dash = link === undefined ? undefined : dashOf(state, link)
+    const dash = linked === undefined ? undefined : dashOf(state, linked)
     // Its Dash task waiting for me is my work stopped, as the task's own
     // item would have been.
     const dashStuck =
@@ -455,7 +525,8 @@ export function rank(
         {
           ...d,
           ...(who === undefined ? {} : { who }),
-          ...(dashStuck ? { stuck: true, detail: dashReason(dash) } : {}),
+          // What its Dash task asks now beats a conversation's last step.
+          ...(dashStuck ? { stuck: true, detail: dashReason(dash), next: undefined } : {}),
         },
         pinned,
         now,

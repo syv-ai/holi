@@ -32,6 +32,8 @@ import { SOURCE_IDS, type FocusOutcome, type SourceId } from '../shared/signal'
 import { snoozeUntil } from '../shared/snooze'
 import type { CaseFiles } from './case-files'
 import type { Keeper } from './case-keeper'
+import type { Conversations } from './conversations'
+import type { HeardHook } from './heard-hook'
 import type { McpCollector } from './collectors/mcp'
 import type { Radar, RadarPayload } from './radar'
 import type { Curator } from './curator'
@@ -50,6 +52,11 @@ export interface RadarCapabilityDeps {
   cases: CaseFiles
   keeper: Keeper
   mcp: McpCollector
+  /** The reading of the person's conversations with coding agents. */
+  conversations: Pick<Conversations, 'answer'>
+  /** The Stop hook in the person's Claude Code settings that says at once
+   *  which conversation moved. */
+  hook: Pick<HeardHook, 'state' | 'set'>
   /** An item's Dash task (`dash-launch.ts`): started or opened, archived
    *  on Done, restored when brought back. */
   dash: {
@@ -914,6 +921,46 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         left === 0
           ? `saved ${saved}; the batch is done`
           : `saved ${saved}; ${left} still to answer`,
+    }),
+
+    'radar.progress': cap({
+      doors: ['cli'],
+      cli: {
+        args: ['json?'],
+        summary: "where conversations stand (Radar's own conversations run only)",
+        stdin: 'json',
+        job: 'session',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { session: stringParam(p, 'session'), json: stringParam(p, 'json') }
+      },
+      run: (_ctx, { session, json }) => deps.conversations.answer(session, json),
+      text: ({ saved, left }) =>
+        left === 0
+          ? `saved ${saved}; the batch is done`
+          : `saved ${saved}; ${left} still to answer`,
+    }),
+
+    /** Whether the Stop hook is in the person's Claude Code settings. */
+    'radar.hook': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async () => ({ state: await deps.hook.state() }),
+    }),
+
+    /** Put the Stop hook into the person's Claude Code settings, or take it
+     *  out: everything else in the file stays as it is. */
+    'radar.setHook': cap({
+      doors: ['ui'],
+      params: (raw) => ({ on: flagParam(paramsObject(raw), 'on') }),
+      run: async (_ctx, { on }) => {
+        try {
+          return { state: await deps.hook.set(on) }
+        } catch (e) {
+          throw new CapabilityError('BAD_REQUEST', (e as Error).message)
+        }
+      },
     }),
 
     'radar.report': cap({

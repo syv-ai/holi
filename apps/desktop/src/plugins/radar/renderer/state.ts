@@ -5,6 +5,7 @@
  * focus asked of it).
  */
 import { atom } from 'jotai'
+import { atomWithStorage } from 'jotai/utils'
 import { Plus, Radar } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -61,6 +62,14 @@ export const shownItemAtom = atom<string | null>(null)
 
 /** The case open in its side sheet, by its file's path. */
 export const shownCaseAtom = atom<string | null>(null)
+
+/** The cases folded to one line, by path, per vault (`case-card.tsx`):
+ *  kept on this machine, since it is how this person looks at the board,
+ *  not anything about the case. */
+export const minimizedCasesAtom = atomWithStorage<Readonly<Record<string, readonly string[]>>>(
+  'holi:radar:minimizedCases',
+  {},
+)
 
 /** Whether New project's dialog is open. */
 export const newProjectAtom = atom(false)

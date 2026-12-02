@@ -3,7 +3,8 @@
  * one column per project, most pressing first, each with its open count
  * (marked when it holds more than the person's own limit) and what makes it
  * pressing, its cases first (`case-card.tsx`), then its items downward in
- * Radar's order, each tagged with the case it serves. Items are not dragged:
+ * Radar's order, each tagged with the case it serves; a minimized case's
+ * items fold into it and leave the column. Items are not dragged:
  * an item moves to another project from its menu (`radar.place`). Columns do
  * not move: ranked when the board first shows in an app session, they are
  * held there (`nextOrder`), so closing work does not shift them; Tidy up now
@@ -34,7 +35,7 @@ import {
 } from '../shared/project-rank'
 import type { CaseView } from '../shared/cases'
 import type { Item } from '../shared/rank'
-import { CaseCard } from './case-card'
+import { CaseCard, useMinimizedCases, withoutFolded } from './case-card'
 import { RadarRow } from './radar-row'
 import { newTaskAtom, projectOrderAtom } from './state'
 import { WritingCard } from './writing-card'
@@ -175,6 +176,7 @@ export function ProjectsBoard({ radar }: { radar: RadarPayload }): React.JSX.Ele
   )
   const rows = useHeldOrder(ranked, radar.curator.at ?? '')
   const pan = usePan()
+  const { minimized } = useMinimizedCases()
 
   return (
     // The page around it is a scroll area too, which grows to fit its widest
@@ -190,7 +192,7 @@ export function ProjectsBoard({ radar }: { radar: RadarPayload }): React.JSX.Ele
             key={row.name}
             row={row}
             cases={open.filter((c) => (c.project ?? NO_PROJECT) === row.name)}
-            items={row.items}
+            items={withoutFolded(row.items, open, minimized)}
             writing={radar.writing.filter((w) => (w.project ?? NO_PROJECT) === row.name)}
             limit={radar.projectItems}
           />

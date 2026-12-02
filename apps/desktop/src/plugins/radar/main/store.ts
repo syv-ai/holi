@@ -58,6 +58,8 @@ function parseState(raw: unknown): RadarState {
     placed: pick('placed'),
     dashLinks: pick('dashLinks'),
     casePrints: pick('casePrints'),
+    progress: pick('progress'),
+    progressRead: pick('progressRead'),
     ...(typeof raw['keptAt'] === 'string' ? { keptAt: raw['keptAt'] } : {}),
   }
 }

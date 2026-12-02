@@ -13,7 +13,7 @@
  */
 import { open, readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { Signal } from '../../shared/signal'
+import { isDefaultBranch, type Signal } from '../../shared/signal'
 import { MINUTE, why, type Collector } from './types'
 
 /** How far back a session counts as work in flight. */
@@ -21,8 +21,6 @@ const RECENT_MS = 3 * 24 * 60 * MINUTE
 
 /** How much of each transcript's end is read for its folder and branch. */
 const TAIL_BYTES = 64 * 1024
-
-const DEFAULT_BRANCHES = new Set(['main', 'master', 'develop', 'trunk', 'HEAD', ''])
 
 export interface SessionsDeps {
   /** `~/.claude/projects`. */
@@ -85,7 +83,7 @@ export function sessionsCollector(deps: SessionsDeps): Collector {
             const { mtimeMs } = await stat(file)
             if (now - mtimeMs > RECENT_MS) continue
             const place = await lastPlace(file).catch(() => null)
-            if (place === null || DEFAULT_BRANCHES.has(place.branch)) continue
+            if (place === null || isDefaultBranch(place.branch)) continue
             const key = `${place.cwd}\n${place.branch}`
             const before = seen.get(key)
             if (before === undefined || before.at < mtimeMs)

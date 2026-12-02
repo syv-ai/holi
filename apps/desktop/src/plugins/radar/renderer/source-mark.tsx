@@ -21,6 +21,7 @@ const SOURCE_COLOR: Readonly<Record<SourceId, string>> = {
   meetings: 'bg-yellow-400 text-foreground dark:bg-yellow-300 dark:text-background',
   discord: 'bg-indigo-500 text-background dark:bg-indigo-400',
   mcp: 'bg-pink-600 text-background dark:bg-pink-400',
+  chats: 'bg-cyan-600 text-background dark:bg-cyan-400',
 }
 
 /** An item's glyph on its source's colour. */

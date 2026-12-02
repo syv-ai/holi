@@ -6,7 +6,8 @@
  * `.claude/`.
  */
 import { execFile } from 'node:child_process'
-import { access, readFile } from 'node:fs/promises'
+import { watch } from 'node:fs'
+import { access, mkdir, readFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { pluginSettingValue, vaultRelPath } from '@holi/shared'
@@ -38,11 +39,13 @@ import { meetingsCollector, notesCollector, tasksCollector } from './collectors/
 import { RADAR_NAMESPACES, radarCapabilities } from './capabilities'
 import { taskAdder } from './add-task'
 import { caseFiles } from './case-files'
+import { createConversations } from './conversations'
 import { createKeeper } from './case-keeper'
 import { createCurator } from './curator'
 import { dashLauncher } from './dash-launch'
 import { detailsReader } from './details'
 import { doneLogWriter } from './done-log'
+import { heardHook } from './heard-hook'
 import { createRadar, type RadarPayload } from './radar'
 import { radarSeed } from './seed'
 import { secretFile } from './secret-file'
@@ -153,6 +156,39 @@ async function activate(ctx: PluginCtx) {
     log,
   })
 
+  // The Stop hook's notes land here; the folder is what turns the hook on, so
+  // it is made whether the hook is in yet or not.
+  const heard = heardHook(
+    join(homedir(), '.claude', 'settings.json'),
+    join(ctx.userData, 'radar-heard'),
+  )
+  await mkdir(heard.spool, { recursive: true })
+  const conversations = createConversations({
+    store,
+    projectsDir,
+    hook: heard,
+    git: (cwd, args) => runGit(cwd, args),
+    exists,
+    watch(dir, onChange) {
+      try {
+        const w = watch(dir, onChange)
+        w.on('error', (e) => log(`Radar: watching ${dir}: ${e.message}`))
+        return () => w.close()
+      } catch (e) {
+        // Without the watch the five-minute sweep still finds every change.
+        log(`Radar: cannot watch ${dir}: ${e instanceof Error ? e.message : String(e)}`)
+        return () => undefined
+      }
+    },
+    launch,
+    stop,
+    provider,
+    model: () => setting<string>(ctx.root, 'triageModel'),
+    now: Date.now,
+    swept: () => void radar?.sweep('chats'),
+    log,
+  })
+
   const config = async () =>
     parseRadarConfig(await readFile(join(ctx.root, PROJECTS_FILE), 'utf8').catch(() => null))
 
@@ -255,6 +291,7 @@ async function activate(ctx: PluginCtx) {
       meetingsCollector(vault),
       discord,
       mcp,
+      conversations.collector,
     ],
     emit: (payload) => ctx.emit(ctx.remote, 'radar', payload),
     notify: (notice) => {
@@ -292,6 +329,7 @@ async function activate(ctx: PluginCtx) {
     keeper.turnEnded(id)
     writer.turnEnded(id)
     mcp.turnEnded(id)
+    conversations.turnEnded(id)
   })
   const unregister = ctx.register(
     RADAR_NAMESPACES,
@@ -302,6 +340,8 @@ async function activate(ctx: PluginCtx) {
       cases,
       keeper,
       mcp,
+      conversations,
+      hook: heard,
       dash: dashLauncher({
         run: runDashctl,
         git: (cwd, args) => runGit(cwd, args),
@@ -344,6 +384,7 @@ async function activate(ctx: PluginCtx) {
     curator.dispose()
     keeper.dispose()
     writer.dispose()
+    conversations.dispose()
     radar?.dispose()
   }
 }

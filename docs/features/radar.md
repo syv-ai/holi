@@ -2,7 +2,7 @@
 
 Radar is one ranked list of a person's work that keeps itself. It reads the places work already
 leaves a trace (pull requests and reviews, Dash tasks, branches, calendar invites, task files,
-open checkboxes, mail, Discord and meetings), makes them into items, ranks them, and drops each
+open checkboxes, mail, Discord, meetings and the person's conversations with coding agents), makes them into items, ranks them, and drops each
 item again when its source says it is done. Nobody keeps it by hand: the one thing it asks a
 person to write is what someone asked them in person, which no source can see.
 
@@ -37,18 +37,19 @@ Each is a collector in `main/collectors/` with one shape: a sweep that says ever
 given what it said last time and where it left off (`types.ts`). Each runs on its own clock and on
 vault open; a failed sweep keeps what the source said last and records why.
 
-| Source    | How                                                                                                                                                                                                                                          | Goes when                                                |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| GitHub    | One GraphQL request with the token Holi signed in with: my open pull requests with CI, review and merge state; reviews requested of me; issues assigned to me                                                                                | Merged, closed, reviewed                                 |
-| Dash      | `dashctl tasks list` (JSON). Waiting, error and needs-trust are stopped work; working is waiting on an agent; idle is in flight. Off with no `dashctl`. Dash's own prompt asks once to let an outside caller in                              | Archived, or out of that state                           |
-| Branches  | Claude Code writes each session's folder and branch into its transcript under `~/.claude/projects/`, whatever ran it (a terminal, the desktop app, Dash). A branch worked on in the last three days, with commits its remote's default lacks | A pull request or Dash task stands for it, or it is gone |
-| Calendar  | `google.agenda`: invites not answered, the next meeting I am in, and the past week's meetings for the week's time                                                                                                                            | Answered, or past                                        |
-| Mail      | `google.search` with the person's query: each thread whose last message is not mine, for triage; a thread where I wrote last two days ago or more is a follow-up on the person it went to                                                    | Answered, archived, or no longer matching                |
-| Tasks     | The snapshot's task files: every open private task, a shared one that names me, or names nobody and is due within a week or marked high. One tagged `waiting` ("Waiting on Anna: the numbers") is a follow-up                                | Completed                                                |
-| Notes     | Open checkboxes (`openCheckboxes`, `packages/shared`) in notes changed in the last month, meetings' folders left out                                                                                                                         | Ticked (Done ticks it)                                   |
-| Meetings  | Each meeting of the last two weeks whose minutes are final, as one message for triage: its action points and the mic's lines in the transcript                                                                                               | Done                                                     |
-| Discord   | A bot in the person's server: mentions of them, and the bot's direct messages (a coworker handing something over, or a message the person forwarded)                                                                                         | They wrote in that channel after a mention; else Done    |
-| Connected | A Claude Code run with the person's MCP config (AgentBase's server, say), once an hour                                                                                                                                                       | The run stops reporting it                               |
+| Source        | How                                                                                                                                                                                                                                          | Goes when                                                |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| GitHub        | One GraphQL request with the token Holi signed in with: my open pull requests with CI, review and merge state; reviews requested of me; issues assigned to me                                                                                | Merged, closed, reviewed                                 |
+| Dash          | `dashctl tasks list` (JSON). Waiting, error and needs-trust are stopped work; working is waiting on an agent; idle is in flight. Off with no `dashctl`. Dash's own prompt asks once to let an outside caller in                              | Archived, or out of that state                           |
+| Branches      | Claude Code writes each session's folder and branch into its transcript under `~/.claude/projects/`, whatever ran it (a terminal, the desktop app, Dash). A branch worked on in the last three days, with commits its remote's default lacks | A pull request or Dash task stands for it, or it is gone |
+| Calendar      | `google.agenda`: invites not answered, the next meeting I am in, and the past week's meetings for the week's time                                                                                                                            | Answered, or past                                        |
+| Mail          | `google.search` with the person's query: each thread whose last message is not mine, for triage; a thread where I wrote last two days ago or more is a follow-up on the person it went to                                                    | Answered, archived, or no longer matching                |
+| Tasks         | The snapshot's task files: every open private task, a shared one that names me, or names nobody and is due within a week or marked high. One tagged `waiting` ("Waiting on Anna: the numbers") is a follow-up                                | Completed                                                |
+| Notes         | Open checkboxes (`openCheckboxes`, `packages/shared`) in notes changed in the last month, meetings' folders left out                                                                                                                         | Ticked (Done ticks it)                                   |
+| Meetings      | Each meeting of the last two weeks whose minutes are final, as one message for triage: its action points and the mic's lines in the transcript                                                                                               | Done                                                     |
+| Discord       | A bot in the person's server: mentions of them, and the bot's direct messages (a coworker handing something over, or a message the person forwarded)                                                                                         | They wrote in that channel after a mention; else Done    |
+| Connected     | A Claude Code run with the person's MCP config (AgentBase's server, say), once an hour                                                                                                                                                       | The run stops reporting it                               |
+| Conversations | Claude Code transcripts under `~/.claude/projects/` (a terminal, the desktop app, Dash), read once quiet, live through a `Stop` hook (Conversations below)                                                                                   | Its next step is none, or it has not moved for two weeks |
 
 Google is read through the Google plugin's own capabilities (`ctx.call`), so Radar holds no
 Google token and reads only the calendars switched on there. Holi's own agent sessions keep their
@@ -72,6 +73,47 @@ permission rules that let the run use its tools unattended (`mcp__agentbase`). O
 background session reads them, answers with `holi radar report`, and is stopped
 (`shared/report.ts`). A server that signs in with OAuth needs that sign-in done once in the
 vault's own agent first.
+
+### Conversations
+
+Where work stands is mostly said in the person's own conversations with coding agents: the agent's
+last answer says what is left and for whom ("it's up on :3005, test it", "the admin's access is what
+you wait on"), and no other source sees that. A Dash task's state says only that it stopped.
+
+Each transcript under `~/.claude/projects/` is read from where it was last read
+(`main/conversations.ts`), once it has been still for a minute and a half, so a burst of turns is one
+reading: the person's typed prompts, the agent's text and Claude Code's compaction summary, never a
+tool's output, the newest 12,000 characters at most. A Claude Code background session
+(`shared/progress.ts`), on the triage model, reads up to four conversations with what it said of
+each before, and answers with `holi radar progress`, the one command it may run: what the work is, its
+next step and whose it is (mine, somebody else's, or nobody's once finished), what I wait on others
+for, and what got done and decided. The conversation is fenced as untrusted text and the run has no
+other tools, as triage. A run that answers nothing shows as the source failing, and what was read
+before stands.
+
+A reading lands on the board as one piece of work on one branch is one item: on the item its branch
+already is (a pull request first, then a Dash task, then the branch), whose reason becomes "Next:
+<step>" and which, when the step is mine, is my work stopped (tier 4 of Ranking); its version
+changes with each new step, so the case it is in is read again. A Dash task Radar started for an
+item carries its conversation to that item. A conversation on no such branch, or on a default branch such as `main`, which many pieces of work share, is an item of its own;
+what it says I wait on is a follow-up on that person.
+
+A reading with no next step says the work is finished. When it is the newest reading on a Dash
+task's branch and no agent is at work on the task or waiting for the person there (Dash says idle
+or stopped), Radar suggests closing the task (`finishedCloses`), beside the curator's suggestions
+and with the reading's date and what got done as its reason. It is made from the readings with no
+agent run, so it shows as soon as the reading lands; yes archives the task in Dash as Done does,
+and no is remembered by the task's version, as any suggestion's.
+
+**Live**: Settings, Conversations installs one `Stop` hook into the person's own
+`~/.claude/settings.json` (`main/heard-hook.ts`), keeping everything else in the file, and Remove
+takes out only that entry. It fires after every turn of every session that reads those settings,
+whatever started it, and only copies Claude Code's input (the session and its transcript path) into
+a file in `userData/radar-heard/`: no network, no output, always exit 0. Radar watches that folder,
+so a card changes about a minute and a half after a conversation goes quiet. The notes are a trigger,
+not a record: every five minutes the source also reads any transcript that grew, so without the
+hook, or with Holi closed, nothing is lost, only later. Holi's own agent sessions keep their
+transcripts in a folder of their own and are not read.
 
 ## Triage
 
@@ -104,7 +146,7 @@ the source strip.
 2. Overdue or due within a day, or urgent.
 3. Somebody is held up until I act (a review, an invite, a question in a mail).
 4. My own work has stopped and needs me (CI failing, changes requested, a Dash agent waiting,
-   approved and ready to merge).
+   approved and ready to merge, a conversation whose next step is mine).
 5. Work in flight with no next step yet (a branch with no pull request).
 6. The rest.
 
@@ -185,7 +227,9 @@ agents. It answers once, with `holi radar curate`:
 - **Closes**: an item something later settled, each with its evidence and date ("You sent Adam the
   signed contract on 28 Nov"), never for age alone, and never a pull request, review, branch,
   issue or Dash task, whose sources close them. Each waits for the person; yes closes it as Done
-  does, with the reason kept under Closed this week, where Restore brings it back.
+  does, with the reason kept under Closed this week, where Restore brings it back. A Dash task
+  whose conversation says it is finished is suggested by Radar itself (Conversations), not by
+  the curator.
 
 A no is remembered: that suggestion is not made again. The run reads untrusted text (mail,
 minutes), so it can be talked into a wrong suggestion, which the person sees with its reason
@@ -233,8 +277,12 @@ a pass of the ball is one face, an arrow and another. On the board a project's c
 top of its column, filled and badged Case so they read as a different kind of card: whose turn, the
 pass that put it there, why, and how many steps are done and items open. The case's items keep
 their own cards, each with a badge in the case colour naming the case, which opens it: a task in a
-case is spotted at a glance and carries the context of the work it serves. All items lists the
-open cases above Now. A case opens whole in a side sheet: where the ball is (the pass, since when,
+case is spotted at a glance and carries the context of the work it serves. A case can be
+minimized to one line (its title, whose turn, how many steps are done and items open): on the board
+its items then fold into it and leave the column, unless an expanded case holds them too, so a
+column shows what is going on rather than every step of it. Which cases are minimized is kept per
+vault on this machine, as a way of looking, not part of the case. All items lists the open cases
+above Now. A case opens whole in a side sheet: where the ball is (the pass, since when,
 why, and how Radar knows), Who waits on whom (one row per person in its open items, waiting on you
 or you on them, and for how long), How it got here (the log's last passes as a timeline), what is
 open in it now, one line each, and Done when, folded to its progress until opened to tick; then
@@ -408,11 +456,13 @@ curator's placements, waiting suggestions and the ones declined, the
 person's own placements, and what each case's items were when the keeper last read it. Local by its name and inside machine
 state, where no vault app may read it, since it holds message text until triage has read it. A
 broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and
-pins. The Discord token is `userData/radar-discord-token.enc`.
+pins. Conversations keep their last reading by session and how far each transcript was read, in
+bytes, so a broken file reads the last two weeks' conversations again. The Discord token is `userData/radar-discord-token.enc`.
 
 ## Settings
 
 All machine-local: the Discord user id and channels, the mail query, the connected tools' config
-and rules, the triage model, the model for the tidy-up, the case keeper and new tasks, the folder new tasks go in, the morning hour (-1 for never), the
+and rules, the triage model (which also reads conversations), the model for the tidy-up, the case keeper and new tasks, the folder new tasks go in, the morning hour (-1 for never), the
 limit on projects at once, and on open items per project. The bot
-token has its own section.
+token has its own section, and so does the conversations hook, which lives in the person's Claude
+Code settings rather than the vault's.

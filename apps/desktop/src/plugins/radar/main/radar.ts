@@ -21,6 +21,7 @@ import {
   type OverrideChange,
 } from '../shared/merge'
 import { caseViews, type CaseFile, type CaseView } from '../shared/cases'
+import { finishedCloses } from '../shared/progress'
 import { EMPTY_CONFIG, projectOf, type RadarConfig } from '../shared/projects'
 import { rank, type Item, type RadarView } from '../shared/rank'
 import { review, type Review } from '../shared/review'
@@ -262,13 +263,21 @@ export function createRadar(deps: RadarDeps): Radar {
         ...(deps.curator?.status() ?? { state: 'idle' }),
         ...(state.curation.at === undefined ? {} : { at: state.curation.at }),
       },
-      proposals: state.curation.proposals.filter((p) =>
-        p.kind === 'close'
-          ? byItem.get(p.id)?.version === p.version
-          : p.kind === 'case'
-            ? !kept.has(p.key)
-            : !cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase()),
-      ),
+      proposals: [
+        ...state.curation.proposals.filter((p) =>
+          p.kind === 'close'
+            ? byItem.get(p.id)?.version === p.version
+            : p.kind === 'case'
+              ? !kept.has(p.key)
+              : !cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase()),
+        ),
+        // A Dash task its conversation says is finished, unless declined.
+        ...finishedCloses(state, items).filter(
+          (p) =>
+            !state.curation.declined.includes(p.key) &&
+            !state.curation.proposals.some((q) => q.key === p.key),
+        ),
+      ],
       cases: caseViews(files, items, state.closed),
       keeper: {
         ...(deps.keeper?.status() ?? { state: 'idle' }),

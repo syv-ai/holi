@@ -12,6 +12,7 @@
  *
  * Pure and browser-safe: main keeps the state, the renderer draws it.
  */
+import type { Progress } from './progress'
 
 /** Where a signal came from. */
 export type SourceId =
@@ -25,6 +26,7 @@ export type SourceId =
   | 'meetings'
   | 'discord'
   | 'mcp'
+  | 'chats'
 
 export const SOURCE_IDS: readonly SourceId[] = [
   'github',
@@ -37,6 +39,7 @@ export const SOURCE_IDS: readonly SourceId[] = [
   'meetings',
   'discord',
   'mcp',
+  'chats',
 ]
 
 export const SOURCE_LABELS: Readonly<Record<SourceId, string>> = {
@@ -50,6 +53,7 @@ export const SOURCE_LABELS: Readonly<Record<SourceId, string>> = {
   meetings: 'Meetings',
   discord: 'Discord',
   mcp: 'Connected tools',
+  chats: 'Conversations',
 }
 
 /** What a signal is about, which decides how it ranks. */
@@ -79,6 +83,9 @@ export type SignalKind =
   /** Something I wait for from somebody: a mail I sent that has no answer,
    *  or what a message says somebody will do for me. */
   | 'follow-up'
+  /** A conversation with a coding agent whose next step is known
+   *  (`progress.ts`), on no branch another source reports. */
+  | 'conversation'
 
 export type Urgency = 'low' | 'medium' | 'high' | 'urgent'
 
@@ -133,6 +140,8 @@ export interface Signal {
   branch?: string
   /** A Dash task's state, for the item it was started for. */
   dashState?: DashState
+  /** The next step a conversation about it says, and whose (`progress.ts`). */
+  next?: string
   /** Clues to its project and person (`projects.ts`): a sender's address,
    *  a Discord channel. */
   email?: string
@@ -332,6 +341,11 @@ export interface RadarState {
   casePrints: Record<string, string>
   /** When the keeper last answered. */
   keptAt?: string
+  /** The last reading of each conversation with a coding agent, by its
+   *  session (`progress.ts`). */
+  progress: Record<string, Progress>
+  /** How far each transcript was read for progress, by file, in bytes. */
+  progressRead: Record<string, number>
 }
 
 export const EMPTY_STATE: RadarState = {
@@ -353,6 +367,8 @@ export const EMPTY_STATE: RadarState = {
   placed: {},
   dashLinks: {},
   casePrints: {},
+  progress: {},
+  progressRead: {},
 }
 
 /** A short, stable hash of text, for a signal's id or version. FNV-1a, so it
@@ -365,6 +381,12 @@ export function shortHash(text: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, '0')
 }
+
+const DEFAULT_BRANCHES = new Set(['main', 'master', 'develop', 'trunk', 'HEAD', ''])
+
+/** Whether a branch is a repository's default, or none: many pieces of work
+ *  share it, so it names none of them. */
+export const isDefaultBranch = (branch: string): boolean => DEFAULT_BRANCHES.has(branch)
 
 /** Whether triage has to read this signal before it is an item. */
 export const needsTriage = (s: Signal): boolean => s.kind === 'message'

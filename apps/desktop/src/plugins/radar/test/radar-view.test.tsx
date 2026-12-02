@@ -652,6 +652,48 @@ test('a case stands at the top of its column with where the ball is, and its ite
   })
 })
 
+test('a minimized case is one line, its items fold into it, and it stays so', async () => {
+  localStorage.clear()
+  const inCase = item('a', { project: 'Memoctopus', title: 'Login via Intra?' })
+  const kase = caseViews(
+    [
+      parseCase(
+        'Radar/cases/rollekatalog.md',
+        ['---', 'project: Memoctopus', 'items: [a]', '---', '# Rollekatalog', ''].join('\n'),
+      ),
+    ],
+    [inCase],
+    [],
+  )
+  const radar = {
+    ...payload({ now: [inCase, item('b', { project: 'Memoctopus', title: 'Not in it' })] }),
+    cases: kase,
+  }
+  const first = render(
+    <Provider store={store(radar, 'overview', 'project')}>
+      <RadarView />
+    </Provider>,
+  )
+  let column = screen.getByRole('region', { name: 'Memoctopus' })
+  await userEvent.click(within(column).getByRole('button', { name: 'Minimize Rollekatalog' }))
+  const card = within(column).getByRole('listitem', { name: 'Case: Rollekatalog' })
+  expect(card).toHaveTextContent('1 open')
+  expect(within(column).queryByText('Login via Intra?')).toBeNull()
+  expect(within(column).getByText('Not in it')).toBeInTheDocument()
+
+  // Kept on this machine: the board drawn again still has it minimized.
+  first.unmount()
+  render(
+    <Provider store={store(radar, 'overview', 'project')}>
+      <RadarView />
+    </Provider>,
+  )
+  column = screen.getByRole('region', { name: 'Memoctopus' })
+  expect(within(column).queryByText('Login via Intra?')).toBeNull()
+  await userEvent.click(within(column).getByRole('button', { name: 'Expand Rollekatalog' }))
+  expect(within(column).getByText('Login via Intra?')).toBeInTheDocument()
+})
+
 test('Ask Radar starts an assistant, set up to ask before it changes anything', async () => {
   startAgent.mockResolvedValue({ ok: true })
   render(
