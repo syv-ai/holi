@@ -14,9 +14,10 @@ sidebar is a full-height column with its own foot (the profile), and the band at
 row that crosses both. It is drawn on desktop only. Each item is a ghost button (`size="xs"`) with a
 tooltip, its words and, where it says something, a Lucide icon at `size-3.5`. Only what is true is drawn:
 
-- **Branch**: the vault's checked-out branch, with `*` while the tree has uncommitted changes.
-  Clicking it opens the branch picker (below); the Output has its own toggle on the right.
-- **Sync**: behind and ahead (`2↓ 0↑`) with a sync glyph that turns while pulling or reconciling
+- **Branch**: a branch glyph; once the vault is off `origin`'s default branch, the checked-out
+  branch beside it, with `*` while the tree has uncommitted changes. Clicking it opens the branch
+  picker (below); the Output has its own toggle on the right.
+- **Sync**: behind and ahead (`2↓ 0↑`), drawn only when one of them is not zero, with a sync glyph that turns while pulling or reconciling
   (`animate-spin`, held still under reduced motion). Holi syncs in the background, so the glyph
   shows only while there is something to sync (unsynced work, or commits ahead or behind); hidden,
   it keeps its room, so nothing beside it moves when it appears. Offline swaps the glyph for a cloud, and a state that
