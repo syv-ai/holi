@@ -560,7 +560,12 @@ describe('the schema is the only declaration', () => {
 
   it('accepts every value it offers, on both the read and the write', () => {
     for (const setting of VAULT_SETTINGS) {
-      if (setting.type.kind === 'boolean' || setting.type.kind === 'flags') continue
+      if (
+        setting.type.kind === 'boolean' ||
+        setting.type.kind === 'flags' ||
+        setting.type.kind === 'view'
+      )
+        continue
       for (const option of setting.type.options) {
         const file = committed({ [setting.key]: option.value })
 
@@ -597,6 +602,7 @@ describe('the schema is the only declaration', () => {
       const control = VAULT_SETTING_DESCRIPTORS.find((d) => d.key === setting.key)!.control
       if (setting.type.kind === 'boolean') expect(control.kind).toBe('toggle')
       else if (setting.type.kind === 'flags') expect(control.kind).toBe('group')
+      else if (setting.type.kind === 'view') expect(control.kind).toBe('view')
       else expect(control.kind).toBe('choice')
     }
   })
@@ -648,5 +654,24 @@ describe('optional agent features', () => {
     expect(invalid.agentInbox).toBe(true)
     expect(invalid.agentHistory).toBe(false)
     expect(invalid.warnings).toHaveLength(1)
+  })
+})
+
+describe('a view setting keeps its files apart', () => {
+  it('answers the vault and this machine separately, and drops what is not a key', () => {
+    const read = resolveAppSettings(
+      committed({ frontPage: 'Notes/Plan.md' }),
+      committed({ frontPage: 'holi:daily' }),
+    )
+    expect(read.frontPage).toEqual({ vault: 'Notes/Plan.md', user: 'holi:daily' })
+    const broken = resolveAppSettings(committed({ frontPage: 7 }), null)
+    expect(broken.frontPage).toEqual({ vault: null, user: null })
+    expect(broken.warnings).toHaveLength(1)
+  })
+
+  it('takes null in a write as unsetting the key', () => {
+    const { patch, warnings } = parseSettingsPatch(committed({ frontPage: null }), CORE_TRANSFORMS)
+    expect(warnings).toEqual([])
+    expect(patch).toEqual({ frontPage: null })
   })
 })
