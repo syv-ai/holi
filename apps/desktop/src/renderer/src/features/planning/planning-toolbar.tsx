@@ -10,9 +10,12 @@
  * Search, Filter and Sort are icons while they do nothing. Search opens a
  * field that takes focus; Filter and Sort open their menus, and once either
  * narrows or orders the tasks its icon is followed by what it is set to.
+ *
+ * On the Board, the layout menu also picks which statuses are columns: this
+ * person's choice, kept on this machine (`boardColumnsAtom`).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Priority } from '@holi/shared'
+import type { Priority, StatusDef } from '@holi/shared'
 import {
   ArrowUpDownIcon,
   ChartColumnIcon,
@@ -66,6 +69,14 @@ const LAYOUTS: { id: PlanningLayout; name: string; icon: LucideIcon }[] = [
   { id: 'stats', name: 'Stats', icon: ChartColumnIcon },
 ]
 
+/** The Board's column picker (`PlanningToolbar`'s `columns`). */
+interface BoardColumnsChoice {
+  statuses: readonly StatusDef[]
+  /** The ids of the columns shown. */
+  shown: readonly string[]
+  onToggle: (id: string, shown: boolean) => void
+}
+
 function toggled<T>(list: readonly T[], item: T, on: boolean): T[] {
   return on ? (list.includes(item) ? [...list] : [...list, item]) : list.filter((x) => x !== item)
 }
@@ -92,6 +103,7 @@ export function PlanningToolbar({
   tags,
   onNewTask,
   extra,
+  columns,
 }: {
   layout: PlanningLayout
   onLayoutChange: (layout: PlanningLayout) => void
@@ -104,6 +116,8 @@ export function PlanningToolbar({
   tags: readonly string[]
   onNewTask: () => void
   extra?: ReactNode
+  /** The Board's columns to pick from: every status, and the ones shown. */
+  columns?: BoardColumnsChoice
 }) {
   const narrows = layout !== 'stats'
   const current = LAYOUTS.find((l) => l.id === layout) ?? LAYOUTS[0]!
@@ -156,6 +170,29 @@ export function PlanningToolbar({
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
+            {layout === 'board' && columns !== undefined ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Columns</DropdownMenuLabel>
+                  {columns.statuses.map((status) => {
+                    const shown = columns.shown.includes(status.id)
+                    return (
+                      <DropdownMenuCheckboxItem
+                        key={status.id}
+                        checked={shown}
+                        // The last column shown stays: a board has one at least.
+                        disabled={shown && columns.shown.length === 1}
+                        onSelect={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) => columns.onToggle(status.id, checked === true)}
+                      >
+                        {status.name}
+                      </DropdownMenuCheckboxItem>
+                    )
+                  })}
+                </DropdownMenuGroup>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </PlanningDropdownMenu>
         <Button type="button" size="sm" onClick={onNewTask}>

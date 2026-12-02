@@ -217,6 +217,19 @@ export const moveTaskAtom = atom(
   },
 )
 
+/** Deletes task files: a card's Delete, and clearing a Done column. Every
+ *  file is asked for at once and the vault is re-read once; git history keeps
+ *  what was shared. */
+export const deleteTasksAtom = atom(null, async (get, set, paths: readonly string[]) => {
+  const remote = get(activeRemoteAtom)
+  if (!remote || paths.length === 0) return
+  try {
+    await Promise.all(paths.map((path) => tasksCap.delete(remote, { path })))
+  } finally {
+    await set(loadSnapshotAtom)
+  }
+})
+
 /**
  * Sharing is a rename (docs/features/tasks.md): a private task is
  * `task.<name>.local.md`, on this machine only, and sharing drops the marker,
