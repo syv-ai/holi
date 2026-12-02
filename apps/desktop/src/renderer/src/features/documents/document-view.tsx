@@ -56,7 +56,6 @@ import {
   RichTextTable,
   RichTextTableBubble,
 } from '@/features/documents/rich-text/rich-text-table'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -1032,7 +1031,7 @@ function DocumentEditor({
   )
 
   return (
-    <TooltipProvider delayDuration={300}>
+    <>
       <div
         ref={viewRef}
         className="text-foreground @container/document relative flex h-full min-h-0 w-full flex-col"
@@ -1338,6 +1337,6 @@ function DocumentEditor({
         ) : null}
       </div>
       <DeleteTableDialog editor={editor} open={deleteTableOpen} onOpenChange={setDeleteTableOpen} />
-    </TooltipProvider>
+    </>
   )
 }
