@@ -59,7 +59,6 @@ export function createUpdater(deps: {
   let channelQueue: Promise<unknown> = Promise.resolve()
   let cancellationToken: { cancel(): void } | null = null
   let installChannel: UpdateChannel | null = null
-  let activeOperations = 0
   const operations = new Set<Promise<unknown>>()
   let initialized = false
 
@@ -75,7 +74,6 @@ export function createUpdater(deps: {
     if (switching || installing || !shouldCheck(status, source, Date.now())) return status
     apply({ type: 'check-started' })
     const runGeneration = generation
-    activeOperations += 1
     const active = (async () => {
       try {
         const result = await autoUpdater.checkForUpdates()
@@ -91,7 +89,6 @@ export function createUpdater(deps: {
         }
       } finally {
         if (runGeneration === generation) cancellationToken = null
-        activeOperations -= 1
       }
     })()
     operation = active
@@ -191,14 +188,11 @@ export function createUpdater(deps: {
       await initialization
       if (!status.supported || installing || status.state !== 'available') return status
       apply({ type: 'progress', percent: 0 })
-      activeOperations += 1
       const active = (async () => {
         try {
           await autoUpdater.downloadUpdate()
         } catch (err) {
           apply({ type: 'error', message: err instanceof Error ? err.message : String(err) })
-        } finally {
-          activeOperations -= 1
         }
       })()
       operation = active

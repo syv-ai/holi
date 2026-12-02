@@ -1256,6 +1256,9 @@ async function main(): Promise<void> {
     confirm: confirmQuit,
     teardown,
     recover: async (error) => {
+      // Cleanup did not complete as a whole. A renderer may reopen vaults for
+      // presentation, but it must not reactivate stopped lifetimes or work.
+      plugins.preventActivation()
       const diagnostics = formatAppLogDiagnostic(error)
       console.error('[quit] cleanup unconfirmed; keeping Holi open:', diagnostics)
       const options: Electron.MessageBoxOptions = {
@@ -1331,6 +1334,9 @@ async function main(): Promise<void> {
             console.error(`[quit] buffer flush ${result}; quit cancelled so edits remain available`)
             return false
           }
+          // Teardown is irreversible beyond this point; do not admit new work
+          // while stopping, including work requested by a recovery renderer.
+          plugins.preventActivation()
           invalidateMdxDiagnostics(false)
           await drainShutdown({
             stopBackground: async () => {

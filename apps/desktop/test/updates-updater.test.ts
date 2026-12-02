@@ -559,12 +559,12 @@ describe('updater channel switching', () => {
     expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
     expect(mocks.updater.channel).toBe('latest')
 
-    finishA({ downloadPromise: Promise.resolve() })
-    await checkA
-    await tick()
-    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
     finishB({ downloadPromise: Promise.resolve() })
     await checkB
+    await tick()
+    expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+    finishA({ downloadPromise: Promise.resolve() })
+    await checkA
     await expect(quit).resolves.toBe(true)
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(2)
