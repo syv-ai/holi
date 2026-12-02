@@ -1,33 +1,37 @@
 /**
  * One item of Radar: where it came from, what it is, why it stands where it
- * does, and what the person can do about it: open it where it lives, mark it
- * done, snooze, pin or drop it. Done, snooze and drop say so in a toast with
- * Undo.
+ * does, and what the person can do about it. On its card, opening it where
+ * it lives sits in the top corner; along the bottom, closing it with a note
+ * on the left, and on the right sending it to an agent, snoozing it, the
+ * rest in a menu, and Done last. Done, snooze and drop say so in a toast
+ * with Undo.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
+  AlarmClock,
+  ArrowUpRight,
   AudioLines,
   Bot,
   CalendarDays,
   Check,
   CircleDot,
-  ExternalLink,
   GitBranch,
   GitPullRequest,
   Hourglass,
   ListTodo,
   Mail,
   MessageCircle,
+  MessageSquareCheck,
   MessageSquareText,
   MoreHorizontal,
   Pin,
-  Play,
   Plug,
+  Send,
   SquareCheck,
   type LucideIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { activeRemoteAtom, useAgentService, useNow } from '@/plugin-api'
+import { activeRemoteAtom, useNow } from '@/plugin-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -53,11 +57,11 @@ import {
 } from '@/components/ui/item'
 import { IconButton } from '@/composites/icon-button'
 import type { Item as RadarItem } from '../shared/rank'
-import { SOURCE_LABELS, type SignalKind } from '../shared/signal'
+import { type SignalKind } from '../shared/signal'
 import { CaseTags, useCasesOf } from './case-card'
 import { DashStatus } from './dash-status'
 import { badgesOf } from './item-badges'
-import { StartPopover } from './start-dialog'
+import { SendPopover } from './start-dialog'
 import { useStartDash } from './work-on'
 import { useOpenItem } from './open-item'
 import { radarCap } from './radar-cap'
@@ -242,37 +246,24 @@ function CaseMenu({ item }: { item: RadarItem }): React.JSX.Element | null {
   )
 }
 
-/** The card's Dash button: it asks what the task should know and in which
- *  Dash project, then starts it; once a task is going for the item, it
- *  opens that task. */
-function DashButton({
-  item,
-  open,
-}: {
-  item: RadarItem
-  open: (item: RadarItem) => Promise<unknown>
-}): React.JSX.Element {
-  if (item.dash !== undefined && item.dash.state !== 'finished') {
-    return (
-      <IconButton label="Open its Dash task" onClick={() => void open(item)}>
-        <Bot aria-hidden />
-      </IconButton>
-    )
-  }
-  return (
-    <StartPopover item={item} on="dash">
-      <IconButton label="Start a Dash task">
-        <Bot aria-hidden />
-      </IconButton>
-    </StartPopover>
-  )
+/** How urgent it is, who it is between, and the cases it serves. */
+function useTags(item: RadarItem): {
+  badges: ReturnType<typeof badgesOf>
+  cases: ReturnType<typeof useCasesOf>
+} {
+  const now = useNow(60_000)
+  return { badges: badgesOf(item, now), cases: useCasesOf(item) }
 }
 
-/** How urgent it is, who it is between, and the cases it serves. */
-function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
-  const now = useNow(60_000)
-  const badges = badgesOf(item, now)
-  const cases = useCasesOf(item)
+/** An item's tags in a row of their own; on a card, `end` beside them in
+ *  the top corner. Null when it has none. */
+function Badges({
+  tags: { badges, cases },
+  end,
+}: {
+  tags: ReturnType<typeof useTags>
+  end?: React.ReactNode
+}): React.JSX.Element | null {
   if (badges.length === 0 && cases.length === 0) return null
   return (
     <ItemHeader>
@@ -284,6 +275,7 @@ function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
         ))}
         <CaseTags cases={cases} />
       </div>
+      {end}
     </ItemHeader>
   )
 }
@@ -297,41 +289,78 @@ function subline(item: RadarItem): string {
   return parts.join(' · ')
 }
 
-/** What can be done with an item: open it, start an agent or a Dash task
- *  on it (each asks first what it should know), Done, and the rest in a
- *  menu. On its card and in its sheet. */
+/** Open an item where it lives: the mail, the invite, the page, the note,
+ *  the conversation, its Dash task; for a chase, a message to whom it waits
+ *  on. Null when it has no place of its own. */
+export function OpenButton({
+  item,
+  size,
+}: {
+  item: RadarItem
+  /** `icon-xs` in a card's corner, so it adds no height to the row it is in. */
+  size?: 'icon-xs'
+}): React.JSX.Element | null {
+  const startDash = useStartDash()
+  const where = useOpenItem()(item)
+  if (where !== null) {
+    return (
+      <IconButton label={where.label} size={size} onClick={where.open}>
+        {where.write ? <Mail aria-hidden /> : <ArrowUpRight aria-hidden />}
+      </IconButton>
+    )
+  }
+  if (item.kind !== 'dash-task') return null
+  return (
+    <IconButton label="Open in Dash" size={size} onClick={() => void startDash(item)}>
+      <ArrowUpRight aria-hidden />
+    </IconButton>
+  )
+}
+
+/** Close an item with a note of how it ended, kept for later context
+ *  (`done-note-dialog.tsx`). */
+export function CloseWithNote({ item }: { item: RadarItem }): React.JSX.Element {
+  const doneNote = useSetAtom(doneNoteAtom)
+  return (
+    <IconButton label="Close with a note" onClick={() => doneNote(item)}>
+      <MessageSquareCheck aria-hidden />
+    </IconButton>
+  )
+}
+
+/** What can be done with an item, in this order: send it to an agent (a
+ *  Holi agent, Dash or the Claude app, each asking first what it should
+ *  know), snooze it, the rest in a menu, and Done last. On its card and in
+ *  its sheet. */
 export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element {
   const act = useAct()
-  const doneNote = useSetAtom(doneNoteAtom)
   const focus = useStartFocus()
-  const startDash = useStartDash()
-  const inDash = item.kind === 'dash-task'
-  const agentReady = useAgentService() !== null
-  const where = useOpenItem()(item)
   return (
     <>
-      {where !== null ? (
-        <IconButton label={where.label} onClick={where.open}>
-          {where.write ? <Mail aria-hidden /> : <ExternalLink aria-hidden />}
-        </IconButton>
-      ) : (
-        inDash && (
-          <IconButton label="Open in Dash" onClick={() => void startDash(item)}>
-            <ExternalLink aria-hidden />
+      {item.kind !== 'dash-task' && (
+        <SendPopover item={item}>
+          <IconButton label="Send to an agent">
+            <Send aria-hidden />
           </IconButton>
-        )
+        </SendPopover>
       )}
-      {agentReady && !inDash && (
-        <StartPopover item={item} on="agent">
-          <IconButton label="Start an agent on this">
-            <Play aria-hidden />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton label="Snooze">
+            <AlarmClock aria-hidden />
           </IconButton>
-        </StartPopover>
-      )}
-      {!inDash && <DashButton item={item} open={startDash} />}
-      <IconButton label="Done" onClick={() => void act(item, { verb: 'done' })}>
-        <Check aria-hidden />
-      </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {SNOOZES.map((s) => (
+            <DropdownMenuItem
+              key={s.until}
+              onSelect={() => void act(item, { verb: 'snooze', until: s.until })}
+            >
+              {s.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label="More">
@@ -339,20 +368,6 @@ export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element 
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Snooze</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {SNOOZES.map((s) => (
-                <DropdownMenuItem
-                  key={s.until}
-                  onSelect={() => void act(item, { verb: 'snooze', until: s.until })}
-                >
-                  {s.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem onSelect={() => doneNote(item)}>Done with a note…</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void focus(item)}>Focus on this</DropdownMenuItem>
           <MoveTo item={item} />
           <CaseMenu item={item} />
@@ -365,6 +380,9 @@ export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element 
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <IconButton label="Done" onClick={() => void act(item, { verb: 'done' })}>
+        <Check aria-hidden />
+      </IconButton>
     </>
   )
 }
@@ -381,6 +399,7 @@ export function RadarRow({
 }): React.JSX.Element {
   const show = useSetAtom(shownItemAtom)
   const startDash = useStartDash()
+  const tags = useTags(item)
   const actions = <ItemActionBar item={item} />
   const dash = item.dash !== undefined && (
     <DashStatus dash={item.dash} onOpen={() => void startDash(item)} />
@@ -394,9 +413,13 @@ export function RadarRow({
     <Pin aria-label="Pinned" className="size-3 shrink-0 text-muted-foreground" />
   )
   if (card) {
+    // Open sits in the card's top corner: at the end of its tags, or beside
+    // its title when it has none, never on a row of its own.
+    const open = <OpenButton item={item} size="icon-xs" />
+    const tagged = tags.badges.length > 0 || tags.cases.length > 0
     return (
       <Item variant="outline" size="sm" role="listitem">
-        <Badges item={item} />
+        <Badges tags={tags} end={open} />
         {media}
         <ItemContent className="min-w-0">
           <ItemTitle className="w-full">
@@ -415,10 +438,9 @@ export function RadarRow({
           <ItemDescription>{subline(item)}</ItemDescription>
           {dash}
         </ItemContent>
+        {!tagged && <ItemActions className="self-start">{open}</ItemActions>}
         <ItemFooter>
-          <span className="truncate text-xs text-muted-foreground">
-            {SOURCE_LABELS[item.source]}
-          </span>
+          <CloseWithNote item={item} />
           <ItemActions>{actions}</ItemActions>
         </ItemFooter>
       </Item>
@@ -426,7 +448,7 @@ export function RadarRow({
   }
   return (
     <Item size="sm" role="listitem">
-      <Badges item={item} />
+      <Badges tags={tags} />
       {media}
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full">
@@ -444,7 +466,11 @@ export function RadarRow({
         <ItemDescription>{subline(item)}</ItemDescription>
         {dash}
       </ItemContent>
-      <ItemActions>{actions}</ItemActions>
+      <ItemActions>
+        <OpenButton item={item} />
+        <CloseWithNote item={item} />
+        {actions}
+      </ItemActions>
     </Item>
   )
 }

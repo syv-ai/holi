@@ -190,7 +190,7 @@ test('Done goes to main, and the view shows what main answers', async () => {
   expect(s.get(radarAtom)?.view.now).toEqual([])
 })
 
-test('Done with a note sends why and what Radar should know along with the close', async () => {
+test('Close with a note sends why and what Radar should know along with the close', async () => {
   const s = store(payload({ now: [item('a')] }))
   run.mockResolvedValueOnce(payload())
   render(
@@ -198,9 +198,8 @@ test('Done with a note sends why and what Radar should know along with the close
       <RadarView />
     </Provider>,
   )
-  await userEvent.click(screen.getByRole('button', { name: 'More' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Done with a note…' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Done, with a note' })
+  await userEvent.click(screen.getByRole('button', { name: 'Close with a note' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Close with a note' })
   const done = within(dialog).getByRole('button', { name: 'Done' })
   expect(done).toBeDisabled()
   await userEvent.click(within(dialog).getByRole('radio', { name: 'The real task is elsewhere' }))
@@ -659,6 +658,7 @@ test('Closing work does not move the columns; Tidy up now ranks them again', asy
 })
 
 test('A Dash task starts only with the context the person gives, before the brief', async () => {
+  localStorage.clear()
   const p = payload({ now: [item('a', { title: 'Send the offer' })] })
   run
     .mockResolvedValueOnce({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1' })
@@ -668,7 +668,8 @@ test('A Dash task starts only with the context the person gives, before the brie
       <RadarView />
     </Provider>,
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Start a Dash task' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  await userEvent.click(screen.getByRole('radio', { name: 'Dash' }))
   expect(await screen.findByRole('combobox', { name: 'Dash project' })).toHaveTextContent('holi')
   const start = screen.getByRole('button', { name: 'Start in Dash' })
   expect(start).toBeDisabled()
@@ -690,6 +691,68 @@ test('A Dash task starts only with the context the person gives, before the brie
   expect(params.prompt).toContain('From Radar (GitHub): Send the offer')
 })
 
+test('Sent to the Claude app, the prompt is written into a new chat there, and the choice is kept', async () => {
+  localStorage.clear()
+  const p = payload({ now: [item('a', { title: 'Send the offer' })] })
+  run.mockResolvedValue({ ok: true })
+  const { unmount } = render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  // A Holi agent first, Dash and the Claude app beside it.
+  expect(screen.getByRole('radio', { name: 'A Holi agent' })).toBeChecked()
+  await userEvent.click(screen.getByRole('radio', { name: 'The Claude app' }))
+  // Only written in there, so nothing more is needed to send it.
+  await userEvent.click(screen.getByRole('button', { name: 'Open in Claude' }))
+  const call = run.mock.calls.find((c) => (c[0] as { name: string }).name === 'radar.inClaude')
+  const { prompt } = JSON.parse((call![0] as { paramsJson: string }).paramsJson) as {
+    prompt: string
+  }
+  expect(prompt).toContain('From Radar (GitHub): Send the offer')
+  unmount()
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  expect(screen.getByRole('radio', { name: 'The Claude app' })).toBeChecked()
+})
+
+test('A card opens in its top corner, closes with a note bottom left, and has Done last', () => {
+  const url = 'https://github.com/syv/holi/pull/1'
+  const p = payload({
+    now: [
+      item('a', { project: 'Holi', url }),
+      item('b', { project: 'Holi', url, tier: 1, title: 'Urgent one' }),
+    ],
+  })
+  render(
+    <Provider store={store(p, 'overview', 'project')}>
+      <RadarView />
+    </Provider>,
+  )
+  const cards = within(screen.getByRole('region', { name: 'Holi' })).getAllByRole('listitem')
+  const tagged = cards.find((c) => c.textContent?.includes('Urgent one'))
+  const plain = cards.find((c) => c !== tagged)
+  // With no tags it sits beside the title, not on a row of its own.
+  expect(plain!.querySelector('[data-slot="item-header"]')).toBeNull()
+  const beside = plain!.querySelector<HTMLElement>('[data-slot="item-actions"]')!
+  expect(within(beside).getByRole('button', { name: 'Open in your browser' })).toBeInTheDocument()
+  // With tags it ends their row.
+  const head = tagged!.querySelector<HTMLElement>('[data-slot="item-header"]')!
+  expect(within(head).getByText('Urgent')).toBeInTheDocument()
+  expect(within(head).getByRole('button', { name: 'Open in your browser' })).toBeInTheDocument()
+  const foot = plain!.querySelector<HTMLElement>('[data-slot="item-footer"]')!
+  expect(
+    within(foot)
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label')),
+  ).toEqual(['Close with a note', 'Send to an agent', 'Snooze', 'More', 'Done'])
+})
+
 test('An item says what its Dash task does, with its question, and opens it in one click', async () => {
   const p = payload({
     now: [item('a', { dash: { task: 'd1', state: 'waiting', question: 'Which branch?' } })],
@@ -709,7 +772,11 @@ test('An item says what its Dash task does, with its question, and opens it in o
     name: 'radar.dash',
     paramsJson: JSON.stringify({ id: 'a' }),
   })
-  expect(screen.getByRole('button', { name: 'Open its Dash task' })).toBeInTheDocument()
+  // Sent to Dash again, it opens the task going rather than starting one.
+  run.mockResolvedValueOnce({ projects: [], suggested: null })
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  await userEvent.click(screen.getByRole('radio', { name: 'Dash' }))
+  expect(screen.getByText('A Dash task is on this already.')).toBeInTheDocument()
 })
 
 test('An item moves to another project from its menu, not by dragging', async () => {
@@ -736,6 +803,7 @@ test('An item moves to another project from its menu, not by dragging', async ()
 })
 
 test('Enlarging the start keeps what was written, and shows the whole prompt', async () => {
+  localStorage.clear()
   const p = payload({ now: [item('a', { title: 'Send the offer' })] })
   run.mockResolvedValue({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1' })
   render(
@@ -743,7 +811,8 @@ test('Enlarging the start keeps what was written, and shows the whole prompt', a
       <RadarView />
     </Provider>,
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Start a Dash task' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  await userEvent.click(screen.getByRole('radio', { name: 'Dash' }))
   await userEvent.type(
     screen.getByRole('textbox', { name: 'What should it know?' }),
     'Only the PDF.',

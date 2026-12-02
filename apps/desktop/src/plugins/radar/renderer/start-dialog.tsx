@@ -1,15 +1,19 @@
 /**
- * Starting work on an item (docs/features/radar.md, Work on it): an agent
- * here or a Dash task starts only once the person has said what it should
- * know, since an item is rarely precise enough on its own. By default that
- * is a small popover at the button, the page left as it is: one text field
- * (Enter starts), and for Dash the project, the one the item belongs in
- * chosen already. Enlarging it opens the whole prompt to edit: what they
- * wrote goes first, Radar's brief follows, and both can change.
+ * Sending work on an item to an agent (docs/features/radar.md, Work on it):
+ * a Holi agent session, a Dash task, or a new chat in the Claude app, picked
+ * by its mark at the top and remembered for next time. An agent here or a
+ * Dash task starts only once the person has said what it should know, since
+ * an item is rarely precise enough on its own; the Claude app only gets the
+ * prompt written in, theirs to change and send, so there it is optional. By
+ * default that is a small popover at the button, the page left as it is: one
+ * text field (Enter sends), and for Dash the project, the one the item
+ * belongs in chosen already. Enlarging it opens the whole prompt to edit:
+ * what they wrote goes first, Radar's brief follows, and both can change.
  */
 import { useAtom, useSetAtom } from 'jotai'
-import { Maximize2 } from 'lucide-react'
+import { Astroid, Bot, Maximize2, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useAgentService } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -28,13 +32,29 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { IconButton } from '@/composites/icon-button'
+import { AgentMark } from '@/composites/marks'
 import { briefOf } from '../shared/brief'
 import type { Item } from '../shared/rank'
-import { clarifyAtom } from './state'
-import { useDashChoices, useStartAgent, useStartDash, type DashChoices } from './work-on'
+import { clarifyAtom, sendToAtom, type SendTo } from './state'
+import {
+  useDashChoices,
+  useSendToClaude,
+  useStartAgent,
+  useStartDash,
+  type DashChoices,
+} from './work-on'
 
-type On = 'agent' | 'dash'
+type On = SendTo
+
+/** Each place work can go, by its mark. */
+const PLACES: readonly { on: On; label: string; mark: LucideIcon | 'claude' }[] = [
+  { on: 'agent', label: 'A Holi agent', mark: Astroid },
+  { on: 'dash', label: 'Dash', mark: Bot },
+  { on: 'claude', label: 'The Claude app', mark: 'claude' },
+]
 
 /** The prompt as sent: the person's words, then the brief. */
 function clarified(note: string, brief: string): string {
@@ -48,6 +68,7 @@ function clarified(note: string, brief: string): string {
 function useStart(item: Item, on: On, initial: { note: string; project: string }) {
   const startAgent = useStartAgent()
   const startDash = useStartDash()
+  const sendToClaude = useSendToClaude()
   const [choices, load] = useDashChoices(item)
   const [note, setNote] = useState(initial.note)
   const [brief, setBrief] = useState(() => briefOf(item))
@@ -55,16 +76,18 @@ function useStart(item: Item, on: On, initial: { note: string; project: string }
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (on !== 'dash') return
+    if (on !== 'dash' || choices.kind === 'ready') return
     void load().then((c) => {
       if (c.kind === 'ready' && c.suggested !== null) setProject((p) => p || c.suggested!)
     })
-    // Asked once, when it opens.
+    // Asked once, when Dash is first chosen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [on])
 
-  // The person's context is required: every task starts with it.
-  const ready = note.trim() !== '' && (on === 'agent' || project !== '') && !busy
+  // The person's context is required where work starts at once; the Claude
+  // app only gets it written in.
+  const ready =
+    (on === 'claude' || note.trim() !== '') && (on !== 'dash' || project !== '') && !busy
   const start = async (done: () => void) => {
     if (!ready) return
     setBusy(true)
@@ -72,7 +95,9 @@ function useStart(item: Item, on: On, initial: { note: string; project: string }
     const ok =
       on === 'agent'
         ? await (startAgent?.(item, prompt) ?? Promise.resolve(false))
-        : await startDash(item, project, prompt)
+        : on === 'dash'
+          ? await startDash(item, project, prompt)
+          : await sendToClaude(item, prompt)
     if (ok) done()
     else setBusy(false)
   }
@@ -116,7 +141,54 @@ function ProjectSelect({
   )
 }
 
-const START_LABEL: Record<On, string> = { agent: 'Start the agent', dash: 'Start in Dash' }
+const START_LABEL: Record<On, string> = {
+  agent: 'Start the agent',
+  dash: 'Start in Dash',
+  claude: 'Open in Claude',
+}
+
+const TITLE: Record<On, string> = {
+  agent: 'Start an agent on this',
+  dash: 'Start a Dash task on this',
+  claude: 'Send this to the Claude app',
+}
+
+/** Where the work goes, each place by its mark. */
+function PlacePicker({
+  on,
+  setOn,
+  places,
+}: {
+  on: On
+  setOn: (on: On) => void
+  places: readonly (typeof PLACES)[number][]
+}): React.JSX.Element {
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      value={on}
+      onValueChange={(v) => v !== '' && setOn(v as On)}
+      aria-label="Where to send it"
+    >
+      {places.map((p) => (
+        <Tooltip key={p.on}>
+          <TooltipTrigger asChild>
+            <ToggleGroupItem value={p.on} aria-label={p.label}>
+              {p.mark === 'claude' ? (
+                <AgentMark agent="claude" brandClaude />
+              ) : (
+                <p.mark aria-hidden />
+              )}
+            </ToggleGroupItem>
+          </TooltipTrigger>
+          <TooltipContent>{p.label}</TooltipContent>
+        </Tooltip>
+      ))}
+    </ToggleGroup>
+  )
+}
 
 function QuickStart({
   item,
@@ -129,13 +201,29 @@ function QuickStart({
 }): React.JSX.Element {
   const f = useStart(item, on, { note: '', project: '' })
   const enlarge = useSetAtom(clarifyAtom)
+  const startDash = useStartDash()
+  // A Dash task already going on it is opened, not started again.
+  if (on === 'dash' && item.dash !== undefined && item.dash.state !== 'finished') {
+    return (
+      <div className="flex items-center gap-2">
+        <p className="text-sm text-muted-foreground">A Dash task is on this already.</p>
+        <Button size="sm" className="ml-auto" onClick={() => void startDash(item).then(onClose)}>
+          Open in Dash
+        </Button>
+      </div>
+    )
+  }
   return (
     <>
       <Textarea
         aria-label="What should it know?"
-        placeholder="What should it know? Needed to start."
+        placeholder={
+          on === 'claude'
+            ? 'What should it know? Optional.'
+            : 'What should it know? Needed to start.'
+        }
         autoFocus
-        required
+        required={on !== 'claude'}
         value={f.note}
         onChange={(e) => f.setNote(e.target.value)}
         onKeyDown={(e) => {
@@ -173,25 +261,30 @@ function QuickStart({
   )
 }
 
-/** The button that starts work on an item, opening the small popover. */
-export function StartPopover({
+/** The button that sends work on an item to an agent, opening the small
+ *  popover on the place it was sent last. */
+export function SendPopover({
   item,
-  on,
   children,
 }: {
   item: Item
-  on: On
   children: React.ReactElement
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const [kept, setOn] = useAtom(sendToAtom)
+  const agentReady = useAgentService() !== null
+  const places = PLACES.filter((p) => p.on !== 'agent' || agentReady)
+  const on = places.some((p) => p.on === kept) ? kept : places[0]!.on
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent
-        align="end"
-        aria-label={on === 'agent' ? 'Start an agent' : 'Start a Dash task'}
-      >
-        {open && <QuickStart item={item} on={on} onClose={() => setOpen(false)} />}
+      <PopoverContent align="end" aria-label="Send to an agent">
+        {open && (
+          <>
+            <PlacePicker on={on} setOn={setOn} places={places} />
+            <QuickStart item={item} on={on} onClose={() => setOpen(false)} />
+          </>
+        )}
       </PopoverContent>
     </Popover>
   )
@@ -214,18 +307,17 @@ function FullStart({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
-          {on === 'agent' ? 'Start an agent on this' : 'Start a Dash task on this'}
-        </DialogTitle>
+        <DialogTitle>{TITLE[on]}</DialogTitle>
       </DialogHeader>
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="radar-clarify-note">What should it know? (required)</FieldLabel>
+          <FieldLabel htmlFor="radar-clarify-note">
+            What should it know?{on === 'claude' ? '' : ' (required)'}
+          </FieldLabel>
           <Textarea
             id="radar-clarify-note"
             autoFocus
-            required
-            aria-required
+            required={on !== 'claude'}
             value={f.note}
             onChange={(e) => f.setNote(e.target.value)}
             onKeyDown={(e) => {

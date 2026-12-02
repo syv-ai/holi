@@ -37,7 +37,7 @@ import { badgesOf } from './item-badges'
 import { radarCap } from './radar-cap'
 import { DashStatus } from './dash-status'
 import { useOpenSource } from './open-item'
-import { iconOf, ItemActionBar } from './radar-row'
+import { CloseWithNote, iconOf, ItemActionBar, OpenButton } from './radar-row'
 import { SourceMark } from './source-mark'
 import { useStartDash } from './work-on'
 import { message, radarAtom, shownItemAtom } from './state'
@@ -262,8 +262,14 @@ function Body({ item }: { item: Item }): React.JSX.Element {
         </div>
       </ScrollArea>
       <SheetFooter>
-        <div className="flex items-center justify-end gap-1">
-          <ItemActionBar item={item} />
+        {/* As on its card: closing with a note on the left, the rest on the
+            right, Done last. */}
+        <div className="flex items-center justify-between gap-1">
+          <CloseWithNote item={item} />
+          <div className="flex items-center gap-1">
+            <OpenButton item={item} />
+            <ItemActionBar item={item} />
+          </div>
         </div>
       </SheetFooter>
     </>

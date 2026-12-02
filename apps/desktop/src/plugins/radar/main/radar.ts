@@ -182,7 +182,7 @@ export interface Radar {
   settle(key: string, declined: boolean): Promise<RadarPayload>
   /** Radar started a Dash task for an item: the item shows its state. */
   linkDash(itemId: string, task: string): Promise<RadarPayload>
-  /** What the person said as they closed an item (Done with a note): kept
+  /** What the person said as they closed an item (Close with a note): kept
    *  for the tidy-up and written into the record of finished work. */
   noteClose(item: Item, said: { why?: CloseWhy; note?: string }): Promise<void>
   /** Close items of Radar's own reading that later work settled (the

@@ -15,7 +15,7 @@ import type { Closed, SignalKind, SourceId } from './signal'
 /** The folder the record lives in, in the vault. */
 const DONE_FOLDER = 'Radar/done'
 
-/** Why the person closed an item, when they said so (Done with a note):
+/** Why the person closed an item, when they said so (Close with a note):
  *  what a later model learns what counts as their work from. */
 export const CLOSE_WHYS = ['finished', 'not-mine', 'not-a-task', 'elsewhere', 'instead'] as const
 export type CloseWhy = (typeof CLOSE_WHYS)[number]

@@ -26,7 +26,7 @@ import {
 import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
 import { chaseWho } from '../shared/contact'
 import { targetOf } from '../shared/log-place'
-import { claudeResumeUrl, sessionOf } from '../shared/progress'
+import { claudeNewUrl, claudeResumeUrl, sessionOf } from '../shared/progress'
 import { CLOSE_NOTE_LIMIT, CLOSE_WHYS, type CloseWhy } from '../shared/done-log'
 import { viewItems, type Item } from '../shared/rank'
 import { addProject, PROJECTS_FILE, PROJECTS_TEMPLATE } from '../shared/projects'
@@ -401,7 +401,7 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         const p = paramsObject(raw)
         // Why, when Radar closes it itself (its Dash task archived).
         const reason = optionalStringParam(p, 'reason')?.trim().slice(0, 300)
-        // What the person says as they close it (Done with a note).
+        // What the person says as they close it (Close with a note).
         const why = optionalStringParam(p, 'why')
         if (why !== undefined && !(CLOSE_WHYS as readonly string[]).includes(why)) {
           throw new CapabilityError('BAD_REQUEST', `why is one of ${CLOSE_WHYS.join(', ')}`)
@@ -452,6 +452,19 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         const linked =
           item.dash !== undefined && item.dash.state !== 'finished' ? item.dash.task : null
         return openConversation(sessionOf(item.signalId), linked)
+      },
+    }),
+
+    /** Work sent to the Claude app: a new chat there with the prompt the
+     *  person settled on written in, theirs to send. Main opens it, as the
+     *  renderer's `openExternal` takes web pages and mail only. */
+    'radar.inClaude': cap({
+      doors: ['ui'],
+      params: (raw) => ({ prompt: stringParam(paramsObject(raw), 'prompt').trim() }),
+      run: async (_ctx, { prompt }): Promise<{ ok: true }> => {
+        if (prompt === '') throw new CapabilityError('BAD_REQUEST', 'nothing to send')
+        await deps.openLink(claudeNewUrl(prompt))
+        return { ok: true }
       },
     }),
 

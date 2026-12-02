@@ -1,5 +1,5 @@
 /**
- * Done with a note (docs/features/radar.md, Finished work): closes an item
+ * Close with a note (docs/features/radar.md, Finished work): closes an item
  * as Done does, and keeps what the person says about it, why in one of a
  * few words and in their own: where the real task is, what they did
  * instead. Main writes it into the record of finished work and hands the
@@ -58,7 +58,7 @@ function DoneNoteForm({ item, onClose }: { item: Item; onClose: () => void }): R
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Done, with a note</DialogTitle>
+        <DialogTitle>Close with a note</DialogTitle>
         <DialogDescription className="line-clamp-2">{item.title}</DialogDescription>
       </DialogHeader>
       <FieldGroup>

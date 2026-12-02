@@ -58,6 +58,18 @@ function setup(it: Item, onBranch: string | null = null) {
 const chat = (over: Partial<Item> = {}) =>
   item({ id: 'chats:s1', signalId: 'chats:s1', source: 'chats', kind: 'conversation', ...over })
 
+it('sends work to the Claude app as a new chat with the prompt written in', async () => {
+  const { calls } = setup(item())
+  const caps = radarCapabilities({
+    openLink: async (url: string) => void calls.push(['link to', url]),
+  } as unknown as RadarCapabilityDeps)
+  const send = (raw: unknown) =>
+    caps['radar.inClaude'].run({} as never, caps['radar.inClaude'].params(raw) as never)
+  await send({ prompt: 'Only the PDF & the appendix' })
+  expect(calls).toEqual([['link to', 'claude://new?q=Only%20the%20PDF%20%26%20the%20appendix']])
+  await expect(send({ prompt: ' ' })).rejects.toThrow('nothing to send')
+})
+
 describe('A conversation opened', () => {
   it('opens the Dash task it is linked to', async () => {
     const { conversation, calls } = setup(chat({ dash: { task: 'd1', state: 'working' } }))

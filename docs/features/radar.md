@@ -329,16 +329,22 @@ session, `holi radar list` starts with them, and `holi radar caseItem` and `case
 
 ## Work on it
 
-Each item has two ways to start work, Start an agent and Start a Dash task, and both ask first
-(`renderer/start-dialog.tsx`): an item is rarely precise enough on its own, so the person must
-write what the agent should know (what they mean, what to leave alone, what done looks like). By
-default that is a small popover at the button, the page left as it is: one text field, where Enter
-starts, and for Dash the project. Its enlarge button opens the whole prompt, keeping what was
-written: the person's words go first, before Radar's brief (`shared/brief.ts`: the item, why now,
-where it lives, and to look and propose before changing or sending anything), and both can change.
+Each item has one Send to an agent, which asks first (`renderer/start-dialog.tsx`): an item is
+rarely precise enough on its own, so the person writes what the agent should know (what they
+mean, what to leave alone, what done looks like). By default that is a small popover at the
+button, the page left as it is: at its top where the work goes, a Holi agent, Dash or the Claude
+app, each by its mark and the last one chosen first (kept on this machine); then one text field,
+where Enter sends, and for Dash the project. Its enlarge button opens the whole prompt, keeping
+what was written: the person's words go first, before Radar's brief (`shared/brief.ts`: the item,
+why now, where it lives, and to look and propose before changing or sending anything), and both
+can change.
 
-- **Start an agent**: a new session of the vault's agent in Holi, brought forward.
-- **Start a Dash task** (`main/dash-launch.ts`): the popover also picks the Dash project, the one
+- **A Holi agent**: a new session of the vault's agent in Holi, brought forward. Only offered
+  while the agent part is there.
+- **The Claude app** (`radar.inClaude`): a new chat in the Claude app with the prompt written in
+  (`claude://new?q=…`, opened by main, since the renderer opens web pages and mail only), the
+  person's to change and send there; so their own words are optional here.
+- **Dash** (`main/dash-launch.ts`): the popover also picks the Dash project, the one
   the item belongs in chosen already (the project whose folder's remote is the item's repository,
   else one on a repository its Radar project names, so a mail or a meeting has one too).
   `radar.dash` takes the prompt in place of the brief. The task runs on the item's own branch (a
@@ -355,8 +361,8 @@ where it lives, and to look and propose before changing or sending anything), an
   its side panel), coloured by state: starting, an agent working, waiting for the person's answer
   (with the agent's question), needing the folder trusted, stopped on an error, finished its
   turn, session stopped, or done in Dash once Dash no longer lists it, each with Open in Dash. A
-  task waiting for the person makes its item stopped work, as the task's own card would have. The
-  Dash button then opens that task. Archiving the task in Dash closes its item too, as Done
+  task waiting for the person makes its item stopped work, as the task's own card would have.
+  Sending the item to Dash again then opens that task. Archiving the task in Dash closes its item too, as Done
   would, on the next Dash sweep (`closeArchived` in `main/radar.ts`, through `radar.done`, with
   the reason kept under Closed this week); only once per task, so an item the person restores
   stays. Once the item is done or dropped, a task still listed stands on its own again.
@@ -408,7 +414,8 @@ its own file per month (`2026-12.<machine>.jsonl`, the machine's name with `.loc
 file is never machine-local) and only adds to the end of it, so two machines' syncs never meet in
 one file; together they are the whole record.
 
-**Done with a note** (an item's menu, `renderer/done-note-dialog.tsx`) closes it as Done does and
+**Close with a note** (the bottom left of an item's card and sheet, `renderer/done-note-dialog.tsx`)
+closes it as Done does and
 keeps what the person says about it: why, as one of Finished, Not mine, Not a task, The real task
 is elsewhere or Something else instead, and in their own words where the real task is or what
 they did instead. It is a `noted` line beside the close, with what Radar said of the item then
@@ -490,9 +497,11 @@ of its own, so the conversation goes on there, not in Radar.
   where the person is signed in; a conversation's card the conversation itself, through
   `radar.conversation`: its Dash task in Dash when it is linked to one or Dash has one on its
   branch, otherwise the Claude app on the session (`claude://resume?session=<id>`, which takes in a
-  session that ran in a terminal), never an agent of Holi's), start an agent on it, start a
-  Dash task on it, Done, and in its menu Focus on this, Start a Dash task in…, Snooze (3 hours, tomorrow, Monday, next week), Pin,
-  or Drop ("not mine"), each with Undo. Done ticks a note's checkbox or completes a task file;
+  session that ran in a terminal), never an agent of Holi's), in the card's top corner; along its
+  bottom, Close with a note on the left, and on the right Send to an agent, Snooze (3 hours,
+  tomorrow, Monday, next week), a menu with Focus on this, Move to project, Add to case, Pin and
+  Drop ("not mine"), and Done last; the sheet's footer has the same. Done, Snooze and Drop each
+  offer Undo. Done ticks a note's checkbox or completes a task file;
   for anything else it hides the item until something new happens there.
 - **Write to whom a chase waits on**: a follow-up, or an item waiting on someone, with no place of
   its own (a conversation's "Waiting on Syddjurs") has Write to <who> in place of Open, with Google

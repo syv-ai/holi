@@ -617,6 +617,11 @@ export function dashTaskOf(
 export const sessionOf = (signalId: string): string =>
   signalId.replace(/^chats:/, '').replace(/~\d+$/, '')
 
+/** The Claude app on a new chat with `prompt` written in, to send or
+ *  change there. The app keeps the first part of a long one. */
+export const claudeNewUrl = (prompt: string): string =>
+  `claude://new?q=${encodeURIComponent(prompt)}`
+
 /** The Claude app on a Claude Code session: it opens the session, taking
  *  in one that ran in a terminal. */
 export const claudeResumeUrl = (session: string): string =>

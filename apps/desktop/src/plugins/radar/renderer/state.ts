@@ -48,10 +48,18 @@ export const projectOrderAtom = atom<({ remote: string } & HeldOrder) | null>(nu
  *  what they had written so far (`start-dialog.tsx`). */
 export const clarifyAtom = atom<{
   item: Item
-  on: 'agent' | 'dash'
+  on: SendTo
   note: string
   project: string
 } | null>(null)
+
+/** Where work on an item goes: a Holi agent session, a Dash task, or a new
+ *  chat in the Claude app. */
+export type SendTo = 'agent' | 'dash' | 'claude'
+
+/** Where Send to an agent last sent work, chosen first next time: kept on
+ *  this machine. */
+export const sendToAtom = atomWithStorage<SendTo>('holi:radar:sendTo', 'agent')
 
 /** The projects an item can be in: every one named or with work, by name. */
 export const projectChoices = (radar: RadarPayload): string[] =>
@@ -76,7 +84,7 @@ export const expandedCasesAtom = atomWithStorage<Readonly<Record<string, readonl
  *  kept on this machine, like the expanded cases. */
 export const boardZoomAtom = atomWithStorage('holi:radar:boardZoom', 1)
 
-/** The item Done with a note is open on (`done-note-dialog.tsx`); null
+/** The item Close with a note is open on (`done-note-dialog.tsx`); null
  *  closed. */
 export const doneNoteAtom = atom<Item | null>(null)
 

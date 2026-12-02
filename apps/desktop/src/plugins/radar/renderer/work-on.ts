@@ -1,7 +1,7 @@
 /**
  * Starting work on an item (docs/features/radar.md, Work on it): a Holi
- * agent session or a Dash task, told the prompt the person settled on, and
- * the Dash projects to choose from.
+ * agent session, a Dash task or a new chat in the Claude app, told the
+ * prompt the person settled on, and the Dash projects to choose from.
  */
 import { useAtomValue } from 'jotai'
 import { useState } from 'react'
@@ -47,6 +47,23 @@ export function useStartDash(): (
       return true
     } catch (e) {
       toast(`Dash could not take it: ${message(e)}`)
+      return false
+    }
+  }
+}
+
+/** Send an item to the Claude app: a new chat there with `prompt` written
+ *  in, which the person sends. */
+export function useSendToClaude(): (item: RadarItem, prompt: string) => Promise<boolean> {
+  const remote = useAtomValue(activeRemoteAtom)
+  return async (item, prompt) => {
+    if (remote === null) return false
+    try {
+      await radarCap.inClaude(remote, { prompt })
+      toast('Opened in the Claude app', { description: item.title })
+      return true
+    } catch (e) {
+      toast(`The Claude app could not take it: ${message(e)}`)
       return false
     }
   }
