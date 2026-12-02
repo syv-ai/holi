@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react'
-
 import {
   ContextMenuCheckboxItem,
   ContextMenuItem,
@@ -29,14 +27,13 @@ export type MenuAction =
   | {
       kind: 'item'
       label: string
-      icon?: ReactNode
       shortcut?: string
       disabled?: boolean
       destructive?: boolean
       run: () => void
     }
   | { kind: 'check'; label: string; checked: boolean; toggle: () => void }
-  | { kind: 'sub'; label: string; icon?: ReactNode; items: MenuAction[] }
+  | { kind: 'sub'; label: string; items: MenuAction[] }
   | { kind: 'separator' }
 
 export function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
@@ -57,10 +54,7 @@ export function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
       case 'sub':
         return (
           <ContextMenuSub key={index}>
-            <ContextMenuSubTrigger>
-              {action.icon}
-              {action.label}
-            </ContextMenuSubTrigger>
+            <ContextMenuSubTrigger>{action.label}</ContextMenuSubTrigger>
             <ContextMenuSubContent className="max-h-72 w-52 overflow-y-auto">
               <ContextMenuActions actions={action.items} />
             </ContextMenuSubContent>
@@ -74,7 +68,6 @@ export function ContextMenuActions({ actions }: { actions: MenuAction[] }) {
             disabled={action.disabled}
             onSelect={action.run}
           >
-            {action.icon}
             {action.label}
             {action.shortcut ? (
               <ContextMenuShortcut>{keyText(action.shortcut)}</ContextMenuShortcut>
@@ -103,10 +96,7 @@ export function DropdownMenuActions({ actions }: { actions: MenuAction[] }) {
       case 'sub':
         return (
           <DropdownMenuSub key={index}>
-            <DropdownMenuSubTrigger>
-              {action.icon}
-              {action.label}
-            </DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger>{action.label}</DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="max-h-72 w-52 overflow-y-auto">
               <DropdownMenuActions actions={action.items} />
             </DropdownMenuSubContent>
@@ -120,7 +110,6 @@ export function DropdownMenuActions({ actions }: { actions: MenuAction[] }) {
             disabled={action.disabled}
             onSelect={action.run}
           >
-            {action.icon}
             {action.label}
             {action.shortcut ? (
               <DropdownMenuShortcut>{keyText(action.shortcut)}</DropdownMenuShortcut>
