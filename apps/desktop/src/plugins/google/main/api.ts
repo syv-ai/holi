@@ -421,7 +421,13 @@ export class GoogleApi {
       if (method.toUpperCase() === 'GET' && options?.signal?.aborted) throw error
       return ''
     })
-    this.#deps.assertRequest?.()
+    try {
+      this.#deps.assertRequest?.()
+    } catch (error) {
+      if (!['GET', 'HEAD'].includes(method.toUpperCase()))
+        throw new GoogleWriteUncertainError(error)
+      throw error
+    }
     if (text === '') return null
     try {
       return JSON.parse(text) as unknown
