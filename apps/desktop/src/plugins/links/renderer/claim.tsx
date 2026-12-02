@@ -5,7 +5,6 @@
  * row menu.
  */
 import { atom, useAtomValue } from 'jotai'
-import { LinkIcon } from 'lucide-react'
 import { snapshotAtom, trpc, openExternal } from '@/plugin-api'
 import type { PathClaim } from '@/plugin-api/types'
 import { isLinkFilePath, linkTitle, parseLinkFile, snapshotLinks } from '../shared/link-file'
@@ -30,7 +29,6 @@ export const LINK_PATH_CLAIM: PathClaim = {
   create: {
     id: 'link',
     label: 'New Link',
-    icon: LinkIcon,
     placeholder: 'Paste a web address',
     asksName: true,
     // A link dragged in from a browser is saved where it lands.

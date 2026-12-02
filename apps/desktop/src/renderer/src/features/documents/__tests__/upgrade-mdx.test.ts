@@ -61,7 +61,6 @@ describe('mdxUpgradeMove', () => {
         create: {
           id: 'owned',
           label: 'Owned',
-          icon: FileText,
           placeholder: 'Name',
           run: async () => null,
         },

@@ -16,11 +16,8 @@ import {
   ArrowLeft,
   Circle,
   Ellipsis,
-  KeyRound,
   MicIcon,
   MonitorSpeaker,
-  Plus,
-  Settings2,
   Square,
   TriangleAlert,
   X,
@@ -198,19 +195,12 @@ export function MeetingHeader({
             <DropdownMenuContent align="start">
               {profile !== undefined && (
                 <DropdownMenuItem onSelect={() => setEditing('edit')}>
-                  <Settings2 aria-hidden />
                   Edit profile…
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => setEditing('new')}>
-                <Plus aria-hidden />
-                New profile…
-              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setEditing('new')}>New profile…</DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setKeyOpen(true)}>
-                <KeyRound aria-hidden />
-                Speech service…
-              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setKeyOpen(true)}>Speech service…</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

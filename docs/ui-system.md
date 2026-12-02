@@ -131,6 +131,12 @@ would only fight them.
 - **A button that deletes in place** (a toolbar's trash) is `Button` `variant="ghost-destructive"`:
   the destructive glyph on ghost's neutral hover, so the danger shows before the click and no
   same-hue tint appears on hover.
+- **A menu row of actions has no icon.** A right-click or ⋯ menu row is its label, a shortcut at
+  its end at most; a glyph in front of every row is noise to read past. An icon stays where it is
+  the content: an avatar, a vault's or an agent's mark, a picker's option (a task status, a block
+  type, a check). The lint gate flags an icon held by a `ContextMenuItem`, `DropdownMenuItem` or
+  `SubTrigger`. A destructive row is `variant="destructive"`: the `destructive` token as its text,
+  on the same neutral focus fill as every row, never a red tint.
 - **A tooltip carries content, not only a word.** `TooltipContent` is `text-sm` on the popover
   surface in two forms: plain children for a one-line tip, or the rich form, `title` with optional
   `shortcut` key caps (`shortcutCaps(id, isMac())` from `lib/shortcuts.ts`, so a key shown is the
