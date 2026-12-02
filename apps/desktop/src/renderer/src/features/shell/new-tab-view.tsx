@@ -195,6 +195,7 @@ export function NewTabView({
               <ArcadeTakeControl
                 ref={takeControlRef}
                 show={overBoard}
+                taking={playing}
                 onClick={() => setPlaying(true)}
               />
             </div>

@@ -25,6 +25,10 @@ const buttonVariants = cva(
           "font-normal text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         section:
           "text-xs text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
+        // A ghost button whose action deletes: the destructive glyph and
+        // words, on the same neutral hover as ghost (no tint of its own hue).
+        "ghost-destructive":
+          "text-destructive hover:bg-muted hover:text-destructive aria-expanded:bg-muted aria-expanded:text-destructive dark:hover:bg-muted/50",
         dashed:
           "border-dashed border-border bg-background/70 text-muted-foreground hover:bg-muted hover:text-foreground",
       },

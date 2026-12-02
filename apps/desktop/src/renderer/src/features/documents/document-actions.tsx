@@ -14,9 +14,9 @@ import {
   CheckIcon,
   CodeIcon,
   CopyIcon,
-  FileCode2Icon,
   FileTextIcon,
   HashIcon,
+  InfoIcon,
   MoreHorizontalIcon,
   TypeIcon,
 } from 'lucide-react'
@@ -34,12 +34,17 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { NOTE_ACTIONS } from '@/state/document-runs'
 import { useRichTextSelector } from './rich-text/rich-text-state'
 
 import { useCopied } from './use-copied'
 
 const { copyLink: COPY_LINK, createVaultApp: CREATE_VAULT_APP } = NOTE_ACTIONS
+
+/** What the upgrade trades, said where it is offered. */
+const MDX_EXPLAINED =
+  'MDX is Markdown that can also hold components and code. The note becomes a .mdx source file, edited as text with its syntax checked. Downgrade to Markdown brings it back while it uses nothing only MDX reads.'
 
 type CopyFormat = 'markdown' | 'html' | 'link' | 'heading-link'
 
@@ -180,10 +185,20 @@ export function DocumentActions({
         {onUpgradeToMdx ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={!editor} onClick={onUpgradeToMdx}>
-              <FileCode2Icon aria-hidden="true" />
-              Upgrade to MDX
-            </DropdownMenuItem>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuItem disabled={!editor} onClick={onUpgradeToMdx}>
+                  Upgrade to MDX
+                  <InfoIcon aria-hidden="true" className="text-muted-foreground ms-auto" />
+                </DropdownMenuItem>
+              </TooltipTrigger>
+              <TooltipContent
+                side="left"
+                title="Upgrade to MDX"
+                body={MDX_EXPLAINED}
+                aria-label={`Upgrade to MDX. ${MDX_EXPLAINED}`}
+              />
+            </Tooltip>
           </>
         ) : null}
         <DropdownMenuSeparator />

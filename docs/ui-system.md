@@ -128,6 +128,9 @@ would only fight them.
   (ghost, `icon-sm`) plus `Tooltip`, with `label` as both the tooltip and the accessible name.
   Disabled is `aria-disabled`, never the native attribute, so the tooltip, the one place that
   says why it is off, still shows.
+- **A button that deletes in place** (a toolbar's trash) is `Button` `variant="ghost-destructive"`:
+  the destructive glyph on ghost's neutral hover, so the danger shows before the click and no
+  same-hue tint appears on hover.
 - **A tooltip carries content, not only a word.** `TooltipContent` is `text-sm` on the popover
   surface in two forms: plain children for a one-line tip, or the rich form, `title` with optional
   `shortcut` key caps (`shortcutCaps(id, isMac())` from `lib/shortcuts.ts`, so a key shown is the
