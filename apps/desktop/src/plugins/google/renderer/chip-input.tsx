@@ -26,6 +26,8 @@ export interface ChipInputProps {
   /** What is typed and not yet a chip: a form whose action depends on there
    *  being recipients counts it too. */
   onTextChange?: (text: string) => void
+  /** Controlled uncommitted text, for a draft that outlives this field. */
+  text?: string
   /** Its box in the caller's layout: `flex-1` to fill a field. */
   className?: string
 }
@@ -68,11 +70,13 @@ export function ChipInput({
   vimIdentity = label,
   id,
   onTextChange,
+  text: controlledText,
   className,
 }: ChipInputProps): React.JSX.Element {
-  const [text, setText] = React.useState('')
+  const [localText, setText] = React.useState('')
+  const text = controlledText ?? localText
   const changeText = (next: string): void => {
-    setText(next)
+    if (controlledText === undefined) setText(next)
     onTextChange?.(next)
   }
   const vim = useVimField(vimIdentity, text)

@@ -652,6 +652,8 @@ function EventForm({
   const initialRef = useRef(initial)
   initialRef.current = initial
   const [guests, setGuests] = useState(meetingDraft.guests)
+  const guestsRef = useRef(guests)
+  guestsRef.current = guests
   /** An address typed but not yet a chip: it already makes this an invitation. */
   const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
@@ -880,15 +882,17 @@ function EventForm({
                         id="event-guests"
                         label="Guests"
                         value={guests}
+                        text={guestText}
                         suggestions={contacts}
                         placeholder="Add people"
                         disabled={locked || meeting.loading}
                         vimIdentity={`event-guests:${identity.remote}:${identity.sub}`}
                         onTextChange={(text) => {
                           setGuestText(text)
-                          onMeetingDraftChange({ guests, guestText: text, meet })
+                          onMeetingDraftChange({ guests: guestsRef.current, guestText: text, meet })
                         }}
                         onChange={(next) => {
+                          guestsRef.current = next
                           setGuests(next)
                           onMeetingDraftChange({ guests: next, guestText, meet })
                         }}
