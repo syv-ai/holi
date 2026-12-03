@@ -21,6 +21,13 @@ describe('typstReleaseAsset', () => {
       format: 'zip',
     })
   })
+  it('maps linux/x64 to the release asset used by CI', () => {
+    expect(typstReleaseAsset('linux', 'x64')).toEqual({
+      archive: 'typst-x86_64-unknown-linux-musl.tar.xz',
+      binInArchive: 'typst-x86_64-unknown-linux-musl/typst',
+      format: 'tar.xz',
+    })
+  })
   it('throws for an unsupported platform', () => {
     expect(() => typstReleaseAsset('sunos', 'sparc')).toThrow(/no typst release/)
   })

@@ -2,10 +2,8 @@
 # is not in this file does not exist (docs/refactor/agent-first.md). The registry of
 # what each step enforces is .agents/skills/holi-rules/SKILL.md.
 #
-# The checks run on Linux on purpose: it is case-sensitive, so an import that only
-# resolves on macOS fails there. The tests run on macOS (see the test job). They fake
-# the PTY and never launch Electron, so neither the Electron binary nor a rebuilt
-# node-pty is needed.
+# The main test suite runs on Linux (the case-sensitive import check stays meaningful);
+# a focused macOS job supplements it with native filesystem and PTY coverage.
 name: CI
 
 on:
@@ -525,12 +523,8 @@ jobs:
 
   test:
     name: Test
-    # macOS on purpose: the tests encode the filesystem Holi ships on (macOS and
-    # Windows are case-insensitive; path-safety's exact-case check needs that), and
-    # the vault watcher tests were tuned on fsevents. The checks job above stays on
-    # Linux, where a wrongly cased import fails.
-    # Pin Intel: the hosted ARM64 pool can cancel jobs before acquiring a runner.
-    runs-on: macos-26-intel
+    # Keep the complete suite on Linux so case-sensitive import checks remain meaningful.
+    runs-on: boat
     steps:
       - uses: actions/checkout@v5
 
@@ -544,20 +538,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install the production Typst version for native PDF tests
+      - name: Install the production Typst version for PDF tests
         run: |
-          VERSION="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; const source = readFileSync('apps/desktop/src/plugins/pdf/main/typst-bin.ts', 'utf8'); const match = source.match(/export const TYPST_VERSION = '([0-9.]+)'/); if (!match) throw new Error('Typst version not found'); console.log(match[1]);")"
-          case "$(uname -m)" in
-            x86_64) TARGET=x86_64-apple-darwin ;;
-            arm64) TARGET=aarch64-apple-darwin ;;
-            *) echo 'Unsupported native Typst runner architecture' >&2; exit 1 ;;
-          esac
+          ASSET="$(node --input-type=module -e 'import { TYPST_VERSION, typstReleaseAsset } from "./apps/desktop/src/plugins/pdf/main/typst-bin.ts"; const asset = typstReleaseAsset(process.platform, process.arch); console.log([TYPST_VERSION, asset.archive, asset.binInArchive].join(" "));')"
+          read -r VERSION ARCHIVE BINARY <<< "$ASSET"
           ROOT="$RUNNER_TEMP/holi-native-typst"
           mkdir -p "$ROOT"
-          curl --fail --location --retry 3 "https://github.com/typst/typst/releases/download/v$VERSION/typst-$TARGET.tar.xz" --output "$ROOT/typst.tar.xz"
-          tar -xJf "$ROOT/typst.tar.xz" -C "$ROOT"
-          "$ROOT/typst-$TARGET/typst" --version
-          echo "TYPST_BIN=$ROOT/typst-$TARGET/typst" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 "https://github.com/typst/typst/releases/download/v$VERSION/$ARCHIVE" --output "$ROOT/typst.archive"
+          tar -xJf "$ROOT/typst.archive" -C "$ROOT"
+          "$ROOT/$BINARY" --version
+          echo "TYPST_BIN=$ROOT/$BINARY" >> "$GITHUB_ENV"
           echo "TYPST_PACKAGE_CACHE_PATH=$RUNNER_TEMP/holi-typst-packages" >> "$GITHUB_ENV"
 
       # The node suite creates real repositories and commits in them.
@@ -577,5 +567,33 @@ jobs:
         with:
           name: test-runner-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/holi-test-diagnostics/
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-filesystem-tests:
+    name: macOS filesystem and native tests
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name "Holi CI"
+          git config --global user.email "ci@holi.invalid"
+          git config --global init.defaultBranch main
+      - name: macOS filesystem and native tests
+        run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-macos-test-diagnostics" pnpm test:macos
+      - name: Upload macOS test runner diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-test-runner-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/holi-macos-test-diagnostics/
           retention-days: 7
           if-no-files-found: error
