@@ -49,6 +49,7 @@ const toastMock = Object.assign(
 const openExternal = vi.fn()
 
 let currentAccount: string | null = 'a'
+let ownedAccounts = new Set(['a'])
 const google: Record<string, (params: unknown) => unknown> = {
   status: () => ({
     account:
@@ -60,11 +61,31 @@ const google: Record<string, (params: unknown) => unknown> = {
           },
     missingScopes: [],
     currentSub: currentAccount,
+    defaultSub: currentAccount,
+    accounts: [...ownedAccounts].map((sub) => ({
+      email: sub === 'a' ? 'ada@syv.ai' : 'ada@home.test',
+      sub,
+      missingScopes: [],
+    })),
     needsReconnect: false,
   }),
   client: () => ({ id: 'fixture.apps.googleusercontent.com', source: 'own' }),
   mailMarkerPreferences: () => normalizeMailMarkerPreferences(undefined),
-  disconnectVault: () => disconnectMock(),
+  disconnectVault: async (p) => {
+    const sub = (p as { sub: string }).sub
+    const result = await disconnectMock(sub)
+    if (result?.ok !== false) {
+      ownedAccounts.delete(sub)
+      if (currentAccount === sub) currentAccount = null
+    }
+    return result
+  },
+  useAccount: (p) => {
+    const sub = (p as { sub: string }).sub
+    if (!ownedAccounts.has(sub)) return { ok: false }
+    currentAccount = sub
+    return { ok: true }
+  },
   search: (p) => searchMock(p),
   thread: (p) => threadMock(p),
   drafts: () => draftsMock(),
@@ -171,7 +192,16 @@ const thread = {
 
 beforeEach(async () => {
   currentAccount = 'a'
-  searchMock.mockReset().mockResolvedValue(page([summary()]))
+  ownedAccounts = new Set(['a'])
+  searchMock
+    .mockReset()
+    .mockImplementation(({ expectedAccountSub }: { expectedAccountSub: string }) =>
+      Promise.resolve(
+        page([
+          summary({ subject: expectedAccountSub === 'b' ? 'Second account mail' : 'Q2 budget' }),
+        ]),
+      ),
+    )
   threadMock.mockReset().mockImplementation(({ id }: { id: string }) =>
     Promise.resolve({
       ...thread,
@@ -186,10 +216,7 @@ beforeEach(async () => {
   trashMock.mockReset().mockResolvedValue({ ok: true })
   saveDraftMock.mockReset().mockResolvedValue({ id: 'draft-1' })
   saveDraftAccounts.length = 0
-  disconnectMock.mockReset().mockImplementation(() => {
-    currentAccount = null
-    return { ok: true }
-  })
+  disconnectMock.mockReset().mockImplementation(() => ({ ok: true }))
   toastMock.mockReset()
   openExternal.mockReset()
   getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
@@ -471,16 +498,26 @@ test('parked Mail closes its More actions menu without losing the open thread', 
   expect(screen.queryByRole('menu')).toBeNull()
 })
 
-test('replacing the Google connection releases its previous Mail state', async () => {
+test('changing the default account keeps the selected account until an explicit choice', async () => {
   const { store } = await mountMailTabs()
   const list = await screen.findByRole('list', { name: 'Inbox' })
   await userEvent.click(within(list).getByText('Q2 budget'))
   await screen.findByRole('heading', { name: 'Q2 budget' })
   const frame = await screen.findByLabelText<HTMLIFrameElement>('Message from Jane Doe')
-  searchMock.mockResolvedValue(page([summary({ id: 'second', subject: 'Second account mail' })]))
-
+  ownedAccounts.add('b')
   currentAccount = 'b'
   act(() => store.set(refreshGoogleAtom))
+  expect(await screen.findByRole('list', { name: 'Inbox' })).toHaveTextContent('Q2 budget')
+  expect(frame.isConnected).toBe(true)
+  expect(screen.getByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
+
+  render(
+    <Provider store={store}>
+      <ConnectionsSection />
+    </Provider>,
+  )
+  const homeAccount = await screen.findByRole('group', { name: 'ada@home.test' })
+  await userEvent.click(within(homeAccount).getByRole('button', { name: 'Use account' }))
   await screen.findByText('Second account mail', { selector: 'p' })
   expect(list.isConnected).toBe(false)
   expect(frame.isConnected).toBe(false)
@@ -602,7 +639,7 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
       <ConnectionsSection />
     </Provider>,
   )
-  await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
+  await user.click(await screen.findByRole('button', { name: 'Disconnect ada@syv.ai' }))
   await screen.findByText(/Could not save your mail draft/)
   expect(disconnectMock).not.toHaveBeenCalled()
   expect(composer.isConnected).toBe(true)
@@ -610,7 +647,7 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
   expect(saveDraftAccounts).not.toContain('b')
 
   saveDraftMock.mockResolvedValue({ id: 'draft-1' })
-  await user.click(screen.getByRole('button', { name: 'Disconnect this vault' }))
+  await user.click(screen.getByRole('button', { name: 'Disconnect ada@syv.ai' }))
   await screen.findByRole('button', { name: 'Connect' })
   await waitFor(() => expect(composer.isConnected).toBe(false))
   expect(disconnectMock).toHaveBeenCalledTimes(1)

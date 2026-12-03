@@ -110,12 +110,12 @@ export interface MeetingFormDraft {
 
 /** The account's address book, for guest completion. It fails quietly, as
  *  Mail's does: an address can still be typed in full. */
-function useContacts(remote: string | null): MailAddress[] {
+function useContacts(remote: string | null, expectedAccountSub: string | null): MailAddress[] {
   const [contacts, setContacts] = useState<MailAddress[]>([])
   useEffect(() => {
-    if (remote === null) return
+    if (remote === null || expectedAccountSub === null) return
     let live = true
-    googleCap.contacts(remote).then(
+    googleCap.contacts(remote, { expectedAccountSub }).then(
       (list) => {
         if (live) setContacts(list)
       },
@@ -124,7 +124,7 @@ function useContacts(remote: string | null): MailAddress[] {
     return () => {
       live = false
     }
-  }, [remote])
+  }, [remote, expectedAccountSub])
   return contacts
 }
 
@@ -682,7 +682,7 @@ function EventForm({
   /** An address typed but not yet a chip: it already makes this an invitation. */
   const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
-  const contacts = useContacts(identity?.remote ?? null)
+  const contacts = useContacts(identity?.remote ?? null, identity?.sub ?? null)
   const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
   const rememberLocation = locations.remember
   const meeting = useMeetingCreation(identity, onCreated)

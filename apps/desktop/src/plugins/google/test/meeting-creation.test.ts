@@ -37,9 +37,15 @@ async function rig() {
   const links: Record<string, string> = { 'owner/repo': input.sub, 'owner/other': input.sub }
   const legacy: Record<string, { accountSub: string; connectionId: string } | null> = {}
   const accounts = {
-    legacyConnection: (remote: string) => legacy[remote] ?? null,
-    sessionFor: async (remote: string) => {
+    list: (remote: string) =>
+      links[remote] ? [{ sub: links[remote]!, email: 'test@example.com' }] : [],
+    legacyConnection: (remote: string, connectionId?: string) => {
+      const value = legacy[remote] ?? null
+      return value && (!connectionId || value.connectionId === connectionId) ? value : null
+    },
+    sessionFor: async (remote: string, connectionId?: string) => {
       const sub = links[remote]
+      if (!sub || (connectionId !== undefined && sub !== connectionId)) return null
       return sub
         ? ({
             accountSub: sub,
