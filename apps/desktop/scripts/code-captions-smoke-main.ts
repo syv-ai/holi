@@ -201,6 +201,10 @@ function createEditorDriver(win: BrowserWindow, cli: string) {
     throw new Error(`Timed out: ${label}; ${await js('return document.body.innerText')}`)
   }
   async function capture(name: string) {
+    // Chromium suspends animation frames for an occluded fixture window.
+    app.focus({ steal: true })
+    win.show()
+    win.focus()
     await js(`
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const animations = document.getAnimations().filter(animation =>
