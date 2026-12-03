@@ -33,6 +33,8 @@ vi.mock('@/lib/trpc', () => ({
               return {
                 account: { email: 'sender@example.test' },
                 currentSub: 'account-a',
+                defaultSub: 'account-a',
+                accounts: [{ sub: 'account-a', email: 'sender@example.test', missingScopes: [] }],
                 needsReconnect: false,
                 missingScopes: [],
               }
