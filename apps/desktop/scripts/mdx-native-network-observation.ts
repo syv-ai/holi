@@ -27,6 +27,7 @@ type Route =
   | 'cdn'
   | 'stream'
   | 'nested-css'
+  | 'cross-origin-css'
   | 'child-css'
   | 'nested-font'
   | 'nested-image'
@@ -63,12 +64,20 @@ function sameIp(left: unknown, right: string | undefined) {
 export function observeMdxNativeNetwork(fixtureSha: string) {
   const fixturePath = `/syv-ai/holi/${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
   const nestedBase = `/gh/syv-ai/holi@${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
+  const frozenRawBase =
+    '/syv-ai/holi/d8fa8782f37c92f7e7b8b5b97bb7deb0e135ae68/apps/desktop/scripts/fixtures/mdx-external'
   const nestedRoutes = new Map<string, Route>([
     [`${nestedBase}/nested.css`, 'nested-css'],
+    [`${nestedBase}/cross-origin.css`, 'cross-origin-css'],
     [`${nestedBase}/child.css`, 'child-css'],
     [`${nestedBase}/tiny.woff2`, 'nested-font'],
     [`${nestedBase}/tiny.png`, 'nested-image'],
     [`${nestedBase}/tiny.wav`, 'nested-audio'],
+    [`${frozenRawBase}/nested.css`, 'nested-css'],
+    [`${frozenRawBase}/child.css`, 'child-css'],
+    [`${frozenRawBase}/tiny.woff2`, 'nested-font'],
+    [`${frozenRawBase}/tiny.png`, 'nested-image'],
+    [`${frozenRawBase}/tiny.wav`, 'nested-audio'],
   ])
   // A CDN request needs a preceding, as-yet-unmatched redirect response from
   // the exact fixture source. Only the exact expected target earns that credit.
@@ -81,6 +90,7 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
       case rawOrigin:
         if (request.path === `${fixturePath}/entry.js`) return 'entry'
         if (request.path === `${fixturePath}/relative.js`) return 'relative'
+        if (nestedRoutes.has(request.path)) return nestedRoutes.get(request.path)!
         break
       case redirectOrigin:
         if (request.path === redirectPath) return 'redirect'
