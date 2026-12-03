@@ -60,7 +60,12 @@ export async function subscriptionChanges(args: {
   }
   let history: Awaited<ReturnType<GitRepo['revisionChanges']>>
   try {
-    history = await args.repo.revisionChanges(args.baseline, tip, args.path)
+    history = await args.repo.revisionChanges(
+      args.baseline,
+      tip,
+      args.path,
+      new Map([...(args.seen ?? [])].map(([path, checkpoint]) => [path, checkpoint.seen])),
+    )
   } catch {
     return { ...pending, tip, history: 'unavailable' as const }
   }
@@ -80,29 +85,6 @@ export async function subscriptionChanges(args: {
       if ((await exactPath(args.root, path)) !== null) safeChanges.push(change)
     } catch {
       // Invalid historical names are not emitted.
-    }
-  }
-
-  // Ancestry proofs are local-only and sequential. Their small shared budget
-  // bounds both subprocess count and elapsed time before the final guard.
-  const started = Date.now()
-  const covered = new Set<string>()
-  let ancestryChecks = 0
-  let ancestryIncomplete = false
-  for (const change of safeChanges) {
-    const checkpoint = args.seen?.get(change.path)
-    if (!checkpoint) continue
-    if (ancestryChecks >= 4 || Date.now() - started >= 4000) {
-      ancestryIncomplete = true
-      continue
-    }
-    ancestryChecks += 1
-    try {
-      if (await args.repo.isAncestor(change.sha, checkpoint.seen))
-        covered.add(`${change.path}\\0${change.sha}`)
-    } catch {
-      ancestryIncomplete = true
-      // Unproven coverage stays unread.
     }
   }
 
@@ -137,15 +119,13 @@ export async function subscriptionChanges(args: {
     return { ...pending, tip, history: 'unavailable' as const }
 
   const changes = publishableChanges
-    .filter(
-      (change) => !ownership.has(change.sha) && !covered.has(`${change.path}\\0${change.sha}`),
-    )
+    .filter((change) => !ownership.has(change.sha))
     .map((change) => ({ ...change, ownership: 'unknown' as const, reviewed: false as const }))
   return {
     baseline: args.baseline,
     tip,
-    complete: history.complete && !ancestryIncomplete,
-    history: ancestryIncomplete ? ('history-unavailable' as const) : history.reason,
+    complete: history.complete,
+    history: history.reason,
     changes,
   }
 }

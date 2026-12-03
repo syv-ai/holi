@@ -6,6 +6,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
 import { seedVault } from './helpers/seed'
 import { createManagedCommitProvenance } from '../src/main/managed-commit-provenance'
+import { createSeenRevisions } from '../src/main/vault/subscriptions'
+import { subscriptionChanges } from '../src/main/vault/subscription-changes'
+import { openRepo } from '../src/main/git'
 
 const exec = promisify(execFile)
 
@@ -854,6 +857,119 @@ describe('subscriptions IPC', () => {
         receipt: delayedA.receipt!,
       }),
     ).resolves.toMatchObject({ seen: revisionB, previous: revisionA })
+  })
+
+  it('queries only later arrivals after acknowledging a captured display, including after reload', async () => {
+    const { caller, active, session, userData } = await realRepo('notes')
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    await addFile(active.root, 'notes/display.md', 'revision A\n')
+    const revisionA = await gitCommit(active.root, ['notes/display.md'], 'revision A')
+    const display = await caller.subscriptions.readForDisplay({
+      remote: REMOTE,
+      path: 'notes/display.md',
+    })
+    await addFile(active.root, 'notes/display.md', 'revision B\n')
+    const revisionB = await gitCommit(active.root, ['notes/display.md'], 'revision B')
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path: 'notes/display.md',
+      receipt: display.receipt!,
+    })
+    const expected = [
+      { sha: revisionB, path: 'notes/display.md', ownership: 'unknown', reviewed: false },
+    ]
+    const result = await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })
+    expect(result).toMatchObject({ complete: true, history: 'ok', changes: expected })
+
+    // Reconstruct the public query dependencies from disk rather than reusing
+    // either the router's store or its Git instance.
+    const file = join(userData, 'subscription-seen.json')
+    const before = await readFile(file, 'utf8')
+    const store = createSeenRevisions(file)
+    expect(await store.get(REMOTE, 'notes/display.md')).toEqual({ seen: revisionA, previous: null })
+    expect(await store.read('other/vault')).toEqual(new Map())
+    const scope = { path: 'notes', baseline: result.baseline }
+    const reloaded = await subscriptionChanges({
+      repo: openRepo(active.root),
+      root: active.root,
+      remote: REMOTE,
+      baseline: scope.baseline,
+      path: scope.path,
+      provenanceFile: join(userData, 'managed-commit-provenance.json'),
+      accountId: 42,
+      current: () => true,
+      currentScope: async () => scope,
+      seen: await store.read(REMOTE),
+    })
+    expect(reloaded).toMatchObject({ complete: true, history: 'ok', changes: expected })
+    expect(await readFile(file, 'utf8')).toBe(before)
+  })
+
+  it('preserves independent overlapping baselines without carrying seen state to renamed paths', async () => {
+    const { caller, active, session } = await realRepo()
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    await addFile(active.root, 'notes/old.md', 'original\n')
+    await gitCommit(active.root, ['notes/old.md'], 'original')
+    const display = await caller.subscriptions.readForDisplay({
+      remote: REMOTE,
+      path: 'notes/old.md',
+    })
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path: 'notes/old.md',
+      receipt: display.receipt!,
+    })
+    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: true })
+    await exec('git', ['-C', active.root, 'mv', 'notes/old.md', 'notes/new.md'])
+    const renameRevision = await gitCommit(active.root, ['notes'], 'rename')
+    await rm(join(active.root, 'notes/new.md'))
+    const deleteRevision = await gitCommit(active.root, ['notes'], 'delete')
+    const expected = [
+      { sha: deleteRevision, path: 'notes/new.md', ownership: 'unknown', reviewed: false },
+      { sha: renameRevision, path: 'notes/new.md', ownership: 'unknown', reviewed: false },
+      { sha: renameRevision, path: 'notes/old.md', ownership: 'unknown', reviewed: false },
+    ]
+    for (const path of ['', 'notes']) {
+      expect(await caller.subscriptions.changes({ remote: REMOTE, path })).toMatchObject({
+        complete: true,
+        history: 'ok',
+        changes: expected,
+      })
+    }
+    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: false })
+    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: true })
+    expect(await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })).toMatchObject({
+      complete: true,
+      changes: [],
+    })
+    expect(await caller.subscriptions.changes({ remote: REMOTE, path: '' })).toMatchObject({
+      complete: true,
+      changes: expected,
+    })
+  })
+
+  it('does not claim complete unread history after an acknowledged branch is rewritten', async () => {
+    const { caller, active, session } = await realRepo()
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const baseline = (await active.repo.head())!
+    await addFile(active.root, 'display.md', 'original\n')
+    await gitCommit(active.root, ['display.md'], 'original')
+    const display = await caller.subscriptions.readForDisplay({
+      remote: REMOTE,
+      path: 'display.md',
+    })
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path: 'display.md',
+      receipt: display.receipt!,
+    })
+    await exec('git', ['-C', active.root, 'reset', '--hard', baseline])
+    await addFile(active.root, 'display.md', 'rewritten\n')
+    await gitCommit(active.root, ['display.md'], 'rewritten')
+    expect(await caller.subscriptions.changes({ remote: REMOTE, path: '' })).toMatchObject({
+      complete: false,
+      history: 'history-unavailable',
+    })
   })
 
   it('acknowledges one path without hiding another path from the same commit', async () => {

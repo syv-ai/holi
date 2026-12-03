@@ -1183,6 +1183,78 @@ describe('changedFiles', () => {
     })
   })
 
+  it('suppresses only changes to paths whose checkpoint contains their commit', async () => {
+    const dir = await makeClone(await makeRemote())
+    const repo = openRepo(dir)
+    const baseline = await repo.head()
+    await mkdir(join(dir, 'scope'), { recursive: true })
+    await writeFile(join(dir, 'scope/a.md'), 'a\n', 'utf8')
+    await writeFile(join(dir, 'scope/b.md'), 'b\n', 'utf8')
+    await plainGit(dir, ['add', '-A'])
+    await plainGit(dir, ['commit', '-m', 'add both paths'])
+    const checkpoint = await repo.head()
+    await writeFile(join(dir, 'scope/a.md'), 'a2\n', 'utf8')
+    await writeFile(join(dir, 'scope/b.md'), 'b2\n', 'utf8')
+    await plainGit(dir, ['add', '-A'])
+    await plainGit(dir, ['commit', '-m', 'change both paths'])
+    const tip = await repo.head()
+
+    const result = await repo.revisionChanges(
+      baseline!,
+      tip!,
+      'scope',
+      new Map([['scope/a.md', checkpoint!]]),
+    )
+    expect(result).toEqual({
+      complete: true,
+      reason: 'ok',
+      changes: [
+        { sha: tip, path: 'scope/a.md' },
+        { sha: tip, path: 'scope/b.md' },
+        { sha: checkpoint, path: 'scope/b.md' },
+      ],
+    })
+  })
+
+  it('handles many acknowledged paths together and ignores unrelated unavailable checkpoints', async () => {
+    const dir = await makeClone(await makeRemote())
+    const repo = openRepo(dir)
+    const baseline = (await repo.head())!
+    const paths = Array.from({ length: 12 }, (_, i) => 'reviewed-' + i + '.md')
+    for (const path of paths) await writeFile(join(dir, path), 'reviewed\n')
+    await plainGit(dir, ['add', '-A'])
+    await plainGit(dir, ['commit', '-m', 'many paths'])
+    const tip = (await repo.head())!
+    const seen = new Map(paths.map((path) => [path, tip]))
+    seen.set('unrelated.md', 'f'.repeat(40))
+    expect(await repo.revisionChanges(baseline, tip, '', seen)).toEqual({
+      complete: true,
+      reason: 'ok',
+      changes: [],
+    })
+  })
+
+  it('reports incomplete history for absent or divergent seen checkpoints', async () => {
+    const dir = await makeClone(await makeRemote())
+    const repo = openRepo(dir)
+    const baseline = await repo.head()
+    await commitFile(dir, 'scope/a.md', 'a\n')
+    const checkpoint = await repo.head()
+    await plainGit(dir, ['checkout', '-b', 'divergent'])
+    await commitFile(dir, 'other.md', 'other\n')
+    const divergent = await repo.head()
+    await plainGit(dir, ['checkout', 'main'])
+    await commitFile(dir, 'scope/a.md', 'b\n')
+    const tip = await repo.head()
+
+    for (const seen of ['f'.repeat(40), divergent!]) {
+      expect(
+        await repo.revisionChanges(baseline!, tip!, 'scope', new Map([['scope/a.md', seen]])),
+      ).toMatchObject({ complete: false, reason: 'history-unavailable', changes: [] })
+    }
+    expect(checkpoint).toBeTruthy()
+  })
+
   it('omits symlinks from history after they are deleted', async () => {
     const dir = await makeClone(await makeRemote())
     const repo = openRepo(dir)
