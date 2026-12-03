@@ -683,10 +683,25 @@ async function run(): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
       a.webContents.focus()
-      await frame.executeJavaScript(
-        `document.querySelector('#child-field').focus();document.querySelector('#child-field').setSelectionRange(4,4)`,
-        true,
+      const parentIndex = frame === mixed[0] ? 0 : 1
+      const outer = await a.webContents.mainFrame.executeJavaScript(
+        `(() => { const iframe = document.querySelector('iframe'); const rect = iframe.getBoundingClientRect(); return { x: rect.left + iframe.clientLeft, y: rect.top + iframe.clientTop } })()`,
       )
+      const point = await frame.parent!.executeJavaScript(
+        `(() => { const iframe = document.querySelectorAll('iframe')[${parentIndex}]; const rect = iframe.getBoundingClientRect(); const field = iframe.contentDocument.querySelector('#child-field').getBoundingClientRect(); return { x: ${outer.x} + rect.left + iframe.clientLeft + field.left + field.width / 2, y: ${outer.y} + rect.top + iframe.clientTop + field.top + field.height / 2 } })()`,
+      )
+      for (const [type, button] of [
+        ['mouseMoved', undefined],
+        ['mousePressed', 'left'],
+        ['mouseReleased', 'left'],
+      ] as const) {
+        await a.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type,
+          ...point,
+          ...(button ? { button, clickCount: 1 } : {}),
+        })
+      }
+      await frame.executeJavaScript(`document.querySelector('#child-field').setSelectionRange(4,4)`)
       await waitFor(
         () => (a.webContents.focusedFrame === frame ? true : undefined),
         'native focus confirmation for the loaded child',
