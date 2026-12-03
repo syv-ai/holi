@@ -532,8 +532,8 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
 
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
 
-  expect(threadMock).toHaveBeenCalledWith({ id: 't1' })
-  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false })
+  expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
+  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
 
   // Only the last message is open; its HTML lives in a frame, not the app.
@@ -562,6 +562,7 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   saveAttachmentMock.mockResolvedValueOnce({ path: 'attachments/q2.local.xlsx' })
   await user.click(attachment)
   expect(saveAttachmentMock).toHaveBeenCalledWith({
+    expectedAccountSub: 'a',
     messageId: 'm2',
     index: 0,
     filename: 'q2.xlsx',
@@ -1862,7 +1863,7 @@ test('archive takes the thread out at once and offers Undo', async () => {
 
   await user.click(await screen.findByRole('button', { name: 'Archive thread' }))
 
-  expect(archiveMock).toHaveBeenCalledWith({ id: 't1' })
+  expect(archiveMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
   await waitFor(() => expect(screen.queryByText('Q2 budget', { selector: 'p' })).toBeNull())
   await waitFor(() =>
     expect(toastMock).toHaveBeenCalledWith(
@@ -2194,7 +2195,7 @@ test('a deferred Continue draft is ignored after the selected thread changes', a
   ])
 
   await screen.findByRole('heading', { name: 'Q2 budget' })
-  expect(threadMock).toHaveBeenCalledWith({ id: 't2' })
+  expect(threadMock).toHaveBeenCalledWith({ id: 't2', expectedAccountSub: 'a' })
   expect(screen.queryByText('New message')).toBeNull()
   expect(screen.queryByRole('textbox', { name: 'Subject' })).toBeNull()
 })
@@ -2255,7 +2256,9 @@ test('thread navigation waits for the latest content save', async () => {
   await waitFor(() => expect(saveDraftMock).toHaveBeenCalledTimes(2))
   expect(saveDraftMock.mock.calls[1]![0]).toMatchObject({ mail: { subject: 'first-latest' } })
   finishSave?.({ id: 'd-new' })
-  await waitFor(() => expect(threadMock).toHaveBeenCalledWith({ id: 't1' }))
+  await waitFor(() =>
+    expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' }),
+  )
   expect(screen.queryByRole('textbox', { name: 'Subject' })).toBeNull()
 })
 
@@ -2299,8 +2302,8 @@ test('the mail row itself still opens with keyboard activation', async () => {
   await user.keyboard('{Enter}')
 
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
-  expect(threadMock).toHaveBeenCalledWith({ id: 't1' })
-  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false })
+  expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
+  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
 })
 
 test('renders all configured marker symbols in the app-shell list', async () => {

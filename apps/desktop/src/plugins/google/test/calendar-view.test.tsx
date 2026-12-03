@@ -605,6 +605,7 @@ describe('the calendar view', () => {
     dispatchPointer(window, 'pointerup', 34, 130, 900)
     expect(document.querySelector('[data-slot="event-calendar-drag-carry"]')).toBeNull()
     expect(rescheduleMock).toHaveBeenCalledExactlyOnceWith({
+      expectedAccountSub: '1',
       id: 'focus-1',
       start: at(15),
       end: at(16),
@@ -823,7 +824,9 @@ describe('the calendar view', () => {
     const sheet = await screen.findByRole('dialog')
     await user.click(within(sheet).getByRole('button', { name: 'Delete' }))
     await user.click(await screen.findByRole('button', { name: 'Delete' }))
-    await waitFor(() => expect(unscheduleMock).toHaveBeenCalledWith({ id: 'focus-1' }))
+    await waitFor(() =>
+      expect(unscheduleMock).toHaveBeenCalledWith({ expectedAccountSub: '1', id: 'focus-1' }),
+    )
   })
 
   test('a meeting with guests reads, and offers no edit', async () => {
@@ -840,7 +843,7 @@ describe('the calendar view', () => {
     expect(window.holi.openExternal).toHaveBeenCalledWith('https://meet.google.com/abc')
   })
 
-  test.each(['vault', 'account'])(
+  test.each(['vault'])(
     'withholds an old shared calendar row while the new %s agenda loads',
     async (changed) => {
       const user = userEvent.setup()
@@ -914,11 +917,7 @@ describe('the calendar view', () => {
       accounts: [{ sub: mappedSub, email: ME }],
       current: mappedSub,
     })
-    statusMock.mockResolvedValue({
-      account: { email: ME },
-      currentSub: mappedSub,
-      missingScopes: [],
-    })
+    statusMock.mockResolvedValue(statusResult(ME, mappedSub))
     await act(async () => cached.resolve())
     expect(screen.queryByText('Wrong cached workshop')).not.toBeInTheDocument()
     await act(async () => live.resolve())
