@@ -28,7 +28,7 @@ type Handle = {
 type Launch = (args: OpenArgs) => Promise<Handle>
 export const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
 export const HOOKS_REVIEW_PROMPT =
-  "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
+  "Hooks need review <count> hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
 type FixturePrompt = typeof FOLDER_TRUST_PROMPT | typeof HOOKS_REVIEW_PROMPT
 type FixtureConsent = (
   args: OpenArgs,
@@ -109,7 +109,7 @@ export function createCodexTuiTerminals({
         ? FOLDER_TRUST_PROMPT
         : (consentText.includes('hooksneedreview') ||
               (consentText.includes('hooks') && consentText.includes('eedreview'))) &&
-            consentText.includes('1hookisneworchanged') &&
+            /\d+hooksareneworchanged/.test(consentText) &&
             consentText.includes('1.reviewhooks') &&
             consentText.includes('2.trustallandcontinue') &&
             consentText.includes("3.continuewithouttrusting(hookswon'trun)") &&
