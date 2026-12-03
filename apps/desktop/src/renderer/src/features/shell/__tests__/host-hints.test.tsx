@@ -182,32 +182,62 @@ test('prepared app and asynchronous browser hints share unique labels and keyboa
   view.unmount()
 })
 
-test('caps shell hints at 200 allocated targets and only activates a displayed target', async () => {
-  const activated = vi.fn()
-  const controls = Array.from({ length: 205 }, (_, index) => (
-    <Button key={index} onClick={index === 0 ? activated : undefined}>
-      Control {index}
-    </Button>
-  ))
+test('caps mixed shell and async browser hints at 200 and activates only an offered browser target', async () => {
+  const shellActivations = [vi.fn(), vi.fn()]
+  const targets = Array.from({ length: 205 }, (_, index) => ({
+    id: `browser-${index}`,
+    label: `Browser action ${index}`,
+    x: 300 + (index % 20) * 30,
+    y: 100 + Math.floor(index / 20) * 30,
+  }))
+  const activateBrowser = vi.fn(async () => true)
+  const presentBrowser = vi.fn(async () => true)
+  const adapter: AsyncHostHintAdapter = {
+    discover: async () => targets,
+    present: presentBrowser,
+    clear: vi.fn(),
+    activate: activateBrowser,
+    subscribe: vi.fn(() => () => {}),
+  }
   setup(
     <section data-pane-focused data-pane="pane">
-      {controls}
+      <Button onClick={shellActivations[0]}>Shell action one</Button>
+      <Button onClick={shellActivations[1]}>Shell action two</Button>
+      <div data-testid="browser-owner" />
     </section>,
   )
-  screen.getByRole('button', { name: 'Control 0' }).focus()
-  act(() => window.dispatchEvent(new CustomEvent(HOST_HINT_REQUEST)))
+  registerAsyncHostHintAdapter(screen.getByTestId('browser-owner'), adapter)
+  screen.getByRole('button', { name: 'Shell action one' }).focus()
+  await userEvent.keyboard('f')
+  await act(async () => await Promise.resolve())
 
-  const labels = hints().map((hint) => hint.dataset.hintKey!)
-  expect(labels.length).toBeGreaterThan(0)
-  expect(labels.length).toBeLessThanOrEqual(200)
-  expect(new Set(labels).size).toBe(labels.length)
+  const nativeHints = hints()
+  const browserLabels = presentBrowser.mock.calls[0]![2]
+  const labels = [
+    ...nativeHints.map((hint) => hint.dataset.hintKey!),
+    ...browserLabels.map(({ key }) => key),
+  ]
+  expect(labels).toHaveLength(200)
+  expect(new Set(labels).size).toBe(200)
   expect(
     labels.every((label, index) =>
       labels.every((other, otherIndex) => index === otherIndex || !other.startsWith(label)),
     ),
   ).toBe(true)
-  await userEvent.keyboard(labels[0]!)
-  expect(activated).toHaveBeenCalledOnce()
+  expect(nativeHints.map((hint) => hint.dataset.hintTarget)).toEqual([
+    'Shell action one',
+    'Shell action two',
+  ])
+  expect(nativeHints.every((hint) => hint.dataset.hintKey)).toBe(true)
+  expect(browserLabels.map(({ id }) => id)).toEqual(
+    targets.slice(0, browserLabels.length).map(({ id }) => id),
+  )
+  expect(browserLabels.some(({ id }) => Number(id.slice('browser-'.length)) >= 198)).toBe(false)
+
+  const chosen = browserLabels.at(-1)!
+  await userEvent.keyboard(chosen.key)
+  expect(activateBrowser).toHaveBeenCalledExactlyOnceWith(1, chosen.id)
+  expect(shellActivations.every((activate) => !activate.mock.calls.length)).toBe(true)
 })
 
 test('normal host f discovers actual buttons including chrome and only the focused split', async () => {
