@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBin } from '../../../../main/plugin-api'
 import { buildPiEnv } from './env'
+import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 import type { AgentProvider } from '../provider'
 
 /** @public */
@@ -62,8 +63,13 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
               : conversation !== undefined && CONVERSATION_ID.test(conversation)
                 ? ['--session-id', conversation]
                 : []
+      args.push('--append-system-prompt', SCRATCHPAD_GUIDANCE)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
-      return { bin: path, args, env: envFor(target.binDir) }
+      return {
+        bin: path,
+        args,
+        env: envFor(target.binDir),
+      }
     },
     // Create vault app runs it in a scratch folder of Holi's, copied back
     // each turn, but nothing sandboxes it there: it keeps the person's own

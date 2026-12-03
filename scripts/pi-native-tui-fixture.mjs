@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
+import { createServer as createViteServer } from 'vite'
 import {
   reviewedPiRelease,
   sourceEvidence,
@@ -189,6 +191,7 @@ export async function runPiNativeTuiFixture({
   timeout = 45000,
   terminalSize,
   observeTerminal,
+  mode = 'baseline',
 }) {
   if (!bin || !expectedVersion || !artifactDirectory || !Number.isFinite(timeout) || timeout <= 0)
     throw new Error(
@@ -201,6 +204,7 @@ export async function runPiNativeTuiFixture({
     inputs = []
   const deadline = Date.now() + timeout
   let root,
+    canonicalGuidance,
     fixture,
     tui,
     provenance,
@@ -291,6 +295,8 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
     const observedVersion = await command([provenance.executable, '--version'], 'version')
     if (observedVersion !== expectedVersion)
       throw new FixtureError(`Native version mismatch: ${observedVersion}`, 'mismatch')
+    if (!['baseline', 'production-guidance'].includes(mode))
+      throw new FixtureError(`Unknown native fixture mode: ${mode}`, 'mismatch')
     const models = ['fixture-model', 'fixture-model-two'].map((id) => ({
       id,
       name: id,
@@ -326,9 +332,55 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       join(extension, 'fixture.ts'),
       `import {writeFileSync} from 'node:fs'; export default function(){writeFileSync(${JSON.stringify(sentinel)},'unexpected')}`,
     )
+    let productionArgs = []
+    if (mode === 'production-guidance') {
+      const loader = await createViteServer({
+        configFile: false,
+        root: join(repositoryRoot, 'apps/desktop'),
+        server: { middlewareMode: true, watch: null, ws: false },
+        appType: 'custom',
+        optimizeDeps: { noDiscovery: true },
+      })
+      try {
+        const { piProvider } = await loader.ssrLoadModule('/src/plugins/agent/main/pi/index.ts')
+        const { withPreset } = await loader.ssrLoadModule(
+          '/src/plugins/agent/main/harness/registry.ts',
+        )
+        const { SCRATCHPAD_GUIDANCE } = await loader.ssrLoadModule(
+          '/src/plugins/agent/shared/scratchpad-guidance.ts',
+        )
+        const presetFile = join(profile, 'fixture-preset.md')
+        const presetBytes = Buffer.from('HOLI_PI_FILE_SUPPLEMENT')
+        writeFileSync(presetFile, presetBytes)
+        const pi = piProvider({ resolveBin: () => provenance.executable })
+        const terminal = withPreset(pi, () => ({
+          id: 'fixture-pi',
+          label: 'Fixture Pi',
+          integration: 'pi',
+          command: {
+            bin: provenance.executable,
+            args: [
+              '--append-system-prompt',
+              presetFile,
+              '--append-system-prompt',
+              'HOLI_PI_LITERAL_SUPPLEMENT',
+            ],
+          },
+          env: {},
+        })).terminal({ root: vault, binDir: null }, {})
+        if (!terminal) throw new FixtureError('Production Pi provider unavailable')
+        productionArgs = terminal.args
+        canonicalGuidance = SCRATCHPAD_GUIDANCE
+        if (!productionArgs.includes(SCRATCHPAD_GUIDANCE))
+          throw new FixtureError('Production Pi terminal arguments omitted canonical guidance')
+      } finally {
+        await loader.close()
+      }
+    }
     tui = await launch(
       [
         provenance.executable,
+        ...productionArgs,
         '--model',
         'openai/fixture-model',
         '--models',
@@ -408,6 +460,25 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       throw new FixtureError(
         `Native input or Ctrl+C draft clearing mismatch: ${JSON.stringify(fixture.requests.map(lastUser))}`,
       )
+    if (mode === 'production-guidance') {
+      const requestText = fixture.requests.map((request) => JSON.stringify(request))
+      if (
+        !requestText.every(
+          (request) =>
+            request.includes(canonicalGuidance) &&
+            request.includes('HOLI_PI_FILE_SUPPLEMENT') &&
+            request.includes('HOLI_PI_LITERAL_SUPPLEMENT'),
+        )
+      )
+        throw new FixtureError('Captured model requests omitted production or preset guidance')
+      if (
+        Buffer.compare(
+          readFileSync(join(profile, 'fixture-preset.md')),
+          Buffer.from('HOLI_PI_FILE_SUPPLEMENT'),
+        ) !== 0
+      )
+        throw new FixtureError('Native Pi modified the fixture-owned preset file')
+    }
     actions.push({
       action: 'plain-f-and-ctrl-c-clear-recovery',
       status: 'pass',
@@ -449,6 +520,16 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
           'https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.5.2.tgz',
       },
       scenario: 'native-interactive-pi-tui',
+      mode,
+      ...(mode === 'production-guidance'
+        ? {
+            productionGuidance: {
+              canonical: canonicalGuidance,
+              presetFile: 'HOLI_PI_FILE_SUPPLEMENT',
+              presetLiteral: 'HOLI_PI_LITERAL_SUPPLEMENT',
+            },
+          }
+        : {}),
       ...(consumer === undefined ? {} : { consumer }),
       source,
       actions,
@@ -535,8 +616,8 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [bin, expectedVersion, artifactDirectory] = process.argv.slice(2)
-    const result = await runPiNativeTuiFixture({ bin, expectedVersion, artifactDirectory })
+    const [bin, expectedVersion, artifactDirectory, mode = 'baseline'] = process.argv.slice(2)
+    const result = await runPiNativeTuiFixture({ bin, expectedVersion, artifactDirectory, mode })
     process.stdout.write(`${JSON.stringify(result)}\n`)
     if (result.outcome !== 'pass') process.exitCode = 1
   } catch (error) {
