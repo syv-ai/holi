@@ -299,7 +299,7 @@ export class ControlFixture {
   private heldHelper?: WitnessProcess
   private nativeHelperBirth?: string
   private helper?: ReturnType<typeof observe> & { stderr: () => string }
-  private native?: ReturnType<typeof observe>
+  private native?: ReturnType<typeof observe> & { stderr: () => string }
   private nativeAdmissionAttempted = false
   private nativeReply = 1 // First complete line is the readiness marker.
   private nativeOperation = 'idle'
@@ -341,11 +341,12 @@ export class ControlFixture {
     // ChildProcess close joins the process and output pipes, but not stdin.
     const inputClosed = new Promise<void>((resolve) => child.stdin.once('close', resolve))
     const observed = observe(child)
+    const stderr = capture(child.stderr)
     const native = (this.native = {
       ...observed,
+      stderr,
       closed: Promise.all([observed.closed, inputClosed]).then(([exit]) => exit),
     })
-    const stderr = capture(child.stderr)
     await until(
       () => {
         if (spawnError) throw spawnError
