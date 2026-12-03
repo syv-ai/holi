@@ -193,7 +193,13 @@ export async function createGoogleAccounts(
   const grantClient = (auth: StoredGoogleAuth) => auth.client ?? legacyClient
   const issuingClient = (auth: StoredGoogleAuth, remote: string) =>
     auth.issuingClients?.[remote] ?? grantClient(auth)
-  type Connection = { grant: string; id: string; session?: GoogleSession; physical?: GoogleSession }
+  type Connection = {
+    remote: string
+    grant: string
+    id: string
+    session?: GoogleSession
+    physical?: GoogleSession
+  }
   const connections = new Map<string, Connection>()
   const vaultEpochs = new Map<string, number>()
   const notify = async (
@@ -219,37 +225,48 @@ export async function createGoogleAccounts(
     accounts = pinned
   }
   const links = await deps.vaults.all()
-  for (const [remote, selected] of Object.entries(links)) {
-    const candidates = Object.entries(accounts).filter(
-      ([, auth]) =>
-        usable(auth) &&
-        (googleConnectionId(remote, grantClient(auth).id, auth.sub) === selected ||
-          auth.sub === selected),
-    )
-    if (candidates.length !== 1) continue
-    const [grant, auth] = candidates[0]!
-    const id = googleConnectionId(remote, grantClient(auth).id, auth.sub)
-    if (selected === auth.sub && !auth.legacyVaults?.includes(remote)) {
-      const migrated = {
-        ...accounts,
-        [grant]: { ...auth, legacyVaults: [...(auth.legacyVaults ?? []), remote] },
+  for (const [remote, record] of Object.entries(links)) {
+    for (const selected of record.accounts) {
+      const candidates = Object.entries(accounts).filter(
+        ([, auth]) =>
+          usable(auth) &&
+          (googleConnectionId(remote, grantClient(auth).id, auth.sub) === selected ||
+            auth.sub === selected),
+      )
+      if (candidates.length !== 1) continue
+      const [grant, auth] = candidates[0]!
+      const id = googleConnectionId(remote, grantClient(auth).id, auth.sub)
+      if (selected === auth.sub) {
+        const wasDefault = record.defaultSub === selected
+        const migrated = {
+          ...accounts,
+          [grant]: {
+            ...auth,
+            legacyVaults: auth.legacyVaults?.includes(remote)
+              ? auth.legacyVaults
+              : [...(auth.legacyVaults ?? []), remote],
+          },
+        }
+        await deps.store.write(migrated)
+        accounts = migrated
+        await deps.vaults.unlinkConnection(remote, selected)
+        await deps.vaults.link(remote, id)
+        if (!wasDefault && record.defaultSub !== null)
+          await deps.vaults.select(remote, record.defaultSub)
       }
-      await deps.store.write(migrated)
-      accounts = migrated
+      if (deps.clients && !(await deps.clients.hasVault(remote)))
+        await deps.clients.writeVault(remote, own)
+      await ensureVaultClient(remote)
+      connections.set(id, { remote, grant, id })
     }
-    if (deps.clients && !(await deps.clients.hasVault(remote)))
-      await deps.clients.writeVault(remote, own)
-    await ensureVaultClient(remote)
-    if (selected !== id) await deps.vaults.link(remote, id)
-    connections.set(remote, { grant, id })
   }
   const retireGrantLinks = async (grant: string, reason: 'expired' | 'removed') => {
-    for (const [remote, connection] of [...connections]) {
+    for (const [id, connection] of [...connections]) {
       if (connection.grant !== grant) continue
-      connections.delete(remote)
-      if (reason === 'expired') await deps.vaults.expireAccount(connection.id)
-      else await deps.vaults.unlinkVault(remote)
-      await notify(connection.id, reason)
+      connections.delete(id)
+      if (reason === 'expired') await deps.vaults.expireAccount(id)
+      else await deps.vaults.unlinkConnection(connection.remote, id)
+      await notify(id, reason)
     }
   }
   const persist = (change: (current: GoogleAccounts) => GoogleAccounts): Promise<void> =>
@@ -372,32 +389,31 @@ export async function createGoogleAccounts(
     return session
   }
 
-  const scopedSession = (remote: string, requestedId?: string): GoogleSession | null => {
-    const connection = connections.get(remote)
-    if (requestedId !== undefined && connection?.id !== requestedId) return null
-    if (!connection) return null
+  const scopedSession = (remote: string, id: string): GoogleSession | null => {
+    const connection = connections.get(id)
+    if (!connection || connection.remote !== remote) return null
     const physical = physicalSession(connection.grant)
     if (!physical) return null
     if (connection.physical !== physical) {
       connection.physical = physical
       connection.session = physical.scoped(
         connection.id,
-        () => connections.get(remote) === connection,
-        () => unlinkVault(remote),
+        () => connections.get(id) === connection,
+        () => unlinkVault(remote, id),
         () => issuingClient(accounts[connection.grant]!, remote),
       )
     }
     return connection.session ?? null
   }
-  const unlinkVault = async (remote: string): Promise<void> => {
+  const unlinkVault = async (remote: string, id: string): Promise<void> => {
     if (connecting?.remote === remote) cancelFlow()
     vaultEpochs.set(remote, (vaultEpochs.get(remote) ?? 0) + 1)
-    const previous = connections.get(remote)
-    connections.delete(remote)
+    const previous = connections.get(id)
+    connections.delete(id)
     try {
-      await deps.vaults.unlinkVault(remote)
+      await deps.vaults.unlinkConnection(remote, id)
     } catch (error) {
-      if (previous) connections.set(remote, { grant: previous.grant, id: previous.id })
+      if (previous) connections.set(id, previous)
       throw error
     }
     await notify(previous?.id ?? null, 'unlinked')
@@ -618,7 +634,7 @@ export async function createGoogleAccounts(
               // both the vault and grant epochs after persistence completes.
               if (stale()) return
               accounts = published
-              connections.set(remote, { grant: sub, id: connectionId })
+              connections.set(connectionId, { remote, grant: sub, id: connectionId })
               advanceAccountEpoch(sub)
               sessions.delete(sub)
               accepted = true
