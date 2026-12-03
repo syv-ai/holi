@@ -67,6 +67,14 @@ vi.mock('../renderer/calendar/event-fields', async (importOriginal) => {
 })
 
 const ME = 'me@example.com'
+const statusResult = (email: string, sub: string, missingScopes: string[] = []) => ({
+  account: { email },
+  currentSub: sub,
+  defaultSub: sub,
+  missingScopes,
+  needsReconnect: false,
+  accounts: [{ sub, email, missingScopes }],
+})
 const NOTES = 'git@github.com:syv-ai/notes.git'
 const BRIEF = { id: 'brief', name: 'Workshop brief', mimeType: 'application/pdf' }
 const AGENDA = { id: 'agenda', name: 'Workshop agenda', mimeType: 'application/pdf' }
@@ -247,9 +255,7 @@ function render(ui: React.ReactElement) {
 beforeEach(async () => {
   store = createStore()
   toastError.mockReset()
-  statusMock
-    .mockReset()
-    .mockResolvedValue({ account: { email: ME }, currentSub: '1', missingScopes: [] })
+  statusMock.mockReset().mockResolvedValue(statusResult(ME, '1'))
   allAccountsMock
     .mockReset()
     .mockResolvedValue({ accounts: [{ sub: '1', email: ME }], current: '1' })
@@ -847,7 +853,7 @@ describe('the calendar view', () => {
       const newAgenda = deferred<GoogleEvent[]>()
       agendaMock.mockClear().mockReturnValue(newAgenda.promise)
       allAccountsMock.mockResolvedValue({ accounts: [{ sub: '2', email: ME }], current: '2' })
-      statusMock.mockResolvedValue({ account: { email: ME }, currentSub: '2', missingScopes: [] })
+      statusMock.mockResolvedValue(statusResult(ME, '2'))
       await act(async () => {
         if (changed === 'vault') await vaultWorkflow(store).open(nextRemote)
         else store.set(refreshGoogleAtom)
@@ -1226,7 +1232,7 @@ describe('the calendar view', () => {
       sharing: [{ ...grant, status: 'already-accessible' }, refusal],
     } satisfies AttachEventFilesResult)
     finishConsentMock.mockImplementation(async () => {
-      statusMock.mockResolvedValue({ account: { email: ME }, currentSub: '1', missingScopes: [] })
+      statusMock.mockResolvedValue(statusResult(ME, '1'))
       return { kind: 'granted' }
     })
     const shell = (settingsOpen: boolean) => (
@@ -1246,9 +1252,7 @@ describe('the calendar view', () => {
     expect(partial).toHaveTextContent(/selected files are on the event/i)
     expect(partial).toHaveTextContent(/at last check: guest access confirmed for 1/i)
     statusMock.mockResolvedValue({
-      account: { email: ME },
-      currentSub: '1',
-      missingScopes: ['https://www.googleapis.com/auth/drive'],
+      ...statusResult(ME, '1', ['https://www.googleapis.com/auth/drive']),
     })
     await user.click(within(partial).getByRole('button', { name: 'Open Connections' }))
     // Mirror the shell parking Calendar when the Settings tab takes focus.
@@ -2783,9 +2787,7 @@ describe('the calendar view', () => {
           await act(async () => vaultWorkflow(store).open('git@github.com:syv-ai/other.git'))
         } else {
           statusMock.mockResolvedValue({
-            account: { email: 'other@example.com' },
-            currentSub: '2',
-            missingScopes: [],
+            ...statusResult('other@example.com', '2'),
           })
           allAccountsMock.mockResolvedValue({
             accounts: [{ sub: '2', email: 'other@example.com' }],
@@ -2800,9 +2802,7 @@ describe('the calendar view', () => {
           await act(async () => vaultWorkflow(store).open(NOTES))
         } else {
           statusMock.mockResolvedValue({
-            account: { email: ME },
-            currentSub: '1',
-            missingScopes: [],
+            ...statusResult(ME, '1'),
           })
           allAccountsMock.mockResolvedValue({ accounts: [{ sub: '1', email: ME }], current: '1' })
           await act(async () => {

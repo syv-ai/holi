@@ -260,6 +260,16 @@ beforeEach(async () => {
     account:
       accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
     currentSub: accountSub || null,
+    defaultSub: accountSub || null,
+    accounts: accountSub
+      ? [
+          {
+            sub: accountSub,
+            email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test',
+            missingScopes: [],
+          },
+        ]
+      : [],
     missingScopes: [],
     needsReconnect: false,
   }))
