@@ -71,8 +71,11 @@ Before writing a component, check `components/ui`, then `composites/`.
 Each thing has one definition: **IconButton** (`composites/icon-button`, stock `Button` ghost
 `icon-sm` plus `Tooltip`, with `label` as both the tooltip and the accessible name),
 **ConfirmDialog** (`composites/confirm-dialog`, stock `AlertDialog` with a title, a description,
-Cancel and one action) and **EmptyState** (`composites/empty-state`). A local `*Button`,
-`*Confirm` or `*Empty` wrapper in a feature is a duplicate.
+Cancel and one action), **EmptyState** (`composites/empty-state`) and **SuggestionField**
+(`composites/suggestion-field`, a text field with suggestions in a stock `Popover`: a place, a
+recipient, a mention). A local `*Button`, `*Confirm` or `*Empty` wrapper, or a hand-built
+listbox under a field, in a feature is a duplicate. A suggestion list at the caret in a Tiptap
+note is the editor's own (`rich-text-suggestion`).
 
 ## Names
 
