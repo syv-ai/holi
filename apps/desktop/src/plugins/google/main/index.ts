@@ -216,7 +216,12 @@ export const googleMain: MainPlugin = {
     // Mail and the agenda for schedules that run on them, polled only while
     // one listens.
     const stopTriggers = startGoogleTriggers(ctx, {
-      data: () => dataFor(ctx.remote),
+      bind: async (connectionId) => {
+        const binding = await accounts.bindingFor(ctx.remote, connectionId)
+        if (!binding) return null
+        const data = dataForSession(binding.session)
+        return { data, isCurrent: async () => binding.isCurrent() }
+      },
       overrides: async () => (await readSettings(ctx.root)).calendars,
     })
 

@@ -25,7 +25,9 @@ describe('on:', () => {
           '  - task: due',
           '    before: 60',
           '  - calendar: 30',
+          '    account: acct-a',
           "  - mail: 'from:@acme.com'",
+          '    account: acct-a',
         ].join('\n'),
       ),
     )
@@ -35,10 +37,14 @@ describe('on:', () => {
       { source: 'file', glob: 'clients/*/brief.md', changed: true },
       { source: 'task', when: 'overdue', before: 0 },
       { source: 'task', when: 'due', before: 60 },
-      { source: 'calendar', before: 30 },
-      { source: 'mail', query: 'from:@acme.com' },
+      { source: 'calendar', before: 30, account: 'acct-a' },
+      { source: 'mail', query: 'from:@acme.com', account: 'acct-a' },
     ])
-    expect(interestOf(d.on)).toEqual({ task: true, calendar: true, mail: ['from:@acme.com'] })
+    expect(interestOf(d.on)).toEqual({
+      task: true,
+      calendar: ['acct-a'],
+      mail: [{ account: 'acct-a', query: 'from:@acme.com' }],
+    })
   })
 
   it('refuses what it cannot fire on, and says why', () => {

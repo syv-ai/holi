@@ -297,7 +297,7 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     })
     const interest = {
       type: 'interest' as const,
-      interest: { task: false, calendar: true, mail: [] },
+      interest: { task: false, calendar: ['account-a'], mail: [] },
     }
     ctxA.events.emit(interest)
     ctxB.events.emit(interest)

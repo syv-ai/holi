@@ -86,9 +86,9 @@ export interface RoutedSchedule {
 /** One thing that started a run, as structured fields. */
 type Cause =
   | { source: 'file'; kind: 'added' | 'changed'; id: string }
-  | { source: 'mail'; id: string; from?: string }
+  | { source: 'mail'; account: string; id: string; from?: string }
   | { source: 'task'; kind: 'due' | 'overdue'; id: string }
-  | { source: 'calendar'; id: string; at: number }
+  | { source: 'calendar'; account: string; id: string; at: number }
 
 type FileCause = Extract<Cause, { source: 'file' }>
 
@@ -97,7 +97,7 @@ export interface Batch {
   causes: Cause[]
 }
 
-export type MomentSource = 'task' | 'calendar'
+export type MomentSource = 'task' | `calendar:${string}`
 
 /** @public exported for its test */
 export interface MomentFloor {
@@ -134,6 +134,8 @@ export interface TriggerRouter {
   /** The batch due for `path` now, if any, left held; `take` removes it. */
   due(path: string, now: number, lastStarted: number | null): Batch | null
   take(path: string): void
+  /** Reset a schedule's routing state when a new definition is approved. */
+  reset(path: string): void
   /** Forget every schedule but these: turned off, changed, deleted. */
   keep(paths: ReadonlySet<string>): void
 }
@@ -141,7 +143,7 @@ export interface TriggerRouter {
 export function createTriggerRouter(): TriggerRouter {
   const held = new Map<string, { first: number; causes: Map<string, Cause> }>()
   const seen = new Map<string, number>()
-  const moments = new Map<MomentSource, { heard: number; list: Moment[] }>()
+  const moments = new Map<string, { heard: number; list: Moment[]; unavailable?: boolean }>()
   /** Per schedule and source, the watermark this session first read. */
   const floors = new Map<string, number>()
   /** Per schedule, each fired moment's key and fire time. */
@@ -163,14 +165,19 @@ export function createTriggerRouter(): TriggerRouter {
   return {
     hear(event, schedules, now) {
       if (event.type === 'upcoming') {
-        moments.set(event.source, { heard: now, list: event.moments })
+        moments.set(event.source === 'task' ? 'task' : `calendar:${event.account}`, {
+          heard: now,
+          list: event.moments ?? [],
+          ...(event.moments === null ? { unavailable: true } : {}),
+        })
         return
       }
       if (event.type !== 'happened') return
       for (const [key, until] of seen) if (until <= now) seen.delete(key)
       for (const s of schedules) {
         if (!s.on.some((t) => triggerHears(t, event))) continue
-        const key = `${s.path}\u0000${event.source}\u0000${event.id}\u0000${event.version}`
+        const identity = event.source === 'mail' ? `${event.account}\u0000` : ''
+        const key = `${s.path}\u0000${event.source}\u0000${identity}${event.id}\u0000${event.version}`
         if (
           event.source === 'file' &&
           working.has(s.path) &&
@@ -197,11 +204,16 @@ export function createTriggerRouter(): TriggerRouter {
         seen.set(key, now + DEDUPE_MS)
         const cause: Cause | null =
           event.source === 'mail'
-            ? { source: 'mail', id: event.id, ...(event.from ? { from: event.from } : {}) }
+            ? {
+                source: 'mail',
+                account: event.account!,
+                id: event.id,
+                ...(event.from ? { from: event.from } : {}),
+              }
             : event.kind === 'added' || event.kind === 'changed'
               ? { source: 'file', kind: event.kind, id: event.id }
               : null
-        if (cause !== null) hold(s.path, `${event.source}\u0000${event.id}`, cause, now)
+        if (cause !== null) hold(s.path, `${event.source}\u0000${identity}${event.id}`, cause, now)
       }
     },
 
@@ -212,8 +224,15 @@ export function createTriggerRouter(): TriggerRouter {
         done = new Map()
         fired.set(schedule.path, done)
       }
-      for (const source of ['task', 'calendar'] as const) {
-        if (!schedule.on.some((t) => t.source === source)) continue
+      const sources: MomentSource[] = schedule.on.some((t) => t.source === 'task') ? ['task'] : []
+      for (const account of new Set(
+        schedule.on.flatMap((t) => (t.source === 'calendar' && t.account ? [t.account] : [])),
+      ))
+        sources.push(`calendar:${account}`)
+      for (const source of sources) {
+        const account = source.startsWith('calendar:')
+          ? source.slice('calendar:'.length)
+          : undefined
         const fkey = `${schedule.path}\u0000${source}`
         let first = floors.get(fkey)
         if (first === undefined) {
@@ -222,19 +241,23 @@ export function createTriggerRouter(): TriggerRouter {
         }
         const from = Math.max(first, floor.approvedAt, now - LATE_MS)
         for (const [key, at] of done) if (at <= from) done.delete(key)
-        const told = moments.get(source)
-        if (told === undefined || now - told.heard > STALE_MS) continue
+        const momentKey = source
+        const told = moments.get(momentKey)
+        if (told === undefined || told.unavailable || now - told.heard > STALE_MS) continue
+        const eventSource = account === undefined ? 'task' : 'calendar'
         for (const m of told.list) {
           for (const t of schedule.on) {
-            const at = momentFireAt(t, source, m)
+            if (account !== undefined && (t.source !== 'calendar' || t.account !== account))
+              continue
+            const at = momentFireAt(t, eventSource, m)
             if (at === null || at <= from || at > now) continue
             const key = `${source}\u0000${m.id}\u0000${m.kind}\u0000${at}`
             if (done.has(key)) continue
             done.set(key, at)
             const cause: Cause =
-              source === 'task'
-                ? { source, kind: m.kind === 'due' ? 'due' : 'overdue', id: m.id }
-                : { source, id: m.id, at: Date.parse(m.at) }
+              account === undefined
+                ? { source: 'task', kind: m.kind === 'due' ? 'due' : 'overdue', id: m.id }
+                : { source: 'calendar', account, id: m.id, at: Date.parse(m.at) }
             hold(schedule.path, `${source}\u0000${m.id}\u0000${m.kind}`, cause, now)
           }
         }
@@ -279,6 +302,16 @@ export function createTriggerRouter(): TriggerRouter {
       held.delete(path)
     },
 
+    reset(path) {
+      held.delete(path)
+      fired.delete(path)
+      working.delete(path)
+      aside.delete(path)
+      const prefix = `${path}\u0000`
+      for (const key of seen.keys()) if (key.startsWith(prefix)) seen.delete(key)
+      for (const key of floors.keys()) if (key.startsWith(prefix)) floors.delete(key)
+    },
+
     keep(paths) {
       const keeps = (key: string): boolean => paths.has(key.slice(0, key.indexOf('\u0000')))
       for (const path of held.keys()) if (!paths.has(path)) held.delete(path)
@@ -315,7 +348,7 @@ function describeCause(c: Cause): string {
       const time = Number.isNaN(at.getTime())
         ? ''
         : ` at ${pad(at.getHours())}:${pad(at.getMinutes())}`
-      return `calendar event ${quote(c.id)} starts${time}`
+      return `calendar event ${quote(c.id)} on ${quote(c.account)} starts${time}`
     }
   }
 }

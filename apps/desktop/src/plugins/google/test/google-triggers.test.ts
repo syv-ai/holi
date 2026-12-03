@@ -49,7 +49,14 @@ function rig() {
   } as unknown as PluginCtx
   const announce = () => {
     for (const cb of listeners)
-      cb({ type: 'interest', interest: { task: false, calendar: false, mail: ['in:inbox'] } })
+      cb({
+        type: 'interest',
+        interest: {
+          task: false,
+          calendar: [],
+          mail: [{ account: 'account-a', query: 'in:inbox' }],
+        },
+      })
   }
   return { ctx, emitted, announce }
 }
@@ -66,7 +73,7 @@ describe('account-scoped trigger baselines', () => {
     const threads = vi.fn<GoogleData['threads']>()
     const data = { threads } as unknown as GoogleData
     const stop = startGoogleTriggers(r.ctx, {
-      data: async () => data,
+      bind: async () => ({ data, isCurrent: async () => true }),
       overrides: async () => ({}),
       pollMs: 100,
     })
@@ -122,7 +129,7 @@ describe('account-scoped trigger baselines', () => {
     const threads = vi.fn<GoogleData['threads']>()
     const data = { threads } as unknown as GoogleData
     const stop = startGoogleTriggers(r.ctx, {
-      data: async () => data,
+      bind: async () => ({ data, isCurrent: async () => true }),
       overrides: async () => ({}),
       pollMs: 100,
     })
@@ -172,7 +179,8 @@ describe('account-scoped trigger baselines', () => {
     } as unknown as GoogleData
     let current: GoogleData | null = first
     const stop = startGoogleTriggers(r.ctx, {
-      data: async () => current,
+      bind: async () =>
+        current ? { data: current, isCurrent: async () => current !== null } : null,
       overrides: async () => ({}),
       pollMs: 100,
     })
@@ -208,7 +216,8 @@ describe('account-scoped trigger baselines', () => {
     } as unknown as GoogleData
     let current: GoogleData | null = first
     const stop = startGoogleTriggers(r.ctx, {
-      data: async () => current,
+      bind: async () =>
+        current ? { data: current, isCurrent: async () => current !== null } : null,
       overrides: async () => ({}),
       pollMs: 100,
     })

@@ -73,6 +73,7 @@ import {
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
+  triggerAccountError,
   type ScheduleDef,
   type ScheduleDraft,
   type ScheduleWhen,
@@ -244,9 +245,11 @@ function momentsSinceOf(raw: unknown): Pick<ScheduleState, 'momentsSince'> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const r = raw as Record<string, unknown>
   const out: Partial<Record<MomentSource, string>> = {}
-  for (const source of ['task', 'calendar'] as const) {
-    const v = r[source]
-    if (typeof v === 'string') out[source] = v
+  const task = r['task']
+  if (typeof task === 'string') out['task'] = task
+  for (const [source, value] of Object.entries(r)) {
+    if (source.startsWith('calendar:') && typeof value === 'string')
+      (out as Record<string, string>)[source] = value
   }
   return { momentsSince: out }
 }
@@ -261,6 +264,8 @@ export interface SchedulerDeps {
   store: JsonFileStore<SchedulesFile>
   /** The open vault's sessions, through the agent. */
   provider(root: string): Promise<AgentProviderId>
+  /** Owned Google connection ids; null means Google is temporarily unavailable. */
+  googleAccounts?: (vault: SchedulerVault) => Promise<ReadonlySet<string> | null>
   sessions: {
     launch(args: {
       name: string
@@ -338,6 +343,8 @@ interface FileEntry {
   provider?: AgentProviderId
   /** The Holi it names, read now; or why it cannot run it. */
   holi?: HoliContext | { error: string }
+  /** Account ownership was unavailable during this read. */
+  accountsUnavailable?: boolean
 }
 
 type ValidEntry = FileEntry & {
@@ -358,9 +365,11 @@ const fingerprint = (entry: ValidEntry): string =>
 const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
-    : entry.holi !== undefined && 'error' in entry.holi
-      ? entry.holi.error
-      : null
+    : entry.accountsUnavailable
+      ? 'Google connections are temporarily unavailable'
+      : entry.holi !== undefined && 'error' in entry.holi
+        ? entry.holi.error
+        : null
 
 /** The last moment at or before `now` that the schedule names after `since`:
  *  how late a missed run would be. Bounded, since a cron can be dense. */
@@ -551,8 +560,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   /** The vault's automations, each with the Holi it names read now. */
   async function readAll(vault: SchedulerVault): Promise<FileEntry[]> {
     const entries = await readSchedules(vault.root)
+    const accounts =
+      deps.googleAccounts === undefined ? null : await deps.googleAccounts(vault).catch(() => null)
     return Promise.all(
       entries.map(async (e) => {
+        if (e.parsed.ok && accounts !== null) {
+          const accountError = e.parsed.def.on
+            .map((t) => triggerAccountError(t, accounts))
+            .find(Boolean)
+          if (accountError) return { ...e, holi: { error: accountError } }
+        }
+        if (
+          e.parsed.ok &&
+          accounts === null &&
+          e.parsed.def.on.some((t) => t.source === 'mail' || t.source === 'calendar')
+        )
+          return { ...e, accountsUnavailable: true }
         const id = e.parsed.ok ? e.parsed.def.holi : undefined
         if (!e.parsed.ok) return e
         if (id === undefined) return { ...e, provider: await deps.provider(vault.root) }
@@ -1036,6 +1059,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       (e): e is ValidEntry =>
         e.parsed.ok &&
         e.provider !== undefined &&
+        !e.accountsUnavailable &&
         e.parsed.def.on.length > 0 &&
         statusOf(e, state[e.path]) === 'on' &&
         (generations.get(e.path) ?? 0) === (admittedGenerations.get(e.path) ?? 0),
@@ -1066,7 +1090,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
       if (Object.keys(moved).length > 0) {
         const iso = Object.fromEntries(
-          Object.entries(moved).map(([k, v]) => [k, new Date(v).toISOString()]),
+          Object.entries(moved)
+            .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+            .map(([k, v]) => [k, new Date(v).toISOString()]),
         )
         await changeState(vault.remote, entry.path, (x) => ({
           ...x,
@@ -1205,6 +1231,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           `${def.name} changed since you looked. Read it again before turning it on.`,
         )
       }
+      const previousApproval = (await stateOf(vault.remote))[entry.path]?.approved
+      if ((generations.get(entry.path) ?? 0) !== (admittedGenerations.get(entry.path) ?? 0))
+        throw new CapabilityError('UNAVAILABLE', 'Schedule approval was cancelled.')
+      const newApproval = fingerprint(ok)
+      if (previousApproval !== newApproval) {
+        generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
+        router.reset(entry.path)
+      }
+      const approvalGeneration = generations.get(entry.path) ?? 0
       const at = now()
       if (def.when?.kind === 'at' && def.when.local.getTime() <= at.getTime()) {
         throw new CapabilityError(
@@ -1213,22 +1248,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         )
       }
       assertActive(epoch)
-      if ((generations.get(entry.path) ?? 0) !== (admittedGenerations.get(entry.path) ?? 0))
-        throw new CapabilityError('UNAVAILABLE', 'Schedule approval was cancelled.')
       await changeState(
         vault.remote,
         entry.path,
         ({ momentsSince: _, ...s }) => ({
           ...s,
-          approved: fingerprint(ok),
+          approved: newApproval,
           approvedAt: at.toISOString(),
           // Turned on now: the moments before this are not missed runs, and
           // neither are the triggers' (they count from `approvedAt` again).
           lastRun: at.toISOString(),
         }),
-        () =>
-          valid(epoch) &&
-          (generations.get(entry.path) ?? 0) === (admittedGenerations.get(entry.path) ?? 0),
+        () => valid(epoch) && (generations.get(entry.path) ?? 0) === approvalGeneration,
       )
       changed(vault.remote)
       // A check now, so its triggers listen from this moment rather than
@@ -1325,6 +1356,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       assertActive(epoch)
       await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
       await writeFile(join(vault.root, target), text, before === undefined ? { flag: 'wx' } : {})
+      if (before !== text) {
+        generations.set(target, (generations.get(target) ?? 0) + 1)
+        router.reset(target)
+      }
       changed(vault.remote)
       return one(vault, target)
     },

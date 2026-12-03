@@ -28,7 +28,8 @@ const line = (r: ReturnType<typeof createTriggerRouter>, path: string, now: numb
 const calendar = (id: string, at: number): VaultEvent => ({
   type: 'upcoming',
   source: 'calendar',
-  moments: [{ id, kind: 'starts', at: new Date(at).toISOString() }],
+  account: 'a',
+  moments: [{ id, kind: 'starts', account: 'a', at: new Date(at).toISOString() }],
 })
 
 const added = (path: string, version = 'v1'): VaultEvent => ({
@@ -71,15 +72,15 @@ describe('the trigger router', () => {
 
   it('fires a moment once, at its time minus the lead', () => {
     const r = createTriggerRouter()
-    const s = { path: 'p', on: [{ source: 'calendar', before: 30 }] as Trigger[] }
+    const s = { path: 'p', on: [{ source: 'calendar', before: 30, account: 'a' }] as Trigger[] }
     const start = 100 * MIN
     r.hear(calendar('e1', start), [s], 60 * MIN)
-    expect(r.sweep(s, floor(0), 60 * MIN)).toEqual({ calendar: 60 * MIN })
+    expect(r.sweep(s, floor(0), 60 * MIN)).toEqual({ 'calendar:a': 60 * MIN })
     expect(r.due('p', 70 * MIN, null)).toBeNull()
     // 30 minutes before it starts.
     r.hear(calendar('e1', start), [s], 71 * MIN)
-    expect(r.sweep(s, floor(60 * MIN), 71 * MIN)).toEqual({ calendar: 71 * MIN })
-    expect(line(r, 'p', 72 * MIN)).toMatch(/^calendar event "e1" starts at \d\d:\d\d$/)
+    expect(r.sweep(s, floor(60 * MIN), 71 * MIN)).toEqual({ 'calendar:a': 71 * MIN })
+    expect(line(r, 'p', 72 * MIN)).toMatch(/^calendar event "e1" on "a" starts at \d\d:\d\d$/)
     r.take('p')
     // Told again and swept again: it has fired.
     r.hear(calendar('e1', start), [s], 80 * MIN)
@@ -110,12 +111,36 @@ describe('the trigger router', () => {
     expect(r.due('p', 51 * MIN, null)).toBeNull()
   })
 
+  it('routes equal calendar ids independently by account and advances only fresh account watermarks', () => {
+    const r = createTriggerRouter()
+    const a = {
+      path: 'p',
+      on: [
+        { source: 'calendar', before: 0, account: 'a' },
+        { source: 'calendar', before: 0, account: 'b' },
+      ] as Trigger[],
+    }
+    const moment = (account: string): VaultEvent => ({
+      type: 'upcoming',
+      source: 'calendar',
+      account,
+      moments: [{ id: 'same', kind: 'starts', account, at: new Date(MIN).toISOString() }],
+    })
+    r.hear(moment('a'), [a], 0)
+    r.hear(moment('b'), [a], 0)
+    expect(r.sweep(a, floor(0), MIN)).toEqual({ 'calendar:a': MIN, 'calendar:b': MIN })
+    expect(line(r, 'p', MIN + BATCH_MS)).toContain('calendar event "same"')
+    expect(
+      describeBatch({ causes: [{ source: 'calendar', account: 'b', id: 'same', at: MIN }] }),
+    ).toContain('"b"')
+  })
+
   it("keeps a timed source's watermark until it has spoken, and while its list is stale", () => {
     const r = createTriggerRouter()
-    const s = { path: 'p', on: [{ source: 'calendar', before: 0 }] as Trigger[] }
+    const s = { path: 'p', on: [{ source: 'calendar', before: 0, account: 'a' }] as Trigger[] }
     expect(r.sweep(s, floor(0), MIN)).toEqual({})
     r.hear(calendar('e1', 30 * MIN), [s], MIN)
-    expect(r.sweep(s, floor(0), 2 * MIN)).toEqual({ calendar: 2 * MIN })
+    expect(r.sweep(s, floor(0), 2 * MIN)).toEqual({ 'calendar:a': 2 * MIN })
     // Never told again: by its time the list is stale, and it does not fire.
     const late = MIN + STALE_MS + MIN
     expect(r.sweep(s, floor(2 * MIN), late)).toEqual({})

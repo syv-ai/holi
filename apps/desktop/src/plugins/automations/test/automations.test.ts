@@ -60,6 +60,7 @@ let emitted: string[]
 let lastTurn: number | null
 /** The lines the runs left in the work log. */
 let workLog: string[]
+let ownedAccounts: Set<string>
 
 const vault = () => ({ remote: REMOTE, root })
 
@@ -70,6 +71,7 @@ function make(
   const deps: SchedulerDeps = {
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
     provider: async () => selectedProvider,
+    googleAccounts: async () => ownedAccounts,
     sessions: {
       async launch(args) {
         if (launchFails !== null) return { ok: false, message: launchFails }
@@ -135,6 +137,7 @@ beforeEach(async () => {
   emitted = []
   lastTurn = null
   workLog = []
+  ownedAccounts = new Set(['a', 'b'])
   scheduler = make()
   scheduler.attach(vault())
 })
@@ -148,6 +151,37 @@ afterEach(async () => {
 const at = (h: number, m: number, day = 8) => new Date(2026, 9, day, h, m)
 
 describe('approval', () => {
+  it('discards held causes on an account edit and rejects removed connections until reapproved', async () => {
+    await writeSchedule('inbox.local.md', 'on:\n  - calendar: 0\n    account: a')
+    await scheduler.enable(vault(), 'inbox')
+    clock = at(10, 2)
+    scheduler.hear({
+      type: 'upcoming',
+      source: 'calendar',
+      account: 'a',
+      moments: [{ id: 'same-event', kind: 'starts', account: 'a', at: clock.toISOString() }],
+    })
+    await scheduler.tick()
+    await scheduler.save(
+      vault(),
+      {
+        name: 'Inbox',
+        crons: [],
+        prompt: 'Check my mail.',
+        on: [{ source: 'calendar', before: 0, account: 'b' }],
+      },
+      '.holi/schedules/inbox.local.md',
+    )
+    expect((await scheduler.list(vault()))[0]!.status).toBe('changed')
+    await scheduler.tick()
+    expect(launched).toHaveLength(0)
+    await expect(scheduler.run(vault(), 'inbox')).rejects.toThrow(/changed/)
+    await scheduler.enable(vault(), 'inbox')
+    ownedAccounts = new Set(['a'])
+    expect((await scheduler.list(vault()))[0]!.status).toBe('invalid')
+    await expect(scheduler.enable(vault(), 'inbox')).rejects.toThrow(/unavailable/)
+    expect(launched).toHaveLength(0)
+  })
   it('runs only once turned on, at its next moment, with the file as its first turn', async () => {
     await writeSchedule(
       'inbox.local.md',
@@ -340,7 +374,10 @@ describe('running on events', () => {
   })
 
   it("runs on a batch of events, ignores its own run's files, and follows a working run once", async () => {
-    await writeSchedule('inbox.local.md', "on:\n  - file: inbox/**\n  - mail: 'from:@acme.com'")
+    await writeSchedule(
+      'inbox.local.md',
+      "on:\n  - file: inbox/**\n  - mail: 'from:@acme.com'\n    account: a",
+    )
     await scheduler.enable(vault(), 'inbox')
     scheduler.snapshot(scan()) // the baseline: nothing is new
     scheduler.snapshot(scan('inbox/a.pdf'))
@@ -361,6 +398,7 @@ describe('running on events', () => {
         id,
         version: '1',
         query: 'from:@acme.com',
+        account: 'a',
         from: 'ada@acme.com',
       })
     }
