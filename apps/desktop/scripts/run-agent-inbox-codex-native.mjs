@@ -308,10 +308,22 @@ export async function runNativeCodexInbox(evidenceArg) {
     if (child && child.exitCode === null && electronSpawned) {
       await requestCleanup(root, nonce).catch(() => {})
       signalOwnedElectron('SIGTERM')
-      let closed = childClosed && (await waitBounded(childClosed.then(() => true), 5000, false))
+      let closed =
+        childClosed &&
+        (await waitBounded(
+          childClosed.then(() => true),
+          5000,
+          false,
+        ))
       if (!closed) {
         signalOwnedElectron('SIGKILL')
-        closed = childClosed && (await waitBounded(childClosed.then(() => true), 1500, false))
+        closed =
+          childClosed &&
+          (await waitBounded(
+            childClosed.then(() => true),
+            1500,
+            false,
+          ))
       }
       const proof = await proveElectronAbsent(electronPid)
       electronDrainProof = proof
