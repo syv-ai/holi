@@ -217,6 +217,8 @@ export function EventAttachments({
               unconfirmedFiles: previous?.unconfirmedFiles ?? [],
               checkError: previous?.checkError ?? null,
               localStatus: status,
+              // A read that succeeded clears an earlier failed one, and its mark.
+              localStatusError: null,
             } as Recovery),
           )
         }
