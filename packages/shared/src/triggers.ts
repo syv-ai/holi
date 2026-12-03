@@ -45,6 +45,7 @@ export type TriggersParse = { ok: true; triggers: Trigger[] } | { ok: false; err
 /** One line of text fit for an identifier: no line breaks, not empty. */
 const oneLine = (v: unknown): v is string =>
   typeof v === 'string' && v.trim() !== '' && !/[\n\r]/.test(v)
+const validAccount = (v: unknown): v is string => oneLine(v) && !/[\u0000-\u001f\u007f]/.test(v)
 
 function lead(v: unknown, what: string): number | string {
   if (v === undefined) return 0
@@ -96,7 +97,7 @@ function parseOne(raw: unknown): Trigger | string {
       const before = lead(item['calendar'], 'calendar')
       if (typeof before === 'string') return 'calendar: minutes before the event, like `30`'
       const account = item['account']
-      if (account !== undefined && !oneLine(account))
+      if (account !== undefined && !validAccount(account))
         return 'calendar: `account` is a connection id'
       return { source, before, ...(typeof account === 'string' ? { account: account.trim() } : {}) }
     }
@@ -104,7 +105,8 @@ function parseOne(raw: unknown): Trigger | string {
       const query = item['mail']
       if (!oneLine(query)) return 'mail: a Gmail search, like `from:@acme.com`'
       const account = item['account']
-      if (account !== undefined && !oneLine(account)) return 'mail: `account` is a connection id'
+      if (account !== undefined && !validAccount(account))
+        return 'mail: `account` is a connection id'
       return {
         source,
         query: query.trim(),
@@ -205,23 +207,19 @@ export function matchesGlob(glob: string, path: string): boolean {
  * with nothing listening does no work (Google polls nothing).
  */
 export type VaultEvent =
+  | { type: 'happened'; source: 'file'; kind: 'added' | 'changed'; id: string; version: string }
   | {
       type: 'happened'
-      source: 'file' | 'mail'
-      /** `added`/`changed` for a file, `new` for mail. */
-      kind: 'added' | 'changed' | 'new'
-      /** The file's path; the thread's id. */
+      source: 'mail'
+      kind: 'new'
       id: string
       version: string
-      /** A mail's query, which is what a trigger matches on. */
-      query?: string
-      account?: string
-      /** A mail's sender address. The router names it only when it passes a
-       *  strict address check. */
-      from?: string
+      query: string
+      account: string
+      from: string
     }
   | { type: 'upcoming'; source: 'task'; moments: Moment[] }
-  | { type: 'upcoming'; source: 'calendar'; account: string; moments: Moment[] }
+  | { type: 'upcoming'; source: 'calendar'; account: string; moments: Moment[] | null }
   | { type: 'interest'; interest: TriggerInterest }
 
 /**
@@ -302,7 +300,12 @@ export function momentFireAt(
   if (t.source === 'task' && source === 'task' && t.when === moment.kind) {
     return at - t.before * 60_000
   }
-  if (t.source === 'calendar' && source === 'calendar' && t.account === moment.account)
+  if (
+    t.source === 'calendar' &&
+    source === 'calendar' &&
+    t.account !== undefined &&
+    t.account === moment.account
+  )
     return at - t.before * 60_000
   return null
 }

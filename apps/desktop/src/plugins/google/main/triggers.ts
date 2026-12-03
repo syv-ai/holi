@@ -1,51 +1,15 @@
-/**
- * Google as a trigger source for scheduled agents
- * (docs/features/scheduled-agents.md, Triggers): the next day's timed events
- * as moments, and new mail in the threads a schedule's Gmail query finds.
- *
- * **It polls only while an approved schedule listens**, and only for what it
- * listens for: the agent says so at every check (`interest`), and with
- * nothing listening there is no timer and no request. Every few minutes then:
- * the agenda (one request per calendar), and a fresh first page of up to
- * 25 mail threads per query. It compares observed thread versions without
- * rebasing the mail readers' history cursors.
- *
- * **Mail is what changed while Holi watched.** A query's first look is the
- * baseline, so a restart does not fire on the mail already there; what
- * arrived while Holi was closed is a cron schedule's to catch. A thread
- * fires when it is new to the query or its latest message is, and not when
- * that message is yours (`answered`): a reply sent from a run must not start
- * the next one.
- *
- * Only identifiers leave here, as structured fields: a thread id and the
- * sender's address, an event id and its start. Subjects, snippets and titles
- * are third-party text, and a run fetches them itself through `holi google`;
- * the trigger router builds the run's line and checks the address again.
- *
- * **Its calendar list never outlives what it knows.** No account, or this
- * plugin stopping, tells an empty list; and interest not told again for
- * `INTEREST_MS` (the agent stopped without saying so) is no interest, so the
- * polling stops with it.
- */
 import type { CalendarOverrides } from './calendar'
 import type { GoogleData } from './data'
 import type { Disposer, PluginCtx } from '../../../main/plugin-api'
 import { NO_INTEREST, type Moment, type TriggerInterest } from '@holi/shared'
 
-/** How often to look while something listens. */
 const POLL_MS = 5 * 60_000
-/** How far ahead the agenda is read: a trigger's longest lead, and an hour
- *  back for an event that has just started. */
 const AHEAD_MS = 25 * 3_600_000
 const BEHIND_MS = 3_600_000
-/** Threads read per query: the newest. */
 const THREADS = 25
-/** The agent tells its interest every half minute; this long without it,
- *  nothing listens any more. */
 const INTEREST_MS = 3 * 60_000
 
 export interface GoogleTriggerDeps {
-  /** The open vault's Google data, or null when it has no account. */
   bind(account: string): Promise<{ data: GoogleData; isCurrent(): Promise<boolean> } | null>
   overrides(): Promise<CalendarOverrides>
   pollMs?: number
@@ -59,154 +23,182 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
   let interest: TriggerInterest = NO_INTEREST
   let toldAt = 0
   let timer: ReturnType<typeof setInterval> | null = null
-  let polling = false
   let stopped = false
-  /** Per query, each thread's last seen version (null if unreadable at baseline). */
+  const accountGeneration = new Map<string, number>()
   const seen = new Map<string, Map<string, string | null>>()
+  const published = new Set<string>()
+  const pending = new Set<Promise<void>>()
+  const queries = new Map<string, number>()
+  const dataForQuery = new Map<string, GoogleData>()
 
-  async function calendar(
+  const keyOf = (account: string, query: string) => `${account}\u0000${query}`
+  const wanted = (account: string) =>
+    interest.calendar.includes(account) || interest.mail.some((m) => m.account === account)
+  const valid = async (
     account: string,
-    data: GoogleData,
-    isCurrent: () => Promise<boolean>,
-  ): Promise<void> {
-    const at = now().getTime()
-    const overrides = await deps.overrides()
-    if (!(await isCurrent())) return
-    const events = await data.fetchAgenda(
-      {
-        timeMin: new Date(at - BEHIND_MS).toISOString(),
-        timeMax: new Date(at + AHEAD_MS).toISOString(),
-      },
-      overrides,
-    )
-    if (!(await isCurrent())) return
-    const moments: Moment[] = events
-      .filter((e) => !e.allDay)
-      .map((e) => ({ id: e.id, kind: 'starts', at: new Date(e.start).toISOString() }))
-    if (!stopped && (await isCurrent()))
-      ctx.events.emit({
-        type: 'upcoming',
-        source: 'calendar',
-        account,
-        moments: moments.map((m) => ({ ...m, account })),
-      })
+    binding: Awaited<ReturnType<typeof deps.bind>>,
+    gen: number,
+  ) =>
+    !stopped &&
+    gen === (accountGeneration.get(account) ?? 0) &&
+    wanted(account) &&
+    binding !== null &&
+    (await binding.isCurrent())
+  const emitEmpty = (account: string) => {
+    if (published.delete(account))
+      ctx.events.emit({ type: 'upcoming', source: 'calendar', account, moments: null })
   }
-
-  async function mail(
-    account: string,
-    data: GoogleData,
-    query: string,
-    isCurrent: () => Promise<boolean>,
-  ): Promise<void> {
-    if (!(await isCurrent())) return
-    const page = await data.threads({ query, limit: THREADS }, { freshPage: true })
-    if (!(await isCurrent())) return
-    const key = `${account}\u0000${query}`
-    const before = seen.get(key)
-    const after = new Map<string, string | null>()
-    for (const t of page.threads) {
-      const version = `${t.messageCount}:${t.date}`
-      const previous = before?.get(t.id)
-      after.set(t.id, version)
-      if (
-        before === undefined ||
-        previous === null ||
-        previous === version ||
-        t.answered ||
-        stopped
+  async function pollOne(account: string, gen: number) {
+    const binding = await deps.bind(account)
+    if (!binding || !(await valid(account, binding, gen))) return
+    if (interest.calendar.includes(account)) {
+      const overrides = await deps.overrides()
+      if (!(await valid(account, binding, gen))) return
+      const at = now().getTime()
+      const events = await binding.data.fetchAgenda(
+        {
+          timeMin: new Date(at - BEHIND_MS).toISOString(),
+          timeMax: new Date(at + AHEAD_MS).toISOString(),
+        },
+        overrides,
       )
-        continue
-      ctx.events.emit({
-        type: 'happened',
-        source: 'mail',
-        account,
-        kind: 'new',
-        id: t.id,
-        version,
-        query,
-        from: t.from.email,
-      })
+      if (!(await valid(account, binding, gen))) return
+      const moments: Moment[] = events
+        .filter((e) => !e.allDay)
+        .map((e) => ({
+          id: e.id,
+          kind: 'starts',
+          at: new Date(e.start).toISOString(),
+          account,
+        }))
+      ctx.events.emit({ type: 'upcoming', source: 'calendar', account, moments })
+      published.add(account)
     }
-    // Keep unreadable threads from the baseline in the query without inventing
-    // a version. A thread first listed later can still fire when it becomes readable.
-    const missing = new Set(page.notFoundThreadIds)
-    for (const id of page.unreadableThreadIds ?? []) {
-      const version = before === undefined ? null : before.get(id)
-      if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
+    for (const { query } of interest.mail.filter((m) => m.account === account)) {
+      const key = keyOf(account, query)
+      const queryGen = queries.get(key)
+      if (queryGen === undefined || queryGen !== gen) continue
+      if (dataForQuery.get(key) !== binding.data) {
+        seen.delete(key)
+        dataForQuery.set(key, binding.data)
+      }
+      const page = await binding.data.threads({ query, limit: THREADS }, { freshPage: true })
+      if (!(await valid(account, binding, gen)) || queries.get(key) !== queryGen) continue
+      const before = seen.get(key)
+      const after = new Map<string, string | null>()
+      for (const t of page.threads) {
+        const version = `${t.messageCount}:${t.date}`
+        const previous = before?.get(t.id)
+        after.set(t.id, version)
+        if (before === undefined || previous === null || previous === version || t.answered)
+          continue
+        ctx.events.emit({
+          type: 'happened',
+          source: 'mail',
+          account,
+          kind: 'new',
+          id: t.id,
+          version,
+          query,
+          from: t.from.email,
+        })
+      }
+      const missing = new Set(page.notFoundThreadIds)
+      for (const id of page.unreadableThreadIds ?? []) {
+        const version = before === undefined ? null : before.get(id)
+        if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
+      }
+      seen.set(key, after)
     }
-    seen.set(key, after)
   }
-
-  async function poll(): Promise<void> {
-    if (polling || stopped) return
+  function poll() {
+    if (stopped) return
     if (now().getTime() - toldAt > INTEREST_MS) {
       quiet()
       return
     }
-    polling = true
-    try {
-      const accounts = [...new Set([...interest.calendar, ...interest.mail.map((m) => m.account)])]
-      await Promise.all(
-        accounts.map(async (account) => {
-          const binding = await deps.bind(account)
-          if (!binding) return
-          const currentInterest = async () =>
-            !stopped &&
-            (interest.calendar.includes(account) ||
-              interest.mail.some((m) => m.account === account)) &&
-            (await binding.isCurrent())
-          if (interest.calendar.includes(account))
-            await calendar(account, binding.data, currentInterest).catch((err: unknown) =>
-              log(`agenda ${account}: ${String(err)}`),
-            )
-          for (const { query } of interest.mail.filter((m) => m.account === account))
-            await mail(account, binding.data, query, currentInterest).catch((err: unknown) =>
-              log(`mail ${account} ${query}: ${String(err)}`),
-            )
-        }),
+    const accounts = new Set([...interest.calendar, ...interest.mail.map((m) => m.account)])
+    for (const account of accounts) {
+      const gen = accountGeneration.get(account) ?? 0
+      const job = pollOne(account, gen).catch((err: unknown) =>
+        log(`Google polling ${account}: ${String(err)}`),
       )
-    } finally {
-      polling = false
+      pending.add(job)
+      void job.finally(() => pending.delete(job))
     }
   }
-
-  /** Nothing listens: no timer, no baselines. */
-  function quiet(): void {
+  function quiet() {
+    for (const account of [...published]) emitEmpty(account)
+    for (const account of new Set([...interest.calendar, ...interest.mail.map((m) => m.account)]))
+      accountGeneration.set(account, (accountGeneration.get(account) ?? 0) + 1)
     interest = NO_INTEREST
     seen.clear()
+    queries.clear()
+    dataForQuery.clear()
     if (timer !== null) clearInterval(timer)
     timer = null
   }
-
   const unhear = ctx.events.on((event) => {
     if (event.type !== 'interest') return
+    if (stopped) return
+    if (now().getTime() - toldAt > INTEREST_MS) quiet()
     const was = interest
-    interest = event.interest
+    const next = event.interest
+    const accounts = new Set([
+      ...was.calendar,
+      ...next.calendar,
+      ...was.mail.map((m) => m.account),
+      ...next.mail.map((m) => m.account),
+    ])
+    for (const account of accounts) {
+      const old = JSON.stringify({
+        calendar: was.calendar.includes(account),
+        mail: was.mail.filter((m) => m.account === account),
+      })
+      const fresh = JSON.stringify({
+        calendar: next.calendar.includes(account),
+        mail: next.mail.filter((m) => m.account === account),
+      })
+      if (old !== fresh) accountGeneration.set(account, (accountGeneration.get(account) ?? 0) + 1)
+    }
+    interest = next
     toldAt = now().getTime()
-    for (const query of seen.keys())
-      if (!interest.mail.some((m) => `${m.account}\u0000${m.query}` === query)) seen.delete(query)
-    const wants = interest.calendar.length > 0 || interest.mail.length > 0
-    if (!wants) {
+    const keys = new Set(next.mail.map(({ account, query }) => keyOf(account, query)))
+    for (const key of queries.keys())
+      if (!keys.has(key)) {
+        queries.delete(key)
+        seen.delete(key)
+        dataForQuery.delete(key)
+      }
+    for (const key of keys)
+      if (!queries.has(key)) {
+        const account = next.mail.find((m) => key === keyOf(m.account, m.query))!.account
+        queries.set(key, accountGeneration.get(account) ?? 0)
+      }
+    for (const account of [...published]) if (!next.calendar.includes(account)) emitEmpty(account)
+    if (!next.calendar.length && !next.mail.length) {
       quiet()
       return
     }
+    if (timer === null) timer = setInterval(poll, deps.pollMs ?? POLL_MS)
     const fresh =
-      timer === null ||
-      interest.calendar.some((a) => !was.calendar.includes(a)) ||
-      interest.mail.some(
-        (m) => !was.mail.some((old) => old.account === m.account && old.query === m.query),
-      )
-    if (timer === null) timer = setInterval(() => void poll(), deps.pollMs ?? POLL_MS)
-    if (fresh) void poll()
+      timer !== null &&
+      (was === NO_INTEREST ||
+        next.calendar.some((a) => !was.calendar.includes(a)) ||
+        next.mail.some(
+          (m) => !was.mail.some((old) => old.account === m.account && old.query === m.query),
+        ))
+    if (fresh) poll()
   })
-
-  return () => {
-    // What it told of the calendar goes with it.
-    for (const account of interest.calendar)
-      ctx.events.emit({ type: 'upcoming', source: 'calendar', account, moments: [] })
+  return async () => {
+    if (stopped) return
     stopped = true
+    for (const account of new Set([...interest.calendar, ...interest.mail.map((m) => m.account)]))
+      accountGeneration.set(account, (accountGeneration.get(account) ?? 0) + 1)
+    for (const account of [...published]) emitEmpty(account)
     unhear()
     if (timer !== null) clearInterval(timer)
     timer = null
+    await Promise.all([...pending])
   }
 }
