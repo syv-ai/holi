@@ -168,7 +168,7 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
                 ...current,
                 [remote]: {
                   accounts: old.accounts.includes(sub) ? old.accounts : [...old.accounts, sub],
-                  defaultSub: old.defaultSub ?? sub,
+                  defaultSub: old.accounts.length === 0 ? sub : old.defaultSub,
                 },
               }
             },
