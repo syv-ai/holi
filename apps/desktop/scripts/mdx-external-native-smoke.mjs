@@ -492,13 +492,22 @@ export async function runNestedResourceNativeAcceptance(
   { fixtureSha, checks, report, editAndWaitForSave, captureScreenshot, record, ui },
 ) {
   const { waitFor, cleanDiagnostics, settledPaint, windowStatus, delay } = ui
+  const rawOrigin = fixtureOrigins[0]
   const cdnOrigin = fixtureOrigins[2]
   const allow = (origin) => `Allow ${origin}`
   const revoke = (origin) => `Revoke ${origin}`
   const { click, openResources } = createMdxNativeResourceControls(page, ui)
 
-  const routes = ['nested-css', 'child-css', 'nested-font', 'nested-image', 'nested-audio']
-  const source = `import '${cdnOrigin}/gh/syv-ai/holi@${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external/nested.css'\n\n# Nested resource diagnostics fixture\n`
+  const routes = [
+    'cross-origin-css',
+    'cross-origin-leaf-css',
+    'nested-css',
+    'child-css',
+    'nested-font',
+    'nested-image',
+    'nested-audio',
+  ]
+  const source = `import '${cdnOrigin}/gh/syv-ai/holi@${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external/cross-origin.css'\n\n# Nested resource diagnostics fixture\n`
   const capture = async (stage, changes) => {
     const status = await windowStatus(page)
     const snapshot = (report.snapshots[stage] = {
@@ -511,7 +520,9 @@ export async function runNestedResourceNativeAcceptance(
       history.slice(5),
       [
         ['approval', cdnOrigin],
+        ['approval', rawOrigin],
         ['revocation', cdnOrigin],
+        ['revocation', rawOrigin],
       ].slice(0, changes),
     )
     return snapshot
@@ -543,10 +554,26 @@ export async function runNestedResourceNativeAcceptance(
     if (stopVideo) await delay(700)
     report.stage = 'approved nested resource graph'
     await click(allow(cdnOrigin))
+    await openResources(allow(rawOrigin))
+    await waitFor(async () => {
+      const state = await windowStatus(page)
+      return state.network.responses
+        .slice(before.responses.length)
+        .some((entry) => entry.route === 'cross-origin-css' && entry.status === 200)
+    }, 'approved stylesheet fetched before nested-origin consent')
+    const firstApproved = await capture('firstOriginApproved', 1)
+    assert.deepEqual(
+      firstApproved.destinations[rawOrigin],
+      before.destinations[rawOrigin],
+      'nested raw origin before Allow',
+    )
+    requireOnlyDestinations(firstApproved, before, [cdnOrigin], 'first nested origin')
+    requireTransport(firstApproved, before, [cdnOrigin])
+    await click(allow(rawOrigin))
     await waitFor(() => cleanDiagnostics(page), 'clean nested CSS/font/image/audio diagnostics')
-    const approved = await capture('approved', 1)
-    requireOnlyDestinations(approved, before, [cdnOrigin], 'nested resource graph')
-    requireTransport(approved, before, [cdnOrigin])
+    const approved = await capture('approved', 2)
+    requireOnlyDestinations(approved, before, [cdnOrigin, rawOrigin], 'nested resource graph')
+    requireTransport(approved, before, [cdnOrigin, rawOrigin])
     assert(approved.pushes > before.pushes, 'Nested approval did not push invalidation')
     const requests = approved.requests.slice(before.requests.length)
     assert(
@@ -575,17 +602,21 @@ export async function runNestedResourceNativeAcceptance(
       assert(evidence.policy && evidence.destination && evidence.blockedURI, name)
     }
     assert(guestPolicy.evidence.publicSocket, 'Missing approved-host WebSocket CSP evidence')
-    noContact(approved, await capture('guestDenied', 1), 'Node transport during guest probes')
+    noContact(approved, await capture('guestDenied', 2), 'Node transport during guest probes')
     report.stage = 'nested resource revocation'
+    // Block the root first, so an allowed parent cannot retry between revocations.
     await openResources(revoke(cdnOrigin))
     if (stopVideo) await delay(700)
     await click(revoke(cdnOrigin))
+    await openResources(revoke(rawOrigin))
+    if (stopVideo) await delay(700)
+    await click(revoke(rawOrigin))
     await openResources(allow(cdnOrigin))
     await waitFor(
       () => page.evaluate('window.__mdxSmoke.diagnostics().length > 0'),
       'nested graph retry requires renewed consent',
     )
-    const revoked = await capture('revokedRetry', 2)
+    const revoked = await capture('revokedRetry', 4)
     noContact(approved, revoked, 'revoked nested graph retry')
     assert(revoked.pushes > approved.pushes, 'Nested revocation did not push invalidation')
     await captureScreenshot('nested-resources-revoked.png')
@@ -600,10 +631,15 @@ export async function runNestedResourceNativeAcceptance(
       ),
       true,
     )
-    noContact(approved, await capture('editable', 2), 'local editing after nested revocation')
+    noContact(approved, await capture('editable', 4), 'local editing after nested revocation')
     if (stopVideo) await delay(700)
     checks.push(
-      'nested CSS and relative child/font/image/audio use approved typed HTTPS transport with clean diagnostics; pending/revoked retries make no observed Node contact; approved-origin guest probes have enforcing production CSP evidence and no observed Node transport contact; local editing remains usable',
+      'nested cross-origin CSS requires separate CDN and raw-host approvals; relative child/font/image/audio use approved typed HTTPS transport with clean diagnostics; pending/revoked retries make no observed Node contact; approved-origin guest probes have enforcing production CSP evidence and no observed Node transport contact; local editing remains usable',
+    )
+    report.routerRaces = await page.evaluate("window.holiSmoke.call('smoke:router-races')")
+    assert.equal(report.routerRaces.length, 4)
+    checks.push(
+      'real router retires external native work across account/vault A-B-A, document replacement and request generations; fresh work succeeds',
     )
     report.stage = 'complete'
   } finally {

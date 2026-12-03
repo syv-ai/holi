@@ -1,0 +1,3 @@
+/* The raw-host leaf uses CSS/image MIME types; font/audio bytes stay on the CDN. */
+@import url('https://raw.githubusercontent.com/syv-ai/holi/b467768688045660bcaa62d4dcd876b92668ce15/apps/desktop/scripts/fixtures/mdx-external/cross-origin-leaf.css');
+@import './nested.css';
