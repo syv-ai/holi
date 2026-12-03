@@ -1322,6 +1322,8 @@ describe('accounts per vault', () => {
       current: null,
     })
     expect(await call('status', undefined, 'ada-holm/notes')).toEqual({
+      accounts: [],
+      defaultSub: null,
       account: null,
       currentSub: null,
       missingScopes: [],
