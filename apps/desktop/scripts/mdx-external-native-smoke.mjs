@@ -553,10 +553,13 @@ export async function runNestedResourceNativeAcceptance(
     if (stopVideo) await delay(700)
     report.stage = 'approved nested resource graph'
     await click(allow(cdnOrigin))
-    await waitFor(
-      () => page.evaluate('window.__mdxSmoke.diagnostics().length > 0'),
-      'nested raw CSS consent diagnostic',
-    )
+    await openResources(allow(rawOrigin))
+    await waitFor(async () => {
+      const state = await windowStatus(page)
+      return state.network.responses
+        .slice(before.responses.length)
+        .some((entry) => entry.route === 'cross-origin-css' && entry.status === 200)
+    }, 'approved stylesheet fetched before nested-origin consent')
     const firstApproved = await capture('firstOriginApproved', 1)
     assert.deepEqual(
       firstApproved.destinations[rawOrigin],
