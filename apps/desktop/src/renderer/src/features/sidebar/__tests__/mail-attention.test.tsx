@@ -28,6 +28,9 @@ vi.mock('@/lib/trpc', () => ({
           if (name === 'google.status')
             return {
               account: { sub: 'sub-a', email: 'ada@syv.ai' },
+              currentSub: 'sub-a',
+              defaultSub: 'sub-a',
+              accounts: [{ sub: 'sub-a', email: 'ada@syv.ai', missingScopes: [] }],
               missingScopes: [],
               needsReconnect: false,
             }
