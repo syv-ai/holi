@@ -192,7 +192,7 @@ const connectionAtom = atom(
     const remote = connection.remote
     if (
       remote !== null &&
-      connection.defaultSub !== null &&
+      (connection.defaultSub !== null || connection.accounts.length > 0) &&
       get(selectedAccountsAtom)[remote] === undefined
     ) {
       set(selectedAccountsAtom, (selections) => ({
@@ -252,7 +252,7 @@ export const mailContinuityAtom = atom(
     return state &&
       state.remoteRevision === get(activeRemoteRevisionValueAtom) &&
       state.accountRevision === get(googleAccountRevisionAtom) &&
-      state.account === (get(currentConnectionReadAtom)?.connection?.currentSub ?? null)
+      state.account === (get(selectedGoogleAccountIdAtom) ?? null)
       ? state
       : null
   },
@@ -262,7 +262,7 @@ export const mailContinuityAtom = atom(
     const actor = {
       remoteRevision: get(activeRemoteRevisionValueAtom),
       accountRevision: get(googleAccountRevisionAtom),
-      account: get(currentConnectionReadAtom)?.connection?.currentSub ?? null,
+      account: get(selectedGoogleAccountIdAtom) ?? null,
     }
     set(mailContinuityState, {
       ...actor,
@@ -299,7 +299,7 @@ const selectedAccountConnectionAtom = atom((get) => {
   const connection = get(currentConnectionReadAtom)?.connection
   if (!connection) return undefined
   const selected = get(selectedAccountsAtom)[connection.remote ?? '']
-  const sub = selected ?? connection.defaultSub
+  const sub = selected === undefined ? connection.defaultSub : selected
   const account = connection.accounts.find((entry) => entry.sub === sub)
   // A removed explicit selection remains unavailable; never fall back to default.
   if (selected !== undefined && !account)
@@ -321,6 +321,12 @@ const googleAccountAtom = atom(
  *  last-success retention; it does not depend on `useGoogleAccount` mounting. */
 export const googleConnectedAtom = atom((get) => get(googleAccountAtom) != null)
 
+/** Selected account identity for consumers that must not mix account snapshots. */
+export const selectedGoogleAccountIdAtom = atom((get) => {
+  const connection = get(selectedAccountConnectionAtom)
+  return connection?.currentSub
+})
+
 export interface GoogleAccountState {
   /** `undefined`: no authoritative answer yet; `null`: confirmed disconnected. */
   account: GoogleAccount | null | undefined
@@ -341,17 +347,20 @@ export interface GoogleAccountState {
   refreshAndWait: () => Promise<void>
 }
 
+const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
+  const connection = get(currentConnectionReadAtom)?.connection
+  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return
+  const remote = connection.remote ?? ''
+  if (get(selectedAccountsAtom)[remote] === sub) return
+  set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
+  set(googleAccountRevisionAtom, (revision) => revision + 1)
+})
+
 export function useGoogleAccount(): GoogleAccountState {
   const result = useAtomValue(currentConnectionReadAtom)
   const request = useAtomValue(googleAccountRevisionAtom)
   const refresh = useSetAtom(refreshGoogleAtom)
-  const selectAccount = useSetAtom(
-    atom(null, (_get, set, sub: string) => {
-      const connection = _get(currentConnectionReadAtom)?.connection
-      if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return
-      set(selectedAccountsAtom, (selections) => ({ ...selections, [connection.remote ?? '']: sub }))
-    }),
-  )
+  const selectAccount = useSetAtom(selectGoogleAccountAtom)
   const store = useStore()
   const refreshAndWait = async () => {
     store.set(refreshGoogleAtom)
