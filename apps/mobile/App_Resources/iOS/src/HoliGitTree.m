@@ -359,8 +359,9 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
   git_index_free(self.originalIndex); self.originalIndex = NULL;
   git_index_free(self.preparedIndex); self.preparedIndex = NULL;
   git_repository_free(self.repository); self.repository = NULL;
-  BOOL closed = self.snapshot ? [self.snapshot closeWithError:error] : YES; self.snapshot = nil;
-  return closed;
+  if (self.snapshot && ![self.snapshot closeWithError:error]) return NO;
+  self.snapshot = nil;
+  return YES;
 }
 @end
 

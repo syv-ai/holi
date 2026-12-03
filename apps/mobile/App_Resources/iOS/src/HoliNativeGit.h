@@ -61,7 +61,17 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 - (nullable NSDictionary *)publishManaged:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password error:(NSError *_Nullable __autoreleasing *)error;
 @end
 
+// Checkpoint interface only. These selectors have no native implementation yet.
 @interface HoliNativeGit (WorkingCopyCommit)
+/// Read-only pending probe. NO with a nonnil error means unsafe/unreadable,
+/// never an all-clear.
+- (BOOL)commitRecoveryPending:(NSString *)root error:(NSError *_Nullable __autoreleasing *)error;
+/// Replays or safely abandons a native commit transaction. Recovery is called
+/// while the caller owns the canonical-root hold; it never acquires that hold.
+- (BOOL)recoverCommit:(NSString *)root
+               policy:(NSInteger (^)(NSString *path))policy
+           checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint
+                error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSDictionary<NSString *, id> *)commitWorkingCopy:(NSString *)root
                                                       remote:(NSString *)remote
                                                       branch:(NSString *)branch

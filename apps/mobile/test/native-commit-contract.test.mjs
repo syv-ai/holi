@@ -1,105 +1,92 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'vitest'
 import {
   createWorkingCopyCommitFixture,
   inspectWorkingCopyCommit,
-} from '../scripts/working-copy-commit-fixture.mjs'
-import { execFileSync } from 'node:child_process'
+  workingCopyFixtureGit,
+} from './working-copy-commit-fixture.mjs'
 import { runNativeCommit } from './native-commit-contract.mjs'
 
 const binary = process.env.HOLI_NATIVE_HOST
-const enabled = process.platform === 'darwin' && Boolean(binary)
+const available = process.platform === 'darwin' && Boolean(binary)
+const required = process.env.HOLI_NATIVE_CONTRACT_REQUIRED === '1'
 
-test('native commit publishes the selected branch and complete working tree', async () => {
-  if (process.env.HOLI_NATIVE_CONTRACT_REQUIRED === '1') assert.ok(enabled && binary)
-  if (!enabled) return
-  const { mkdtemp, rm } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const parent = await mkdtemp(`${tmpdir()}/holi-native-commit-`)
-  try {
-    const fixture = await createWorkingCopyCommitFixture(parent, 'contract')
-    const before = await import('node:child_process').then(({ execFileSync }) =>
-      execFileSync('git', ['-C', fixture.root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    )
-    const metadata = {
-      message: 'native acceptance commit',
-      author: { name: 'Acceptance', email: 'acceptance@example.invalid' },
+test.skipIf(!available && !required)(
+  'native commit publishes the selected branch and complete authorized working tree',
+  async () => {
+    assert.ok(available, 'Required native commit host is unavailable')
+    const parent = await mkdtemp(join(tmpdir(), 'holi-native-commit-'))
+    try {
+      const fixture = await createWorkingCopyCommitFixture(parent, 'contract')
+      const { root, branch, hookMarker } = fixture
+      const git = (...args) => workingCopyFixtureGit(root, ...args)
+      const before = await inspectWorkingCopyCommit(root)
+      const metadata = {
+        message: 'Save the complete tree\n\nNative host contract.\n',
+        author: { name: 'Acceptance Actor', email: 'acceptance@example.invalid' },
+      }
+      const protectedPaths = ['folder/.ENV', 'private.local.md']
+      const readProtected = () =>
+        Promise.all(
+          protectedPaths.map(async (relative) => {
+            const path = join(root, relative)
+            return { bytes: await readFile(path), mode: (await stat(path)).mode & 0o777 }
+          }),
+        )
+      const protectedBefore = await readProtected()
+
+      // Recovery selectors are declared but not implemented at this checkpoint.
+      // This contract covers publication only, not recovery or process interruption.
+      const result = await runNativeCommit(binary, fixture, metadata)
+      const committed = await inspectWorkingCopyCommit(root)
+      assert.equal(result.outcome, 'committed')
+      assert.equal(result.branch, branch)
+      assert.equal(result.commitOID, committed.commitOID)
+      assert.equal(result.treeOID, committed.treeOID)
+      assert.equal(result.parentOID, before.commitOID)
+      assert.equal((await git('symbolic-ref', 'HEAD')).toString().trim(), `refs/heads/${branch}`)
+      assert.equal(
+        (await git('rev-parse', `refs/heads/${branch}`)).toString().trim(),
+        committed.commitOID,
+      )
+      assert.equal((await git('write-tree')).toString().trim(), committed.treeOID)
+      const { name, email } = metadata.author
+      assert.equal(
+        committed.details,
+        [before.commitOID, name, email, name, email, metadata.message].join('\n'),
+      )
+      const entries = committed.entries
+        .split('\0')
+        .filter(Boolean)
+        .map((entry) => {
+          const [descriptor, path] = entry.split('\t')
+          return [path, descriptor.split(' ')[0]]
+        })
+      assert.deepEqual(Object.fromEntries(entries), {
+        'folder/nested.md': '100644',
+        'image.bin': '100755',
+        'keep.md': '100644',
+        'note.md': '100644',
+      })
+      assert.equal((await git('show', 'HEAD:note.md')).toString(), 'after\n')
+      assert.equal((await git('show', 'HEAD:folder/nested.md')).toString(), 'nested\n')
+      assert.deepEqual(await git('show', 'HEAD:image.bin'), Buffer.from([0, 255, 17, 128]))
+      assert.deepEqual(
+        await git('show', 'HEAD:keep.md'),
+        await git('show', `${before.commitOID}:keep.md`),
+      )
+      assert.deepEqual(await readProtected(), protectedBefore)
+      await assert.rejects(stat(hookMarker), { code: 'ENOENT' })
+
+      const unchanged = await runNativeCommit(binary, fixture, metadata)
+      assert.equal(unchanged.outcome, 'unchanged')
+      assert.equal(unchanged.treeOID, committed.treeOID)
+      assert.equal((await git('rev-parse', 'HEAD')).toString().trim(), committed.commitOID)
+    } finally {
+      await rm(parent, { recursive: true, force: true })
     }
-    // This API version exposes recovery through the next commit invocation; it has no
-    // separate recoverCommit selector. Killing at the native barrier must therefore
-    // leave the repository recoverable by calling commitWorkingCopy again.
-    const interrupted = await import('node:child_process').then(({ spawnSync }) =>
-      spawnSync(
-        binary,
-        [
-          'commit-working-copy',
-          fixture.root,
-          fixture.remote,
-          fixture.branch,
-          JSON.stringify(metadata),
-        ],
-        {
-          env: { ...process.env, HOLI_COMMIT_KILL_AT: 'before-publication' },
-          encoding: 'utf8',
-          timeout: 15000,
-        },
-      ),
-    )
-    assert.equal(interrupted.signal, 'SIGKILL', `${interrupted.stdout}\n${interrupted.stderr}`)
-    assert.match(interrupted.stdout, /before-publication/)
-    const result = runNativeCommit(binary, fixture.root, metadata)
-    const committed = await inspectWorkingCopyCommit(fixture.root)
-    assert.equal(result.outcome, 'committed')
-    assert.equal(committed.commitOID, result.commitOID)
-    assert.equal(result.parentOID, before)
-    assert.equal(committed.details.split('\n')[0], before)
-    assert.match(committed.entries, /note\.md/)
-    assert.match(committed.entries, /folder\/nested\.md/)
-    const records = committed.entries.split('\0').filter(Boolean)
-    assert.equal(records.length, 4)
-    assert.ok(records.some((entry) => entry.includes('note.md')))
-    assert.ok(records.some((entry) => entry.includes('folder/nested.md')))
-    assert.ok(
-      records.some((entry) => entry.startsWith('100755 blob ') && entry.includes('image.bin')),
-    )
-    assert.ok(records.some((entry) => entry.includes('keep.md')))
-    assert.ok(records.every((entry) => !entry.includes('.env') && !entry.includes('.local.md')))
-    assert.equal(
-      execFileSync('git', ['-C', fixture.root, 'show', `${result.commitOID}:keep.md`], {
-        encoding: 'utf8',
-      }),
-      'protected bytes\n',
-    )
-    assert.equal(
-      await import('node:fs/promises').then(({ access }) =>
-        access(fixture.hookMarker).then(
-          () => true,
-          () => false,
-        ),
-      ),
-      false,
-    )
-    assert.equal(
-      execFileSync('git', ['-C', fixture.root, 'show', `${result.commitOID}:image.bin`]).toString(
-        'hex',
-      ),
-      '00ff1180',
-    )
-    assert.equal(
-      execFileSync('git', ['-C', fixture.root, 'rev-parse', 'HEAD']).toString().trim(),
-      result.commitOID,
-    )
-    assert.equal(
-      execFileSync('git', ['-C', fixture.root, 'rev-parse', 'HEAD^']).toString().trim(),
-      before,
-    )
-    const unchanged = runNativeCommit(binary, fixture.root, metadata)
-    assert.equal(unchanged.outcome, 'unchanged')
-    assert.equal(
-      execFileSync('git', ['-C', fixture.root, 'rev-parse', 'HEAD']).toString().trim(),
-      result.commitOID,
-    )
-  } finally {
-    await rm(parent, { recursive: true, force: true })
-  }
-})
+  },
+)

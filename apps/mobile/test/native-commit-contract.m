@@ -1,52 +1,63 @@
 #import <Foundation/Foundation.h>
-#import <signal.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <string.h>
 #import "../App_Resources/iOS/src/HoliNativeGit.h"
 
-static NSInteger CommitPathPolicy(NSString *path) {
-  if ([path hasPrefix:@"/"] || [path containsString:@"\\"] ||
-      [path isEqualToString:@".env"] || [path hasPrefix:@".env."] ||
-      [path containsString:@".local."] || [path hasPrefix:@".secrets"] ||
-      [path hasPrefix:@".git/"] || [path containsString:@"/../"] ||
-      [path isEqualToString:@".."] || [path hasPrefix:@"../"])
-    return 0;
-  return 1;
+static NSDictionary<NSString *, NSNumber *> *ReadPolicy(NSString *file) {
+  NSData *data = [NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil];
+  if (!data || data.length > 4 * 1024 * 1024) return nil;
+  id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  if (![parsed isKindOfClass:NSDictionary.class] || [parsed count] > 30000) return nil;
+  for (NSString *path in parsed) {
+    if (![path isKindOfClass:NSString.class] || !path.length ||
+        [path lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 4096) return nil;
+    id value = parsed[path];
+    if (![value isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() ||
+        !([value isEqualToNumber:@(-1)] || [value isEqualToNumber:@0] || [value isEqualToNumber:@1]))
+      return nil;
+  }
+  return parsed;
 }
 
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
-    if (argc != 6 || strcmp(argv[1], "commit-working-copy") != 0) {
-      fprintf(stderr, "usage: driver commit-working-copy ROOT REMOTE BRANCH METADATA_JSON\n");
+    if (argc != 7 || strcmp(argv[1], "commit-working-copy") != 0) {
+      fprintf(stderr, "usage: driver commit-working-copy ROOT REMOTE BRANCH METADATA_JSON POLICY_FILE\n");
       return 2;
     }
     NSString *root = [NSString stringWithUTF8String:argv[2]];
     NSString *remote = [NSString stringWithUTF8String:argv[3]];
     NSString *branch = [NSString stringWithUTF8String:argv[4]];
-    NSData *metadataData = [[NSString stringWithUTF8String:argv[5]] dataUsingEncoding:NSUTF8StringEncoding];
-    NSError *error = nil;
-    id metadata = [NSJSONSerialization JSONObjectWithData:metadataData options:0 error:&error];
+    NSString *json = [NSString stringWithUTF8String:argv[5]];
+    NSData *metadataData = [json dataUsingEncoding:NSUTF8StringEncoding];
+    id metadata = metadataData ? [NSJSONSerialization JSONObjectWithData:metadataData options:0 error:nil] : nil;
     if (![metadata isKindOfClass:NSDictionary.class]) {
       fprintf(stderr, "invalid metadata\n");
       return 2;
     }
-    NSString *json = [[NSString alloc] initWithData:metadataData encoding:NSUTF8StringEncoding];
+    NSString *policyFile = [NSString stringWithUTF8String:argv[6]];
+    NSDictionary<NSString *, NSNumber *> *policy = policyFile ? ReadPolicy(policyFile) : nil;
+    if (!policy) {
+      fprintf(stderr, "invalid policy inventory\n");
+      return 2;
+    }
     HoliNativeGit *native = [[HoliNativeGit alloc] init];
-    NSString *killAt = NSProcessInfo.processInfo.environment[@"HOLI_COMMIT_KILL_AT"];
-    HoliGitIntegrationCheckpoint checkpoint = ^(NSString *phase, NSString *path) {
-      if (killAt.length && [phase isEqualToString:killAt]) {
-        printf("{\"phase\":\"%s\",\"path\":\"%s\"}\\n", phase.UTF8String, path.UTF8String);
-        fflush(stdout);
-        raise(SIGKILL);
-      }
-    };
+    if (![native respondsToSelector:@selector(commitWorkingCopy:remote:branch:policy:metadata:checkpoint:error:)]) {
+      fprintf(stderr, "native commit selector is not implemented\n");
+      return 1;
+    }
+    NSError *error = nil;
     NSDictionary *result = [native commitWorkingCopy:root remote:remote branch:branch
-          policy:^NSInteger(NSString *path) { return CommitPathPolicy(path); }
-          metadata:json checkpoint:checkpoint error:&error];
-    if (!result) {
+          policy:^NSInteger(NSString *path) {
+            NSNumber *decision = path ? policy[path] : nil;
+            return decision ? decision.integerValue : -1;
+          } metadata:json checkpoint:nil error:&error];
+    NSData *output = result ? [NSJSONSerialization dataWithJSONObject:result options:0 error:&error] : nil;
+    if (!output) {
       fprintf(stderr, "%s\n", error.localizedDescription.UTF8String ?: "native commit failed");
       return 1;
     }
-    NSData *output = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingFragmentsAllowed error:&error];
     puts([[NSString alloc] initWithData:output encoding:NSUTF8StringEncoding].UTF8String);
     return 0;
   }

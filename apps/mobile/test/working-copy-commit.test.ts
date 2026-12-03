@@ -1,10 +1,11 @@
-import { mkdtemp, rm, mkdir, writeFile, realpath } from 'node:fs/promises'
+import { mkdtemp, rm, mkdir, writeFile, realpath, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createVaultStorage } from '../app/vault-storage'
 import {
   commitWorkingCopy,
+  createWorkingCopy,
   type NativeCommitPublication,
   type NativeWorkingCopy,
 } from '../app/working-copy'
@@ -75,19 +76,40 @@ describe('public working-copy commit', () => {
     expect(policy('private.local.md')).toBe(0)
     expect(policy('note.md')).toBe(1)
     expect(calls).toBe(1)
-    const malformed = native(async () => ({
+  })
+
+  it('refuses NUL messages, invalid actors and mixed object-id widths', async () => {
+    const { root, files } = await fixture()
+    const adapter = native(async () => ({
       outcome: 'committed',
-      treeOID: 'bad',
+      treeOID: 'a'.repeat(40),
       parentOID: 'b'.repeat(40),
       branch: 'main',
-      commitOID: 'c'.repeat(40),
+      commitOID: 'c'.repeat(64),
     }))
-    await expect(commitWorkingCopy(files, malformed, scopedVault, metadata)).rejects.toThrow()
+    await expect(commitWorkingCopy(files, adapter, { ...vault, root }, metadata)).rejects.toThrow()
+    const unchanged = native(async () => ({
+      outcome: 'unchanged',
+      treeOID: 'a'.repeat(40),
+      parentOID: 'b'.repeat(40),
+      branch: 'main',
+    }))
+    for (const invalid of [
+      { ...metadata, message: 'Save\0note' },
+      { ...metadata, author: { ...metadata.author, name: 'Author <someone>' } },
+      { ...metadata, author: { ...metadata.author, email: 'forged\nactor' } },
+    ]) {
+      await expect(
+        commitWorkingCopy(files, unchanged, { ...vault, root }, invalid),
+      ).rejects.toThrow()
+    }
   })
 
   it('holds canonical aliases across storage recovery, save and move until commit, while independent roots proceed', async () => {
     const { root, files } = await fixture()
-    const alias = `${root}/../${root.split('/').at(-1)}`
+    const independent = await fixture()
+    const alias = join(independent.root, 'alias')
+    await symlink(root, alias, 'dir')
     const storage = createVaultStorage(files, { remote: vault.remote, root: alias })
     const initial = await storage.read('note.md')
     await storage.save('note.md', new TextEncoder().encode('saved'), initial.revision)
@@ -109,21 +131,33 @@ describe('public working-copy commit', () => {
     })
     const pending = commitWorkingCopy(files, adapter, { ...vault, root }, metadata)
     await started
-    const independent = join(root, '..', 'independent')
-    await mkdir(independent)
-    await expect(
-      createVaultStorage(files, { remote: vault.remote, root: independent }).list(),
-    ).resolves.toEqual([])
-    let mutationDone = false
-    const mutation = storage.create('other.md', new TextEncoder().encode('other')).then(() => {
-      mutationDone = true
+    let statusCanonicalized!: () => void
+    const canonicalized = new Promise<void>((resolve) => (statusCanonicalized = resolve))
+    const status = createWorkingCopy(
+      {
+        ...adapter,
+        async canonicalRoot(input) {
+          const canonical = await realpath(input)
+          statusCanonicalized()
+          return canonical
+        },
+      },
+      { ...vault, root: alias },
+    )
+    let statusDone = false
+    const read = status.status().then(() => {
+      statusDone = true
     })
-    await Promise.resolve()
-    expect(mutationDone).toBe(false)
-    release()
-    await pending
-    await mutation
-    expect(mutationDone).toBe(true)
+    const mutation = storage.create('other.md', new TextEncoder().encode('other'))
+    try {
+      await canonicalized
+      await expect(independent.storage.list()).resolves.toEqual(['note.md'])
+      expect(statusDone).toBe(false)
+    } finally {
+      release()
+      await Promise.all([pending, read, mutation])
+    }
+    await expect(storage.list()).resolves.toEqual(['other.md', 'renamed.md'])
   })
 
   it('does not publish after recovery fails and releases the root lock', async () => {
