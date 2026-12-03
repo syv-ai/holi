@@ -9,6 +9,7 @@ import type { RadarConfig } from './projects'
 import type { Item } from './rank'
 import type {
   Closed,
+  DeclinedCase,
   NextMeeting,
   Proposal,
   Override,
@@ -274,6 +275,45 @@ export function triageQueue(state: RadarState, maxTries: number): Signal[] {
 /** The most suggestions kept waiting at once. */
 const PROPOSALS_KEPT = 30
 const DECLINED_KEPT = 500
+const DECLINED_CASES_KEPT = 100
+
+/** Whether a suggested case is one the person said no to under another
+ *  title: half or more of its items come from the messages, conversations
+ *  and tasks of one they declined. An item's asks are read again under new
+ *  numbers, so its message is what counts. */
+function declinedAgain(items: readonly string[], declinedCases: readonly DeclinedCase[]): boolean {
+  return declinedCases.some((d) => {
+    const theirs = new Set(d.items.map(signalIdOf))
+    return items.filter((id) => theirs.has(signalIdOf(id))).length * 2 >= items.length
+  })
+}
+
+/** The cases the person said no to, as the curator is told them: by title,
+ *  and with what they were made of when Radar kept that. */
+export function declinedCaseLines(
+  curation: RadarState['curation'],
+  titleOf: (id: string) => string | undefined,
+): string[] {
+  const withItems = new Set(curation.declinedCases.map((d) => `case:${casePathFor(d.title)}`))
+  const bare = curation.declined
+    .filter((k) => k.startsWith('case:') && !withItems.has(k))
+    .map((k) =>
+      k
+        .replace(/^case:.*\//, '')
+        .replace(/\.md$/, '')
+        .replace(/-/g, ' '),
+    )
+  return [
+    ...bare,
+    ...curation.declinedCases.map((d) => {
+      const titles = d.items.flatMap((id) => {
+        const t = titleOf(id)
+        return t === undefined ? [] : [t]
+      })
+      return titles.length === 0 ? d.title : `${d.title} (${titles.join('; ')})`
+    }),
+  ]
+}
 
 /**
  * The curator's answer, over the items it was given: their projects replace
@@ -292,6 +332,8 @@ export function applyCuration(
   const byId = new Map(items.map((i) => [i.id, i]))
   const declined = new Set(state.curation.declined)
   const named = new Set(config.projects.map((p) => p.name.toLowerCase()))
+  // What this answer closes is no part of a case it suggests.
+  const closing = new Set(answer.close.map((c) => c.item))
   const assign = Object.fromEntries(
     Object.entries(state.curation.assign).filter(([id]) => !given.has(id)),
   )
@@ -307,17 +349,23 @@ export function applyCuration(
       reason: p.reason,
       at,
     })),
-    ...answer.cases.map((c): Proposal => ({
-      kind: 'case',
-      key: `case:${casePathFor(c.title)}`,
-      title: c.title,
-      items: c.items.map((id) => ({ id, title: byId.get(id)?.title ?? id })),
-      steps: c.steps,
-      summary: c.summary,
-      reason: c.reason,
-      at,
-      ...(c.project === undefined ? {} : { project: c.project }),
-    })),
+    ...answer.cases.flatMap((c): Proposal[] => {
+      const ids = c.items.filter((id) => !closing.has(id))
+      if (ids.length < 2 || declinedAgain(ids, state.curation.declinedCases)) return []
+      return [
+        {
+          kind: 'case',
+          key: `case:${casePathFor(c.title)}`,
+          title: c.title,
+          items: ids.map((id) => ({ id, title: byId.get(id)?.title ?? id })),
+          steps: c.steps,
+          summary: c.summary,
+          reason: c.reason,
+          at,
+          ...(c.project === undefined ? {} : { project: c.project }),
+        },
+      ]
+    }),
     ...answer.close.flatMap((c): Proposal[] => {
       const item = byId.get(c.item)
       return item === undefined
@@ -346,16 +394,24 @@ export function applyCuration(
 }
 
 /** A suggestion answered: gone from the list, and if declined, never made
- *  again. */
+ *  again; a case declined, not under another title either. */
 export function answerProposal(state: RadarState, key: string, declined: boolean): RadarState {
+  const p = state.curation.proposals.find((x) => x.key === key)
   return {
     ...state,
     curation: {
       ...state.curation,
-      proposals: state.curation.proposals.filter((p) => p.key !== key),
+      proposals: state.curation.proposals.filter((x) => x.key !== key),
       declined: declined
         ? [...state.curation.declined.filter((k) => k !== key), key].slice(-DECLINED_KEPT)
         : state.curation.declined,
+      declinedCases:
+        declined && p?.kind === 'case'
+          ? [
+              ...state.curation.declinedCases.filter((d) => d.title !== p.title),
+              { title: p.title, items: p.items.map((i) => i.id) },
+            ].slice(-DECLINED_CASES_KEPT)
+          : state.curation.declinedCases,
     },
   }
 }

@@ -29,7 +29,7 @@ export const CURATE_SYSTEM = `You keep one person's work list tidy. Radar, a too
 
 1. Place each item in a project. Use a project already named when one fits; code items in an unnamed repository belong to a project named after the repository. A mail, message or meeting belongs where its people, subject and customer point. Leave out an item you cannot place with some confidence.
 2. Suggest projects for the projects file, so Radar places future items by itself: a short name a person would say ("Memoctopus", "Nationalmuseet", not "OS2sandbox/memoctopus-mvp"), its GitHub repositories (owner/name), the mail domains or addresses of its customer or partner, and a few distinctive words that appear in its meetings' and items' titles. Suggest one for each group of related items the file does not name yet, a group named only after its repository included; when you suggest one, place its items under that name. Never one the file already names.
-3. Suggest cases. A case is a larger piece of work that takes many back-and-forths over weeks (several meetings, mails, tasks and agent runs towards one outcome: a feature for a customer, an integration, a rollout), not one task. Suggest one when two or more open items clearly serve the same outcome and no case listed below covers it. Give it a short title a person would say, its project, the ids of the items that belong to it, two to six steps that together say when it is done (each an outcome someone can check: "Chris confirms login only via Intra", not "work on login"), a line on what it is, and why you suggest it. An item may be in a case and still be placed in a project.
+3. Suggest cases. A case is a larger piece of work that takes many back-and-forths over weeks (several meetings, mails, tasks and agent runs towards one outcome: a feature for a customer, an integration, a rollout), not one task. Suggest one when two or more open items clearly serve the same outcome and no case listed below covers it, kept or said no to: a case the person said no to stays no under any other title, and so does one made mostly of its items' mails, conversations and tasks. Leave out of a case every item you close. Give it a short title a person would say, its project, the ids of the items that belong to it, two to six steps that together say when it is done (each an outcome someone can check: "Chris confirms login only via Intra", not "work on login"), a line on what it is, and why you suggest it. An item may be in a case and still be placed in a project.
 4. Close what later work settled or overtook. Each item has a date ("since"), and work moves on: a step to decide what goes in a contract is over once the contract went out; "review before it goes out" is over once it went out; a next step a conversation named is over when a later conversation, mail or meeting shows it done or replaced. Read each item against what came after its date: the later items in its project, what got done lately in the person's conversations and what closed lately (both listed below), and the person's sent mail and meetings. Close an item when you found concrete evidence dated after it: a mail the person sent that does what it asks, a meeting held since with the person it concerns, a reply that answers it, a later conversation that did it or moved past it, or another item that is the same piece of work further on. When the same work goes on as another open item, give that item's id as "into", so the two are linked. Age alone is never a reason. Do not close pull requests, reviews, branches, issues or Dash tasks: their sources close them.
 
 Look before you suggest a close. You may run, as often as you need:
@@ -156,6 +156,7 @@ export function curatePrompt(
   cases: readonly string[],
   notes: readonly CloseNote[],
   lately: Lately,
+  declined: readonly string[],
 ): string {
   const named = config.projects.map(
     (p) =>
@@ -171,6 +172,13 @@ export function curatePrompt(
     '',
     'Cases already kept:',
     cases.length === 0 ? '(none yet)' : cases.map((c) => `- ${c}`).join('\n'),
+    ...(declined.length === 0
+      ? []
+      : [
+          '',
+          'Cases the person said no to (never suggest these again, under any title):',
+          fenceUntrusted(declined.map((c) => `- ${c}`).join('\n'), 'web'),
+        ]),
     '',
     `${items.length} open item${items.length === 1 ? '' : 's'}, one per line (written by many people, so fenced):`,
     fenceUntrusted(items.map(itemLine).join('\n'), 'web'),

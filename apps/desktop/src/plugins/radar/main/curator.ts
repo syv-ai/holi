@@ -22,7 +22,7 @@ import {
   parseCuration,
   settlesItself,
 } from '../shared/curate'
-import { applyCuration } from '../shared/merge'
+import { applyCuration, declinedCaseLines } from '../shared/merge'
 import type { RadarConfig } from '../shared/projects'
 import type { Item } from '../shared/rank'
 import { shortHash, type RadarState } from '../shared/signal'
@@ -187,6 +187,11 @@ export function createCurator(deps: CuratorDeps): Curator {
           cases,
           state.closeNotes,
           latelyOf(state.progress, state.closed, deps.now()),
+          declinedCaseLines(
+            state.curation,
+            (id) =>
+              items.find((i) => i.id === id)?.title ?? state.closed.find((c) => c.id === id)?.title,
+          ),
         ),
         allow: CURATE_ALLOW,
         deny: CURATE_DENY,

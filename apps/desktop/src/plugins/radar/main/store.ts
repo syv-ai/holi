@@ -27,6 +27,9 @@ function curationOf(raw: unknown): RadarState['curation'] {
       ? (raw['proposals'] as RadarState['curation']['proposals'])
       : [],
     declined: Array.isArray(raw['declined']) ? (raw['declined'] as string[]) : [],
+    declinedCases: Array.isArray(raw['declinedCases'])
+      ? (raw['declinedCases'] as RadarState['curation']['declinedCases'])
+      : [],
   }
 }
 

@@ -19,7 +19,13 @@ import { CURATE_SYSTEM, parseCuration } from '../shared/curate'
 import { machineName, type DoneLine } from '../shared/done-log'
 import { ANSWER_FORM } from '../shared/answer-form'
 import { KEEP_SYSTEM } from '../shared/case-keep'
-import { answerProposal, applyCuration, applyOverride, applyPlacement } from '../shared/merge'
+import {
+  answerProposal,
+  applyCuration,
+  applyOverride,
+  applyPlacement,
+  declinedCaseLines,
+} from '../shared/merge'
 import { REPORT_SYSTEM } from '../shared/report'
 import { TASK_NOTE_SYSTEM } from '../shared/task-note'
 import { TRIAGE_SYSTEM } from '../shared/triage'
@@ -116,6 +122,72 @@ it('suggests a case for work two or more of its items serve, with what done mean
       ],
     }),
   ])
+})
+
+describe('a case said no to', () => {
+  const ask = (id: string) => item(id, { signalId: id.replace(/[#~]\d+$/, '') })
+  const suggest = (title: string, items: string[], close: string[] = []) => ({
+    assign: {},
+    projects: [],
+    cases: [{ title, items, steps: ['Done'], summary: 's', reason: 'r' }],
+    close: close.map((id) => ({ item: id, reason: 'Done in the meeting on 2 Dec.' })),
+  })
+  const given = ['mail:t#0', 'mail:t~0', 'mail:t~1', 'mail:u#0', 'chats:c~0'].map(ask)
+
+  it('is not suggested again under another title, its mails read again included', () => {
+    const s = applyCuration(
+      EMPTY_STATE,
+      suggest('DSB security skills til udviklerne', ['mail:t#0', 'mail:t~0']),
+      given,
+      EMPTY_CONFIG,
+      NOW,
+    )
+    const no = answerProposal(s, 'case:Radar/cases/dsb-security-skills-til-udviklerne.md', true)
+    expect(no.curation.declinedCases).toEqual([
+      { title: 'DSB security skills til udviklerne', items: ['mail:t#0', 'mail:t~0'] },
+    ])
+    // The same thread, its asks numbered anew, under a new title: still no.
+    const again = applyCuration(
+      no,
+      suggest('DSB skills til testing', ['mail:t~1', 'mail:t#0', 'mail:u#0']),
+      given,
+      EMPTY_CONFIG,
+      NOW,
+    )
+    expect(again.curation.proposals).toEqual([])
+    // Work mostly of its own is a case of its own.
+    const other = applyCuration(
+      no,
+      suggest('Kontrakt', ['mail:u#0', 'chats:c~0', 'mail:t#0']),
+      given,
+      EMPTY_CONFIG,
+      NOW,
+    )
+    expect(other.curation.proposals.map((p) => p.key)).toEqual(['case:Radar/cases/kontrakt.md'])
+  })
+
+  it('is listed for the curator, by title and with what it was made of', () => {
+    const curation = {
+      ...EMPTY_STATE.curation,
+      declined: ['case:Radar/cases/haralds-dilemma.md', 'close:x@v1', 'case:Radar/cases/dsb.md'],
+      declinedCases: [{ title: 'DSB', items: ['mail:t#0', 'gone'] }],
+    }
+    expect(
+      declinedCaseLines(curation, (id) => (id === 'mail:t#0' ? 'Give Peter access' : undefined)),
+    ).toEqual(['haralds dilemma', 'DSB (Give Peter access)'])
+  })
+
+  it('leaves out of a case what the same answer closes', () => {
+    const s = applyCuration(
+      EMPTY_STATE,
+      suggest('DSB', ['mail:t#0', 'mail:t~0', 'mail:t~1'], ['mail:t#0', 'mail:t~0']),
+      given,
+      EMPTY_CONFIG,
+      NOW,
+    )
+    // One item left is no case.
+    expect(s.curation.proposals.filter((p) => p.kind === 'case')).toEqual([])
+  })
 })
 
 describe('suggestions', () => {
@@ -230,6 +302,21 @@ describe('the curator run', () => {
     await vi.waitFor(() => expect(launches).toHaveLength(1))
     expect(launches[0]!.allow).toContain('Bash(holi google search:*)')
     expect(launches[0]!.deny).toEqual(expect.arrayContaining(['Edit', 'Write', 'WebFetch']))
+    curator.dispose()
+  })
+
+  it('is told the cases the person said no to', async () => {
+    const { curator, launches } = setup({
+      ...EMPTY_STATE,
+      curation: {
+        ...EMPTY_STATE.curation,
+        declined: ['case:Radar/cases/haralds-dilemma.md'],
+      },
+    })
+    curator.kick(true)
+    await vi.waitFor(() => expect(launches).toHaveLength(1))
+    expect(launches[0]!.prompt).toContain('Cases the person said no to')
+    expect(launches[0]!.prompt).toContain('- haralds dilemma')
     curator.dispose()
   })
 

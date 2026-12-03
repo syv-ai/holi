@@ -251,7 +251,12 @@ agents. It answers once, with `holi radar curate`:
   then on the file places that project's items with no agent involved.
 - **Cases**: a larger piece of work two or more open items serve (see Cases below), with its
   project, its items, two to six steps that together say when it is done, and why. Each waits for
-  the person; yes writes the case's note.
+  the person; yes writes the case's note. No holds for that work, not just that title: Radar keeps
+  a declined case's items, the curator is told the cases the person said no to, and a case made
+  half or more of the same messages, conversations and tasks is dropped under any title (a
+  message's asks are numbered anew when it is read again, so the message is what counts). A case
+  leaves out what the same answer closes, and shows only its items still open and in no case;
+  with fewer than two left it is not shown.
 - **Closes**: an item later work settled or overtook, each with its evidence and date ("You sent
   Adam the signed contract on 1 Dec"), never for age alone, and never a pull request, review,
   branch, issue or Dash task, whose sources close them. Work has a timeline: each item is read
@@ -556,7 +561,7 @@ of its own, so the conversation goes on there, not in Radar.
 triage's verdicts and tries, the person's overrides, the last eight days' attention and how far each
 transcript was read, the week's meetings, the focus block and its log, today's plan, and the
 month's closed items (the record of everything closed is in the vault, under Finished work), the
-curator's placements, waiting suggestions and the ones declined, the
+curator's placements, waiting suggestions and the ones declined (a declined case with its items), the
 person's own placements, and what each case's items were when the keeper last read it. Local by its name and inside machine
 state, where no vault app may read it, since it holds message text until triage has read it. A
 broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and

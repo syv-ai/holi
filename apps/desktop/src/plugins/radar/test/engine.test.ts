@@ -282,6 +282,73 @@ describe('createRadar', () => {
     radar.dispose()
   })
 
+  it('shows a suggested case with only its items still open and in no case', async () => {
+    const task = (id: string): Signal => ({
+      id,
+      source: 'tasks',
+      kind: 'task',
+      title: `Task ${id}`,
+      at: '2026-11-30T09:00:00Z',
+      version: '1',
+    })
+    const suggested = (key: string, ids: string[]) => ({
+      kind: 'case' as const,
+      key,
+      title: key,
+      items: ids.map((id) => ({ id, title: id })),
+      steps: [],
+      summary: 's',
+      reason: 'r',
+      at: '2026-12-01T09:00:00Z',
+    })
+    const s = await store({
+      ...EMPTY_STATE,
+      curation: {
+        ...EMPTY_STATE.curation,
+        proposals: [
+          // One open, one in a case, one gone: no case left.
+          suggested('case:Radar/cases/a.md', ['tasks:a', 'tasks:kept', 'tasks:gone']),
+          suggested('case:Radar/cases/b.md', ['tasks:a', 'tasks:b', 'tasks:gone']),
+        ],
+      },
+    })
+    const radar = createRadar({
+      store: s,
+      collectors: [
+        {
+          source: 'tasks',
+          everyMs: 60_000,
+          sweep: async () => ({
+            ok: true,
+            signals: ['tasks:a', 'tasks:b', 'tasks:kept'].map(task),
+          }),
+        },
+      ],
+      triage: {
+        kick: vi.fn(),
+        retry: vi.fn(),
+        verdict: vi.fn(),
+        turnEnded: vi.fn(),
+        status: () => ({ state: 'idle' as const }),
+        dispose: vi.fn(),
+      },
+      cases: async () => [
+        parseCase('Radar/cases/kept.md', '---\nitems: [\"tasks:kept\"]\n---\n# Kept\n'),
+      ],
+      now: () => NOW,
+      emit: () => undefined,
+      notify: () => undefined,
+      morningHour: async () => -1,
+      log: () => undefined,
+    })
+    await radar.sweep('tasks')
+    const p = (await radar.payload()) as RadarPayload
+    expect(
+      p.proposals.map((x) => [x.key, x.kind === 'case' ? x.items.map((i) => i.id) : []]),
+    ).toEqual([['case:Radar/cases/b.md', ['tasks:a', 'tasks:b']]])
+    radar.dispose()
+  })
+
   it('keeps what the person said as they closed an item, and records it', async () => {
     const s = await store()
     const task: Signal = {

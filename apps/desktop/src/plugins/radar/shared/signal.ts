@@ -311,6 +311,16 @@ interface Curation {
   proposals: Proposal[]
   /** Keys of suggestions the person said no to. */
   declined: string[]
+  /** The cases among them, with their items: the same work suggested again
+   *  under another title is still what they said no to. */
+  declinedCases: DeclinedCase[]
+}
+
+/** A suggested case the person said no to. */
+export interface DeclinedCase {
+  title: string
+  /** Its items' ids. */
+  items: string[]
 }
 
 /** The next meeting I am in, for what fits before it. */
@@ -379,7 +389,7 @@ export const EMPTY_STATE: RadarState = {
   focusLog: [],
   today: null,
   closed: [],
-  curation: { assign: {}, proposals: [], declined: [] },
+  curation: { assign: {}, proposals: [], declined: [], declinedCases: [] },
   placed: {},
   dashLinks: {},
   casePrints: {},

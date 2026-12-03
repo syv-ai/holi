@@ -251,6 +251,7 @@ export function createRadar(deps: RadarDeps): Radar {
     const byItem = new Map(items.map((i) => [i.id, i]))
     const files = deps.cases === undefined ? [] : await deps.cases()
     const kept = new Set(files.map((f) => `case:${f.path}`))
+    const inCases = new Set(files.flatMap((f) => f.items.map((l) => l.id)))
     const focus: FocusView | null =
       state.focus === null
         ? null
@@ -283,13 +284,18 @@ export function createRadar(deps: RadarDeps): Radar {
         ...(state.curation.at === undefined ? {} : { at: state.curation.at }),
       },
       proposals: [
-        ...state.curation.proposals.filter((p) =>
-          p.kind === 'close'
-            ? byItem.get(p.id)?.version === p.version
-            : p.kind === 'case'
-              ? !kept.has(p.key)
-              : !cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase()),
-        ),
+        ...state.curation.proposals.flatMap((p): Proposal[] => {
+          if (p.kind === 'close') return byItem.get(p.id)?.version === p.version ? [p] : []
+          if (p.kind === 'project')
+            return cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase())
+              ? []
+              : [p]
+          if (kept.has(p.key)) return []
+          // A suggested case holds only what is still open and in no case;
+          // with less than two of those left it is no case.
+          const left = p.items.filter((l) => byItem.has(l.id) && !inCases.has(l.id))
+          return left.length < 2 ? [] : [{ ...p, items: left }]
+        }),
         // A Dash task its conversation says is finished, unless declined.
         ...finishedCloses(state, items).filter(
           (p) =>
