@@ -22,11 +22,21 @@ beforeEach(() => addressing.createFrameAddressing.mockReset())
 async function setup() {
   const dom = new JSDOM('<!doctype html><input id="field">', { runScripts: 'outside-only' })
   windows.push(dom.window)
-  const frame = { detached: false }
-  const contents = { focusedFrame: frame, mainFrame: {}, isDestroyed: () => false }
+  const frame = { detached: false, url: 'https://child.example/', frames: [] as object[] }
+  const mainFrame = { detached: false, url: 'https://root.example/', frames: [frame] }
+  const contents: {
+    focusedFrame: object
+    mainFrame: typeof mainFrame
+    isDestroyed: () => boolean
+  } = { focusedFrame: frame, mainFrame, isDestroyed: () => false }
   let presented = true
   let resolution: Deferred<void> | null = null
   let evaluation: (Deferred<void> & { entered: Deferred<void> }) | null = null
+  let geometryCapture: Deferred<void> | null = null
+  let rejectDirectMapping = false
+  let childEnableCalls = 0
+  let geometryCreates = 0
+  let geometryDisposals = 0
   const resolutionEntered = deferred<void>()
   addressing.createFrameAddressing.mockImplementation((_contents, current) => {
     const revoked = new WeakSet<object>()
@@ -59,6 +69,7 @@ async function setup() {
         // Native evaluation dispatches before awaiting its response. Run the
         // actual expression in its own DOM world, including nonce validation.
         const result = dom.window.eval(expression)
+        if (expression.includes('hints.enableChild(true)')) childEnableCalls++
         const paused = evaluation
         if (paused) {
           paused.entered.resolve()
@@ -76,6 +87,45 @@ async function setup() {
         } catch {
           return false
         }
+      },
+      async captureGeometry(address: object) {
+        geometryCreates++
+        const capture = addresses.get(address)
+        if (!capture) throw new Error('unknown address')
+        valid(capture)
+        if (geometryCapture) await geometryCapture.promise
+        let live = true
+        const current = () => {
+          if (!live) return false
+          try {
+            valid(capture)
+            return true
+          } catch {
+            return false
+          }
+        }
+        return {
+          current,
+          dispose: () => {
+            if (live) geometryDisposals++
+            live = false
+          },
+          visibleClip: async () =>
+            current() ? { left: 0, top: 0, right: 1024, bottom: 768 } : null,
+          projectDirectPoints: async (points: { x: number; y: number }[]) => {
+            if (!current()) throw new Error('departed geometry')
+            return points
+          },
+          clickDirect: async (_point: { x: number; y: number }, guard: () => boolean) =>
+            current() && guard(),
+        }
+      },
+      async projectDirectPoints(_address: object, points: { x: number; y: number }[]) {
+        if (rejectDirectMapping) throw new Error('unsupported direct mapping')
+        return points
+      },
+      async clickDirect() {
+        return true
       },
       async observeFocus(address: object, onChange: (focused: boolean) => void) {
         const capture = addresses.get(address)
@@ -122,6 +172,10 @@ async function setup() {
     pauseResolution: () => (resolution = deferred<void>()),
     pauseEvaluation: () =>
       (evaluation = Object.assign(deferred<void>(), { entered: deferred<void>() })),
+    pauseGeometry: () => (geometryCapture = deferred<void>()),
+    rejectDirectMapping: () => (rejectDirectMapping = true),
+    childEnableCalls: () => childEnableCalls,
+    geometryCounts: () => ({ creates: geometryCreates, disposals: geometryDisposals }),
   }
 }
 
@@ -201,6 +255,57 @@ describe('child-frame editing ownership', () => {
     expect(await pending).toBeNull()
     expect(queued?.current()).toBe(false)
     expect(await h.vim.mode()).toMatchObject({ mode: 'insert', enabled: true })
+    h.vim.dispose()
+  })
+
+  it('discovers descendants recursively and focuses a deeply nested HTTP frame', async () => {
+    const h = await setup()
+    const parent = h.contents.mainFrame.frames[0] as { frames: object[] }
+    const nested = { detached: false, url: 'https://nested.example/', frames: [] as object[] }
+    parent.frames.push(nested)
+    h.contents.focusedFrame = nested
+
+    const worlds = await h.vim.hintWorlds(true)
+
+    expect(worlds).toHaveLength(1)
+    expect(worlds[0]?.current()).toBe(true)
+    h.vim.dispose()
+  })
+
+  it('does not enable child hints when its frame mapping is unsupported', async () => {
+    const h = await setup()
+    h.rejectDirectMapping()
+
+    expect(await h.vim.hintWorlds(true)).toEqual([])
+    expect(h.childEnableCalls()).toBe(0)
+    h.vim.dispose()
+  })
+
+  it('keeps focused-world polling free of geometry resources and shares geometry on demand', async () => {
+    const h = await setup()
+    const [world] = await h.vim.hintWorlds(true)
+    expect(world?.current()).toBe(true)
+    expect(h.geometryCounts()).toEqual({ creates: 0, disposals: 0 })
+
+    await world!.visibleClip()
+    await world!.projectDirectPoints([{ x: 3, y: 4 }])
+    expect(h.geometryCounts()).toEqual({ creates: 1, disposals: 0 })
+    world!.dispose()
+    expect(h.geometryCounts()).toEqual({ creates: 1, disposals: 1 })
+    h.vim.dispose()
+  })
+
+  it('releases geometry that finishes capturing after its world is disposed', async () => {
+    const h = await setup()
+    const [world] = await h.vim.hintWorlds(true)
+    const gate = h.pauseGeometry()
+    const pending = world!.visibleClip()
+    await vi.waitFor(() => expect(h.geometryCounts().creates).toBe(1))
+    world!.dispose()
+    gate.resolve()
+    await expect(pending).resolves.toBeNull()
+    expect(h.geometryCounts()).toEqual({ creates: 1, disposals: 1 })
+    expect(world!.current()).toBe(false)
     h.vim.dispose()
   })
 

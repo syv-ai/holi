@@ -584,6 +584,59 @@ describe('browser frame addressing ownership', () => {
     addressing.dispose()
   })
 
+  it('refuses native input when the selected target changes during final geometry measurement', async () => {
+    const { child, contents, debuggerClient } = fixture()
+    Object.assign(contents, { focus: vi.fn() })
+    const addressing = createFrameAddressing(contents, () => true)
+    const address = await addressing.resolve(child, capture())
+    const original = debuggerClient.sendCommand.getMockImplementation()!
+    let measurements = 0
+    let targetPresent = true
+    debuggerClient.sendCommand.mockImplementation(async (method, params, session) => {
+      if (
+        method === 'Runtime.evaluate' &&
+        params?.expression === '({width:innerWidth,height:innerHeight})'
+      )
+        return { result: { value: { width: 100, height: 100 } } }
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'owner-object' } }
+      if (method === 'Runtime.callFunctionOn') {
+        const input = (params?.arguments as { value: { points: { x: number; y: number }[] } }[])[0]!
+          .value
+        if (++measurements === 6) targetPresent = false
+        return {
+          result: {
+            value: {
+              points: input.points,
+              viewport: { width: 100, height: 100 },
+              content: { left: 0, top: 0, width: 100, height: 100 },
+              clip: { left: 0, top: 0, right: 100, bottom: 100 },
+              scale: { x: 1, y: 1 },
+            },
+          },
+        }
+      }
+      return original(method, params, session)
+    })
+    try {
+      expect(
+        await addressing.clickDirect(
+          address,
+          { x: 5.4, y: 6.4 },
+          () => true,
+          undefined,
+          async (point) => targetPresent && point.x === 5 && point.y === 6,
+        ),
+      ).toBe(false)
+      expect(
+        debuggerClient.sendCommand.mock.calls.some(
+          ([method]) => method === 'Input.dispatchMouseEvent',
+        ),
+      ).toBe(false)
+    } finally {
+      addressing.dispose()
+    }
+  })
+
   it('releases the evaluated owner object when capture revocation races validation', async () => {
     const { child, contents, debuggerClient } = fixture()
     const ownerCapture = capture()

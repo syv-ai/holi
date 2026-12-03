@@ -17,7 +17,10 @@ interface HoliPage {
   fill(ref: number, text: string): boolean
   hints: {
     reset(): void
-    discover(owner: HintOwner): { id: string; label: string; x: number; y: number }[] | null
+    discover(
+      owner: HintOwner,
+      clip?: { x: number; y: number; width: number; height: number } | null,
+    ): { id: string; label: string; x: number; y: number }[] | null
     present(
       owner: HintOwner,
       revision: number,
@@ -29,6 +32,7 @@ interface HoliPage {
     inspect(): { key: string; label: string }[]
     poll(): { type: string; capture?: number }[]
     activate(owner: HintOwner, id: string): { x: number; y: number; field: boolean } | null
+    validatePoint(owner: HintOwner, id: string, point: { x: number; y: number }): boolean
     enterInsert(owner: HintOwner, id: string): boolean
   }
   vim: {
@@ -1422,6 +1426,21 @@ test.each([false, true])(
     expect(holi().hints.activate(owner, target.id)).toBeNull()
   },
 )
+
+test('child clip selects a visible midpoint and excludes fully clipped targets', () => {
+  const button = document.querySelector<HTMLElement>('button[type=submit]')!
+  button.getBoundingClientRect = () =>
+    ({ x: 10, y: 20, width: 40, height: 20, left: 10, top: 20, right: 50, bottom: 40 }) as DOMRect
+  document.elementFromPoint = vi.fn(() => button)
+  const clip = { x: 30, y: 20, width: 10, height: 20 }
+  const owner = hintOwner(406)
+  const target = holi().hints.discover(owner, clip)![0]!
+  expect(target).toMatchObject({ x: 35, y: 30 })
+  expect(presentHints(owner, 1, [{ id: target.id, key: 'a' }])).toBe(true)
+  expect(holi().hints.validatePoint(owner, target.id, { x: 25, y: 30 })).toBe(false)
+  expect(holi().hints.validatePoint(owner, target.id, { x: 35, y: 30 })).toBe(true)
+  expect(holi().hints.discover(hintOwner(407), { x: 60, y: 20, width: 10, height: 20 })).toEqual([])
+})
 
 test('Escape retires the page snapshot synchronously while preserving its exact owner key for host cancellation', () => {
   armHints()

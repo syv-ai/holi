@@ -895,6 +895,7 @@
       visibleHintLabels = []
       hintGeometry = 0
       hintSnapshotGeometry = -1
+      hintClip = null
       hintCaptureSequence = 0
       hintPendingCapture = null
       hintEvents.length = 0
@@ -935,6 +936,7 @@
   const hintEvents = []
   let hintGeometry = 0
   let hintSnapshotGeometry = -1
+  let hintClip = null
   let hintCaptureSequence = 0
   let hintPendingCapture = null
   const queueHintEvent = (event) => {
@@ -982,6 +984,12 @@
         top = Math.max(0, rect.top)
       let right = Math.min(innerWidth, rect.right),
         bottom = Math.min(innerHeight, rect.bottom)
+      if (hintClip) {
+        left = Math.max(left, hintClip.x)
+        top = Math.max(top, hintClip.y)
+        right = Math.min(right, hintClip.x + hintClip.width)
+        bottom = Math.min(bottom, hintClip.y + hintClip.height)
+      }
       for (let parent = element.parentElement; parent; parent = parent.parentElement) {
         const s = getComputedStyle(parent)
         if (/(hidden|clip|scroll|auto)/.test(`${s.overflow} ${s.overflowX} ${s.overflowY}`)) {
@@ -1060,6 +1068,7 @@
     hintSnapshot.clear()
     hintRoot?.remove()
     hintRoot = null
+    hintClip = null
     return true
   }
   const invalidateHints = () => {
@@ -1203,6 +1212,7 @@
       visibleHintLabels = []
       hintGeometry = 0
       hintSnapshotGeometry = -1
+      hintClip = null
       hintCaptureSequence = 0
       hintPendingCapture = null
       hintEvents.length = 0
@@ -1210,7 +1220,22 @@
     poll() {
       return hintEvents.splice(0)
     },
-    discover(owner) {
+    discover(owner, clip = null) {
+      hintClip = null
+      if (clip !== null) {
+        if (
+          !clip ||
+          ![clip.x, clip.y, clip.width, clip.height].every(Number.isFinite) ||
+          clip.width <= 0 ||
+          clip.height <= 0 ||
+          clip.x < 0 ||
+          clip.y < 0 ||
+          clip.x + clip.width > innerWidth ||
+          clip.y + clip.height > innerHeight
+        )
+          return null
+        hintClip = { x: clip.x, y: clip.y, width: clip.width, height: clip.height }
+      }
       if (
         !owner ||
         !Number.isSafeInteger(owner.request) ||
@@ -1401,6 +1426,44 @@
       vimMode = 'insert'
       verticalColumn = null
       return true
+    },
+    validatePoint(owner, id, actualPoint) {
+      if (
+        !sameHintOwner(owner, hintOwner) ||
+        hintClosed ||
+        hintSnapshotGeometry !== hintGeometry ||
+        !hintRoot?.isConnected ||
+        !actualPoint ||
+        !Number.isFinite(actualPoint.x) ||
+        !Number.isFinite(actualPoint.y)
+      )
+        return false
+      const target = hintSnapshot.get(id)
+      if (
+        !target ||
+        !sameHintOwner(target.owner, owner) ||
+        !hintVisible(target.element) ||
+        getComputedStyle(target.element).pointerEvents === 'none'
+      )
+        return false
+      const rect = target.element.getBoundingClientRect()
+      if (
+        Math.abs(rect.x - target.rect[0]) > 1 ||
+        Math.abs(rect.y - target.rect[1]) > 1 ||
+        Math.abs(rect.width - target.rect[2]) > 1 ||
+        Math.abs(rect.height - target.rect[3]) > 1
+      )
+        return false
+      if (
+        hintClip &&
+        (actualPoint.x < hintClip.x ||
+          actualPoint.y < hintClip.y ||
+          actualPoint.x >= hintClip.x + hintClip.width ||
+          actualPoint.y >= hintClip.y + hintClip.height)
+      )
+        return false
+      const hit = document.elementFromPoint(actualPoint.x, actualPoint.y)
+      return !!hit && (hit === target.element || target.element.contains(hit))
     },
     activate(owner, id) {
       if (

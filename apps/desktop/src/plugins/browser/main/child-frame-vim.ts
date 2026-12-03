@@ -149,20 +149,40 @@ export function createChildFrameVim(
     const owner = capture
     if (!owner || !current(owner)) return []
     const adapter = (addressing ??= createFrameAddressing(contents, current))
-    const frames = contents.mainFrame.frames
-      .filter(
-        (frame) =>
-          !frame.detached &&
-          /^https?:/i.test(frame.url) &&
-          (!onlyFocused || frame === contents.focusedFrame),
-      )
-      .slice(0, 200)
+    const frames: WebFrameMain[] = []
+    const seen = new Set<WebFrameMain>([contents.mainFrame])
+    const pending: { frame: WebFrameMain; depth: number }[] = []
+    for (const frame of contents.mainFrame.frames) {
+      if (pending.length >= 199) break
+      pending.push({ frame, depth: 1 })
+    }
+    while (pending.length > 0 && seen.size < 200) {
+      const { frame, depth } = pending.shift()!
+      if (seen.has(frame) || depth > 100) continue
+      seen.add(frame)
+      if (!frame.detached && /^https?:/i.test(frame.url)) frames.push(frame)
+      if (depth < 100) {
+        for (const child of frame.frames) {
+          if (seen.size + pending.length >= 200) break
+          if (!seen.has(child)) pending.push({ frame: child, depth: depth + 1 })
+        }
+      }
+    }
+    const eligible = onlyFocused
+      ? frames.filter((frame) => frame === contents.focusedFrame)
+      : frames
     const worlds = []
-    for (const frame of frames) {
+    for (const frame of eligible) {
       if (!current(owner)) break
+      let captured: Awaited<ReturnType<typeof adapter.captureGeometry>> | null = null
+      let geometryPromise: Promise<Awaited<ReturnType<typeof adapter.captureGeometry>>> | null =
+        null
+      let worldDisposed = false
       try {
         const child = await prepare(frame, owner)
         const address = child.address
+        // Validate the direct-frame mapping before enabling child capture. This
+        // measurement is observer-free and rejects rotated/skew/perspective frames.
         await adapter.projectDirectPoints(address, [])
         if (!current(owner) || !adapter.isCurrent(address)) continue
         const allowed = await adapter.evaluate<boolean>(
@@ -171,28 +191,48 @@ export function createChildFrameVim(
         )
         if (!allowed || !current(owner) || !adapter.isCurrent(address)) continue
         const bound = child
+        const live = () =>
+          !worldDisposed &&
+          current(owner) &&
+          children.get(frame) === bound &&
+          adapter.isCurrent(address)
+        const geometry = () => {
+          if (!geometryPromise) {
+            geometryPromise = adapter.captureGeometry(address).then((value) => {
+              if (worldDisposed || !live()) value.dispose()
+              else captured = value
+              return value
+            })
+          }
+          return geometryPromise
+        }
         worlds.push(
           Object.freeze({
             key: address,
             address,
-            current: () =>
-              current(owner) && children.get(frame) === bound && adapter.isCurrent(address),
+            current: () => live() && (!captured || captured.current()),
+            visibleClip: async () => (await geometry()).visibleClip(),
+            dispose: () => {
+              worldDisposed = true
+              captured?.dispose()
+            },
             evaluate: <T>(expression: string) => adapter.evaluate<T>(address, expression),
-            projectDirectPoints: (points: ReadonlyArray<{ x: number; y: number }>) =>
-              adapter.projectDirectPoints(address, points),
-            clickDirect: (
+            projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) =>
+              (await geometry()).projectDirectPoints(points),
+            clickDirect: async (
               point: { x: number; y: number },
               guard: () => boolean,
               expected?: { x: number; y: number },
-              validateTarget?: () => Promise<boolean>,
-            ) =>
-              adapter.clickDirect(
-                address,
+              validateTarget?: (actualLocalPoint: { x: number; y: number }) => Promise<boolean>,
+            ) => {
+              const captured = await geometry()
+              return captured.clickDirect(
                 point,
-                () => current(owner) && children.get(frame) === bound && guard(),
+                () => live() && captured.current() && guard(),
                 expected,
                 validateTarget,
-              ),
+              )
+            },
           }),
         )
       } catch {
