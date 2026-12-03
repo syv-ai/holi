@@ -56,12 +56,19 @@ type Session = {
   timer?: ReturnType<typeof setInterval>
   retired?: boolean
   draining?: boolean
+  presentation?: { lease: PresentationLease; onData: (data: string) => void; onExit?: () => void }
   failure?: Error
 }
 export interface CodexTuiTerminals {
   open(args: OpenArgs): { ok: true; id: string } | { ok: false; message: string }
   close(id: string): Promise<void>
   claim(id: string, lease: PresentationLease): boolean
+  attach(
+    id: string,
+    lease: PresentationLease,
+    onData: (data: string) => void,
+    onExit?: () => void,
+  ): Promise<{ output: string; detach(): void } | null>
   discard(id: string, lease: PresentationLease): Promise<boolean>
   paste(id: string, text: string, lease: PresentationLease): boolean
   list(): Array<{ id: string; launchedFor: string | null; title: string }>
@@ -86,6 +93,8 @@ export function createCodexTuiTerminals({
   const deliver = (s: Session, text: string) => {
     s.output = (s.output + text).slice(-MAX_CAPTURE)
     s.args.onOutput?.(text)
+    if (s.presentation && s.presentation.lease() && !s.draining && !s.retired)
+      s.presentation.onData(text)
     if (s.draining) return
     s.query += text
     s.consentQuery = stripVTControlCharacters(s.consentQuery + text).slice(-4096)
@@ -126,6 +135,7 @@ export function createCodexTuiTerminals({
         })
     }
     for (;;) {
+      if (s.presentation && s.presentation.lease() && !s.draining && !s.retired) break
       const found = REPLIES.map(([query, reply]) => ({
         query,
         reply,
@@ -162,6 +172,8 @@ export function createCodexTuiTerminals({
         const final = s.decoder.decode(trailing, { stream: true }) + s.decoder.decode()
         if (final) deliver(s, final)
         await s.args.onExit?.()
+        s.presentation?.onExit?.()
+        s.presentation = undefined
         s.args.onRetired?.()
         s.retired = true
       } catch (error) {
@@ -243,6 +255,24 @@ export function createCodexTuiTerminals({
       if (!lease() || !s || s.draining || s.retired) return false
       s.claimant = lease
       return true
+    },
+    async attach(id, lease, onData, onExit) {
+      const s = sessions.get(id)
+      if (!lease() || !s || s.draining || s.retired) return null
+      await s.start
+      if (!lease() || s.draining || s.retired || !s.handle) return null
+      const fresh = s.handle.output.subarray(s.offset)
+      s.offset = s.handle.output.length
+      if (fresh.length) deliver(s, s.decoder.decode(fresh, { stream: true }))
+      const presentation = { lease, onData, onExit }
+      s.query = ''
+      s.presentation = presentation
+      return {
+        output: s.output,
+        detach() {
+          if (s.presentation === presentation) s.presentation = undefined
+        },
+      }
     },
     async discard(id, lease) {
       const s = sessions.get(id)

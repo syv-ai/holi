@@ -73,6 +73,56 @@ describe('Codex TUI terminal adapter', () => {
     expect(terminals.list()).toEqual([])
   })
 
+  it('attaches presentation to the owned PTY and detaches without closing it', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    fake.handle.emit(Buffer.from('existing'))
+    await expect.poll(() => terminals.snapshot(opened.id).output).toBe('existing')
+
+    const received: string[] = []
+    const lease = () => true
+    const attached = await terminals.attach(opened.id, lease, (data) => received.push(data))
+    expect(attached?.output).toBe('existing')
+    fake.handle.emit(Buffer.from('fresh'))
+    await expect.poll(() => received.join('')).toBe('fresh')
+
+    attached?.detach()
+    const reattached = await terminals.attach(opened.id, lease, (data) => received.push(data))
+    expect(reattached?.output).toBe('existingfresh')
+    reattached?.detach()
+    expect(fake.writes).toEqual([])
+    expect(terminals.list().map(({ id }) => id)).toContain(opened.id)
+    await terminals.write(opened.id, 'still-owned', lease)
+    expect(fake.writes).toEqual(['still-owned'])
+    await terminals.close(opened.id)
+  })
+
+  it('does not deliver output to a revoked or retired presentation', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    let active = true
+    const received: string[] = []
+    const attached = await terminals.attach(
+      opened.id,
+      () => active,
+      (data) => received.push(data),
+    )
+    active = false
+    fake.handle.emit(Buffer.from('revoked'))
+    await expect.poll(() => terminals.snapshot(opened.id).output).toBe('revoked')
+    expect(received).toEqual([])
+    expect(attached).not.toBeNull()
+    await terminals.close(opened.id)
+    fake.handle.emit(Buffer.from('retired'))
+    expect(received).toEqual([])
+  })
+
   it('records consent only for the genuine folder-trust prompt', async () => {
     const fake = fakeHandle()
     const consents: string[] = []
