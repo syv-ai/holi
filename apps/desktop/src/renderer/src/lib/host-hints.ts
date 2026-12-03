@@ -256,6 +256,7 @@ export function allocateHostHintLabels<T>(targets: readonly T[]): { target: T; k
   return ordered.map((target, index) => ({ target, key: hintLabel(index, ordered.length) }))
 }
 
+/** Prefix-free label encoding, retained for its public contract tests. @public */
 export function hintLabel(index: number, targetCount = index + 1): string {
   let width = 1
   while (alphabet.length ** width < targetCount) width++
