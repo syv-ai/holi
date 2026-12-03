@@ -34,10 +34,16 @@ const context = (
 
 function rig() {
   const calls: { remote: string; url: string; method: string; body?: unknown }[] = []
+  const sessionFor = async (remote: string) => ({
+    accountSub: 'account:' + remote,
+    getAccessToken: async () => 'token:' + remote,
+  })
   const accounts = {
-    sessionFor: async (remote: string) => ({
-      accountSub: `account:${remote}`,
-      getAccessToken: async () => `token:${remote}`,
+    sessionFor,
+    bindingFor: async (remote: string) => ({
+      session: await sessionFor(remote),
+      revision: remote,
+      isCurrent: () => true,
     }),
   } as unknown as GoogleAccountsManager
   vi.stubGlobal(
