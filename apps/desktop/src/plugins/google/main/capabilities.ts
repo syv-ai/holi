@@ -645,7 +645,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
   /** The vault's data layer, or the refusal that says there is none. */
   const accountOf = async (remote: string, expectedAccountSub?: string) => {
-    const session = await deps.accounts.sessionFor(remote)
+    const session = await deps.accounts.sessionFor(remote, expectedAccountSub)
     if (expectedAccountSub !== undefined && session?.accountSub !== expectedAccountSub) {
       throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
     }
@@ -662,7 +662,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     (remote: string, session: GoogleSession, view = 'the composer') =>
     async () => {
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-      const current = await deps.accounts.sessionFor(remote)
+      const current = await deps.accounts.sessionFor(remote, session.accountSub ?? undefined)
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
       if (current !== session)
         throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
@@ -670,7 +670,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
   const boundAgenda = async (remote: string, expectedAccountSub: string | undefined) => {
     if (expectedAccountSub === undefined) return null
-    const binding = await deps.accounts.bindingFor(remote)
+    const binding = await deps.accounts.bindingFor(remote, expectedAccountSub)
     const changed = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the agenda')
     if (!binding || binding.session.accountSub !== expectedAccountSub) throw changed()
@@ -692,7 +692,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     signal: AbortSignal,
   ) => {
     if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-    const lookup = () => untilGoogleAbort(signal, () => deps.accounts.bindingFor(remote))
+    const lookup = () =>
+      untilGoogleAbort(signal, () => deps.accounts.bindingFor(remote, expectedAccountSub))
     const binding = await lookup()
     const accountChanged = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the event.')
@@ -735,7 +736,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     expectedAccountSub: string,
     expectedBindingRevision?: string,
   ) => {
-    const binding = await deps.accounts.bindingFor(remote)
+    const binding = await deps.accounts.bindingFor(remote, expectedAccountSub)
     const session = binding?.session
     const changed = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the invitation')
@@ -835,9 +836,18 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx) => {
         const session = await deps.accounts.sessionFor(ctx.remote).catch(() => null)
         const overview = await deps.accounts.overview(ctx.remote).catch(() => null)
+        const accounts = deps.accounts.list(ctx.remote).map((owned) => {
+          const ownedSession = deps.accounts.sessionForSub(owned.sub)
+          return {
+            ...owned,
+            missingScopes: ownedSession?.missingScopes() ?? [],
+          }
+        })
         return {
           account: session?.account ?? null,
           currentSub: session?.accountSub ?? null,
+          defaultSub: session?.accountSub ?? null,
+          accounts,
           missingScopes: session?.missingScopes() ?? [],
           needsReconnect: overview?.state === 'needs-reconnect',
         }
@@ -890,9 +900,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           connectRemote = null
         }
         if (result.kind !== 'granted') return { kind: result.kind }
-        const session = await deps.accounts.sessionFor(ctx.remote)
-        if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        return { kind: 'granted' as const, account: session.account }
+        const email = result.tokens.email
+        const sub = result.tokens.sub
+        const session = sub ? await deps.accounts.sessionFor(ctx.remote, sub) : null
+        const account = email && sub ? { email, sub } : session?.account
+        if (!account) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+        return { kind: 'granted' as const, account }
       },
     }),
 
@@ -1002,9 +1015,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     /** Unlink this vault. The account and any other vault using it stay. */
     'google.disconnectVault': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) => {
-        await deps.accounts.unlinkVault(ctx.remote)
+      params: (raw) => {
+        const sub = optionalStringParam(paramsObject(raw), 'sub')
+        return sub === undefined ? {} : { sub }
+      },
+      run: async (ctx, { sub }) => {
+        await deps.accounts.unlinkVault(ctx.remote, sub)
         return ok
       },
     }),
@@ -1093,7 +1109,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: searchParams,
       run: async (ctx, { refresh, expectedAccountSub, uiList, ...options }) => {
         const ui = ctx.door === 'ui'
-        const binding = ui ? await deps.accounts.bindingFor(ctx.remote) : undefined
+        const binding = ui
+          ? await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
+          : undefined
         if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
         const assertCurrent = () => {
           ctx.assertCurrent?.()
