@@ -124,6 +124,8 @@ interface MailAttachment {
 
 interface MailMessage {
   id: string
+  /** This account sent it (Gmail's `SENT` label): the person's own. */
+  sent: boolean
   from: MailAddress
   to: MailAddress[]
   /** Who else saw this. A reply-all is a different act from a reply, and this
@@ -1009,6 +1011,7 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
     }
     return {
       id: message.id,
+      sent: message.labelIds?.includes('SENT') === true,
       from: parseAddress(headerOf(message.payload, 'From')),
       to: parseAddresses(headerOf(message.payload, 'To')),
       cc: parseAddresses(headerOf(message.payload, 'Cc')),

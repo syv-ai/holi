@@ -186,6 +186,22 @@ describe('triage in the ranking', () => {
     expect(rank(s, NOW).setAside.map((x) => x.reason)).toEqual(['newsletter'])
   })
 
+  it('reads a message again when its source reads it another way, its version kept', () => {
+    const at = new Date(NOW).toISOString()
+    let s = applyVerdict(state([mail]), 'mail:1', {
+      version: 'v1',
+      asks: [{ title: 'Send Anna the offer', due: '2026-12-04' }],
+      at,
+    })
+    s = { ...s, signals: { ...s.signals, mail: [{ ...mail, read: 2 }] } }
+    expect(triageQueue(s, TRIAGE_TRIES).map((x) => x.id)).toEqual(['mail:1'])
+    // What it was read as stands until it is read again.
+    expect(rank(s, NOW).now.map((i) => i.title)).toEqual(['Send Anna the offer'])
+    s = applyVerdict(s, 'mail:1', { version: 'v1', asks: [], reason: 'already answered', at })
+    expect(triageQueue(s, TRIAGE_TRIES)).toEqual([])
+    expect(rank(s, NOW).now).toEqual([])
+  })
+
   it('ignores a verdict for an older version', () => {
     const s = applyVerdict(state([{ ...mail, version: 'v2' }]), 'mail:1', {
       version: 'v1',

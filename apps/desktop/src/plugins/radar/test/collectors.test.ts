@@ -6,7 +6,7 @@ import { emptyVaultSnapshot, parseStatusesFile, type VaultSnapshot } from '@holi
 import { dashCollector } from '../main/collectors/dash'
 import { messageText } from '../main/collectors/discord'
 import { githubCollector } from '../main/collectors/github'
-import { calendarCollector, mailCollector } from '../main/collectors/google'
+import { calendarCollector, mailCollector, ownText, threadText } from '../main/collectors/google'
 import { githubRepo, sessionsCollector } from '../main/collectors/sessions'
 import {
   meetingsCollector,
@@ -319,6 +319,64 @@ describe('google collectors', () => {
     calls.length = 0
     await c.sweep({ previous: first.signals, now: NOW })
     expect(calls).toEqual(['google.search'])
+    // Read an older way, a thread is read again, its version as it was.
+    calls.length = 0
+    const older = first.signals.map(({ read: _read, ...s }) => s)
+    const again = await c.sweep({ previous: older, now: NOW })
+    expect(calls).toEqual(['google.search', 'google.thread'])
+    if (!again.ok) throw new Error('failed')
+    expect(again.signals[0]).toMatchObject({ version: first.signals[0]!.version, read: 2 })
+  })
+
+  it.each([
+    [
+      'Outlook',
+      'Which one?\n\n________________________________\nFra: Nikolaj\nSendt: i dag\nOld ask?',
+    ],
+    ['Gmail', 'Which one?\n\nOn Thu, 3 Dec 2026 at 10:17, Nikolaj <n@x>\nwrote:\n> Old ask?'],
+    ['Danish', 'Which one?\n\nDen tors. 3. dec. 2026 kl. 10.17 skrev Nikolaj <n@x>:\nOld ask?'],
+    ['quoted lines', 'Which one?\n> Old ask?'],
+    ['an original message', 'Which one?\n-----Original Message-----\nOld ask?'],
+  ])('keeps a message in its own words, not the history it quotes (%s)', (_, body) => {
+    expect(ownText(body)).toBe('Which one?')
+  })
+
+  it('reads a thread from the person’s last message on, so what they answered is not asked again', () => {
+    const chris = { name: 'Chris', email: 'c@x' }
+    const me = { name: 'Nikolaj', email: 'n@x' }
+    const text = threadText({
+      messages: [
+        { from: me, date: 'd0', body: 'Here is the plan.', sent: true },
+        { from: chris, date: 'd1', body: 'Which API permission does it need?' },
+        {
+          from: me,
+          date: 'd2',
+          body: 'None in Entra; Exchange instead.\n\nOn Thu, Chris wrote:\n> Which API permission?',
+          sent: true,
+        },
+        { from: chris, date: 'd3', body: 'Which of these is ours?\n> None in Entra' },
+      ],
+    })
+    expect(text).toBe(
+      [
+        'From me (sent; what it answers is answered), d2:\nNone in Entra; Exchange instead.',
+        'From Chris, d3:\nWhich of these is ours?',
+      ].join('\n\n---\n\n'),
+    )
+  })
+
+  it('keeps the newest message whole when a thread runs over, dropping the oldest', () => {
+    const a = { name: 'Anna', email: 'a@x' }
+    const text = threadText(
+      {
+        messages: [
+          { from: a, date: 'd1', body: 'x'.repeat(50) },
+          { from: a, date: 'd2', body: 'The new question?' },
+        ],
+      },
+      40,
+    )
+    expect(text).toBe('From Anna, d2:\nThe new question?')
   })
 })
 

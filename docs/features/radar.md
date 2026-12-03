@@ -143,6 +143,14 @@ field by field (`shared/triage.ts`). `radar.verdict` answers only the session Ra
 Triage also lists what a message says somebody will do for me ("I'll send the numbers Friday"):
 each is a follow-up on that person.
 
+A mail is given as the end of its thread (`threadText`, `main/collectors/google.ts`): the person's
+own last message, marked as sent, then each message since, every one in its own words without the
+history it quotes (Outlook's rule and header block, "On … wrote:", "Den … skrev:", `>` lines), the
+newest kept whole when the thread runs long. Triage lists only what was asked after the person
+last wrote, so a reply that brings a new question does not bring back the ones already answered.
+How a thread is read is a number on its signal (`read`): when that changes, each thread is read
+again once, at the version it had, so what the person closed stays closed.
+
 Triage fills in fields; it never decides the order. A message waits as unread until triage has
 read its version; a message a run leaves unanswered while it reads others counts a try, and after
 three, or two hours unread, the message shows as an item anyway ("Triage could not read it"), so a

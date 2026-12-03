@@ -1666,6 +1666,7 @@ describe('what other people wrote, at the CLI door', () => {
       messages: [
         {
           id: 'm-1',
+          sent: false,
           from: INJECTED.from,
           to: [{ name: 'Ada Holm', email: 'ada@syv.ai' }],
           cc: [],

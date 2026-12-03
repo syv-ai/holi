@@ -84,9 +84,13 @@ function prune(state: RadarState, now: number): RadarState {
 }
 
 /** A message's text is kept only until triage has read that version. */
+/** Triage has read this signal as it stands: its version, the way it was read. */
+const readAsIs = (s: Signal, v: Verdict | undefined): boolean =>
+  v?.version === s.version && v.read === s.read
+
 function dropRead(signals: Signal[], verdicts: Record<string, Verdict>): Signal[] {
   return signals.map((s) => {
-    if (s.text === undefined || verdicts[s.id]?.version !== s.version) return s
+    if (s.text === undefined || !readAsIs(s, verdicts[s.id])) return s
     const { text: _text, ...rest } = s
     return rest
   })
@@ -151,7 +155,8 @@ export function applyVerdict(state: RadarState, id: string, verdict: Verdict): R
     .flat()
     .find((s) => s.id === id)
   if (signal === undefined || signal.version !== verdict.version) return state
-  const verdicts = { ...state.verdicts, [id]: verdict }
+  const read = signal.read === undefined ? {} : { read: signal.read }
+  const verdicts = { ...state.verdicts, [id]: { ...verdict, ...read } }
   const signals = Object.fromEntries(
     Object.entries(state.signals).map(([source, list]) => [source, dropRead(list ?? [], verdicts)]),
   ) as RadarState['signals']
@@ -257,7 +262,7 @@ export function triageQueue(state: RadarState, maxTries: number): Signal[] {
       (s) =>
         s.kind === 'message' &&
         s.text !== undefined &&
-        state.verdicts[s.id]?.version !== s.version &&
+        !readAsIs(s, state.verdicts[s.id]) &&
         (state.triageTries[`${s.id}@${s.version}`] ?? 0) < maxTries,
     )
 }

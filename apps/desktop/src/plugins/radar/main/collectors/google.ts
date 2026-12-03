@@ -53,8 +53,12 @@ interface ThreadSummary {
 }
 
 export interface Thread {
-  messages: { from: Address; to?: Address[]; date: string; body: string }[]
+  messages: { from: Address; to?: Address[]; date: string; body: string; sent?: boolean }[]
 }
+
+/** How a thread is read (`Signal.read`): `threadText`'s way. Raise it when
+ *  that changes, so every thread is read again once. */
+const MAIL_READ = 2
 
 /** How long a mail I sent last may go unanswered before it is a follow-up. */
 const FOLLOW_UP_AFTER_MS = 2 * 24 * 60 * MINUTE
@@ -129,14 +133,52 @@ export function calendarCollector(call: CallCapability): Collector {
   }
 }
 
-/** The thread's last three messages as text, the newest end kept when it
- *  runs over `limit`: what triage reads, and what an opened item shows. */
+/** Where a reply's quoted history starts: Outlook's rule and header block
+ *  (English or Danish), "On … wrote:" / "Den … skrev:", a forwarded or
+ *  original-message line, or the first quoted `>` line. */
+const QUOTE_START = [
+  /^_{10,}\s*\n\s*(?:From|Fra):/m,
+  /^(?:From|Fra):[^\n]*\n(?:Sent|Sendt|Date|Dato):/m,
+  /^-{2,}\s*(?:Original Message|Oprindelig meddelelse|Forwarded message|Videresendt meddelelse)/im,
+  /^(?:On|Den)\b[^\n]*(?:\n[^\n]*)?\b(?:wrote|skrev)[^\n]*:\s*$/m,
+  /^>/m,
+]
+
+/** A message's own words: its body up to the history it quotes. */
+export function ownText(body: string): string {
+  const cut = Math.min(...QUOTE_START.map((re) => re.exec(body)?.index ?? body.length))
+  return body.slice(0, cut).trim()
+}
+
+/** The messages triage reads of a thread: the person's own last one, then
+ *  what came after it; or the last three when they have not written. */
+const SINCE_MINE = 4
+
+/**
+ * A thread as text, oldest first: the person's last message, marked as
+ * theirs and sent, then each message since, every one in its own words
+ * without the history it quotes. What triage reads, so it lists only what
+ * was asked after the person last wrote and not what they answered, and
+ * what an opened item shows. Over `limit`, the oldest go first; the newest
+ * message always stays, its start kept.
+ */
 export function threadText(thread: Thread, limit = TRIAGE_TEXT_LIMIT): string {
-  const text = thread.messages
-    .slice(-3)
-    .map((m) => `From ${nameOf(m.from)}, ${m.date}:\n${m.body.trim()}`)
-    .join('\n\n---\n\n')
-  return text.length > limit ? text.slice(-limit) : text
+  const all = thread.messages
+  let mine = -1
+  all.forEach((m, i) => {
+    if (m.sent === true) mine = i
+  })
+  const shown = mine === -1 ? all.slice(-3) : all.slice(mine).slice(-SINCE_MINE)
+  const parts: string[] = []
+  let used = 0
+  for (const m of [...shown].reverse()) {
+    const who = m.sent === true ? 'me (sent; what it answers is answered)' : nameOf(m.from)
+    const part = `From ${who}, ${m.date}:\n${ownText(m.body)}`
+    if (parts.length > 0 && used + part.length > limit) break
+    parts.push(part.slice(0, limit))
+    used += part.length
+  }
+  return parts.reverse().join('\n\n---\n\n')
 }
 
 export function mailCollector(call: CallCapability, query: () => Promise<string>): Collector {
@@ -190,9 +232,10 @@ export function mailCollector(call: CallCapability, query: () => Promise<string>
             who: nameOf(t.from),
             email: t.from.email,
             version,
+            read: MAIL_READ,
             ...(t.important ? { urgency: 'high' as const } : {}),
           }
-          if (before?.version === version) {
+          if (before?.version === version && before.read === MAIL_READ) {
             // Read already, or its text is in hand: no second fetch.
             signals.push(before.text === undefined ? base : { ...base, text: before.text })
             continue

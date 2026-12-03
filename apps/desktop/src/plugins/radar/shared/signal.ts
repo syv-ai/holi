@@ -135,6 +135,11 @@ export interface Signal {
   /** The text triage reads, for a `message`. Kept until triage has read
    *  this version, then dropped from the state. */
   text?: string
+  /** How its text was read, when a source has changed that (mail: `2`, only
+   *  what came after the person last wrote, without quoted history): a
+   *  verdict from an older reading is read again, its version unchanged, so
+   *  what the person closed stays closed. */
+  read?: number
   /** A repository (`owner/name`) and branch the work is on, so a branch and
    *  the pull request made from it are one item. */
   repo?: string
@@ -162,6 +167,8 @@ export interface Ask {
  *  if anything, and why not when nothing. */
 export interface Verdict {
   version: string
+  /** The signal's `read` it was given. */
+  read?: number
   asks: Ask[]
   /** What it says somebody will do for me: each a follow-up. */
   owed?: Ask[]
