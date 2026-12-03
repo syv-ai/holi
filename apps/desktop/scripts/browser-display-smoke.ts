@@ -687,8 +687,11 @@ async function run(): Promise<void> {
       const outer = await a.webContents.mainFrame.executeJavaScript(
         `(() => { const iframe = document.querySelector('iframe'); const rect = iframe.getBoundingClientRect(); return { x: rect.left + iframe.clientLeft, y: rect.top + iframe.clientTop } })()`,
       )
+      const field = await frame.executeJavaScript(
+        `(() => { const rect = document.querySelector('#child-field').getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })()`,
+      )
       const point = await frame.parent!.executeJavaScript(
-        `(() => { const iframe = document.querySelectorAll('iframe')[${parentIndex}]; const rect = iframe.getBoundingClientRect(); const field = iframe.contentDocument.querySelector('#child-field').getBoundingClientRect(); return { x: ${outer.x} + rect.left + iframe.clientLeft + field.left + field.width / 2, y: ${outer.y} + rect.top + iframe.clientTop + field.top + field.height / 2 } })()`,
+        `(() => { const iframe = document.querySelectorAll('iframe')[${parentIndex}]; const rect = iframe.getBoundingClientRect(); return { x: ${outer.x} + rect.left + iframe.clientLeft + ${field.x}, y: ${outer.y} + rect.top + iframe.clientTop + ${field.y} } })()`,
       )
       for (const [type, button] of [
         ['mouseMoved', undefined],
