@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -174,6 +175,88 @@ describe('vault-local Codex SessionStart hook reconciliation', () => {
       expect(starts).toEqual([['owner/repo', 'p123456789abc', 'a'.repeat(32), conversation]])
     } finally {
       await server.stop()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('emits only complete successful context from the generated POSIX hook', async () => {
+    if (process.platform === 'win32') return
+    const root = await vault()
+    const received: string[] = []
+    let mode: 'success' | 'denial' | 'partial' = 'success'
+    const server = createServer((request, response) => {
+      let body = ''
+      request.setEncoding('utf8')
+      request.on('data', (chunk: string) => (body += chunk))
+      request.on('end', () => {
+        received.push(body)
+        if (mode === 'denial') {
+          response.writeHead(403).end('denied')
+        } else if (mode === 'partial') {
+          response.writeHead(200, { 'content-length': '100' })
+          response.write('{"context":"partial')
+          response.destroy()
+        } else {
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.end('{"context":"line one\\nline two; \\\"quoted\\\""}')
+        }
+      })
+    })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No loopback address')
+      const token = 'a'.repeat(32)
+      await mkdir(join(root, '.holi/state'), { recursive: true })
+      await writeFile(
+        join(root, '.holi/state/bridge.local.env'),
+        `HOLI_BRIDGE_PORT=${address.port}\nHOLI_BRIDGE_TOKEN=${token}\n`,
+      )
+      await reconcileCodexSessionStart(root)
+      const installed = JSON.parse(await readFile(join(root, '.codex/hooks.json'), 'utf8'))
+      const command = installed.hooks.SessionStart[0].hooks[0].command as string
+      const invoke = async (): Promise<string> => {
+        const child = spawn('sh', ['-c', command], {
+          cwd: root,
+          env: {
+            ...process.env,
+            HOLI_AGENT_SESSION: 'p123456789abc',
+            HOLI_AGENT_GENERATION: 'b'.repeat(32),
+            HOLI_AGENT_VAULT_ROOT: root,
+          },
+          stdio: ['pipe', 'pipe', 'ignore'],
+        })
+        let output = ''
+        child.stdout.setEncoding('utf8').on('data', (chunk: string) => (output += chunk))
+        const timer = setTimeout(() => child.kill('SIGKILL'), 4000)
+        try {
+          const exit = new Promise<number>((resolve, reject) => {
+            child.once('error', reject)
+            child.once('close', (code) => resolve(code ?? -1))
+          })
+          child.stdin.end(
+            JSON.stringify({
+              hook_event_name: 'SessionStart',
+              session_id: '123e4567-e89b-42d3-a456-426614174000',
+              cwd: root + '/folder\\nwith "quotes"',
+            }),
+          )
+          expect(await exit).toBe(0)
+          return output
+        } finally {
+          clearTimeout(timer)
+          if (child.exitCode === null) child.kill('SIGKILL')
+        }
+      }
+      expect(await invoke()).toBe('{"context":"line one\\nline two; \\\"quoted\\\""}')
+      mode = 'denial'
+      expect(await invoke()).toBe('')
+      mode = 'partial'
+      expect(await invoke()).toBe('')
+      expect(received).toHaveLength(3)
+      expect(JSON.parse(received[0]!).cwd).toBe(root + '/folder\\nwith "quotes"')
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })
     }
   })

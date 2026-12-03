@@ -17,6 +17,8 @@ import {
   emptyWorkspace,
   openInSplit,
   openTab,
+  pairDocumentSession,
+  tabIsOpen,
   trackRecent,
   focusedTab,
   type ShellWorkspace,
@@ -24,7 +26,7 @@ import {
 import { openingBeside } from './alt-open'
 import { tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
-import { advanceNavigationEpochAtom } from './navigation'
+import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 
 import { readWorkspaces, writeWorkspace } from './workspace-storage'
 
@@ -69,6 +71,53 @@ export const shellWorkspaceAtom = atom(
   (get): ShellWorkspace => get(workspacesAtom)[get(activeRemoteAtom) ?? ''] ?? EMPTY,
   (get, set, update: WorkspaceUpdate) =>
     set(updateWorkspaceAtom, get(activeRemoteAtom) ?? '', update),
+)
+
+/** A document navigation snapshot that can safely receive a later session. */
+export interface DocumentSessionTarget {
+  remote: string
+  path: string
+  navigationEpoch: number
+}
+
+/** Capture the active vault and navigation epoch for an open document path. */
+export const captureDocumentSessionAtom = atom(
+  (get) =>
+    (path: string): DocumentSessionTarget | null => {
+      const remote = get(activeRemoteAtom)
+      if (
+        remote === null ||
+        !tabIsOpen(get(workspacesAtom)[remote] ?? EMPTY, tabKey({ kind: 'doc', path }))
+      ) {
+        return null
+      }
+      return { remote, path, navigationEpoch: get(navigationEpochAtom) }
+    },
+)
+
+/** Pair a session only while the captured vault, document and navigation are current. */
+export const openDocumentSessionAtom = atom(
+  null,
+  (
+    get,
+    set,
+    target: DocumentSessionTarget,
+    session: Extract<TabDescriptor, { kind: 'session' }>,
+  ): boolean => {
+    if (
+      get(activeRemoteAtom) !== target.remote ||
+      get(navigationEpochAtom) !== target.navigationEpoch
+    )
+      return false
+    const documentKey = tabKey({ kind: 'doc', path: target.path })
+    const workspace = get(workspacesAtom)[target.remote] ?? EMPTY
+    if (!tabIsOpen(workspace, documentKey)) return false
+    const sessionTabKey = tabKey(session)
+    set(updateWorkspaceAtom, target.remote, (current) =>
+      pairDocumentSession(current, documentKey, sessionTabKey),
+    )
+    return true
+  },
 )
 
 /** Open a tab, or select it where it is (its split, focused on it);

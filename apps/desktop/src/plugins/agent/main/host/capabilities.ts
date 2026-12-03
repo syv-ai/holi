@@ -331,7 +331,11 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           installed: p.installed(),
           background: p.id === 'pi' || hasBackground(p),
           jobs: hasJobs(p),
-          documentContext: p.capabilities.documentContext === true && p.custom !== true,
+          documentContext:
+            p.id === 'codex' &&
+            p.installed() &&
+            p.capabilities.documentContext === true &&
+            p.custom !== true,
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
     }),
@@ -410,19 +414,39 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const name = optionalStringParam(p, 'name')
         const prompt = optionalStringParam(p, 'prompt')
         const resume = optionalStringParam(p, 'resume')
+        const documentPath = optionalStringParam(p, 'documentPath')
         const provider = providerParam(p)
         return {
           ...geometry(p),
           ...(name === undefined ? {} : { name }),
           ...(prompt === undefined ? {} : { prompt }),
           ...(resume === undefined ? {} : { resume }),
+          ...(documentPath === undefined ? {} : { documentPath }),
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider, resume, ...args }): Promise<StartResult> => {
+      run: async (ctx, { provider, resume, documentPath, ...args }): Promise<StartResult> => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
+        if (documentPath !== undefined) {
+          const selectedId = provider ?? (await deps.defaultProvider())
+          const selected = deps.providers().find((item) => item.id === selectedId)
+          if (
+            !selected ||
+            selected.id !== 'codex' ||
+            selected.custom === true ||
+            selected.capabilities.documentContext !== true ||
+            !selected.installed() ||
+            hasBackground(selected)
+          )
+            return { ok: false, message: 'Document context is unavailable for this provider.' }
+          return deps.own.start(
+            selected.id,
+            { ...args, ...(resume === undefined ? {} : { resume }), documentPath },
+            lease,
+          )
+        }
         if (provider !== undefined && !isBackground(provider)) {
           return deps.own.start(
             provider,
