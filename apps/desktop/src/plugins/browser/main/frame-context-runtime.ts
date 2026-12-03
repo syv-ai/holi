@@ -890,6 +890,8 @@ export function createFrameAddressingRuntime(
       !isCurrentAddress(address)
     )
       return false
+    if (validateTarget && !(await validateTarget(actualLocalPoint))) return false
+    if (!currentGuard() || !isCurrentAddress(address)) return false
     const input = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', x: number, y: number) =>
       owner.sendInput(
         'Input.dispatchMouseEvent',
