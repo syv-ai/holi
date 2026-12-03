@@ -71,18 +71,18 @@ const google: Record<string, (params: unknown) => unknown> = {
   }),
   client: () => ({ id: 'fixture.apps.googleusercontent.com', source: 'own' }),
   mailMarkerPreferences: () => normalizeMailMarkerPreferences(undefined),
-  disconnectVault: (p) => {
+  disconnectVault: async (p) => {
     const sub = (p as { sub: string }).sub
-    const result = disconnectMock(sub)
+    const result = await disconnectMock(sub)
     if (result?.ok !== false) {
       ownedAccounts.delete(sub)
-      if (currentAccount === sub) currentAccount = [...ownedAccounts][0] ?? null
+      if (currentAccount === sub) currentAccount = null
     }
     return result
   },
   useAccount: (p) => {
     const sub = (p as { sub: string }).sub
-    ownedAccounts.add(sub)
+    if (!ownedAccounts.has(sub)) return { ok: false }
     currentAccount = sub
     return { ok: true }
   },
@@ -516,7 +516,8 @@ test('changing the default account keeps the selected account until an explicit 
       <ConnectionsSection />
     </Provider>,
   )
-  await userEvent.click(await screen.findByRole('button', { name: 'Use account ada@home.test' }))
+  const homeAccount = await screen.findByRole('group', { name: 'ada@home.test' })
+  await userEvent.click(within(homeAccount).getByRole('button', { name: 'Use account' }))
   await screen.findByText('Second account mail', { selector: 'p' })
   expect(list.isConnected).toBe(false)
   expect(frame.isConnected).toBe(false)
