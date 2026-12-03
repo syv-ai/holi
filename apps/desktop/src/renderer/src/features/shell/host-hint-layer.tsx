@@ -10,7 +10,7 @@ import {
   HOST_HINT_SURFACE,
   captureHostHintAdapters,
   captureAsyncHostHintAdapters,
-  hintLabel,
+  allocateHostHintLabels,
   type AsyncHostHintAdapter,
   type AsyncHostHintTarget,
   hostHintsUnchanged,
@@ -244,11 +244,9 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
                 items.map((target) => ({ x: target.x, y: target.y, source, target })),
               ),
             ].sort((a, b) => a.y - b.y || a.x - b.x)
-            const count = entries.length
             const labelsBySource = new Map<AsyncHostHintAdapter, { id: string; key: string }[]>()
             const revisedTargets = native.map((target) => ({ ...target, key: '' }))
-            for (const entry of entries) {
-              const key = hintLabel(entries.indexOf(entry), count)
+            for (const { target: entry, key } of allocateHostHintLabels(entries)) {
               if ('source' in entry) {
                 const labels = labelsBySource.get(entry.source) ?? []
                 labels.push({ id: (entry.target as AsyncHostHintTarget).id, key })

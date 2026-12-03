@@ -244,11 +244,18 @@ export function discoverHostHintTargets(
     }
   }
   targets.sort((a, b) => a.y - b.y || a.x - b.x)
-  return targets.map((target, index) => ({ ...target, key: hintLabel(index, targets.length) }))
+  return allocateHostHintLabels(targets).map(({ target, key }) => ({ ...target, key }))
 }
 
 const alphabet = 'asdfghjklqwertyuiopzxcvbnm'
 /** Prefix-free label allocation, exported for its test. @public */
+export const MAX_HOST_HINT_TARGETS = 200
+
+export function allocateHostHintLabels<T>(targets: readonly T[]): { target: T; key: string }[] {
+  const ordered = [...targets].slice(0, MAX_HOST_HINT_TARGETS)
+  return ordered.map((target, index) => ({ target, key: hintLabel(index, ordered.length) }))
+}
+
 export function hintLabel(index: number, targetCount = index + 1): string {
   let width = 1
   while (alphabet.length ** width < targetCount) width++

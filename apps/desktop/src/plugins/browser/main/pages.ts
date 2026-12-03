@@ -1170,6 +1170,16 @@ export function createPages(deps: PagesDeps): Pages & {
         `__holiPage.hints.enterInsert(${JSON.stringify(owner)}, ${JSON.stringify(id)})`,
       ).catch(() => false)
       if (!entered || !hintOwns(tab, owner)) return false
+      const afterHandoff = await inPage<{ x: number; y: number; field: boolean } | null>(
+        tab,
+        `__holiPage.hints.activate(${JSON.stringify(owner)}, ${JSON.stringify(id)})`,
+      ).catch(() => null)
+      if (
+        !afterHandoff ||
+        Math.round(afterHandoff.x * pageZoom) !== at.x ||
+        Math.round(afterHandoff.y * pageZoom) !== at.y
+      )
+        return false
     }
     const stillCaptured = (): boolean =>
       hintOwns(tab, owner) &&
