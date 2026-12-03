@@ -137,6 +137,9 @@ try {
     'hints-result.json',
     'hints-page-light.png',
     'hints-page-dark.png',
+    'child-hints-light.png',
+    'child-hints-dark.png',
+    'child-hints.json',
     'hints-shell-light.png',
     'hints-shell-dark.png',
     'hints-interaction.mp4',
@@ -308,6 +311,7 @@ try {
           'apps/desktop/src/plugins/browser/main/frame-context-native-probes.ts',
           'apps/desktop/src/plugins/browser/main/frame-context-session-owner.ts',
           'apps/desktop/src/plugins/browser/main/frame-context-cancellation.ts',
+          'apps/desktop/src/plugins/browser/main/frame-hint-measure.ts',
           'apps/desktop/src/plugins/browser/main/capabilities.ts',
           'apps/desktop/src/plugins/browser/renderer/browser-hints.ts',
           'apps/desktop/src/renderer/src/features/shell/host-hint-layer.tsx',
@@ -523,6 +527,30 @@ try {
       'supported-field-handoff-enters-insert-and-receives-native-typing',
       'native-prefix-backspace-and-escape-clear-request-scoped-labels',
       'overlay-change-invalidates-page-and-host-labels',
+      ...(childHintsAcceptance
+        ? [
+            'child-frame-ancestor-overflow-clipping-target-absent',
+            'child-frame-page-overlay-occlusion-target-absent',
+            'child-frame-unsupported-iframe-transform-target-absent',
+            'direct-child-same-trusted-input-and-sibling-isolation',
+            'nested-same-origin-frame-trusted-activation-and-document-isolation',
+            'direct-child-same-peer-trusted-input-and-sibling-isolation',
+            'child-frame-content-box-scaled-trusted-target-and-peer-isolation',
+            'child-frame-border-box-scaled-trusted-target-and-peer-isolation',
+            'direct-child-cross-a-trusted-input-and-sibling-isolation',
+            'direct-child-cross-b-trusted-input-and-sibling-isolation',
+            'nested-oopif-target-uses-trusted-input-in-intended-document',
+            'direct-oopif-origin-f-backspace-escape',
+            'direct-child-delayed-selection-cancelled-before-native-input',
+            'direct-child-delayed-layout-translation-activation-retired',
+            'direct-child-delayed-page-zoom-activation-retired',
+            'direct-child-delayed-hide-return-activation-retired',
+            'direct-child-delayed-displayed-a-b-a-activation-retired',
+            'direct-child-delayed-child-navigation-activation-retired',
+            'direct-child-cancel-after-delivered-press-drains-without-activation',
+            'direct-child-rejected-press-ack-drains-and-next-click-works',
+          ]
+        : []),
       'hide-return-invalidates-old-page-and-host-labels',
       'page-dom-mutation-invalidates-visible-labels-and-actions',
       'native-page-scroll-invalidates-page-and-host-labels',
@@ -539,6 +567,35 @@ try {
     assert.equal(hints.source, env.HOLI_553_SHA)
     assert.equal(hints.sourceHash, env.HOLI_553_SOURCE_HASH)
     assert.deepEqual(hints.runtimeErrors, [])
+    if (childHintsAcceptance) {
+      assert(
+        hints.checks.includes('nested-oopif-target-uses-trusted-input-in-intended-document'),
+        'child hint receipt is missing trusted nested-frame activation',
+      )
+      assert(
+        ['child-hints-light.png', 'child-hints-dark.png'].every((name) =>
+          hints.evidence.includes(name),
+        ),
+        'child hint receipt is missing child theme captures',
+      )
+      const childChecks = hints.checks.filter((check) => /child|nested-oopif/.test(check))
+      assert(childChecks.length > 0, 'child hint receipt has no executed child checks')
+      const childReceipt = {
+        ok: true,
+        source: hints.source,
+        sourceHash: hints.sourceHash,
+        checks: childChecks,
+        screenshots: ['child-hints-light.png', 'child-hints-dark.png'],
+      }
+      await writeFile(join(evidence, 'child-hints.json'), JSON.stringify(childReceipt, null, 2))
+      assert.equal(childReceipt.source, env.HOLI_553_SHA)
+      assert.equal(childReceipt.sourceHash, env.HOLI_553_SOURCE_HASH)
+      for (const name of childReceipt.screenshots)
+        assert(
+          (await stat(join(evidence, name))).size > 0,
+          `missing child hint screenshot: ${name}`,
+        )
+    }
     const hintVideo = spawnSync(
       'ffmpeg',
       [

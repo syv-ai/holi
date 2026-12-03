@@ -10,7 +10,7 @@ import {
   HOST_HINT_SURFACE,
   captureHostHintAdapters,
   captureAsyncHostHintAdapters,
-  hintLabel,
+  allocateHostHintLabels,
   type AsyncHostHintAdapter,
   type AsyncHostHintTarget,
   hostHintsUnchanged,
@@ -183,7 +183,12 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
       const asyncAdapters = adapter?.exclusive ? [] : captureAsyncHostHintAdapters(root)
       const pending = adapters.filter((candidate) => candidate.prepare)
       const request = ++requestNumber.current
-      const targets = pending.length ? [] : discoverHostHintTargets(root, adapter)
+      const discovered = pending.length ? [] : discoverHostHintTargets(root, adapter)
+      const allocated = allocateHostHintLabels(discovered).map(({ target, key }) => ({
+        ...target,
+        key,
+      }))
+      const targets = asyncAdapters.length ? [] : allocated
       if (!targets.length && !adapters.length && !asyncAdapters.length) {
         change(null)
         return
@@ -191,7 +196,7 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
       const controller = new AbortController()
       const next: HintSession = {
         targets: asyncAdapters.length ? [] : targets,
-        discoveryTargets: targets,
+        discoveryTargets: discovered,
         prefix: '',
         adapter,
         root,
@@ -244,11 +249,9 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
                 items.map((target) => ({ x: target.x, y: target.y, source, target })),
               ),
             ].sort((a, b) => a.y - b.y || a.x - b.x)
-            const count = entries.length
             const labelsBySource = new Map<AsyncHostHintAdapter, { id: string; key: string }[]>()
-            const revisedTargets = native.map((target) => ({ ...target, key: '' }))
-            for (const entry of entries) {
-              const key = hintLabel(entries.indexOf(entry), count)
+            const revisedTargets: HostHintTarget[] = []
+            for (const { target: entry, key } of allocateHostHintLabels(entries)) {
               if ('source' in entry) {
                 const labels = labelsBySource.get(entry.source) ?? []
                 labels.push({ id: (entry.target as AsyncHostHintTarget).id, key })
@@ -256,7 +259,7 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
               } else {
                 const target = entry.target as HostHintTarget
                 const index = native.indexOf(target)
-                if (index >= 0) revisedTargets[index] = { ...target, key }
+                if (index >= 0) revisedTargets.push({ ...target, key })
               }
             }
             const initialRevision = ++revisionNumber.current

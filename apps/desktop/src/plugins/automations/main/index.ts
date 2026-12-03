@@ -46,6 +46,14 @@ export const automationsMain: MainPlugin = {
       activationSignal: ctx.activationSignal,
       store: jsonFileStore(join(ctx.userData, 'schedules.json'), parseSchedulesFile),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      googleAccounts: async () => {
+        const result = (await ctx.call('google.allAccounts', {})) as {
+          accounts: Array<{ sub: string }>
+        } | null
+        return result && Array.isArray(result.accounts)
+          ? new Set(result.accounts.map((account) => account.sub))
+          : null
+      },
       sessions: {
         launch: async ({ provider, allow, ...args }) =>
           (await (provider === 'codex'

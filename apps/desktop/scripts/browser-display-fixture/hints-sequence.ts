@@ -980,7 +980,7 @@
     }, 'direct-child document Vim readiness')
     await until(() => page.getURL().endsWith('/758-root'), 'direct-child root navigation')
     const direct = () => page.mainFrame.frames.filter((frame) => frame.url.includes('/758-'))
-    await until(() => direct().length === 3, 'three direct child documents')
+    await until(() => direct().length === 4, 'four direct child documents')
     await until(
       async () =>
         (
@@ -990,9 +990,19 @@
         ).every(Boolean),
       'direct-child buttons ready',
     )
-    const same = direct().find((frame) => frame.url.endsWith('/758-same'))!
-    const crossA = direct().find((frame) => frame.url.endsWith('/758-cross-a'))!
+    const sameFrames = direct().filter((frame) => frame.url.endsWith('/758-same'))
+    const same = sameFrames[0]!
+    const samePeer = sameFrames[1]!
+    await Promise.all(
+      sameFrames.map((frame, index) =>
+        frame.executeJavaScript(
+          `document.querySelector('#action').setAttribute('aria-label','Same-origin sibling ${index}')`,
+        ),
+      ),
+    )
+    let crossA = direct().find((frame) => frame.url.endsWith('/758-cross-a'))!
     const crossB = direct().find((frame) => frame.url.endsWith('/758-cross-b'))!
+    assert.notEqual(same, samePeer)
     assert.notEqual(same, crossA)
     assert.notEqual(crossA, crossB)
     assert.notEqual(
@@ -1005,7 +1015,6 @@
         const snapshot = hintSnapshots.at(-1)
         return (
           snapshot !== previous &&
-          snapshot?.targets?.some((target: any) => target.label === 'Child cross-a') &&
           hintPresentations.some(
             (item) =>
               item.result === true &&
@@ -1037,19 +1046,26 @@
     }
     let labels = await requestDirect()
     assert(
-      ['Child same', 'Child cross-a', 'Child cross-b'].every((name) =>
-        labels.some((target: any) => target.label === name),
+      ['Same-origin sibling 0', 'Same-origin sibling 1', 'Child cross-a', 'Child cross-b'].every(
+        (name) => labels.some((target: any) => target.label === name),
       ),
     )
     assert.equal(new Set(labels.map((target: any) => target.key)).size, labels.length)
     for (const [name, frame] of [
       ['same', same],
+      ['same-peer', samePeer],
       ['cross-a', crossA],
       ['cross-b', crossB],
     ] as const) {
-      const chosen = labels.find((target: any) => target.label === `Child ${name}`)!
+      const chosen = labels.find(
+        (target: any) =>
+          target.label ===
+          (name.startsWith('same')
+            ? `Same-origin sibling ${name === 'same' ? 0 : 1}`
+            : `Child ${name}`),
+      )!
       const before = await Promise.all(
-        [same, crossA, crossB].map((frame) =>
+        [same, samePeer, crossA, crossB].map((frame) =>
           frame.executeJavaScript('qaClicks.filter(event=>event.id==="action").length'),
         ),
       )
@@ -1057,24 +1073,207 @@
       await until(
         async () =>
           (await frame.executeJavaScript('qaClicks.filter(event=>event.id==="action").length')) >
-          before[['same', 'cross-a', 'cross-b'].indexOf(name)],
+          before[['same', 'same-peer', 'cross-a', 'cross-b'].indexOf(name)],
         `trusted child ${name} click`,
       )
       const after = await Promise.all(
-        [same, crossA, crossB].map((frame) =>
+        [same, samePeer, crossA, crossB].map((frame) =>
           frame.executeJavaScript('qaClicks.filter(event=>event.id==="action")'),
         ),
       )
       for (const [index, events] of after.entries()) {
         assert.equal(
           events.length,
-          before[index] + (index === ['same', 'cross-a', 'cross-b'].indexOf(name) ? 1 : 0),
+          before[index] +
+            (index === ['same', 'same-peer', 'cross-a', 'cross-b'].indexOf(name) ? 1 : 0),
         )
         assert(events.every((event: any) => event.trusted))
       }
       hintMark(`direct-child-${name}-trusted-input-and-sibling-isolation`)
       labels = await requestDirect()
     }
+    await until(
+      () =>
+        same.frames.some((frame) => frame.url.endsWith('/758-nested-same')) &&
+        samePeer.frames.some((frame) => frame.url.endsWith('/758-nested-same')),
+      'nested same-origin descendants under both same-origin parent frames',
+    )
+    const nestedSame = same.frames.find((frame) => frame.url.endsWith('/758-nested-same'))!
+    const nestedSamePeer = samePeer.frames.find((frame) => frame.url.endsWith('/758-nested-same'))!
+    assert.notEqual(nestedSame, nestedSamePeer)
+    assert.equal(nestedSame.parent, same, 'nested frame must belong to the intended parent object')
+    assert.equal(
+      nestedSame.processId,
+      same.processId,
+      'same-origin nested frame must share process',
+    )
+    assert.equal(nestedSame.url, nestedSamePeer.url)
+    assert.equal(nestedSame.origin, same.origin)
+    assert(nestedSame.frames.length === 0, 'fixture must contain a real nested ancestry level')
+    await Promise.all([
+      same.executeJavaScript(
+        `document.querySelector('#action').setAttribute('aria-label','Nested case parent')`,
+      ),
+      samePeer.executeJavaScript(
+        `document.querySelector('#action').setAttribute('aria-label','Nested case peer parent')`,
+      ),
+      nestedSame.executeJavaScript(
+        `document.querySelector('#action').setAttribute('aria-label','Nested case target')`,
+      ),
+      nestedSamePeer.executeJavaScript(
+        `document.querySelector('#action').setAttribute('aria-label','Nested case peer')`,
+      ),
+    ])
+    labels = await requestDirect()
+    const nestedSameTarget = labels.find((target: any) => target.label === 'Nested case target')
+    assert(nestedSameTarget, 'nested same-origin action must appear in shared labels')
+    const nestedDocuments = [same, samePeer, nestedSame, nestedSamePeer]
+    const nestedBefore = await Promise.all(
+      nestedDocuments.map((frame) => frame.executeJavaScript('qaClicks.length')),
+    )
+    await pressLabel(nestedSameTarget.key)
+    await until(
+      async () => (await nestedSame.executeJavaScript('qaClicks.length')) === nestedBefore[2] + 1,
+      'nested same-origin trusted target activation',
+    )
+    assert.equal(await nestedSame.executeJavaScript('qaClicks.at(-1).trusted'), true)
+    assert.deepEqual(
+      await Promise.all(nestedDocuments.map((frame) => frame.executeJavaScript('qaClicks.length'))),
+      [nestedBefore[0], nestedBefore[1], nestedBefore[2] + 1, nestedBefore[3]],
+      'nested activation must not affect its parent or same-URL peer documents',
+    )
+    hintMark('nested-same-origin-frame-trusted-activation-and-document-isolation')
+    labels = await requestDirect()
+    // Native geometry must follow a scaled, bordered iframe rather than its
+    // untransformed content box. Apply each style before taking a fresh snapshot.
+    const geometryStyle = async (value: string) => {
+      await pageEval(
+        `(() => { const f=[...document.querySelectorAll('iframe')].find(x=>x.src.endsWith('/758-cross-a')); f.style.cssText=${JSON.stringify(value)} })()`,
+      )
+    }
+    try {
+      for (const [name, style] of [
+        [
+          'content-box-scaled',
+          'box-sizing:content-box;border:9px solid red;padding:11px;transform-origin:0 0;transform:translate(23px,17px) scale(1.2,1.35)',
+        ],
+        [
+          'border-box-scaled',
+          'box-sizing:border-box;border:3px solid red;padding:5px;transform-origin:0 0;transform:translate(19px,13px) scale(1.15,1.3)',
+        ],
+      ] as const) {
+        await geometryStyle(style)
+        labels = await requestDirect()
+        const selected = labels.find((target: any) => target.label === 'Child cross-a')
+        assert(selected, `${name} target missing from fresh snapshot`)
+        const before = await Promise.all(
+          [same, samePeer, crossA, crossB].map((frame) =>
+            frame.executeJavaScript('qaClicks.filter(event=>event.id==="action").length'),
+          ),
+        )
+        await pressLabel(selected.key)
+        await until(
+          async () =>
+            (await crossA.executeJavaScript(
+              'qaClicks.filter(event=>event.id==="action").length',
+            )) ===
+            before[2] + 1,
+          `${name} trusted click`,
+        )
+        assert.equal(
+          await crossA.executeJavaScript(
+            'qaClicks.filter(event=>event.id==="action").at(-1).trusted',
+          ),
+          true,
+          `${name} target click must be trusted`,
+        )
+        assert.deepEqual(
+          await Promise.all(
+            [same, samePeer, crossA, crossB].map((frame) =>
+              frame.executeJavaScript('qaClicks.filter(event=>event.id==="action").length'),
+            ),
+          ),
+          [before[0], before[1], before[2] + 1, before[3]],
+        )
+        hintMark(`child-frame-${name}-trusted-target-and-peer-isolation`)
+      }
+    } finally {
+      await geometryStyle('')
+    }
+    const assertRecovered = async (name: string) => {
+      labels = await requestDirect()
+      const target = labels.find((item: any) => item.label === 'Child cross-a')
+      assert(target, `${name} recovery needs a fresh target`)
+      const before = await Promise.all(
+        [same, samePeer, crossA, crossB].map((frame) =>
+          frame.executeJavaScript('qaClicks.filter(event=>event.id==="action").length'),
+        ),
+      )
+      await pressLabel(target.key)
+      await until(
+        async () =>
+          (await crossA.executeJavaScript('qaClicks.filter(event=>event.id==="action").length')) ===
+          before[2] + 1,
+        `${name} recovery trusted click`,
+      )
+      assert.equal(
+        await crossA.executeJavaScript(
+          'qaClicks.filter(event=>event.id==="action").at(-1).trusted',
+        ),
+        true,
+      )
+      assert.deepEqual(
+        await Promise.all(
+          [same, samePeer, crossA, crossB].map((frame) =>
+            frame.executeJavaScript('qaClicks.filter(event=>event.id==="action").length'),
+          ),
+        ),
+        [before[0], before[1], before[2] + 1, before[3]],
+      )
+      hintMark(`child-frame-${name}-recovery-trusted-click-peer-isolation`)
+    }
+    try {
+      await pageEval(
+        `(() => {const f=[...document.querySelectorAll('iframe')].find(x=>x.src.endsWith('/758-cross-a'));const p=f.parentElement;p.dataset.qaClip='1';p.style.cssText='height:1px;overflow:hidden'})()`,
+      )
+      labels = await requestDirect()
+      assert(
+        !labels.some((target: any) => target.label === 'Child cross-a'),
+        'clipped child target must be absent',
+      )
+      hintMark('child-frame-ancestor-overflow-clipping-target-absent')
+    } finally {
+      await pageEval(
+        `(() => {const p=document.querySelector('[data-qa-clip]');if(p){p.style.cssText='';delete p.dataset.qaClip}})()`,
+      )
+    }
+    await assertRecovered('ancestor-overflow-clipping')
+    try {
+      await pageEval(
+        `(() => {const f=[...document.querySelectorAll('iframe')].find(x=>x.src.endsWith('/758-cross-a'));const r=f.getBoundingClientRect();const o=document.createElement('div');o.dataset.qaOcclusion='1';o.style.cssText='position:fixed;z-index:2147483647;pointer-events:auto;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';document.body.append(o)})()`,
+      )
+      labels = await requestDirect()
+      assert(
+        !labels.some((target: any) => target.label === 'Child cross-a'),
+        'occluded child target must be absent',
+      )
+      hintMark('child-frame-page-overlay-occlusion-target-absent')
+    } finally {
+      await pageEval(`document.querySelector('[data-qa-occlusion]')?.remove()`)
+    }
+    await assertRecovered('page-overlay-occlusion')
+    try {
+      await geometryStyle('transform-origin:0 0;transform:rotate(12deg) skewX(8deg)')
+      labels = await requestDirect()
+      assert(
+        !labels.some((target: any) => target.label === 'Child cross-a'),
+        'unsupported transform target must be absent',
+      )
+      hintMark('child-frame-unsupported-iframe-transform-target-absent')
+    } finally {
+      await geometryStyle('')
+    }
+    await assertRecovered('unsupported-iframe-transform')
     const nested = crossA.frames.find((frame) => frame.url.endsWith('/758-nested'))
     assert(nested, 'cross-origin child did not create its nested frame')
     await until(
@@ -1167,6 +1366,121 @@
       writeFileSync(join(evidence, `child-hints-${theme}.png`), image.toPNG())
       await pageNativePress('Escape')
     }
+    const delayedOwnershipCases = [
+      {
+        name: 'layout-translation',
+        invalidate: async () => {
+          await geometryStyle('transform:translate(31px,19px)')
+          await until(async () => (await hostHintCount()) === 0, 'translated child retires hints')
+          await geometryStyle('')
+        },
+      },
+      {
+        name: 'page-zoom',
+        invalidate: async () => {
+          page.setZoomFactor(1.25)
+          await until(async () => (await hostHintCount()) === 0, 'zoom retires child hints')
+          page.setZoomFactor(1)
+        },
+      },
+      {
+        name: 'hide-return',
+        invalidate: async () => {
+          await ui('qa.setVisible(false)')
+          await until(() => win.contentView.children.length === 0, 'child view hidden')
+          await ui('qa.setVisible(true)')
+          await until(() => win.contentView.children.length === 1, 'child view returned')
+        },
+      },
+      {
+        name: 'displayed-a-b-a',
+        invalidate: async () => {
+          host.setDisplayed('B')
+          await ui('qa.setRemote("B")')
+          host.setDisplayed('A')
+          await ui('qa.setRemote("A")')
+          await until(() => win.contentView.children.length === 1, 'child view after A-B-A')
+        },
+      },
+      {
+        name: 'child-navigation',
+        invalidate: async () => {
+          const previousDocument = await crossA.executeJavaScript('qaDocument')
+          await pageEval(
+            `(() => {const old=[...document.querySelectorAll('iframe')].find(f=>f.src.endsWith('/758-cross-a'));old.replaceWith(old.cloneNode(true))})()`,
+          )
+          await until(async () => {
+            const fresh = direct().find((frame) => frame.url.endsWith('/758-cross-a'))
+            if (!fresh || fresh === crossA) return false
+            const document = await fresh
+              .executeJavaScript('window.qaDocument')
+              .catch(() => undefined)
+            if (!document || document === previousDocument) return false
+            crossA = fresh
+            return true
+          }, 'replacement child document identity')
+        },
+      },
+    ] as const
+    for (const scenario of delayedOwnershipCases) {
+      labels = await requestDirect()
+      const selected = labels.find((target: any) => target.label === 'Child cross-a')!
+      let release!: () => void
+      let entered!: () => void
+      const gateEntered = new Promise<void>((resolve) => (entered = resolve))
+      let settle!: (outcome: { ok: boolean; value?: unknown }) => void
+      const settled = new Promise<{ ok: boolean; value?: unknown }>((resolve) => {
+        settle = resolve
+      })
+      hintActivationGate = {
+        wait: new Promise<void>((resolve) => (release = resolve)),
+        entered,
+        settled: settle,
+      }
+      let countsBefore = await Promise.all(
+        [same, samePeer, crossA, crossB].map((frame) =>
+          frame.executeJavaScript('qaClicks.filter(event=>event.id===\"action\").length'),
+        ),
+      )
+      try {
+        const activation = pressLabel(selected.key)
+        await gateEntered
+        await scenario.invalidate()
+        if (scenario.name === 'child-navigation')
+          countsBefore = [countsBefore[0], countsBefore[1], 0, countsBefore[3]]
+        release()
+        await activation
+        const outcome = await settled
+        assert(
+          !outcome.ok || outcome.value === false,
+          `${scenario.name} must refuse the retired activation`,
+        )
+      } finally {
+        hintActivationGate = undefined
+        release()
+      }
+      await until(async () => (await hostHintCount()) === 0, `${scenario.name} retires labels`)
+      assert.deepEqual(
+        await Promise.all(
+          [same, samePeer, crossA, crossB].map((frame) =>
+            frame.executeJavaScript('qaClicks.filter(event=>event.id===\"action\").length'),
+          ),
+        ),
+        countsBefore,
+        `${scenario.name} must not activate a retired child or sibling`,
+      )
+      hintMark(`direct-child-delayed-${scenario.name}-activation-retired`)
+      if (scenario.name === 'child-navigation') {
+        // Refresh the frame handle: navigation retains the WebContents but changes
+        // the document that owns the activation target.
+        await until(
+          async () => !!(await crossA.executeJavaScript('document.querySelector("#action")')),
+          'replacement child action ready',
+        )
+      }
+      await assertRecovered(scenario.name)
+    }
+
     // Cancel while the capability is held, before any native pointer input.
     labels = await requestDirect()
     const delayed = labels.find((target: any) => target.label === 'Child cross-a')!
@@ -1201,7 +1515,7 @@
 
     const childClicks = () =>
       crossA.executeJavaScript('qaClicks.filter(event=>event.id==="action")')
-    const clickChild = async () => {
+    async function clickChild() {
       labels = await requestDirect()
       const chosen = labels.find((target: any) => target.label === 'Child cross-a')!
       const before = (await childClicks()).length
@@ -1290,6 +1604,9 @@
           'hints-page-dark.png',
           'hints-shell-light.png',
           'hints-shell-dark.png',
+          ...(process.env.HOLI_758_CHILD_HINTS === '1'
+            ? ['child-hints-light.png', 'child-hints-dark.png']
+            : []),
         ],
         interactionFrames: hintFrame,
         captureWarnings,

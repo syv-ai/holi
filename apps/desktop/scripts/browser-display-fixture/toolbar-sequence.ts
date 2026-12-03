@@ -8,7 +8,13 @@
   })
   // Native-fixture-only delay at this adapter's UI capability seam. It cannot
   // evaluate renderer/guest code and does not exist in the production app.
-  let hintActivationGate: { wait: Promise<void>; entered(): void } | undefined
+  let hintActivationGate:
+    | {
+        wait: Promise<void>
+        entered(): void
+        settled?(outcome: { ok: boolean; value?: unknown }): void
+      }
+    | undefined
   const hintUiCalls: { name: string; params: any }[] = []
   const hintSnapshots: any[] = []
   const hintPresentations: { params: any; result: unknown }[] = []
@@ -18,12 +24,13 @@
     const { remote, name, paramsJson } = op.input
     assert(name.startsWith('browser.'))
     assert(['A', 'B'].includes(remote))
+    const activationGate = name === 'browser.hints-activate' ? hintActivationGate : undefined
     try {
       if (name.startsWith('browser.hints-')) {
         hintUiCalls.push({ name, params: paramsJson ? JSON.parse(paramsJson) : undefined })
-        if (name === 'browser.hints-activate' && hintActivationGate) {
-          hintActivationGate.entered()
-          await hintActivationGate.wait
+        if (activationGate) {
+          activationGate.entered()
+          await activationGate.wait
         }
       }
       const result = await registry.run(
@@ -44,8 +51,10 @@
       if (name === 'browser.hints-discover' && result.value) hintSnapshots.push(result.value)
       if (name === 'browser.hints-present')
         hintPresentations.push({ params: JSON.parse(paramsJson), result: result.value })
+      activationGate?.settled?.({ ok: true, value: result.value })
       return { ok: true, data: result.value }
     } catch (error) {
+      activationGate?.settled?.({ ok: false })
       return { ok: false, message: String(error) }
     }
   })

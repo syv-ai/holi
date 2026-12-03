@@ -32,9 +32,9 @@ export type Trigger =
    *  due moment has passed. */
   | { source: 'task'; when: 'due' | 'overdue'; before: number }
   /** `before` minutes before each timed event on the vault's calendars. */
-  | { source: 'calendar'; before: number }
+  | { source: 'calendar'; before: number; account?: string }
   /** A new message, not one of yours, in a thread the Gmail `query` finds. */
-  | { source: 'mail'; query: string }
+  | { source: 'mail'; query: string; account?: string }
 
 /** The longest lead a trigger may name: a day. The sources publish no
  *  further ahead. */
@@ -45,6 +45,7 @@ export type TriggersParse = { ok: true; triggers: Trigger[] } | { ok: false; err
 /** One line of text fit for an identifier: no line breaks, not empty. */
 const oneLine = (v: unknown): v is string =>
   typeof v === 'string' && v.trim() !== '' && !/[\n\r]/.test(v)
+const validAccount = (v: unknown): v is string => oneLine(v) && !/[\u0000-\u001f\u007f]/.test(v)
 
 function lead(v: unknown, what: string): number | string {
   if (v === undefined) return 0
@@ -67,8 +68,8 @@ function parseOne(raw: unknown): Trigger | string {
   const allowed: Record<TriggerSource, string[]> = {
     file: ['file', 'changed'],
     task: ['task', 'before'],
-    calendar: ['calendar'],
-    mail: ['mail'],
+    calendar: ['calendar', 'account'],
+    mail: ['mail', 'account'],
   }
   const extra = Object.keys(item).find((k) => !allowed[source].includes(k))
   if (extra !== undefined) return `${source}: unknown key \`${extra}\``
@@ -95,12 +96,22 @@ function parseOne(raw: unknown): Trigger | string {
     case 'calendar': {
       const before = lead(item['calendar'], 'calendar')
       if (typeof before === 'string') return 'calendar: minutes before the event, like `30`'
-      return { source, before }
+      const account = item['account']
+      if (account !== undefined && !validAccount(account))
+        return 'calendar: `account` is a connection id'
+      return { source, before, ...(typeof account === 'string' ? { account: account.trim() } : {}) }
     }
     case 'mail': {
       const query = item['mail']
       if (!oneLine(query)) return 'mail: a Gmail search, like `from:@acme.com`'
-      return { source, query: query.trim() }
+      const account = item['account']
+      if (account !== undefined && !validAccount(account))
+        return 'mail: `account` is a connection id'
+      return {
+        source,
+        query: query.trim(),
+        ...(typeof account === 'string' ? { account: account.trim() } : {}),
+      }
     }
   }
 }
@@ -115,9 +126,9 @@ export function triggerYaml(t: Trigger): Record<string, string | number | boolea
     case 'task':
       return t.when === 'due' && t.before > 0 ? { task: 'due', before: t.before } : { task: t.when }
     case 'calendar':
-      return { calendar: t.before }
+      return { calendar: t.before, ...(t.account ? { account: t.account } : {}) }
     case 'mail':
-      return { mail: t.query }
+      return { mail: t.query, ...(t.account ? { account: t.account } : {}) }
   }
 }
 
@@ -196,21 +207,19 @@ export function matchesGlob(glob: string, path: string): boolean {
  * with nothing listening does no work (Google polls nothing).
  */
 export type VaultEvent =
+  | { type: 'happened'; source: 'file'; kind: 'added' | 'changed'; id: string; version: string }
   | {
       type: 'happened'
-      source: 'file' | 'mail'
-      /** `added`/`changed` for a file, `new` for mail. */
-      kind: 'added' | 'changed' | 'new'
-      /** The file's path; the thread's id. */
+      source: 'mail'
+      kind: 'new'
       id: string
       version: string
-      /** A mail's query, which is what a trigger matches on. */
-      query?: string
-      /** A mail's sender address. The router names it only when it passes a
-       *  strict address check. */
-      from?: string
+      query: string
+      account: string
+      from: string
     }
-  | { type: 'upcoming'; source: 'task' | 'calendar'; moments: Moment[] }
+  | { type: 'upcoming'; source: 'task'; moments: Moment[] }
+  | { type: 'upcoming'; source: 'calendar'; account: string; moments: Moment[] | null }
   | { type: 'interest'; interest: TriggerInterest }
 
 /**
@@ -224,29 +233,46 @@ export interface Moment {
   kind: 'due' | 'overdue' | 'starts'
   /** ISO instant. */
   at: string
+  account?: string
 }
 
 /** What the approved schedules listen for, so a source does only that work. */
 export interface TriggerInterest {
   task: boolean
-  calendar: boolean
-  /** The Gmail queries to watch. */
-  mail: string[]
+  calendar: string[]
+  mail: Array<{ account: string; query: string }>
 }
 
-export const NO_INTEREST: TriggerInterest = { task: false, calendar: false, mail: [] }
+export const NO_INTEREST: TriggerInterest = { task: false, calendar: [], mail: [] }
+
+/** Explain why a Google trigger cannot be activated with the vault's connections. */
+export function triggerAccountError(
+  trigger: Trigger,
+  ownedIds: ReadonlySet<string>,
+): string | null {
+  if (trigger.source !== 'mail' && trigger.source !== 'calendar') return null
+  if (!trigger.account) return `${trigger.source} trigger needs a selected Google connection`
+  return ownedIds.has(trigger.account) ? null : `${trigger.source} Google connection is unavailable`
+}
 
 /** What a set of schedules' triggers listen for, together. */
 export function interestOf(triggers: readonly Trigger[]): TriggerInterest {
-  const mail = new Set<string>()
+  const mail = new Map<string, { account: string; query: string }>()
+  const calendar = new Set<string>()
   let task = false
-  let calendar = false
   for (const t of triggers) {
     if (t.source === 'task') task = true
-    else if (t.source === 'calendar') calendar = true
-    else if (t.source === 'mail') mail.add(t.query)
+    else if (t.source === 'calendar' && t.account) calendar.add(t.account)
+    else if (t.source === 'mail' && t.account)
+      mail.set(`${t.account}\u0000${t.query}`, { account: t.account, query: t.query })
   }
-  return { task, calendar, mail: [...mail].sort() }
+  return {
+    task,
+    calendar: [...calendar].sort(),
+    mail: [...mail.values()].sort(
+      (a, b) => a.account.localeCompare(b.account) || a.query.localeCompare(b.query),
+    ),
+  }
 }
 
 /** Whether `event` is something `t` fires on. Moments are `upcoming`, and the
@@ -258,7 +284,8 @@ export function triggerHears(t: Trigger, event: VaultEvent & { type: 'happened' 
       matchesGlob(t.glob, event.id)
     )
   }
-  if (t.source === 'mail' && event.source === 'mail') return event.query === t.query
+  if (t.source === 'mail' && event.source === 'mail')
+    return event.account === t.account && event.query === t.query
   return false
 }
 
@@ -273,6 +300,12 @@ export function momentFireAt(
   if (t.source === 'task' && source === 'task' && t.when === moment.kind) {
     return at - t.before * 60_000
   }
-  if (t.source === 'calendar' && source === 'calendar') return at - t.before * 60_000
+  if (
+    t.source === 'calendar' &&
+    source === 'calendar' &&
+    t.account !== undefined &&
+    t.account === moment.account
+  )
+    return at - t.before * 60_000
   return null
 }
