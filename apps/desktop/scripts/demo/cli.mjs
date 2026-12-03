@@ -12,8 +12,8 @@
  * `attach` posts a video as a comment on one pull request, re-encoded first
  * when it is over GitHub's 10 MB limit.
  *
- * Needs the system ffmpeg (Playwright's own cannot decode VP9) and, for
- * attach, gh 2.99 or newer.
+ * Recording installs Playwright's ffmpeg if needed. Frame extraction and
+ * re-encoding require system ffmpeg; attach also needs gh 2.99 or newer.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
@@ -75,6 +75,10 @@ function record(argv) {
     if (built !== 0) process.exit(built)
   }
   const playwright = createRequire(join(DESKTOP, 'package.json')).resolve('@playwright/test/cli')
+  const ffmpeg = run(process.execPath, [playwright, 'install', 'ffmpeg'], {
+    cwd: DESKTOP,
+  })
+  if (ffmpeg !== 0) fail('Could not install Playwright ffmpeg for demo recording')
   const status = run(
     process.execPath,
     [playwright, 'test', '--config', 'playwright.demo.config.ts'],
@@ -141,6 +145,12 @@ function attach(argv) {
     console.log(
       `${megabytes(statSync(video).size)} is over GitHub's limit; re-encoding to ${smaller}`,
     )
+    const seconds = duration(video)
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      fail(`Could not determine a finite positive duration for ${video}`)
+    }
+    // Leave room beneath GitHub's 10 MB limit for container overhead.
+    const bitrate = Math.floor((ATTACH_LIMIT * 0.9 * 8) / seconds)
     const status = run('ffmpeg', [
       '-v',
       'error',
@@ -152,11 +162,14 @@ function attach(argv) {
       '-c:v',
       'libvpx-vp9',
       '-b:v',
-      '1200k',
+      `${bitrate}`,
       '-an',
       smaller,
     ])
     if (status !== 0) fail('ffmpeg could not re-encode the video')
+    if (statSync(smaller).size > ATTACH_LIMIT) {
+      fail(`Re-encoded video is still over GitHub's 10 MB limit: ${smaller}`)
+    }
     video = smaller
   }
   const args = ['pr', 'comment', pr, '--attach', video]
