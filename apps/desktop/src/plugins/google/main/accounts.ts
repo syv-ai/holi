@@ -594,12 +594,14 @@ export async function createGoogleAccounts(
               // durable mappings before any replacement authorization publishes.
               for (const [owner, selected] of Object.entries(mappings)) {
                 const oldClient = issuingClient(oldAuth, owner)
-                if (
-                  selected === oldAuth.sub ||
-                  selected === googleConnectionId(owner, oldClient.id, oldAuth.sub)
-                ) {
-                  await deps.vaults.unlinkVault(owner)
-                  connections.delete(owner)
+                for (const member of selected.accounts) {
+                  if (
+                    member === oldAuth.sub ||
+                    member === googleConnectionId(owner, oldClient.id, oldAuth.sub)
+                  ) {
+                    await deps.vaults.unlinkConnection(owner, member)
+                    connections.delete(member)
+                  }
                 }
               }
               delete base[oldGrant]
@@ -620,9 +622,11 @@ export async function createGoogleAccounts(
                 issuingClients: {
                   ...prior?.issuingClients,
                   ...Object.fromEntries(
-                    [...connections].flatMap(([owner, connection]) =>
-                      owner !== remote && connection.grant === sub && prior !== undefined
-                        ? [[owner, issuingClient(prior, owner)]]
+                    [...connections.values()].flatMap((connection) =>
+                      connection.remote !== remote &&
+                      connection.grant === sub &&
+                      prior !== undefined
+                        ? [[connection.remote, issuingClient(prior, connection.remote)]]
                         : [],
                     ),
                   ),
@@ -788,8 +792,8 @@ export async function createGoogleAccounts(
     },
 
     async removeAccount(remote, id) {
-      const connection = connections.get(remote)
-      if (!connection || connection.id !== id)
+      const connection = connections.get(id)
+      if (!connection || connection.remote !== remote)
         throw new Error('that Google connection does not belong to this vault')
       await unlinkVault(remote, id)
       if (![...connections.values()].some((other) => other.grant === connection.grant))
