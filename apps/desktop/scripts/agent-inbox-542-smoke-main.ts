@@ -158,16 +158,8 @@ async function run() {
   const open = agentCapabilities({
     liveRemote: () => active?.remote ?? null,
     presentationLease: () => {
-      const remote = active?.remote
-      const context = remote ? contexts.get(remote) : undefined
-      return () =>
-        Boolean(
-          remote &&
-          context &&
-          active?.remote === remote &&
-          contexts.get(remote) === context &&
-          !win.isDestroyed(),
-        )
+      const displayed = active
+      return () => Boolean(displayed && active === displayed && !win.isDestroyed())
     },
     sessions: {
       open: async (args: { attach?: string }) => {
