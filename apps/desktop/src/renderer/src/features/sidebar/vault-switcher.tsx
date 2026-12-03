@@ -119,9 +119,7 @@ export function VaultSwitcher({ onAddVault }: { onAddVault: () => void }) {
               <DropdownMenuItem onClick={onAddVault}>
                 <div className="flex flex-col items-start">
                   <span className="text-sm">New vault</span>
-                  <span className="text-muted-foreground ml-auto text-xs">
-                    Start one, or join your team's.
-                  </span>
+                  <span className="type-caption ml-auto">Start one, or join your team's.</span>
                 </div>
               </DropdownMenuItem>
             </DropdownMenuGroup>

@@ -65,7 +65,7 @@ export function PastMeetings(): React.JSX.Element {
   }
   return (
     <section aria-label="Past meetings" className="flex flex-col gap-1">
-      <h2 className="px-2 text-xs font-medium text-muted-foreground">Meetings</h2>
+      <h2 className="px-2 type-eyebrow">Meetings</h2>
       <ul className="flex flex-col divide-y divide-divider">
         {meetings.map((m) => (
           <li key={m.id} className="group/meeting flex items-center gap-1">
@@ -86,10 +86,10 @@ export function PastMeetings(): React.JSX.Element {
                     {PHASE_BADGE[m.phase]}
                   </Badge>
                 )}
-                <span className="text-xs text-muted-foreground tabular-nums">
+                <span className="type-caption tabular-nums">
                   {m.cards} {m.cards === 1 ? TASK_NAME : TASKS_NAME}
                 </span>
-                <span className="text-xs text-muted-foreground tabular-nums">
+                <span className="type-caption tabular-nums">
                   {stamp.format(new Date(m.startedAt))}
                 </span>
               </Button>

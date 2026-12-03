@@ -89,9 +89,7 @@ function GroupCell({
       <GroupExpandButton label={row.status.name} expanded={expanded} onToggle={onToggle} />
       <StatusIcon status={row.status} className="size-4" />
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="text-foreground shrink-0 truncate text-sm font-medium">
-          {row.status.name}
-        </span>
+        <span className="type-body shrink-0 truncate font-medium">{row.status.name}</span>
         <Badge variant="secondary" className="shrink-0 tabular-nums">
           {count}
         </Badge>

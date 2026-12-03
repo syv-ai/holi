@@ -456,7 +456,7 @@ function TerminalTab({ visible }: { visible: boolean }) {
           onRetry={() => void create()}
         />
       ) : (
-        <div role="status" className="text-muted-foreground px-4 py-3 text-xs">
+        <div role="status" className="type-caption px-4 py-3">
           Starting a shell…
         </div>
       )}

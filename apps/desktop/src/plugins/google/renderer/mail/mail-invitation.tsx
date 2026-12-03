@@ -86,7 +86,7 @@ function InvitationScope({
       <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
         {loading && (
           <div role="status" className="flex flex-col gap-2">
-            <p className="text-muted-foreground text-sm">Checking the Google connection…</p>
+            <p className="type-label">Checking the Google connection…</p>
             <Skeleton className="h-5 w-1/2" />
           </div>
         )}
@@ -287,23 +287,23 @@ function InvitationCard({
         )}
       </div>
       {action === 'opening' && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           Checking invitation link…
         </p>
       )}
       {isInvitation && differingSent && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           Gmail Sent: {responseBadges[differingSent].label}. This reply differs from the answer
           recorded in Calendar.
         </p>
       )}
       {status !== null && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           {status}
         </p>
       )}
       {isInvitation && !canRespond && reason !== null && reason !== status && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           {reason}
         </p>
       )}
@@ -361,7 +361,7 @@ function InvitationLink({
   if (!conference && !event) {
     return (
       <>
-        <p id={hostId} className="min-w-0 text-sm text-muted-foreground wrap-anywhere">
+        <p id={hostId} className="min-w-0 type-label wrap-anywhere">
           Destination: <bdi dir="ltr">{host}</bdi>
         </p>
         <Button

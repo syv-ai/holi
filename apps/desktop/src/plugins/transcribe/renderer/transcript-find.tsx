@@ -82,7 +82,7 @@ export function TranscriptFind({
           />
           {find !== '' && (
             <InputGroupAddon align="inline-end">
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="type-caption tabular-nums">
                 {matches === 1 ? '1 line' : `${matches} lines`}
               </span>
             </InputGroupAddon>

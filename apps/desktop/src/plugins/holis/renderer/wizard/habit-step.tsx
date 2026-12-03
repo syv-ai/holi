@@ -94,9 +94,7 @@ export function HabitStep({
               </SelectContent>
             </Select>
             {next !== null && (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                Next: {nextLabel.format(next)}
-              </span>
+              <span className="type-caption tabular-nums">Next: {nextLabel.format(next)}</span>
             )}
           </div>
           <FormField label="What it does each time" required>
@@ -118,7 +116,7 @@ export function HabitStep({
           </Alert>
         </>
       ) : (
-        <p className="text-sm text-pretty text-muted-foreground">
+        <p className="type-label text-pretty">
           No habit: it works when someone sends it a document. You can add habits later from its
           page.
         </p>

@@ -25,7 +25,7 @@ export const draftOf = (card: Card): CardDraft => ({
 })
 
 const Heading = ({ children }: { children: React.ReactNode }) => (
-  <h3 className="text-xs font-medium text-muted-foreground">{children}</h3>
+  <h3 className="type-eyebrow">{children}</h3>
 )
 
 /** A list of text, each item edited, added or removed in place. */

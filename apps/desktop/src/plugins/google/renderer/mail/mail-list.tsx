@@ -195,9 +195,7 @@ function MailItem({
               {thread.from.name}
             </span>
             {thread.messageCount > 1 && (
-              <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                {thread.messageCount}
-              </span>
+              <span className="type-caption shrink-0 tabular-nums">{thread.messageCount}</span>
             )}
           </div>
 
@@ -271,9 +269,7 @@ function MailItem({
         {/* Preview, with Gmail's tab and the person's own labels at its end:
             one line a badge's height, so every card is as tall as the next. */}
         <div className="flex h-5 min-w-0 items-center gap-2">
-          <p className="text-muted-foreground min-w-0 flex-1 truncate text-xs leading-snug">
-            {thread.snippet}
-          </p>
+          <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
           {(chip !== null || thread.labels.length > 0) && (
             <div className="flex max-w-1/2 shrink-0 items-center gap-1 overflow-hidden">
               {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
@@ -311,20 +307,18 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="mb-1 flex items-center justify-between gap-1">
-          <span className="text-foreground truncate text-sm leading-tight font-medium">
-            {recipients(draft)}
-          </span>
-          <span className="text-muted-foreground shrink-0 text-xs whitespace-nowrap tabular-nums">
+          <span className="type-body truncate leading-tight font-medium">{recipients(draft)}</span>
+          <span className="type-caption shrink-0 whitespace-nowrap tabular-nums">
             {listStamp(draft.date)}
           </span>
         </div>
         <div className="mb-1 grid">
-          <p className="text-foreground min-w-0 truncate text-xs leading-tight">
+          <p className="text-foreground min-w-0 truncate type-caption leading-tight">
             {draft.subject === '' ? '(no subject)' : draft.subject}
           </p>
         </div>
         <div className="mb-1 grid">
-          <p className="text-muted-foreground truncate text-xs leading-snug">{draft.snippet}</p>
+          <p className="type-caption truncate leading-snug">{draft.snippet}</p>
         </div>
       </div>
     </MailRow>
@@ -751,9 +745,7 @@ export function MailList({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" size="roomy">
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel className="text-muted-foreground text-xs">
-                    Gmail tab
-                  </DropdownMenuLabel>
+                  <DropdownMenuLabel className="type-caption">Gmail tab</DropdownMenuLabel>
                   <DropdownMenuRadioGroup
                     value={mail.category ?? 'all'}
                     onValueChange={(value) =>
@@ -780,9 +772,7 @@ export function MailList({
                         >
                           {category.label}
                           {shown !== null && shown !== 0 && (
-                            <span className="text-muted-foreground ml-auto text-xs tabular-nums">
-                              {shown}
-                            </span>
+                            <span className="type-caption ml-auto tabular-nums">{shown}</span>
                           )}
                         </DropdownMenuRadioItem>
                       )

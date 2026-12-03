@@ -675,7 +675,7 @@ export function EventAttachments({
         </h3>
         {data?.canAttach && (
           <div className="flex items-center gap-2">
-            <span className="text-muted-foreground text-xs">Up to 5 MB (5,000,000 bytes)</span>
+            <span className="type-caption">Up to 5 MB (5,000,000 bytes)</span>
             <Button
               type="button"
               variant="outline"
@@ -770,7 +770,7 @@ export function EventAttachments({
           </EmptyState>
         ))}
       {localBusy && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           {recovery?.pending === 'local-choose'
             ? 'Choose a file…'
             : recovery?.pending === 'local-check'
@@ -862,22 +862,18 @@ export function EventAttachments({
         </Button>
       )}
       {data?.canAttach && slots === 0 && (
-        <p className="text-muted-foreground text-xs">
-          This event has no remaining attachment slots.
-        </p>
+        <p className="type-caption">This event has no remaining attachment slots.</p>
       )}
       {data?.canAttach === false && (
-        <p className="text-muted-foreground text-xs">
-          {data.reason ?? 'You can’t add files to this event.'}
-        </p>
+        <p className="type-caption">{data.reason ?? 'You can’t add files to this event.'}</p>
       )}
       {busy && !dialog && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           Waiting for Google to confirm attachments and guest access…
         </p>
       )}
       {checking && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           Checking guest access without sharing or emailing guests…
         </p>
       )}
@@ -1024,7 +1020,7 @@ function AttachmentRow({
         name
       )}
       {hasUnidentifiedLink(attachment) && (
-        <p className="text-muted-foreground text-xs">
+        <p className="type-caption">
           Calendar did not provide a Drive file ID for this link. Holi can’t check guest access to
           it.
         </p>

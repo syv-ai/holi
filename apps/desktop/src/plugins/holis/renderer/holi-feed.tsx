@@ -85,7 +85,7 @@ function Entry({
         focused && 'bg-foreground/[0.03]',
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 type-caption">
         <span className="min-w-0 truncate font-mono text-foreground/85">{run.path}</span>
         <span className="tabular-nums">{stamp.format(new Date(run.at))}</span>
         <span className="tabular-nums">· {relativeAge(new Date(run.at).getTime(), now)}</span>
@@ -168,7 +168,7 @@ function Quiet({
       <Button
         variant="ghost"
         size="lg"
-        className="w-full justify-start text-xs font-normal text-muted-foreground hover:bg-foreground/5"
+        className="w-full justify-start type-caption font-normal hover:bg-foreground/5"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
@@ -266,7 +266,7 @@ export function HoliFeed({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-holi-feed={holi.id}>
       {loadError && (
-        <div className="flex items-center gap-2 px-6 py-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 px-6 py-2 type-caption">
           Could not read what its runs changed.
           <Button size="xs" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
             Retry

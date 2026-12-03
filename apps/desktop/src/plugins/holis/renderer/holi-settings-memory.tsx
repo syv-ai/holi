@@ -51,7 +51,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+        <p className="min-w-0 flex-1 type-caption">
           What it has learned, one fact a line. Its runs add to it; nothing here is an instruction.
         </p>
         <IconButton label="Remember something" size="icon-xs" onClick={() => setAdding('')}>
@@ -82,7 +82,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
         />
       )}
       {lines.length === 0 && adding === null ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">Nothing remembered yet</p>
+        <p className="py-6 text-center type-label">Nothing remembered yet</p>
       ) : (
         <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain">
           {lines.map((line) => (
@@ -122,7 +122,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                     {line.text}
                   </span>
                   {line.date !== undefined && (
-                    <span className="text-xs text-muted-foreground tabular-nums">
+                    <span className="type-caption tabular-nums">
                       {line.date}
                       {line.until === undefined ? '' : ` · until ${line.until}`}
                     </span>
@@ -169,7 +169,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
             }
           />
         </div>
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span className="type-caption tabular-nums">
           {dropped > 0 ? `${dropped} lines not loading` : `${count} / ${MEMORY_MAX_LINES} lines`}
           {files.topics.length > 0 && ` · topics: ${files.topics.join(', ')}`}
         </span>

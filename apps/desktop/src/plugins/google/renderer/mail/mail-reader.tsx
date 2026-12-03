@@ -230,22 +230,18 @@ function MessageBlock({
             </Avatar>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex items-center gap-2">
-                <span className="text-foreground truncate text-sm font-semibold">
-                  {message.from.name}
-                </span>
+                <span className="type-body truncate font-semibold">{message.from.name}</span>
                 {message.from.email !== '' && (
-                  <span className="text-muted-foreground hidden truncate text-xs md:inline">
+                  <span className="type-caption hidden truncate md:inline">
                     {message.from.email}
                   </span>
                 )}
               </span>
               {!expanded && (
-                <span className="text-muted-foreground truncate text-xs">
-                  {message.body.slice(0, 200)}
-                </span>
+                <span className="type-caption truncate">{message.body.slice(0, 200)}</span>
               )}
             </span>
-            <span className="text-muted-foreground flex shrink-0 items-center gap-2 text-xs tabular-nums">
+            <span className="type-caption flex shrink-0 items-center gap-2 tabular-nums">
               {total > 1 && (
                 <span>
                   {position}/{total}

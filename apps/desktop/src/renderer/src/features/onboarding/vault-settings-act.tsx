@@ -144,7 +144,7 @@ function Row({
                         </Badge>
                       )}
                     </span>
-                    <span className="text-xs text-muted-foreground">{toggle.explanation}</span>
+                    <span className="type-caption">{toggle.explanation}</span>
                   </span>
                   <Switch
                     className="mt-0.5"
@@ -192,7 +192,7 @@ export function VaultSettingsAct({ settings, onChange }: Props) {
       </Frame>
       {/* Once for the act rather than under every row: the same answer to the
           same question, eight times over, was the loudest thing on screen. */}
-      <p className="text-xs text-muted-foreground">
+      <p className="type-caption">
         Change any of these later in Settings, or in{' '}
         <code className="font-mono">{SETTINGS_FILE}</code>.
       </p>
