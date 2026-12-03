@@ -24,10 +24,12 @@ import {
 import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import { googleCap } from '../google-cap'
 import { attachmentConsentNeeded, messageOf } from '../google-errors'
+import { useErrorToast } from '../use-error-toast'
 import {
   AttachmentOutcome,
   type AttachmentSubmission,
   type AttachmentAccessCheck,
+  FailedMark,
 } from './attachment-outcome'
 import { DriveFilesDialog, type DriveFileChoice } from './drive-files-dialog'
 
@@ -667,6 +669,23 @@ export function EventAttachments({
     }
   }
 
+  // A failed check is a moment, not a state of the event: it goes up as a toast
+  // (docs/ui-system.md, States), and the check control that failed turns
+  // destructive until it next succeeds.
+  const checkFiles = checkError && !filesToCheck.length ? checkError.files : filesToCheck
+  // The outcome holds the check control; without one the header does.
+  const outcomeShown = submission !== null || (accessCheck !== null && checkError === null)
+  useFailureToast('event-attachments-check', checkError?.cause ?? null, {
+    fallback: 'Google did not return the guest access result.',
+    retry: () => void check(checkFiles),
+    onOpenConnections,
+  })
+  useFailureToast('event-attachments-local-status', localStatusError, {
+    fallback: 'The saved upload status could not be read.',
+    retry: () => void checkLocal(),
+    onOpenConnections,
+  })
+
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -705,14 +724,15 @@ export function EventAttachments({
             Add from Drive
           </Button>
         )}
-        {!submission && !accessCheck && !checkError && filesToCheck.length > 0 && (
+        {!outcomeShown && checkFiles.length > 0 && (
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={!currentAccount || !canStart() || busy || checking}
-            onClick={() => void check(filesToCheck)}
+            onClick={() => void check(checkFiles)}
           >
+            {checkError && <FailedMark />}
             Check guest access
           </Button>
         )}
@@ -778,30 +798,6 @@ export function EventAttachments({
               : 'Working with the selected file…'}
         </p>
       )}
-      {localStatusError != null && (
-        <Alert variant="destructive">
-          <AlertTitle>Could not read the local upload status</AlertTitle>
-          <AlertDescription>
-            <p>{messageOf(localStatusError, 'The saved upload status could not be read.')}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!currentAccount || localBusy || !canStart()}
-                onClick={() => void checkLocal()}
-              >
-                Retry read-only check
-              </Button>
-              {attachmentConsentNeeded(localStatusError) && (
-                <Button type="button" size="sm" variant="outline" onClick={onOpenConnections}>
-                  Open Connections
-                </Button>
-              )}
-            </div>
-          </AlertDescription>
-        </Alert>
-      )}
       {localResult?.message && (
         <Alert variant={localResult.upload === 'unknown' ? 'destructive' : 'default'}>
           <AlertTitle>
@@ -836,6 +832,7 @@ export function EventAttachments({
                 disabled={!currentAccount || localBusy || !canStart()}
                 onClick={() => void checkLocal()}
               >
+                {localStatusError != null && <FailedMark />}
                 Check upload status (read-only)
               </Button>
             )}
@@ -881,40 +878,14 @@ export function EventAttachments({
           Checking guest access without sharing or emailing guests…
         </p>
       )}
-      {checkError && (
-        <Alert variant="destructive">
-          <AlertTitle>Could not check guest access</AlertTitle>
-          <AlertDescription>
-            <p>{messageOf(checkError.cause, 'Google did not return the guest access result.')}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!currentAccount || !canStart() || checking}
-                onClick={() => void check(filesToCheck.length ? filesToCheck : checkError.files)}
-              >
-                Retry check
-              </Button>
-              {attachmentConsentNeeded(checkError.cause) && (
-                <Button type="button" variant="outline" size="sm" onClick={onOpenConnections}>
-                  Open Connections
-                </Button>
-              )}
-            </div>
-          </AlertDescription>
-        </Alert>
-      )}
-      {(submission || (accessCheck && !checkError)) && (
+      {outcomeShown && (
         <AttachmentOutcome
           submission={submission}
           accessCheck={accessCheck}
           checkFailed={checkError !== null}
           calendar={calendar}
           canCheck={currentAccount && !recovery?.pending}
-          onCheck={
-            !checkError && filesToCheck.length > 0 ? () => void check(filesToCheck) : undefined
-          }
+          onCheck={checkFiles.length > 0 ? () => void check(checkFiles) : undefined}
           onRevise={
             canSubmit && slots > 0 && revisable.length > 0
               ? (button) => {
@@ -996,6 +967,36 @@ export function EventAttachments({
       )}
     </section>
   )
+}
+
+/**
+ * Raise a failed call as an error toast whose one action is its fix: Open
+ * Connections when Google needs consent, else Retry. A second failure with the
+ * same text raises it again, so a retry that failed never looks like nothing.
+ */
+function useFailureToast(
+  name: string,
+  error: unknown,
+  {
+    fallback,
+    retry,
+    onOpenConnections,
+  }: { fallback: string; retry: () => void; onOpenConnections: () => void },
+) {
+  const failed = error != null
+  const message = failed ? messageOf(error, fallback) : null
+  const show = useErrorToast(name, message, {
+    action:
+      failed && attachmentConsentNeeded(error)
+        ? { label: 'Open Connections', onClick: onOpenConnections }
+        : { label: 'Retry', onClick: retry },
+  })
+  const last = useRef({ error, message })
+  useEffect(() => {
+    const previous = last.current
+    last.current = { error, message }
+    if (failed && error !== previous.error && message === previous.message) show()
+  }, [failed, error, message, show])
 }
 
 const isWebLink = (url: string) => /^https?:\/\//i.test(url) && URL.canParse(url)
