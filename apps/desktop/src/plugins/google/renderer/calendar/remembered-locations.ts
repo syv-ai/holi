@@ -2,19 +2,24 @@
  * The places a person has given their new events, offered back when they make
  * the next one.
  *
- * Kept per Google account, since the places belong to that person's calendar,
- * and on this machine in `localStorage`: a list that grows with every event is
- * UI state, not vault content or a setting (`state/recents.ts` says why).
+ * Kept per vault and, within it, per Google account: a vault's Google
+ * connection shares nothing with another vault's, even when both are the same
+ * account. On this machine in `localStorage`: a list that grows with every
+ * event is UI state, not vault content or a setting (`state/recents.ts` says
+ * why).
  */
 import { useCallback, useMemo } from 'react'
-import { useAtom } from 'jotai'
+import { useAtom, useAtomValue } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
+import { activeRemoteAtom } from '@/plugin-api'
 
 /** Enough for the places someone goes, few enough to scan. */
 const CAP = 20
 
-const rememberedByAccountAtom = atomWithStorage<Record<string, readonly string[]>>(
-  'holi:calendar-locations',
+type ByAccount = Record<string, readonly string[]>
+
+const rememberedByVaultAtom = atomWithStorage<Record<string, ByAccount>>(
+  'holi:calendar-locations-by-vault',
   {},
 )
 
@@ -35,25 +40,33 @@ function distinct(places: readonly string[]): string[] {
 }
 
 /**
- * The account's remembered places, most recent first, then `seen` (places on
- * events already loaded) after them; and `remember`, which puts a place first.
+ * The places this vault remembers for the account, most recent first, then
+ * `seen` (places on events already loaded) after them; and `remember`, which
+ * puts a place first.
  */
 export function useRememberedLocations(sub: string | null, seen: readonly string[]) {
-  const [all, setAll] = useAtom(rememberedByAccountAtom)
-  const remembered = sub === null ? NONE : (all[sub] ?? NONE)
+  const remote = useAtomValue(activeRemoteAtom)
+  const [all, setAll] = useAtom(rememberedByVaultAtom)
+  const remembered = remote === null || sub === null ? NONE : (all[remote]?.[sub] ?? NONE)
   const remember = useCallback(
     (place: string) => {
-      if (sub === null || place.trim() === '') return
+      if (remote === null || sub === null || place.trim() === '') return
       try {
-        setAll((current) => ({
-          ...current,
-          [sub]: distinct([place, ...(current[sub] ?? NONE)]).slice(0, CAP),
-        }))
+        setAll((current) => {
+          const vault = current[remote] ?? {}
+          return {
+            ...current,
+            [remote]: {
+              ...vault,
+              [sub]: distinct([place, ...(vault[sub] ?? NONE)]).slice(0, CAP),
+            },
+          }
+        })
       } catch {
         // Location history is optional; a storage failure must not fail the event.
       }
     },
-    [sub, setAll],
+    [remote, sub, setAll],
   )
   const suggestions = useMemo(() => distinct([...remembered, ...seen]), [remembered, seen])
   return { suggestions, remember }
