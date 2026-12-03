@@ -66,13 +66,16 @@ type GoogleAccountBinding = {
 export interface GoogleAccountsManager {
   /** Only connections explicitly owned by this vault. */
   list(remote: string): ConnectedAccount[]
-  legacyConnection(remote: string): { accountSub: string; connectionId: string } | null
+  legacyConnection(
+    remote: string,
+    connectionId?: string,
+  ): { accountSub: string; connectionId: string } | null
   /** The session this vault should use, or null when it has never connected
    *  or the account it named is gone. Never throws: "not connected" is a
    *  state the UI already renders. */
-  sessionFor(remote: string): Promise<GoogleSession | null>
+  sessionFor(remote: string, connectionId?: string): Promise<GoogleSession | null>
   sessionForSub(sub: string): GoogleSession | null
-  bindingFor(remote: string): Promise<GoogleAccountBinding | null>
+  bindingFor(remote: string, connectionId?: string): Promise<GoogleAccountBinding | null>
   /** Full consent, then store the account **and** link it to `remote`. */
   connect(remote: string): Promise<LoopbackFlow>
   cancelConnect(remote: string): void
@@ -369,8 +372,9 @@ export async function createGoogleAccounts(
     return session
   }
 
-  const scopedSession = (remote: string): GoogleSession | null => {
+  const scopedSession = (remote: string, requestedId?: string): GoogleSession | null => {
     const connection = connections.get(remote)
+    if (requestedId !== undefined && connection?.id !== requestedId) return null
     if (!connection) return null
     const physical = physicalSession(connection.grant)
     if (!physical) return null
@@ -404,8 +408,9 @@ export async function createGoogleAccounts(
       const auth = connection && accounts[connection.grant]
       return usable(auth) && connection ? [{ sub: connection.id, email: auth.email }] : []
     },
-    legacyConnection(remote) {
+    legacyConnection(remote, connectionId) {
       const connection = connections.get(remote)
+      if (connectionId !== undefined && connection?.id !== connectionId) return null
       const auth = connection && accounts[connection.grant]
       return usable(auth) && auth.legacyVaults?.includes(remote) && connection
         ? { accountSub: auth.sub, connectionId: connection.id }
@@ -416,13 +421,14 @@ export async function createGoogleAccounts(
         if (connection.id === id) return scopedSession(remote)
       return null
     },
-    async sessionFor(remote) {
-      return scopedSession(remote)
+    async sessionFor(remote, connectionId) {
+      return scopedSession(remote, connectionId)
     },
 
-    async bindingFor(remote) {
-      const binding = await deps.vaults.bindingFor(remote)
+    async bindingFor(remote, connectionId) {
+      const binding = await deps.vaults.bindingFor(remote, connectionId)
       const connection = connections.get(remote)
+      if (connectionId !== undefined && connection?.id !== connectionId) return null
       if (
         binding.sub === null ||
         !connection ||
@@ -430,7 +436,7 @@ export async function createGoogleAccounts(
         !deps.vaults.isCurrentBinding(remote, binding)
       )
         return null
-      const session = scopedSession(remote)
+      const session = scopedSession(remote, connectionId)
       if (!session) return null
       const epoch = accountEpoch(connection.grant)
       return {
