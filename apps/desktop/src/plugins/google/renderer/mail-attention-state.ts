@@ -2,6 +2,7 @@ import { atom } from 'jotai'
 import type { PluginEventHandler, PluginStore } from '@/plugin-api'
 import type { MailAttentionSnapshot } from '../shared/types'
 import { googleCap } from './google-cap'
+import { selectedGoogleAccountIdAtom } from './account'
 
 interface AttentionState {
   remote: string | null
@@ -22,7 +23,9 @@ const mailAttentionStateAtom = atom<AttentionState>(EMPTY)
 /** A sidebar number is current only after a successful exact Gmail count. */
 export const mailUnreadAtom = atom((get): number | null => {
   const snapshot = get(mailAttentionStateAtom).snapshot
-  return snapshot?.status === 'fresh' ? snapshot.unreadThreads : null
+  const selected = get(selectedGoogleAccountIdAtom)
+  if (snapshot?.status !== 'fresh') return null
+  return selected === undefined || snapshot.accountSub === selected ? snapshot.unreadThreads : null
 })
 
 function isSnapshot(value: unknown): value is MailAttentionSnapshot {
