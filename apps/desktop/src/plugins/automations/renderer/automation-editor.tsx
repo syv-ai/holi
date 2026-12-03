@@ -89,8 +89,8 @@ function AllowPill({
           <ChevronDown className="size-3" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80">
-        <p className="text-xs text-muted-foreground">
+      <PopoverContent align="start" size="lg">
+        <p className="type-caption">
           Claude Code rules it may use without asking, one a line. Name the folders it writes:{' '}
           <code className="font-mono">Edit(tilbud/**)</code>, never a bare Edit. Everything else
           asks you.
@@ -255,7 +255,7 @@ export function AutomationEditor({
             </Button>
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 type-caption">
           <Switch
             size="sm"
             checked={draft.active}
@@ -330,7 +330,7 @@ export function AutomationEditor({
   const settings = (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-8 py-5 pb-10">
       <section aria-label="Triggers" className="flex flex-col gap-3">
-        <h2 className="px-1 text-xs font-medium text-muted-foreground">Triggers</h2>
+        <h2 className="px-1 type-eyebrow">Triggers</h2>
         <Frame stacked spacing="sm">
           {triggerCount > 0 && (
             <FramePanel>
@@ -401,12 +401,12 @@ export function AutomationEditor({
           </FramePanel>
         </Frame>
         {triggerCount === 0 && (
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className="px-1 type-caption">
             Add a trigger: an automation runs only when one comes due or happens.
           </p>
         )}
         {summary?.at !== undefined && (
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className="px-1 type-caption">
             Its file names one moment, {summary.at.replace('T', ' ')}; saving here replaces it with
             these triggers.
           </p>
@@ -414,7 +414,7 @@ export function AutomationEditor({
       </section>
 
       <section aria-label="Instructions" className="flex flex-col gap-3">
-        <h2 className="px-1 text-xs font-medium text-muted-foreground">Instructions</h2>
+        <h2 className="px-1 type-eyebrow">Instructions</h2>
         <Frame spacing="sm">
           <FramePanel flush className="flex flex-col">
             <Textarea
@@ -451,7 +451,7 @@ export function AutomationEditor({
             </div>
           </FramePanel>
         </Frame>
-        <p className="px-1 text-xs text-muted-foreground">
+        <p className="px-1 type-caption">
           Skills, @file references and built-in commands work here.
           {draft.holi !== undefined &&
             ' Its Holi adds its soul, its memory and its own rules to every run.'}
@@ -467,8 +467,8 @@ export function AutomationEditor({
             onClick={() => setAdvanced((v) => !v)}
           >
             <span className="flex flex-col gap-0.5 py-1">
-              <span className="text-sm font-medium text-foreground">Advanced</span>
-              <span className="text-xs text-muted-foreground">Catch-up window for missed runs</span>
+              <span className="type-body font-medium">Advanced</span>
+              <span className="type-caption">Catch-up window for missed runs</span>
             </span>
             <ChevronDown
               className={cn(
@@ -481,7 +481,7 @@ export function AutomationEditor({
             <div className="flex items-center justify-between gap-4 border-t border-divider px-(--frame-panel-px) py-3">
               <span className="flex flex-col gap-0.5">
                 <span className="text-sm font-medium">Missed runs</span>
-                <span className="text-xs text-muted-foreground">
+                <span className="type-caption">
                   How late a run this machine slept through may still start
                 </span>
               </span>

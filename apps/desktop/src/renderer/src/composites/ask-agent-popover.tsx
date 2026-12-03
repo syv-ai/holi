@@ -83,7 +83,7 @@ export function AskAgentPopover({
       <PopoverContent
         align="end"
         aria-label={label}
-        className="w-104"
+        size="xl"
         onOpenAutoFocus={(e) => {
           e.preventDefault()
           ;(e.currentTarget as HTMLElement).querySelector('textarea')?.focus()

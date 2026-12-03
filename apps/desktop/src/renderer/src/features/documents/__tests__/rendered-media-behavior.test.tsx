@@ -220,7 +220,8 @@ describe('rendered media inspection through the document editor', () => {
     await waitFor(() => expect(document.querySelector('[data-mermaid-diagram] svg')).toBeTruthy())
     await user.click(screen.getByRole('button', { name: 'Open Mermaid diagram' }))
     const dialog = await screen.findByRole('dialog')
-    const drawing = dialog.querySelector('svg')!
+    // The body's: the header holds the close button's glyph.
+    const drawing = dialog.querySelector('[data-slot="dialog-body"] svg')!
     expect(drawing).toBeTruthy()
     expect(drawing.hasAttribute('onload')).toBe(false)
     expect(drawing.querySelector('script,a,[href],[onload]')).toBeNull()

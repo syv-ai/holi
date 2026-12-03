@@ -119,7 +119,7 @@ export function RichTextHighlightPopover({ editor, state }: RichTextHighlightPop
       <PopoverContent
         align="start"
         aria-label="Highlight color"
-        className="w-auto"
+        size="fit"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           editor?.view.focus()

@@ -34,6 +34,15 @@ import { habitsCap } from './habits-cap'
 
 const AUTOMATIONS = 'automations'
 
+/** A habit's state: running on its clock, waiting for a new approval,
+ *  broken, or off. */
+const HABIT_STATUS_BADGE = {
+  on: { variant: 'success', label: 'Active' },
+  changed: { variant: 'warning', label: 'Changed' },
+  invalid: { variant: 'destructive', label: 'Invalid' },
+  off: { variant: 'secondary', label: 'Off' },
+} as const satisfies Record<HabitSummary['status'], { variant: string; label: string }>
+
 const nextLabel = new Intl.DateTimeFormat(undefined, {
   weekday: 'short',
   hour: '2-digit',
@@ -119,8 +128,8 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
             <Clock className="size-3.5 text-muted-foreground" />
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-medium text-foreground">{h.name}</span>
-            <span className="truncate text-xs text-muted-foreground">
+            <span className="truncate type-body font-medium">{h.name}</span>
+            <span className="truncate type-caption">
               {h.error ??
                 [
                   h.when,
@@ -130,14 +139,8 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
                   .join(' · ')}
             </span>
           </span>
-          <Badge variant={h.status === 'on' ? 'default' : 'secondary'}>
-            {h.status === 'on'
-              ? 'Active'
-              : h.status === 'changed'
-                ? 'Changed'
-                : h.status === 'invalid'
-                  ? 'Invalid'
-                  : 'Off'}
+          <Badge variant={HABIT_STATUS_BADGE[h.status].variant}>
+            {HABIT_STATUS_BADGE[h.status].label}
           </Badge>
         </Button>
       ))}

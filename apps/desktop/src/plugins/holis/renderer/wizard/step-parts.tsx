@@ -36,10 +36,7 @@ export function FormField({
   )
   return (
     <Field orientation={orientation}>
-      <FieldLabel
-        htmlFor={linkable ? id : undefined}
-        className="text-xs font-normal text-muted-foreground"
-      >
+      <FieldLabel htmlFor={linkable ? id : undefined} className="type-caption font-normal">
         {caption}
       </FieldLabel>
       {orientation === 'horizontal' ? (
@@ -63,7 +60,7 @@ export function StepHeading({
   return (
     <div className="flex flex-col gap-1.5" aria-live="polite">
       <h2 className="text-xl font-semibold tracking-tight text-balance text-foreground">{title}</h2>
-      <p className="text-sm text-pretty text-muted-foreground">{description}</p>
+      <p className="type-label text-pretty">{description}</p>
     </div>
   )
 }
@@ -92,7 +89,7 @@ export function Fact({
             <span className="text-sm font-medium">{title}</span>
             {file !== undefined && <Badge variant="secondary">{file}</Badge>}
           </div>
-          <p className="text-xs text-pretty text-muted-foreground">{children}</p>
+          <p className="type-caption text-pretty">{children}</p>
         </div>
       </div>
     </FramePanel>
@@ -106,7 +103,7 @@ export function Fact({
 export function Labelled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div role="group" aria-label={label} className="flex flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="type-caption">{label}</span>
       {children}
     </div>
   )

@@ -1,3 +1,4 @@
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import { PassThrough } from 'node:stream'
 import { setImmediate as tick } from 'node:timers/promises'
 import { posixFixtureLedger } from '../../../../test/fixtures/posix-fixture-ledger'
@@ -150,7 +151,7 @@ describe('PiRpcRun', () => {
       bin: '/pi path/pi',
       cwd: '/vault',
       spawn: (_bin, args, opts) => {
-        expect(args).toEqual(['--mode', 'rpc'])
+        expect(args).toEqual(['--mode', 'rpc', '--append-system-prompt', SCRATCHPAD_GUIDANCE])
         expect(opts.cwd).toBe('/vault')
         return fakeProcess.child
       },
@@ -382,7 +383,14 @@ describe('PiRpcRun', () => {
       },
     })
     const result = run.prompt('go')
-    expect(args).toEqual(['--mode', 'rpc', '--append-system-prompt', 'Follow these rules'])
+    expect(args).toEqual([
+      '--mode',
+      'rpc',
+      '--append-system-prompt',
+      'Follow these rules',
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+    ])
     expect(fakeProcess.commands).toMatchObject([
       { type: 'set_model', provider: 'anthropic', modelId: 'claude-sonnet' },
     ])
@@ -415,6 +423,8 @@ describe('PiRpcRun', () => {
           '--no-context-files',
           '--no-mcp',
           '--no-approve',
+          '--append-system-prompt',
+          SCRATCHPAD_GUIDANCE,
         ])
         return process.child
       },

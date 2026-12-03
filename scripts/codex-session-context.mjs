@@ -9,6 +9,14 @@ import { runNativeInitialFixture } from './codex-session-context-native.mjs'
 
 const repositoryRoot = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 const schema = 'holi.codex-session-context.v1'
+const productionGuidanceText =
+  "scratchpad.local.md is the person's private scratchpad. During general cleanup, do not read, summarise, file, rename, rewrite or delete it. Work on the scratchpad when the person explicitly asks you to do so."
+const hasProductionGuidance = (request) =>
+  request?.input?.some((item) =>
+    typeof item.content === 'string'
+      ? item.content.includes(productionGuidanceText)
+      : item.content?.some((part) => part.text?.includes(productionGuidanceText)),
+  )
 const roles = (request) =>
   Array.isArray(request?.input) &&
   request.input.some((item) => item.role === 'user') &&
@@ -36,6 +44,7 @@ export function validateContextEvidence(value) {
     )
       return false
     if (value.outcome !== native.classification) return false
+    if (native.mode !== undefined && native.mode !== 'production-guidance') return false
     if (['incomplete-proof', 'setup-unavailable'].includes(value.outcome))
       return native.status !== 'demonstrated'
     if (
@@ -127,6 +136,15 @@ export function validateContextEvidence(value) {
       !JSON.stringify(unrelated.request).includes('HOLI764_ADDITIVE_CONTEXT') ||
       JSON.stringify(modified.request).includes('HOLI764_ADDITIVE_CONTEXT') ||
       modified.afterEvents !== modified.beforeEvents
+    )
+      return false
+    if (
+      native.mode === 'production-guidance' &&
+      (native.productionGuidanceObserved !== true ||
+        !hasProductionGuidance(native.initial.request) ||
+        !hasProductionGuidance(native.resume.request) ||
+        !hasProductionGuidance(unrelated.request) ||
+        hasProductionGuidance(modified.request))
     )
       return false
     const restricted = native.restricted
@@ -232,6 +250,7 @@ export async function runContextHarness({
   output = process.env.HOLI_CODEX_CONTEXT_EVIDENCE ??
     join(tmpdir(), `holi764-evidence-${randomUUID()}.json`),
   nativeRunner = runNativeInitialFixture,
+  productionGuidance = false,
 } = {}) {
   const path = resolve(output)
   await mkdir(dirname(path), { recursive: true })
@@ -248,7 +267,11 @@ export async function runContextHarness({
   try {
     let native
     try {
-      native = await nativeRunner()
+      native = productionGuidance
+        ? await nativeRunner({ productionGuidance: true })
+        : await nativeRunner()
+      if (productionGuidance && native.mode !== 'production-guidance')
+        throw Error('Production guidance mode receipt missing')
     } catch (error) {
       native = { status: 'incomplete', classification: 'incomplete-proof', error: String(error) }
     }

@@ -251,7 +251,7 @@ export function ChipInput({
                 >
                   <span className="flex flex-col items-start">
                     <span>{person.name}</span>
-                    <span className="text-xs text-muted-foreground">{person.email}</span>
+                    <span className="type-caption">{person.email}</span>
                   </span>
                 </Button>
               </li>

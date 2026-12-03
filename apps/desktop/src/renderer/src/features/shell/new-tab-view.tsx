@@ -139,9 +139,7 @@ export function NewTabView({
           className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8"
         >
           <header className="flex flex-col gap-1">
-            {vaultName ? (
-              <p className="text-muted-foreground text-xs font-medium">{vaultName}</p>
-            ) : null}
+            {vaultName ? <p className="type-eyebrow">{vaultName}</p> : null}
             <h1 className="text-2xl leading-tight font-semibold tracking-tight">
               {dayLabel(today)}
             </h1>
@@ -172,7 +170,7 @@ export function NewTabView({
           </div>
 
           <section aria-labelledby="start" className="flex flex-col gap-2">
-            <h2 id="start" className="text-muted-foreground text-xs font-medium">
+            <h2 id="start" className="type-eyebrow">
               Start
             </h2>
             <div role="list" className="grid gap-2 @lg:grid-cols-3">
