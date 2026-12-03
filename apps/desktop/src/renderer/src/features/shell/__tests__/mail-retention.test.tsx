@@ -60,6 +60,15 @@ const google: Record<string, (params: unknown) => unknown> = {
           },
     missingScopes: [],
     currentSub: currentAccount,
+    defaultSub: currentAccount,
+    accounts:
+      currentAccount === null
+        ? []
+        : ['a', 'b'].map((sub) => ({
+            email: sub === 'a' ? 'ada@syv.ai' : 'ada@home.test',
+            sub,
+            missingScopes: [],
+          })),
     needsReconnect: false,
   }),
   client: () => ({ id: 'fixture.apps.googleusercontent.com', source: 'own' }),
