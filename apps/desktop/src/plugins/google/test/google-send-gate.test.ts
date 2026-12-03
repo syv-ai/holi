@@ -58,6 +58,10 @@ const decisionOf = (d: Decision) => d.hookSpecificOutput?.permissionDecision ?? 
 describe('the gate reads every shell spelling', () => {
   const commands = [
     'holi.exe google respond e2 --yes',
+    'holi google send --draft d1 --account secondary --vault owner/repo',
+    'holi google reply t1 --account=second@example.test --vault=owner/repo',
+    'holi google respond e1 --yes --account secondary --vault owner/repo',
+    'holi google api POST gmail/v1/users/me/messages/send --account secondary --vault owner/repo --body -',
     '"C:/Users/Ada/AppData/Roaming/Holi/bin/holi.exe" google respond e2 --yes',
     String.raw`"C:\Users\Ada\AppData\Roaming\Holi\bin\holi.exe" google respond e2 --yes`,
     '"/Users/Ada/Library/Application Support/Holi/bin/holi" google respond e2 --yes',
@@ -112,6 +116,9 @@ describe('the gate reads every shell spelling', () => {
 
   it.each([
     'holi google agenda today',
+    'holi google search --account secondary --vault owner/repo',
+    'holi google draft --account secondary --vault owner/repo --to a@b.c --subject hello',
+    'holi google api GET gmail/v1/users/me/messages --account secondary --vault owner/repo',
     'holi google api GET calendar/v3/calendars/primary/events',
     'holi google search x | grep send',
     'echo holi google respond e2 --yes',
