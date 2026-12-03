@@ -307,7 +307,10 @@ async function run() {
     return !!target && input?.classList.contains('xterm-helper-textarea') && target.contains(input) && input.getBoundingClientRect().width > 0 && target.getBoundingClientRect().height > 0;
   })()`
   const assertSession = async (id: string, terminalId: string) => {
-    await waitFor(win, focused(id))
+    await waitFor(
+      win,
+      `(${focused(id)}) && window.smoke542.state().viewTerminals[${JSON.stringify(id)}] === ${JSON.stringify(terminalId)}`,
+    )
     const current = await state()
     assert.deepEqual(current.active, { kind: 'session', id })
     assert.equal(current.activeSurface, `session:${id}`)
