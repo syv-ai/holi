@@ -720,7 +720,12 @@ app.on('before-quit', (event) => {
 runWork = run()
 void runWork
   .catch((error: unknown) => {
-    result = { ...result, ok: false, error: String(error).slice(0, 1000) }
+    result = {
+      ...result,
+      ok: false,
+      error: String(error).slice(0, 1000),
+      context: context?.snapshot(),
+    }
     void writeFile(join(evidence, 'failure.txt'), String(error).slice(0, 1000)).catch(() => {})
   })
   .finally(async () => {
