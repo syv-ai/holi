@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { VaultEvent } from '@holi/shared'
+import type { TriggerInterest, VaultEvent } from '@holi/shared'
 import type { PluginCtx } from '../../../main/plugin-api'
 import type { GoogleData } from '../main/data'
 import type { MailThreadSummary } from '../main/gmail'
@@ -47,18 +47,17 @@ function rig() {
       emit: (event: VaultEvent) => emitted.push(event),
     },
   } as unknown as PluginCtx
-  const announce = () => {
-    for (const cb of listeners)
-      cb({
-        type: 'interest',
-        interest: {
-          task: false,
-          calendar: [],
-          mail: [{ account: 'account-a', query: 'in:inbox' }],
-        },
-      })
+  let interest: TriggerInterest = {
+    task: false,
+    calendar: [],
+    mail: [{ account: 'account-a', query: 'in:inbox' }],
   }
-  return { ctx, emitted, announce }
+  const setInterest = (next: TriggerInterest) => {
+    interest = next
+    for (const cb of listeners) cb({ type: 'interest', interest })
+  }
+  const announce = () => setInterest(interest)
+  return { ctx, emitted, announce, setInterest }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -201,6 +200,93 @@ describe('account-scoped trigger baselines', () => {
       ])
     } finally {
       stop()
+    }
+  })
+
+  it('binds only the requested account and polls same-query interests independently', async () => {
+    vi.useFakeTimers()
+    const r = rig()
+    const requested: string[] = []
+    const pages = new Map<string, MailThreadSummary[]>([
+      ['account-a', [thread('same')]],
+      ['account-b', [thread('same')]],
+    ])
+    const dataFor = (account: string): GoogleData =>
+      ({
+        threads: vi.fn(async () => ({ threads: pages.get(account)! })),
+      }) as unknown as GoogleData
+    const data = new Map([
+      ['account-a', dataFor('account-a')],
+      ['account-b', dataFor('account-b')],
+    ])
+    const stop = startGoogleTriggers(r.ctx, {
+      bind: async (account) => {
+        requested.push(account)
+        return data.has(account) ? { data: data.get(account)!, isCurrent: async () => true } : null
+      },
+      overrides: async () => ({}),
+      pollMs: 100,
+    })
+    try {
+      r.setInterest({
+        task: false,
+        calendar: [],
+        mail: [
+          { account: 'account-a', query: 'in:inbox' },
+          { account: 'account-b', query: 'in:inbox' },
+        ],
+      })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(requested).toEqual(['account-a', 'account-b'])
+      pages.set('account-a', [thread('same'), thread('new-a')])
+      pages.set('account-b', [thread('same'), thread('new-b')])
+      await vi.advanceTimersByTimeAsync(100)
+      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([
+        expect.objectContaining({ account: 'account-a', id: 'new-a' }),
+        expect.objectContaining({ account: 'account-b', id: 'new-b' }),
+      ])
+    } finally {
+      await stop()
+    }
+  })
+
+  it('drops a response for a removed and re-added query, letting the new watch baseline', async () => {
+    vi.useFakeTimers()
+    const r = rig()
+    const pending = deferred<{ threads: MailThreadSummary[] }>()
+    const threads = vi
+      .fn<GoogleData['threads']>()
+      .mockResolvedValueOnce({ threads: [thread('base')] })
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ threads: [thread('fresh-base')] })
+    const data = { threads } as unknown as GoogleData
+    const stop = startGoogleTriggers(r.ctx, {
+      bind: async () => ({ data, isCurrent: async () => true }),
+      overrides: async () => ({}),
+      pollMs: 100,
+    })
+    try {
+      r.announce()
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.advanceTimersByTimeAsync(100)
+      r.setInterest({ task: false, calendar: [], mail: [] })
+      r.announce()
+      await vi.advanceTimersByTimeAsync(1)
+      pending.resolve({ threads: [thread('base'), thread('stale')] })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([])
+      r.setInterest({
+        task: false,
+        calendar: [],
+        mail: [{ account: 'account-a', query: 'in:inbox' }],
+      })
+      threads.mockResolvedValue({ threads: [thread('fresh-base'), thread('new')] })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(r.emitted.filter((event) => event.type === 'happened')).toEqual([
+        expect.objectContaining({ id: 'new' }),
+      ])
+    } finally {
+      await stop()
     }
   })
 
