@@ -32,6 +32,7 @@ export interface VaultAccountsStore {
   unlinkVault(remote: string): Promise<void>
   unlinkAccount(sub: string): Promise<void>
   expireAccount(sub: string): Promise<void>
+  forgetExpired(remote: string): Promise<void>
   needsReconnect(remote: string): Promise<boolean>
 }
 
@@ -310,6 +311,9 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
         await publish((current) => without(current, (_, member) => member === sub))
         for (const remote of lost) bump(remote, sub)
       })
+    },
+    forgetExpired(remote) {
+      return serial(() => clearExpired((key) => key === remote))
     },
     async needsReconnect(remote) {
       return ((await expired.read())[remote]?.accounts.length ?? 0) > 0
