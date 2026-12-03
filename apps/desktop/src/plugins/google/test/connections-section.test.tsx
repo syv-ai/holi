@@ -16,7 +16,7 @@ import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SandboxedHtml } from '../renderer/sandboxed-html'
-import { useGoogleAccount } from '../renderer/account'
+import { refreshGoogleAtom, useGoogleAccount } from '../renderer/account'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { activeRemoteAtom, loadVaultSettingsAtom, registerBuffer } from '@/plugin-api'
 import { vaultWorkflow } from '@/test/vault-workflow'
@@ -572,16 +572,13 @@ it('uses B only after buffers and mutation finish, preserving both members', asy
   }
 })
 
-it('lets a removed local selection recover to the machine default explicitly', async () => {
-  status.mockResolvedValue({
-    account: ADA,
-    currentSub: ADA.sub,
-    defaultSub: WORK.sub,
-    needsReconnect: false,
-    missingScopes: [],
-    accounts: [{ ...WORK, missingScopes: [] }],
-  })
-  await render()
+it('lets a removed local selection recover to the vault default explicitly', async () => {
+  status.mockResolvedValue(memberStatus(ADA.sub))
+  const mounted = await render()
+  await screen.findByRole('group', { name: ADA.email })
+  status.mockResolvedValue(memberStatus(WORK.sub, [WORK]))
+  await act(async () => mounted.store.set(refreshGoogleAtom))
+  await waitFor(() => expect(screen.queryByRole('group', { name: ADA.email })).toBeNull())
   const row = await screen.findByRole('group', { name: WORK.email })
   expect(within(row).getByText('Default')).toBeInTheDocument()
   const use = within(row).getByRole('button', { name: 'Use account' })
