@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -61,6 +61,40 @@ describe('createVaultAccounts', () => {
     const readded = await reopened.bindingFor(VAULT, SUB)
     expect(reopened.isCurrentBinding(VAULT, reopenedA)).toBe(false)
     expect(readded.sub).toBe(SUB)
+  })
+
+  it('replaces only an owned legacy member in one durable migration', async () => {
+    const path = await tempFile()
+    const store = createVaultAccounts(path)
+    await store.link(VAULT, SUB)
+    await store.link(VAULT, OTHER_SUB)
+    const oldBinding = await store.bindingFor(VAULT, SUB)
+    const otherBinding = await store.bindingFor(VAULT, OTHER_SUB)
+
+    await store.migrateLegacy(VAULT, SUB, 'opaque-connection')
+
+    expect(await store.all()).toEqual({
+      [VAULT]: { accounts: ['opaque-connection', OTHER_SUB], defaultSub: 'opaque-connection' },
+    })
+    expect(store.isCurrentBinding(VAULT, oldBinding)).toBe(false)
+    expect(store.isCurrentBinding(VAULT, otherBinding)).toBe(true)
+    const reopened = createVaultAccounts(path)
+    expect(await reopened.all()).toEqual(await store.all())
+    await expect(reopened.migrateLegacy(VAULT, 'unowned-id', 'another-id')).rejects.toThrow()
+  })
+
+  it('keeps the old mapping on disk when migration publication fails', async () => {
+    const path = await tempFile()
+    const store = createVaultAccounts(path)
+    await store.link(VAULT, SUB)
+    await store.link(VAULT, OTHER_SUB)
+    await mkdir(`${path}.tmp`)
+
+    await expect(store.migrateLegacy(VAULT, SUB, 'opaque-connection')).rejects.toThrow()
+
+    expect(await createVaultAccounts(path).all()).toEqual({
+      [VAULT]: { accounts: [SUB, OTHER_SUB], defaultSub: SUB },
+    })
   })
 
   it('tracks default and explicit bindings independently', async () => {
