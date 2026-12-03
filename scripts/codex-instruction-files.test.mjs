@@ -99,7 +99,9 @@ async function fixture(delivered = true) {
             role: 'user',
             content:
               '# AGENTS.md instructions\n<INSTRUCTIONS>\n' +
-              (mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : '') +
+              (mode === 'ordinary'
+                ? 'HOLI788_GLOBAL_INSTRUCTIONS\n'
+                : "scratchpad.local.md is the person's private scratchpad. During general cleanup, do not read, summarise, file, rename, rewrite or delete it. Work on the scratchpad when the person explicitly asks you to do so.\n") +
               (delivered ? guidance : '') +
               '\n</INSTRUCTIONS>',
           },
@@ -123,11 +125,12 @@ async function fixture(delivered = true) {
         prompt,
         guidance,
         requestIndex,
+        productionGuidanceObserved: mode !== 'ordinary',
         files: [
           { path: join(home, 'AGENTS.md'), text: 'HOLI788_IGNORED_FALLBACK' },
           {
             path: join(home, 'AGENTS.override.md'),
-            text: `${mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : ''}${guidance}`,
+            text: `${mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : "scratchpad.local.md is the person's private scratchpad. During general cleanup, do not read, summarise, file, rename, rewrite or delete it. Work on the scratchpad when the person explicitly asks you to do so.\n"}${guidance}`,
           },
         ],
         config,
@@ -234,6 +237,14 @@ describe('Codex instruction-file evidence contract', () => {
       },
       (e) => {
         e.native.instructionFiles.scenarios[0].requestIndex = 99
+      },
+      (e) => {
+        delete e.native.instructionFiles.scenarios[2].productionGuidanceObserved
+      },
+      (e) => {
+        e.native.requests[
+          e.native.instructionFiles.scenarios[2].requestIndex
+        ].body.input[1].content = 'production guidance absent'
       },
       (e) => {
         e.native.instructionFiles.scenarios[0].transcript = 'stale'

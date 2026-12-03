@@ -47,13 +47,13 @@ export function RunHistory({ runs }: { runs: readonly RunRecord[] }): React.JSX.
               <span className="text-muted-foreground"> · {r.message}</span>
             )}
           </span>
-          <span className="w-32 shrink-0 text-xs text-muted-foreground tabular-nums">
+          <span className="w-32 shrink-0 type-caption tabular-nums">
             {runFormat.format(new Date(r.at))}
           </span>
           <span className="w-24 shrink-0">
             <RunOutcome run={r} />
           </span>
-          <span className="w-14 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
+          <span className="w-14 shrink-0 text-end type-caption tabular-nums">
             {duration(r.at, r.finishedAt)}
           </span>
         </li>

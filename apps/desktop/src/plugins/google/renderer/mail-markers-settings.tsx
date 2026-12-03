@@ -129,7 +129,7 @@ export function MailMarkersSettings({
         <h3 id="mail-markers-heading" className="text-sm font-medium">
           Personal markers
         </h3>
-        <p className="text-sm text-muted-foreground">
+        <p className="type-label">
           These settings are for this vault’s Google connection on this machine. Turning a marker
           off does not remove it from existing mail annotations.
         </p>
@@ -211,11 +211,11 @@ export function MailMarkersSettings({
             </p>
           )}
           {pending ? (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="type-label">
               Saving…
             </p>
           ) : error === null ? (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="type-label">
               Saved on this machine.
             </p>
           ) : null}

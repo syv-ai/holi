@@ -20,6 +20,7 @@ import {
 
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { LabelBadge } from '@/composites/label-badge'
 import { cn } from '@/lib/cn'
 import { priorityName, shortDate } from '@/lib/planning'
 
@@ -104,23 +105,11 @@ export function EstimateBadge({ estimate }: { estimate: string }) {
   )
 }
 
-/** A label's colour: categorical identity, the same for a label wherever it
- *  shows and on every machine, because it follows from the name. */
-const TAG_HUES = ['amber', 'lime', 'teal', 'cyan', 'indigo', 'purple', 'fuchsia', 'rose'] as const
-
-function tagHue(tag: string): (typeof TAG_HUES)[number] {
-  let hash = 0
-  for (const char of tag) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
-  return TAG_HUES[hash % TAG_HUES.length]!
-}
-
 export function TagBadges({ tags }: { tags: readonly string[] }) {
   return (
     <>
       {tags.map((tag) => (
-        <Badge key={tag} hue={tagHue(tag)}>
-          {tag}
-        </Badge>
+        <LabelBadge key={tag} name={tag} />
       ))}
     </>
   )

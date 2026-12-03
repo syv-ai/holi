@@ -117,9 +117,9 @@ export function MayStep({
         onAdd={add}
       />
       <div className="flex flex-col gap-2">
-        <span className="text-xs text-muted-foreground">Allowed without asking</span>
+        <span className="type-caption">Allowed without asking</span>
         {draft.allow.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing yet: it asks before each action.</p>
+          <p className="type-label">Nothing yet: it asks before each action.</p>
         ) : (
           <ul aria-label="Allowed without asking" className="flex flex-wrap gap-2">
             {draft.allow.map((rule) => (

@@ -609,9 +609,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           {!occurrence.allDay &&
             segment.isStart &&
             (view === 'month' ? (
-              <span className="text-muted-foreground shrink-0 text-xs">
-                {chipTimeOf(occurrence.start, clock)}
-              </span>
+              <span className="type-caption shrink-0">{chipTimeOf(occurrence.start, clock)}</span>
             ) : (
               <span
                 className={cn(
@@ -649,13 +647,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
             <RepeatIcon className="text-muted-foreground size-2.5 shrink-0" aria-hidden="true" />
           )}
           {location && (
-            <span className="text-muted-foreground hidden min-w-0 items-center gap-1 text-xs @[32rem]:flex">
+            <span className="type-caption hidden min-w-0 items-center gap-1 @[32rem]:flex">
               <MapPinIcon className="size-3 shrink-0" aria-hidden="true" />
               <span className="truncate">{location}</span>
             </span>
           )}
           {people > 1 && (
-            <span className="text-muted-foreground ms-auto hidden shrink-0 items-center gap-1 text-xs tabular-nums @[26rem]:flex">
+            <span className="type-caption ms-auto hidden shrink-0 items-center gap-1 tabular-nums @[26rem]:flex">
               <UsersIcon className="size-3" aria-hidden="true" />
               {people}
             </span>

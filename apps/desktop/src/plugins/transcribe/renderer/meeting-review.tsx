@@ -99,7 +99,7 @@ function Transcript({ meeting }: { meeting: MeetingState }): React.JSX.Element {
             s.text.toLowerCase().includes(q) || speakerName(s.speaker).toLowerCase().includes(q),
         )
   if (meeting.segments.length === 0) {
-    return <p className="text-sm text-muted-foreground">Nothing was transcribed in this meeting.</p>
+    return <p className="type-label">Nothing was transcribed in this meeting.</p>
   }
   /** One list of lines, a speaker's run under their name once. */
   const list = (label: string, shown: readonly Segment[], split: boolean) => (
@@ -127,7 +127,7 @@ function Transcript({ meeting }: { meeting: MeetingState }): React.JSX.Element {
         actions={<CopyTranscript meeting={meeting} variant="ghost" />}
       />
       {lines.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No line says “{query.trim()}”.</p>
+        <p className="type-label">No line says “{query.trim()}”.</p>
       ) : q === '' && meeting.topics.length > 0 ? (
         // Unsearched, the transcript reads under its topics.
         <div className="flex flex-col gap-4">
@@ -135,9 +135,7 @@ function Transcript({ meeting }: { meeting: MeetingState }): React.JSX.Element {
             <div key={t.id} className="flex flex-col gap-1">
               <h3 className="flex items-baseline gap-2 px-2 text-sm font-medium">
                 {topicName(t)}
-                <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                  {clock(t.start)}
-                </span>
+                <span className="type-caption font-normal tabular-nums">{clock(t.start)}</span>
               </h3>
               {list(
                 topicName(t),
@@ -179,7 +177,7 @@ export function MeetingReview({
               )}
               <MeetingMenu meeting={meeting} onRename={() => setRenaming(true)} />
             </div>
-            <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <p className="flex flex-wrap items-center gap-2 type-label">
               <span>{stamp.format(new Date(meeting.startedAt))}</span>
               {length !== null && <span className="tabular-nums">· {length}</span>}
               {meeting.phase === 'finishing' && (

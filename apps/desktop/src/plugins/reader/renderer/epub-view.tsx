@@ -224,12 +224,8 @@ export function EpubView({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-          {chapter ?? name}
-        </span>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {Math.round(fraction * 100)}%
-        </span>
+        <span className="min-w-0 flex-1 truncate type-label">{chapter ?? name}</span>
+        <span className="type-caption tabular-nums">{Math.round(fraction * 100)}%</span>
         <ThemeButton theme={theme} onNext={() => setTheme(nextReadingTheme(theme))} />
         <IconButton label="Previous page" onClick={() => quietly(viewRef.current?.goLeft())}>
           <ChevronLeft />

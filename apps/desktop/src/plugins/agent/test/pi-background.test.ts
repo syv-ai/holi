@@ -1,3 +1,4 @@
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -759,7 +760,14 @@ describe('Pi background runs', () => {
     const manager = createPiBackground({
       bin: () => '/usr/bin/pi',
       spawn: (_bin, args, options) => {
-        expect(args).toEqual(['--mode', 'rpc', '--append-system-prompt', 'System direction'])
+        expect(args).toEqual([
+          '--mode',
+          'rpc',
+          '--append-system-prompt',
+          'System direction',
+          '--append-system-prompt',
+          SCRATCHPAD_GUIDANCE,
+        ])
         expect(options.cwd).toBe('/vault')
         return rpc.child
       },
@@ -953,7 +961,13 @@ describe('Pi background runs', () => {
       keep: true,
     })
     if (!started.ok) throw new Error(started.message)
-    expect(argv).toEqual(['--mode', 'rpc', ...NO_TOOLS])
+    expect(argv).toEqual([
+      '--mode',
+      'rpc',
+      ...NO_TOOLS,
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+    ])
     expect(manager.reply(started.sessionId)).toBeNull()
     const answer = (text: string) =>
       rpc.stdout.write(
