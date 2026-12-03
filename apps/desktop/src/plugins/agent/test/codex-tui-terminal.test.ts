@@ -100,6 +100,30 @@ describe('Codex TUI terminal adapter', () => {
     await terminals.close(opened.id)
   })
 
+  it('replays pending native output to the new presentation without a headless reply', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    fake.handle.emit(Buffer.from('native prompt \u001b[6n'))
+
+    const received: string[] = []
+    const attached = await terminals.attach(
+      opened.id,
+      () => true,
+      (data) => received.push(data),
+    )
+    expect(attached?.output).toContain('native prompt \u001b[6n')
+    expect(received).toEqual(['native prompt \u001b[6n'])
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(received).toEqual(['native prompt \u001b[6n'])
+    expect(fake.writes).toEqual([])
+
+    attached?.detach()
+    await terminals.close(opened.id)
+  })
+
   it('does not deliver output to a revoked or retired presentation', async () => {
     const fake = fakeHandle()
     const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })

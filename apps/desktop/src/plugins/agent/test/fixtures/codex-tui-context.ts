@@ -14,9 +14,12 @@ import { createCodexTuiTerminals, HOOKS_REVIEW_PROMPT } from './codex-tui-termin
 type NativeHandle = Awaited<
   ReturnType<NonNullable<NonNullable<Parameters<typeof createCodexTuiTerminals>[0]>['launch']>>
 >
-const { startOwnedPty } = createRequire(import.meta.url)(
-  '../../../../../../../scripts/pi-native-tui-process.mjs',
-) as { startOwnedPty(options: Record<string, unknown>): Promise<NativeHandle> }
+const defaultStartOwnedPty = (options: Record<string, unknown>) =>
+  (
+    createRequire(import.meta.url)('../../../../../../../scripts/pi-native-tui-process.mjs') as {
+      startOwnedPty(options: Record<string, unknown>): Promise<NativeHandle>
+    }
+  ).startOwnedPty(options)
 
 export async function createCodexTuiContext({
   root,
@@ -25,6 +28,7 @@ export async function createCodexTuiContext({
   remote,
   mode,
   onOwned,
+  startOwnedPty = defaultStartOwnedPty,
 }: {
   root: string
   bin: string
@@ -32,6 +36,7 @@ export async function createCodexTuiContext({
   remote: string
   mode: 'success' | 'approval'
   onOwned(record: { directory: string | null; removed: boolean; nativeDrained: boolean }): void
+  startOwnedPty?: (options: Record<string, unknown>) => Promise<NativeHandle>
 }) {
   if (process.platform !== 'darwin')
     throw new Error('Native TUI containment requires macOS Seatbelt')

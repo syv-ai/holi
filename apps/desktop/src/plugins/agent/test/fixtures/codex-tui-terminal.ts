@@ -2,9 +2,12 @@ import { stripVTControlCharacters, TextDecoder } from 'node:util'
 import { createRequire } from 'node:module'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const { startOwnedPty } = createRequire(import.meta.url)(
-  '../../../../../../../scripts/pi-native-tui-process.mjs',
-) as { startOwnedPty(options: Record<string, unknown>): Promise<Handle> }
+const startOwnedPty = (options: Record<string, unknown>) =>
+  (
+    createRequire(import.meta.url)('../../../../../../../scripts/pi-native-tui-process.mjs') as {
+      startOwnedPty(options: Record<string, unknown>): Promise<Handle>
+    }
+  ).startOwnedPty(options)
 import type { OpenArgs, PresentationLease } from '../../main/host/terminals'
 
 const MAX_CAPTURE = 262_144
@@ -263,10 +266,10 @@ export function createCodexTuiTerminals({
       if (!lease() || s.draining || s.retired || !s.handle) return null
       const fresh = s.handle.output.subarray(s.offset)
       s.offset = s.handle.output.length
-      if (fresh.length) deliver(s, s.decoder.decode(fresh, { stream: true }))
       const presentation = { lease, onData, onExit }
       s.query = ''
       s.presentation = presentation
+      if (fresh.length) deliver(s, s.decoder.decode(fresh, { stream: true }))
       return {
         output: s.output,
         detach() {

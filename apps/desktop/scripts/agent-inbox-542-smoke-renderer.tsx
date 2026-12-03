@@ -32,6 +32,7 @@ const bridge = (
   window as unknown as {
     agent542: {
       request(action: string, payload?: unknown): Promise<unknown>
+      send?(id: string, event: unknown): void
       onCommand(cb: (request: Navigation) => void): () => void
       onEvent(cb: (event: PluginEvent) => void): () => void
     }
@@ -39,6 +40,11 @@ const bridge = (
 ).agent542
 const store = createStore()
 const fake = installFakeHoli((op) => bridge.request('trpc', op))
+const send = window.holi.plugin.send
+window.holi.plugin.send = (id, event) => {
+  send(id, event)
+  bridge.send?.(id, event)
+}
 store.set(installedPluginsAtom, [agentRenderer])
 const offEvents = subscribeToVault(store, [agentRenderer])
 const offVaults = hostPluginVaults(store)
@@ -55,8 +61,10 @@ window.addEventListener('unhandledrejection', (event) => console.error(event.rea
 
 const api = {
   async initialize() {
-    store.set(vaultsAtom, (await bridge.request('vaults')) as never)
-    await store.set(openVaultAtom, 'smoke/542-vault')
+    const vaults = (await bridge.request('vaults')) as { remote: string }[]
+    if (!vaults[0]) throw new Error('The fixture has no owned vault')
+    store.set(vaultsAtom, vaults as never)
+    await store.set(openVaultAtom, vaults[0].remote)
     store.set(appModeAtom, 'agents')
   },
   switchVault: (remote: string) => store.set(openVaultAtom, remote),
