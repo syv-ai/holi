@@ -543,6 +543,9 @@ async function run(): Promise<void> {
     }, 'fresh insert-mode report after native child-frame focus')
     assert.equal((childInsertMode.payload as { mode: string }).mode, 'insert')
     const childPress = async (key: string) => {
+      // Keyboard input requires the owning native window, not only WebContents focus.
+      app.focus({ steal: true })
+      win.focus()
       // Electron sendInputEvent targets the root widget. CDP's native keyboard
       // dispatch follows the browser's focused widget, including an OOPIF.
       assert(a.webContents.debugger.isAttached(), 'child readiness owns the debugger')
@@ -682,6 +685,8 @@ async function run(): Promise<void> {
           break
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
+      app.focus({ steal: true })
+      win.focus()
       a.webContents.focus()
       await frame.executeJavaScript(
         `document.querySelector('#child-field').focus();document.querySelector('#child-field').setSelectionRange(4,4)`,
