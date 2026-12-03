@@ -181,7 +181,7 @@ export function MeetingReview({
               <span>{stamp.format(new Date(meeting.startedAt))}</span>
               {length !== null && <span className="tabular-nums">· {length}</span>}
               {meeting.phase === 'finishing' && (
-                <Badge variant="secondary">
+                <Badge variant="info">
                   <Spinner />
                   Finishing the minutes
                 </Badge>

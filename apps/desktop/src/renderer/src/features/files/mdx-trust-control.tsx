@@ -162,7 +162,7 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
         </>
       ) : (
         <>
-          <Badge variant={ready?.trusted ? 'success' : 'secondary'}>
+          <Badge variant={ready?.trusted ? 'success' : 'warning'}>
             {ready?.trusted
               ? 'Approved'
               : ready?.identityAvailable

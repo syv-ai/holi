@@ -307,7 +307,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   (a row of header actions) and its brand colour while `aria-pressed`;
   `SidebarMenuButton` variant `fill` and size `rail` (muted, growing under the pointer);
   `SidebarMenuBadge` `placement="rail"` (a brand count on the icon's corner); `SidebarGroupLabel`
-  variant `eyebrow`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour);
+  variant `eyebrow`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour) and its roomier sizes (a step more padding and height, nothing under `text-xs`);
   `TooltipProvider`'s 700ms open delay and 300ms skip window (stock opens at once);
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab` (as wide as its label, 112 to 240px), `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `InputGroupTextarea` size `line` (one line that grows with its text); `ResizableHandle` variant `grip` (its line darkens to `ring`, never the accent)
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
