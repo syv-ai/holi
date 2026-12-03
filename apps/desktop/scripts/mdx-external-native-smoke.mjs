@@ -521,8 +521,8 @@ export async function runNestedResourceNativeAcceptance(
       [
         ['approval', cdnOrigin],
         ['approval', rawOrigin],
-        ['revocation', rawOrigin],
         ['revocation', cdnOrigin],
+        ['revocation', rawOrigin],
       ].slice(0, changes),
     )
     return snapshot
@@ -604,12 +604,13 @@ export async function runNestedResourceNativeAcceptance(
     assert(guestPolicy.evidence.publicSocket, 'Missing approved-host WebSocket CSP evidence')
     noContact(approved, await capture('guestDenied', 2), 'Node transport during guest probes')
     report.stage = 'nested resource revocation'
-    await openResources(revoke(rawOrigin))
-    if (stopVideo) await delay(700)
-    await click(revoke(rawOrigin))
+    // Block the root first, so an allowed parent cannot retry between revocations.
     await openResources(revoke(cdnOrigin))
     if (stopVideo) await delay(700)
     await click(revoke(cdnOrigin))
+    await openResources(revoke(rawOrigin))
+    if (stopVideo) await delay(700)
+    await click(revoke(rawOrigin))
     await openResources(allow(cdnOrigin))
     await waitFor(
       () => page.evaluate('window.__mdxSmoke.diagnostics().length > 0'),
