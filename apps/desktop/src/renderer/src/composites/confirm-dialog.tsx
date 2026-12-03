@@ -30,8 +30,6 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   destructive = false,
   confirmVariant,
-  footerVariant,
-  size,
   children,
   onCloseAutoFocus,
   onOpenAutoFocus,
@@ -47,8 +45,6 @@ export function ConfirmDialog({
   cancelLabel?: string
   destructive?: boolean
   confirmVariant?: 'default' | 'secondary' | 'outline' | 'destructive'
-  footerVariant?: 'default' | 'plain'
-  size?: 'default' | 'sm'
   /** Under the sentence: a choice that goes with the answer, a warning. */
   children?: ReactNode
   /** Where focus goes when it closes, for a caller whose trigger has gone. */
@@ -87,11 +83,7 @@ export function ConfirmDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={change}>
-      <AlertDialogContent
-        size={size}
-        onOpenAutoFocus={onOpenAutoFocus}
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
+      <AlertDialogContent onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description !== undefined && (
@@ -104,7 +96,7 @@ export function ConfirmDialog({
           )}
         </AlertDialogHeader>
         {children}
-        <AlertDialogFooter variant={footerVariant}>
+        <AlertDialogFooter>
           <AlertDialogCancel disabled={pending} onClick={onCancel}>
             {cancelLabel}
           </AlertDialogCancel>

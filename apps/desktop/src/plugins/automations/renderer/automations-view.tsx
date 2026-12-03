@@ -26,6 +26,15 @@ import { IconButton } from '@/composites/icon-button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
 
+/** An automation's state: running on its clock, waiting for a new approval,
+ *  broken, or off. */
+const STATUS_BADGE = {
+  on: { variant: 'success', label: 'Active' },
+  changed: { variant: 'warning', label: 'Changed' },
+  invalid: { variant: 'destructive', label: 'Invalid' },
+  off: { variant: 'secondary', label: 'Off' },
+} as const satisfies Record<ScheduleSummary['status'], { variant: string; label: string }>
+
 const lastFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 
 function Card({ a, current }: { a: ScheduleSummary; current: boolean }): React.JSX.Element {
@@ -44,15 +53,7 @@ function Card({ a, current }: { a: ScheduleSummary; current: boolean }): React.J
         <span className="flex min-w-0 items-center gap-1.5 type-caption">
           <Clock className="size-3" />
           <span className="min-w-0 flex-1 truncate">{a.error ?? a.when ?? ''}</span>
-          <Badge variant={a.status === 'on' ? 'default' : 'secondary'}>
-            {a.status === 'on'
-              ? 'Active'
-              : a.status === 'changed'
-                ? 'Changed'
-                : a.status === 'invalid'
-                  ? 'Invalid'
-                  : 'Off'}
-          </Badge>
+          <Badge variant={STATUS_BADGE[a.status].variant}>{STATUS_BADGE[a.status].label}</Badge>
         </span>
         <span className="truncate type-body font-semibold">{a.name}</span>
         <span className="flex min-w-0 items-center gap-1.5 type-caption">

@@ -37,7 +37,7 @@ export function MdxResourcesControl({ resources, onRun }: Props) {
           MDX resources
         </Button>
       </PopoverTrigger>
-      {pending.length > 0 ? <Badge variant="secondary">Approval needed</Badge> : null}
+      {pending.length > 0 ? <Badge variant="warning">Approval needed</Badge> : null}
       <PopoverContent align="start" size="calendar" aria-label="MDX resources">
         <div className="flex min-h-0 flex-col gap-4 overflow-auto">
           {loading && !queryError && !decisionErrors.length && !diagnosticsError && empty ? (

@@ -56,11 +56,9 @@ const PRIORITY_VARIANT: Record<Priority, ComponentProps<typeof Badge>['variant']
   low: 'secondary',
 }
 
-type BadgeSize = ComponentProps<typeof Badge>['size']
-
-export function PriorityBadge({ priority, size }: { priority: Priority; size?: BadgeSize }) {
+export function PriorityBadge({ priority }: { priority: Priority }) {
   return (
-    <Badge variant={PRIORITY_VARIANT[priority]} size={size}>
+    <Badge variant={PRIORITY_VARIANT[priority]}>
       <FlagIcon aria-hidden="true" />
       {priorityName(priority)}
     </Badge>
@@ -107,11 +105,11 @@ export function EstimateBadge({ estimate }: { estimate: string }) {
   )
 }
 
-export function TagBadges({ tags, size }: { tags: readonly string[]; size?: BadgeSize }) {
+export function TagBadges({ tags }: { tags: readonly string[] }) {
   return (
     <>
       {tags.map((tag) => (
-        <LabelBadge key={tag} name={tag} size={size} />
+        <LabelBadge key={tag} name={tag} />
       ))}
     </>
   )

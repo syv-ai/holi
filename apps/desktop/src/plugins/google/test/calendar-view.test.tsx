@@ -2172,7 +2172,7 @@ describe('the calendar view', () => {
     await waitFor(() => expect(title).toBeEnabled())
     await user.type(title, 'Lunch with Ada')
     expect(screen.getByRole('img', { name: 'About all-day events' })).toBeInTheDocument()
-    await user.type(screen.getByRole('textbox', { name: 'Location' }), 'Café')
+    await user.type(screen.getByRole('combobox', { name: 'Location' }), 'Café')
     expect(scheduleMock).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Add event' }))
     await waitFor(() => expect(scheduleMock).toHaveBeenCalledTimes(1))

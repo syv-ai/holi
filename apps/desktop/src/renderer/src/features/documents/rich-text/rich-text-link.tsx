@@ -204,7 +204,7 @@ export function RichTextLinkPopover({
         }}
         align="start"
         aria-label="Link"
-        className="w-80"
+        size="lg"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (activity.focused) editor?.view.focus()
