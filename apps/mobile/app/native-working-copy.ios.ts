@@ -1,4 +1,5 @@
 import { nativeIntegrationRecoveryPending } from './native-integration.ios'
+import { nativeWorkingCopyCommit } from './native-working-copy-commit.ios'
 import type { NativeTreePreparation, NativeWorkingCopy } from './working-copy'
 import { recoveryArtifactNames, recoveryDirectories } from './working-copy-recovery'
 import { nativeIO } from './native-posix.ios'
@@ -78,7 +79,10 @@ function statusRows(rows: Record<string, unknown>[]) {
 }
 
 /** iOS implementation of the semantic working-copy interface. */
-export const nativeWorkingCopy: NativeWorkingCopy & NativeTreePreparation = {
+export const nativeWorkingCopy: NativeWorkingCopy &
+  NativeTreePreparation &
+  typeof nativeWorkingCopyCommit = {
+  ...nativeWorkingCopyCommit,
   async canonicalRoot(root) {
     const value = checked((error) => HoliNativeGit.alloc().init().canonicalRootError(root, error))
     if (!value) throw new Error('Native Git returned no canonical root')
