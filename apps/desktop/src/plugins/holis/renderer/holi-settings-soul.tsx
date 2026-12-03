@@ -24,7 +24,7 @@ export function Soul({ holi, onError }: { holi: HoliSummary; onError: (m: string
 
   if (!holi.folder) {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className="type-label">
         {holi.name} is an older single-file Holi: its soul is the `instructions` in {holi.path}.
         Edit it there.
       </p>
@@ -48,7 +48,7 @@ export function Soul({ holi, onError }: { holi: HoliSummary; onError: (m: string
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <p className="text-xs text-muted-foreground">
+      <p className="type-caption">
         Who it is, and what it should always keep in mind. A run reads it first; changing it asks
         for approval again on each machine.
       </p>

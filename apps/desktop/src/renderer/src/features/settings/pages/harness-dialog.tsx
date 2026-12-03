@@ -14,6 +14,7 @@ import { AGENT_ID } from '@holi/shared'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -175,16 +176,15 @@ export function HarnessDialog({
   const argsVim = useVimField('harness-args', draft.args)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg">
-        <div className="flex max-h-160 flex-col gap-6 overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{creating ? 'Add an agent' : `Edit ${harness.label}`}</DialogTitle>
-            <DialogDescription>
-              Kept on this machine only. Holi runs the program with the vault as its folder, each
-              argument as you write it: one per line, never through a shell.
-            </DialogDescription>
-          </DialogHeader>
-
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>{creating ? 'Add an agent' : `Edit ${harness.label}`}</DialogTitle>
+          <DialogDescription>
+            Kept on this machine only. Holi runs the program with the vault as its folder, each
+            argument as you write it: one per line, never through a shell.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
           <VimFieldMode mode={vim.vimFieldMode ?? argsVim.vimFieldMode} />
           <FieldGroup>
             <Row id="harness-label" label="Name">
@@ -335,20 +335,19 @@ export function HarnessDialog({
             </Row>
             {error !== null ? <FieldError>{error}</FieldError> : null}
           </FieldGroup>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={busy || (creating && !idOk)}
-              onClick={() => void submit()}
-            >
-              {creating ? 'Add agent' : 'Save'}
-            </Button>
-          </DialogFooter>
-        </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={busy || (creating && !idOk)}
+            onClick={() => void submit()}
+          >
+            {creating ? 'Add agent' : 'Save'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

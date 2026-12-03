@@ -233,7 +233,7 @@ function ListRow({
           ))}
         </PropertyRow>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64">
+      <PopoverContent align="start" size="sm">
         <PickList
           query={query}
           setQuery={setQuery}
@@ -294,7 +294,7 @@ function TextRow({
           {text}
         </PropertyRow>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
+      <PopoverContent align="start">
         <div className="flex flex-col gap-2" onKeyDown={onKeyDown}>
           {multiline ? (
             <Textarea
@@ -379,7 +379,7 @@ function AddProperty({
           Add property
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
+      <PopoverContent align="start">
         <div
           className="flex flex-col gap-2"
           onKeyDown={(event) => {

@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -274,7 +275,7 @@ export function ProfileDialog({
 
   return (
     <Dialog open={visible} modal={visible} onOpenChange={(open) => visible && !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>
             {profile === undefined ? 'New profile' : `Profile: ${profile.name}`}
@@ -284,7 +285,7 @@ export function ProfileDialog({
             meeting this is, so its topics and {TASKS_NAME} fit.
           </DialogDescription>
         </DialogHeader>
-        <div className="-mx-4 flex max-h-140 flex-col gap-4 overflow-y-auto px-4">
+        <DialogBody>
           <Row label="Name">
             {(id) => (
               <Input
@@ -476,20 +477,25 @@ export function ProfileDialog({
               </div>
             </CollapsibleContent>
           </Collapsible>
-          {error !== null && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </div>
-        <DialogFooter>
-          {profile !== undefined && (
-            <Button variant="ghost" className="sm:me-auto" onClick={() => setDeleting(true)}>
-              <Trash2 aria-hidden />
-              Delete
-            </Button>
-          )}
-          <Button variant="outline" onClick={onClose}>
+        </DialogBody>
+        <DialogFooter
+          status={
+            error !== null && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )
+          }
+          start={
+            profile !== undefined && (
+              <Button variant="ghost" onClick={() => setDeleting(true)}>
+                <Trash2 aria-hidden />
+                Delete
+              </Button>
+            )
+          }
+        >
+          <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
           <Button disabled={saving} onClick={() => void save()}>

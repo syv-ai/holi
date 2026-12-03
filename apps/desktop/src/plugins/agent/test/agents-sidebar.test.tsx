@@ -282,7 +282,7 @@ test('each state reads in words, never colour alone', () => {
   expect(within(asks!).getByText('Needs you')).toBeTruthy()
   expect(within(working!).getByText('Working')).toBeTruthy()
   expect(within(working!).getByText('Opus')).toBeTruthy()
-  expect(done!.getAttribute('aria-label')).toBe('Weekly review, done, not opened yet')
+  expect(done!.getAttribute('aria-label')).toBe('Weekly review, done, unread')
   expect(read!.getAttribute('aria-label')).toBe('Notes pass')
   // Every card is in the open vault, so none repeats its name.
   expect(within(read!).queryByText(/notes$/)).toBeNull()
@@ -544,7 +544,7 @@ test('Mark as unread makes a read row done until it is opened, and back', async 
   const store = setup({ sessions: false, fakes: [fake('c1', { title: 'Weekly review' })] })
   await menuOf(/^Weekly review/)
   await userEvent.click(screen.getByRole('menuitem', { name: 'Mark as unread' }))
-  expect(cards()[0]!.getAttribute('aria-label')).toBe('Weekly review, done, not opened yet')
+  expect(cards()[0]!.getAttribute('aria-label')).toBe('Weekly review, done, unread')
   expect(await menuOf(/^Weekly review/)).toContain('Mark as read')
   await userEvent.click(screen.getByRole('menuitem', { name: 'Mark as read' }))
   expect(cards()[0]!.getAttribute('aria-label')).toBe('Weekly review')

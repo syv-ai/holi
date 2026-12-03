@@ -8,7 +8,7 @@ import { pdfCap, readNoteText } from './pdf-cap'
 import { FieldWidget } from './field-widget'
 import { metaFromValues, missingRequired, fieldValuesFor } from '../shared/pdf-fields'
 import { Button } from '@/components/ui/button'
-import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import {
   Select,
@@ -181,11 +181,11 @@ export function ConvertToPdf({
             Converted <span className="font-mono text-foreground">{name}</span>
           </DialogTitle>
         </DialogHeader>
-        <div className="flex min-w-0 flex-col gap-4">
+        <DialogBody>
           <div
             role="status"
             data-convert-warnings
-            className="flex gap-2 rounded-md bg-muted px-2.5 py-2 text-xs text-foreground"
+            className="flex gap-2 rounded-md bg-muted px-2.5 py-2 type-caption text-foreground"
           >
             <TriangleAlert className="mt-px size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-1">
@@ -199,9 +199,9 @@ export function ConvertToPdf({
               </ul>
             </div>
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
-          <Button size="sm" data-convert-done onClick={onClose}>
+          <Button data-convert-done onClick={onClose}>
             Done
           </Button>
         </DialogFooter>
@@ -216,8 +216,7 @@ export function ConvertToPdf({
           Convert <span className="font-mono text-foreground">{name}</span> to PDF
         </DialogTitle>
       </DialogHeader>
-
-      <div className="flex min-w-0 flex-col gap-4">
+      <DialogBody>
         {templates === null && error === null && (
           <div role="status" aria-label="Loading templates" className="flex flex-col gap-1">
             <span className="block h-3.5 w-16 rounded-md motion-shimmer" />
@@ -225,7 +224,7 @@ export function ConvertToPdf({
           </div>
         )}
         {templates !== null && templates.length === 0 && (
-          <p className="text-xs text-muted-foreground">
+          <p className="type-caption">
             No templates in this vault. Expected a seeded <span className="font-mono">Plain</span>{' '}
             under <span className="font-mono">.holi/document-templates/</span>.
           </p>
@@ -250,7 +249,7 @@ export function ConvertToPdf({
         )}
 
         {selected !== null && selected.warnings.length > 0 && (
-          <div className="flex gap-2 rounded-md bg-muted px-2.5 py-2 text-xs text-foreground">
+          <div className="flex gap-2 rounded-md bg-muted px-2.5 py-2 type-caption text-foreground">
             <TriangleAlert className="mt-px size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-1">
               <p className="font-medium">
@@ -303,24 +302,20 @@ export function ConvertToPdf({
               </LabelledField>
             )
           })}
-
-        {error !== null && (
-          <p role="alert" className="text-xs text-pretty break-words text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-
-      <DialogFooter>
-        <Button variant="ghost" size="sm" onClick={onClose}>
+      </DialogBody>
+      <DialogFooter
+        status={
+          error !== null && (
+            <p role="alert" className="text-xs text-pretty break-words text-destructive">
+              {error}
+            </p>
+          )
+        }
+      >
+        <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button
-          size="sm"
-          data-convert-confirm
-          disabled={busy || slug === ''}
-          onClick={() => void convert()}
-        >
+        <Button data-convert-confirm disabled={busy || slug === ''} onClick={() => void convert()}>
           {busy ? 'Converting…' : 'Convert'}
         </Button>
       </DialogFooter>

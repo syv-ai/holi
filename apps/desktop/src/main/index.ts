@@ -409,6 +409,7 @@ async function main(): Promise<void> {
   // installed below, long before anyone opens a terminal.
   const terminals = createTerminals({
     send: (event) => send(`terminal:${event.kind}`, event),
+    runtime: (remote) => host.get(remote),
     binDir: () => binDir,
   })
 

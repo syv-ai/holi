@@ -1,12 +1,14 @@
+import { SCRATCHPAD_GUIDANCE_HOOK } from '../src/plugins/agent/main/scratchpad-guidance'
 import { parse as parseYaml } from 'yaml'
 import { THEME_TOKENS, resolveTheme } from '@holi/shared'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile, utimes } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { SCRATCHPAD_GUIDANCE } from '../src/plugins/agent/shared/scratchpad-guidance'
 import {
   LOCAL_ONLY_IGNORE_LINES,
   MEMORY_INDEX_EMPTY,
@@ -1206,6 +1208,58 @@ describe('mergedSettings', () => {
   // The cost is an ungated vault, which the caller reports rather than hides.
   it('leaves a malformed settings.json alone rather than destroying it', () => {
     expect(mergedSettings('{ not json')).toBeNull()
+  })
+})
+
+describe('ensureSeeded — Claude scratchpad guidance', () => {
+  it('adds inline guidance to an established vault without changing its files, and is idempotent', async () => {
+    const root = await tempDir()
+    const agents = '# My instructions\\nKeep my wording.\\n'
+    const shippedPath = '.claude/hooks/memory-overview.mjs'
+    const shipped = '#!/usr/bin/env node\\n// customized old hook\\n'
+    const settingsPath = '.claude/settings.json'
+    const settings = {
+      hooks: {
+        SessionStart: [{ matcher: 'startup', hooks: [{ type: 'command', command: 'mine' }] }],
+      },
+      permissions: { allow: ['Bash(ls:*)'], ask: ['Bash(rm:*)'] },
+      instructions: 'Keep my settings.',
+    }
+    await mkdir(join(root, '.claude/hooks'), { recursive: true })
+    await writeFile(join(root, 'AGENTS.md'), agents)
+    await writeFile(join(root, shippedPath), shipped, { mode: 0o755 })
+    await writeFile(join(root, settingsPath), JSON.stringify(settings))
+
+    await ensureSeeded(root)
+
+    const seededSettings = JSON.parse(await readFile(join(root, settingsPath), 'utf8'))
+    const inline = seededSettings.hooks.SessionStart.flatMap(
+      (entry: { hooks: { command: string }[] }) => entry.hooks,
+    ).find((hook: { command: string }) => hook.command === SCRATCHPAD_GUIDANCE_HOOK)
+    expect(inline).toBeDefined()
+    expect(await runCommand(inline.command, '')).toEqual({
+      code: 0,
+      stdout: JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'SessionStart',
+          additionalContext: SCRATCHPAD_GUIDANCE,
+        },
+      }),
+    })
+    expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toBe(agents)
+    expect(await readFile(join(root, shippedPath), 'utf8')).toBe(shipped)
+    expect((await stat(join(root, shippedPath))).mode & 0o777).toBe(0o755)
+    for (const kind of ['allow', 'ask'] as const) {
+      expect(seededSettings.permissions[kind]).toEqual(
+        expect.arrayContaining(settings.permissions[kind]),
+      )
+    }
+    expect(seededSettings.hooks.SessionStart).toContainEqual(settings.hooks.SessionStart[0])
+    expect(seededSettings.instructions).toBe(settings.instructions)
+
+    const afterFirstSeed = await readFile(join(root, settingsPath), 'utf8')
+    await ensureSeeded(root)
+    expect(await readFile(join(root, settingsPath), 'utf8')).toBe(afterFirstSeed)
   })
 })
 

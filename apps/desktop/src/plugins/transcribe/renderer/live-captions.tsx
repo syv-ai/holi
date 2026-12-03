@@ -31,16 +31,13 @@ export function CaptionStrip({
   return (
     <section aria-label="Latest captions" className="flex min-w-0 items-start gap-2">
       {latest.length === 0 ? (
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+        <p className="min-w-0 flex-1 type-label">
           Listening. Captions appear a few seconds after someone speaks.
         </p>
       ) : (
         <ol className="flex min-w-0 flex-1 flex-col gap-0.5">
           {latest.map((s) => (
-            <li
-              key={s.i}
-              className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground"
-            >
+            <li key={s.i} className="flex min-w-0 items-baseline gap-2 type-label">
               <span className="shrink-0 text-xs font-medium">{speakerName(s.speaker)}</span>
               <span className="min-w-0 truncate">{s.text}</span>
             </li>
@@ -86,8 +83,8 @@ export function LiveCaptions({
   return (
     <section aria-label="Captions" className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex shrink-0 items-center gap-2 px-2">
-        <h2 className="text-xs font-medium text-muted-foreground">Captions</h2>
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <h2 className="type-eyebrow">Captions</h2>
+        <span className="type-caption tabular-nums">
           {meeting.segments.length > 0 && `${meeting.segments.length} lines`}
         </span>
         {onHide !== undefined && (
@@ -98,7 +95,7 @@ export function LiveCaptions({
         )}
       </div>
       {meeting.segments.length === 0 ? (
-        <p className="px-2 text-sm text-muted-foreground">
+        <p className="px-2 type-label">
           {live
             ? 'Listening. Captions appear a few seconds after someone speaks.'
             : 'Nothing was transcribed in this meeting.'}
@@ -124,9 +121,7 @@ export function LiveCaptions({
                       <span className="min-w-0 truncate text-xs font-medium">
                         {topicName(topic)}
                       </span>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {clock(topic.start)}
-                      </span>
+                      <span className="type-caption tabular-nums">{clock(topic.start)}</span>
                     </li>
                   )}
                   <CaptionLine

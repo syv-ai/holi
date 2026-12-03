@@ -2366,6 +2366,51 @@ describe('VaultHost', () => {
     return { registry, a, b }
   }
 
+  it('keeps a failed close from reopening or unregistering the vault', async () => {
+    const { registry } = await twoVaults()
+    let failDetach = true
+    const host = createVaultHost({
+      registry,
+      claims: CLAIMS,
+      onSnapshot: () => {},
+      onSyncState: () => {},
+      bridgeEnv: {
+        attach: async () => {},
+        detach: async () => {
+          if (failDetach) throw new Error('bridge detach failed')
+        },
+      },
+      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+    })
+    hosts.push(host)
+    await host.open('syv-ai/a')
+
+    await expect(host.close('syv-ai/a')).rejects.toThrow()
+    expect(host.get('syv-ai/a')).toBeNull()
+    await expect(host.getOrOpen('syv-ai/a')).rejects.toThrow()
+    await expect(host.remove('syv-ai/a')).rejects.toThrow()
+    expect((await registry.list()).some((entry) => entry.remote === 'syv-ai/a')).toBe(true)
+
+    failDetach = false
+    await expect(host.closeAll()).rejects.toThrow()
+    await expect(host.open('syv-ai/a')).rejects.toThrow()
+    await expect(host.prepare('syv-ai/a')).rejects.toThrow()
+    await expect(
+      host.withRuntime(
+        'syv-ai/a',
+        async () => {},
+        async () => undefined,
+      ),
+    ).rejects.toThrow()
+    expect(host.get('syv-ai/a')).toBeNull()
+    expect(host.active()).toBeNull()
+
+    await host.open('syv-ai/b')
+    expect(host.active()?.remote).toBe('syv-ai/b')
+    await host.close('syv-ai/b')
+    expect(host.get('syv-ai/b')).toBeNull()
+  })
+
   it('shares cold preparation and retries it after a failure', async () => {
     const { registry } = await twoVaults()
     let attempts = 0

@@ -4,10 +4,11 @@ import { type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
-  DialogTrigger,
   DialogTitle,
+  DialogTrigger,
 } from '@/components/ui/dialog'
 
 /** Shared read-only inspection surface for rendered media inside a note. */
@@ -63,9 +64,7 @@ export function RenderedMediaLightbox({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <div className="flex min-h-24 min-w-0 items-start justify-center overflow-auto">
-          {preview}
-        </div>
+        <DialogBody className="min-h-24 items-center overflow-auto">{preview}</DialogBody>
       </DialogContent>
     </Dialog>
   )

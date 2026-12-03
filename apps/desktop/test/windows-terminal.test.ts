@@ -333,11 +333,14 @@ describe('the panel’s shell on Windows', () => {
   })
 
   function open(platform: NodeJS.Platform, shell: string, dir: string | null) {
+    const runtime = {}
     const spawned: { file: string; args: string[]; env: Record<string, string> }[] = []
     const dataCbs: ((d: string) => void)[] = []
     const events: { kind: string; context?: { cwd: string; label: string } }[] = []
     const terminals = createTerminals({
       send: (e) => events.push(e),
+      runtime: () => runtime,
+      probePid: () => 'alive',
       platform,
       shell: () => shell,
       baseEnv: () => ({ PATH: 'C:\\bin' }),
@@ -348,13 +351,19 @@ describe('the panel’s shell on Windows', () => {
       contextDelayMs: 1,
       spawnPty: (file, args, opts) => {
         spawned.push({ file, args, env: opts.env })
+        const exits: ((event: { exitCode: number }) => void)[] = []
+        let exited = false
         return {
           pid: 4242,
           onData: (cb) => dataCbs.push(cb),
-          onExit: () => {},
+          onExit: (cb) => exits.push(cb),
           write: () => {},
           resize: () => {},
-          kill: () => {},
+          kill: () => {
+            if (exited) return
+            exited = true
+            exits.forEach((cb) => cb({ exitCode: 0 }))
+          },
         }
       },
     })

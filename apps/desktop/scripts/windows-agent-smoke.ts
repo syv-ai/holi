@@ -590,8 +590,10 @@ if(args[0]==='--pty') {
   await checkPidsGone(managedPids)
   checks.push('managed Stop, ownership join, output and exit, and fixture PID liveness regression')
 
+  let panelRuntime = {}
   const panel = createTerminals({
     send() {},
+    runtime: () => panelRuntime,
     shell: () => process.execPath,
     baseEnv: () => env,
     integrationDir: () => null,
@@ -607,6 +609,7 @@ if(args[0]==='--pty') {
   await bounded('vault leave terminal cleanup', () => panel.closeRemote('qa/disposable'))
   await checkPidsGone(leavePids)
   checks.push('vault leave closes real panel terminal and descendant')
+  panelRuntime = {}
   const quitting = panel.create({ remote: 'qa/disposable', root: vault, cols: 100, rows: 30 })
   assert(quitting.ok)
   await until(() => panel.replay('qa/disposable', quitting.terminal.id).includes('READY'))

@@ -35,14 +35,17 @@ design system on top of the stock one.
   - upward imports and plugins reaching into core;
   - a `title=` tooltip on a DOM element (use `Tooltip`);
   - type under the floor: an arbitrary `text-[…]` below 12px;
+  - hand-assembled type, a role's size beside its ink (`text-xs text-muted-foreground`), and an
+    opacity fade on a text colour (`text-foreground/70`);
   - arbitrary colour literals (`bg-[#…]`, `text-[oklch(…)]`) and palette classes outside the
     categorical allow-list;
   - motion numbers at a call site: `duration-[…]`, `ease-[…]`, `delay-[…]`, `animate-[…]`, any
     `transition-*` except `transition-none`, and literal transitions in a `style` object. A
     computed value (an `animationDelay` built in code) passes;
   - a restyled stock component (`shadcn/no-restyle`): `Button` and `Badge` take layout classes
-    only, overlay content (`DialogContent`, `AlertDialogContent`, `SheetContent`,
-    `PopoverContent`) takes none, `CardTitle` and `FrameTitle` are never resized.
+    only, overlay content (`DialogContent`, `AlertDialogContent`, `PopoverContent`) takes none,
+    not even a width, `SheetContent` only a width and placement, `CardTitle` and `FrameTitle`
+    are never resized.
 
   `components/ui` are exempt from the class-shape rules only. Each rule, its
   message and its exemptions are in the [rules registry](../.agents/skills/holi-rules/SKILL.md).
@@ -85,10 +88,16 @@ colour together: `type-title` (a view's or dialog's name), `type-heading` (a sec
 takes it as `variant="eyebrow"`), `type-body`, `type-label`
 (secondary text in a row, a field's label) and `type-caption` (meta: a time, a size). Hand-assembling
 `text-xs font-medium text-muted-foreground` is how the app came to have a dozen near-identical
-captions. Exceptions, each with its reason:
+captions, and the lint gate rejects it. A weight beside a role is emphasis (`type-body
+font-medium`, a row's name). Every ink tier is a token: text is never faded with an opacity
+(`text-foreground/70`). Exceptions, each with its reason:
 
 1. Stock `components/ui` files keep upstream's classes, so a re-install stays a clean diff.
 2. A role's colour yields to a parent that colours its row (destructive, selected, disabled).
+3. Text that takes its colour from its control (a button's label, avatar initials) sets a size
+   and weight without a role, since a role's ink would override the control's.
+4. Display text above the scale (`text-xl` and up: a page's hero, a large figure) and chrome rows
+   (`text-nav`) are not roles.
 
 ### Colour
 
@@ -249,6 +258,34 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
   the icon alone (`text-success`, `-info`, `-warning`, `destructive`) on the neutral popover
   surface with foreground text: no tinted toast, no `richColors`. A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
+
+### Dialogs and popovers
+
+**Every dialog has one shape, and its look lives in `components/ui`.** `DialogContent` takes a
+`size` (`sm` 420, `md` 480 by default, `lg` 640, `xl` 760, `nav` 960 by 760), each capped to the
+window, and no className. Inside it, in order: `DialogHeader` (the `DialogTitle` in `type-title`, an
+optional `DialogDescription`, then `actions` and the ✕, the dialog's one close button), a
+`DialogBody` that scrolls and carries the padding, and a `DialogFooter` when the dialog commits
+something. The footer is flush with the dialog (no strip, no rule) and end-aligned: Cancel `ghost`
+first, the one primary last (`destructive` when it throws work away); `start` holds a left-hand
+action (Back, Delete) and `status` a line above the buttons (an error). A dialog that applies
+its changes as they are made has no footer. Esc, the scrim and the ✕ all go through
+`onOpenChange`, so a dialog that is busy blocks every way out at once. A confirmation is
+`composites/confirm-dialog`, an `AlertDialog` at the `sm` width with the same flush footer.
+A popover is `PopoverContent` at a `size` (`sm` 256, `md` 288 by default, `lg` 320, `xl` 416,
+`2xl` 576, `fit` to its content, `trigger` to its trigger's width), its title `type-heading`. The
+lint gate rejects any className on the overlay contents. Exceptions, each with its reason:
+
+1. A palette (the command menu, the keyboard shortcuts) is `size="tall"`: a fixed height its
+   list fills, so it does not jump as results filter. The command menu has no visible header
+   and no ✕; its search field is its top and Esc closes it.
+2. The lightbox is `size="media"`: a picture or a diagram at its own size.
+3. The Holi wizard draws two columns edge to edge (its steps and the page), so it has no header,
+   body or footer; its ✕ sits at the top of the steps.
+4. A popover that is a list or a menu (the branch picker, the tab switcher) is `variant="flush"`:
+   its rows run to its edges.
+5. The calendar's event card is `size="calendar"`: as tall as the window allows, beside the slot
+   it came from.
 
 ### States
 

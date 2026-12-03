@@ -19,9 +19,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -322,7 +322,7 @@ export function AgentsCard() {
         <div className="flex items-center justify-between gap-3 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-sm font-medium">Holi could not read this machine's agents.</span>
-            <span className="text-muted-foreground text-xs break-words">{state.message}</span>
+            <span className="type-caption break-words">{state.message}</span>
           </div>
           <Button variant="outline" size="sm" onClick={read}>
             Retry
@@ -397,7 +397,7 @@ export function AgentsCard() {
         }}
       />
       <Dialog open={visible && testing !== null} onOpenChange={(open) => !open && setTesting(null)}>
-        <DialogContent size="lg">
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>Test {testing?.label}</DialogTitle>
             <DialogDescription>
@@ -409,15 +409,12 @@ export function AgentsCard() {
             </DialogDescription>
           </DialogHeader>
           {testing?.result != null && testing.result.output.trim() !== '' ? (
-            <pre className="bg-muted max-h-80 overflow-auto rounded-md p-3 font-mono text-xs whitespace-pre-wrap">
-              {testing.result.output.trim()}
-            </pre>
+            <DialogBody>
+              <pre className="bg-muted rounded-md p-3 font-mono text-xs whitespace-pre-wrap">
+                {testing.result.output.trim()}
+              </pre>
+            </DialogBody>
           ) : null}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setTesting(null)}>
-              Close
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
       <ConfirmDialog

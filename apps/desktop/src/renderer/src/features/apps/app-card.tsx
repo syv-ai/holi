@@ -189,16 +189,16 @@ export function AppCard({
               </div>
             ) : description.kind === 'error' ? (
               <div className="flex items-center justify-between gap-2">
-                <p className="text-muted-foreground text-sm">Couldn't read its description.</p>
+                <p className="type-label">Couldn't read its description.</p>
                 <Button variant="outline" size="sm" onClick={retry}>
                   <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
                   Retry
                 </Button>
               </div>
             ) : description.text === null ? (
-              <p className="text-muted-foreground text-sm">No description yet.</p>
+              <p className="type-label">No description yet.</p>
             ) : (
-              <p className="text-foreground line-clamp-3 text-sm">{description.text}</p>
+              <p className="type-body line-clamp-3">{description.text}</p>
             )}
           </div>
 

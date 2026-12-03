@@ -1,3 +1,4 @@
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
@@ -639,6 +640,8 @@ describe.skipIf(process.platform !== 'win32')(
         '--no-context-files',
         '--no-mcp',
         '--no-approve',
+        '--append-system-prompt',
+        SCRATCHPAD_GUIDANCE,
       ])
       safeArgs(child.args)
       for (const remote of remotes)

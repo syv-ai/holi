@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -364,7 +365,7 @@ export function SpeechKeyDialog({
 
   return (
     <Dialog open={open && visible} modal={open && visible} onOpenChange={setOpen}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Speech service</DialogTitle>
           <DialogDescription>
@@ -372,7 +373,7 @@ export function SpeechKeyDialog({
             the vault’s, so they are kept on this Mac only.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <DialogBody>
           {status !== null && (
             <ServiceForm
               draft={
@@ -411,28 +412,30 @@ export function SpeechKeyDialog({
             onSaved={() => setSaid('Saved.')}
           />
           {said !== null && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="type-label">
               {said}
             </p>
           )}
-        </div>
-        <DialogFooter>
-          {status?.source === 'app' && (
-            <Button
-              variant="ghost"
-              className="sm:me-auto"
-              disabled={busy}
-              onClick={() =>
-                void act(async (r) => {
-                  await meetingCap['key.clear'](r)
-                  await reload()
-                  return 'Removed from this Mac.'
-                })
-              }
-            >
-              Remove
-            </Button>
-          )}
+        </DialogBody>
+        <DialogFooter
+          start={
+            status?.source === 'app' && (
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() =>
+                  void act(async (r) => {
+                    await meetingCap['key.clear'](r)
+                    await reload()
+                    return 'Removed from this Mac.'
+                  })
+                }
+              >
+                Remove
+              </Button>
+            )
+          }
+        >
           <Button
             variant="outline"
             disabled={busy || status?.ready !== true}

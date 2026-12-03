@@ -220,7 +220,7 @@ export function PluginFrame({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-6">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
+        <p className="type-caption">
           {!eligible ? (
             <>
               {unavailableReason(unavailableRow)} Check Settings → Plugins to restore access, then
@@ -260,12 +260,12 @@ export function PluginFrame({
         ) : null}
       </div>
       {!eligible && rowsError !== null && (
-        <p role="alert" className="text-sm text-muted-foreground">
+        <p role="alert" className="type-label">
           Could not check plugins: {rowsError}. Try Check again.
         </p>
       )}
       {log.length > 0 && (
-        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs leading-relaxed text-muted-foreground">
+        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono type-caption leading-relaxed">
           {log.join('\n')}
         </pre>
       )}
