@@ -331,7 +331,8 @@ async function prepareEnvironment(env) {
 
 function seatbeltPolicy(root) {
   const escaped = root.replaceAll('"', '\\"')
-  return `(version 1)(deny default)(allow process*)(allow sysctl-read)(allow mach-lookup)(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library/Apple/System/Library") (subpath "/dev/null") (subpath "${escaped}"))(allow file-write* (subpath "${escaped}") (literal "/dev/null"))`
+  // Match the native producer's read-only, network-denied version probe.
+  return `(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath "${escaped}") (literal "/dev/null"))`
 }
 
 async function requestCleanup(root, nonce) {
