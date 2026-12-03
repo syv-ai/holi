@@ -162,7 +162,7 @@ async function run() {
           remote,
           onOwned: (owner) => owners.push(owner),
           startOwned,
-          helpers: requireFromRoot(process.env.HOLI_INBOX_PI_HELPERS!),
+          helpers: await import(process.env.HOLI_INBOX_PI_HELPERS!),
           nodeBin: process.env.HOLI_INBOX_NATIVE_NODE!,
         })
       : createCodexTuiContext({
