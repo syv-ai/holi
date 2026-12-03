@@ -51,24 +51,36 @@ function DialogOverlay({
   )
 }
 
+/** Holi: each size's width, capped to the window as every size is
+ *  (docs/ui-system.md, Dialogs and popovers). */
+const DIALOG_SIZES = {
+  /** 420: a confirm, one field. */
+  sm: "max-w-105",
+  /** 480: a small form. */
+  md: "max-w-120",
+  /** 640: a long form, a page of notes. */
+  lg: "max-w-160",
+  /** 760: a form with fields of its own beside the text (a new task). */
+  xl: "max-w-190",
+  /** 960 × 760: a nav column and its page, or a viewer that switches pages,
+   *  at one height so switching never resizes it. */
+  nav: "h-190 max-w-240",
+  /** A picture or a diagram at its own size, up to most of the window. */
+  media: "max-w-6xl",
+  /** A palette: a fixed height near two thirds of the window, which its list fills. */
+  tall: "h-[clamp(20rem,65dvh,48rem)] max-w-xl",
+} as const
+
 function DialogContent({
   className,
   children,
-  showCloseButton = true,
-  variant = "default",
-  size = "default",
-  scrollable = false,
+  size = "md",
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  showCloseButton?: boolean
-  /** `flush` drops the padding and gap, for content that draws its own edges. */
-  variant?: "default" | "flush"
-  /** The width from `sm` up, for a dialog whose width is chosen at runtime
-   *  (a plugin's, by the size it asked for). `tall` is a palette's: a fixed
-   *  height near two thirds of the window, which its column fills. */
-  size?: "default" | "md" | "lg" | "3xl" | "6xl" | "media" | "tall"
-  /** Keep the header visible while a constrained body scrolls. */
-  scrollable?: boolean
+  /** Holi: the width. The content is a `DialogHeader`, a `DialogBody` and,
+   *  when the dialog commits something, a `DialogFooter`; each carries its
+   *  own padding, so the body scrolls between a header and a footer that stay. */
+  size?: keyof typeof DIALOG_SIZES
 }) {
   const openAutoFocus = useOverlayAutoFocus(props.onOpenAutoFocus)
   const closeAutoFocus = useOverlayAutoFocus(props.onCloseAutoFocus)
@@ -80,17 +92,8 @@ function DialogContent({
         data-size={size}
         className={cn(
           // Holi: grows from its centre and shrinks back on the house motion (docs/ui-system.md, Motion).
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm data-open:motion-in-origin data-closed:motion-out-origin",
-          variant === "flush" && "gap-0 p-0",
-          size === "md" && "sm:max-w-md",
-          size === "lg" && "sm:max-w-lg",
-          size === "3xl" && "sm:max-w-3xl",
-          size === "6xl" && "sm:max-w-6xl",
-          size === "media" &&
-            "sm:max-w-6xl max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden",
-          size === "tall" &&
-            "flex h-[clamp(20rem,65dvh,48rem)] max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-xl",
-          scrollable && "max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none data-open:motion-in-origin data-closed:motion-out-origin",
+          DIALOG_SIZES[size],
           className
         )}
         {...props}
@@ -98,57 +101,89 @@ function DialogContent({
         onCloseAutoFocus={closeAutoFocus}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button
-              variant="ghost"
-              className="absolute top-2 right-2"
-              size="icon-sm"
-            >
-              <XIcon
-              />
-              <span className="sr-only">Close</span>
-            </Button>
-          </DialogPrimitive.Close>
-        )}
       </DialogPrimitive.Content>
     </DialogPortal>
   )
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+/** Holi: the title line. `DialogTitle` and an optional `DialogDescription`
+ *  as children, then `actions` (icon buttons) and the ✕, the dialog's close
+ *  button. A palette, which closes on Esc, sets `showCloseButton={false}`. */
+function DialogHeader({
+  className,
+  children,
+  actions,
+  showCloseButton = true,
+  ...props
+}: React.ComponentProps<"div"> & {
+  actions?: React.ReactNode
+  showCloseButton?: boolean
+}) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex shrink-0 items-start gap-3 px-5 pt-4 pb-3", className)}
+      {...props}
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1">{children}</div>
+      {actions !== undefined || showCloseButton ? (
+        <div className="-me-2 flex shrink-0 items-center gap-1">
+          {actions}
+          {showCloseButton && (
+            <DialogPrimitive.Close data-slot="dialog-close" asChild>
+              <Button variant="ghost" size="icon-sm">
+                <XIcon />
+                <span className="sr-only">Close</span>
+              </Button>
+            </DialogPrimitive.Close>
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Holi: the scrolling middle, between the header and the footer. */
+function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-body"
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-1 pb-5",
+        className
+      )}
       {...props}
     />
   )
 }
 
+/** Holi: the actions, flush with the dialog: end-aligned, Cancel (`ghost`)
+ *  first and the one primary last. `start` holds a left-hand action (Back,
+ *  Delete), `status` a line above the buttons (an error). A dialog that
+ *  applies its changes as they are made has no footer. */
 function DialogFooter({
   className,
-  showCloseButton = false,
+  start,
+  status,
   children,
   ...props
 }: React.ComponentProps<"div"> & {
-  showCloseButton?: boolean
+  start?: React.ReactNode
+  status?: React.ReactNode
 }) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
-        className
-      )}
+      className={cn("flex shrink-0 flex-col gap-2 px-5 pt-3 pb-4", className)}
       {...props}
     >
-      {children}
-      {showCloseButton && (
-        <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
-        </DialogPrimitive.Close>
-      )}
+      {status}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {start ? (
+          <div className="me-auto flex items-center gap-2">{start}</div>
+        ) : null}
+        {children}
+      </div>
     </div>
   )
 }
@@ -160,10 +195,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn(
-        "text-base leading-none font-medium",
-        className
-      )}
+      className={cn("type-title", className)}
       {...props}
     />
   )
@@ -177,7 +209,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "type-label *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}
@@ -187,6 +219,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

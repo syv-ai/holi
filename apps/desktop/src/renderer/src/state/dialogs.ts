@@ -1,18 +1,15 @@
 import { atom } from 'jotai'
 import type { ReactNode } from 'react'
 
-/** How wide a plugin's dialog asks to be; the host maps it to the stock dialog's width. */
-export type DialogSize = 'sm' | 'md' | 'lg' | 'full' | 'bare'
+/** How wide a plugin's dialog asks to be: one of the stock dialog's sizes. */
+type DialogSize = 'sm' | 'md' | 'lg' | 'xl'
 
 /**
  * The dialog that can be asked for: a plugin's, at the width `size` asks for.
  * `openDialogAtom` records the ask in `activeDialogAtom`, and the shell's
  * `DialogHost` draws it. `id` stays so a core dialog can join as a union.
- *
- * `closable` is set only to opt OUT, when the dialog's own footer already
- * offers a way out (a Cancel beside a corner ✕ is two controls for one intent).
  */
-export type ActiveDialog = { closable?: boolean } & {
+export type ActiveDialog = {
   /**
    * A plugin's dialog. Core knows nothing of its content: the plugin renders
    * it, and calls `close` when it is done.

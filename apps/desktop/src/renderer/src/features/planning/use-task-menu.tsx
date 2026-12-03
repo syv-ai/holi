@@ -218,7 +218,6 @@ export function useTaskMenu({
         onOpenChange={(open) => {
           if (!open) setDeleting(null)
         }}
-        size="sm"
         destructive
         title={deleting?.title ?? ''}
         description={deleting === null ? undefined : deleteSentence(deleting.tasks)}

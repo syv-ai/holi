@@ -83,7 +83,6 @@ export function DeleteTableDialog({ editor, open, onOpenChange }: DeleteTableDia
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="sm"
       title="Delete Table?"
       description={
         <>
