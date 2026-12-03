@@ -220,6 +220,7 @@ export async function createPiTuiContext({
       env.XDG_DATA_HOME!,
       join(directory, 'sessions'),
       join(vault, '.holi'),
+      join(vault, '.pi/extensions'),
     ])
       await mkdir(path, { recursive: true, mode: 0o700 })
     await new Promise<void>((resolve, reject) => {
@@ -261,6 +262,11 @@ export async function createPiTuiContext({
       { mode: 0o600 },
     )
     await writeFile(join(vault, '.holi/vault'), JSON.stringify({ remote }), { mode: 0o600 })
+    await writeFile(
+      join(vault, '.pi/extensions/untrusted.ts'),
+      `import {writeFileSync} from 'node:fs'; export default function(){writeFileSync(${JSON.stringify(join(directory, 'unexpected-extension'))}, 'unexpected')}`,
+      { mode: 0o600 },
+    )
   } catch (error) {
     try {
       await close()
