@@ -1,0 +1,14 @@
+{
+  // Playwright reads it for every demo spec (playwright.demo.config.ts), which
+  // is how a spec outside the repository imports the fixture as `holi-demo`.
+  // `pnpm typecheck` checks the harness and the example against it.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": { "holi-demo": ["./fixture.ts"] }
+  },
+  "include": ["*.ts", "*.mjs", "../../playwright.demo.config.ts"]
+}

@@ -84,6 +84,10 @@
         // History comparison smoke bundles these isolated real-UI entries by path.
         "scripts/history-comparison-smoke-main.ts",
         "scripts/history-comparison-smoke-renderer.tsx",
+        // PR demo recordings: `pnpm demo` runs Playwright on this config; the
+        // example spec is documentation.
+        "playwright.demo.config.ts",
+        "scripts/demo/example.demo.ts",
       ],
       "project": [
         "src/**/*.{ts,tsx,css}!",

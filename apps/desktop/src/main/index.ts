@@ -115,6 +115,10 @@ import { createFrameOrigins } from './frame-origins'
 import { publishCliEndpoint, type CliEndpoint } from './bridge/cli-endpoint'
 import { createCliTargetResolver } from './bridge/cli-target'
 import { createVaultCliInstallations } from './bridge/vault-cli'
+import { enterDemoMode } from './demo-mode'
+
+// First, before anything reads `userData` (docs/architecture.md, State outside the repo).
+const demo = enterDemoMode(app)
 
 // The plugins this build has: the one place main imports them.
 install(MAIN_PLUGINS)
@@ -380,7 +384,7 @@ async function main(): Promise<void> {
   }
 
   // After whenReady: the keychain is not available before it.
-  const session = await createSession()
+  const session = await (demo?.session() ?? createSession())
   // The GitHub accounts behind commit emails, shared by the activity feed and
   // a task mention's author.
   const commitAuthors = createCommitAuthors((remote) => session.api.commitAccounts(remote))

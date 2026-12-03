@@ -318,6 +318,10 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   registry (which repos are added and where), each vault's agent config directory, the Google cache,
   which schedules this machine runs (and their run log) and the `holi` CLIs. It is a machine fact: a
   second laptop starts empty.
+- Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other profile: an
+  unpackaged Holi started with `HOLI_DEMO_PROFILE=<dir>` uses `<dir>` as `userData`, signs in from a
+  plaintext session file there and answers every GitHub call as if offline. A packaged build ignores
+  the variable.
 - Per vault, `.holi/settings/app.local.yaml` and `plugins.local.yaml` hold machine-local settings
   (the first also the reminder watermark); `app.yaml` and `plugins.yaml` hold the shared ones.
 - Conversations are Claude Code's own transcripts, local to the machine that ran them.

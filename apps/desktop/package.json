@@ -10,7 +10,7 @@
     "dev": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && electron-vite dev",
     "dev:debug": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && electron-vite dev -- --remote-debugging-port=9333",
     "build": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && electron-vite build",
-    "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.browser-placement-bench.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.browser-placement-bench.json && tsc --noEmit --project scripts/demo/tsconfig.json",
     "test": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vitest run",
     "rebuild:natives": "electron-rebuild -f -w node-pty",
     "shipped-history": "node scripts/shipped-history.mjs",
@@ -158,6 +158,7 @@
   "devDependencies": {
     "@electron/asar": "^3.4.1",
     "@electron/rebuild": "^4.2.1",
+    "@playwright/test": "1.65.2",
     "@shadcn/lint": "0.2.3",
     "@tailwindcss/vite": "^4.3.2",
     "@testing-library/jest-dom": "^6.9.1",

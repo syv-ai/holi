@@ -121,6 +121,25 @@ bodies, and tags. The `commit-msg` hook (`scripts/check-commit-msg.mjs`, install
 `pnpm install` through `prepare`) and CI enforce it. A squash merge makes the PR title main's
 commit, so CI checks the PR title by the same rule.
 
+## Demo videos
+
+Every UI pull request carries a short demo video, recorded with Playwright from the PR's own
+branch (`apps/desktop/scripts/demo/`):
+
+```sh
+pnpm demo record --dir <specs dir> [--no-build]   # builds, then records every *.demo.ts there
+pnpm demo frames <video> [--at 1,3,5]             # full-size PNGs to look at before posting
+pnpm demo attach <pr> <video> [--caption "…"]     # posts it on that PR, shrunk if over 10 MB
+```
+
+Specs are throwaway and live outside the repository (default `<tmp>/holi-demos`); start from
+`apps/desktop/scripts/demo/example.demo.ts`. A spec imports `{ test, expect }` from `holi-demo`,
+whose `page` is the built app signed in as Ada Holm on a fresh seeded vault (`seed-demo.mjs`,
+with a second member's commits), and each `test.step` title is the on-screen caption. Videos land
+in `<specs dir>/output/<test>/video.webm`, which every run clears. The app runs in demo mode
+(`docs/architecture.md`, State outside the repo): offline to GitHub, on a throwaway profile, never
+yours. Google mail and calendar are not seeded yet. It needs the system `ffmpeg`.
+
 ## Renderer
 
 The renderer's layers, names, test locations and styling rules are in
