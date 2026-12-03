@@ -228,6 +228,7 @@ async function run() {
       assert.deepEqual(host.failures(remote), {})
       return snapshotFor(remote)
     }
+    if (op.path === 'settings.read') return { ...VAULT_SETTING_DEFAULTS, warnings: [] }
     if (op.path === 'cap.names') return []
     assert.equal(op.path, 'cap.run')
     // Unmounting a departed vault can detach after main has opened the next.

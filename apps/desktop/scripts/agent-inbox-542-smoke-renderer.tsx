@@ -10,6 +10,7 @@ import { installFakeHoli } from '../src/renderer/src/test/fake-holi'
 import { openVaultAtom, openedRemoteAtom, subscribeToVault } from '../src/renderer/src/state/vaults'
 import { hostPluginVaults, installedPluginsAtom } from '../src/renderer/src/state/plugins'
 import { shellWorkspaceAtom } from '../src/renderer/src/state/shell-tabs'
+import { loadVaultSettingsAtom } from '../src/renderer/src/state/settings'
 import { allTabs, closeTab, focusedTab } from '../src/renderer/src/state/shell-workspace'
 import { parseTabKey } from '../src/renderer/src/state/tab-descriptor'
 import { useSessionTabs } from '../src/renderer/src/hooks/use-session-tabs'
@@ -65,9 +66,13 @@ const api = {
     if (!vaults[0]) throw new Error('The fixture has no owned vault')
     store.set(vaultsAtom, vaults as never)
     await store.set(openVaultAtom, vaults[0].remote)
+    await store.set(loadVaultSettingsAtom)
     store.set(appModeAtom, 'agents')
   },
-  switchVault: (remote: string) => store.set(openVaultAtom, remote),
+  switchVault: async (remote: string) => {
+    await store.set(openVaultAtom, remote)
+    await store.set(loadVaultSettingsAtom)
+  },
   closeSession: (id: string) => {
     const workspace = store.get(shellWorkspaceAtom)
     const key = allTabs(workspace).find((key) => {

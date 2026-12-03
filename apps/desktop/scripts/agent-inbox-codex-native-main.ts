@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
-import { emptyVaultSnapshot } from '@holi/shared'
+import { emptyVaultSnapshot, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { createCodexTuiContext } from '../src/plugins/agent/test/fixtures/codex-tui-context'
 import { agentCapabilities } from '../src/plugins/agent/main/host/capabilities'
@@ -205,6 +205,9 @@ async function run() {
       nodeIntegration: false,
     },
   })
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error') console.error('fixture renderer:', event.message.slice(0, 2000))
+  })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   const send = (channel: string, payload: unknown) => {
@@ -296,6 +299,7 @@ async function run() {
     assert.equal(target, activeRemote)
     const params = JSON.parse(paramsJson ?? '{}')
     if (op.path === 'vaults.open') return emptyVaultSnapshot()
+    if (op.path === 'settings.read') return { ...VAULT_SETTING_DEFAULTS, warnings: [] }
     if (op.path === 'cap.names') return []
     assert.equal(op.path, 'cap.run')
     if (name === 'agent.inbox') return nativeInbox!.view()
@@ -627,11 +631,11 @@ const shutdownPoll = setInterval(() => {
     .catch(() => {})
 }, 100)
 shutdownPoll.unref()
+// Closing the fixture's last window must not interrupt asynchronous receipts.
+app.on('window-all-closed', () => {})
 app.on('before-quit', (event) => {
-  if (!cleanupWork) {
-    event.preventDefault()
-    stop()
-  }
+  event.preventDefault()
+  stop()
 })
 
 void run()
@@ -643,6 +647,10 @@ void run()
     clearInterval(shutdownPoll)
     const settled = await cleanup().catch(() => false)
     result = { ...result, ok: Boolean(result.ok && settled) }
-    await persist('result.json', result).catch(() => {})
-    app.quit()
+    try {
+      await persist('result.json', result)
+    } catch {
+      result.ok = false
+    }
+    app.exit(result.ok === true ? 0 : 1)
   })
