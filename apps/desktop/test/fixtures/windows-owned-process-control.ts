@@ -1,6 +1,6 @@
 import { ChildProcess, spawn, type SpawnOptions } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -302,6 +302,10 @@ export class ControlFixture {
   private native?: ReturnType<typeof observe>
   private nativeAdmissionAttempted = false
   private nativeReply = 1 // First complete line is the readiness marker.
+  private nativeOperation = 'idle'
+  private nativeActiveStage = 'idle'
+  private nativeFailed = false
+  private readonly nativeStages: string[] = []
   private control?: NonNullable<ReturnType<typeof ownedLaunchControl>>
   private retained = false
   private closing?: Promise<Cleanup>
@@ -655,26 +659,62 @@ export class ControlFixture {
   private async probe(request: Record<string, unknown>) {
     const native = this.native
     if (!native?.child.stdin) throw new Error('no native fixture input')
+    this.nativeOperation = typeof request.op === 'string' ? request.op : 'unknown'
+    this.nativeActiveStage = this.nativeOperation
+    this.nativeStages.push(this.nativeActiveStage)
+    this.recordDiagnostics()
     native.child.stdin.write(`${JSON.stringify(request)}\n`)
     const reply = this.nativeReply++
-    return until(
-      () => {
-        const lines = native.stdout().split(/\r?\n/)
-        if (lines.length > reply + 1) {
-          const record = parseLine(lines[reply]!)
-          if (
-            typeof record.error === 'string' &&
-            /^[a-z][a-z0-9-]{2,40}(?::\d{1,10})?$/.test(record.error)
-          )
-            throw new Error(`native fixture failed: ${record.error}`)
-          return record
-        }
-        if (native.child.exitCode !== null || native.child.signalCode !== null)
-          throw new Error('native fixture exited before replying')
-      },
-      request.op === 'first' ? 20_000 : 5_000,
-      'native fixture reply',
-    )
+    const timeoutMs = request.op === 'first' ? 20_000 : 5_000
+    try {
+      return await until(
+        () => {
+          const stage = [
+            ...native.stderr().matchAll(/HOLI_CONTROL_STAGE (snapshot-(?:unknown|root)-query)/g),
+          ].at(-1)?.[1]
+          if (stage && this.nativeOperation === 'snapshot' && this.nativeActiveStage !== stage) {
+            this.nativeActiveStage = stage
+            this.nativeStages.push(stage)
+            this.recordDiagnostics()
+          }
+          const lines = native.stdout().split(/\r?\n/)
+          if (lines.length > reply + 1) {
+            const record = parseLine(lines[reply]!)
+            if (
+              typeof record.error === 'string' &&
+              /^[a-z][a-z0-9-]{2,40}(?::\d{1,10})?$/.test(record.error)
+            )
+              throw new Error(`native fixture failed: ${record.error}`)
+            return record
+          }
+          if (native.child.exitCode !== null || native.child.signalCode !== null)
+            throw new Error('native fixture exited before replying')
+        },
+        timeoutMs,
+        'native fixture reply',
+      )
+    } catch (error) {
+      this.nativeFailed = true
+      throw error
+    } finally {
+      this.recordDiagnostics()
+    }
+  }
+
+  private recordDiagnostics() {
+    const dir = process.env.HOLI_WINDOWS_AGENT_RUN_DIR
+    if (!dir) return
+    try {
+      const evidence = {
+        operation: this.nativeOperation,
+        activeStage: this.nativeActiveStage,
+        failed: this.nativeFailed,
+        stages: this.nativeStages.slice(-8),
+      }
+      writeFileSync(join(dir, 'control-phase.json'), JSON.stringify(evidence))
+    } catch {
+      /* Diagnostics do not alter fixture behavior. */
+    }
   }
 
   close(): Promise<Cleanup> {

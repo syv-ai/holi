@@ -277,13 +277,32 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
   const main = `\npublic static class HoliOwnedProcessFixture {\n  public static int Main() {\n    try { var runDir = Environment.GetEnvironmentVariable("HOLI_WINDOWS_AGENT_RUN_DIR"); if (!String.IsNullOrEmpty(runDir)) { var process = System.Diagnostics.Process.GetCurrentProcess(); var ticks = process.StartTime.ToUniversalTime().Ticks; var tmp = Path.Combine(runDir, "broker-root.json.tmp"); var dst = Path.Combine(runDir, "broker-root.json"); File.WriteAllText(tmp, "{\\\"pid\\\":" + process.Id.ToString(CultureInfo.InvariantCulture) + ",\\\"creationTicks\\\":" + ticks.ToString(CultureInfo.InvariantCulture) + "}"); File.Move(tmp, dst); process.Dispose(); } } catch {}\n    return HoliOwnedProcess.RunBroker();\n  }\n}\n`
   const compileScript = script.replace(
     `${joinCompile}exit [HoliOwnedProcess]::RunBroker()`,
-    `$source += @'\n${main}\n'@\n${joinCompile.slice(0, -1)} -OutputAssembly '${quotedExecutablePath}' -OutputType ConsoleApplication; ${joinPhaseMarker('compile-done')}exit 0`,
+    `$source += @'\n${main}\n'@\n${joinPhaseMarker('compile-start')}${joinCompile.slice(0, -1)} -OutputAssembly '${quotedExecutablePath}' -OutputType ConsoleApplication; ${joinPhaseMarker('compile-done')}exit 0`,
   )
   const compilePayload = gzipSync(Buffer.from(compileScript)).toString('base64')
   const compileCommand =
-    joinPhaseMarker('powershell-start') +
-    joinPhaseMarker('compile-start') +
-    bootstrap.replace(joinPayload, compilePayload)
+    joinPhaseMarker('powershell-start') + bootstrap.replace(joinPayload, compilePayload)
+  const diagnosticPath = process.env.HOLI_WINDOWS_AGENT_RUN_DIR
+    ? join(process.env.HOLI_WINDOWS_AGENT_RUN_DIR, 'broker-compiler.json')
+    : undefined
+  const compilerEvents: Record<string, number | string | number[] | boolean | null> = {
+    startedAt: Date.now(),
+  }
+  const saveCompilerEvidence = () => {
+    if (!diagnosticPath) return
+    try {
+      for (const phase of ['powershell-start', 'compile-start', 'compile-done']) {
+        try {
+          compilerEvents[phase] = statSync(join(cwd, phase)).mtimeMs
+        } catch {
+          /* Not reached yet. */
+        }
+      }
+      writeFileSync(diagnosticPath, JSON.stringify(compilerEvents))
+    } catch {
+      // Evidence must never alter compiler lifecycle or assertions.
+    }
+  }
   const compiler = spawn(
     adapter.file,
     adapter.args.map((arg, index) => (index === adapter.args.length - 1 ? compileCommand : arg)),
@@ -304,6 +323,31 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
     }
     return Buffer.concat(chunks)
   }
+  compiler.stdout?.once('end', () => {
+    compilerEvents.stdoutEof = true
+    saveCompilerEvidence()
+  })
+  compiler.stderr?.once('end', () => {
+    compilerEvents.stderrEof = true
+    saveCompilerEvidence()
+  })
+  compiler.once('spawn', () => {
+    compilerEvents.spawnMs = Math.round(performance.now() - startedAt)
+    saveCompilerEvidence()
+  })
+  compiler.once('exit', (code, signal) => {
+    compilerEvents.exitCode = code
+    compilerEvents.signal = signal
+    compilerEvents.exitMs = Math.round(performance.now() - startedAt)
+    saveCompilerEvidence()
+  })
+  compiler.once('close', (code, signal) => {
+    compilerEvents.closeCode = code
+    compilerEvents.closeSignal = signal
+    compilerEvents.closeMs = Math.round(performance.now() - startedAt)
+    saveCompilerEvidence()
+  })
+  saveCompilerEvidence()
   const stdout = bounded(compiler.stdout!)
   const stderr = bounded(compiler.stderr!)
   const closed = once(compiler, 'close')
@@ -320,6 +364,8 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
       }),
     ])) as [number | null, NodeJS.Signals | null]
   } catch (error) {
+    compilerEvents.timedOut = true
+    saveCompilerEvidence()
     if (compiler.pid && compiler.exitCode === null && compiler.signalCode === null) {
       const killer = spawn(
         join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
@@ -646,6 +692,15 @@ describe('owned Job broker host', () => {
         powerShellEntered: existsSync(join(cwd, 'powershell-start')),
         compileStarted: existsSync(join(cwd, 'compile-start')),
         compileFinished: existsSync(join(cwd, 'compile-done')),
+        compileMarkerTimes: Object.fromEntries(
+          ['powershell-start', 'compile-start', 'compile-done'].flatMap((name) => {
+            try {
+              return [[name, statSync(join(cwd, name)).mtimeMs]]
+            } catch {
+              return []
+            }
+          }),
+        ),
         nativeEntered: existsSync(join(cwd, 'native-entered')),
         nativeHandlesClosed: counts !== undefined && /^\d{1,9},\d{1,9}$/.test(counts),
         nativeAliasCounts:

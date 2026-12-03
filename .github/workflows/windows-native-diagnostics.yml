@@ -1,0 +1,45 @@
+name: Windows native diagnostics
+
+on:
+  push:
+    branches: [fix/windows-ci-native-fixture-deadlines]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build Windows CLI
+        run: pnpm --filter @holi/desktop exec node scripts/build-windows-cli.mjs
+      - name: Run focused native diagnostics
+        shell: pwsh
+        env:
+          HOLI_WINDOWS_AGENT_RUN_DIR: ${{ runner.temp }}\holi-native-diagnostics
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:HOLI_WINDOWS_AGENT_RUN_DIR | Out-Null
+          pnpm --filter @holi/desktop exec vitest run test/owned-process-broker-host.test.ts test/windows-owned-process-control.test.ts test/windows-owned-process-status.test.ts --project node --testNamePattern="waits past the terminal frame for physical exit without requiring parent EOF|rejects wrong-secret AUTH on the private pipe|preserves native ExitProcess DWORD 259"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload sanitized phase evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-native-diagnostics
+          path: |
+            ${{ runner.temp }}\holi-native-diagnostics\broker-compiler.json
+            ${{ runner.temp }}\holi-native-diagnostics\control-phase.json
+            ${{ runner.temp }}\holi-native-diagnostics\status-phase.json
+          if-no-files-found: warn
+          retention-days: 7

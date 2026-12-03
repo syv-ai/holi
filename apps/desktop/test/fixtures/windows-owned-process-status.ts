@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { ChildProcess } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -128,7 +129,31 @@ class StatusProducer {
       birth: helper.birth,
       expectedImage: this.powershell,
     })
-    const root = await this.ready('root', until)
+    let root: { pid: number }
+    try {
+      root = await this.ready('root', until)
+    } finally {
+      const output = process.env.HOLI_WINDOWS_AGENT_RUN_DIR
+      if (output) {
+        try {
+          const stage = readFileSync(join(this.dir, 'status-phase'), 'utf8')
+          const { rootPid, rootStarted, helperLastPhase } = this.control!.diagnostics()
+          writeFileSync(
+            join(output, 'status-phase.json'),
+            JSON.stringify({
+              stage: /^(compile-start|compile-done)$/.test(stage) ? stage : 'unknown',
+              rootPid,
+              rootStarted,
+              helperLastPhase,
+              elapsedMs: Math.round(performance.now() - this.launchedAt),
+              helperExitCode: child.exitCode,
+            }),
+          )
+        } catch {
+          /* Diagnostic absence never changes readiness or cleanup. */
+        }
+      }
+    }
     // Essential diagnostics identify the production Root even with tracing off.
     await pollFixture(
       () => (this.control?.diagnostics().rootPid === root.pid ? true : undefined),
