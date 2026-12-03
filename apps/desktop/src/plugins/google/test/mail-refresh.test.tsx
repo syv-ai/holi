@@ -58,9 +58,9 @@ vi.mock('@/lib/trpc', () => ({
             case 'google.unarchive':
               return unarchive(input.remote, params)
             case 'google.mailCounts':
-              return counts(input.remote)
+              return counts(input.remote, params)
             case 'google.categoryCounts':
-              return categories(input.remote)
+              return categories(input.remote, params)
             case 'google.setMailMarker':
               return marker(input.remote, params)
             case 'google.imageSenders':
@@ -785,6 +785,7 @@ test.each(['account', 'vault'] as const)(
   async (context) => {
     const { result, store, rerender } = await mount()
     expect(result.current.counts).toEqual({ unread: 16, total: 340 })
+    expect(counts).toHaveBeenCalledWith('team/one', { expectedAccountSub: 'account-a' })
     expect(categories).not.toHaveBeenCalled()
     categories.mockRejectedValueOnce(new Error('Offline'))
     await act(async () => result.current.loadCategoryCounts())
@@ -936,7 +937,10 @@ test('Undo restores later-page mail through authoritative coverage', async () =>
     },
   }))
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Undo' })))
-  expect(unarchive).toHaveBeenCalledWith('team/one', { id: 'later' })
+  expect(unarchive).toHaveBeenCalledWith('team/one', {
+    id: 'later',
+    expectedAccountSub: 'account-a',
+  })
   expect(result.current.threads.map((row) => row.id)).toEqual(['first', 'later'])
   expect(search.mock.lastCall?.[1].uiList.request).not.toHaveProperty('cursor')
 })
