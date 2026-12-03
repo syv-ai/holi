@@ -98,7 +98,9 @@ export function createMdxSmokeUi(signal) {
       )
     await dispatch('mouseMoved')
     if (!(await untilDeadline(() => hitTest(point), deadline, 'pointer target after movement')))
-      throw new Error('Native pointer target changed after movement')
+      throw Object.assign(new Error('Native pointer target changed after movement'), {
+        code: 'NATIVE_TARGET_MOVED',
+      })
     for (const type of ['mousePressed', 'mouseReleased'])
       await dispatch(type, { button: 'left', clickCount: 1 })
   }

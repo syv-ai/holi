@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { exerciseRouterNativeRaces } from './mdx-router-native-races'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -90,11 +91,24 @@ const observedConsent: typeof consent = {
     return removal
   },
 }
+let inspectionHold: {
+  admitted: ReturnType<typeof gate>
+  release: ReturnType<typeof gate>
+  claimed: boolean
+} | null = null
+
 const observedCompiler: typeof compiler = {
   ...compiler,
-  inspect(...args) {
+  async inspect(...args) {
     inspectedSources += 1
-    return compiler.inspect(...args)
+    const result = await compiler.inspect(...args)
+    const held = inspectionHold
+    if (held && !held.claimed && args[3] === 'js') {
+      held.claimed = true
+      held.admitted.resolve()
+      await held.release.promise
+    }
+    return result
   },
 }
 
@@ -372,6 +386,23 @@ async function exerciseErrorPage(
   }
 }
 
+let fixtureCleanup: Promise<void> | null = null
+const cleanupFixture = () => {
+  if (fixtureCleanup) return fixtureCleanup
+  fixtureCleanup = (async () => {
+    mdxDocumentReady = () => false
+    inspectionHold?.release.resolve()
+    closeRouter()
+    legacyScenarios.close()
+    stopObservingApprovals()
+    observedNetwork.close()
+    const results = await Promise.allSettled([compiler.close(), adversaries?.close()])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure?.status === 'rejected') throw failure.reason
+  })()
+  return fixtureCleanup
+}
+
 app
   .whenReady()
   .then(async () => {
@@ -446,10 +477,30 @@ app
       token: 'synthetic-only',
       scopes: [],
     })
+    let syntheticAccount = fixtureAccountId
     const github = await GitHubSession.load({
       store: token,
-      fetch: async () => {
-        throw new Error('Fixture GitHub API is offline')
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        if (url === 'https://github.com/login/device/code' && init?.method === 'POST')
+          return Response.json({
+            device_code: 'synthetic-only',
+            user_code: 'SYNTHETIC',
+            verification_uri: 'https://example.invalid/',
+            expires_in: 600,
+            interval: 1,
+          })
+        if (url === 'https://github.com/login/oauth/access_token' && init?.method === 'POST')
+          return Response.json({
+            access_token: 'synthetic-' + syntheticAccount,
+            token_type: 'bearer',
+            scope: 'repo',
+          })
+        if (url === 'https://api.github.com/user')
+          return Response.json({ id: syntheticAccount, login: 'fixture-' + syntheticAccount })
+        throw new Error('Fixture GitHub API is offline for this request')
       },
     })
     const activeVault = {
@@ -459,14 +510,35 @@ app
       snapshot: async () => emptyVaultSnapshot(),
       refresh: async () => {},
     } as unknown as ActiveVault
+    const alternateRemote = 'fixture/isolated-mdx-b'
+    const alternateRoot = join(dirname(vault), 'vault-b')
+    await mkdir(join(alternateRoot, 'notes'), { recursive: true })
+    await writeFile(join(alternateRoot, 'notes/probe.mdx'), '# Alternate isolated vault\n')
+    await registry.add({
+      remote: alternateRemote,
+      path: alternateRoot,
+      name: 'alternate-mdx',
+      lastOpenedAt: '2026-01-01',
+    })
+    const alternateVault = {
+      ...activeVault,
+      remote: alternateRemote,
+      root: alternateRoot,
+      repo: { root: alternateRoot, log: async () => [] },
+    } as unknown as ActiveVault
+    const runtimes = new Map([
+      [remote, activeVault],
+      [alternateRemote, alternateVault],
+    ])
     let active: ActiveVault | null = null
     const host = {
       active: () => active,
-      get: (requested: string) => (requested === remote ? active : null),
+      get: (requested: string) => runtimes.get(requested) ?? null,
       prepare: async () => {}, // The fixture vault already exists and never syncs.
       open: async (requested: string) => {
-        assert.equal(requested, remote)
-        return (active = activeVault)
+        const selected = runtimes.get(requested)
+        assert(selected, 'Unknown synthetic vault')
+        return (active = selected)
       },
     } as unknown as VaultHost
     const router = createRouter({
@@ -514,6 +586,40 @@ app
       authorizeSender,
     })
     const routes = router.createCaller({})
+    invoke('smoke:router-races', () =>
+      exerciseRouterNativeRaces({
+        routes,
+        remote,
+        alternateRemote,
+        rawOrigin: fixtureOrigins[0],
+        source:
+          "import '" +
+          fixtureOrigins[0] +
+          '/syv-ai/holi/' +
+          fixtureSha +
+          "/apps/desktop/scripts/fixtures/mdx-external/entry.js'\n",
+        selectAccount: async (id) => {
+          assert([507, 508].includes(id))
+          syntheticAccount = id
+          const flow = await github.signIn()
+          const result = await flow.wait()
+          assert.equal(result.kind, 'granted')
+          assert.equal(github.viewer?.accountId, id)
+        },
+        holdExternal: () => {
+          assert.equal(inspectionHold, null)
+          const held = { admitted: gate(), release: gate(), claimed: false }
+          inspectionHold = held
+          return {
+            admitted: held.admitted.promise,
+            release: () => {
+              held.release.resolve()
+              if (inspectionHold === held) inspectionHold = null
+            },
+          }
+        },
+      }),
+    )
     invoke('smoke:start-error-page-race', (priorContext) => {
       assert(win && !win.isDestroyed() && !errorPageRace && typeof priorContext === 'string')
       errorPageRace = toEnvelope(exerciseErrorPage(win, routes.mdxTrust, priorContext))
@@ -523,16 +629,14 @@ app
     await routes.vaults.open({ remote })
     await createEditorWindow()
   })
-  .catch(() => {
-    console.error('Packaged MDX fixture startup failed')
-    app.exit(1)
+  .catch(async (error) => {
+    console.error('Packaged MDX fixture startup failed', error)
+    try {
+      await cleanupFixture()
+    } finally {
+      app.exit(1)
+    }
   })
 app.on('before-quit', () => {
-  mdxDocumentReady = () => false
-  closeRouter()
-  legacyScenarios.close()
-  compiler.close()
-  stopObservingApprovals()
-  observedNetwork.close()
-  void adversaries?.close()
+  void cleanupFixture()
 })
