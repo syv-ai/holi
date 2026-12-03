@@ -136,7 +136,7 @@ export function useMail(account: string | null, visible = true) {
     if (!showsDrafts) return
     let cancelled = false
     setDrafts({ kind: 'loading' })
-    void call((r) => googleCap.drafts(r))
+    void call((r) => googleCap.drafts(r, { expectedAccountSub: account ?? undefined }))
       .then((result) => !cancelled && setDrafts({ kind: 'ready', drafts: result }))
       .catch(
         (err: unknown) =>
@@ -149,19 +149,19 @@ export function useMail(account: string | null, visible = true) {
     return () => {
       cancelled = true
     }
-  }, [call, showsDrafts, draftsGeneration])
+  }, [call, showsDrafts, draftsGeneration, account])
 
   // The address book and the send-as aliases, once per vault. Both fail
   // quietly: completion still works off loaded senders, and an empty send-as
   // list only means a reply-all may copy the person on their own reply.
   useEffect(() => {
-    void call((r) => googleCap.contacts(r))
+    void call((r) => googleCap.contacts(r, { expectedAccountSub: account ?? undefined }))
       .then(setContacts)
       .catch(() => setContacts([]))
-    void call((r) => googleCap.sendAs(r))
+    void call((r) => googleCap.sendAs(r, { expectedAccountSub: account ?? undefined }))
       .then(setSendAs)
       .catch(() => setSendAs([]))
-  }, [call])
+  }, [call, account])
 
   const refresh = () => {
     if (showsDrafts) setDraftsGeneration((n) => n + 1)
@@ -170,13 +170,23 @@ export function useMail(account: string | null, visible = true) {
 
   const setRead = (id: string, read: boolean) =>
     write(
-      () => call((r) => googleCap['mark-read'](r, { id, unread: !read })),
+      () =>
+        call((r) =>
+          googleCap['mark-read'](r, {
+            id,
+            unread: !read,
+            expectedAccountSub: account ?? undefined,
+          }),
+        ),
       (threads) => threads.map((t) => (t.id === id ? { ...t, unread: !read } : t)),
     )
 
   const setStarred = (id: string, starred: boolean) =>
     write(
-      () => call((r) => googleCap.star(r, { id, off: !starred })),
+      () =>
+        call((r) =>
+          googleCap.star(r, { id, off: !starred, expectedAccountSub: account ?? undefined }),
+        ),
       (threads) => threads.map((t) => (t.id === id ? { ...t, starred } : t)),
     )
 
@@ -194,7 +204,7 @@ export function useMail(account: string | null, visible = true) {
     const done = await Promise.all(
       ids.map((id) =>
         write(
-          () => call((r) => googleCap[kind](r, { id })),
+          () => call((r) => googleCap[kind](r, { id, expectedAccountSub: account ?? undefined })),
           (threads) => threads.filter((t) => t.id !== id),
         ),
       ),
@@ -202,7 +212,7 @@ export function useMail(account: string | null, visible = true) {
     const moved = ids.filter((_, index) => done[index])
     mailList.offerRemovalUndo(kind, moved, (id) => {
       const inverse = kind === 'archive' ? googleCap.unarchive : googleCap.untrash
-      return call((r) => inverse(r, { id }))
+      return call((r) => inverse(r, { id, expectedAccountSub: account ?? undefined }))
     })
   }
 

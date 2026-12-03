@@ -1276,6 +1276,8 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
       finishStatus({
         account: { email: 'ada@syv.ai' },
         currentSub: 'a',
+        defaultSub: 'a',
+        accounts: [{ sub: 'a', email: 'ada@syv.ai', missingScopes: [] }],
         missingScopes: [],
         needsReconnect: false,
       }),
