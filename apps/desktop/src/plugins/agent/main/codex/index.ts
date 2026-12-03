@@ -164,7 +164,19 @@ export function registerCodexRoutes(server: RouteServer, deps: TurnRouteDeps): (
       const generation = query.get('generation') ?? ''
       const conversationId = readSessionStart(body)
       if (PTY_SESSION_ID.test(session) && GENERATION_ID.test(generation) && conversationId) {
-        deps.onSessionStart?.(remote, session, generation, conversationId)
+        const additionalContext = deps.onSessionStart?.(remote, session, generation, conversationId)
+        if (typeof additionalContext === 'string' && additionalContext.length > 0) {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: 'SessionStart',
+                additionalContext,
+              },
+            }),
+            contentType: 'application/json',
+          }
+        }
       }
       return { status: 204 }
     },
@@ -414,6 +426,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
     },
     release: (state, signal) => releaseCodexHome(state, person(), signal),
     capabilities: {
+      documentContext: true,
       turns: { routes: registerCodexRoutes },
       fenced: 'sandbox',
       jobs: {

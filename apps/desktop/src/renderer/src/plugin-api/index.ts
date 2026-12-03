@@ -73,6 +73,11 @@ export {
 } from '@/state/vaults'
 export { openDocumentAtom, openDocumentRequestAtom } from '@/state/open-document'
 export { /** @public */ openVaultAtom } from '@/state/vaults'
+export {
+  /** @public */ captureDocumentSessionAtom,
+  /** @public */ openDocumentSessionAtom,
+  /** @public */ type DocumentSessionTarget,
+} from '@/state/shell-tabs'
 export { openTabAtom } from '@/state/shell-tabs'
 // A sidebar row drags as the tab it opens (docs/features/tabs-panes.md, Drag targets).
 export { useTabDrag } from '@/features/shell/use-tab-drag'
@@ -101,6 +106,7 @@ export { appModeAtom, /** @public */ type AppMode } from '@/state/app-mode'
 export {
   agentsSelectionAtom,
   agentsSlotsAtom,
+  confirmDocumentSessionCleanupAtom,
   /** @public */ type AgentsSelection,
 } from '@/state/agents-slots'
 export { openNextBeside } from '@/state/alt-open'

@@ -495,7 +495,9 @@ export const agentMain: MainPlugin = {
           },
           onSessionStart: (remote, id, generation, conversationId) => {
             if (ctx.activationSignal.aborted || remote !== ctx.remote) return
-            ptySessions.bindConversation(p.id, id, generation, conversationId)
+            if (ptySessions.bindConversation(p.id, id, generation, conversationId)) {
+              return ptySessions.documentContext(p.id, id, generation, conversationId) ?? undefined
+            }
           },
           onTurnComplete: (remote, id, generation, about) => {
             if (ctx.activationSignal.aborted || remote !== ctx.remote) return
