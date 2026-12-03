@@ -41,6 +41,8 @@ function rig() {
   let tokenReads = 0
   let revoked = false
   let holdToken: (() => void) | undefined
+  let holdSendResponse: (() => void) | undefined
+  let sendResponseStarted: (() => void) | undefined
   let tokenStarted: (() => void) | undefined
   const started = new Promise<void>((resolve) => (tokenStarted = resolve))
   const calls: { url: string; authorization: string | null; method: string }[] = []
@@ -147,7 +149,21 @@ function rig() {
       else if (path.endsWith('/sendAs'))
         response = { sendAs: [{ sendAsEmail: 'second@example.test', isPrimary: true }] }
       else if (path.endsWith('/drafts')) response = { id: 'd1', message: { id: 'm1' } }
-      else if (path.endsWith('/send')) response = { id: 'sent1', threadId: 't1' }
+      else if (path.endsWith('/send')) {
+        response = { id: 'sent1', threadId: 't1' }
+        if (holdSendResponse) {
+          sendResponseStarted?.()
+          const wait = new Promise<void>((resolve) => (holdSendResponse = resolve))
+          return {
+            ok: true,
+            status: 200,
+            json: async () => {
+              await wait
+              return response
+            },
+          } as Response
+        }
+      }
       return Response.json(response)
     }),
   )
@@ -219,12 +235,34 @@ function rig() {
       holdToken = undefined
     },
     started,
+    holdSendResponse: () => {
+      const waiting = new Promise<void>((resolve) => (sendResponseStarted = resolve))
+      holdSendResponse = () => {}
+      return waiting
+    },
+    releaseSendResponse: () => holdSendResponse?.(),
   }
 }
 
 const api = ['api', 'GET', 'gmail/v1/users/me/messages']
 
 describe('Google CLI account selection', () => {
+  it('keeps an accepted reply successful when the default changes during response decoding', async () => {
+    const rigged = rig()
+    const responseStarted = rigged.holdSendResponse()
+    try {
+      const pending = rigged.run(['reply', 't1'])
+      await responseStarted
+      rigged.setDefault('connection-secondary')
+      rigged.releaseSendResponse()
+      const receipt = await pending
+      expect(receipt.value).toEqual({ id: 'sent1' })
+      expect(rigged.calls.filter((call) => call.url.endsWith('/messages/send'))).toHaveLength(1)
+    } finally {
+      rigged.releaseSendResponse()
+      rigged.dispose()
+    }
+  })
   it('selects by opaque ID or case-insensitive email and otherwise uses the target remote default', async () => {
     const rigged = rig()
     try {
