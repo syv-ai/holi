@@ -355,7 +355,8 @@ export function useGoogleCalendar(
 
   const create = useCallback(
     async (times: EventTimes & { title: string; location: string }) => {
-      if (remote === null || !ownsContext()) throw new Error('Google account changed.')
+      if (remote === null || expectedAccountSub === null || !ownsContext())
+        throw new Error('Google account changed.')
       const generation = context.current.generation
       await googleCap.schedule(remote, {
         expectedAccountSub,
@@ -372,7 +373,8 @@ export function useGoogleCalendar(
 
   const update = useCallback(
     async (googleId: string, times: EventTimes) => {
-      if (remote === null || !ownsContext()) throw new Error('Google account changed.')
+      if (remote === null || expectedAccountSub === null || !ownsContext())
+        throw new Error('Google account changed.')
       const generation = context.current.generation
       await googleCap.reschedule(remote, {
         expectedAccountSub,
@@ -388,7 +390,8 @@ export function useGoogleCalendar(
 
   const remove = useCallback(
     async (googleId: string) => {
-      if (remote === null || !ownsContext()) throw new Error('Google account changed.')
+      if (remote === null || expectedAccountSub === null || !ownsContext())
+        throw new Error('Google account changed.')
       const generation = context.current.generation
       await googleCap.unschedule(remote, { id: googleId, expectedAccountSub })
       if (context.current.generation === generation && context.current.remote === remote)
