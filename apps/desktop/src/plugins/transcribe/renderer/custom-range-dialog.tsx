@@ -14,6 +14,7 @@ import { useDisplayedNow, useMeetingsDisplayed } from './displayed'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -176,7 +177,7 @@ function CustomRangeForm({
 
   return (
     <>
-      <div className="flex flex-col gap-4">
+      <DialogBody>
         <Field>
           <div className="flex items-baseline justify-between gap-2">
             <FieldTitle>Time range</FieldTitle>
@@ -265,13 +266,16 @@ function CustomRangeForm({
             <ToggleGroupItem value="action">To-do</ToggleGroupItem>
           </ToggleGroup>
         </Field>
-        {error !== null && (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-      <DialogFooter>
+      </DialogBody>
+      <DialogFooter
+        status={
+          error !== null && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )
+        }
+      >
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
@@ -319,7 +323,7 @@ export function CustomRangeDialog({
       modal={open && displayed}
       onOpenChange={(next) => displayed && (next ? onOpenChange(true) : close())}
     >
-      <DialogContent size="lg">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>A {TASK_NAME.toLowerCase()} from a custom range</DialogTitle>
           <DialogDescription>

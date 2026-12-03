@@ -373,7 +373,7 @@ function DateField({
           {value !== undefined ? shortDate(value, today) : null}
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto">
+      <PopoverContent align="start" size="fit">
         <Calendar
           mode="single"
           selected={day}
@@ -521,7 +521,7 @@ function LabelsField({
               : `${value.length} labels`}
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64">
+      <PopoverContent align="start" size="sm">
         <PickList
           query={query}
           setQuery={setQuery}
@@ -563,7 +563,7 @@ function ProjectField({
           {value.split('/').at(-1)}
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
+      <PopoverContent align="start">
         <PickList
           query={query}
           setQuery={setQuery}
@@ -626,7 +626,7 @@ function EstimateField({
           <span className="tabular-nums">{value}</span>
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-60">
+      <PopoverContent align="start" size="sm">
         <div
           className="flex flex-col gap-1.5"
           onKeyDown={(event) => {

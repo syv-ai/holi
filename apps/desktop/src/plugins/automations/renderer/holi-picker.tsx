@@ -97,7 +97,7 @@ export function HoliPicker({
           />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
+      <PopoverContent align="start">
         <Command>
           <CommandInput placeholder="Search Holis…" />
           <CommandList>

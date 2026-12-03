@@ -152,7 +152,7 @@ export function CommentField({
         <VimFieldMode mode={vim.vimFieldMode} />
         <PopoverContent
           align="start"
-          className="w-56"
+          size="sm"
           // The text box keeps focus: the keys above drive the list.
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}

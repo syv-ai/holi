@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -145,8 +146,7 @@ export function DriveFilesDialog({
       }}
     >
       <DialogContent
-        size="lg"
-        showCloseButton={false}
+        size="md"
         aria-busy={busy}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -159,22 +159,23 @@ export function DriveFilesDialog({
           if (busy || confirming) event.preventDefault()
         }}
       >
-        <div className="flex h-96 max-h-svh min-h-0 flex-col gap-4">
-          <DialogHeader>
-            <DialogTitle ref={title} tabIndex={-1}>
-              {confirming ? 'Confirm file sharing' : 'Add from Google Drive'}
-            </DialogTitle>
-            <DialogDescription>
-              {confirming ? (
-                <>
-                  {`Holi will attach these files to “${eventTitle}” and try to give event guests viewer access.`}{' '}
-                  Google may email guests about new access.
-                </>
-              ) : (
-                'Choose the files you want to attach. Nothing is shared until you confirm.'
-              )}
-            </DialogDescription>
-          </DialogHeader>
+        <DialogHeader>
+          <DialogTitle ref={title} tabIndex={-1}>
+            {confirming ? 'Confirm file sharing' : 'Add from Google Drive'}
+          </DialogTitle>
+          <DialogDescription>
+            {confirming ? (
+              <>
+                {`Holi will attach these files to “${eventTitle}” and try to give event guests viewer access.`}{' '}
+                Google may email guests about new access.
+              </>
+            ) : (
+              'Choose the files you want to attach. Nothing is shared until you confirm.'
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        {/* One height for both steps, so reviewing never resizes the dialog. */}
+        <DialogBody className="h-72">
           {confirming ? (
             <>
               <ul
@@ -338,36 +339,33 @@ export function DriveFilesDialog({
               </div>
             </>
           )}
-          <DialogFooter>
-            {confirming && !busy && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+        </DialogBody>
+        <DialogFooter
+          start={
+            confirming && !busy ? (
+              <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
                 Back
               </Button>
-            )}
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
-              Cancel
+            ) : undefined
+          }
+        >
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          {confirming ? (
+            <Button
+              type="button"
+              disabled={busy || !canConfirm}
+              onClick={() => onConfirm(selection)}
+            >
+              Attach and share with guests
             </Button>
-            {confirming ? (
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy || !canConfirm}
-                onClick={() => onConfirm(selection)}
-              >
-                Attach and share with guests
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                disabled={!canConfirm}
-                onClick={() => setConfirming(true)}
-              >
-                Review files
-              </Button>
-            )}
-          </DialogFooter>
-        </div>
+          ) : (
+            <Button type="button" disabled={!canConfirm} onClick={() => setConfirming(true)}>
+              Review files
+            </Button>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

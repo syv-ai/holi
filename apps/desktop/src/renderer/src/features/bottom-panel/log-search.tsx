@@ -157,7 +157,7 @@ export function LogSearch({
             <PopoverContent
               align="end"
               aria-label="Filters"
-              className="w-144 max-w-(--radix-popover-content-available-width)"
+              size="2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <Filters

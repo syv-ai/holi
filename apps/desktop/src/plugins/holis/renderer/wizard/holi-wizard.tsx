@@ -15,7 +15,7 @@
  * steps a click back on the rail.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { ArrowLeft, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
 import { useHasCapability } from '@/plugin-api'
 import { createHoliAtom, holisAtom, holiWizardAtom } from '../state'
@@ -31,7 +31,7 @@ import { WizardRail, type RailStep } from './wizard-rail'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { toast } from 'sonner'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 
 type StepId = 'what' | 'work' | 'who' | 'does' | 'may' | 'habit' | 'review'
 
@@ -154,19 +154,27 @@ function Wizard({
   }
 
   return (
-    <div className="flex h-170 min-h-0 flex-1">
+    <div className="flex min-h-0 flex-1">
       <aside className="flex w-64 shrink-0 flex-col gap-4 p-6 pe-4">
         <header className="flex min-h-8 items-center justify-between gap-2">
           <span className="flex items-center gap-2 text-sm font-medium">
             <Sparkles className="size-3.5 text-muted-foreground" />
             {mode === 'learn' ? 'How Holis work' : 'New Holi'}
           </span>
-          {current > 1 ? (
-            <Button variant="ghost" size="sm" onClick={() => go(current - 1)}>
-              <ArrowLeft className="size-3.5" />
-              Back
-            </Button>
-          ) : null}
+          <span className="flex items-center gap-1">
+            {current > 1 ? (
+              <Button variant="ghost" size="sm" onClick={() => go(current - 1)}>
+                <ArrowLeft className="size-3.5" />
+                Back
+              </Button>
+            ) : null}
+            {/* No header row to hold the dialog's ✕: the steps' top does. */}
+            <DialogClose asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Close">
+                <X />
+              </Button>
+            </DialogClose>
+          </span>
         </header>
         <div className="flex flex-1 items-center">
           <WizardRail steps={steps} current={current} reached={reached} onStepChange={go} />
@@ -251,7 +259,7 @@ export function HoliWizardDialog(): React.JSX.Element | null {
         if (!next) setOpen(null)
       }}
     >
-      <DialogContent className="sm:max-w-6xl" aria-describedby={undefined}>
+      <DialogContent size="nav" aria-describedby={undefined}>
         <DialogTitle className="sr-only">
           {open.mode === 'learn' ? 'How Holis work' : 'New Holi'}
         </DialogTitle>

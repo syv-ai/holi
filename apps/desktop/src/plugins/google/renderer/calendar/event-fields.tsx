@@ -113,7 +113,7 @@ export function DateField({
           {selected.toLocaleDateString(undefined, { dateStyle: 'medium' })}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto">
+      <PopoverContent size="fit">
         <Calendar
           mode="single"
           selected={selected}

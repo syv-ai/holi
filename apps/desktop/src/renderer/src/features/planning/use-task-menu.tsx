@@ -28,6 +28,7 @@ import { toast } from 'sonner'
 import { Calendar } from '@/components/ui/calendar'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -232,23 +233,25 @@ export function useTaskMenu({
           if (!open) setPicking(null)
         }}
       >
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Due date</DialogTitle>
             <DialogDescription>{picking?.title}</DialogDescription>
           </DialogHeader>
-          <Calendar
-            mode="single"
-            className="mx-auto"
-            selected={stampDay(picking?.due)}
-            defaultMonth={stampDay(picking?.due ?? today)}
-            onSelect={(day) => {
-              if (day !== undefined && picking !== null) {
-                write(picking, { due: dueOn(picking, localDate(day)) })
-              }
-              setPicking(null)
-            }}
-          />
+          <DialogBody>
+            <Calendar
+              mode="single"
+              className="mx-auto"
+              selected={stampDay(picking?.due)}
+              defaultMonth={stampDay(picking?.due ?? today)}
+              onSelect={(day) => {
+                if (day !== undefined && picking !== null) {
+                  write(picking, { due: dueOn(picking, localDate(day)) })
+                }
+                setPicking(null)
+              }}
+            />
+          </DialogBody>
         </DialogContent>
       </Dialog>
     </>

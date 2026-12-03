@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -53,7 +54,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
         close(null)
       }}
     >
-      <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
+      <DialogContent size="md" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {holi.status === 'changed'
@@ -61,7 +62,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
               : `Run ${holi.name} on this machine?`}
           </DialogTitle>
         </DialogHeader>
-        <div>
+        <DialogBody>
           <div className="flex flex-col gap-4">
             <p className="text-sm text-muted-foreground">
               {holi.status === 'changed'
@@ -131,15 +132,15 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
                 Takes: {accepts.length === 0 ? 'any document' : accepts.join(', ')}
               </Badge>
             </div>
-            {error !== null && <p className="text-sm text-destructive">{error}</p>}
           </div>
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={() => close(null)}>
+        </DialogBody>
+        <DialogFooter
+          status={error !== null && <p className="text-sm text-destructive">{error}</p>}
+        >
+          <Button variant="ghost" onClick={() => close(null)}>
             Cancel
           </Button>
           <Button
-            size="sm"
             disabled={busy}
             onClick={() => {
               setBusy(true)

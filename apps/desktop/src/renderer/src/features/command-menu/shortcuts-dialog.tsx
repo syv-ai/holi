@@ -9,7 +9,13 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { hotkeyLabels } from '@/lib/hotkey'
 import {
@@ -126,15 +132,14 @@ export function ShortcutsDialog() {
           pending.current = null
           if (id !== null) runShortcut(id)
         }}
-        variant="flush"
         size="tall"
       >
-        <div className="flex flex-col gap-2 p-4 pb-2">
+        <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>
             Keys that work in Holi right now. Choose one to run it.
           </DialogDescription>
-        </div>
+        </DialogHeader>
 
         {/* Filtered by `shortcutSections`, not cmdk's fuzzy match, so a
             search means the same thing it always has. */}
