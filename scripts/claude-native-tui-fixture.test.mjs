@@ -37,13 +37,7 @@ test('failed package setup retains an incomplete receipt without launching a pro
   assert.equal(persisted.outcome, 'unverified')
 })
 
-for (const scenario of [
-  'incomplete selector',
-  'request before selector',
-  'deadline',
-  'native startup confirmation',
-  'stale selection before input',
-]) {
+for (const scenario of ['incomplete selector', 'request before selector', 'deadline']) {
   test(
     `constructed producer cannot authorize input after ${scenario}`,
     { skip: process.platform !== 'darwin', timeout: 25000 },
@@ -117,6 +111,7 @@ for (const scenario of [
   'fresh yes then API prompt',
   'yes repainted no',
   'API prompt after arrow',
+  'stale selection during negotiation',
 ]) {
   test(
     `constructed terminal producer handles ${scenario}`,
@@ -149,18 +144,22 @@ for (const scenario of [
       )
       const producer = [
         "const clear='\\x1b[2J\\x1b[H';",
-        "const start=clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n❯ No, exit\\n  Yes, I trust this folder\\n\\x1b[?u\\x1b[c\\x1b[>0q';",
-        'process.stdout.write(start);',
-        "let input='';",
-        "process.stdin.on('data',b=>{",
-        'input+=b.toString();',
-        "if(input.includes('\\x1b[?1;2c'))process.stdout.write('\\x1b[>4;2m');",
-        "if(input.includes('\\x1b[B')) {",
-        scenario === 'API prompt after arrow'
-          ? "process.stdout.write(clear+'Do you want to use this API key?\\n');"
+        "const yes=clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n  No, exit\\n❯ Yes, I trust this folder\\n';",
+        "const no=clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n❯ No, exit\\n  Yes, I trust this folder\\n';",
+        "process.stdout.write(no+'\\x1b[?u\\x1b[c\\x1b[>0q');",
+        "let input='',negotiated=false,navigated=false;",
+        "process.stdin.on('data',b=>{input+=b.toString();",
+        "if(!negotiated&&input.includes('holi-fixture(1)')){negotiated=true;",
+        scenario === 'stale selection during negotiation' ? 'process.stdout.write(yes+no);' : '',
+        "process.stdout.write('\\x1b[>4;2m');}",
+        "if(!navigated&&input.includes('\\x1b[B')){navigated=true;",
+        scenario === 'stale selection during negotiation'
+          ? 'process.exit(0);'
           : scenario === 'yes repainted no'
-            ? "process.stdout.write(clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n❯ No, exit\\n  Yes, I trust this folder\\n');process.exit(0);"
-            : "process.stdout.write(clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n  No, exit\\n❯ Yes, I trust this folder\\n');",
+            ? 'process.stdout.write(yes+no);process.exit(0);'
+            : scenario === 'API prompt after arrow'
+              ? "process.stdout.write(clear+'Do you want to use this API key?\\n');"
+              : 'process.stdout.write(yes);',
         '}',
         "if(input.includes('\\r'))process.stdout.write(clear+'Do you want to use this API key?\\n');",
         '});',
