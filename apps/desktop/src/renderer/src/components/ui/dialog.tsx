@@ -71,6 +71,28 @@ const DIALOG_SIZES = {
   tall: "h-[clamp(20rem,65dvh,48rem)] max-w-xl",
 } as const
 
+/** Holi: the ✕ leads the header, so Radix's first tabbable would be it. Open
+ *  on the first control past the header instead (a form's first field), as
+ *  Radix did while the ✕ came last; with none, Radix focuses the ✕. */
+function focusFirstControl(event: Event) {
+  const content = event.currentTarget
+  if (!(content instanceof HTMLElement)) return
+  const control = Array.from(
+    content.querySelectorAll<HTMLElement>(
+      "input:not([type=hidden]), select, textarea, button, [tabindex], [contenteditable=true]"
+    )
+  ).find(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.matches(":disabled") &&
+      el.closest("[data-slot=dialog-header], [aria-hidden=true], [hidden], [inert]") === null
+  )
+  if (control === undefined) return
+  event.preventDefault()
+  control.focus()
+  if (control instanceof HTMLInputElement) control.select()
+}
+
 function DialogContent({
   className,
   children,
@@ -82,7 +104,10 @@ function DialogContent({
    *  own padding, so the body scrolls between a header and a footer that stay. */
   size?: keyof typeof DIALOG_SIZES
 }) {
-  const openAutoFocus = useOverlayAutoFocus(props.onOpenAutoFocus)
+  const openAutoFocus = useOverlayAutoFocus((event) => {
+    props.onOpenAutoFocus?.(event)
+    if (!event.defaultPrevented) focusFirstControl(event)
+  })
   const closeAutoFocus = useOverlayAutoFocus(props.onCloseAutoFocus)
   return (
     <DialogPortal>
