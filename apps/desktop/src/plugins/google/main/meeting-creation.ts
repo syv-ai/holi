@@ -255,7 +255,7 @@ export function createMeetingCreation(deps: {
     )
   }
   const assertBound = async (remote: string, sub: string) => {
-    const current = await deps.accounts.sessionFor(remote)
+    const current = await deps.accounts.sessionFor(remote, sub)
     const legacy = deps.accounts.legacyConnection(remote)
     if (
       !current ||

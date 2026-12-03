@@ -88,6 +88,23 @@ describe('useGoogleCalendar context fencing', () => {
     expect(agenda.mock.calls[2]![0]).toEqual(currentRange)
   })
 
+  test('writes stay pinned to the selected account', async () => {
+    const { result } = renderHook(() => useGoogleCalendar('account-a', 'person-a'))
+    await act(async () =>
+      result.current.create({
+        title: 'Pinned event',
+        location: '',
+        description: '',
+        start: new Date(2026, 8, 7, 9),
+        end: new Date(2026, 8, 7, 10),
+        allDay: false,
+      }),
+    )
+    expect(schedule).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedAccountSub: 'person-a' }),
+    )
+  })
+
   test('a completed write in the old remote cannot start a stale reload', async () => {
     const write = deferred<{ id: string }>()
     const oldRead = deferred<never[]>()
