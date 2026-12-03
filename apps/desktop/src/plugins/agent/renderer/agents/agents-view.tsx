@@ -309,6 +309,7 @@ function SessionView({ id, visible }: { id: string; visible: boolean }): React.J
         if (res.ok) {
           opened.current = res.terminalId
           setTerminal({ remote, id: res.terminalId })
+          setOwned((terminals) => ({ ...terminals, [id]: res.terminalId }))
           setError(null)
         } else setError(res.message)
       })

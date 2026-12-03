@@ -2,9 +2,12 @@ import { stripVTControlCharacters, TextDecoder } from 'node:util'
 import { createRequire } from 'node:module'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const { startOwnedPty } = createRequire(import.meta.url)(
-  '../../../../../../../scripts/pi-native-tui-process.mjs',
-) as { startOwnedPty(options: Record<string, unknown>): Promise<Handle> }
+const startOwnedPty = (options: Record<string, unknown>) =>
+  (
+    createRequire(import.meta.url)('../../../../../../../scripts/pi-native-tui-process.mjs') as {
+      startOwnedPty(options: Record<string, unknown>): Promise<Handle>
+    }
+  ).startOwnedPty(options)
 import type { OpenArgs, PresentationLease } from '../../main/host/terminals'
 
 const MAX_CAPTURE = 262_144
@@ -25,7 +28,7 @@ type Handle = {
 type Launch = (args: OpenArgs) => Promise<Handle>
 export const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
 export const HOOKS_REVIEW_PROMPT =
-  "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
+  "Hooks need review <count> hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
 type FixturePrompt = typeof FOLDER_TRUST_PROMPT | typeof HOOKS_REVIEW_PROMPT
 type FixtureConsent = (
   args: OpenArgs,
@@ -56,12 +59,19 @@ type Session = {
   timer?: ReturnType<typeof setInterval>
   retired?: boolean
   draining?: boolean
+  presentation?: { lease: PresentationLease; onData: (data: string) => void; onExit?: () => void }
   failure?: Error
 }
 export interface CodexTuiTerminals {
   open(args: OpenArgs): { ok: true; id: string } | { ok: false; message: string }
   close(id: string): Promise<void>
   claim(id: string, lease: PresentationLease): boolean
+  attach(
+    id: string,
+    lease: PresentationLease,
+    onData: (data: string) => void,
+    onExit?: () => void,
+  ): Promise<{ output: string; detach(): void } | null>
   discard(id: string, lease: PresentationLease): Promise<boolean>
   paste(id: string, text: string, lease: PresentationLease): boolean
   list(): Array<{ id: string; launchedFor: string | null; title: string }>
@@ -83,9 +93,11 @@ export function createCodexTuiTerminals({
 } = {}): CodexTuiTerminals {
   const sessions = new Map<string, Session>()
   let serial = 0
-  const deliver = (s: Session, text: string) => {
+  const deliver = (s: Session, text: string, present = true) => {
     s.output = (s.output + text).slice(-MAX_CAPTURE)
     s.args.onOutput?.(text)
+    if (present && s.presentation && s.presentation.lease() && !s.draining && !s.retired)
+      s.presentation.onData(text)
     if (s.draining) return
     s.query += text
     s.consentQuery = stripVTControlCharacters(s.consentQuery + text).slice(-4096)
@@ -97,7 +109,7 @@ export function createCodexTuiTerminals({
         ? FOLDER_TRUST_PROMPT
         : (consentText.includes('hooksneedreview') ||
               (consentText.includes('hooks') && consentText.includes('eedreview'))) &&
-            consentText.includes('1hookisneworchanged') &&
+            /\d+hooksareneworchanged/.test(consentText) &&
             consentText.includes('1.reviewhooks') &&
             consentText.includes('2.trustallandcontinue') &&
             consentText.includes("3.continuewithouttrusting(hookswon'trun)") &&
@@ -126,6 +138,7 @@ export function createCodexTuiTerminals({
         })
     }
     for (;;) {
+      if (s.presentation && s.presentation.lease() && !s.draining && !s.retired) break
       const found = REPLIES.map(([query, reply]) => ({
         query,
         reply,
@@ -162,6 +175,8 @@ export function createCodexTuiTerminals({
         const final = s.decoder.decode(trailing, { stream: true }) + s.decoder.decode()
         if (final) deliver(s, final)
         await s.args.onExit?.()
+        s.presentation?.onExit?.()
+        s.presentation = undefined
         s.args.onRetired?.()
         s.retired = true
       } catch (error) {
@@ -243,6 +258,26 @@ export function createCodexTuiTerminals({
       if (!lease() || !s || s.draining || s.retired) return false
       s.claimant = lease
       return true
+    },
+    async attach(id, lease, onData, onExit) {
+      const s = sessions.get(id)
+      if (!lease() || !s || s.draining || s.retired) return null
+      await s.start
+      if (!lease() || s.draining || s.retired || !s.handle) return null
+      const fresh = s.handle.output.subarray(s.offset)
+      s.offset = s.handle.output.length
+      const presentation = { lease, onData, onExit }
+      s.query = ''
+      s.presentation = presentation
+      if (fresh.length) {
+        deliver(s, s.decoder.decode(fresh, { stream: true }), false)
+      }
+      return {
+        output: s.output,
+        detach() {
+          if (s.presentation === presentation) s.presentation = undefined
+        },
+      }
     },
     async discard(id, lease) {
       const s = sessions.get(id)
