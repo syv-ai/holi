@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { vaultRelPath } from '@holi/shared'
 import { exactPath, exactPathSync } from '@holi/shared/path-safety-node'
 import { withFileLock, writeAtomic } from '../../../../main/plugin-api'
+import { SCRATCHPAD_GUIDANCE_HOOK } from '../scratchpad-guidance'
 
 const CONFIG_REL = vaultRelPath('.codex/hooks.json')
 type Json = Record<string, unknown>
@@ -93,22 +94,42 @@ export async function reconcileCodexSessionStart(
       })
       return changed ? { ...group, hooks: entries } : group
     })
+    const guidancePresent = groups.some(
+      (group) =>
+        isObject(group) &&
+        Array.isArray(group.hooks) &&
+        group.hooks.some((entry) => isObject(entry) && entry.command === SCRATCHPAD_GUIDANCE_HOOK),
+    )
     const alreadyPresent = groups.some(
       (group) =>
         isObject(group) &&
         Array.isArray(group.hooks) &&
         group.hooks.some((entry) => isObject(entry) && entry.command === command),
     )
-    if (alreadyPresent && !upgraded) return
+    if (alreadyPresent && !upgraded && guidancePresent) return
 
+    const baseGroups = alreadyPresent
+      ? nextGroups
+      : [
+          ...groups,
+          {
+            hooks: [{ type: 'command', command, commandWindows: SESSION_START_WINDOWS_COMMAND }],
+          },
+        ]
     const nextHooks = {
       ...hooks,
-      SessionStart: alreadyPresent
-        ? nextGroups
+      SessionStart: guidancePresent
+        ? baseGroups
         : [
-            ...groups,
+            ...baseGroups,
             {
-              hooks: [{ type: 'command', command, commandWindows: SESSION_START_WINDOWS_COMMAND }],
+              hooks: [
+                {
+                  type: 'command',
+                  command: SCRATCHPAD_GUIDANCE_HOOK,
+                  commandWindows: SCRATCHPAD_GUIDANCE_HOOK,
+                },
+              ],
             },
           ],
     }
