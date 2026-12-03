@@ -1,8 +1,6 @@
 name: Windows native diagnostics
 
 on:
-  push:
-    branches: [fix/windows-ci-native-fixture-deadlines]
   workflow_dispatch:
 
 permissions:

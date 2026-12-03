@@ -114,14 +114,14 @@ function safeWindowsCompilerEnv(source: NodeJS.ProcessEnv, cwd: string): NodeJS.
         ([key, value]) => value !== undefined && windowsCompilerEnvKeys.has(key.toLowerCase()),
       ),
     ),
-    // CodeDOM's temporary files belong to the fixture, never the user's temp directory.
+    // Compiler temporary files belong to the fixture, never the user's temp directory.
     TEMP: cwd,
     TMP: cwd,
   }
 }
 
 function windowsJoinAdapter(cwd: string) {
-  // The Node host receives this environment and PowerShell inherits it from the host.
+  // The compiler and Node host share the allowlisted fixture environment.
   const compilerEnv = safeWindowsCompilerEnv(process.env, cwd)
   const adapter = win32Adapter('RunBroker', compilerEnv, (source) => {
     // Select whole methods by exact declaration; a changed shape must fail rather than
@@ -653,15 +653,6 @@ describe('owned Job broker host', () => {
         innerEof: existsSync(innerEof),
         compileStarted: existsSync(join(cwd, 'compile-start')),
         compileFinished: existsSync(join(cwd, 'compile-done')),
-        compileMarkerTimes: Object.fromEntries(
-          ['compile-start', 'compile-done'].flatMap((name) => {
-            try {
-              return [[name, statSync(join(cwd, name)).mtimeMs]]
-            } catch {
-              return []
-            }
-          }),
-        ),
         nativeEntered: existsSync(join(cwd, 'native-entered')),
         nativeHandlesClosed: counts !== undefined && /^\d{1,9},\d{1,9}$/.test(counts),
         nativeAliasCounts:
