@@ -458,25 +458,31 @@ export function sessionListVault(store: PluginStore): () => void {
   })
   // A done row is read as it becomes the open one, and as it stops being it
   // unless the person marked it unread while it was open.
-  let open = new Set(
+  let open: ReadonlySet<string> = new Set(
     store
       .get(sessionRowsAtom)
       .filter((r) => r.current)
       .map((r) => r.item.key),
   )
-  const offOpen = store.sub(sessionRowsAtom, () => {
-    const rows = store.get(sessionRowsAtom)
+  const readOpenRows = (rows: readonly SessionRow[], now: ReadonlySet<string>): void => {
     const was = open
-    open = new Set(rows.filter((r) => r.current).map((r) => r.item.key))
+    open = now
     const unread = store.get(sessionsSeenAtom).unread ?? {}
-    for (const { item, current, state } of rows) {
+    for (const { item, state } of rows) {
+      const current = now.has(item.key)
       if (state !== 'done' || current === was.has(item.key)) continue
       if (current || unread[item.key] !== true) store.set(markSessionSeenAtom, item.key)
     }
+  }
+  const offOpen = store.sub(sessionRowsAtom, () => {
+    const rows = store.get(sessionRowsAtom)
+    readOpenRows(rows, new Set(rows.filter((r) => r.current).map((r) => r.item.key)))
   })
   return () => {
     offItems()
     offOpen()
+    // Leaving the vault leaves its open rows too.
+    readOpenRows(store.get(sessionRowsAtom), new Set())
     store.set(sessionEndedAtAtom, {})
     store.set(sessionQueryAtom, '')
   }
