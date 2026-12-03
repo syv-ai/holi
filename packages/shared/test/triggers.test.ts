@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { parseScheduleFile, scheduleApprovalText, type ScheduleDef } from '../src/schedule'
 import { scheduleFileText } from '../src/schedule'
-import { interestOf, matchesGlob, parseTriggers, triggerYaml, type Trigger } from '../src/triggers'
+import {
+  interestOf,
+  matchesGlob,
+  parseTriggers,
+  triggerAccountError,
+  triggerYaml,
+  type Trigger,
+} from '../src/triggers'
 
 const PATH = '.holi/schedules/inbox.local.md'
 const file = (frontmatter: string) => `---\n${frontmatter}\n---\nDo it.\n`
@@ -47,6 +54,50 @@ describe('on:', () => {
     })
   })
 
+  it('round-trips explicit account selection and keeps identical queries separate by account', () => {
+    const parsed = parseTriggers([
+      { mail: 'from:me', account: 'acct-a' },
+      { mail: 'from:me', account: 'acct-b' },
+    ])
+    expect(parsed).toEqual({
+      ok: true,
+      triggers: [
+        { source: 'mail', query: 'from:me', account: 'acct-a' },
+        { source: 'mail', query: 'from:me', account: 'acct-b' },
+      ],
+    })
+    if (parsed.ok)
+      expect(interestOf(parsed.triggers)).toEqual({
+        task: false,
+        calendar: [],
+        mail: [
+          { account: 'acct-a', query: 'from:me' },
+          { account: 'acct-b', query: 'from:me' },
+        ],
+      })
+  })
+
+  it('does not create Google interest for a missing account, and identifies ownership failures', () => {
+    const parsed = parseTriggers([{ mail: 'from:me' }])
+    expect(parsed.ok && interestOf(parsed.triggers)).toEqual({
+      task: false,
+      calendar: [],
+      mail: [],
+    })
+    expect(triggerAccountError({ source: 'mail', query: 'x' }, new Set(['owned']))).toMatch(
+      /selected/,
+    )
+    expect(
+      triggerAccountError(
+        { source: 'calendar', before: 5, account: 'foreign' },
+        new Set(['owned']),
+      ),
+    ).toMatch(/unavailable/)
+    expect(
+      triggerAccountError({ source: 'mail', query: 'x', account: 'owned' }, new Set(['owned'])),
+    ).toBeNull()
+  })
+
   it('rejects unsafe explicit connection ids while retaining legacy omission', () => {
     expect(parseTriggers([{ mail: 'from:me' }])).toEqual({
       ok: true,
@@ -74,7 +125,14 @@ describe('on:', () => {
     const plain = scheduleApprovalText(def(file('cron: "0 9 * * *"')))
     const withFile = scheduleApprovalText(def(file('cron: "0 9 * * *"\non:\n  - file: inbox/**')))
     const withMail = scheduleApprovalText(def(file('cron: "0 9 * * *"\non:\n  - mail: \'x\'')))
+    const withAccount = scheduleApprovalText(
+      def(file('cron: "0 9 * * *"\non:\n  - mail: x\n    account: acct-a')),
+    )
+    const otherAccount = scheduleApprovalText(
+      def(file('cron: "0 9 * * *"\non:\n  - mail: x\n    account: acct-b')),
+    )
     expect(new Set([plain, withFile, withMail]).size).toBe(3)
+    expect(withAccount).not.toBe(otherAccount)
   })
 })
 
