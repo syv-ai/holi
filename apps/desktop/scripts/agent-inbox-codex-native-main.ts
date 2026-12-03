@@ -57,11 +57,9 @@ async function cleanup() {
   leaseActive = false
   return (cleanupWork ??= (async () => {
     const failures: string[] = []
-    try {
-      await runWork
-    } catch (error) {
-      failures.push(String(error))
-    }
+    // Join all acquisition without misclassifying the scenario's own failure
+    // as unconfirmed physical drainage. The run result retains that failure.
+    await runWork?.catch(() => {})
     for (const detach of detachSubscriptions.values()) {
       try {
         detach()
@@ -73,7 +71,6 @@ async function cleanup() {
     for (const work of [
       async () => {
         await Promise.allSettled([...inputWrites])
-        if (inputFailures.length) throw new Error(inputFailures.join('; '))
       },
       async () => {
         if (context) await context.close()
@@ -729,7 +726,12 @@ void runWork
   .finally(async () => {
     clearInterval(shutdownPoll)
     const settled = await cleanup().catch(() => false)
-    result = { ...result, owners, ok: Boolean(result.ok && settled && !stopRequested) }
+    result = {
+      ...result,
+      owners,
+      ok: Boolean(result.ok && settled && !stopRequested && inputFailures.length === 0),
+      ...(inputFailures.length ? { inputFailures } : {}),
+    }
     try {
       await persist('result.json', result)
     } catch {
