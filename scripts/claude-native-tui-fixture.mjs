@@ -188,19 +188,57 @@ console.log(JSON.stringify({local,denied}));`,
       await delay(20)
     }
     if (nativeRequests) throw new Error('Unexpected request before native trust selection')
-    // This is the pinned upstream startup selector before any model content exists.
-    // Confirm its selected negative choice only; never select or persist affirmative trust.
+    // Complete only the observed startup selector, then stop at the separate key-consent prompt.
+    for (const [query, response] of [
+      ['\u001b[?u', '\u001b[?0u'],
+      ['\u001b[c', '\u001b[?1;2c'],
+      ['\u001b[>0q', '\u001bP>|holi-fixture(1)\u001b\\'],
+    ]) {
+      if (!tui.output.toString().includes(query))
+        throw new Error('Native trust selector terminal readiness query missing')
+      inputs.push({
+        action: 'terminal-readiness',
+        bytes: [...Buffer.from(response)],
+        outputOffset: tui.output.length,
+      })
+      await tui.write(response)
+    }
     inputs.push({
-      action: 'confirm-native-default-denial',
+      action: 'select-native-workspace-consent',
+      bytes: [27, 91, 66],
+      outputOffset: tui.output.length,
+    })
+    await tui.write('\u001b[B')
+    const selectionStart = tui.output.length
+    for (;;) {
+      const selected = stripVTControlCharacters(
+        tui.output.subarray(selectionStart).toString(),
+      ).replace(/\s/g, '')
+      if (selected.includes('❯Yes,Itrustthisfolder')) break
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit)
+        throw new Error('Native process exited before workspace consent selection')
+      if (Date.now() >= deadline)
+        throw new Error('Native workspace consent selection deadline exceeded')
+      await delay(20)
+    }
+    if (nativeRequests) throw new Error('Unexpected request before native trust confirmation')
+    inputs.push({
+      action: 'confirm-native-workspace-consent',
       bytes: [13],
       outputOffset: tui.output.length,
     })
     await tui.write('\r')
-    const exit = await tui.waitForExit()
-    denial = { nativeSelectorObserved: true, nativeExit: exit, selected: 'No, exit' }
-    if (exit.code !== 1 || nativeRequests) throw new Error('Native trust denial outcome mismatch')
+    for (;;) {
+      const output = stripVTControlCharacters(tui.output.toString()).replace(/\s/g, '')
+      if (output.includes('DoyouwanttousethisAPIkey?')) break
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit) throw new Error('Native process exited before API-key consent prompt')
+      if (Date.now() >= deadline) throw new Error('Native API-key consent prompt deadline exceeded')
+      await delay(20)
+    }
     detail =
-      'Native workspace trust denial exits. Affirmative trust is prohibited; post-trust ownership and controls remain unverified.'
+      'Native workspace consent selected and confirmed; native API-key consent is required and was not approved.'
   } catch (error) {
     detail = error.message.slice(0, 1000)
   } finally {
