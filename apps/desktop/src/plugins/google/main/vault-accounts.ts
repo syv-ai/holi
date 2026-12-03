@@ -1,7 +1,7 @@
 /** Which Google accounts each vault uses. */
 import { jsonFileStore } from '../../../main/plugin-api'
 
-export type VaultAccountRecord = { accounts: string[]; defaultSub: string | null }
+type VaultAccountRecord = { accounts: string[]; defaultSub: string | null }
 type VaultAccounts = Record<string, VaultAccountRecord>
 type VaultAccountBinding = {
   sub: string | null
