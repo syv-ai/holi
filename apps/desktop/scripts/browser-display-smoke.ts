@@ -684,6 +684,15 @@ async function run(): Promise<void> {
       }
       a.webContents.focus()
       const parentIndex = frame === mixed[0] ? 0 : 1
+      await frame.executeJavaScript(
+        `document.querySelector('#child-field').scrollIntoView({block:'center',inline:'nearest'})`,
+      )
+      await frame.parent!.executeJavaScript(
+        `document.querySelectorAll('iframe')[${parentIndex}].scrollIntoView({block:'center',inline:'nearest'})`,
+      )
+      await a.webContents.mainFrame.executeJavaScript(
+        `document.querySelector('iframe').scrollIntoView({block:'center',inline:'nearest'})`,
+      )
       const outer = await a.webContents.mainFrame.executeJavaScript(
         `(() => { const iframe = document.querySelector('iframe'); const rect = iframe.getBoundingClientRect(); return { x: rect.left + iframe.clientLeft, y: rect.top + iframe.clientTop } })()`,
       )
