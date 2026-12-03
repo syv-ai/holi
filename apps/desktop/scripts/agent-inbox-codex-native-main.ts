@@ -6,6 +6,7 @@ import { app, BrowserWindow, ipcMain, session } from 'electron'
 import { emptyVaultSnapshot, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { createCodexTuiContext } from '../src/plugins/agent/test/fixtures/codex-tui-context'
+import { createPiTuiContext } from '../src/plugins/agent/test/fixtures/pi-tui-context'
 import { agentCapabilities } from '../src/plugins/agent/main/host/capabilities'
 import { createInbox } from '../src/plugins/agent/main/inbox/inbox'
 import { parseInbox } from '../src/plugins/agent/main/inbox/rules'
@@ -15,7 +16,9 @@ const evidence = process.env.HOLI_542_EVIDENCE!
 const bin = process.env.HOLI_928_BIN!
 const helper = process.env.HOLI_928_NATIVE_HELPER!
 const nonce = process.env.HOLI_928_NONCE!
-const remote = 'fixture/928-inbox'
+const provider = process.env.HOLI_INBOX_NATIVE_PROVIDER === 'pi' ? 'pi' : 'codex'
+const issue = provider === 'pi' ? 941 : 928
+const remote = provider === 'pi' ? 'fixture/941-inbox' : 'fixture/928-inbox'
 const checks: string[] = []
 const owners: Array<{ directory: string | null; removed: boolean; nativeDrained: boolean }> = []
 const processes: Array<{
@@ -25,7 +28,9 @@ const processes: Array<{
   stateDirectory?: string
   receipt?: unknown
 }> = []
-let context: Awaited<ReturnType<typeof createCodexTuiContext>> | undefined
+type NativeContext =
+  Awaited<ReturnType<typeof createCodexTuiContext>> | Awaited<ReturnType<typeof createPiTuiContext>>
+let context: NativeContext | undefined
 let bridge = createBridgeServer()
 let bridgeClosed = false
 let win: BrowserWindow | undefined
@@ -40,10 +45,13 @@ let runWork: Promise<void> | undefined
 let stopRequested = false
 let result: Record<string, unknown> = {
   ok: false,
-  issue: 928,
+  issue,
   nonce,
   checks,
-  fixtureScope: 'consumed542frame,nativeCodexonly,notOSbanner/fullapp',
+  fixtureScope:
+    provider === 'pi'
+      ? 'consumed542frame,nativePiInbox,notOSbanner/fullapp'
+      : 'consumed542frame,nativeCodexonly,notOSbanner/fullapp',
 }
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const mark = (name: string) => checks.push(name)
@@ -121,7 +129,7 @@ async function run() {
     sessionData: join(root, 'session-data'),
   }
   await Promise.all(Object.values(isolated).map((path) => mkdir(path, { recursive: true })))
-  app.setName('Holi 928 fixture')
+  app.setName('Holi native Inbox fixture')
   app.setPath('userData', isolated.userData)
   app.setPath('appData', isolated.appData)
   app.setPath('sessionData', isolated.sessionData)
@@ -141,21 +149,32 @@ async function run() {
       close(): Promise<{ drained: boolean }>
     }>
   }
-  contextSetup = createCodexTuiContext({
-    root,
-    bin,
-    bridge,
-    remote,
-    mode: 'success',
-    onOwned: (owner) => owners.push(owner),
-    startOwnedPty: async (options) => {
-      const handle = await startOwnedPty(options)
-      // Ownership is published before asynchronous supervisor metadata arrives.
-      // Reading that metadata here could reject and orphan the live handle.
-      processes.push({ stateDirectory: String(options.stateDirectory) })
-      return handle
-    },
-  }).then((created) => {
+  const startOwned = async (options: Record<string, unknown>) => {
+    const handle = await startOwnedPty(options)
+    processes.push({ stateDirectory: String(options.stateDirectory) })
+    return handle
+  }
+  contextSetup = (
+    provider === 'pi'
+      ? createPiTuiContext({
+          root,
+          bin,
+          remote,
+          onOwned: (owner) => owners.push(owner),
+          startOwned,
+          helpers: requireFromRoot(process.env.HOLI_INBOX_PI_HELPERS!),
+          nodeBin: process.env.HOLI_INBOX_NATIVE_NODE!,
+        })
+      : createCodexTuiContext({
+          root,
+          bin,
+          bridge,
+          remote,
+          mode: 'success',
+          onOwned: (owner) => owners.push(owner),
+          startOwnedPty: startOwned,
+        })
+  ).then((created) => {
     context = created
   })
   await contextSetup
@@ -166,7 +185,7 @@ async function run() {
   assert(readyContext)
   const lease = () => Boolean(leaseActive && !cleanupWork && (!win || !win.isDestroyed()))
   const started = await readyContext.sessions.start(
-    'codex',
+    provider,
     { cols: 120, rows: 40, prompt: 'Reply with a short fixture acknowledgement.' },
     lease,
   )
@@ -177,28 +196,50 @@ async function run() {
   const terminalId = context.sessions.terminalOf(sessionId)
   assert(terminalId, 'Production terminal missing')
   const deadline = Date.now() + 45000
-  while (Date.now() < deadline && !context.lifecycleAdmitted.some((entry) => entry.admitted)) {
-    ensureRunning()
-    await pause(100)
+  if ('lifecycleAdmitted' in context) {
+    while (Date.now() < deadline && !context.lifecycleAdmitted.some((entry) => entry.admitted)) {
+      ensureRunning()
+      await pause(100)
+    }
+    assert(
+      context.lifecycleAdmitted.some((entry) => entry.admitted),
+      'Native session start was not admitted',
+    )
+    while (
+      Date.now() < deadline &&
+      !context.consumed.some((entry) => entry.kind === 'turn' && entry.admitted)
+    ) {
+      ensureRunning()
+      await pause(100)
+    }
+    assert(
+      context.consumed.some((entry) => entry.kind === 'turn' && entry.admitted),
+      'Native turn completion was not admitted',
+    )
+    mark('native-codex-session-and-turn-admitted')
+  } else {
+    const pi = context
+    const ready = () =>
+      pi.snapshot().trustObservations.denied &&
+      pi.model.requests.length > 0 &&
+      pi.terminals.snapshot(terminalId).output.includes('Held-open synthetic response.')
+    while (Date.now() < deadline && !ready()) {
+      ensureRunning()
+      await pause(100)
+    }
+    assert(ready(), 'Native Pi trust cancellation and synthetic model response were not observed')
+    await pi.terminals.write(terminalId, '\x1b', lease)
+    while (Date.now() < deadline && !pi.model.streams[0]?.closed) {
+      ensureRunning()
+      await pause(50)
+    }
+    assert(
+      pi.model.streams[0]?.closed,
+      'Held Pi model stream did not close after native cancellation',
+    )
+    mark('native-pi-trust-denied-and-model-response-cancelled')
   }
   ensureRunning()
-  assert(
-    context.lifecycleAdmitted.some((entry) => entry.admitted),
-    'Native session start was not admitted',
-  )
-  while (
-    Date.now() < deadline &&
-    !context.consumed.some((entry) => entry.kind === 'turn' && entry.admitted)
-  ) {
-    ensureRunning()
-    await pause(100)
-  }
-  ensureRunning()
-  assert(
-    context.consumed.some((entry) => entry.kind === 'turn' && entry.admitted),
-    'Native turn completion was not admitted',
-  )
-  mark('native-codex-session-and-turn-admitted')
   const activeRemote = context.snapshot().remote
   const vaultPath = join(context.snapshot().directory!, 'vault')
   const sessionIdForLease = sessionId
@@ -293,7 +334,7 @@ async function run() {
       },
     },
     providers: () => [],
-    defaultProvider: async () => 'codex',
+    defaultProvider: async () => provider,
     commitNow: async () => {},
   })
   ipcMain.handle('542-smoke', async (event, action: string, payload?: unknown) => {
@@ -393,8 +434,8 @@ async function run() {
     'Renderer did not mount the native session and terminal',
   )
   const inboxEntry = {
-    title: 'Native Codex review',
-    line: 'Native session needs review',
+    title: 'Native agent review',
+    line: `Native ${provider === 'pi' ? 'Pi' : 'Codex'} session needs review`,
     session: sessionIdForLease,
   }
   await nativeInbox.raise(inboxEntry)
@@ -447,11 +488,31 @@ async function run() {
   }
   ensureRunning()
   win.webContents.debugger.attach('1.3')
-  await waitFor('rendered inbox row', `document.body.innerText.includes('Native Codex review')`)
+  const reviewLabel = 'Native agent review'
+  await waitFor(
+    'rendered inbox row',
+    `document.body.innerText.includes(${JSON.stringify(reviewLabel)})`,
+  )
   mark('native-inbox-row-available-renderer-mounted')
   const conversationId = context.sessions.sessions()[0]?.conversationId
   assert(conversationId)
-  const statePath = join(processes[0]!.stateDirectory!, 'owned-pty.json')
+  const ownedProcess =
+    provider === 'pi'
+      ? processes.find(
+          (item) =>
+            item.stateDirectory &&
+            context!
+              .snapshot()
+              .native.some(
+                (native) =>
+                  'stateDirectory' in native &&
+                  native.stateDirectory === item.stateDirectory &&
+                  native.argv?.includes('--model'),
+              ),
+        )
+      : processes[0]
+  assert(ownedProcess?.stateDirectory, 'Native provider process state missing')
+  const statePath = join(ownedProcess.stateDirectory, 'owned-pty.json')
   const identity = JSON.parse(await readFile(statePath, 'utf8')) as {
     nativePid: number
     anchorPid: number
@@ -472,7 +533,7 @@ async function run() {
   assert(alive(identity.nativePid) && alive(identity.anchorPid) && alive(identity.supervisorPid))
   const initialOutput = context.terminals.snapshot(terminalId).output
   assert(initialOutput.length > 0)
-  await clickButton('Native Codex review')
+  await clickButton(reviewLabel)
   await waitFor(
     'active inbox session',
     `window.smoke542?.state?.().active?.kind === 'session' && window.smoke542?.state?.().active?.id === ${JSON.stringify(sessionId)}`,
@@ -496,15 +557,19 @@ async function run() {
     ).length,
     1,
   )
-  assert.equal(context.providerLaunches.length, 1)
-  mark('inbox-opened-native-codex-in-real-xterm')
-  const geometry = await buttonBounds('Native Codex review')
+  const launchCount = () => {
+    const count = context!.providerLaunches
+    return typeof count === 'function' ? count() : count.length
+  }
+  assert.equal(launchCount(), 1)
+  mark('inbox-opened-native-provider-in-real-xterm')
+  const geometry = await buttonBounds('Native agent review')
   await nativeInbox.raise({
-    title: 'Unavailable Codex session',
+    title: 'Unavailable agent session',
     line: 'Unavailable target',
     session: 'pffffffffffff',
   })
-  await waitFor('second inbox row', `document.body.innerText.includes('Unavailable Codex session')`)
+  await waitFor('second inbox row', `document.body.innerText.includes('Unavailable agent session')`)
   const requestCount = context.snapshot().requestCount
   const terminalInputsBefore = context.terminals.snapshot(terminalId).inputs.length
   await win.webContents.executeJavaScript(
@@ -514,7 +579,7 @@ async function run() {
     'closed session surface',
     `!document.querySelector('[data-session="${sessionId}"]:not([hidden])')`,
   )
-  await clickButton('Native Codex review')
+  await clickButton(reviewLabel)
   await waitFor(
     'reopened native terminal',
     `window.smoke542?.state?.().active?.kind === 'session' && window.smoke542?.state?.().active?.id === ${JSON.stringify(sessionId)}`,
@@ -632,7 +697,7 @@ async function run() {
   assert(!painted.isEmpty(), 'Production xterm screen paint was empty')
   assert.deepEqual(inputFailures, [])
   assert.equal(context.snapshot().requestCount, requestCount)
-  assert.equal(context.providerLaunches.length, 1)
+  assert.equal(launchCount(), 1)
   const afterIdentity = JSON.parse(await readFile(statePath, 'utf8')) as typeof identity
   assert.deepEqual(
     [afterIdentity.nativePid, afterIdentity.anchorPid, afterIdentity.supervisorPid],
@@ -640,12 +705,12 @@ async function run() {
   )
   assert.equal(context.sessions.sessions()[0]?.conversationId, conversationId)
   mark('canonical-terminal-reopened-and-native-input-rendered-and-painted')
-  await clickButton('Unavailable Codex session')
+  await clickButton('Unavailable agent session')
   await waitFor(
     'unavailable-session toast',
     `document.body.innerText.toLowerCase().includes('could not open agent session')`,
   )
-  assert.equal(context.providerLaunches.length, 1)
+  assert.equal(launchCount(), 1)
   assert.equal(context.sessions.sessions()[0]?.id, sessionId)
   assert(alive(identity.nativePid) && alive(identity.anchorPid) && alive(identity.supervisorPid))
   mark('unavailable-session-refused-with-live-native-session')
@@ -661,7 +726,7 @@ async function run() {
       sessionId,
       terminalId,
       conversationId,
-      providerLaunches: context.providerLaunches.length,
+      providerLaunches: launchCount(),
       processOwners: processes,
       nativePid: identity.nativePid,
       anchorPid: identity.anchorPid,
