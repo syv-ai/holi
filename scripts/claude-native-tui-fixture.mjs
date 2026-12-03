@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import xterm from '@xterm/headless'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -12,6 +13,8 @@ import { publishFixtureArtifacts } from './pi-native-tui-fixture.mjs'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
 
 const repository = fileURLToPath(new URL('..', import.meta.url))
+const { Terminal } = xterm
+const terminalSize = { columns: 120, rows: 40 }
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -33,7 +36,7 @@ export function isolatedEnvironment({ root, home, config }) {
   }
 }
 
-/** Diagnose native trust denial; this does not establish post-trust terminal identity. */
+/** Exercise disposable workspace consent; later permissions and identity stay unverified. */
 export async function runClaudeNativeTuiFixture({
   install,
   version,
@@ -60,9 +63,38 @@ export async function runClaudeNativeTuiFixture({
     inputs = [],
     requests = []
   const deadline = Date.now() + timeout
-  let root, server, tui, detail, provenance, containment, denial, cleanupError
+  let root,
+    server,
+    tui,
+    detail,
+    provenance,
+    containment,
+    workspaceConsent,
+    decisionNeeded,
+    cleanupError
   let phase = 'containment',
-    nativeRequests = 0
+    nativeRequests = 0,
+    terminal,
+    terminalOffset = 0
+  const flushTerminal = async () => {
+    const output = tui?.output
+    if (!output || terminalOffset >= output.length) return
+    const bytes = output.subarray(terminalOffset)
+    terminalOffset = output.length
+    await new Promise((resolve) => terminal.write(bytes, resolve))
+  }
+  const currentScreen = () => {
+    const buffer = terminal.buffer.active
+    return Array.from({ length: buffer.length }, (_, row) => {
+      const line = buffer.getLine(row)
+      return line
+        ? Array.from(
+            { length: line.length },
+            (_, column) => line.getCell(column)?.getChars() ?? '',
+          ).join('')
+        : ''
+    }).join('\n')
+  }
   const launch = async (command, args, env, label) => {
     const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error('Overall native fixture deadline exceeded')
@@ -73,6 +105,7 @@ export async function runClaudeNativeTuiFixture({
       env,
       stateDirectory: join(root, label),
       timeoutMs: remaining,
+      terminalSize,
       maxOutputBytes: 262144,
     })
     processes.push(handle)
@@ -163,6 +196,12 @@ console.log(JSON.stringify({local,denied}));`,
     if (versionExit.code !== 0 || provenance.observedVersion !== `${version} (Claude Code)`)
       throw new Error('Native version does not match the fixture contract')
     phase = 'tui'
+    terminal = new Terminal({
+      cols: terminalSize.columns,
+      rows: terminalSize.rows,
+      allowProposedApi: true,
+      scrollback: 0,
+    })
     tui = await launch(
       binary,
       [],
@@ -175,7 +214,12 @@ console.log(JSON.stringify({local,denied}));`,
     )
     for (;;) {
       if (tui.failure) throw tui.failure
-      const plain = stripVTControlCharacters(tui.output.toString()).replace(/\s/g, '')
+      await flushTerminal()
+      const plain = currentScreen().replace(/\s/g, '')
+      if (plain.includes('DoyouwanttousethisAPIkey?')) {
+        decisionNeeded = { kind: 'native-api-key-consent', approved: false }
+        throw new Error('API-key consent appeared before workspace selection')
+      }
       if (
         plain.includes('Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust?') &&
         plain.includes('❯No,exit') &&
@@ -188,7 +232,10 @@ console.log(JSON.stringify({local,denied}));`,
       await delay(20)
     }
     if (nativeRequests) throw new Error('Unexpected request before native trust selection')
-    // Complete only the observed startup selector, then stop at the separate key-consent prompt.
+    if (currentScreen().replace(/\s/g, '').includes('❯Yes,Itrustthisfolder'))
+      throw new Error('Ambiguous native workspace selector before input')
+    // Native key negotiation must finish before selector input can be interpreted.
+    const readinessStart = tui.output.length
     for (const [query, response] of [
       ['\u001b[?u', '\u001b[?0u'],
       ['\u001b[c', '\u001b[?1;2c'],
@@ -196,25 +243,57 @@ console.log(JSON.stringify({local,denied}));`,
     ]) {
       if (!tui.output.toString().includes(query))
         throw new Error('Native trust selector terminal readiness query missing')
-      inputs.push({
-        action: 'terminal-readiness',
-        bytes: [...Buffer.from(response)],
-        outputOffset: tui.output.length,
-      })
+      const outputOffset = tui.output.length
+      inputs.push({ action: 'terminal-readiness', bytes: [...Buffer.from(response)], outputOffset })
       await tui.write(response)
     }
+    for (;;) {
+      if (
+        tui.output
+          .subarray(readinessStart)
+          .toString()
+          .includes(String.fromCharCode(27) + '[>4;2m')
+      )
+        break
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit) throw new Error('Native process exited before input readiness')
+      if (Date.now() >= deadline) throw new Error('Native input readiness deadline exceeded')
+      await delay(20)
+    }
+    // Allow native terminal negotiation to settle before the next paced key.
+    await delay(200)
+    await flushTerminal()
+    const beforeNavigation = currentScreen().replace(/\s/g, '')
+    if (beforeNavigation.includes('DoyouwanttousethisAPIkey?')) {
+      decisionNeeded = { kind: 'native-api-key-consent', approved: false }
+      throw new Error('API-key consent appeared before workspace navigation')
+    }
+    if (
+      !beforeNavigation.includes('❯No,exit') ||
+      beforeNavigation.includes('❯Yes,Itrustthisfolder')
+    )
+      throw new Error('Native workspace selection changed during terminal negotiation')
+    const selectionStart = tui.output.length
     inputs.push({
       action: 'select-native-workspace-consent',
       bytes: [27, 91, 66],
-      outputOffset: tui.output.length,
+      outputOffset: selectionStart,
     })
     await tui.write('\u001b[B')
-    const selectionStart = tui.output.length
     for (;;) {
-      const selected = stripVTControlCharacters(
-        tui.output.subarray(selectionStart).toString(),
-      ).replace(/\s/g, '')
-      if (selected.includes('❯Yes,Itrustthisfolder')) break
+      await flushTerminal()
+      const selected = currentScreen().replace(/\s/g, '')
+      if (selected.includes('DoyouwanttousethisAPIkey?')) {
+        decisionNeeded = { kind: 'native-api-key-consent', approved: false }
+        throw new Error('API-key consent appeared after workspace navigation')
+      }
+      if (
+        terminalOffset > selectionStart &&
+        selected.includes('Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust?') &&
+        selected.includes('❯Yes,Itrustthisfolder') &&
+        !selected.includes('❯No,exit')
+      )
+        break
       if (tui.failure) throw tui.failure
       if (tui.nativeExit)
         throw new Error('Native process exited before workspace consent selection')
@@ -223,20 +302,38 @@ console.log(JSON.stringify({local,denied}));`,
       await delay(20)
     }
     if (nativeRequests) throw new Error('Unexpected request before native trust confirmation')
+    // Recheck the selected screen after a paced native key interval.
+    await delay(150)
+    await flushTerminal()
+    const confirmScreen = currentScreen().replace(/\s/g, '')
+    if (confirmScreen.includes('DoyouwanttousethisAPIkey?')) {
+      decisionNeeded = { kind: 'native-api-key-consent', approved: false }
+      throw new Error('API-key consent appeared before workspace confirmation')
+    }
+    if (
+      !confirmScreen.includes('Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust?') ||
+      !confirmScreen.includes('❯Yes,Itrustthisfolder') ||
+      confirmScreen.includes('❯No,exit') ||
+      confirmScreen.includes('DoyouwanttousethisAPIkey?')
+    )
+      throw new Error('Current native workspace selection is not unambiguous')
     inputs.push({
       action: 'confirm-native-workspace-consent',
       bytes: [13],
       outputOffset: tui.output.length,
     })
     await tui.write('\r')
+    workspaceConsent = { selected: 'Yes, I trust this folder', confirmed: true }
     for (;;) {
-      const output = stripVTControlCharacters(tui.output.toString()).replace(/\s/g, '')
+      await flushTerminal()
+      const output = currentScreen().replace(/\s/g, '')
       if (output.includes('DoyouwanttousethisAPIkey?')) break
       if (tui.failure) throw tui.failure
       if (tui.nativeExit) throw new Error('Native process exited before API-key consent prompt')
       if (Date.now() >= deadline) throw new Error('Native API-key consent prompt deadline exceeded')
       await delay(20)
     }
+    decisionNeeded = { kind: 'native-api-key-consent', approved: false }
     detail =
       'Native workspace consent selected and confirmed; native API-key consent is required and was not approved.'
   } catch (error) {
@@ -259,6 +356,7 @@ console.log(JSON.stringify({local,denied}));`,
         cleanupError ??= error
       }
     }
+    terminal?.dispose()
     if (root && !cleanupError) {
       try {
         await rm(root, { recursive: true, force: true })
@@ -274,7 +372,8 @@ console.log(JSON.stringify({local,denied}));`,
     detail,
     provenance,
     containment,
-    denial,
+    workspaceConsent,
+    decisionNeeded,
     nativeLaunched: Boolean(tui),
     inputs,
     requests,
