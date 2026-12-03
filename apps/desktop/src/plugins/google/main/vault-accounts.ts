@@ -27,6 +27,7 @@ export interface VaultAccountsStore {
   all(): Promise<VaultAccounts>
   link(remote: string, sub: string): Promise<() => Promise<void>>
   select(remote: string, sub: string): Promise<void>
+  migrateLegacy(remote: string, legacySub: string, connectionId: string): Promise<void>
   unlinkConnection(remote: string, sub: string): Promise<void>
   unlinkVault(remote: string): Promise<void>
   unlinkAccount(sub: string): Promise<void>
@@ -234,6 +235,30 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
           [remote],
         )
         bump(remote, null)
+      })
+    },
+    migrateLegacy(remote, legacySub, connectionId) {
+      return serial(async () => {
+        await publish(
+          (current) => {
+            const record = current[remote]
+            if (!record?.accounts.includes(legacySub))
+              throw new Error('Google legacy account is not connected to this vault')
+            if (record.accounts.includes(connectionId))
+              throw new Error('Google connection is already linked to this vault')
+            return {
+              ...current,
+              [remote]: {
+                accounts: record.accounts.map((sub) => (sub === legacySub ? connectionId : sub)),
+                defaultSub: record.defaultSub === legacySub ? connectionId : record.defaultSub,
+              },
+            }
+          },
+          [remote],
+        )
+        await clearExpired(
+          (key, member) => key === remote && (member === legacySub || member === connectionId),
+        )
       })
     },
     unlinkConnection(remote, sub) {

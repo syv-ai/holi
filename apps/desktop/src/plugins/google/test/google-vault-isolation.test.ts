@@ -122,6 +122,28 @@ describe('Google vault isolation', () => {
     expect(network).not.toHaveBeenCalled()
   })
 
+  it('forgets a stale default without dropping another persisted vault member', async () => {
+    const remote = 'owner/stale-default'
+    const otherRemote = 'owner/other-vault'
+    const client = ownClient('stale-issuer')
+    const live = { ...grant, sub: 'live-subject', client: { ...client, source: 'own' as const } }
+    await tokenStore.write({ live })
+    const staleId = 'forgotten-opaque-connection'
+    const liveId = googleConnectionId(remote, client.id, live.sub)
+    await vaults.link(remote, staleId)
+    await vaults.link(remote, liveId)
+    await vaults.link(otherRemote, staleId)
+
+    const accounts = await manager()
+    await accounts.unlinkVault(remote)
+
+    expect((await vaults.all())[remote]).toEqual({ accounts: [liveId], defaultSub: null })
+    expect((await vaults.all())[otherRemote]).toEqual({
+      accounts: [staleId],
+      defaultSub: staleId,
+    })
+  })
+
   it('preserves a missing default while adding a member and keeps multi-account ownership isolated across restart', async () => {
     const remote = 'owner/multi'
     const client = ownClient('shared-issuer')

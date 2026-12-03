@@ -239,7 +239,6 @@ export async function createGoogleAccounts(
       const [grant, auth] = candidates[0]!
       const id = googleConnectionId(remote, grantClient(auth).id, auth.sub)
       if (selected === auth.sub) {
-        const wasDefault = record.defaultSub === selected
         const migrated = {
           ...accounts,
           [grant]: {
@@ -251,10 +250,7 @@ export async function createGoogleAccounts(
         }
         await deps.store.write(migrated)
         accounts = migrated
-        await deps.vaults.unlinkConnection(remote, selected)
-        await deps.vaults.link(remote, id)
-        if (!wasDefault && record.defaultSub !== null)
-          await deps.vaults.select(remote, record.defaultSub)
+        await deps.vaults.migrateLegacy(remote, selected, id)
       }
       if (deps.clients && !(await deps.clients.hasVault(remote)))
         await deps.clients.writeVault(remote, own)
@@ -412,13 +408,13 @@ export async function createGoogleAccounts(
     vaultEpochs.set(remote, (vaultEpochs.get(remote) ?? 0) + 1)
     const id = requestedId ?? (await deps.vaults.subFor(remote)) ?? undefined
     if (id === undefined) {
-      const remaining = [...connections.values()].some((connection) => connection.remote === remote)
-      if (!remaining) await deps.vaults.unlinkVault(remote)
+      const record = (await deps.vaults.all())[remote]
+      if (!record || record.accounts.length === 0) await deps.vaults.unlinkVault(remote)
       return
     }
     const previous = connections.get(id)
     if (!previous || previous.remote !== remote) {
-      if (requestedId !== undefined) await deps.vaults.unlinkConnection(remote, requestedId)
+      await deps.vaults.unlinkConnection(remote, id)
       return
     }
     connections.delete(id)
