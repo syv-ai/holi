@@ -61,6 +61,16 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 - (nullable NSDictionary *)publishManaged:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password error:(NSError *_Nullable __autoreleasing *)error;
 @end
 
+@interface HoliNativeGit (WorkingCopyCommit)
+- (nullable NSDictionary<NSString *, id> *)commitWorkingCopy:(NSString *)root
+                                                      remote:(NSString *)remote
+                                                      branch:(NSString *)branch
+                                                       policy:(NSInteger (^)(NSString *path))policy
+                                                     metadata:(NSString *)metadataJSON
+                                                   checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint
+                                                        error:(NSError *_Nullable __autoreleasing *)error;
+@end
+
 @interface HoliNativeGit (TreePreparation)
 - (nullable NSDictionary<NSString *, id> *)prepareWorkingCopyTree:(NSString *)root
                                                             remote:(NSString *)remote

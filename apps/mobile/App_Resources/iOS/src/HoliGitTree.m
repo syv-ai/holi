@@ -1,4 +1,5 @@
 #import "HoliGitSafety.h"
+#import "HoliGitTree.h"
 #import <sys/stat.h>
 #import <fcntl.h>
 #import <unistd.h>
@@ -289,8 +290,82 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
   return ok;
 }
 
+@interface HoliPreparedGitTree ()
+@property(nonatomic, copy) NSDictionary *result;
+@property(nonatomic, assign) git_repository *repository;
+@property(nonatomic, strong) HoliGitSnapshot *snapshot;
+@property(nonatomic, copy) NSString *root;
+@property(nonatomic, assign) git_index *preparedIndex;
+@property(nonatomic, assign) int rootFD;
+@property(nonatomic, copy) NSSet *initialObjects;
+@property(nonatomic, copy) NSDictionary *originalMetadata;
+@property(nonatomic, copy) NSDictionary *inventory;
+@property(nonatomic, copy) NSDictionary *plan;
+@property(nonatomic, strong) HNGTreeCapture *capture;
+@property(nonatomic, assign) git_index *originalIndex;
+@property(nonatomic, assign) git_commit *parentCommit;
+@property(nonatomic, assign) git_tree *parentTree;
+@property(nonatomic, assign) git_reference *head;
+@property(nonatomic, assign) git_remote *origin;
+@property(nonatomic, assign) git_config *config;
+@end
+@implementation HoliPreparedGitTree
+- (instancetype)init {
+  if ((self = [super init])) _rootFD = -1;
+  return self;
+}
+- (void)dealloc { [self closeWithError:nil]; }
+- (NSString *)snapshotPath { return self.snapshot.path; }
+- (NSData *)preparedIndexBytesWithError:(NSError **)error {
+  if (!self.repository || !self.snapshot) { HNGTreeFail(error, @"Tree capture is closed"); return nil; }
+  NSString *path = [self.snapshot.path stringByAppendingPathComponent:@".git/holi-prepared-index"];
+  git_index *index = NULL;
+  git_tree *tree = NULL;
+  git_oid oid;
+  int rc = git_oid_fromstr(&oid, [self.result[@"treeOID"] UTF8String]);
+  if (rc == 0) rc = git_tree_lookup(&tree, self.repository, &oid);
+  if (rc == 0) rc = git_index_open(&index, path.fileSystemRepresentation);
+  if (rc == 0) rc = git_index_read_tree(index, tree);
+  if (rc == 0) rc = git_index_write(index);
+  git_tree_free(tree); git_index_free(index);
+  if (rc < 0) { HNGError(error, rc); return nil; }
+  return [NSData dataWithContentsOfFile:path options:0 error:error];
+}
+- (BOOL)validateWorkingCopyWithError:(NSError **)error {
+  NSMutableDictionary *current = [NSMutableDictionary dictionary];
+  self.capture.visits = 0; self.capture.verifying = YES;
+  if (!self.repository || !HNGTreeRootMatches(self.root, self.rootFD, error) ||
+      !HNGTreeInventory(self.rootFD, @"", current, self.capture, 0, error)) return NO;
+  return [self.inventory isEqualToDictionary:current] ? YES :
+      HNGTreeFail(error, @"Working tree changed after preparation");
+}
+- (BOOL)validateOriginalMetadataWithError:(NSError **)error {
+  HoliGitSnapshot *check = [[HoliGitSnapshot alloc] initWithRoot:self.root error:error];
+  BOOL matches = check && [self.originalMetadata isEqualToDictionary:HNGTreeMetadata(check.path)];
+  BOOL closed = [check closeWithError:error];
+  return matches && closed ? YES : HNGTreeFail(error, @"Repository metadata changed");
+}
+- (BOOL)installNewObjectsWithError:(NSError **)error {
+  return HNGInstallTreeObjects(self.snapshot.path, self.initialObjects, self.rootFD,
+                               self.repository, error);
+}
+- (BOOL)closeWithError:(NSError **)error {
+  if (self.rootFD >= 0) { close(self.rootFD); self.rootFD = -1; }
+  git_config_free(self.config); self.config = NULL;
+  git_tree_free(self.parentTree); self.parentTree = NULL;
+  git_commit_free(self.parentCommit); self.parentCommit = NULL;
+  git_remote_free(self.origin); self.origin = NULL;
+  git_reference_free(self.head); self.head = NULL;
+  git_index_free(self.originalIndex); self.originalIndex = NULL;
+  git_index_free(self.preparedIndex); self.preparedIndex = NULL;
+  git_repository_free(self.repository); self.repository = NULL;
+  BOOL closed = self.snapshot ? [self.snapshot closeWithError:error] : YES; self.snapshot = nil;
+  return closed;
+}
+@end
+
 @implementation HoliNativeGit (TreePreparation)
-- (NSDictionary<NSString *, id> *)prepareWorkingCopyTree:(NSString *)root remote:(NSString *)remote branch:(NSString *)branch policy:(NSInteger (^)(NSString *))policy error:(NSError **)error {
+- (HoliPreparedGitTree *)captureWorkingCopyTree:(NSString *)root remote:(NSString *)remote branch:(NSString *)branch policy:(NSInteger (^)(NSString *))policy error:(NSError **)error {
   HoliGitSnapshot *snapshot = nil;
   git_repository *repo = [self openSafeRepository:root snapshot:&snapshot error:error];
   if (!repo) return nil;
@@ -302,6 +377,10 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
   git_config *config = NULL;
   int rootFD = -1;
   NSDictionary *result = nil;
+  NSDictionary *metadata = nil;
+  NSSet *objectsBefore = nil;
+  NSMutableDictionary *inventory = nil, *plan = nil;
+  HNGTreeCapture *capture = nil;
   do {
     int rc = git_repository_head(&head, repo);
     if (rc == 0) rc = git_remote_lookup(&origin, repo, "origin");
@@ -352,8 +431,8 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
     int filemode = 1;
     if (rc == 0) { int found = git_config_get_bool(&filemode, config, "core.filemode"); if (found != 0 && found != GIT_ENOTFOUND) rc = found; }
     if (rc < 0) { HNGTreeFail(error, @"Unsupported tree preparation configuration"); break; }
-    NSDictionary *metadata = HNGTreeMetadata(snapshot.path);
-    NSSet *objectsBefore = HNGLooseObjects(snapshot.path);
+    metadata = HNGTreeMetadata(snapshot.path);
+    objectsBefore = HNGLooseObjects(snapshot.path);
     if (!metadata) { HNGTreeFail(error, @"Existing metadata lock or unreadable metadata"); break; }
     rootFD = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (rootFD < 0) { HNGTreeFail(error, @"Cannot open working tree"); break; }
@@ -362,19 +441,19 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
       NSString *parent = path.stringByDeletingLastPathComponent;
       while (parent.length) { [trackedDirectories addObject:parent]; parent = parent.stringByDeletingLastPathComponent; }
     }
-    HNGTreeCapture *capture = [HNGTreeCapture new];
+    capture = [HNGTreeCapture new];
     capture.repository = repo; capture.snapshot = snapshot; capture.trackedDirectories = trackedDirectories;
     capture.cache = [NSMutableDictionary dictionary]; capture.policy = policy;
     rc = git_repository_set_workdir(repo, snapshot.path.fileSystemRepresentation, 0);
     if (rc < 0) { HNGError(error, rc); break; }
-    NSMutableDictionary *inventory = [NSMutableDictionary dictionary];
+    inventory = [NSMutableDictionary dictionary];
     if (!HNGTreeInventory(rootFD, @"", inventory, capture, 0, error)) break;
     NSMutableDictionary *cache = capture.cache;
     NSUInteger total = capture.total;
     rc = git_index_new(&prepared);
     if (rc < 0) { HNGError(error, rc); break; }
     NSMutableSet *foldedNames = [NSMutableSet set];
-    NSMutableDictionary *plan = [NSMutableDictionary dictionary];
+    plan = [NSMutableDictionary dictionary];
     for (NSString *path in [[inventory allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
       NSDictionary *identity = inventory[path];
       mode_t mode = [identity[@"mode"] unsignedIntValue];
@@ -438,9 +517,24 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
     if (!HNGTreeRootMatches(root, rootFD, error)) break;
     result = @{@"treeOID":HNGTreeOID(&treeOID), @"parentOID":HNGTreeOID(git_commit_id(commit)), @"branch":branch, @"unchanged":@(git_oid_equal(&treeOID, git_tree_id(tree)))};
   } while (0);
-  if (rootFD >= 0) close(rootFD);
-  git_config_free(config); git_tree_free(tree); git_commit_free(commit); git_remote_free(origin); git_reference_free(head); git_index_free(original); git_index_free(prepared); git_repository_free(repo);
-  if (![snapshot closeWithError:error]) return nil;
+  if (!result) {
+    if (rootFD >= 0) close(rootFD);
+    git_config_free(config); git_tree_free(tree); git_commit_free(commit); git_remote_free(origin); git_reference_free(head); git_index_free(original); git_index_free(prepared); git_repository_free(repo);
+    if (![snapshot closeWithError:error]) return nil;
+    return nil;
+  }
+  HoliPreparedGitTree *context = [HoliPreparedGitTree new];
+  context.result = result; context.root = root; context.snapshot = snapshot; context.repository = repo;
+  context.preparedIndex = prepared; context.rootFD = rootFD; context.initialObjects = objectsBefore;
+  context.originalMetadata = metadata; context.inventory = inventory; context.plan = plan;
+  context.capture = capture; context.originalIndex = original; context.parentCommit = commit;
+  context.parentTree = tree; context.head = head; context.origin = origin; context.config = config;
+  return context;
+}
+- (NSDictionary<NSString *, id> *)prepareWorkingCopyTree:(NSString *)root remote:(NSString *)remote branch:(NSString *)branch policy:(NSInteger (^)(NSString *))policy error:(NSError **)error {
+  HoliPreparedGitTree *context = [self captureWorkingCopyTree:root remote:remote branch:branch policy:policy error:error];
+  NSDictionary *result = context.result;
+  if (![context closeWithError:error]) return nil;
   return result;
 }
 @end

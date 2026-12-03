@@ -78,6 +78,25 @@ export type PreparedWorkingCopyTree = {
   unchanged: boolean
 }
 
+export type WorkingCopyCommitMetadata = {
+  message: string
+  author: { name: string; email: string }
+}
+
+export type WorkingCopyCommitResult =
+  | { outcome: 'unchanged'; treeOID: string; parentOID: string; branch: string }
+  | { outcome: 'committed'; treeOID: string; parentOID: string; branch: string; commitOID: string }
+
+export interface NativeCommitPublication {
+  commitWorkingCopy(
+    root: string,
+    remote: string,
+    branch: string,
+    policy: (rawPath: string) => number,
+    metadata: WorkingCopyCommitMetadata,
+  ): Promise<WorkingCopyCommitResult>
+}
+
 export interface NativeTreePreparation {
   prepareWorkingCopyTree(
     root: string,
@@ -105,6 +124,51 @@ function safePath(raw: string): VaultRelPath | null {
   if (mobileGitPathPolicy(raw) !== 1) return null
   const shown = shownPathOrNull(raw)
   return shown ? vaultRelPath(shown) : null
+}
+
+/** Commit the complete authorized working tree while holding its canonical-root lock. */
+export async function commitWorkingCopy(
+  files: NativeFiles,
+  native: Pick<NativeWorkingCopy, 'identity'> & NativeCommitPublication,
+  vault: { remote: string; root: string; branch: string },
+  metadata: WorkingCopyCommitMetadata,
+): Promise<WorkingCopyCommitResult> {
+  if (
+    !isRemote(vault.remote) ||
+    !vault.branch ||
+    !metadata.message.trim() ||
+    !metadata.author.name.trim() ||
+    !metadata.author.email.trim()
+  )
+    throw new Error('Invalid working-copy commit request')
+  return withVaultOperation(files, vault.root, async (root) => {
+    const identity = await native.identity(root)
+    if (
+      !identity.attached ||
+      identity.branch !== vault.branch ||
+      !identity.remotes.includes(vault.remote)
+    )
+      throw new Error('Working copy identity does not match vault')
+    const result = await native.commitWorkingCopy(
+      root,
+      vault.remote,
+      vault.branch,
+      mobileGitPathPolicy,
+      metadata,
+    )
+    const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
+    if (
+      !result ||
+      !oid.test(result.treeOID) ||
+      !oid.test(result.parentOID) ||
+      result.branch !== vault.branch ||
+      (result.outcome === 'committed'
+        ? !oid.test(result.commitOID)
+        : result.outcome !== 'unchanged')
+    )
+      throw new Error('Native Git returned an invalid working-copy commit')
+    return result
+  })
 }
 
 /** Prepare a complete native tree after storage recovery, refusing ambiguous or unsafe candidates. */
