@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBin } from '../../../../main/plugin-api'
 import { buildPiEnv } from './env'
+import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 import type { AgentProvider } from '../provider'
 
 /** @public */
@@ -30,6 +31,35 @@ export function piCommand(deps: PiProviderDeps = {}) {
     env: (binDir: string | null | undefined): Record<string, string> =>
       buildPiEnv({ ...process.env, ...deps.env?.() }, { binDir }),
   }
+}
+
+export function appendPiGuidance(args: readonly string[]): string[] {
+  const beforeEnd: string[] = []
+  const afterEnd: string[] = []
+  let ended = false
+  const supplements: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (ended) {
+      afterEnd.push(arg)
+    } else if (arg === '--') {
+      ended = true
+      afterEnd.push(arg)
+    } else if (arg === '--append-system-prompt' || arg === '--append-system-prompt-file') {
+      const value = args[++i]
+      if (value !== undefined) supplements.push(arg.endsWith('-file') ? `@${value}` : value)
+    } else if (arg.startsWith('--append-system-prompt=')) {
+      supplements.push(arg.slice('--append-system-prompt='.length))
+    } else if (arg.startsWith('--append-system-prompt-file=')) {
+      supplements.push(`@${arg.slice('--append-system-prompt-file='.length)}`)
+    } else {
+      beforeEnd.push(arg)
+    }
+  }
+  const system = supplements.some((item) => item.includes(SCRATCHPAD_GUIDANCE))
+    ? supplements.join('\\n\\n')
+    : [...supplements, SCRATCHPAD_GUIDANCE].join('\\n\\n')
+  return [...beforeEnd, '--append-system-prompt', system, ...afterEnd]
 }
 
 export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
@@ -63,7 +93,7 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
                 ? ['--session-id', conversation]
                 : []
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
-      return { bin: path, args, env: envFor(target.binDir) }
+      return { bin: path, args: appendPiGuidance(args), env: envFor(target.binDir) }
     },
     // Create vault app runs it in a scratch folder of Holi's, copied back
     // each turn, but nothing sandboxes it there: it keeps the person's own

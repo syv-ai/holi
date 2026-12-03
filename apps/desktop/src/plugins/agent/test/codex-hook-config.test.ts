@@ -38,11 +38,16 @@ describe('vault-local Codex SessionStart hook reconciliation', () => {
       expect(parsed.custom).toEqual(initial.custom)
       expect(parsed.hooks.OtherEvent).toEqual(initial.hooks.OtherEvent)
       expect(parsed.hooks.SessionStart[0]).toEqual(initial.hooks.SessionStart[0])
+      expect(parsed.hooks.SessionStart[1].hooks).toHaveLength(2)
       expect(parsed.hooks.SessionStart[1].hooks[0]).toMatchObject({
         type: 'command',
         command: expect.any(String),
         commandWindows: expect.any(String),
       })
+      const guidance = parsed.hooks.SessionStart[2].hooks[0]
+      expect(guidance.command).toContain('additionalContext')
+      expect(guidance.command).toContain('scratchpad.md')
+      expect(guidance.commandWindows).toBe(guidance.command)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

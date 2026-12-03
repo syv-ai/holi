@@ -1,4 +1,5 @@
 import { WindowsPiRpcRun } from './windows-rpc'
+import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 import { type ChildProcessWithoutNullStreams } from 'node:child_process'
 import {
   ownedProcessDrain,
@@ -231,7 +232,10 @@ class PosixPiRpcRun {
         }) as ChildProcessWithoutNullStreams)
     const args = ['--mode', 'rpc']
     if (options.noTools === true) args.push(...NO_TOOLS)
-    if (options.system !== undefined) args.push('--append-system-prompt', options.system)
+    args.push(
+      '--append-system-prompt',
+      [options.system, SCRATCHPAD_GUIDANCE].filter(Boolean).join('\\n\\n'),
+    )
     this.child = spawn(options.bin, args, {
       cwd: options.cwd,
       env: options.env,

@@ -12,6 +12,7 @@ import {
   type SettingsFragment,
 } from '../../../../main/plugin-api'
 import { hookScript, mergeClaudeSettings } from './settings'
+import { SCRATCHPAD_GUIDANCE_HOOK } from '../scratchpad-guidance'
 
 const folder = seedFolder(
   import.meta.glob(['./vault/**', '!**/.DS_Store'], {
@@ -164,6 +165,8 @@ const AGENT_SETTINGS: SettingsFragment = {
     ],
   },
   hooks: [
+    // Inline so existing vaults receive this without updating shipped hooks.
+    { event: 'SessionStart', command: SCRATCHPAD_GUIDANCE_HOOK },
     // Injects the focused note's path into each prompt.
     { event: 'UserPromptSubmit', script: 'user-prompt-submit' },
     // The turn bracket: tells Holi a turn started or ended so it can pause

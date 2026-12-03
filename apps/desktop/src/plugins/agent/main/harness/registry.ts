@@ -13,6 +13,7 @@ import type { JsonFileStore } from '../../../../main/plugin-api'
 import { bindAgentBinEnv, buildAgentEnv } from '../claude/cli'
 import { GENERATION_ENV, SESSION_ENV, VAULT_ROOT_ENV } from '../codex'
 import type { AgentProvider, TerminalOpts } from '../provider'
+import { appendPiGuidance } from '../pi'
 import {
   harnessArgs,
   harnessRefusal,
@@ -97,7 +98,10 @@ export function withPreset<P extends AgentProvider>(base: P, current: () => Harn
       const h = current()
       return {
         bin: command.bin,
-        args: [...h.command.args, ...command.args],
+        args:
+          base.id === 'pi'
+            ? appendPiGuidance([...h.command.args, ...command.args])
+            : [...h.command.args, ...command.args],
         env: bindAgentBinEnv(
           {
             ...command.env,
