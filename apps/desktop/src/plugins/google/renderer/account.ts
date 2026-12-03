@@ -187,7 +187,19 @@ const connectionAtom = atom(
       lifecycle.cancelRequests.delete(cancel)
     }
   },
-  (_get, set, action: { cacheConnection: CachedConnection }) => {
+  (get, set, action: { cacheConnection: CachedConnection }) => {
+    const { connection } = action.cacheConnection
+    const remote = connection.remote
+    if (
+      remote !== null &&
+      connection.defaultSub !== null &&
+      get(selectedAccountsAtom)[remote] === undefined
+    ) {
+      set(selectedAccountsAtom, (selections) => ({
+        ...selections,
+        [remote]: connection.defaultSub,
+      }))
+    }
     set(lastGoodConnectionAtom, action.cacheConnection)
   },
 )
@@ -294,8 +306,9 @@ const selectedAccountConnectionAtom = atom((get) => {
     return { ...connection, account: null, currentSub: selected }
   return {
     ...connection,
-    account: account ?? connection.account,
+    account: account ?? null,
     currentSub: account?.sub ?? connection.defaultSub,
+    missingScopes: account?.missingScopes ?? connection.missingScopes,
   }
 })
 
@@ -344,18 +357,7 @@ export function useGoogleAccount(): GoogleAccountState {
     store.set(refreshGoogleAtom)
     await store.get(connectionAtom)
   }
-  const rawConnection = result?.connection
-  const selections = useAtomValue(selectedAccountsAtom)
-  const explicit = rawConnection ? selections[rawConnection.remote ?? ''] : undefined
-  const connection = rawConnection && {
-    ...rawConnection,
-    account:
-      explicit === undefined
-        ? (rawConnection.accounts.find((entry) => entry.sub === rawConnection.defaultSub) ??
-          rawConnection.account)
-        : (rawConnection.accounts.find((entry) => entry.sub === explicit) ?? null),
-    currentSub: explicit === undefined ? rawConnection.defaultSub : explicit,
-  }
+  const connection = useAtomValue(selectedAccountConnectionAtom)
   return {
     account: connection?.account,
     loading:
