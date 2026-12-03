@@ -96,7 +96,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
       assertBinding()
     }
   },
-  drafts: () => draftsMock(),
+  drafts: (p) => draftsMock(p),
   saveDraft: (p) => saveDraftMock(p),
   draftBody: (p) => draftBodyMock(p),
   discardDraft: () => undefined,
@@ -367,6 +367,70 @@ test('retained mail saves before disconnecting this vault and keeps the draft on
   expect(saveDraftMock.mock.calls.at(-1)![0]).toMatchObject({ mail: { subject: 'still here' } })
   expect(await screen.findByRole('button', { name: 'Google account' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
+})
+
+test('removed selection cannot read the surviving default account through Drafts or address lookup', async () => {
+  const user = userEvent.setup()
+  const members = [
+    { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+    { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+  ]
+  statusMock.mockImplementation(() => ({
+    account: members[0],
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: members,
+    missingScopes: [],
+    needsReconnect: false,
+  }))
+  const contacts = vi.spyOn(google, 'contacts')
+  const sendAs = vi.spyOn(google, 'sendAs')
+  try {
+    render(<MailShell />)
+    await screen.findByRole('list', { name: 'Inbox' })
+    await screen.findByRole('button', { name: 'Google account ada@syv.ai' })
+    accountSub = 'b'
+    statusMock.mockResolvedValue({
+      account: members[1],
+      currentSub: 'b',
+      defaultSub: 'b',
+      accounts: members,
+      missingScopes: [],
+      needsReconnect: false,
+    })
+    await act(async () => getDefaultStore().set(refreshGoogleAtom))
+    expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeInTheDocument()
+    contacts.mockClear()
+    sendAs.mockClear()
+    statusMock.mockResolvedValue({
+      account: members[1],
+      currentSub: 'b',
+      defaultSub: 'b',
+      accounts: [members[1]],
+      missingScopes: [],
+      needsReconnect: false,
+    })
+    draftsMock.mockResolvedValue([
+      {
+        draftId: 'b-private',
+        threadId: null,
+        date: '2026-08-04',
+        to: [],
+        subject: 'B private draft',
+      },
+    ])
+    await act(async () => getDefaultStore().set(refreshGoogleAtom))
+    await screen.findByRole('button', { name: 'Google account' })
+    await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+    expect(screen.queryByText('B private draft')).not.toBeInTheDocument()
+    expect(draftsMock).not.toHaveBeenCalled()
+    expect(contacts).not.toHaveBeenCalled()
+    expect(sendAs).not.toHaveBeenCalled()
+  } finally {
+    contacts.mockRestore()
+    sendAs.mockRestore()
+  }
 })
 
 test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
