@@ -186,6 +186,12 @@ export async function runLocalNativeAcceptance(
   nativeScenarios = await evaluate(`window.holiSmoke.call('smoke:scenarios')`)
   assert(nativeScenarios.policy.executionChecks > 0)
   assert.equal(nativeScenarios.policy.outboundRequests, 0)
+  assert.equal(
+    nativeScenarios.policy.transportObservation.positiveControlObserved,
+    true,
+    'Chromium transport observer missed its guest-load positive control',
+  )
+  assert.deepEqual(nativeScenarios.policy.transportObservation.deniedTransportEvents, [])
   assert.equal(nativeScenarios.recovery.crashRejected, true)
   assert.equal(nativeScenarios.recovery.timeoutRejected, true)
   assert.equal(nativeScenarios.recovery.recovered, true)

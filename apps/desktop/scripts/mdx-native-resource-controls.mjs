@@ -16,8 +16,16 @@ export function createMdxNativeResourceControls(page, { waitFor, untilDeadline, 
   const clickAt = (label, point, deadline) =>
     clickPointerAt(page, point, (at) => button(label, at), deadline)
   const click = async (label, deadline = performance.now() + 30000) => {
-    const point = await waitFor(() => button(label), label, { deadline })
-    await clickAt(label, point, deadline)
+    for (;;) {
+      const point = await waitFor(() => button(label), label, { deadline })
+      try {
+        await clickAt(label, point, deadline)
+        return
+      } catch (error) {
+        // This guard fails before mousePressed: no mutation has happened to repeat.
+        if (error?.code !== 'NATIVE_TARGET_MOVED') throw error
+      }
+    }
   }
   const openResources = async (expected, deadline = performance.now() + 30000) => {
     const read = (operation) => untilDeadline(operation, deadline, expected)

@@ -4,7 +4,17 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -23,6 +33,11 @@ import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createOwnedProcesses } from './owned-processes.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: desktop, encoding: 'utf8' })
+const status = spawnSync('git', ['status', '--porcelain'], { cwd: desktop, encoding: 'utf8' })
+assert(revision.status === 0 && /^[a-f0-9]{40}$/.test(revision.stdout.trim()))
+assert(status.status === 0)
+const source = { commit: revision.stdout.trim(), dirty: status.stdout.trim() !== '' }
 const buildOnly = process.argv[2] === '--build-only'
 const artifactsOnly = process.argv[2] === '--artifacts-only'
 const fixtureSha = process.env.HOLI_MDX_SMOKE_FIXTURE_SHA
@@ -198,7 +213,7 @@ try {
     contextBridge.exposeInMainWorld('holiSmoke', {
       denialReceipt: () => denialReceipt,
       call: (channel, input) => {
-        if (!['smoke:status', 'smoke:scenarios', 'smoke:other-document', 'smoke:hold-compiler', 'smoke:guest-healthy', 'smoke:public-guest-policy', 'smoke:arm-stream', 'smoke:stream-status', 'smoke:start-error-page-race', 'smoke:error-page-result'].includes(channel))
+        if (!['smoke:router-races', 'smoke:status', 'smoke:scenarios', 'smoke:other-document', 'smoke:hold-compiler', 'smoke:guest-healthy', 'smoke:public-guest-policy', 'smoke:arm-stream', 'smoke:stream-status', 'smoke:start-error-page-race', 'smoke:error-page-result'].includes(channel))
           return Promise.reject(Error('Denied fixture operation'));
         return ipcRenderer.invoke(channel, input);
       },
@@ -419,6 +434,12 @@ async function finalize() {
     (async () => {
       await owned.stopAll()
       cleanup.processGroupGone = true
+      const logDirectory = join(profile, 'userData')
+      for (const name of await readdir(logDirectory).catch(() => [])) {
+        if (!/^(guest|control)-network-[a-f0-9-]+\.json$/.test(name)) continue
+        await copyFile(join(logDirectory, name), join(evidence, name))
+        evidenceFiles.push(name)
+      }
       await rm(root, { recursive: true, force: true })
       cleanup.temporaryRootRemoved = true
     })(),
@@ -446,10 +467,11 @@ async function finalize() {
     join(evidence, 'result.json'),
     JSON.stringify(
       {
-        issue: artifactsOnly ? 783 : 665,
+        issue: artifactsOnly ? 783 : 666,
+        source,
         scope: artifactsOnly
           ? 'inert local artifacts; no preview execution or external data acceptance'
-          : 'diagnostics and external data',
+          : 'nested diagnostics, scoped resource consent and native egress acceptance',
         outcome,
         checks: { passed: checks.length, names: checks },
         nativeScenarios,
