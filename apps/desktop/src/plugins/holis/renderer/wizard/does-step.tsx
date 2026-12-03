@@ -38,7 +38,7 @@ export function DoesStep({
           onChange={(e) => set({ soul: e.target.value })}
         />
       </FormField>
-      <p className="-mt-4 text-xs text-muted-foreground">
+      <p className="-mt-4 type-caption">
         Who it is and what it should always keep in mind. Left empty, it starts with a heading for
         you to fill in later.
       </p>
@@ -51,7 +51,7 @@ export function DoesStep({
           onChange={(e) => set({ accepts: e.target.value })}
         />
       </FormField>
-      <p className="-mt-4 text-xs text-muted-foreground">
+      <p className="-mt-4 type-caption">
         Vault paths, one a line: <code className="font-mono">**</code> any folders,{' '}
         <code className="font-mono">*</code> within a name. Empty: any document.
       </p>

@@ -71,10 +71,8 @@ export function OptionCard({
                 <span className="text-sm font-semibold">{title}</span>
                 {badge}
               </div>
-              {description !== undefined && (
-                <p className="text-sm text-pretty text-muted-foreground">{description}</p>
-              )}
-              {note !== undefined && <p className="text-xs text-muted-foreground">{note}</p>}
+              {description !== undefined && <p className="type-label text-pretty">{description}</p>}
+              {note !== undefined && <p className="type-caption">{note}</p>}
             </div>
           </div>
         </CardContent>

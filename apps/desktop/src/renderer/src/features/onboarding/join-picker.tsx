@@ -204,7 +204,7 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
                     aria-label={owner.login}
                     className="flex flex-col gap-px py-1.5"
                   >
-                    <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
+                    <div className="flex items-center gap-2 px-2.5 py-1.5 type-eyebrow">
                       <OwnerAvatar owner={owner} size="sm" />
                       {owner.login}
                     </div>
@@ -226,7 +226,7 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
                             {repo.visibility === 'public' ? 'Public' : 'Internal'}
                           </Badge>
                         )}
-                        <span className="shrink-0 text-xs text-muted-foreground">
+                        <span className="shrink-0 type-caption">
                           {!repo.canPush
                             ? 'Read only'
                             : repo.pushedAt && relativeTime(repo.pushedAt)}

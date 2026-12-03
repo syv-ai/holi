@@ -1,5 +1,6 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { CircleAlertIcon } from 'lucide-react'
 import type { AttachEventFilesResult } from '../../shared/event-attachments'
 import type { DriveFileChoice } from './drive-files-dialog'
 
@@ -224,6 +225,7 @@ export function AttachmentOutcome({
               disabled={!canCheck}
               onClick={onCheck}
             >
+              {checkFailed && <FailedMark />}
               Check guest access
             </Button>
           )}
@@ -241,4 +243,10 @@ export function AttachmentOutcome({
       </AlertDescription>
     </Alert>
   )
+}
+
+/** On a control whose last attempt failed, until it next succeeds; the reason
+ *  went up as a toast (docs/ui-system.md, States). */
+export function FailedMark() {
+  return <CircleAlertIcon aria-hidden="true" className="text-destructive" />
 }

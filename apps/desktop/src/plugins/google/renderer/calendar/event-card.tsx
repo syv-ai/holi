@@ -227,7 +227,7 @@ function WhenDetail({ draft }: { draft: EventDraft }) {
           </>
         )}
       </div>
-      <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 text-xs">
+      <div className="type-caption mt-1 flex flex-wrap items-center gap-x-1.5">
         <span>{draft.allDay ? 'All day' : durationLabel(draft)}</span>
         {draft.allDay && days > 1 && (
           <>
@@ -457,7 +457,7 @@ function EventView({
         <PopoverTitle
           data-event-card-focus
           tabIndex={-1}
-          className="min-w-0 shrink truncate text-lg leading-tight font-semibold"
+          className="min-w-0 shrink truncate type-title leading-tight"
         >
           {draft.title}
         </PopoverTitle>
@@ -511,9 +511,7 @@ function EventView({
               <div className="flex items-center gap-2">
                 <CalendarDot color={draft.color} />
                 <span className="text-foreground truncate">{draft.calendarName}</span>
-                {data?.mine === false && (
-                  <span className="text-muted-foreground shrink-0 text-xs">Subscribed</span>
-                )}
+                {data?.mine === false && <span className="type-caption shrink-0">Subscribed</span>}
               </div>
             </DetailRow>
 
@@ -544,7 +542,7 @@ function EventView({
 
             {data !== undefined && data.attendeeCount > 1 && (
               <DetailRow icon={<UsersIcon />}>
-                <span className="text-muted-foreground text-xs">{data.attendeeCount} people</span>
+                <span className="type-caption">{data.attendeeCount} people</span>
               </DetailRow>
             )}
 
@@ -597,7 +595,7 @@ function EventView({
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {editable && <DeleteEventButton onDelete={onDelete} disabled={saving} />}
         {!editable && data !== undefined && (
-          <p className="text-muted-foreground min-w-0 text-xs">
+          <p className="type-caption min-w-0">
             {data.attendeeCount > 0
               ? 'Has guests: change it in Google Calendar, which emails them.'
               : 'Not on your calendar: change it in Google Calendar.'}
@@ -821,7 +819,7 @@ function EventForm({
                         role="img"
                         tabIndex={0}
                         aria-label="About all-day events"
-                        className="text-muted-foreground/70 hover:text-muted-foreground focus-visible:ring-ring inline-flex cursor-help rounded-full outline-none focus-visible:ring-2"
+                        className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex cursor-help rounded-full outline-none focus-visible:ring-2"
                       >
                         <InfoIcon className="size-3.5" aria-hidden="true" />
                       </span>
@@ -939,9 +937,7 @@ function EventForm({
                     />
                   </Field>
                   {!meeting.loading && !meeting.supported && (
-                    <p className="text-muted-foreground text-sm">
-                      Google Meet is unavailable for this calendar.
-                    </p>
+                    <p className="type-label">Google Meet is unavailable for this calendar.</p>
                   )}
                 </>
               )}
@@ -976,7 +972,7 @@ function EventForm({
               <Skeleton className="h-8 w-full" role="status" aria-label="Loading meeting options" />
             )}
             {meeting.busy && (
-              <p role="status" className="text-muted-foreground text-sm">
+              <p role="status" className="type-label">
                 Checking with Google…
               </p>
             )}

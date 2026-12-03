@@ -322,7 +322,7 @@ export function AgentsCard() {
         <div className="flex items-center justify-between gap-3 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-sm font-medium">Holi could not read this machine's agents.</span>
-            <span className="text-muted-foreground text-xs break-words">{state.message}</span>
+            <span className="type-caption break-words">{state.message}</span>
           </div>
           <Button variant="outline" size="sm" onClick={read}>
             Retry

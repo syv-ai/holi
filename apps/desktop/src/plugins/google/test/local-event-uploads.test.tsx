@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { vaultWorkflow } from '@/test/vault-workflow'
+import { Toaster } from '@/components/ui/sonner'
 import { EventAttachments } from '../renderer/calendar/event-attachments'
 import { googleAccountRevisionAtom } from '../renderer/account'
 import type { EventAttachmentTarget } from '../shared/event-attachments'
@@ -161,9 +162,10 @@ describe('local event file upload flow', () => {
     expect(caps.uploadStatus).toHaveBeenCalledWith(remote, target)
   })
 
-  test('a failed read-only status check stays visible and can be retried after remount', async () => {
+  test('a failed read-only status check is raised again and can be retried after remount', async () => {
     const user = userEvent.setup()
     caps.submit.mockResolvedValue(unknownStatus)
+    render(<Toaster />)
     const first = renderAttachments()
     await user.click(await screen.findByRole('button', { name: 'Upload from this machine' }))
     await user.click(await screen.findByRole('button', { name: 'Upload, attach and share' }))
@@ -175,7 +177,8 @@ describe('local event file upload flow', () => {
     first.unmount()
 
     renderAttachments()
-    const retry = await screen.findByRole('button', { name: 'Retry read-only check' })
+    expect(await screen.findByText('Status is unavailable.')).toBeInTheDocument()
+    const retry = await screen.findByRole('button', { name: 'Retry' })
     expect(retry).toBeEnabled()
     caps.uploadStatus.mockResolvedValueOnce(unknownStatus)
     await user.click(retry)

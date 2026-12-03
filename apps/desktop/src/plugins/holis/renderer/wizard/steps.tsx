@@ -51,7 +51,7 @@ export function WhatStep(): React.JSX.Element {
           as instructions.
         </Fact>
       </Frame>
-      <p className="text-xs text-muted-foreground">
+      <p className="type-caption">
         All three live in <code className="font-mono">.holi/holis/&lt;its name&gt;/</code> and sync
         with the vault, so everyone who shares the vault shares its Holis.
       </p>
@@ -80,7 +80,7 @@ function Way({
         </IconTile>
         <div className="flex flex-col gap-1">
           <span className="text-sm font-medium">{title}</span>
-          <p className="text-xs text-pretty text-muted-foreground">{children}</p>
+          <p className="type-caption text-pretty">{children}</p>
         </div>
         <Badge variant="secondary" className="mt-auto">
           {example}
@@ -97,7 +97,7 @@ function Stop({ icon: Glyph, label }: { icon: typeof Clock; label: string }): Re
       <IconTile size="xs" variant="elevated">
         <Glyph className="size-3.5" />
       </IconTile>
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="type-caption">{label}</span>
     </li>
   )
 }
@@ -116,7 +116,7 @@ export function WorkStep(): React.JSX.Element {
         </Way>
       </Frame>
       <div className="flex flex-col gap-3">
-        <span className="text-xs font-medium text-muted-foreground">Every run</span>
+        <span className="type-eyebrow">Every run</span>
         <ol aria-label="Every run" className="flex items-start gap-1">
           <Stop icon={Sparkles} label="Its soul, memory and rules" />
           <ArrowRight className="size-3.5 text-muted-foreground mt-1.5 shrink-0" />
@@ -127,7 +127,7 @@ export function WorkStep(): React.JSX.Element {
           <Stop icon={MessageSquareReply} label="Reports what came of it" />
         </ol>
       </div>
-      <p className="text-xs text-pretty text-muted-foreground">
+      <p className="type-caption text-pretty">
         A Holi that is new here, or whose soul or rules changed, runs only after this machine
         approved what it says.
       </p>

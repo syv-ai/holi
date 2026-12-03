@@ -41,7 +41,7 @@ function CopyLineButton({ text }: { text: string }) {
 function Field({ label, value }: LogDetailField) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dt className="type-caption">{label}</dt>
       <dd className="min-w-0 truncate text-sm">{value}</dd>
     </div>
   )
@@ -72,11 +72,9 @@ export function LogDetail({
 
       <div className="grid min-w-0 gap-3 @2xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1.5">
-          <h3 className="text-muted-foreground text-xs font-medium">Detail</h3>
+          <h3 className="type-eyebrow">Detail</h3>
           {detail === undefined ? (
-            <p className="text-muted-foreground text-xs">
-              This line has no more to say than its message.
-            </p>
+            <p className="type-caption">This line has no more to say than its message.</p>
           ) : (
             <CodeBlock
               code={detail}
@@ -92,7 +90,7 @@ export function LogDetail({
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-1.5">
-          <h3 className="text-muted-foreground text-xs font-medium">Raw</h3>
+          <h3 className="type-eyebrow">Raw</h3>
           <CodeBlock
             code={JSON.stringify(raw, null, 2)}
             language="json"
