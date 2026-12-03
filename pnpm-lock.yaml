@@ -186,6 +186,7 @@ packageExtensionsChecksum: sha256-osOA+cb1zPqBSFcWaXLwjv7WfjHTkIY9Wwd7uQSdzgU=
 patchedDependencies:
   codemirror-markdown-tables@1.0.0: 523f0b81ff5752a6e3a8e46891bc5868d731068af7bdd7b8b41e9a3ef5b6a2fb
   docx-preview@0.4.1: dae881cac7eb0da07bce8b24466094e8643c9882dde9a373bc42d92d485be87d
+  sonner@2.0.7: f2092d70d5dda921a9e9708a9b4410b75c2b42af879718ef35635091329fa1f0
 
 importers:
 
@@ -550,7 +551,7 @@ importers:
         version: 1.9.1
       sonner:
         specifier: ^2.0.7
-        version: 2.0.7(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+        version: 2.0.7(patch_hash=f2092d70d5dda921a9e9708a9b4410b75c2b42af879718ef35635091329fa1f0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       tailwind-merge:
         specifier: ^3.6.0
         version: 3.6.0
@@ -19428,7 +19429,7 @@ snapshots:
       ip-address: 10.2.0
       smart-buffer: 4.2.0
 
-  sonner@2.0.7(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
+  sonner@2.0.7(patch_hash=f2092d70d5dda921a9e9708a9b4410b75c2b42af879718ef35635091329fa1f0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
