@@ -9,7 +9,7 @@ import { reviewedCodexTuiRelease, verifyCodexTuiProvenance } from './codex-tui-p
 const names = ['success', 'approval-cancel', 'closed-session-notify', 'leave-isolation']
 const FOLDER_TRUST_PROMPT = 'Trust this folder? 1. Trust and continue 2. Quit'
 const HOOKS_REVIEW_PROMPT =
-  "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
+  "Hooks need review <count> hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const normalizedOutput = (bytes) =>
   bytes
@@ -25,7 +25,7 @@ const promptWasObserved = (text, prompt) =>
       text.includes('2.quit')
     : (text.includes('hooksneedreview') ||
         (text.includes('hooks') && text.includes('eedreview'))) &&
-      text.includes('1hookisneworchanged') &&
+      /\d+hooksareneworchanged/.test(text) &&
       text.includes('1.reviewhooks') &&
       text.includes('2.trustallandcontinue') &&
       text.includes("3.continuewithouttrusting(hookswon'trun)") &&

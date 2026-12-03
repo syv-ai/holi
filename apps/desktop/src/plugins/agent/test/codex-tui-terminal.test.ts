@@ -182,38 +182,41 @@ describe('Codex TUI terminal adapter', () => {
     await terminals.close(opened.id)
   })
 
-  it('chooses trust all only after the genuine hooks-review prompt', async () => {
-    const fake = fakeHandle()
-    const consents: string[] = []
-    const terminals = createCodexTuiTerminals({
-      launch: async () => fake.handle,
-      fixtureConsent: async (_args, prompt) => {
-        consents.push(prompt)
-        return { root: '/disposable/vault', input: '\x1b[B\r' }
-      },
-    })
-    adapters.push(terminals)
-    const opened = terminals.open({ ...args, cwd: '/disposable/vault' })
-    if (!opened.ok) throw new Error(opened.message)
-    fake.handle.emit(
-      Buffer.from(
-        "Hooks \u001b[2;10Heed review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
-      ),
-    )
-    await expect.poll(() => fake.writes).toEqual(['\x1b[B', '\r'])
-    expect(consents).toEqual([
-      "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
-    ])
-    expect(terminals.snapshot(opened.id).fixtureConsents).toEqual([
-      {
-        prompt: consents[0],
-        root: '/disposable/vault',
-        input: '\x1b[B\r',
-        outputOffset: expect.any(Number),
-      },
-    ])
-    await terminals.close(opened.id)
-  })
+  it.each([1, 2])(
+    'chooses trust all only after the genuine %i-hook review prompt',
+    async (count) => {
+      const fake = fakeHandle()
+      const consents: string[] = []
+      const terminals = createCodexTuiTerminals({
+        launch: async () => fake.handle,
+        fixtureConsent: async (_args, prompt) => {
+          consents.push(prompt)
+          return { root: '/disposable/vault', input: '\x1b[B\r' }
+        },
+      })
+      adapters.push(terminals)
+      const opened = terminals.open({ ...args, cwd: '/disposable/vault' })
+      if (!opened.ok) throw new Error(opened.message)
+      fake.handle.emit(
+        Buffer.from(
+          `Hooks \u001b[2;10Heed review ${count} hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip`,
+        ),
+      )
+      await expect.poll(() => fake.writes).toEqual(['\x1b[B', '\r'])
+      expect(consents).toEqual([
+        "Hooks need review <count> hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
+      ])
+      expect(terminals.snapshot(opened.id).fixtureConsents).toEqual([
+        {
+          prompt: consents[0],
+          root: '/disposable/vault',
+          input: '\x1b[B\r',
+          outputOffset: expect.any(Number),
+        },
+      ])
+      await terminals.close(opened.id)
+    },
+  )
 
   it('joins close during launch and refuses queued and late human input', async () => {
     const fake = fakeHandle()
