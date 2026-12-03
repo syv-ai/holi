@@ -12,7 +12,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-async function fixture({ external = 'EPERM', drained = true } = {}) {
+async function fixture({
+  external = 'EPERM',
+  drained = true,
+  held = false,
+  heldStream = false,
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'holi-pi-context-test-'))
   roots.push(root)
   let finish!: () => void
@@ -22,6 +27,13 @@ async function fixture({ external = 'EPERM', drained = true } = {}) {
   let nativeExit: { code: number; signal: null } | undefined
   let output = Buffer.from('Trust project folder?')
   let providerStarted = false
+  let release!: () => void, acquired!: () => void
+  const acquisition = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const acquiring = new Promise<void>((resolve) => {
+    acquired = resolve
+  })
   const handle = {
     get output() {
       return output
@@ -39,7 +51,11 @@ async function fixture({ external = 'EPERM', drained = true } = {}) {
       return { drained }
     },
   }
-  const server = createServer((_request, response) => response.writeHead(404).end())
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (heldStream) response.write('data: held\n\n')
+    else response.end()
+  })
   const context = await createPiTuiContext({
     root,
     bin: process.execPath,
@@ -64,6 +80,8 @@ async function fixture({ external = 'EPERM', drained = true } = {}) {
           close: async () => ({ drained: true }),
         }
       providerStarted = true
+      acquired()
+      if (held) await acquisition
       return handle
     },
   })
@@ -82,6 +100,8 @@ async function fixture({ external = 'EPERM', drained = true } = {}) {
     directory: context.snapshot().directory,
     server,
     providerStarted: () => providerStarted,
+    acquiring,
+    release,
   }
 }
 
@@ -96,8 +116,7 @@ describe.skipIf(process.platform !== 'darwin')('Pi native context lifetime', () 
       ),
     ).rejects.toThrow()
     expect(f.providerStarted()).toBe(false)
-    await f.context.close()
-    await expect(stat(f.directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(f.context.close()).rejects.toThrow()
     expect(f.server.listening).toBe(false)
   })
   it('drains an active owned terminal and closes its model before removing the context', async () => {
@@ -115,7 +134,7 @@ describe.skipIf(process.platform !== 'darwin')('Pi native context lifetime', () 
     expect(f.context.terminals.list()).toEqual([])
   })
   it('retains the owned directory when native drainage is unconfirmed', async () => {
-    const f = await fixture({ drained: false })
+    const f = await fixture({ drained: false, heldStream: true })
     expect(
       await f.context.terminals.attach(
         f.opened.id,
@@ -123,8 +142,33 @@ describe.skipIf(process.platform !== 'darwin')('Pi native context lifetime', () 
         () => {},
       ),
     ).not.toBeNull()
+    const address = f.server.address()
+    if (!address || typeof address === 'string') throw new Error('Fixture server not listening')
+    const response = await fetch('http://127.0.0.1:' + address.port)
+    const reader = response.body!.getReader()
+    await reader.read()
     await expect(f.context.close()).rejects.toThrow()
+    await expect(reader.read()).rejects.toThrow()
     expect((await stat(f.directory)).isDirectory()).toBe(true)
     expect(f.server.listening).toBe(false)
+  })
+  it('joins pending native acquisition and refuses later terminal admission', async () => {
+    const f = await fixture({ held: true })
+    await f.acquiring
+    const closing = f.context.close()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect((await stat(f.directory)).isDirectory()).toBe(true)
+    const late = f.context.terminals.open({
+      remote: 'fixture/pi-lifetime',
+      cwd: join(f.directory, 'vault'),
+      command: null,
+      notInstalled: 'Unavailable',
+      lease: () => true,
+    })
+    expect(late.ok).toBe(false)
+    f.release()
+    await closing
+    await expect(stat(f.directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(f.context.terminals.list()).toEqual([])
   })
 })

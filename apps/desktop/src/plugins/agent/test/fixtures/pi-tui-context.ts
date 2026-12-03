@@ -34,8 +34,6 @@ type Helpers = {
     profile: string
   }): Record<string, string>
 }
-const defaultHelpers = (): Helpers =>
-  createRequire(import.meta.url)('../../../../../../../scripts/pi-native-tui-fixture.mjs')
 const startOwnedPty = (options: Record<string, unknown>) =>
   (
     createRequire(import.meta.url)('../../../../../../../scripts/pi-native-tui-process.mjs') as {
@@ -49,7 +47,7 @@ export async function createPiTuiContext({
   remote,
   onOwned,
   startOwned = startOwnedPty,
-  helpers = defaultHelpers(),
+  helpers,
   nodeBin = process.execPath,
 }: {
   root: string
@@ -57,7 +55,7 @@ export async function createPiTuiContext({
   remote: string
   onOwned(record: { directory: string | null; removed: boolean; nativeDrained: boolean }): void
   startOwned?: (options: Record<string, unknown>) => Promise<NativeHandle>
-  helpers?: Helpers
+  helpers: Helpers
   nodeBin?: string
 }) {
   if (process.platform !== 'darwin')
@@ -87,6 +85,7 @@ export async function createPiTuiContext({
   let trustDenied = false
   let trustError: string | undefined
   const launch = async (args: OpenArgs) => {
+    if (retiring) throw new Error('Pi fixture is closing')
     if (!args.command) throw new Error(args.notInstalled)
     const inside = relative(directory, await realpath(args.cwd))
     if (!inside || inside.startsWith('..') || isAbsolute(inside))
@@ -208,7 +207,12 @@ export async function createPiTuiContext({
       },
     }
   }
-  const terminals = createCodexTuiTerminals({ launch })
+  const transport = createCodexTuiTerminals({ launch })
+  const terminals = {
+    ...transport,
+    open: (args: OpenArgs) =>
+      retiring ? { ok: false as const, message: 'Pi fixture is closing' } : transport.open(args),
+  }
   const base = piProvider({ resolveBin: () => bin, env: () => env })
   const provider: AgentProvider = withPreset(base, () => ({
     id: 'pi',
@@ -330,6 +334,13 @@ export async function createPiTuiContext({
           failures.push(error)
         }
       }
+      for (const terminal of terminals.list()) {
+        try {
+          await terminals.close(terminal.id)
+        } catch (error) {
+          failures.push(error)
+        }
+      }
       await trustObservation
       for (const item of [...native].reverse()) {
         if (!item.receipt)
@@ -341,9 +352,18 @@ export async function createPiTuiContext({
       }
       try {
         if (model.server.listening)
-          await new Promise<void>((resolve, reject) =>
-            model.server.close((error) => (error ? reject(error) : resolve())),
-          )
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('Fixture model listener did not close')),
+              3000,
+            )
+            model.server.close((error) => {
+              clearTimeout(timer)
+              if (error) reject(error)
+              else resolve()
+            })
+            model.server.closeAllConnections()
+          })
       } catch (error) {
         failures.push(error)
       }
