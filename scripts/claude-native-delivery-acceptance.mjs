@@ -235,9 +235,11 @@ export async function runClaudeNativeDeliveryAcceptance({
     const startupMarker = 'HOLI_NATIVE_STARTUP_SESSION'
     const resumeMarker = 'HOLI_NATIVE_RESUME_SESSION'
     const hookScript = `let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>input+=x);process.stdin.on('end',()=>{const source=JSON.parse(input).source;if(!['startup','resume'].includes(source))process.exit(2);const marker=source==='startup'?${JSON.stringify(startupMarker)}:${JSON.stringify(resumeMarker)};process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'SessionStart',additionalContext:${JSON.stringify(contextMarker)}+' '+marker}}))})`
+    const customHookPath = join(runtime, 'custom-hook.mjs')
+    await writeFile(customHookPath, hookScript, { flag: 'wx', mode: 0o600 })
     const custom = {
       type: 'command',
-      command: `printf '%s' '${Buffer.from(hookScript).toString('base64')}' | /usr/bin/base64 -D | '${process.execPath}'`,
+      command: `${JSON.stringify(process.execPath)} ${JSON.stringify(customHookPath)}`,
     }
     settings.hooks ??= {}
     settings.hooks.SessionStart ??= []
