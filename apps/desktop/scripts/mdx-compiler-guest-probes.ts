@@ -46,8 +46,10 @@ export async function createGuestProbes() {
   const observe = (_event: Electron.Event, contents: WebContents) => {
     if (creatingControl || contents.session === session.defaultSession) return
     children.add(contents)
-    contents.on('will-navigate', (event, url) => {
-      queueMicrotask(() => navigationDenials.push({ url, prevented: event.defaultPrevented }))
+    contents.on('will-frame-navigate', (event) => {
+      queueMicrotask(() =>
+        navigationDenials.push({ url: event.url, prevented: event.defaultPrevented }),
+      )
     })
     contents.session.webRequest.onErrorOccurred((details) => {
       if (details.url === publicBase + '/tiny.png?native-probe=download')

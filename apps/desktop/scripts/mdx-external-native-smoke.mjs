@@ -631,6 +631,11 @@ export async function runNestedResourceNativeAcceptance(
     checks.push(
       'nested cross-origin CSS requires separate CDN and raw-host approvals; relative child/font/image/audio use approved typed HTTPS transport with clean diagnostics; pending/revoked retries make no observed Node contact; approved-origin guest probes have enforcing production CSP evidence and no observed Node transport contact; local editing remains usable',
     )
+    report.routerRaces = await page.evaluate("window.holiSmoke.call('smoke:router-races')")
+    assert.equal(report.routerRaces.length, 4)
+    checks.push(
+      'real router retires external native work across account/vault A-B-A, document replacement and request generations; fresh work succeeds',
+    )
     report.stage = 'complete'
   } finally {
     // Retain the bounded observation even if recording finalization fails.
