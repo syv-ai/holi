@@ -560,8 +560,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   /** The vault's automations, each with the Holi it names read now. */
   async function readAll(vault: SchedulerVault): Promise<FileEntry[]> {
     const entries = await readSchedules(vault.root)
+    const needsGoogle = entries.some(
+      (entry) =>
+        entry.parsed.ok &&
+        entry.parsed.def.on.some(
+          (trigger) => trigger.source === 'mail' || trigger.source === 'calendar',
+        ),
+    )
     const accounts =
-      deps.googleAccounts === undefined ? null : await deps.googleAccounts(vault).catch(() => null)
+      !needsGoogle || deps.googleAccounts === undefined
+        ? null
+        : await deps.googleAccounts(vault).catch(() => null)
     return Promise.all(
       entries.map(async (e) => {
         if (e.parsed.ok && accounts !== null) {
@@ -1354,12 +1363,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)
-      await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
-      await writeFile(join(vault.root, target), text, before === undefined ? { flag: 'wx' } : {})
       if (before !== text) {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
       }
+      await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
+      assertActive(epoch)
+      await writeFile(join(vault.root, target), text, before === undefined ? { flag: 'wx' } : {})
       changed(vault.remote)
       return one(vault, target)
     },

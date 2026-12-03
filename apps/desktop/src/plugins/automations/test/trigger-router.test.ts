@@ -180,9 +180,10 @@ describe("the run's line", () => {
     id,
     version: '1',
     query: 'q',
+    account: 'a',
     from,
   })
-  const MAIL = { path: 'm', on: [{ source: 'mail', query: 'q' }] as Trigger[] }
+  const MAIL = { path: 'm', on: [{ source: 'mail', query: 'q', account: 'a' }] as Trigger[] }
 
   it('quotes each identifier, strips control and line characters, and cuts paths short', () => {
     const r = createTriggerRouter()

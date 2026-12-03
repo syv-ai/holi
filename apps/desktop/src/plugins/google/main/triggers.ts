@@ -1,7 +1,9 @@
+/** Account-bound, demand-driven Google trigger watches. A removed watch is never
+ * reused: outstanding reads retain its old lease and cannot publish into a new one. */
 import type { CalendarOverrides } from './calendar'
 import type { GoogleData } from './data'
 import type { Disposer, PluginCtx } from '../../../main/plugin-api'
-import { NO_INTEREST, type Moment, type TriggerInterest } from '@holi/shared'
+import { type Moment, type TriggerInterest } from '@holi/shared'
 
 const POLL_MS = 5 * 60_000
 const AHEAD_MS = 25 * 3_600_000
@@ -17,43 +19,63 @@ export interface GoogleTriggerDeps {
   log?: (msg: string) => void
 }
 
+type Watch = {
+  key: string
+  account: string
+  query?: string
+  running: boolean
+  data?: GoogleData
+  seen?: Map<string, string | null>
+  published: boolean
+}
+
 export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Disposer {
   const now = deps.now ?? (() => new Date())
-  const log = deps.log ?? ((msg: string) => console.log(`[google triggers] ${msg}`))
-  let interest: TriggerInterest = NO_INTEREST
+  const log = deps.log ?? ((msg: string) => console.log('[google triggers] ' + msg))
+  const watches = new Map<string, Watch>()
+  const pending = new Set<Promise<void>>()
   let toldAt = 0
   let timer: ReturnType<typeof setInterval> | null = null
   let stopped = false
-  const accountGeneration = new Map<string, number>()
-  const seen = new Map<string, Map<string, string | null>>()
-  const published = new Set<string>()
-  const pending = new Set<Promise<void>>()
-  const queries = new Map<string, number>()
-  const dataForQuery = new Map<string, GoogleData>()
+  let drainage: Promise<void> | undefined
 
-  const keyOf = (account: string, query: string) => `${account}\u0000${query}`
-  const wanted = (account: string) =>
-    interest.calendar.includes(account) || interest.mail.some((m) => m.account === account)
-  const valid = async (
-    account: string,
-    binding: Awaited<ReturnType<typeof deps.bind>>,
-    gen: number,
-  ) =>
-    !stopped &&
-    gen === (accountGeneration.get(account) ?? 0) &&
-    wanted(account) &&
-    binding !== null &&
-    (await binding.isCurrent())
-  const emitEmpty = (account: string) => {
-    if (published.delete(account))
-      ctx.events.emit({ type: 'upcoming', source: 'calendar', account, moments: null })
+  function withdraw(watch: Watch): void {
+    if (!watch.published) return
+    watch.published = false
+    ctx.events.emit({ type: 'upcoming', source: 'calendar', account: watch.account, moments: null })
   }
-  async function pollOne(account: string, gen: number) {
-    const binding = await deps.bind(account)
-    if (!binding || !(await valid(account, binding, gen))) return
-    if (interest.calendar.includes(account)) {
+  function owned(watch: Watch): boolean {
+    return !stopped && watches.get(watch.key) === watch && now().getTime() - toldAt <= INTEREST_MS
+  }
+  async function pollOne(watch: Watch): Promise<void> {
+    const binding = await deps.bind(watch.account)
+    if (!owned(watch)) return
+    if (!binding) {
+      watch.seen = undefined
+      watch.data = undefined
+      withdraw(watch)
+      return
+    }
+    async function current(): Promise<boolean> {
+      if (!owned(watch)) return false
+      const live = await binding!.isCurrent()
+      if (!owned(watch)) return false
+      if (!live) {
+        watch.seen = undefined
+        watch.data = undefined
+        withdraw(watch)
+      }
+      return live
+    }
+    if (!(await current())) return
+    if (watch.data !== binding.data) {
+      watch.seen = undefined
+      watch.data = binding.data
+      withdraw(watch)
+    }
+    if (watch.query === undefined) {
       const overrides = await deps.overrides()
-      if (!(await valid(account, binding, gen))) return
+      if (!(await current())) return
       const at = now().getTime()
       const events = await binding.data.fetchAgenda(
         {
@@ -62,143 +84,115 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
         },
         overrides,
       )
-      if (!(await valid(account, binding, gen))) return
+      if (!(await current())) return
       const moments: Moment[] = events
-        .filter((e) => !e.allDay)
-        .map((e) => ({
-          id: e.id,
+        .filter((event) => !event.allDay)
+        .map((event) => ({
+          id: event.id,
           kind: 'starts',
-          at: new Date(e.start).toISOString(),
-          account,
+          at: new Date(event.start).toISOString(),
+          account: watch.account,
         }))
-      ctx.events.emit({ type: 'upcoming', source: 'calendar', account, moments })
-      published.add(account)
-    }
-    for (const { query } of interest.mail.filter((m) => m.account === account)) {
-      const key = keyOf(account, query)
-      const queryGen = queries.get(key)
-      if (queryGen === undefined || queryGen !== gen) continue
-      if (dataForQuery.get(key) !== binding.data) {
-        seen.delete(key)
-        dataForQuery.set(key, binding.data)
-      }
-      const page = await binding.data.threads({ query, limit: THREADS }, { freshPage: true })
-      if (!(await valid(account, binding, gen)) || queries.get(key) !== queryGen) continue
-      const before = seen.get(key)
-      const after = new Map<string, string | null>()
-      for (const t of page.threads) {
-        const version = `${t.messageCount}:${t.date}`
-        const previous = before?.get(t.id)
-        after.set(t.id, version)
-        if (before === undefined || previous === null || previous === version || t.answered)
-          continue
-        ctx.events.emit({
-          type: 'happened',
-          source: 'mail',
-          account,
-          kind: 'new',
-          id: t.id,
-          version,
-          query,
-          from: t.from.email,
-        })
-      }
-      const missing = new Set(page.notFoundThreadIds)
-      for (const id of page.unreadableThreadIds ?? []) {
-        const version = before === undefined ? null : before.get(id)
-        if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
-      }
-      seen.set(key, after)
-    }
-  }
-  function poll() {
-    if (stopped) return
-    if (now().getTime() - toldAt > INTEREST_MS) {
-      quiet()
+      watch.published = true
+      ctx.events.emit({ type: 'upcoming', source: 'calendar', account: watch.account, moments })
       return
     }
-    const accounts = new Set([...interest.calendar, ...interest.mail.map((m) => m.account)])
-    for (const account of accounts) {
-      const gen = accountGeneration.get(account) ?? 0
-      const job = pollOne(account, gen).catch((err: unknown) =>
-        log(`Google polling ${account}: ${String(err)}`),
-      )
-      pending.add(job)
-      void job.finally(() => pending.delete(job))
+    const page = await binding.data.threads(
+      { query: watch.query, limit: THREADS },
+      { freshPage: true },
+    )
+    if (!(await current())) return
+    const before = watch.seen
+    const after = new Map<string, string | null>()
+    for (const thread of page.threads) {
+      const version = thread.messageCount + ':' + thread.date
+      const previous = before?.get(thread.id)
+      after.set(thread.id, version)
+      if (before === undefined || previous === null || previous === version || thread.answered)
+        continue
+      if (!owned(watch)) return
+      ctx.events.emit({
+        type: 'happened',
+        source: 'mail',
+        account: watch.account,
+        kind: 'new',
+        id: thread.id,
+        version,
+        query: watch.query,
+        from: thread.from.email,
+      })
     }
+    const missing = new Set(page.notFoundThreadIds)
+    for (const id of page.unreadableThreadIds ?? []) {
+      const version = before === undefined ? null : before.get(id)
+      if (version !== undefined && !after.has(id) && !missing.has(id)) after.set(id, version)
+    }
+    if (owned(watch)) watch.seen = after
   }
-  function quiet() {
-    for (const account of [...published]) emitEmpty(account)
-    for (const account of new Set([...interest.calendar, ...interest.mail.map((m) => m.account)]))
-      accountGeneration.set(account, (accountGeneration.get(account) ?? 0) + 1)
-    interest = NO_INTEREST
-    seen.clear()
-    queries.clear()
-    dataForQuery.clear()
+  function quiet(): void {
+    const retired = [...watches.values()]
+    watches.clear()
     if (timer !== null) clearInterval(timer)
     timer = null
+    for (const watch of retired) withdraw(watch)
   }
-  const unhear = ctx.events.on((event) => {
-    if (event.type !== 'interest') return
+  function poll(): void {
+    if (stopped) return
+    if (now().getTime() - toldAt > INTEREST_MS) return quiet()
+    for (const watch of watches.values()) {
+      if (watch.running) continue
+      watch.running = true
+      const job = pollOne(watch)
+        .catch((error: unknown) => {
+          if (owned(watch)) withdraw(watch)
+          log('Google polling ' + watch.account + ': ' + String(error))
+        })
+        .finally(() => {
+          watch.running = false
+          pending.delete(job)
+        })
+      pending.add(job)
+    }
+  }
+  function update(interest: TriggerInterest): void {
     if (stopped) return
     if (now().getTime() - toldAt > INTEREST_MS) quiet()
-    const was = interest
-    const next = event.interest
-    const accounts = new Set([
-      ...was.calendar,
-      ...next.calendar,
-      ...was.mail.map((m) => m.account),
-      ...next.mail.map((m) => m.account),
-    ])
-    for (const account of accounts) {
-      const old = JSON.stringify({
-        calendar: was.calendar.includes(account),
-        mail: was.mail.filter((m) => m.account === account),
-      })
-      const fresh = JSON.stringify({
-        calendar: next.calendar.includes(account),
-        mail: next.mail.filter((m) => m.account === account),
-      })
-      if (old !== fresh) accountGeneration.set(account, (accountGeneration.get(account) ?? 0) + 1)
-    }
-    interest = next
     toldAt = now().getTime()
-    const keys = new Set(next.mail.map(({ account, query }) => keyOf(account, query)))
-    for (const key of queries.keys())
-      if (!keys.has(key)) {
-        queries.delete(key)
-        seen.delete(key)
-        dataForQuery.delete(key)
-      }
-    for (const key of keys)
-      if (!queries.has(key)) {
-        const account = next.mail.find((m) => key === keyOf(m.account, m.query))!.account
-        queries.set(key, accountGeneration.get(account) ?? 0)
-      }
-    for (const account of [...published]) if (!next.calendar.includes(account)) emitEmpty(account)
-    if (!next.calendar.length && !next.mail.length) {
-      quiet()
-      return
+    const wanted = new Map<string, { account: string; query?: string }>()
+    for (const account of interest.calendar) wanted.set(JSON.stringify([account]), { account })
+    for (const { account, query } of interest.mail)
+      wanted.set(JSON.stringify([account, query]), { account, query })
+    for (const [key, watch] of watches) {
+      if (wanted.has(key)) continue
+      watches.delete(key)
+      withdraw(watch)
     }
+    let added = false
+    for (const [key, value] of wanted) {
+      if (watches.has(key)) continue
+      watches.set(key, { key, ...value, running: false, published: false })
+      added = true
+    }
+    if (!watches.size) return quiet()
     if (timer === null) timer = setInterval(poll, deps.pollMs ?? POLL_MS)
-    const fresh =
-      timer !== null &&
-      (was === NO_INTEREST ||
-        next.calendar.some((a) => !was.calendar.includes(a)) ||
-        next.mail.some(
-          (m) => !was.mail.some((old) => old.account === m.account && old.query === m.query),
-        ))
-    if (fresh) poll()
-  })
-  return async () => {
-    if (stopped) return
-    stopped = true
-    for (const account of new Set([...interest.calendar, ...interest.mail.map((m) => m.account)]))
-      accountGeneration.set(account, (accountGeneration.get(account) ?? 0) + 1)
-    for (const account of [...published]) emitEmpty(account)
-    unhear()
-    if (timer !== null) clearInterval(timer)
-    timer = null
-    await Promise.all([...pending])
+    if (added) poll()
   }
+  const unhear = ctx.events.on((event) => {
+    if (event.type === 'interest') update(event.interest)
+  })
+  function stop(): Promise<void> {
+    if (drainage !== undefined) return drainage
+    stopped = true
+    unhear()
+    quiet()
+    ctx.activationSignal?.removeEventListener('abort', abort)
+    drainage = Promise.all([...pending]).then(() => {})
+    return drainage
+  }
+  const abort = (): void => {
+    void stop()
+  }
+  ctx.activationSignal?.addEventListener('abort', abort, { once: true })
+  if (ctx.activationSignal?.aborted) void stop()
+  return stop
 }
