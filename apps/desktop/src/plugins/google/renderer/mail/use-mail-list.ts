@@ -41,7 +41,10 @@ export function useMailList({
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const store = useStore()
   const verified = useGoogleAccount()
-  const verifiedAccount = !verified.loading && !verified.readError ? verified.currentSub : null
+  const verifiedAccount =
+    !verified.loading && !verified.readError && verified.currentSub === account
+      ? verified.currentSub
+      : null
   const [documentVisible, setDocumentVisible] = useState(() => !document.hidden)
   const enabled = visible && documentVisible
   const activation = useMemo(
@@ -110,11 +113,11 @@ export function useMailList({
     [owner],
   )
   const loadCounts = useCallback(() => {
-    if (!active() || remote === null || account === null || owner.writes > 0) return
+    if (!active() || remote === null || verifiedAccount === null || owner.writes > 0) return
     const revision = owner.revision
     const at = ++owner.countsRequest
     void googleCap
-      .mailCounts(remote)
+      .mailCounts(remote, { expectedAccountSub: verifiedAccount })
       .then((value) => {
         if (active() && owner.revision === revision && owner.countsRequest === at)
           setCountsState({ owner, value })
@@ -123,14 +126,14 @@ export function useMailList({
     if (activation.categories) {
       const categoryAt = ++owner.categoryRequest
       void googleCap
-        .categoryCounts(remote)
+        .categoryCounts(remote, { expectedAccountSub: verifiedAccount })
         .then((value) => {
           if (active() && owner.revision === revision && owner.categoryRequest === categoryAt)
             setCategoryState({ owner, value })
         })
         .catch(() => undefined)
     }
-  }, [active, owner, remote, account, activation])
+  }, [active, owner, remote, activation, verifiedAccount])
   const read = useCallback(
     async (kind: 'initial' | 'manual' | 'poll' | 'more' | 'retry'): Promise<void> => {
       if (!active() || owner.resetting) return
@@ -176,7 +179,7 @@ export function useMailList({
       }
       const force = kind === 'retry' || (kind === 'manual' && owner.recovery)
       if (owner.recovery && !force && kind !== 'more') return
-      if (force && verifiedAccount === null) {
+      if (verifiedAccount === null) {
         setListState({
           owner,
           value: { kind: 'error', message: 'Could not verify your Google account. Try again.' },
@@ -216,7 +219,8 @@ export function useMailList({
       try {
         const page = await googleCap.search(remote, {
           ...params,
-          ...(force ? { refresh: true, expectedAccountSub: verifiedAccount! } : {}),
+          expectedAccountSub: verifiedAccount,
+          ...(force ? { refresh: true } : {}),
           ...(append && previous.kind === 'ready' ? { pageToken: previous.nextPageToken! } : {}),
           ...(supported
             ? {
