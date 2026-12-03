@@ -62,7 +62,8 @@ import type { MailAddress } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
 import { dayMonth, longDay, timeOf, type TimeFormat } from './calendar-format'
 import { useTimeFormat } from './calendar-settings'
-import { CalendarDot, DateField, TimeSelect } from './event-fields'
+import { CalendarDot, DateField, LocationField, TimeSelect } from './event-fields'
+import { useRememberedLocations } from './remembered-locations'
 import { EventAttachments } from './event-attachments'
 
 /** The edit buffer. Dates are "yyyy-MM-dd", times are "HH:mm". */
@@ -133,6 +134,8 @@ interface EventCardProps {
   meetingDraft: MeetingFormDraft
   onMeetingDraftChange: (draft: MeetingFormDraft) => void
   onCreated: () => void
+  /** Places on the events already loaded, offered after the remembered ones. */
+  seenLocations?: readonly string[]
   onInitialOptions?: (identity: number, hasRecovery: boolean) => void
   onRecoveryFinished?: (identity: number) => void
   state: EventCardState | null
@@ -151,6 +154,8 @@ interface EventCardProps {
 }
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
+
+const NO_PLACES: readonly string[] = []
 
 /** ReUI inline dot separator between two rendered segments. */
 function Dot() {
@@ -252,6 +257,7 @@ export function EventCard({
   meetingDraft,
   onMeetingDraftChange,
   onCreated,
+  seenLocations = NO_PLACES,
   onInitialOptions,
   onRecoveryFinished,
   state,
@@ -352,6 +358,7 @@ export function EventCard({
               key={`${meetingIdentity?.remote}:${meetingIdentity?.sub}:${state.identity}`}
               identity={state.mode === 'create' ? meetingIdentity : null}
               onCreated={onCreated}
+              seenLocations={seenLocations}
               onInitialOptions={(hasRecovery) => onInitialOptions?.(state.identity, hasRecovery)}
               onRecoveryFinished={() => onRecoveryFinished?.(state.identity)}
               onOpenExternal={onOpenExternal}
@@ -636,6 +643,7 @@ function EventView({
 function EventForm({
   identity,
   onCreated,
+  seenLocations,
   onInitialOptions,
   onRecoveryFinished,
   onOpenExternal,
@@ -656,6 +664,7 @@ function EventForm({
   mode: 'edit' | 'create'
   identity: MeetingIdentity | null
   onCreated: () => void
+  seenLocations: readonly string[]
   onInitialOptions?: (hasRecovery: boolean) => void
   onRecoveryFinished?: () => void
   onOpenExternal: (url: string) => void
@@ -674,7 +683,16 @@ function EventForm({
   const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
   const contacts = useContacts(identity?.remote ?? null)
+  const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
+  const rememberLocation = locations.remember
   const meeting = useMeetingCreation(identity, onCreated)
+  const rememberedOperation = useRef<string | null>(null)
+  useEffect(() => {
+    const accepted = meeting.operation?.accepted ? meeting.operation.input : null
+    if (!accepted || rememberedOperation.current === accepted.operation) return
+    rememberedOperation.current = accepted.operation
+    rememberLocation(accepted.location)
+  }, [meeting.operation, rememberLocation])
   const restored = meeting.operation?.input
   const optionsReported = useRef(false)
   useEffect(() => {
@@ -946,13 +964,12 @@ function EventForm({
                 // A place is set when the event is made; moving one keeps it.
                 <Field>
                   <FieldLabel htmlFor="event-location">Location</FieldLabel>
-                  <Input
+                  <LocationField
                     id="event-location"
                     value={draft.location}
-                    onChange={(event) => patch({ location: event.target.value })}
+                    onChange={(location) => patch({ location })}
+                    suggestions={locations.suggestions}
                     disabled={saving}
-                    placeholder="Location"
-                    autoComplete="off"
                   />
                 </Field>
               )}
