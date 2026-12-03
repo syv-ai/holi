@@ -56,7 +56,7 @@ function CardStatus({
   const when = relativeAge(item.endedAt ?? item.updatedAt, now, { precise: true })
   if (state === 'done') {
     return (
-      <span className="flex items-center gap-1 text-xs text-foreground tabular-nums">
+      <span className="flex items-center gap-1 type-caption text-foreground tabular-nums">
         <CheckIcon aria-hidden="true" className="size-3 text-success" />
         <span className="sr-only">Done, unread,</span>
         {when}
