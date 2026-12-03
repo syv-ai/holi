@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -146,29 +147,29 @@ export function OAuthClient({
       </ItemActions>
 
       <Dialog open={visible && open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
-        <DialogContent className="sm:max-w-lg">
-          {/* Enter in a field saves, as a form would. */}
-          <div
-            className="flex flex-col gap-6"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-                event.preventDefault()
-                if (canSave) void save({ id, secret })
-              }
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>Your own OAuth client</DialogTitle>
-              <DialogDescription>
-                For a Google account outside syv.ai, create an OAuth client of type Desktop app.
-                Enable the Gmail, Google Calendar, Google Drive and People APIs in Google Cloud. On
-                the OAuth consent screen, add the full Drive scope{' '}
-                <code className="wrap-anywhere">https://www.googleapis.com/auth/drive</code>. The{' '}
-                <code>drive.file</code> scope can’t list and share arbitrary existing files in
-                Drive. Used for future connections in this vault only; existing accounts stay
-                connected with their original client.
-              </DialogDescription>
-            </DialogHeader>
+        <DialogContent
+          size="md"
+          // Enter in a field saves, as a form would.
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+              event.preventDefault()
+              if (canSave) void save({ id, secret })
+            }
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Your own OAuth client</DialogTitle>
+            <DialogDescription>
+              For a Google account outside syv.ai, create an OAuth client of type Desktop app.
+              Enable the Gmail, Google Calendar, Google Drive and People APIs in Google Cloud. On
+              the OAuth consent screen, add the full Drive scope{' '}
+              <code className="wrap-anywhere">https://www.googleapis.com/auth/drive</code>. The{' '}
+              <code>drive.file</code> scope can’t list and share arbitrary existing files in Drive.
+              Used for future connections in this vault only; existing accounts stay connected with
+              their original client.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
             <Button
               type="button"
               variant="link"
@@ -204,8 +205,10 @@ export function OAuthClient({
               </Field>
               {error !== null ? <FieldError>{error}</FieldError> : null}
             </FieldGroup>
-            <DialogFooter className="flex-wrap">
-              {client?.source === 'own' ? (
+          </DialogBody>
+          <DialogFooter
+            start={
+              client?.source === 'own' ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -214,15 +217,16 @@ export function OAuthClient({
                 >
                   Use the default client
                 </Button>
-              ) : null}
-              <Button type="button" variant="outline" disabled={busy} onClick={close}>
-                Cancel
-              </Button>
-              <Button type="button" disabled={!canSave} onClick={() => void save({ id, secret })}>
-                Save
-              </Button>
-            </DialogFooter>
-          </div>
+              ) : undefined
+            }
+          >
+            <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={!canSave} onClick={() => void save({ id, secret })}>
+              Save
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </Item>

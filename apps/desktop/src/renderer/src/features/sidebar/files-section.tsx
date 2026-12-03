@@ -1373,7 +1373,6 @@ export function FilesSection({
         onOpenChange={(open) => {
           if (!open) setDeleting(null)
         }}
-        size="sm"
         destructive
         title={`Delete “${deleting === null ? '' : basename(deleting)}”?`}
         description={`${

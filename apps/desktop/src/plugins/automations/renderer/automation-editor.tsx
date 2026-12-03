@@ -89,7 +89,7 @@ function AllowPill({
           <ChevronDown className="size-3" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80">
+      <PopoverContent align="start" size="lg">
         <p className="type-caption">
           Claude Code rules it may use without asking, one a line. Name the folders it writes:{' '}
           <code className="font-mono">Edit(tilbud/**)</code>, never a bare Edit. Everything else

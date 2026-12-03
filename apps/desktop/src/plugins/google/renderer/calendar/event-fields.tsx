@@ -116,7 +116,7 @@ export function DateField({
           {selected.toLocaleDateString(undefined, { dateStyle: 'medium' })}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto">
+      <PopoverContent size="fit">
         <Calendar
           mode="single"
           selected={selected}
@@ -229,7 +229,7 @@ export function LocationField({
       </PopoverAnchor>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width)"
+        size="trigger"
         // The field keeps focus: the keys above drive the list.
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}

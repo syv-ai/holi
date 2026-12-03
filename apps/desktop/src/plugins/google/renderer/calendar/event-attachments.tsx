@@ -902,6 +902,7 @@ export function EventAttachments({
         }}
       >
         <DialogContent
+          size="sm"
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             ;(trigger.current?.isConnected ? trigger.current : heading.current)?.focus()
@@ -923,7 +924,7 @@ export function EventAttachments({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => void cancelLocal()}>
+            <Button type="button" variant="ghost" onClick={() => void cancelLocal()}>
               {localBusy ? 'Stop remaining work' : 'Cancel'}
             </Button>
             <Button
