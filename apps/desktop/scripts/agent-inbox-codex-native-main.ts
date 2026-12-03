@@ -150,15 +150,9 @@ async function run() {
     onOwned: (owner) => owners.push(owner),
     startOwnedPty: async (options) => {
       const handle = await startOwnedPty(options)
-      const stateDirectory = String(options.stateDirectory)
-      const processRecord = JSON.parse(
-        await readFile(join(stateDirectory, 'owned-pty.json'), 'utf8'),
-      ) as {
-        nativePid?: number
-        anchorPid?: number
-        supervisorPid?: number
-      }
-      processes.push({ stateDirectory, ...processRecord })
+      // Ownership is published before asynchronous supervisor metadata arrives.
+      // Reading that metadata here could reject and orphan the live handle.
+      processes.push({ stateDirectory: String(options.stateDirectory) })
       return handle
     },
   }).then((created) => {
