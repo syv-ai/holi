@@ -41,6 +41,11 @@ import {
   providersAtom,
 } from './state/providers'
 import { startConversationViewAtom } from './state/session-view'
+import {
+  cleanupDocumentSessionAtom,
+  documentSessionAvailableAtom,
+  startDocumentSessionAtom,
+} from './state/document-session'
 import { TurnReview } from './turn-review'
 import { AgentStatusItem } from './sessions/agent-status-item'
 
@@ -130,6 +135,11 @@ export const agentRenderer: RendererPlugin = {
   // The command menu's Ask the agent and an app card's Ask about this app: a
   // session whose first turn is the ask, in the machine's default agent.
   agentsSlot: { start: startConversationViewAtom },
+  documentSession: {
+    available: documentSessionAvailableAtom,
+    start: startDocumentSessionAtom,
+    cleanup: cleanupDocumentSessionAtom,
+  },
   agent: AGENT_SERVICE,
   commandMenu: { entries: agentMenuEntriesAtom, run: runAgentMenuEntryAtom },
 }
