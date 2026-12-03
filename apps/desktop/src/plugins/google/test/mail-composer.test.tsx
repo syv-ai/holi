@@ -152,6 +152,23 @@ function setup() {
 }
 
 describe('composer focus', () => {
+  it('keeps the composer open when Escape only dismisses recipient suggestions', async () => {
+    const user = setup()
+    const { onClose } = await mount({
+      intent: { kind: 'new' },
+      suggestions: [{ name: 'Ada Lovelace', email: 'ada@example.com' }],
+    })
+    const recipient = screen.getByRole('combobox', { name: /to/i })
+
+    await user.type(recipient, 'ada')
+    expect(screen.getByRole('listbox', { name: 'To suggestions' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Compose mail' })).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('focuses the recipient for a new message and the real editor for a reply', async () => {
     const { unmount } = await mount({ intent: { kind: 'new' } })
     expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()

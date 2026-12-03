@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupInput } from '@/components/ui/input-group'
 import { render, screen } from '@/test/render'
 
 import { SuggestionField } from '../suggestion-field'
@@ -61,6 +62,28 @@ test('the arrows move the highlight and Enter picks it', async () => {
   expect(field()).toHaveValue('Café Bo')
   expect(onEnter).not.toHaveBeenCalled()
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+})
+
+test('keeps an input-group control identified while it anchors suggestions', async () => {
+  const user = userEvent.setup()
+  render(
+    <InputGroup>
+      <SuggestionField
+        label="Places"
+        suggestions={PLACES}
+        getKey={(place) => place}
+        renderSuggestion={(place) => place}
+        onPick={() => undefined}
+        highlight="first"
+      >
+        <InputGroupInput aria-label="Place" />
+      </SuggestionField>
+    </InputGroup>,
+  )
+
+  await user.type(field(), 'Caf')
+
+  expect(field()).toHaveAttribute('data-slot', 'input-group-control')
 })
 
 test('Escape closes the list alone, and typing brings it back', async () => {

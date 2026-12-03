@@ -103,6 +103,7 @@ export function SuggestionField<T>({
           the capturing key handler, which runs before the field's. */}
       <PopoverAnchor
         asChild
+        data-slot={undefined}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={open}
