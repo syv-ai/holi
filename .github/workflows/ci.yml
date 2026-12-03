@@ -559,7 +559,7 @@ jobs:
 
       - name: Test
         # Leave CPU capacity for the serial filesystem/git suite beside jsdom.
-        run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics" pnpm test --maxWorkers=2
+        run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics" pnpm test:linux --maxWorkers=2
 
       - name: Upload test runner diagnostics
         if: always()

@@ -333,24 +333,21 @@ describe('BRIDGE_JS', () => {
 })
 
 describe('servableAppFile', () => {
-  it.runIf(process.platform === 'darwin')(
-    'refuses case aliases that the macOS filesystem opens',
-    async () => {
-      const root = await mkdtemp(join(tmpdir(), 'holi-app-case-'))
-      try {
-        await mkdir(join(root, BUNDLE), { recursive: true })
-        await writeFile(join(root, BUNDLE, 'index.html'), 'app')
-        await expect(
-          readFile(join(root, BUNDLE.toLowerCase(), 'INDEX.html'), 'utf8'),
-        ).resolves.toBe('app')
-        expect(await servableAppFile(root, BUNDLE.toLowerCase(), 'index.html')).toBeNull()
-        expect(await servableAppFile(root, BUNDLE, 'INDEX.html')).toBeNull()
-        expect(await servableAppFile(root, BUNDLE, 'index.html')).not.toBeNull()
-      } finally {
-        await rm(root, { recursive: true, force: true })
-      }
-    },
-  )
+  it('refuses case aliases that the macOS filesystem opens', { tags: ['macos'] }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-app-case-'))
+    try {
+      await mkdir(join(root, BUNDLE), { recursive: true })
+      await writeFile(join(root, BUNDLE, 'index.html'), 'app')
+      await expect(readFile(join(root, BUNDLE.toLowerCase(), 'INDEX.html'), 'utf8')).resolves.toBe(
+        'app',
+      )
+      expect(await servableAppFile(root, BUNDLE.toLowerCase(), 'index.html')).toBeNull()
+      expect(await servableAppFile(root, BUNDLE, 'INDEX.html')).toBeNull()
+      expect(await servableAppFile(root, BUNDLE, 'index.html')).not.toBeNull()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 
   // A committed link is content like any other file, so an app's author (or a
   // pull) can plant one: the protocol must not follow it out of the bundle.

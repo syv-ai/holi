@@ -92,18 +92,15 @@ describe('exactPath (the path is what it says on disk)', () => {
     )
   })
 
-  it.runIf(process.platform === 'darwin')(
-    'refuses real filesystem case aliases on macOS',
-    async () => {
-      await mkdir(join(vault, 'Notes'))
-      await writeFile(join(vault, 'Notes', 'a.md'), 'hi')
-      await expect(access(join(vault, 'notes', 'a.md'))).resolves.toBeUndefined()
-      await expect(exactPath(vault, 'notes/a.md')).resolves.toBeNull()
-      await expect(exactPath(vault, 'notes/new.md')).resolves.toBeNull()
-      await expect(exactPath(vault, 'Notes/A.md')).resolves.toBeNull()
-      await expect(exactPath(vault, 'Notes/a.md')).resolves.toBe(join(vault, 'Notes/a.md'))
-    },
-  )
+  it('refuses real filesystem case aliases on macOS', { tags: ['macos'] }, async () => {
+    await mkdir(join(vault, 'Notes'))
+    await writeFile(join(vault, 'Notes', 'a.md'), 'hi')
+    await expect(access(join(vault, 'notes', 'a.md'))).resolves.toBeUndefined()
+    await expect(exactPath(vault, 'notes/a.md')).resolves.toBeNull()
+    await expect(exactPath(vault, 'notes/new.md')).resolves.toBeNull()
+    await expect(exactPath(vault, 'Notes/A.md')).resolves.toBeNull()
+    await expect(exactPath(vault, 'Notes/a.md')).resolves.toBe(join(vault, 'Notes/a.md'))
+  })
 
   it('refuses what vaultRelPath refuses', async () => {
     await expect(exactPath(vault, '../x')).resolves.toBeNull()

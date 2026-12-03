@@ -1,4 +1,4 @@
-import { verifyPiProvenance } from './pi-native-tui-provenance.mjs'
+import { verifyPiProvenance } from '../../../scripts/pi-native-tui-provenance.mjs'
 import assert from 'node:assert/strict'
 import {
   lstat,
@@ -13,13 +13,13 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import { test } from 'vitest'
 import {
   createLocalModelServer,
   isolatedEnvironment,
   publishFixtureArtifacts,
   runPiNativeTuiFixture,
-} from './pi-native-tui-fixture.mjs'
+} from '../../../scripts/pi-native-tui-fixture.mjs'
 
 async function packageFixture() {
   const root = await mkdtemp(join(tmpdir(), 'holi-660-package-test-'))
@@ -68,7 +68,27 @@ test(
   },
 )
 
-test('unreviewed package bytes cannot execute as native upstream evidence', async () => {
+test(
+  'unreviewed package bytes cannot execute as native upstream evidence',
+  { skip: process.platform === 'darwin' },
+  async () => {
+    const fixture = await packageFixture()
+    try {
+      const result = await runPiNativeTuiFixture({
+        bin: fixture.bin,
+        expectedVersion: '1.5.2',
+        artifactDirectory: join(fixture.root, 'artifacts'),
+      })
+      assert.equal(result.outcome, 'unverified')
+      assert.equal(result.cleanup.runtimeRemoved, true)
+      assert.deepEqual(result.cleanup.processes, [])
+    } finally {
+      await rm(fixture.root, { recursive: true, force: true })
+    }
+  },
+)
+
+test('unreviewed package bytes are a mismatch on macOS', { tags: ['macos'] }, async () => {
   const fixture = await packageFixture()
   try {
     const result = await runPiNativeTuiFixture({
@@ -76,7 +96,7 @@ test('unreviewed package bytes cannot execute as native upstream evidence', asyn
       expectedVersion: '1.5.2',
       artifactDirectory: join(fixture.root, 'artifacts'),
     })
-    assert.equal(result.outcome, process.platform === 'darwin' ? 'mismatch' : 'unverified')
+    assert.equal(result.outcome, 'mismatch')
     assert.equal(result.cleanup.runtimeRemoved, true)
     assert.deepEqual(result.cleanup.processes, [])
   } finally {
@@ -127,8 +147,8 @@ test(
   { skip: process.platform === 'win32' },
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-660-artifact-links-test-'))
-    const receiptTarget = new URL('../package.json', import.meta.url)
-    const outputTarget = new URL('./pi-native-tui-fixture.mjs', import.meta.url)
+    const receiptTarget = new URL('../../../package.json', import.meta.url)
+    const outputTarget = new URL('../../../scripts/pi-native-tui-fixture.mjs', import.meta.url)
     const originals = [await readFile(receiptTarget), await readFile(outputTarget)]
     try {
       await symlink(receiptTarget, join(root, 'receipt.json'))

@@ -29,6 +29,7 @@ export default defineConfig({
         plugins: [electronAssetPath],
         test: {
           name: 'node',
+          tags: [{ name: 'macos', skip: process.platform !== 'darwin' }],
           include: ['test/**/*.test.ts', 'src/plugins/*/test/**/*.test.ts'],
           environment: 'node',
           passWithNoTests: true,
@@ -85,6 +86,7 @@ export default defineConfig({
         plugins: [react()],
         test: {
           name: 'dom',
+          tags: [{ name: 'macos', skip: process.platform !== 'darwin' }],
           // `.test.ts` too: pure renderer modules (the empty view's arcade)
           // test without a component, and nothing else picks them up.
           include: [

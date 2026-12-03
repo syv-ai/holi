@@ -105,7 +105,7 @@ async function fixture({
   }
 }
 
-describe.skipIf(process.platform !== 'darwin')('Pi native context lifetime', () => {
+describe('Pi native context lifetime', { tags: ['macos'] }, () => {
   it('refuses usable native input when containment is not proven', async () => {
     const f = await fixture({ external: 'CONNECTED' })
     await expect(

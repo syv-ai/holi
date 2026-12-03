@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { isolatedEnvironment, runClaudeNativeTuiFixture } from './claude-native-tui-fixture.mjs'
+import {
+  isolatedEnvironment,
+  runClaudeNativeTuiFixture,
+} from '../../../scripts/claude-native-tui-fixture.mjs'
 
 test('Claude native fixture rejects unsupported versions and timeouts before launch', async () => {
   await assert.rejects(runClaudeNativeTuiFixture({ version: 'latest' }), /2.1.319/)
@@ -20,7 +23,7 @@ test('Claude native fixture rejects unsupported versions and timeouts before lau
 
 test('failed package setup retains an incomplete receipt without launching a producer', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-claude-setup-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }))
   const artifactDirectory = join(root, 'artifacts')
   const result = await runClaudeNativeTuiFixture({
     install: join(root, 'missing'),
@@ -40,10 +43,10 @@ test('failed package setup retains an incomplete receipt without launching a pro
 for (const scenario of ['incomplete selector', 'request before selector', 'deadline']) {
   test(
     `constructed producer cannot authorize input after ${scenario}`,
-    { skip: process.platform !== 'darwin', timeout: 25000 },
+    { tags: ['macos'], timeout: 25000 },
     async (t) => {
       const root = await mkdtemp(join(tmpdir(), 'holi-claude-controller-'))
-      t.after(() => rm(root, { recursive: true, force: true }))
+      t.onTestFinished(() => rm(root, { recursive: true, force: true }))
       const install = join(root, 'install')
       const packages = join(install, 'node_modules', '@anthropic-ai')
       const wrapper = join(packages, 'claude-code')
@@ -116,10 +119,10 @@ for (const scenario of [
 ]) {
   test(
     `constructed terminal producer handles ${scenario}`,
-    { skip: process.platform !== 'darwin', timeout: 25000 },
+    { tags: ['macos'], timeout: 25000 },
     async (t) => {
       const root = await mkdtemp(join(tmpdir(), 'holi-claude-native-frame-'))
-      t.after(() => rm(root, { recursive: true, force: true }))
+      t.onTestFinished(() => rm(root, { recursive: true, force: true }))
       const install = join(root, 'install')
       const packages = join(install, 'node_modules', '@anthropic-ai')
       const wrapper = join(packages, 'claude-code')
@@ -207,7 +210,7 @@ for (const scenario of [
 
 test('fixture environment exposes only isolated config and does not inherit credentials or proxies', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-claude-env-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }))
   const env = isolatedEnvironment({ root, home: join(root, 'home'), config: join(root, 'config') })
   assert.equal(env.HOME, join(root, 'home'))
   assert.equal(env.CLAUDE_CONFIG_DIR, join(root, 'config'))
