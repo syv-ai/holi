@@ -3,10 +3,21 @@
  * settings and nothing else, and a refreshed sign-in handed back.
  */
 import { realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'smol-toml'
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prepareCodexHome, releaseCodexHome, runConfig } from '../main/codex/home'
 
@@ -93,6 +104,68 @@ describe("a Codex run's folder", () => {
     )
     expect(await readdir(person)).toContain('auth.json')
     expect(await readdir(person)).not.toContain('AGENTS.override.md')
+  })
+
+  it('refreshes its guidance with canonical bytes on repeated preparation', async () => {
+    const person = await temp()
+    await writeFile(join(person, 'auth.json'), AUTH)
+    const state = await temp()
+    const home = prepareCodexHome(state, [], { CODEX_HOME: person })
+    const guidance = join(home, 'AGENTS.override.md')
+    const expected = `${SCRATCHPAD_GUIDANCE}\n`
+
+    expect(await readFile(guidance, 'utf8')).toBe(expected)
+    await writeFile(guidance, 'stale guidance')
+    prepareCodexHome(state, [], { CODEX_HOME: person })
+    expect(await readFile(guidance, 'utf8')).toBe(expected)
+
+    if (process.platform !== 'win32') {
+      expect((await stat(guidance)).mode & 0o777).toBe(0o600)
+    }
+  })
+
+  it('rejects a linked guidance file without changing its target', async () => {
+    const person = await temp()
+    await writeFile(join(person, 'auth.json'), AUTH)
+    const state = await temp()
+    const outside = join(await temp(), 'outside.md')
+    await writeFile(outside, 'person-owned guidance')
+    const home = join(state, 'codex-home')
+    await mkdir(home)
+    await symlink(outside, join(home, 'AGENTS.override.md'))
+
+    expect(() => prepareCodexHome(state, [], { CODEX_HOME: person })).toThrow(/safely prepare/)
+    expect(await readFile(outside, 'utf8')).toBe('person-owned guidance')
+  })
+
+  it('atomically replaces a hard-linked guidance file without changing its other link', async () => {
+    const person = await temp()
+    await writeFile(join(person, 'auth.json'), AUTH)
+    const state = await temp()
+    const outside = join(await temp(), 'outside.md')
+    await writeFile(outside, 'person-owned guidance')
+    const home = join(state, 'codex-home')
+    await mkdir(home)
+    await link(outside, join(home, 'AGENTS.override.md'))
+
+    prepareCodexHome(state, [], { CODEX_HOME: person })
+    expect(await readFile(outside, 'utf8')).toBe('person-owned guidance')
+    expect(await readFile(join(home, 'AGENTS.override.md'), 'utf8')).toBe(
+      `${SCRATCHPAD_GUIDANCE}\n`,
+    )
+  })
+
+  it('rejects a linked run folder without touching its target directory', async () => {
+    const person = await temp()
+    await writeFile(join(person, 'auth.json'), AUTH)
+    const state = await temp()
+    const outside = await temp()
+    await writeFile(join(outside, 'marker'), 'untouched')
+    await symlink(outside, join(state, 'codex-home'))
+
+    expect(() => prepareCodexHome(state, [], { CODEX_HOME: person })).toThrow(/safely prepare/)
+    expect(await readFile(join(outside, 'marker'), 'utf8')).toBe('untouched')
+    expect(await readdir(outside)).toEqual(['marker'])
   })
 
   it('does not run with no sign-in to hand over, unless a key is in the environment', async () => {
