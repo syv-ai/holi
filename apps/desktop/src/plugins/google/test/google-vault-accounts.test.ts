@@ -51,15 +51,52 @@ describe('createVaultAccounts', () => {
     expect(store.isCurrentBinding(VAULT, oldA)).toBe(true)
     const reopened = createVaultAccounts(path)
     expect(await reopened.subFor(VAULT)).toBe(OTHER_SUB)
+    const reopenedA = await reopened.bindingFor(VAULT, SUB)
     await reopened.unlinkConnection(VAULT, SUB)
     expect(await reopened.all()).toEqual({
       [VAULT]: { accounts: [OTHER_SUB], defaultSub: OTHER_SUB },
     })
-    expect(reopened.isCurrentBinding(VAULT, oldA)).toBe(false)
+    expect(reopened.isCurrentBinding(VAULT, reopenedA)).toBe(false)
     await reopened.link(VAULT, SUB)
     const readded = await reopened.bindingFor(VAULT, SUB)
-    expect(reopened.isCurrentBinding(VAULT, oldA)).toBe(false)
+    expect(reopened.isCurrentBinding(VAULT, reopenedA)).toBe(false)
     expect(readded.sub).toBe(SUB)
+  })
+
+  it('tracks default and explicit bindings independently', async () => {
+    const store = createVaultAccounts(await tempFile())
+    await store.link(VAULT, SUB)
+    await store.link(VAULT, OTHER_SUB)
+    const defaultBinding = await store.bindingFor(VAULT)
+    const explicitBinding = await store.bindingFor(VAULT, SUB)
+    await store.select(VAULT, OTHER_SUB)
+    expect(store.isCurrentBinding(VAULT, defaultBinding)).toBe(false)
+    expect(store.isCurrentBinding(VAULT, explicitBinding)).toBe(true)
+    await store.unlinkConnection(VAULT, SUB)
+    expect(store.isCurrentBinding(VAULT, explicitBinding)).toBe(false)
+    await store.link(VAULT, SUB)
+    expect(store.isCurrentBinding(VAULT, explicitBinding)).toBe(false)
+  })
+
+  it('undoes a link without removing other members or promoting one implicitly', async () => {
+    const store = createVaultAccounts(await tempFile())
+    const undoA = await store.link(VAULT, SUB)
+    await store.link(VAULT, OTHER_SUB)
+    await Promise.race([
+      undoA(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('rollback stalled')), 500)),
+    ])
+    expect(await store.all()).toEqual({
+      [VAULT]: { accounts: [OTHER_SUB], defaultSub: null },
+    })
+  })
+
+  it('does not undo a member that existed before link', async () => {
+    const store = createVaultAccounts(await tempFile())
+    await store.link(VAULT, SUB)
+    const undo = await store.link(VAULT, SUB)
+    await undo()
+    expect(await store.subFor(VAULT)).toBe(SUB)
   })
 
   it('migrates a legacy account string as the sole default connection', async () => {
