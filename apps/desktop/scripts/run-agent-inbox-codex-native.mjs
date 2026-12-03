@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -208,6 +217,21 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
       throw new Error(`Unexpected pinned Pi version: ${result.providerVersion || '(empty)'}`)
     result.checks.push(`pinned-${provider}-provenance`, 'sandboxed-version')
 
+    if (provider === 'pi') {
+      const built = await runProducerCommand(
+        process.execPath,
+        [join(desktop, 'scripts/build-posix-lease.mjs')],
+        { cwd: repository, env, timeout: 30000, maxOutput },
+      )
+      setupGroupsSettled &&= !built.cleanupError
+      if (producerCommandFailure(built, 'Pi native process lease build') || built.cleanupError)
+        throw new Error('Pi native process lease build failed')
+      await mkdir(join(root, 'build/native'), { recursive: true })
+      await copyFile(
+        join(desktop, 'build/native/holi-posix-lease'),
+        join(root, 'build/native/holi-posix-lease'),
+      )
+    }
     ensureNotCancelled()
     const rendererOut = join(root, 'renderer')
     await build({

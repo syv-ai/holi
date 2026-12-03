@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
@@ -339,6 +339,7 @@ async function run() {
     providers: () => [],
     defaultProvider: async () => provider,
     commitNow: async () => {},
+    ...('background' in context ? { pi: context.background } : {}),
   })
   ipcMain.handle('542-smoke', async (event, action: string, payload?: unknown) => {
     assert.equal(event.sender, win!.webContents)
@@ -360,7 +361,11 @@ async function run() {
     if (name === 'agent.inboxSeen') return nativeInbox!.seen()
     if (name === 'agent.inboxDismiss') return nativeInbox!.dismiss(String(params.id))
     if (name === 'agent.providers' || name === 'agent.history' || name === 'agent.turns') return []
-    if (name === 'agent.sessions') return context!.sessions.sessions()
+    if (name === 'agent.sessions')
+      return [
+        ...context!.sessions.sessions(),
+        ...('background' in context! ? context!.background.sessions() : []),
+      ]
     if (name === 'agent.terminals') return context!.terminals.list()
     const capability = (
       capabilities as Record<
@@ -499,6 +504,23 @@ async function run() {
   mark('native-inbox-row-available-renderer-mounted')
   const conversationId = context.sessions.sessions()[0]?.conversationId
   assert(conversationId)
+  let nativeSessionHeader: { id: string; cwd?: string } | undefined
+  let sessionFile: string | undefined
+  if (provider === 'pi') {
+    const folder = join(context.snapshot().directory!, 'sessions')
+    const files = await readdir(folder)
+    sessionFile = join(
+      folder,
+      files.find((file) => file.endsWith('.jsonl') && file.includes(conversationId)) ??
+        'missing-session',
+    )
+    nativeSessionHeader = JSON.parse((await readFile(sessionFile, 'utf8')).split('\n')[0]!)
+    assert.equal(
+      nativeSessionHeader?.id,
+      conversationId,
+      'Native Pi persisted conversation differs from production session',
+    )
+  }
   const ownedProcess =
     provider === 'pi'
       ? processes.find(
@@ -707,6 +729,11 @@ async function run() {
     [identity.nativePid, identity.anchorPid, identity.supervisorPid],
   )
   assert.equal(context.sessions.sessions()[0]?.conversationId, conversationId)
+  if (sessionFile)
+    assert.deepEqual(
+      JSON.parse((await readFile(sessionFile, 'utf8')).split('\n')[0]!),
+      nativeSessionHeader,
+    )
   mark('canonical-terminal-reopened-and-native-input-rendered-and-painted')
   await clickButton('Unavailable agent session')
   await waitFor(
@@ -717,6 +744,41 @@ async function run() {
   assert.equal(context.sessions.sessions()[0]?.id, sessionId)
   assert(alive(identity.nativePid) && alive(identity.anchorPid) && alive(identity.supervisorPid))
   mark('unavailable-session-refused-with-live-native-session')
+  if ('background' in context) {
+    const launched = await context.background.launch({
+      name: 'Native RPC fixture',
+      prompt: 'Reply with synthetic acknowledgement.',
+      model: 'openai/fixture-model',
+      noTools: true,
+      keep: true,
+    })
+    assert(launched.ok, 'Native managed Pi RPC launch failed')
+    const rpcUntil = Date.now() + 12000
+    while (Date.now() < rpcUntil && context.model.requests.length < 2) {
+      ensureRunning()
+      await pause(50)
+    }
+    assert(context.model.requests.length >= 2, 'Managed Pi RPC did not reach contained model')
+    const rpcId = context.background.sessions()[0]?.id
+    assert(rpcId, 'Production managed Pi session identity missing')
+    await nativeInbox.raise({
+      title: 'Native Pi background review',
+      line: 'Managed RPC has no terminal',
+      session: rpcId,
+    })
+    await waitFor(
+      'rendered managed RPC notice',
+      `document.body.innerText.includes('Native Pi background review')`,
+    )
+    await clickButton('Native Pi background review')
+    await waitFor(
+      'readable terminal-less refusal',
+      `document.body.innerText.includes('Pi background sessions have no TUI to attach to.')`,
+    )
+    assert.equal(launchCount(), 1)
+    assert.equal(context.sessions.sessions()[0]?.id, sessionId)
+    mark('real-managed-pi-rpc-refused-without-replacement-terminal')
+  }
   result = {
     ...result,
     ok: true,
@@ -729,6 +791,7 @@ async function run() {
       sessionId,
       terminalId,
       conversationId,
+      ...(nativeSessionHeader ? { nativeSessionHeader } : {}),
       providerLaunches: launchCount(),
       processOwners: processes,
       nativePid: identity.nativePid,

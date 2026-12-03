@@ -3,7 +3,28 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { runNativeCodexInbox } from '../apps/desktop/scripts/run-agent-inbox-codex-native.mjs'
+import {
+  runNativeAgentInbox,
+  runNativeCodexInbox,
+} from '../apps/desktop/scripts/run-agent-inbox-codex-native.mjs'
+
+test('native inbox provider and mode admission rejects invalid combinations without files', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-native-admission-'))
+  const evidence = join(parent, 'not-created')
+  try {
+    for (const [provider, mode] of [
+      ['unknown', 'ordinary'],
+      ['codex', 'fenced'],
+      ['pi', 'unknown'],
+    ]) {
+      const outcome = await runNativeAgentInbox(evidence, provider, mode)
+      assert.equal(outcome.failed, true)
+      await assert.rejects(readFile(evidence))
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
 
 test('native inbox rejects relative evidence paths without creating them', async () => {
   const relative = `native-inbox-${process.pid}-${Date.now()}`

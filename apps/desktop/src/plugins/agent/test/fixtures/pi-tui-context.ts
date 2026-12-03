@@ -1,3 +1,6 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawnOwnedProgram } from '../../../../main/owned-process'
+import { createPiBackground } from '../../main/pi/background'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -222,6 +225,19 @@ export async function createPiTuiContext({
     onChange: () => {},
     idleMs: 120_000,
   })
+  const background = createPiBackground({
+    bin: () => bin,
+    env: () => ({ ...env }),
+    bracket: () => {},
+    changed: () => {},
+    spawn: (_bin, args, options) =>
+      spawnOwnedProgram(
+        '/usr/bin/sandbox-exec',
+        ['-f', join(directory, 'policy.sb'), nodeBin, bin, ...args],
+        { ...options, env: { ...env }, posixGroupLease: true },
+      ) as ChildProcessWithoutNullStreams,
+  })
+  background.setVault(remote, vault)
   const jobs = createJobs({
     vault: { root: vault, remote },
     scratchRoot: join(directory, 'jobs'),
@@ -301,13 +317,18 @@ export async function createPiTuiContext({
     retiring = true
     closed ??= (async () => {
       const failures: unknown[] = []
-      try {
-        await fenced.closing()
-        await sessions.leave()
-        await fenced.leave()
-        await jobs.leave()
-      } catch (error) {
-        failures.push(error)
+      for (const stop of [
+        () => background.leave(),
+        () => fenced.closing(),
+        () => sessions.leave(),
+        () => fenced.leave(),
+        () => jobs.leave(),
+      ]) {
+        try {
+          await stop()
+        } catch (error) {
+          failures.push(error)
+        }
       }
       await trustObservation
       for (const item of [...native].reverse()) {
@@ -339,6 +360,7 @@ export async function createPiTuiContext({
     sessions,
     terminals,
     model,
+    background,
     startFenced: (args: { cols: number; rows: number; prompt: string }, lease: () => boolean) =>
       fenced.start({ ...args, provider, name: args.prompt, scope: { read: [], write: [] } }, lease),
     providerLaunches: () => providerLaunches,
