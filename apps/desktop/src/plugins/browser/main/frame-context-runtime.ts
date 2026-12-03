@@ -50,7 +50,12 @@ type AddressState = {
   backendNodeId: number
   ownerContext: Context
   ownerContextSession?: string
-  ownerChain: Array<{ context: Context; sessionId?: string; frame: WebFrameMain }>
+  ownerChain: Array<{
+    context: Context
+    sessionId?: string
+    frame: WebFrameMain
+    backendNodeId: number
+  }>
   capture: FrameCapture
   epoch: number
   address?: FrameAddress
@@ -468,10 +473,29 @@ export function createFrameAddressingRuntime(
         startEpoch = sessionOwner.epoch
         assertCurrent(frame, capture)
         const target = await probe(frame, capture)
-        const ownerChain: Array<{ context: Context; sessionId?: string; frame: WebFrameMain }> = []
+        const ownerChain: AddressState['ownerChain'] = []
+        let childContext = target
         for (let ancestor: WebFrameMain | null = parent; ancestor; ancestor = ancestor.parent) {
           const context = await probe(ancestor, capture)
-          ownerChain.push({ context, sessionId: findSession(context), frame: ancestor })
+          const sessionId = findSession(context)
+          assertContext(capture, childContext, findSession(childContext))
+          assertContext(capture, context, sessionId)
+          const frameOwner = (await send(
+            'DOM.getFrameOwner',
+            { frameId: childContext.frameId },
+            sessionId,
+          )) as { backendNodeId?: number }
+          assertContext(capture, childContext, findSession(childContext))
+          assertContext(capture, context, sessionId)
+          if (!frameOwner.backendNodeId)
+            throw new Error('browser-authenticated frame owner was not resolved')
+          ownerChain.push({
+            context,
+            sessionId,
+            frame: ancestor,
+            backendNodeId: frameOwner.backendNodeId,
+          })
+          childContext = context
           assertContext(capture, target, findSession(target))
           for (const owner of ownerChain) assertContext(capture, owner.context, owner.sessionId)
         }
@@ -486,15 +510,8 @@ export function createFrameAddressingRuntime(
         for (const owner of ownerChain) assertContext(capture, owner.context, owner.sessionId)
         const worldContext = metadata.lookup(sessionId, world.contextId)
         if (!worldContext) throw new Error('isolated frame world context was lost')
-        const owner = (await send(
-          'DOM.getFrameOwner',
-          { frameId: target.frameId },
-          ownerSessionId,
-        )) as { backendNodeId?: number }
         assertContext(capture, target, sessionId)
         for (const owner of ownerChain) assertContext(capture, owner.context, owner.sessionId)
-        if (!owner.backendNodeId)
-          throw new Error('browser-authenticated frame owner was not resolved')
         const state: AddressState = {
           frame,
           frameId: target.frameId,
@@ -504,7 +521,7 @@ export function createFrameAddressingRuntime(
           contextId: world.contextId,
           uniqueId: world.uniqueId,
           generation: target.generation,
-          backendNodeId: owner.backendNodeId,
+          backendNodeId: immediateOwner.backendNodeId,
           ownerContext,
           ownerContextSession: ownerSessionId,
           ownerChain,
@@ -635,7 +652,7 @@ export function createFrameAddressingRuntime(
       owner.sendInput(
         'Input.dispatchMouseEvent',
         { type, x, y, button: 'left', clickCount: 1 },
-        state.ownerContextSession,
+        undefined,
       )
     let pressMayBeDown = false
     let released = false
