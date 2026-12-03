@@ -105,7 +105,7 @@ function rig() {
         method: init?.method ?? 'GET',
         authorization: new Headers(init?.headers).get('Authorization'),
       })
-      const path = new URL(input).pathname
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname
       let response: unknown = {}
       if (path.endsWith('/calendarList'))
         response = { items: [{ id: 'primary', primary: true, accessRole: 'owner' }] }
