@@ -1170,7 +1170,22 @@ export function createPages(deps: PagesDeps): Pages & {
         `__holiPage.hints.enterInsert(${JSON.stringify(owner)}, ${JSON.stringify(id)})`,
       ).catch(() => false)
       if (!entered || !hintOwns(tab, owner)) return false
+      const afterHandoff = await inPage<{ x: number; y: number; field: boolean } | null>(
+        tab,
+        `__holiPage.hints.activate(${JSON.stringify(owner)}, ${JSON.stringify(id)})`,
+      ).catch(() => null)
+      if (
+        !afterHandoff ||
+        Math.round(afterHandoff.x * pageZoom) !== at.x ||
+        Math.round(afterHandoff.y * pageZoom) !== at.y
+      )
+        return false
     }
+    const finalPointValid = await inPage<boolean>(
+      tab,
+      `__holiPage.hints.validatePoint(${JSON.stringify(owner)}, ${JSON.stringify(id)}, ${JSON.stringify({ x: at.x / pageZoom, y: at.y / pageZoom })})`,
+    ).catch(() => false)
+    if (!finalPointValid) return false
     const stillCaptured = (): boolean =>
       hintOwns(tab, owner) &&
       generation === tab.vimGeneration &&

@@ -48,10 +48,8 @@ vi.mock('../main/child-frame-vim', async (importOriginal) => {
       const real = actual.createChildFrameVim(...args)
       return {
         ...real,
-        hintWorlds: (...worldArgs: Parameters<typeof real.hintWorlds>) =>
-          childWorldFixture.enabled
-            ? Promise.resolve([childWorldFixture.world])
-            : real.hintWorlds(...worldArgs),
+        hintWorlds: () =>
+          Promise.resolve(childWorldFixture.enabled ? [childWorldFixture.world] : []),
       }
     },
   }
@@ -91,6 +89,8 @@ vi.mock('electron', () => {
             return [{ id: 'control', label: 'Continue', x: 5, y: 6 }]
           if (code.includes('__holiPage.hints.present(')) return true
           if (code.includes('__holiPage.hints.activate(')) return { x: 5, y: 6, field: false }
+          if (code.includes('__holiPage.hints.validatePoint(')) return true
+          if (code.includes('__holiPage.hints.enterInsert(')) return true
           if (code.includes('__holiPage.vim.configure(') || code.includes('__holiPage.vim.reset('))
             return true
           return undefined
@@ -212,6 +212,121 @@ describe('browser page activation', () => {
       expect.objectContaining({ type: 'mouseMove', x: 10, y: 12 }),
     )
     pages.dispose()
+  })
+
+  it('rejects a field target moved during insert-mode handoff and accepts a fresh discovery', async () => {
+    const { createPages } = await import('../main/pages')
+    const window = win()
+    const modes: { nonce: string; attachment: string }[] = []
+    const pages = createPages({
+      window: () => window,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: (_id, mode) => modes.push(mode),
+    })
+    await pages.open({ id: 'hints', reveal: false })
+    const view = native.views[0]
+    view.webContents.emit('did-finish-load')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    pages.place('hints', { x: 0, y: 0, width: 100, height: 100 })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const mode = modes.at(-1)!
+    let x = 5
+    let movedDuringHandoff = false
+    let handoff!: () => void
+    const waiting = new Promise<void>((resolve) => (handoff = resolve))
+    view.webContents.executeJavaScriptInIsolatedWorld.mockImplementation(
+      async (_world: number, scripts: { code: string }[]) => {
+        const code = scripts.at(-1)?.code ?? ''
+        if (code.includes('__holiPage.hints.discover('))
+          return [{ id: 'field', label: 'Field', x: 5, y: 6 }]
+        if (code.includes('__holiPage.hints.activate(')) return { x, y: 6, field: true }
+        if (code.includes('__holiPage.hints.enterInsert(')) {
+          if (!movedDuringHandoff) {
+            await waiting
+            x = 8
+            movedDuringHandoff = true
+          }
+          return true
+        }
+        if (code.includes('__holiPage.hints.validatePoint(')) return true
+        if (code.includes('__holiPage.hints.present(')) return true
+        return true
+      },
+    )
+    try {
+      await pages.configureVim('hints', true, 1, mode.nonce, mode.attachment)
+      const scope = {
+        tab: 'hints',
+        nonce: mode.nonce,
+        attachment: mode.attachment,
+        request: 1,
+      }
+      const first = await pages.discoverHints(scope)
+      const activation = pages.activateHint(first!.owner, 'field')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      handoff()
+      expect(await activation).toBe(false)
+      expect(view.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      x = 5
+      const fresh = await pages.discoverHints({ ...scope, request: 2 })
+      expect(await pages.activateHint(fresh!.owner, 'field')).toBe(true)
+      expect(view.webContents.sendInputEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'mouseDown', x: 5, y: 6 }),
+      )
+    } finally {
+      pages.dispose()
+    }
+  })
+
+  it('does not send input when the rounded native click point is occluded', async () => {
+    const { createPages } = await import('../main/pages')
+    const window = win()
+    const modes: { nonce: string; attachment: string }[] = []
+    const pages = createPages({
+      window: () => window,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: (_id, mode) => modes.push(mode),
+    })
+    try {
+      await pages.open({ id: 'hints', reveal: false })
+      const view = native.views[0]
+      view.webContents.emit('did-finish-load')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      pages.place('hints', { x: 0, y: 0, width: 100, height: 100 })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const mode = modes.at(-1)!
+      view.webContents.executeJavaScriptInIsolatedWorld.mockImplementation(
+        async (_world: number, scripts: { code: string }[]) => {
+          const code = scripts.at(-1)?.code ?? ''
+          if (code.includes('__holiPage.hints.discover('))
+            return [{ id: 'target', label: 'Target', x: 5.2, y: 6.2 }]
+          if (code.includes('__holiPage.hints.activate(')) return { x: 5.2, y: 6.2, field: false }
+          if (code.includes('__holiPage.hints.validatePoint(')) return false
+          if (code.includes('__holiPage.hints.present(')) return true
+          return true
+        },
+      )
+      await pages.configureVim('hints', true, 1, mode.nonce, mode.attachment)
+      const result = await pages.discoverHints({
+        tab: 'hints',
+        nonce: mode.nonce,
+        attachment: mode.attachment,
+        request: 1,
+      })
+      expect(await pages.activateHint(result!.owner, 'target')).toBe(false)
+      expect(view.webContents.sendInputEvent).not.toHaveBeenCalled()
+    } finally {
+      pages.dispose()
+    }
   })
 
   it('keeps root hints available when a child frame has no visible clip', async () => {
