@@ -28,6 +28,7 @@ type Route =
   | 'stream'
   | 'nested-css'
   | 'cross-origin-css'
+  | 'cross-origin-leaf-css'
   | 'child-css'
   | 'nested-font'
   | 'nested-image'
@@ -65,7 +66,7 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
   const fixturePath = `/syv-ai/holi/${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
   const nestedBase = `/gh/syv-ai/holi@${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
   const frozenRawBase =
-    '/syv-ai/holi/d8fa8782f37c92f7e7b8b5b97bb7deb0e135ae68/apps/desktop/scripts/fixtures/mdx-external'
+    '/syv-ai/holi/b467768688045660bcaa62d4dcd876b92668ce15/apps/desktop/scripts/fixtures/mdx-external'
   const nestedRoutes = new Map<string, Route>([
     [`${nestedBase}/nested.css`, 'nested-css'],
     [`${nestedBase}/cross-origin.css`, 'cross-origin-css'],
@@ -73,11 +74,8 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     [`${nestedBase}/tiny.woff2`, 'nested-font'],
     [`${nestedBase}/tiny.png`, 'nested-image'],
     [`${nestedBase}/tiny.wav`, 'nested-audio'],
-    [`${frozenRawBase}/nested.css`, 'nested-css'],
-    [`${frozenRawBase}/child.css`, 'child-css'],
-    [`${frozenRawBase}/tiny.woff2`, 'nested-font'],
+    [`${frozenRawBase}/cross-origin-leaf.css`, 'cross-origin-leaf-css'],
     [`${frozenRawBase}/tiny.png`, 'nested-image'],
-    [`${frozenRawBase}/tiny.wav`, 'nested-audio'],
   ])
   // A CDN request needs a preceding, as-yet-unmatched redirect response from
   // the exact fixture source. Only the exact expected target earns that credit.

@@ -500,6 +500,7 @@ export async function runNestedResourceNativeAcceptance(
 
   const routes = [
     'cross-origin-css',
+    'cross-origin-leaf-css',
     'nested-css',
     'child-css',
     'nested-font',
