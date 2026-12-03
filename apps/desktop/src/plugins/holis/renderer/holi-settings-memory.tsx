@@ -116,7 +116,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                   <span
                     className={cn(
                       'truncate text-sm',
-                      line.struck ? 'text-muted-foreground line-through' : 'text-foreground/90',
+                      line.struck ? 'text-muted-foreground line-through' : 'text-foreground',
                     )}
                   >
                     {line.text}

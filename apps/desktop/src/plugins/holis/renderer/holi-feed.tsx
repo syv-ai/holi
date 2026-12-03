@@ -86,7 +86,7 @@ function Entry({
       )}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 type-caption">
-        <span className="min-w-0 truncate font-mono text-foreground/85">{run.path}</span>
+        <span className="min-w-0 truncate font-mono text-foreground">{run.path}</span>
         <span className="tabular-nums">{stamp.format(new Date(run.at))}</span>
         <span className="tabular-nums">· {relativeAge(new Date(run.at).getTime(), now)}</span>
         <span className="ms-auto flex items-center gap-2">
@@ -112,9 +112,7 @@ function Entry({
       </div>
 
       {run.report !== undefined && (
-        <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
-          {run.report.text}
-        </p>
+        <p className="whitespace-pre-wrap type-body leading-relaxed">{run.report.text}</p>
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">

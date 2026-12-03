@@ -819,7 +819,7 @@ function EventForm({
                         role="img"
                         tabIndex={0}
                         aria-label="About all-day events"
-                        className="text-muted-foreground/70 hover:text-muted-foreground focus-visible:ring-ring inline-flex cursor-help rounded-full outline-none focus-visible:ring-2"
+                        className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex cursor-help rounded-full outline-none focus-visible:ring-2"
                       >
                         <InfoIcon className="size-3.5" aria-hidden="true" />
                       </span>

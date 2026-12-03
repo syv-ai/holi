@@ -244,7 +244,7 @@ export function SignIn() {
 function Pitch() {
   return (
     <div className="flex max-w-xl flex-col gap-7 sm:gap-8">
-      <div className="inline-flex w-fit items-center gap-2 rounded-full border border-border/60 bg-background/80 px-3 py-1 text-sm font-medium tracking-tight text-foreground/70 backdrop-blur-sm">
+      <div className="inline-flex w-fit items-center gap-2 rounded-full border border-border/60 bg-background/80 px-3 py-1 type-label font-medium tracking-tight backdrop-blur-sm">
         <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
         <span>Local-first notes on GitHub</span>
       </div>

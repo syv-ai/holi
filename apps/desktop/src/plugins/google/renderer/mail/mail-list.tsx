@@ -224,14 +224,14 @@ function MailItem({
             )}
             {thread.hasDraft && (
               <FilePenIcon
-                className="text-muted-foreground/50 size-3"
+                className="text-muted-foreground size-3"
                 role="img"
                 aria-label="Unsent draft"
               />
             )}
             {thread.answered && (
               <ReplyIcon
-                className="text-muted-foreground/50 size-3"
+                className="text-muted-foreground size-3"
                 role="img"
                 aria-label="You replied"
               />
