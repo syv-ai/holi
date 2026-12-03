@@ -2791,6 +2791,7 @@ export function createRouter(deps: RouterDeps) {
             })
           const accountId = deps.session.viewer?.accountId ?? null
           const accountGeneration = deps.session.generation
+          const seen = seenRevisions === null ? new Map() : await seenRevisions.read(remote)
           return subscriptionChanges({
             repo,
             root,
@@ -2810,6 +2811,7 @@ export function createRouter(deps: RouterDeps) {
               )
             },
             currentScope: () => subscriptions.scope(remote, scope.path),
+            seen,
           })
         }),
       set: t.procedure

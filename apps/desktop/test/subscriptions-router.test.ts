@@ -856,6 +856,33 @@ describe('subscriptions IPC', () => {
     ).resolves.toMatchObject({ seen: revisionB, previous: revisionA })
   })
 
+  it('acknowledges one path without hiding another path from the same commit', async () => {
+    const { caller, host, session } = await realRepo()
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const active = host.active()!
+    await addFile(active.root, 'first.md', 'first\n')
+    await addFile(active.root, 'second.md', 'second\n')
+    const revision = await gitCommit(active.root, ['first.md', 'second.md'], 'both paths')
+
+    const first = await caller.subscriptions.readForDisplay({ remote: REMOTE, path: 'first.md' })
+    expect(first.receipt).toBeTruthy()
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path: 'first.md',
+      receipt: first.receipt!,
+    })
+
+    const result = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
+    expect(result).toMatchObject({ complete: true, history: 'ok' })
+    expect(result.changes).toContainEqual({
+      sha: revision,
+      path: 'second.md',
+      ownership: 'unknown',
+      reviewed: false,
+    })
+    expect(result.changes).not.toContainEqual(expect.objectContaining({ path: 'first.md' }))
+  })
+
   it('acknowledges a mixed-case GitHub remote through the registered router', async () => {
     const { caller, host, session, root, registry } = await realRepo('notes')
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })

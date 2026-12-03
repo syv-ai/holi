@@ -23,6 +23,7 @@ export async function subscriptionChanges(args: {
   accountId: number | null
   current: () => boolean
   currentScope: () => Promise<SubscriptionScope | null>
+  seen?: ReadonlyMap<string, { seen: string; previous: string | null }>
 }) {
   const pending = {
     baseline: args.baseline,
@@ -82,11 +83,32 @@ export async function subscriptionChanges(args: {
     }
   }
 
+  // Ancestry proofs are local-only and sequential. Their small shared budget
+  // bounds both subprocess count and elapsed time before the final guard.
+  const started = Date.now()
+  const covered = new Set<string>()
+  let ancestryChecks = 0
+  let ancestryIncomplete = false
+  for (const change of safeChanges) {
+    const checkpoint = args.seen?.get(change.path)
+    if (!checkpoint) continue
+    if (ancestryChecks >= 4 || Date.now() - started >= 4000) {
+      ancestryIncomplete = true
+      continue
+    }
+    ancestryChecks += 1
+    try {
+      if (await args.repo.isAncestor(change.sha, checkpoint.seen))
+        covered.add(`${change.path}\\0${change.sha}`)
+    } catch {
+      ancestryIncomplete = true
+      // Unproven coverage stays unread.
+    }
+  }
+
   // The last async observation is the saved scope. Everything after it is
   // synchronous, including provenance reads and the repository publication guard.
   const finalScope = await args.currentScope().catch(() => null)
-  // Revalidate exact paths after the final await; this synchronous publication
-  // segment has no opportunity for a symlink/case alias swap between check and return.
   const publishableChanges = safeChanges.filter(
     ({ path }) => exactPathSync(args.root, path) !== null,
   )
@@ -115,13 +137,15 @@ export async function subscriptionChanges(args: {
     return { ...pending, tip, history: 'unavailable' as const }
 
   const changes = publishableChanges
-    .filter((change) => !ownership.has(change.sha))
+    .filter(
+      (change) => !ownership.has(change.sha) && !covered.has(`${change.path}\\0${change.sha}`),
+    )
     .map((change) => ({ ...change, ownership: 'unknown' as const, reviewed: false as const }))
   return {
     baseline: args.baseline,
     tip,
-    complete: history.complete,
-    history: history.reason,
+    complete: history.complete && !ancestryIncomplete,
+    history: ancestryIncomplete ? ('history-unavailable' as const) : history.reason,
     changes,
   }
 }
