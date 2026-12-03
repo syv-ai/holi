@@ -106,7 +106,7 @@ describe('Codex TUI terminal adapter', () => {
     adapters.push(terminals)
     const opened = terminals.open(args)
     if (!opened.ok) throw new Error(opened.message)
-    fake.handle.emit(Buffer.from('native prompt \u001b[6n'))
+    fake.handle.emit(Buffer.from('native prompt \u001b[6'))
 
     const received: string[] = []
     const attached = await terminals.attach(
@@ -114,10 +114,15 @@ describe('Codex TUI terminal adapter', () => {
       () => true,
       (data) => received.push(data),
     )
-    expect(attached?.output).toContain('native prompt \u001b[6n')
-    expect(received).toEqual(['native prompt \u001b[6n'])
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    expect(received).toEqual(['native prompt \u001b[6n'])
+    expect(attached?.output).toContain('native prompt \u001b[6')
+    expect(received).toEqual([])
+    fake.handle.emit(Buffer.from('n'))
+    await expect.poll(() => received.join('')).toBe('n')
+    expect(fake.writes).toEqual([])
+
+    fake.handle.emit(Buffer.from(' later'))
+    await expect.poll(() => received.join('')).toBe('n later')
+    expect(attached?.output + received.join('')).toContain('native prompt \u001b[6n later')
     expect(fake.writes).toEqual([])
 
     attached?.detach()

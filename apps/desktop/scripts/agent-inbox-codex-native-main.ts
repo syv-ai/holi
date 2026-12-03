@@ -36,6 +36,7 @@ const inputFailures: string[] = []
 let leaseActive = true
 let cleanupWork: Promise<boolean> | undefined
 let contextSetup: Promise<void> | undefined
+let runWork: Promise<void> | undefined
 let stopRequested = false
 let result: Record<string, unknown> = {
   ok: false,
@@ -57,7 +58,7 @@ async function cleanup() {
   return (cleanupWork ??= (async () => {
     const failures: string[] = []
     try {
-      await contextSetup
+      await runWork
     } catch (error) {
       failures.push(String(error))
     }
@@ -211,6 +212,7 @@ async function run() {
       preload: join(root, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,
+      webgl: false,
       nodeIntegration: false,
     },
   })
@@ -534,6 +536,18 @@ async function run() {
     1,
   )
   await Promise.all([...inputWrites])
+  const baselineRows = await win.webContents.executeJavaScript(`(() => {
+    const surface = document.querySelector('[data-session="${sessionId}"] [data-session-terminal="${terminalId}"]');
+    const rows = surface?.querySelector('.xterm-rows');
+    const rect = rows?.getBoundingClientRect();
+    return rows && rect && rect.width > 0 && rect.height > 0
+      ? { text: rows.innerText, focused: surface.contains(document.activeElement) }
+      : null;
+  })()`)
+  assert(
+    baselineRows && baselineRows.focused && baselineRows.text.trim(),
+    'Visible focused terminal rows missing before input',
+  )
   const outputBefore = context.terminals.snapshot(terminalId).output.length
   ensureRunning()
   await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
@@ -575,6 +589,48 @@ async function run() {
   const nativeOutputAfter = context.terminals.snapshot(terminalId).output
   assert(nativeOutputAfter.length > outputBefore)
   assert(nativeOutputAfter.slice(outputBefore).includes('x'))
+  const renderedDeadline = Date.now() + 5000
+  let renderedObservation: { text: string; row: string } | null = null
+  while (Date.now() < renderedDeadline && !renderedObservation) {
+    ensureRunning()
+    renderedObservation = await win.webContents.executeJavaScript(`(() => {
+      const surface = document.querySelector('[data-session="${sessionId}"] [data-session-terminal="${terminalId}"]');
+      const rows = surface?.querySelector('.xterm-rows');
+      const rect = rows?.getBoundingClientRect();
+      if (!rows || !rect || rect.width <= 0 || rect.height <= 0 || !surface.contains(document.activeElement)) return null;
+      const text = rows.innerText;
+      const after = text.split('\\n');
+      const before = ${JSON.stringify(baselineRows.text)}.split('\\n');
+      const row = after.find((line, index) => line !== before[index] && /(^|\\s)x\\s*$/.test(line));
+      return row ? { text, row } : null;
+    })()`)
+    if (!renderedObservation) await pause(50)
+  }
+  ensureRunning()
+  assert(
+    renderedObservation,
+    'Native x acknowledgement did not appear in visible production xterm rows',
+  )
+  await win.webContents.executeJavaScript(
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+  )
+  const terminalBounds = await win.webContents.executeJavaScript(`(() => {
+    const element = document.querySelector('[data-session="${sessionId}"] [data-session-terminal="${terminalId}"] .xterm-screen');
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  })()`)
+  assert(
+    terminalBounds && terminalBounds.width > 0 && terminalBounds.height > 0,
+    'Visible xterm screen bounds missing',
+  )
+  const painted = await win.webContents.capturePage({
+    x: Math.floor(terminalBounds.x),
+    y: Math.floor(terminalBounds.y),
+    width: Math.ceil(terminalBounds.width),
+    height: Math.ceil(terminalBounds.height),
+  })
+  assert(!painted.isEmpty(), 'Production xterm screen paint was empty')
   assert.deepEqual(inputFailures, [])
   assert.equal(context.snapshot().requestCount, requestCount)
   assert.equal(context.providerLaunches.length, 1)
@@ -584,7 +640,7 @@ async function run() {
     [identity.nativePid, identity.anchorPid, identity.supervisorPid],
   )
   assert.equal(context.sessions.sessions()[0]?.conversationId, conversationId)
-  mark('canonical-terminal-reopened-and-native-input-acknowledged')
+  mark('canonical-terminal-reopened-and-native-input-rendered-and-painted')
   await clickButton('Unavailable Codex session')
   await waitFor(
     'unavailable-session toast',
@@ -627,6 +683,10 @@ async function run() {
       nativeOutputBeforeBytes: outputBefore,
       nativeOutputAfterBytes: nativeOutputAfter.length,
       typedInputAcknowledged: true,
+      renderBackend: 'production-dom-fallback-webgl-disabled',
+      renderedInputRow: renderedObservation.row,
+      renderedDomText: renderedObservation.text,
+      paintCompleted: !painted.isEmpty(),
     },
     checks,
   }
@@ -658,7 +718,8 @@ app.on('before-quit', (event) => {
   stop()
 })
 
-void run()
+runWork = run()
+void runWork
   .catch((error: unknown) => {
     result = { ...result, ok: false, error: String(error).slice(0, 1000) }
     void writeFile(join(evidence, 'failure.txt'), String(error).slice(0, 1000)).catch(() => {})

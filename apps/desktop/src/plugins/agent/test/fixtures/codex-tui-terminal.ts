@@ -93,10 +93,10 @@ export function createCodexTuiTerminals({
 } = {}): CodexTuiTerminals {
   const sessions = new Map<string, Session>()
   let serial = 0
-  const deliver = (s: Session, text: string) => {
+  const deliver = (s: Session, text: string, present = true) => {
     s.output = (s.output + text).slice(-MAX_CAPTURE)
     s.args.onOutput?.(text)
-    if (s.presentation && s.presentation.lease() && !s.draining && !s.retired)
+    if (present && s.presentation && s.presentation.lease() && !s.draining && !s.retired)
       s.presentation.onData(text)
     if (s.draining) return
     s.query += text
@@ -269,7 +269,9 @@ export function createCodexTuiTerminals({
       const presentation = { lease, onData, onExit }
       s.query = ''
       s.presentation = presentation
-      if (fresh.length) deliver(s, s.decoder.decode(fresh, { stream: true }))
+      if (fresh.length) {
+        deliver(s, s.decoder.decode(fresh, { stream: true }), false)
+      }
       return {
         output: s.output,
         detach() {
