@@ -232,6 +232,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const ownCalendarId = account?.email ?? null
   const ownCalendar = calendar.calendars.find((c) => c.id === ownCalendarId)
 
+  // The places on the events already loaded: the location field offers them
+  // after the ones this account remembers, at no extra request.
+  const seenLocations = useMemo(
+    () => calendar.events.flatMap((event) => (event.location ? [event.location] : [])),
+    [calendar.events],
+  )
+
   const items = useMemo(() => {
     const colors = new Map(calendar.calendars.map((c) => [c.id, c.color]))
     return calendar.events.map((event) =>
@@ -922,6 +929,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           meetingIdentity={remote && currentSub ? { remote, sub: currentSub } : null}
           attachmentContext={attachmentContext}
           onCreated={calendar.reload}
+          seenLocations={seenLocations}
           onInitialOptions={acknowledgeRequestOptions}
           onRecoveryFinished={finishRecovery}
           meetingDraft={cardMeetingDraft.current}

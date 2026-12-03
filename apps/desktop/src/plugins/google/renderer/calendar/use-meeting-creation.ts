@@ -14,7 +14,11 @@ export interface MeetingIdentity {
   sub: string
 }
 
-export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: () => void) {
+/** `onCreated` hears what Google accepted, whether just sent or recovered. */
+export function useMeetingCreation(
+  identity: MeetingIdentity | null,
+  onCreated: (input: MeetingInput) => void,
+) {
   const [loading, setLoading] = useState(identity !== null)
   const [resolved, setResolved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -77,7 +81,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
       const result = await googleCap.createMeeting(remote, input)
       if (!live.current) return
       setOperation(result)
-      if (result.accepted) onCreatedRef.current()
+      if (result.accepted) onCreatedRef.current(result.input)
     } catch (err) {
       if (!live.current) return
       toast.error(messageOf(err, 'Could not create the meeting. Check status before retrying.'))
@@ -109,7 +113,7 @@ export function useMeetingCreation(identity: MeetingIdentity | null, onCreated: 
       setResolved(true)
       setOperation(result)
       setSubmitted(result?.input ?? null)
-      if (result?.accepted) onCreatedRef.current()
+      if (result?.accepted) onCreatedRef.current(result.input)
     } catch (err) {
       if (live.current) toast.error(messageOf(err, 'Could not check the meeting.'))
     } finally {
