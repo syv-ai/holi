@@ -165,7 +165,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
         await change()
         if (ownsChange()) await refreshAndWait()
       })
-      return null
+      return ownsChange() ? null : 'The account change belongs to an earlier view.'
     } catch (err) {
       const detail = err instanceof Error ? ` ${err.message}` : ''
       const message = mutationStarted
@@ -244,6 +244,17 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
             </ItemContent>
 
             <ItemActions>
+              {accounts.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void connect()}
+                >
+                  Add account
+                </Button>
+              )}
               {connected ? (
                 <>
                   <Button
@@ -305,7 +316,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
           )}
 
           {accounts.map((entry) => (
-            <Item key={entry.sub} variant="muted">
+            <Item key={entry.sub} variant="muted" role="group" aria-label={entry.email}>
               <ItemContent>
                 <ItemTitle>{entry.email}</ItemTitle>
                 <ItemDescription>
@@ -318,7 +329,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={busy || entry.sub === currentSub}
+                  disabled={busy || (entry.sub === currentSub && entry.sub === defaultSub)}
                   onClick={() => void chooseAccount(entry.sub)}
                 >
                   Use account

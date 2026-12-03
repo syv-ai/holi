@@ -4,11 +4,19 @@
  * An account connected on this machine is not an account *this vault uses*.
  * A vault sees only its own opaque Google subject and email; connecting requires consent.
  */
-import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SandboxedHtml } from '../renderer/sandboxed-html'
+import { useGoogleAccount } from '../renderer/account'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { activeRemoteAtom, loadVaultSettingsAtom, registerBuffer } from '@/plugin-api'
 import { vaultWorkflow } from '@/test/vault-workflow'
@@ -28,8 +36,27 @@ const render = async (visible = true) => {
   return { ...result, store }
 }
 
+/** A complete google.status transport response, including vault membership. */
+function statusResult(value: {
+  account: { email: string } | null
+  currentSub: string | null
+  missingScopes: string[]
+  needsReconnect?: boolean
+}) {
+  return {
+    ...value,
+    needsReconnect: value.needsReconnect ?? false,
+    defaultSub: value.currentSub,
+    accounts:
+      value.account && value.currentSub
+        ? [{ ...value.account, sub: value.currentSub, missingScopes: value.missingScopes }]
+        : [],
+  }
+}
+
 const status = vi.fn()
 const disconnectVault = vi.fn()
+const chooseAccountMock = vi.fn()
 const client = vi.fn()
 const setClient = vi.fn()
 const connect = vi.fn()
@@ -44,7 +71,8 @@ let allImages = false
 /** Google's capabilities, by name, through the UI door. */
 const google: Record<string, (params: unknown, remote?: string) => unknown> = {
   'google.status': () => status(),
-  'google.disconnectVault': () => disconnectVault(),
+  'google.disconnectVault': (p) => disconnectVault(p),
+  'google.useAccount': (p) => chooseAccountMock(p),
   'google.connect': (_p, remote) => connect(remote),
   'google.awaitConnect': (_p, remote) => awaitConnect(remote),
   'google.cancelConnect': (p) => cancelConnect(p),
@@ -91,11 +119,12 @@ afterEach(() => vi.useRealTimers())
 
 beforeEach(() => {
   vi.clearAllMocks()
-  status.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+  status.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   // Resolved, not bare: the component chains `.catch` on every mutation, and an
   // undefined return there is an unhandled rejection that still lets the
   // assertion pass.
   disconnectVault.mockResolvedValue({ ok: true })
+  chooseAccountMock.mockReset().mockResolvedValue({ ok: true })
   client.mockResolvedValue({ id: 'holi.apps.googleusercontent.com', source: 'shipped' })
   setClient.mockResolvedValue({ ok: true })
   connect.mockResolvedValue(undefined)
@@ -113,11 +142,13 @@ beforeEach(() => {
 
 describe('ConnectionsSection', () => {
   it('names only attachment and sharing features when the Drive grant is missing', async () => {
-    status.mockResolvedValue({
-      account: ADA,
-      currentSub: ADA.sub,
-      missingScopes: ['https://www.googleapis.com/auth/drive'],
-    })
+    status.mockResolvedValue(
+      statusResult({
+        account: ADA,
+        currentSub: ADA.sub,
+        missingScopes: ['https://www.googleapis.com/auth/drive'],
+      }),
+    )
     render()
     expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeEnabled()
     const warning = screen.getByRole('alert')
@@ -129,7 +160,7 @@ describe('ConnectionsSection', () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'syv-ai/vault')
     await vaultWorkflow(store).open('syv-ai/vault')
-    status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: [] })
+    status.mockResolvedValue(statusResult({ account: ADA, currentSub: ADA.sub, missingScopes: [] }))
     settingsRead.mockRejectedValueOnce(new Error('read failed'))
     await expect(store.set(loadVaultSettingsAtom, { force: true })).rejects.toThrow('read failed')
     setAllImages.mockRejectedValueOnce(new Error('write failed'))
@@ -164,7 +195,7 @@ describe('ConnectionsSection', () => {
     store.set(activeRemoteAtom, 'syv-ai/vault')
     await vaultWorkflow(store).open('syv-ai/vault')
     await store.set(loadVaultSettingsAtom, { force: true })
-    status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: [] })
+    status.mockResolvedValue(statusResult({ account: ADA, currentSub: ADA.sub, missingScopes: [] }))
     let finish!: (value: { ok: true }) => void
     setAllImages.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -325,11 +356,13 @@ describe('ConnectionsSection', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
     expect(screen.getByRole('button', { name: /^Connect$/ })).toBeDisabled()
 
-    status.mockResolvedValue({
-      account: { email: 'ada@syv.ai' },
-      currentSub: 'sub-1',
-      missingScopes: [],
-    })
+    status.mockResolvedValue(
+      statusResult({
+        account: { email: 'ada@syv.ai' },
+        currentSub: 'sub-1',
+        missingScopes: [],
+      }),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_250)
@@ -340,12 +373,14 @@ describe('ConnectionsSection', () => {
   })
 
   it('treats a successful disconnected read as authoritative, not a read error', async () => {
-    let finishRead!: (value: { account: null; currentSub: null; missingScopes: string[] }) => void
+    let finishRead!: (value: ReturnType<typeof statusResult>) => void
     status.mockReturnValueOnce(new Promise((resolve) => (finishRead = resolve)))
     await render()
     const connect = screen.getByRole('button', { name: /^Connect$/ })
     expect(connect).toBeDisabled()
-    await act(async () => finishRead({ account: null, currentSub: null, missingScopes: [] }))
+    await act(async () =>
+      finishRead(statusResult({ account: null, currentSub: null, missingScopes: [] })),
+    )
     await waitFor(() => expect(connect).toBeEnabled())
     expect(status).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -353,7 +388,7 @@ describe('ConnectionsSection', () => {
   })
 
   it('keeps every account/client lifecycle change behind a successful draft flush', async () => {
-    status.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+    status.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
     await render()
     const unregister = registerBuffer(async () => {
       throw new Error('offline')
@@ -381,11 +416,13 @@ describe('ConnectionsSection', () => {
   it('unlinks the vault rather than revoking the account', async () => {
     // The two are different acts and the panel must not conflate them: another
     // vault may be using this account.
-    status.mockResolvedValue({
-      account: { email: 'ada@syv.ai' },
-      currentSub: 'sub-1',
-      missingScopes: [],
-    })
+    status.mockResolvedValue(
+      statusResult({
+        account: { email: 'ada@syv.ai' },
+        currentSub: 'sub-1',
+        missingScopes: [],
+      }),
+    )
     await render()
 
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
@@ -394,12 +431,14 @@ describe('ConnectionsSection', () => {
   })
 
   it('lets a vault whose grant Google refused forget it', async () => {
-    status.mockResolvedValue({
-      account: null,
-      currentSub: 'sub-1',
-      missingScopes: [],
-      needsReconnect: true,
-    })
+    status.mockResolvedValue(
+      statusResult({
+        account: null,
+        currentSub: 'sub-1',
+        missingScopes: [],
+        needsReconnect: true,
+      }),
+    )
     await render()
 
     await userEvent.click(
@@ -413,7 +452,9 @@ describe('ConnectionsSection', () => {
 describe('the OAuth client', () => {
   it('changes the future-connect client without disconnecting existing accounts', async () => {
     const user = userEvent.setup()
-    status.mockResolvedValue({ account: ADA, currentSub: ADA.sub, missingScopes: ['calendar'] })
+    status.mockResolvedValue(
+      statusResult({ account: ADA, currentSub: ADA.sub, missingScopes: ['calendar'] }),
+    )
     await render()
     expect(
       await screen.findByText(/Holi’s client, which accepts syv.ai accounts only/),
@@ -435,7 +476,7 @@ describe('the OAuth client', () => {
       }),
     )
     expect(disconnectVault).not.toHaveBeenCalled()
-    expect(await screen.findByText(ADA.email)).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: ADA.email })).toBeInTheDocument()
   })
 
   it('says a refusal in the form, and keeps what was typed', async () => {
@@ -472,4 +513,98 @@ it('drops unsaved OAuth client fields when the active vault changes', async () =
   expect(screen.getByLabelText('Client ID')).toHaveValue('')
   expect(screen.getByLabelText('Client secret')).toHaveValue('')
   expect(setClient).not.toHaveBeenCalled()
+})
+
+function SelectedAccount() {
+  const { currentSub } = useGoogleAccount()
+  return <output aria-label="Selected account">{currentSub}</output>
+}
+
+const memberStatus = (defaultSub: string | null, members = [ADA, WORK]) => ({
+  account: members.find((entry) => entry.sub === defaultSub) ?? null,
+  currentSub: defaultSub,
+  defaultSub,
+  needsReconnect: false,
+  missingScopes: [],
+  accounts: members.map((entry) => ({ ...entry, missingScopes: [] })),
+})
+
+it('uses B only after buffers and mutation finish, preserving both members', async () => {
+  status.mockResolvedValue(memberStatus(ADA.sub))
+  const mounted = await render()
+  rtlRender(
+    <Provider store={mounted.store}>
+      <SelectedAccount />
+    </Provider>,
+  )
+  await screen.findByText(WORK.email)
+  const row = screen.getByRole('group', { name: WORK.email })
+  let saved!: () => void
+  let mutated!: () => void
+  const unregister = registerBuffer(
+    () =>
+      new Promise<void>((resolve) => {
+        saved = resolve
+      }),
+  )
+  chooseAccountMock.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        mutated = resolve
+      }),
+  )
+  try {
+    await userEvent.click(within(row).getByRole('button', { name: 'Use account' }))
+    expect(screen.getByLabelText('Selected account')).toHaveTextContent(ADA.sub)
+    expect(chooseAccountMock).not.toHaveBeenCalled()
+    await act(async () => saved())
+    expect(chooseAccountMock).toHaveBeenCalledWith({ sub: WORK.sub })
+    expect(screen.getByLabelText('Selected account')).toHaveTextContent(ADA.sub)
+    status.mockResolvedValue(memberStatus(WORK.sub))
+    await act(async () => mutated())
+    await waitFor(() =>
+      expect(screen.getByLabelText('Selected account')).toHaveTextContent(WORK.sub),
+    )
+    expect(within(row).getByText('Default')).toBeInTheDocument()
+    expect(screen.getByText(ADA.email)).toBeInTheDocument()
+  } finally {
+    unregister()
+  }
+})
+
+it('blocks Use B on a failed buffer save', async () => {
+  status.mockResolvedValue(memberStatus(ADA.sub))
+  await render()
+  await screen.findByText(WORK.email)
+  const unregister = registerBuffer(async () => {
+    throw new Error('offline')
+  })
+  try {
+    const row = screen.getByRole('group', { name: WORK.email })
+    await userEvent.click(within(row).getByRole('button', { name: 'Use account' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(chooseAccountMock).not.toHaveBeenCalled()
+    expect(screen.getByText(/Mail and Calendar, as/)).toHaveTextContent(ADA.email)
+    expect(screen.getByText('Default')).toBeInTheDocument()
+  } finally {
+    unregister()
+  }
+})
+
+it('disconnects just A without promoting B and keeps additive consent accessible', async () => {
+  status.mockResolvedValue(memberStatus(ADA.sub))
+  await render()
+  await screen.findByText(WORK.email)
+  expect(screen.getByRole('button', { name: 'Add account' })).toBeEnabled()
+  disconnectVault.mockImplementationOnce(async () => {
+    status.mockResolvedValue(memberStatus(null, [WORK]))
+    return { ok: true }
+  })
+  await userEvent.click(screen.getByRole('button', { name: `Disconnect ${ADA.email}` }))
+  await waitFor(() => expect(disconnectVault).toHaveBeenCalledWith({ sub: ADA.sub }))
+  await waitFor(() => expect(screen.queryByText(ADA.email)).not.toBeInTheDocument())
+  expect(screen.getByText(WORK.email)).toBeInTheDocument()
+  expect(screen.queryByText('Default')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Add account' }))
+  await waitFor(() => expect(connect).toHaveBeenCalledWith('syv-ai/vault'))
 })
