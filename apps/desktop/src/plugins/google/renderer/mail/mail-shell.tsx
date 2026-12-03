@@ -407,7 +407,7 @@ function MailAccountShell({
       const expectedRemote = remote
       const expectedAccount = currentSub
       void mail
-        .call((r) => googleCap.drafts(r))
+        .call((r) => googleCap.drafts(r, { expectedAccountSub: currentSub ?? undefined }))
         .then((drafts) => {
           if (
             request !== continueRef.current ||
