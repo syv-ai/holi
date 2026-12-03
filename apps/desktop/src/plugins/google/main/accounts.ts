@@ -409,7 +409,14 @@ export async function createGoogleAccounts(
     const id = requestedId ?? (await deps.vaults.subFor(remote)) ?? undefined
     if (id === undefined) {
       const record = (await deps.vaults.all())[remote]
-      if (!record || record.accounts.length === 0) await deps.vaults.unlinkVault(remote)
+      if (!record || record.accounts.length === 0) {
+        await deps.vaults.unlinkVault(remote)
+      } else if (record.defaultSub !== null) {
+        // The default may have expired and disappeared from the live map while
+        // its reconnect marker remains. Forget that stale selection without
+        // disturbing other accounts still linked to this vault.
+        await deps.vaults.unlinkConnection(remote, record.defaultSub)
+      }
       return
     }
     const previous = connections.get(id)
