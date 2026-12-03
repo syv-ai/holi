@@ -17,12 +17,11 @@ function protocol() {
     const consentRoot = `${identity.root}/context-${serial}/vault`
     const folderPrompt = 'Trust this folder? 1. Trust and continue 2. Quit'
     const hooksPrompt =
-      "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
+      "Hooks need review <count> hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip"
     const folderOffset = Buffer.byteLength(folderPrompt)
-    const renderedHooksPrompt = hooksPrompt.replace(
-      'Hooks need review',
-      'Hooks \x1b[2;10Heed review',
-    )
+    const renderedHooksPrompt = hooksPrompt
+      .replace('<count> hooks are new or changed', '2 hooks are new or changed')
+      .replace('Hooks need review', 'Hooks \x1b[2;10Heed review')
     const hooksOffset = folderOffset + Buffer.byteLength(renderedHooksPrompt)
     const raw = Buffer.from(
       `${folderPrompt}${renderedHooksPrompt}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
