@@ -54,7 +54,7 @@ export function SettingsGroup({
       <header className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <h2 className="text-sm font-semibold">{title}</h2>
-          {description ? <p className="text-muted-foreground text-sm">{description}</p> : null}
+          {description ? <p className="type-label">{description}</p> : null}
         </div>
         {action ? <div className="shrink-0">{action}</div> : null}
       </header>

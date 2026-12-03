@@ -1193,7 +1193,7 @@ function DocumentEditor({
               onChange={(value) => editBatchItem(item.id, value)}
             />
             {!item.valid ? (
-              <span role="status" className="text-sm text-muted-foreground">
+              <span role="status" className="type-label">
                 Target changed; reselect
               </span>
             ) : null}
@@ -1224,7 +1224,7 @@ function DocumentEditor({
         </p>
       ) : null}
       {batchSubmitting ? (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           Submitting batch…
         </p>
       ) : null}

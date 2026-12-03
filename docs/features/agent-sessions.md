@@ -464,8 +464,9 @@ place as MonoCode's does:
   whose tooltip says what it waits on, a dashed card, and pinned in a **Needs you** group above
   the rest.
 - **Working**: a turn is in flight. The house spinner, still under reduced motion, and "Working".
-- **Done**: a turn ended after the row was last opened. A check before the age, until the row is
-  opened; the open row is never done. A run's end is recorded with it; a live session's is noted when this window sees it stop working (MonoCode's unseen-finished rule).
+- **Done**: a turn ended after the row was last opened. A success-coloured check before the age,
+  until the row is opened; a turn that ends on the open row shows it too, until you leave the row
+  (unless you marked it unread). A run's end is recorded with it; a live session's is noted when this window sees it stop working (MonoCode's unseen-finished rule).
   When each row was last opened is this machine's (`holi.agents.sessions.seen`), and a turn that
   ended before it began keeping track is not news.
 

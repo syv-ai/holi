@@ -48,7 +48,7 @@ function RepoSizeRow({ remote }: { remote: string }) {
       description={`GitHub recommends keeping a repository under ${formatRepoSize(REPO_SIZE_LIMIT_KB)}. It updates the size on its own schedule.`}
     >
       {sizeKb === null || percent === null ? (
-        <span className="text-muted-foreground text-sm">Asking GitHub…</span>
+        <span className="type-label">Asking GitHub…</span>
       ) : (
         <div className="flex w-full max-w-56 flex-col items-end gap-1.5">
           <div className="flex items-center gap-2">
@@ -56,7 +56,7 @@ function RepoSizeRow({ remote }: { remote: string }) {
             {percent >= 60 ? (
               <Badge variant={percent >= 90 ? 'destructive' : 'warning'}>{percent}%</Badge>
             ) : (
-              <span className="text-muted-foreground text-xs tabular-nums">{percent}%</span>
+              <span className="type-caption tabular-nums">{percent}%</span>
             )}
           </div>
           <Progress

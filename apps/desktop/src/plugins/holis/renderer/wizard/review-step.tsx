@@ -9,7 +9,7 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
   return (
     <FramePanel>
       <div className="flex items-start gap-4">
-        <span className="w-28 shrink-0 text-xs text-muted-foreground">{label}</span>
+        <span className="w-28 shrink-0 type-caption">{label}</span>
         <div className="min-w-0 flex-1 text-sm break-words">{children}</div>
       </div>
     </FramePanel>
@@ -31,7 +31,7 @@ export function ReviewStep({
         <PixelPersona name={draft.mascot} color={draft.color} crop="full" />
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-sm font-medium">{name}</span>
-          <span className="truncate text-xs text-muted-foreground">
+          <span className="truncate type-caption">
             {draft.description.trim() === '' ? 'No description' : draft.description.trim()}
           </span>
         </div>
@@ -65,7 +65,7 @@ export function ReviewStep({
           </Line>
         )}
       </Frame>
-      <p className="text-xs text-pretty text-muted-foreground">
+      <p className="type-caption text-pretty">
         Creating writes its folder to the vault. Then you approve it on this machine: until you do,
         nothing runs.
       </p>

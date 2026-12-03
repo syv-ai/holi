@@ -149,7 +149,7 @@ export function AppsView({
           title={inArchive ? 'Archived apps' : 'Apps'}
           badge={
             apps.length > 0 ? (
-              <span className="text-muted-foreground text-xs tabular-nums">{apps.length}</span>
+              <span className="type-caption tabular-nums">{apps.length}</span>
             ) : undefined
           }
         />

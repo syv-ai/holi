@@ -423,9 +423,9 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   const unread = within(unreadRow).getByText('Jane Doe')
   const unreadDate = unreadRow.querySelector('.tabular-nums')
   expect(unread).toHaveClass('text-foreground')
-  expect(unreadDate).toHaveClass('text-muted-foreground')
+  expect(unreadDate).toHaveClass('type-caption')
   expect(within(unreadRow).getByText('Q2 budget')).toHaveClass('text-foreground')
-  expect(within(unreadRow).getByText('Numbers attached')).toHaveClass('text-muted-foreground')
+  expect(within(unreadRow).getByText('Numbers attached')).toHaveClass('type-caption')
   expect(within(readRow).getByText('Jane Doe')).toHaveClass('text-foreground')
   expect(within(readRow).getByText('Filed report')).toHaveClass('text-foreground')
   expect(unreadRow.className).toContain('hover:bg-accent/60')
@@ -436,12 +436,10 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
   const draftList = await screen.findByRole('list', { name: 'Drafts' })
   const draftRow = within(draftList).getByRole('listitem')
-  expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('text-foreground')
-  expect(draftRow.querySelector('.tabular-nums')).toHaveClass('text-muted-foreground')
+  expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('type-body')
+  expect(draftRow.querySelector('.tabular-nums')).toHaveClass('type-caption')
   expect(within(draftRow).getByText('Compiler notes')).toHaveClass('text-foreground')
-  expect(within(draftRow).getByText('Still working on the draft')).toHaveClass(
-    'text-muted-foreground',
-  )
+  expect(within(draftRow).getByText('Still working on the draft')).toHaveClass('type-caption')
   expect(
     [...draftRow.querySelectorAll('*')].some((node) =>
       [...node.classList].some((name) => /^opacity-\d+$/.test(name)),

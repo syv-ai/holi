@@ -51,7 +51,7 @@ function when(iso: string): string {
 
 function Quote({ text }: { text: string }) {
   return (
-    <blockquote className="text-muted-foreground border-l-2 ps-2 text-xs line-clamp-3 whitespace-pre-wrap">
+    <blockquote className="type-caption border-l-2 ps-2 line-clamp-3 whitespace-pre-wrap">
       {text}
     </blockquote>
   )
@@ -64,10 +64,7 @@ function Comment({ comment }: { comment: CommentThread['comments'][number] }) {
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-sm font-medium">{commentByline(comment)}</span>
-          <time
-            dateTime={comment.at}
-            className="text-muted-foreground shrink-0 text-xs tabular-nums"
-          >
+          <time dateTime={comment.at} className="type-caption shrink-0 tabular-nums">
             {when(comment.at)}
           </time>
         </div>
@@ -137,7 +134,7 @@ function Thread({
             ))}
           </ul>
           {resolved && thread.status !== null ? (
-            <p className="text-muted-foreground text-xs">Resolved by {thread.status.by}</p>
+            <p className="type-caption">Resolved by {thread.status.by}</p>
           ) : null}
           {replying ? (
             <CommentField

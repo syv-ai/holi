@@ -6,7 +6,7 @@
 //   layer direction ......... eslint-plugin-boundaries (element-types, below)
 //   Radix / Base UI ......... only components/ui
 //   native form elements .... only components/ui
-//   motion, type, colour,
+//   motion, type, type roles, ink fades, colour,
 //   title= .................. no-restricted-syntax selectors (below)
 //   styling contracts ....... @shadcn/lint, policy in design-system.lint.json
 //   plugin seam ............. no-restricted-imports (below)
@@ -117,6 +117,33 @@ const typeRules = [
   { selector: `TemplateElement[value.raw=/${TYPE_BODY}/]`, message: typeMessage },
 ]
 
+// Hand-assembled type: a role's size and ink (or a heading's size and weight) spelled
+// out in one class string. The roles in index.css (`type-caption`, `type-label`,
+// `type-body`, `type-eyebrow`, `type-heading`, `type-title`) are how text stays on six
+// looks instead of a dozen near-identical ones. Only unprefixed classes count (a
+// `hover:text-foreground` is state, not type), and size plus weight with no ink passes:
+// that text takes its colour from the control it sits in, which a role would override.
+// `\\x2f` is `/`: a selector's regex cannot hold the slash itself.
+const ROLE_SIZE_INK =
+  '(?=[\\s\\S]*(?:^|\\s)text-(?:xs|sm)(?:\\s|$))(?=[\\s\\S]*(?:^|\\s)text-(?:muted-)?foreground(?:\\s|$))'
+const ROLE_SIZE_WEIGHT =
+  '(?=[\\s\\S]*(?:^|\\s)text-(?:base|lg)(?:\\s|$))(?=[\\s\\S]*(?:^|\\s)font-semibold(?:\\s|$))'
+const HAND_TYPE = `^(?:${ROLE_SIZE_INK}|${ROLE_SIZE_WEIGHT})`
+const handTypeMessage =
+  'hand-assembled type (text-xs text-muted-foreground, text-base font-semibold). Use a type role from index.css: type-caption, type-label, type-body, type-eyebrow, type-heading or type-title. A weight beside a role is emphasis (type-body font-medium); a colour beside one is a row that colours itself.'
+// An opacity fade on a text colour. Every ink tier is a token (`text-foreground`,
+// `text-muted-foreground`), so contrast is checked once, in both themes; a fade is a
+// tier nobody checked. A size with a line height (`text-sm/6`) is not a colour.
+const INK_FADE = '(?:^|[\\s:])text-(?!(?:xs|sm|base|lg|nav|[0-9]*xl)\\x2f)[a-z]+(?:-[a-z]+)*\\x2f'
+const inkFadeMessage =
+  'an opacity fade on text colour (text-foreground/70, text-muted-foreground/50). Use the ink token for the tier (text-foreground, text-muted-foreground), so contrast holds in both themes.'
+const textRules = [
+  { selector: `Literal[value=/${HAND_TYPE}/]`, message: handTypeMessage },
+  { selector: `TemplateElement[value.raw=/${HAND_TYPE}/]`, message: handTypeMessage },
+  { selector: `Literal[value=/${INK_FADE}/]`, message: inkFadeMessage },
+  { selector: `TemplateElement[value.raw=/${INK_FADE}/]`, message: inkFadeMessage },
+]
+
 // Native `title=""` on a DOM element (lowercase tag) is a browser tooltip. Component
 // `title` PROPS (uppercase names, e.g. <SidePanel title=…>) are not matched. A
 // disabled trigger — where the tooltip never fires — is the one exception;
@@ -141,7 +168,7 @@ const menuIconRule = {
 
 // One list, composed once. Flat config replaces a rule's options wholesale per
 // block, so a second copy of this list would drift.
-const GATE = [...colourRules, ...motionRules, titleRule, ...typeRules, menuIconRule]
+const GATE = [...colourRules, ...motionRules, titleRule, ...typeRules, ...textRules, menuIconRule]
 
 // ---------------------------------------------------------------------------
 // Layers (docs/renderer.md). Direction only goes down this table.

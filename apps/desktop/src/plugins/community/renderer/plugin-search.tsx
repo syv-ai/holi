@@ -133,20 +133,18 @@ export function PluginSearch({
                       >
                         {c.plugin?.name ?? c.repo}
                         {c.plugin !== null && (
-                          <span className="ml-1.5 font-mono text-xs break-all text-muted-foreground">
+                          <span className="ml-1.5 font-mono type-caption break-all">
                             {c.path === '' ? c.repo : `${c.repo}/${c.path}`}
                           </span>
                         )}
                       </span>
                       {installable && (
-                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                          {c.latest}
-                        </span>
+                        <span className="shrink-0 type-caption tabular-nums">{c.latest}</span>
                       )}
                     </span>
                     {/* Wrapped, never truncated: a problem is the reason this
                         repository cannot be installed. */}
-                    <span className="w-full text-xs text-pretty break-words text-muted-foreground">
+                    <span className="w-full type-caption text-pretty break-words">
                       {c.problem ?? (c.plugin?.description || c.description)}
                     </span>
                   </CommandItem>
@@ -169,10 +167,7 @@ function Note({
   className?: string
 }): React.JSX.Element {
   return (
-    <p
-      role={role}
-      className={cn('px-2.5 py-2 text-xs text-pretty break-words text-muted-foreground', className)}
-    >
+    <p role={role} className={cn('px-2.5 py-2 type-caption text-pretty break-words', className)}>
       {children}
     </p>
   )

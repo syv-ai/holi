@@ -12,6 +12,7 @@ import {
   type SettingsFragment,
 } from '../../../../main/plugin-api'
 import { hookScript, mergeClaudeSettings } from './settings'
+import { SCRATCHPAD_GUIDANCE_HOOK } from '../scratchpad-guidance'
 
 const folder = seedFolder(
   import.meta.glob(['./vault/**', '!**/.DS_Store'], {
@@ -182,6 +183,8 @@ const AGENT_SETTINGS: SettingsFragment = {
     // one to a session that has not had a turn yet. The turn's start says it
     // again, which covers a script older than this entry.
     { event: 'SessionStart', script: 'turn-signal', args: ['session'] },
+    // Inline so existing vaults receive this without updating shipped hooks.
+    { event: 'SessionStart', command: SCRATCHPAD_GUIDANCE_HOOK },
     // `.holi/memory/index.md` is regenerated on every commit, so an edit to it is
     // always lost. Refused up front, with the reason.
     { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit', script: 'memory-index-guard' },
