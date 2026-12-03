@@ -12,7 +12,7 @@ import { producerCommandFailure, runProducerCommand } from '../../../scripts/pro
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const repository = resolve(desktop, '../../..')
+const repository = resolve(desktop, '../..')
 const nativeMain = join(desktop, 'scripts/agent-inbox-codex-native-main.ts')
 const helper = join(repository, 'scripts/pi-native-tui-process.mjs')
 const release = '@openai/codex@0.166.0'
