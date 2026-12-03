@@ -1,5 +1,7 @@
 import { act, render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
+import { getDefaultStore } from 'jotai'
+import { activeRemoteAtom } from '@/plugin-api'
 import { StrictMode, useCallback, useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import {
@@ -102,6 +104,7 @@ function card(options: { connected?: boolean; initial?: EventDraft; strict?: boo
 }
 const ready = async () => waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled())
 beforeEach(() => {
+  getDefaultStore().set(activeRemoteAtom, identity.remote)
   localStorage.clear()
   for (const mock of Object.values(cap)) mock.mockReset()
   toastError.mockReset()
