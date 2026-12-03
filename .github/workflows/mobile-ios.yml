@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: boat
     outputs:
       run: ${{ steps.detect.outputs.run }}
     steps:
@@ -39,7 +39,7 @@ jobs:
     name: Unsigned NativeScript simulator
     needs: changes
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: boat
     timeout-minutes: 10
     env:
       LANG: en_US.UTF-8

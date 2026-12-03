@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   reconcile:
-    runs-on: ubuntu-24.04
+    runs-on: boat
     steps:
       - name: Reconcile the dev release issue
         env:

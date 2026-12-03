@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   version:
-    runs-on: ubuntu-24.04
+    runs-on: boat
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       exists: ${{ steps.version.outputs.exists }}
@@ -88,7 +88,7 @@ jobs:
   build-linux:
     needs: version
     if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
-    runs-on: ubuntu-24.04
+    runs-on: boat
     steps:
       - uses: actions/checkout@v5
 
@@ -195,7 +195,7 @@ jobs:
     # tries again on the next one.
     needs: build-prerelease-mac
     if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
-    runs-on: ubuntu-24.04
+    runs-on: boat
     permissions:
       contents: write
     steps:
@@ -291,7 +291,7 @@ jobs:
     concurrency:
       group: stable-${{ needs.version.outputs.tag }}
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: boat
     permissions:
       contents: write
     steps:

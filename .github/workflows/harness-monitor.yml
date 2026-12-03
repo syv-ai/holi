@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   discover:
-    runs-on: ubuntu-24.04
+    runs-on: boat
     outputs:
       report: ${{ steps.discovery.outputs.report }}
     steps:
@@ -39,7 +39,7 @@ jobs:
 
   pi-compatibility:
     needs: discover
-    runs-on: ubuntu-24.04
+    runs-on: boat
     outputs:
       cli: ${{ steps.cli.outputs.result }}
       consumer: ${{ steps.consumer.outputs.result }}
@@ -135,7 +135,7 @@ jobs:
 
   codex-check:
     needs: discover
-    runs-on: ubuntu-24.04
+    runs-on: boat
     permissions:
       contents: read
     steps:
@@ -183,7 +183,7 @@ jobs:
 
   claude-check:
     needs: discover
-    runs-on: ubuntu-24.04
+    runs-on: boat
     permissions:
       contents: read
     steps:
@@ -226,7 +226,7 @@ jobs:
   report:
     needs: [discover, codex-check, claude-check, pi-compatibility]
     if: always() && needs.discover.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: boat
     permissions:
       contents: read
       issues: write
