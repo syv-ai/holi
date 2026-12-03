@@ -300,14 +300,14 @@ Gotchas of a fresh checkout or worktree that no file states.
   from the branch you are on. Have it `git reset --hard <your commit>` first, and bring its
   work back with `git cherry-pick`.
 - Holi edits the stock files in place, and `shadcn add` would overwrite those edits if
-  you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section`, `ghost-destructive` and sizes `row`, `field`, `inline`, `media` (document image sizing); `DialogContent`, `PopoverContent`, `HoverCardContent` variant `flush`;
-  `DialogContent` `size` (the width of a dialog chosen at runtime, and `tall`, a palette's fixed height that `CommandDialog`'s `size` and `CommandList` fill); `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents) and `DropdownMenuContent` `size="roomy"` (a short menu of plain choices with room around each row, the mail header's mailbox); the destructive `ContextMenuItem` and `DropdownMenuItem` on the neutral focus fill, not a red tint; `FileType`'s `deck`
+  you let it. Added on purpose: `Button` variants `text`, `quiet`, `dashed`, `section`, `ghost-destructive` and sizes `row`, `field`, `inline`, `media` (document image sizing); `PopoverContent`, `HoverCardContent` variant `flush`;
+  the dialog's one shape (`docs/ui-system.md`, Dialogs and popovers): `DialogContent` `size` `sm` to `nav` capped to the window, `media`, and `tall` (a palette's fixed height that `CommandDialog`'s `size` and `CommandList` fill), with the padding on its parts; the ✕ in `DialogHeader` beside its `actions`; the scrolling `DialogBody`; `DialogFooter` flush and end-aligned with its `start` and `status` slots, as `AlertDialogFooter` is; one `AlertDialogContent` width; `type-title` on the dialog titles and `type-heading` on `PopoverTitle`; `AlertDialogCancel` `ghost`; `DropdownMenuContent` and `DropdownMenuSubContent` `size="wide"` (a menu as wide as its items, a book's contents) and `DropdownMenuContent` `size="roomy"` (a short menu of plain choices with room around each row, the mail header's mailbox); the destructive `ContextMenuItem` and `DropdownMenuItem` on the neutral focus fill, not a red tint; `FileType`'s `deck`
   extension (a community plugin's presentation), its default `icon` variant (VS Code's Material Icon
   Theme icons, `file-type-icons.ts`) and its `open` folder; `SidebarGroupAction` `placement="inline"`
   (a row of header actions) and its brand colour while `aria-pressed`;
   `SidebarMenuButton` variant `fill` and size `rail` (muted, growing under the pointer);
   `SidebarMenuBadge` `placement="rail"` (a brand count on the icon's corner); `SidebarGroupLabel`
-  variant `eyebrow`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour);
+  variant `eyebrow`; `Avatar` `shape="square"`; `Badge` `hue` (a task label's categorical colour) and its roomier sizes (a step more padding and height, nothing under `text-xs`);
   `TooltipProvider`'s 700ms open delay and 300ms skip window (stock opens at once);
   `TabsTrigger` variant `tab` with `bg-muted/40` combine-preview tint; `TabsEntry` sizes `tab` (as wide as its label, 112 to 240px), `tab-group`, `tab-wide` own strip widths; `Toggle` size `icon`; `InputGroupTextarea` size `line` (one line that grows with its text); `ResizableHandle` variant `grip` (its line darkens to `ring`, never the accent)
   and `ResizablePanelGroup` `animateFirst`; `PanelSeparator` variant `line`;
@@ -319,7 +319,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   theme's `--divider`, muted) set on its root and read by the time grid, month and resource
   views; its create selection as a brand fill without an outline (`EVENT_CALENDAR_SLOT_DRAFT`),
   the time grid's hover mark on empty time, and the time grid drawing `selection.slot` as it
-  draws the drag draft; `PopoverContent` `size="calendar"` (the event card);
+  draws the drag draft; `PopoverContent` `size` (`sm` to `2xl`, `fit`, `trigger`, and `calendar`, the event card);
   `InputGroup` `size="wrap"` (a field that grows with a row of chips). `git log -p -- apps/desktop/src/renderer/src/components` shows
   each. Need a look a stock component lacks? Add a variant there, never a className at
   the call site (`@shadcn/lint`'s `no-restyle`).

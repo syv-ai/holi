@@ -36,7 +36,6 @@ function CommandDialog({
   description = "Search for a command to run...",
   children,
   className,
-  showCloseButton = false,
   onEscapeKeyDown,
   size,
   ...props
@@ -44,7 +43,6 @@ function CommandDialog({
   title?: string
   description?: string
   className?: string
-  showCloseButton?: boolean
   onEscapeKeyDown?: React.ComponentProps<typeof DialogContent>['onEscapeKeyDown']
   /** Holi: `tall` sits centred at a fixed height its list fills, so the
    *  palette does not jump as results filter. */
@@ -52,18 +50,14 @@ function CommandDialog({
 }) {
   return (
     <Dialog {...props}>
-      <DialogHeader className="sr-only">
+      {/* Holi: a palette closes on Esc and has no ✕. */}
+      <DialogHeader className="sr-only" showCloseButton={false}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogContent
         size={size}
-        className={cn(
-          size !== "tall" && "top-1/3 translate-y-0",
-          "overflow-hidden rounded-xl! p-0",
-          className
-        )}
-        showCloseButton={showCloseButton}
+        className={cn(size !== "tall" && "top-1/3 translate-y-0", className)}
         onEscapeKeyDown={onEscapeKeyDown}
       >
         {children}

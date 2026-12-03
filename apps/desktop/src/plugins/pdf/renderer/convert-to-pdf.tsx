@@ -8,7 +8,7 @@ import { pdfCap, readNoteText } from './pdf-cap'
 import { FieldWidget } from './field-widget'
 import { metaFromValues, missingRequired, fieldValuesFor } from '../shared/pdf-fields'
 import { Button } from '@/components/ui/button'
-import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import {
   Select,
@@ -181,7 +181,7 @@ export function ConvertToPdf({
             Converted <span className="font-mono text-foreground">{name}</span>
           </DialogTitle>
         </DialogHeader>
-        <div className="flex min-w-0 flex-col gap-4">
+        <DialogBody>
           <div
             role="status"
             data-convert-warnings
@@ -199,9 +199,9 @@ export function ConvertToPdf({
               </ul>
             </div>
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
-          <Button size="sm" data-convert-done onClick={onClose}>
+          <Button data-convert-done onClick={onClose}>
             Done
           </Button>
         </DialogFooter>
@@ -216,8 +216,7 @@ export function ConvertToPdf({
           Convert <span className="font-mono text-foreground">{name}</span> to PDF
         </DialogTitle>
       </DialogHeader>
-
-      <div className="flex min-w-0 flex-col gap-4">
+      <DialogBody>
         {templates === null && error === null && (
           <div role="status" aria-label="Loading templates" className="flex flex-col gap-1">
             <span className="block h-3.5 w-16 rounded-md motion-shimmer" />
@@ -303,24 +302,20 @@ export function ConvertToPdf({
               </LabelledField>
             )
           })}
-
-        {error !== null && (
-          <p role="alert" className="text-xs text-pretty break-words text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-
-      <DialogFooter>
-        <Button variant="ghost" size="sm" onClick={onClose}>
+      </DialogBody>
+      <DialogFooter
+        status={
+          error !== null && (
+            <p role="alert" className="text-xs text-pretty break-words text-destructive">
+              {error}
+            </p>
+          )
+        }
+      >
+        <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button
-          size="sm"
-          data-convert-confirm
-          disabled={busy || slug === ''}
-          onClick={() => void convert()}
-        >
+        <Button data-convert-confirm disabled={busy || slug === ''} onClick={() => void convert()}>
           {busy ? 'Converting…' : 'Convert'}
         </Button>
       </DialogFooter>

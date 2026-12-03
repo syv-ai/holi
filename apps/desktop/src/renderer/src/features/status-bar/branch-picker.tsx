@@ -242,13 +242,7 @@ export function BranchPicker({ trigger }: { trigger: ReactNode }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent
-        align="start"
-        side="top"
-        variant="flush"
-        className="w-72"
-        aria-label="Switch branch"
-      >
+      <PopoverContent align="start" side="top" variant="flush" aria-label="Switch branch">
         {refusal === null ? null : (
           <div className="p-1 pb-0">
             <Alert variant="destructive">

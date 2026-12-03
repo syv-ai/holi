@@ -63,7 +63,6 @@ export function TerminalContextChips({
         <TooltipTrigger asChild>
           <Badge
             variant="secondary"
-            size="lg"
             role="button"
             tabIndex={0}
             aria-label={`Copy ${cwd}`}
@@ -88,7 +87,6 @@ export function TerminalContextChips({
         <>
           <Badge
             variant="secondary"
-            size="lg"
             className="text-muted-foreground min-w-0 font-mono font-normal"
           >
             <GitBranchIcon aria-hidden />
@@ -97,7 +95,6 @@ export function TerminalContextChips({
           {git.files === 0 ? null : (
             <Badge
               variant="secondary"
-              size="lg"
               aria-label={changesLabel(git)}
               className="text-muted-foreground font-mono font-normal tabular-nums"
             >
