@@ -1164,9 +1164,11 @@ async function verifyTableViews({
     join(vault, 'notes/Clipboard.md'),
     primary.replace(caption, 'Other **portable** caption.'),
   )
-  await js('window.captionFixture.split(true); return true')
+  await js(
+    `await window.captionFixture.openPaths(${JSON.stringify(path)}, 'notes/Clipboard.md'); window.captionFixture.split(true); return true`,
+  )
   await wait(
-    `document.querySelector('[data-pane="secondary"] figcaption strong')?.textContent === 'portable'`,
+    `document.querySelector('[data-pane="secondary"] table') && document.querySelector('[data-pane="secondary"] figcaption')?.textContent === 'Other portable caption.'`,
     'second captioned table mounted',
   )
   await click('[data-pane="secondary"] td p')
