@@ -265,11 +265,13 @@ export interface GitRepo {
    * `path` follows a file through renames; a `folder` is every commit under it,
    * which `--follow` (one file only) cannot walk. */
   log(opts?: { path?: string; folder?: boolean; limit?: number }): Promise<Commit[]>
-  /** Bounded reachable commit/path changes between exact endpoints. */
+  /** Bounded local-only commit/path changes between exact endpoints, excluding
+   * changes covered by the same path’s seen revision. All proofs share the traversal budget. */
   revisionChanges(
     from: string,
     to: string,
     path: string,
+    seen?: ReadonlyMap<string, string>,
   ): Promise<{
     complete: boolean
     reason: 'ok' | 'history-unavailable' | 'limit'
@@ -1140,7 +1142,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return (birth === -1 ? commits : commits.slice(0, birth + 1)).map((c) => c.commit)
   }
 
-  async function revisionChanges(from: string, to: string, path: string) {
+  async function revisionChanges(
+    from: string,
+    to: string,
+    path: string,
+    seen?: ReadonlyMap<string, string>,
+  ) {
     const incomplete = (reason: 'history-unavailable' | 'limit') => ({
       complete: false,
       reason,
@@ -1194,7 +1201,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       if (!list.ok) return incomplete('history-unavailable')
       const commits = list.stdout.split(/\r?\n/).filter(Boolean)
       if (commits.length > 200) return incomplete('limit')
+      const validCheckpoints = new Set<string>()
       const changes: { sha: string; path: string }[] = []
+      let changedPathCount = 0
+      const proofs = new Map<string, boolean>()
       const baseArgs = [
         'diff-tree',
         '--no-commit-id',
@@ -1235,8 +1245,31 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           changedPaths.add(changed)
         }
         for (const changed of changedPaths) {
+          // Seen paths still count towards the work bound, even when omitted.
+          if (++changedPathCount > 2000) return incomplete('limit')
+          const checkpoint = seen?.get(changed)
+          if (checkpoint !== undefined) {
+            // Validate only checkpoints relevant to this scope and range. A stale
+            // checkpoint elsewhere must not make an unrelated query unavailable.
+            if (!validCheckpoints.has(checkpoint)) {
+              if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(checkpoint))
+                return incomplete('history-unavailable')
+              const exists = await git(['cat-file', '-e', `${checkpoint}^{commit}`])
+              if (!exists.ok) return incomplete('history-unavailable')
+              const ancestry = await git(['merge-base', '--is-ancestor', checkpoint, to])
+              if (!ancestry.ok) return incomplete('history-unavailable')
+              validCheckpoints.add(checkpoint)
+            }
+            let covered = proofs.get(`${sha}\\0${checkpoint}`)
+            if (covered === undefined) {
+              const proof = await git(['merge-base', '--is-ancestor', sha, checkpoint])
+              if (!proof.ok && proof.code !== 1) return incomplete('history-unavailable')
+              covered = proof.ok
+              proofs.set(`${sha}\\0${checkpoint}`, covered)
+            }
+            if (covered) continue
+          }
           changes.push({ sha, path: changed })
-          if (changes.length > 2000) return incomplete('limit')
         }
       }
       return { complete: true, reason: 'ok' as const, changes }

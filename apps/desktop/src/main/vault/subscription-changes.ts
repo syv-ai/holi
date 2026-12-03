@@ -23,6 +23,7 @@ export async function subscriptionChanges(args: {
   accountId: number | null
   current: () => boolean
   currentScope: () => Promise<SubscriptionScope | null>
+  seen?: ReadonlyMap<string, { seen: string; previous: string | null }>
 }) {
   const pending = {
     baseline: args.baseline,
@@ -59,7 +60,12 @@ export async function subscriptionChanges(args: {
   }
   let history: Awaited<ReturnType<GitRepo['revisionChanges']>>
   try {
-    history = await args.repo.revisionChanges(args.baseline, tip, args.path)
+    history = await args.repo.revisionChanges(
+      args.baseline,
+      tip,
+      args.path,
+      new Map([...(args.seen ?? [])].map(([path, checkpoint]) => [path, checkpoint.seen])),
+    )
   } catch {
     return { ...pending, tip, history: 'unavailable' as const }
   }
@@ -85,8 +91,6 @@ export async function subscriptionChanges(args: {
   // The last async observation is the saved scope. Everything after it is
   // synchronous, including provenance reads and the repository publication guard.
   const finalScope = await args.currentScope().catch(() => null)
-  // Revalidate exact paths after the final await; this synchronous publication
-  // segment has no opportunity for a symlink/case alias swap between check and return.
   const publishableChanges = safeChanges.filter(
     ({ path }) => exactPathSync(args.root, path) !== null,
   )
