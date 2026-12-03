@@ -44,16 +44,14 @@ export function TasksRail({ meeting }: { meeting: MeetingState }): React.JSX.Ele
   return (
     <section aria-label={TASKS_NAME} className="flex flex-col gap-2">
       <div className="flex items-center gap-2 ps-2">
-        <h2 className="text-xs font-medium text-muted-foreground">{TASKS_NAME}</h2>
-        {tasks.length > 0 && (
-          <span className="text-xs text-muted-foreground tabular-nums">{tasks.length}</span>
-        )}
+        <h2 className="type-eyebrow">{TASKS_NAME}</h2>
+        {tasks.length > 0 && <span className="type-caption tabular-nums">{tasks.length}</span>}
         <div className="ms-auto">
           <CustomRangeButton meeting={meeting} />
         </div>
       </div>
       {tasks.length === 0 ? (
-        <p className="px-2 text-sm text-muted-foreground">Send a topic to {agent} to start.</p>
+        <p className="px-2 type-label">Send a topic to {agent} to start.</p>
       ) : (
         <ul className="flex flex-col divide-y divide-divider">
           {tasks.map((c) => (

@@ -18,7 +18,7 @@ export function HolisInbox(): React.JSX.Element | null {
   if (asks.length === 0) return null
   return (
     <section aria-label="Holis asking for you" className="flex flex-col gap-2">
-      <h2 className="text-xs font-medium text-muted-foreground">Holis asking for you</h2>
+      <h2 className="type-eyebrow">Holis asking for you</h2>
       <div className="flex flex-col gap-1">
         {asks.map(({ holi, run }) => (
           <Button
@@ -28,7 +28,7 @@ export function HolisInbox(): React.JSX.Element | null {
             onClick={() => open(holi.id)}
           >
             <span className="flex w-full min-w-0 flex-col gap-1 rounded-lg border border-dashed border-foreground/25 bg-foreground/5 px-1 py-2">
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="flex min-w-0 items-center gap-1.5 type-caption">
                 <PixelPersona
                   name={holi.mascot ?? 'strategist'}
                   color={holi.color ?? DEFAULT_HOLI_COLOUR}
@@ -41,10 +41,10 @@ export function HolisInbox(): React.JSX.Element | null {
                     : relativeAge(new Date(run.report.at).getTime(), now)}
                 </span>
               </span>
-              <span className="line-clamp-2 text-sm font-semibold whitespace-normal text-foreground">
+              <span className="line-clamp-2 type-body font-semibold whitespace-normal">
                 {run.report?.text}
               </span>
-              <span className="truncate font-mono text-xs text-muted-foreground">{run.path}</span>
+              <span className="truncate font-mono type-caption">{run.path}</span>
             </span>
           </Button>
         ))}

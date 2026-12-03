@@ -1118,7 +1118,7 @@ export function FilesSection({
       {subscriptionData?.remote === files.remote &&
       subscriptionData.loading &&
       subscriptionData.scopes.length === 0 ? (
-        <div className="px-2 py-1 text-xs text-muted-foreground" role="status">
+        <div className="px-2 py-1 type-caption" role="status">
           Loading subscriptions…
         </div>
       ) : null}
@@ -1174,9 +1174,7 @@ export function FilesSection({
                 </div>
               ) : empty ? (
                 <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
-                  <p className="text-muted-foreground text-xs">
-                    No files yet. Drop some here, or start one.
-                  </p>
+                  <p className="type-caption">No files yet. Drop some here, or start one.</p>
                   <Button
                     variant="outline"
                     size="sm"
@@ -1245,7 +1243,7 @@ export function FilesSection({
                               <>
                                 {renameVim.vimFieldMode && (
                                   <span
-                                    className="text-xs text-muted-foreground"
+                                    className="type-caption"
                                     aria-label={`Vim ${renameVim.vimFieldMode} mode`}
                                   >
                                     {renameVim.vimFieldMode.toUpperCase()}

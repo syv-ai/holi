@@ -97,20 +97,20 @@ export function PreviewCard({
       <div className="flex min-w-0 flex-col gap-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <SiteMark icon={preview?.icon} />
-          <span className="text-muted-foreground truncate text-xs font-medium">
+          <span className="type-caption truncate font-medium">
             {preview?.siteName ?? hostOf(url)}
           </span>
         </div>
-        <span className="text-foreground line-clamp-2 text-sm font-semibold">{heading}</span>
+        <span className="type-body line-clamp-2 font-semibold">{heading}</span>
         {preview === null ? (
           <div className="flex flex-col gap-1.5" aria-hidden="true">
             <Skeleton className="h-3 w-full" />
             <Skeleton className="h-3 w-2/3" />
           </div>
         ) : preview.description !== undefined ? (
-          <p className="text-muted-foreground line-clamp-3 text-sm">{preview.description}</p>
+          <p className="type-label line-clamp-3">{preview.description}</p>
         ) : null}
-        <span className="text-muted-foreground flex min-w-0 items-start gap-1.5 text-xs">
+        <span className="type-caption flex min-w-0 items-start gap-1.5">
           <span className={cn('min-w-0', floating ? 'truncate' : 'break-all')}>
             {floating ? shownUrl(url) : url}
           </span>

@@ -311,7 +311,7 @@ export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
                 </span>
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate text-sm font-medium">{name}</span>
-                  <span className="text-muted-foreground truncate text-xs">@{viewer?.login}</span>
+                  <span className="type-caption truncate">@{viewer?.login}</span>
                 </div>
               </div>
               <MoreHorizontalIcon

@@ -166,8 +166,7 @@ const HtmlBlock = Node.create({
       'pre',
       {
         'data-html-block': '',
-        class:
-          'text-muted-foreground bg-muted rounded-md px-3 py-2 font-mono text-xs whitespace-pre-wrap',
+        class: 'type-caption bg-muted rounded-md px-3 py-2 font-mono whitespace-pre-wrap',
       },
       node.attrs.html,
     ]

@@ -27,7 +27,7 @@ function Part({
 }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="type-eyebrow">{label}</span>
       {children}
     </div>
   )
@@ -63,7 +63,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
         </DialogHeader>
         <div>
           <div className="flex flex-col gap-4">
-            <p className="text-sm text-muted-foreground">
+            <p className="type-label">
               {holi.status === 'changed'
                 ? 'What it does changed since you approved it here, by a pull or by an edit. Read it again.'
                 : 'It is a file in the vault, which anyone who can push can change. Approving runs what it says now; a change asks again.'}{' '}
@@ -101,7 +101,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
             >
               {holi.provider === 'pi' ? (
                 allow.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No rules configured.</p>
+                  <p className="type-label">No rules configured.</p>
                 ) : (
                   <p className="rounded-xl bg-foreground/[0.04] p-2.5 font-mono text-xs leading-relaxed">
                     {allow.map((r) => (
@@ -112,9 +112,7 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
                   </p>
                 )
               ) : allow.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Nothing: it asks before each action.
-                </p>
+                <p className="type-label">Nothing: it asks before each action.</p>
               ) : (
                 <p className="rounded-xl bg-foreground/[0.04] p-2.5 font-mono text-xs leading-relaxed">
                   {allow.map((r) => (

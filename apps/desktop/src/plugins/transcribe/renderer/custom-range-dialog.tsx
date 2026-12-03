@@ -63,7 +63,7 @@ function PresetRow({
   if (items.length === 0) return null
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="type-caption">{label}</span>
       <ToggleGroup
         type="single"
         variant="outline"
@@ -98,9 +98,7 @@ function PreviewLine({ segment }: { segment: Segment }): React.JSX.Element {
   return (
     <li className="flex min-w-0 items-baseline gap-2">
       <SpeakerBadge speaker={segment.speaker} />
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {clock(segment.start)}
-      </span>
+      <span className="shrink-0 type-caption tabular-nums">{clock(segment.start)}</span>
       <span className="min-w-0 truncate text-sm">{segment.text}</span>
     </li>
   )
@@ -222,10 +220,10 @@ function CustomRangeForm({
             className="flex flex-col gap-1 rounded-md bg-muted p-2"
           >
             {first === undefined || last === undefined ? (
-              <p className="text-sm text-muted-foreground">Nothing was said in this range.</p>
+              <p className="type-label">Nothing was said in this range.</p>
             ) : (
               <>
-                <p className="text-xs text-muted-foreground tabular-nums">
+                <p className="type-caption tabular-nums">
                   {lines.length === 1 ? '1 line' : `${lines.length} lines`}
                 </p>
                 <ul className="flex flex-col gap-1">

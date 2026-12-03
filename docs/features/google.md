@@ -57,8 +57,9 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   list's header carries Catch me up, Search, Refresh, the Gmail tab filter and
   Compose as icons; Search opens a field under it that wraps to show the whole
   query and sends Gmail's grammar on Enter. Every card has the same height: Gmail's
-  tab (a solid badge per tab) and the person's labels sit at the end of the preview
-  line, and a meeting invite has its own coloured icon. Right-clicking a card opens
+  tab (a solid badge per tab) and the person's labels (each in a colour that follows
+  from its name, as a task label's does) sit at the end of the preview line, and a
+  meeting invite has its own coloured icon. Right-clicking a card opens
   its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
   Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
   header keeps its subject as the view's title and Star,

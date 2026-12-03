@@ -109,9 +109,7 @@ export function CaptionLine({
         </span>
       )}
       <span className="flex min-w-0 items-baseline gap-2">
-        <span className="w-8 shrink-0 text-xs text-muted-foreground tabular-nums">
-          {clock(s.start)}
-        </span>
+        <span className="w-8 shrink-0 type-caption tabular-nums">{clock(s.start)}</span>
         {draft === null ? (
           // As wide as its words, so its hover stays on them and `edited`
           // follows the text rather than the row's far edge; never wider
@@ -154,7 +152,7 @@ export function CaptionLine({
           />
         )}
         {s.edited === true && draft === null && (
-          <span className="shrink-0 text-xs text-muted-foreground italic">edited</span>
+          <span className="shrink-0 type-caption italic">edited</span>
         )}
         {split && draft === null && (
           // Quiet until the line is hovered or focused: a boundary is rare.

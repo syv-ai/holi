@@ -49,9 +49,7 @@ function QuoteButton({ quote, onClick }: { quote: Quote; onClick: () => void }):
       onClick={onClick}
     >
       <SpeakerBadge speaker={quote.speaker} />
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {clock(quote.start)}
-      </span>
+      <span className="shrink-0 type-caption tabular-nums">{clock(quote.start)}</span>
       <span className="text-sm">“{quote.text}”</span>
     </Button>
   )
@@ -190,7 +188,7 @@ function TaskEditor({
   return (
     <div className="flex flex-col gap-4">
       {sent && (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-label">
           Sent to {sentTo}
           {card.kind === 'action' ? ' to do or prepare.' : ' to build.'}
         </p>
@@ -208,7 +206,7 @@ function TaskEditor({
       )}
       {card.quotes.length > 0 && (
         <div className="flex flex-col gap-1">
-          <h3 className="text-xs font-medium text-muted-foreground">What was said</h3>
+          <h3 className="type-eyebrow">What was said</h3>
           <ul aria-label="Quotes" className="flex flex-col gap-0.5">
             {card.quotes.map((q) => (
               <li key={q.i}>
