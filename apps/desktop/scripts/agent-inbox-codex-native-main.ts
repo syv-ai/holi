@@ -160,7 +160,8 @@ async function run() {
   })
   await contextSetup
   assert(context)
-  assert(!stopRequested, 'Native fixture cancelled during setup')
+  const ensureRunning = () => assert(!stopRequested, 'Native fixture cancelled')
+  ensureRunning()
   const readyContext = context
   assert(readyContext)
   const lease = () => Boolean(leaseActive && !cleanupWork && (!win || !win.isDestroyed()))
@@ -169,14 +170,18 @@ async function run() {
     { cols: 120, rows: 40, prompt: 'Reply with a short fixture acknowledgement.' },
     lease,
   )
+  ensureRunning()
   assert(started.ok, 'Codex session did not start')
   const sessionId = context.sessions.sessions()[0]?.id
   assert(sessionId, 'Production session id missing')
   const terminalId = context.sessions.terminalOf(sessionId)
   assert(terminalId, 'Production terminal missing')
   const deadline = Date.now() + 45000
-  while (Date.now() < deadline && !context.lifecycleAdmitted.some((entry) => entry.admitted))
+  while (Date.now() < deadline && !context.lifecycleAdmitted.some((entry) => entry.admitted)) {
+    ensureRunning()
     await pause(100)
+  }
+  ensureRunning()
   assert(
     context.lifecycleAdmitted.some((entry) => entry.admitted),
     'Native session start was not admitted',
@@ -184,8 +189,11 @@ async function run() {
   while (
     Date.now() < deadline &&
     !context.consumed.some((entry) => entry.kind === 'turn' && entry.admitted)
-  )
+  ) {
+    ensureRunning()
     await pause(100)
+  }
+  ensureRunning()
   assert(
     context.consumed.some((entry) => entry.kind === 'turn' && entry.admitted),
     'Native turn completion was not admitted',
@@ -194,6 +202,7 @@ async function run() {
   const activeRemote = context.snapshot().remote
   const vaultPath = join(context.snapshot().directory!, 'vault')
   const sessionIdForLease = sessionId
+  ensureRunning()
   win = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -362,15 +371,20 @@ async function run() {
       inputFailures.push(String(error))
     }
   })
+  ensureRunning()
   await win.loadFile(join(root, 'renderer.html'))
+  ensureRunning()
   const rendererDeadline = Date.now() + 12_000
   while (
     Date.now() < rendererDeadline &&
     !(await win.webContents.executeJavaScript(
       `window.smoke542?.state?.().sessions?.some((item) => item.id === ${JSON.stringify(sessionId)}) && window.smoke542?.state?.().terminals?.some((item) => item.id === ${JSON.stringify(terminalId)})`,
     ))
-  )
+  ) {
+    ensureRunning()
     await pause(80)
+  }
+  ensureRunning()
   assert(
     await win.webContents.executeJavaScript(
       `window.smoke542?.state?.().sessions?.some((item) => item.id === ${JSON.stringify(sessionId)}) && window.smoke542?.state?.().terminals?.some((item) => item.id === ${JSON.stringify(terminalId)})`,
@@ -389,9 +403,12 @@ async function run() {
   const waitFor = async (label: string, expression: string, timeout = 12_000) => {
     const until = Date.now() + timeout
     while (Date.now() < until) {
+      ensureRunning()
       if (await win!.webContents.executeJavaScript(expression)) return
+      ensureRunning()
       await pause(100)
     }
+    ensureRunning()
     throw new Error(`Timed out waiting for ${label}`)
   }
   const buttonBounds = async (label: string) => {
@@ -427,6 +444,7 @@ async function run() {
       clickCount: 1,
     })
   }
+  ensureRunning()
   win.webContents.debugger.attach('1.3')
   await waitFor('rendered inbox row', `document.body.innerText.includes('Native Codex review')`)
   mark('native-inbox-row-available-renderer-mounted')
@@ -517,11 +535,13 @@ async function run() {
   )
   await Promise.all([...inputWrites])
   const outputBefore = context.terminals.snapshot(terminalId).output.length
+  ensureRunning()
   await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
     type: 'char',
     text: 'x',
     unmodifiedText: 'x',
   })
+  ensureRunning()
   const inputDeadline = Date.now() + 5000
   while (
     Date.now() < inputDeadline &&
@@ -530,8 +550,11 @@ async function run() {
       .inputs.slice(terminalInputsBefore)
       .join('')
       .includes('x')
-  )
+  ) {
+    ensureRunning()
     await pause(50)
+  }
+  ensureRunning()
   assert(
     context.terminals
       .snapshot(terminalId)
@@ -539,12 +562,16 @@ async function run() {
       .join('')
       .includes('x'),
   )
+  ensureRunning()
   const outputDeadline = Date.now() + 5000
   while (
     Date.now() < outputDeadline &&
     !context.terminals.snapshot(terminalId).output.slice(outputBefore).includes('x')
-  )
+  ) {
+    ensureRunning()
     await pause(50)
+  }
+  ensureRunning()
   const nativeOutputAfter = context.terminals.snapshot(terminalId).output
   assert(nativeOutputAfter.length > outputBefore)
   assert(nativeOutputAfter.slice(outputBefore).includes('x'))
@@ -611,15 +638,7 @@ const stop = () => {
   stopping = true
   stopRequested = true
   leaseActive = false
-  void cleanup()
-    .then((settled) => {
-      if (!settled) process.exitCode = 1
-      app.quit()
-    })
-    .catch(() => {
-      process.exitCode = 1
-      app.quit()
-    })
+  void cleanup().catch(() => {})
 }
 process.on('SIGTERM', stop)
 process.on('SIGINT', stop)
@@ -647,7 +666,7 @@ void run()
   .finally(async () => {
     clearInterval(shutdownPoll)
     const settled = await cleanup().catch(() => false)
-    result = { ...result, owners, ok: Boolean(result.ok && settled) }
+    result = { ...result, owners, ok: Boolean(result.ok && settled && !stopRequested) }
     try {
       await persist('result.json', result)
     } catch {

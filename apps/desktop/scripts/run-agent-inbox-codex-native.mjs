@@ -51,6 +51,31 @@ function boundedLog(path) {
   }
 }
 
+async function proveElectronAbsent(pid) {
+  const deadline = Date.now() + 1500
+  let pidAbsent = false
+  let groupAbsent = false
+  let error
+  if (!Number.isSafeInteger(pid) || pid <= 0)
+    return { pidAbsent: false, groupAbsent: false, error: 'Electron spawn PID unavailable' }
+  const absent = (target) => {
+    try {
+      process.kill(target, 0)
+      return false
+    } catch (caught) {
+      if (caught?.code === 'ESRCH') return true
+      error = String(caught)
+      return false
+    }
+  }
+  while (Date.now() <= deadline && !(pidAbsent && groupAbsent)) {
+    pidAbsent = absent(pid)
+    groupAbsent = absent(-pid)
+    if (!(pidAbsent && groupAbsent)) await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return { pidAbsent, groupAbsent, ...(error ? { error } : {}) }
+}
+
 export async function runNativeCodexInbox(evidenceArg) {
   const evidence =
     typeof evidenceArg === 'string' && isAbsolute(evidenceArg) ? resolve(evidenceArg) : ''
@@ -64,9 +89,17 @@ export async function runNativeCodexInbox(evidenceArg) {
   let childClosed
   let setupGroupsSettled = true
   let processDrained = true
+  let electronPid
+  let electronSpawned = false
+  let electronDrainProof = { pidAbsent: false, groupAbsent: false }
+  let cancelled = false
   let error
   const nonce = randomUUID()
+  const ensureNotCancelled = () => {
+    if (cancelled) throw new Error('Native Codex smoke cancelled')
+  }
   const onSignal = () => {
+    cancelled = true
     void requestCleanup(root, nonce).catch(() => {})
   }
   process.on('SIGINT', onSignal)
@@ -74,7 +107,9 @@ export async function runNativeCodexInbox(evidenceArg) {
   try {
     await mkdir(evidence, { recursive: false, mode: 0o700 })
     root = await realpath(await mkdtemp(join(tmpdir(), 'holi-928-codex-')))
+    ensureNotCancelled()
     const source = await sourceIdentity()
+    ensureNotCancelled()
     if (source.dirty) throw new Error('Native Codex smoke requires a clean committed source tree')
     Object.assign(result, {
       nonce,
@@ -85,6 +120,7 @@ export async function runNativeCodexInbox(evidenceArg) {
     })
     if (process.platform !== 'darwin') throw new Error('Native Codex smoke requires macOS Seatbelt')
     if (!['arm64', 'x64'].includes(process.arch)) throw new Error('Unsupported macOS architecture')
+    ensureNotCancelled()
     const electron = createRequire(import.meta.url)('electron')
     const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number)
     if (!electron || nodeMajor < 20 || (nodeMajor === 20 && nodeMinor < 19))
@@ -92,15 +128,18 @@ export async function runNativeCodexInbox(evidenceArg) {
     const installation = join(root, 'install')
     const env = isolatedEnvironment(root)
     await prepareEnvironment(env)
+    ensureNotCancelled()
     const installed = await runProducerCommand(
       'npm',
       ['install', '--prefix', installation, '--ignore-scripts', '--no-audit', '--no-fund', release],
       { cwd: root, env, timeout: 60_000, maxOutput },
     )
     setupGroupsSettled = !installed.cleanupError
+    ensureNotCancelled()
     const installFailure = producerCommandFailure(installed, 'Pinned Codex installation')
     if (installFailure || installed.cleanupError)
       throw new Error(installFailure ?? installed.cleanupError)
+    ensureNotCancelled()
     const provenance = verifyCodexTuiProvenance(installation)
     const binary = provenance.executable
     if (!binary) throw new Error('Pinned Codex provenance has no verified executable path')
@@ -110,6 +149,7 @@ export async function runNativeCodexInbox(evidenceArg) {
       { cwd: root, env, timeout: 10_000, maxOutput: 16_384 },
     )
     setupGroupsSettled &&= !verified.cleanupError
+    ensureNotCancelled()
     if (producerCommandFailure(verified, 'Pinned Codex version check') || verified.cleanupError)
       throw new Error('Pinned Codex version verification failed')
     result.provenance = provenance
@@ -118,6 +158,7 @@ export async function runNativeCodexInbox(evidenceArg) {
       throw new Error(`Unexpected pinned Codex version: ${result.codexVersion || '(empty)'}`)
     result.checks.push('pinned-codex-provenance', 'sandboxed-version')
 
+    ensureNotCancelled()
     const rendererOut = join(root, 'renderer')
     await build({
       configFile: false,
@@ -133,6 +174,7 @@ export async function runNativeCodexInbox(evidenceArg) {
         },
       },
     })
+    ensureNotCancelled()
     await build({
       configFile: false,
       root: desktop,
@@ -152,15 +194,19 @@ export async function runNativeCodexInbox(evidenceArg) {
         },
       },
     })
+    ensureNotCancelled()
     await writeFile(join(root, 'renderer.html'), rendererHtml)
+    ensureNotCancelled()
     await writeFile(
       join(root, 'preload.cjs'),
       `const { contextBridge, ipcRenderer } = require('electron');\nconst on = (channel, callback) => { const handler = (_event, payload) => callback(payload); ipcRenderer.on(channel, handler); return () => ipcRenderer.removeListener(channel, handler); };\ncontextBridge.exposeInMainWorld('agent542', { onCommand: (callback) => on('vault:navigate', callback), onEvent: (callback) => on('smoke-event', callback), request: (action, payload) => ipcRenderer.invoke('542-smoke', action, payload), send: (id, event) => ipcRenderer.send('928-plugin-event', { plugin: id, ...event }) });\n`,
     )
+    ensureNotCancelled()
     await writeFile(
       join(root, 'package.json'),
       JSON.stringify({ name: 'holi-928-codex-native', main: 'main.cjs' }),
     )
+    ensureNotCancelled()
     const envRuntime = {
       ...env,
       HOLI_542_ROOT: root,
@@ -170,12 +216,17 @@ export async function runNativeCodexInbox(evidenceArg) {
       HOLI_928_NONCE: nonce,
     }
     delete envRuntime.ELECTRON_RUN_AS_NODE
+    ensureNotCancelled()
     processDrained = false
     child = spawn(electron, [root], {
       cwd: root,
       env: envRuntime,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    child.once('spawn', () => {
+      electronSpawned = true
+      electronPid = Number.isSafeInteger(child.pid) && child.pid > 0 ? child.pid : undefined
     })
     const log = boundedLog(join(evidence, 'electron.log'))
     let exceeded = false
@@ -189,7 +240,10 @@ export async function runNativeCodexInbox(evidenceArg) {
     receive(child.stdout)
     receive(child.stderr)
     childClosed = new Promise((resolveClose, reject) => {
-      child.once('error', reject)
+      child.once('error', (caught) => {
+        if (!electronSpawned) processDrained = true
+        reject(caught)
+      })
       child.once('close', (code, signal) => resolveClose({ code, signal }))
     })
     const timer = setTimeout(() => {
@@ -208,7 +262,9 @@ export async function runNativeCodexInbox(evidenceArg) {
       closed = await waitBounded(childClosed, 60_000, null)
     }
     if (!closed) throw new Error('Electron did not finish its native cleanup protocol')
-    processDrained = true
+    electronDrainProof = await proveElectronAbsent(electronSpawned ? electronPid : undefined)
+    processDrained = electronDrainProof.pidAbsent && electronDrainProof.groupAbsent
+    if (!processDrained) throw new Error('Electron process or process group absence is unproven')
     if (exceeded) throw new Error('Electron output exceeded the bounded log size')
     const report = JSON.parse(await readFile(join(evidence, 'result.json'), 'utf8'))
     result.native = report
@@ -237,9 +293,7 @@ export async function runNativeCodexInbox(evidenceArg) {
     error = caught instanceof Error ? caught.message : String(caught)
     result.error = error
   } finally {
-    process.off('SIGINT', onSignal)
-    process.off('SIGTERM', onSignal)
-    if (child && child.exitCode === null) {
+    if (child && child.exitCode === null && electronSpawned) {
       await requestCleanup(root, nonce).catch(() => {})
       child.kill('SIGTERM')
       const closed =
@@ -249,7 +303,12 @@ export async function runNativeCodexInbox(evidenceArg) {
           60_000,
           false,
         ))
-      processDrained = Boolean(closed)
+      const proof = await proveElectronAbsent(electronSpawned ? electronPid : undefined)
+      electronDrainProof = proof
+      processDrained = Boolean(closed && proof.pidAbsent && proof.groupAbsent)
+    } else if (electronSpawned) {
+      electronDrainProof = await proveElectronAbsent(electronPid)
+      processDrained = electronDrainProof.pidAbsent && electronDrainProof.groupAbsent
     }
     const receipt = root && (await readJson(join(root, 'native-cleanup.json')))
     const nativeSettled = Boolean(
@@ -264,11 +323,17 @@ export async function runNativeCodexInbox(evidenceArg) {
       receipt.owners.length > 0 &&
       receipt.owners.every((owner) => owner?.nativeDrained === true && owner?.removed === true),
     )
-    const safeToRemove = processDrained && setupGroupsSettled && (!child || nativeSettled)
+    const safeToRemove = processDrained && setupGroupsSettled && (!electronSpawned || nativeSettled)
     let rootRemoved = false
     let cleanupError
     if (root && safeToRemove) {
       try {
+        if (electronSpawned) {
+          electronDrainProof = await proveElectronAbsent(electronPid)
+          processDrained = electronDrainProof.pidAbsent && electronDrainProof.groupAbsent
+        }
+        if (!processDrained)
+          throw new Error('Electron process or process group absence is unproven')
         await rm(root, { recursive: true, force: false })
         rootRemoved = !(await exists(root))
       } catch (caught) {
@@ -277,23 +342,32 @@ export async function runNativeCodexInbox(evidenceArg) {
     }
     const cleanup = {
       root,
+      electron: { spawned: electronSpawned, pid: electronPid ?? null, ...electronDrainProof },
       rootRemoved,
-      processesDrained: processDrained && setupGroupsSettled && (!child || nativeSettled),
+      processesDrained: processDrained && setupGroupsSettled && (!electronSpawned || nativeSettled),
       ...(root && !rootRemoved ? { retainedRoot: root } : {}),
       ...(error ? { error } : {}),
       ...(cleanupError ? { cleanupError } : {}),
     }
     result.cleanup = cleanup
-    if (!rootRemoved) result.ok = false
+    if (!rootRemoved || cancelled) result.ok = false
     try {
       await writeJson(join(evidence, 'cleanup.json'), cleanup)
+      if (cancelled) result.ok = false
       await writeJson(join(evidence, 'runner-result.json'), result)
+      if (cancelled) {
+        result.ok = false
+        await writeJson(join(evidence, 'runner-result.json'), result)
+      }
     } catch (caught) {
       result.ok = false
       result.cleanup = {
         ...cleanup,
         cleanupError: caught instanceof Error ? caught.message : String(caught),
       }
+    } finally {
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
     }
   }
   return { failed: !result.ok, evidence: result }
