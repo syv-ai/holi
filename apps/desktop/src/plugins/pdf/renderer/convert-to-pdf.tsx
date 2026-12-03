@@ -185,7 +185,7 @@ export function ConvertToPdf({
           <div
             role="status"
             data-convert-warnings
-            className="flex gap-2 rounded-md bg-muted px-2.5 py-2 text-xs text-foreground"
+            className="flex gap-2 rounded-md bg-muted px-2.5 py-2 type-caption text-foreground"
           >
             <TriangleAlert className="mt-px size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-1">
@@ -225,7 +225,7 @@ export function ConvertToPdf({
           </div>
         )}
         {templates !== null && templates.length === 0 && (
-          <p className="text-xs text-muted-foreground">
+          <p className="type-caption">
             No templates in this vault. Expected a seeded <span className="font-mono">Plain</span>{' '}
             under <span className="font-mono">.holi/document-templates/</span>.
           </p>
@@ -250,7 +250,7 @@ export function ConvertToPdf({
         )}
 
         {selected !== null && selected.warnings.length > 0 && (
-          <div className="flex gap-2 rounded-md bg-muted px-2.5 py-2 text-xs text-foreground">
+          <div className="flex gap-2 rounded-md bg-muted px-2.5 py-2 type-caption text-foreground">
             <TriangleAlert className="mt-px size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-1">
               <p className="font-medium">

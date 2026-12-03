@@ -228,7 +228,7 @@ function Wizard({
                     </Button>
                   )}
                   {problem !== null && meta.id !== 'who' && (
-                    <p className="text-xs text-muted-foreground">{problem}</p>
+                    <p className="type-caption">{problem}</p>
                   )}
                 </div>
               </div>

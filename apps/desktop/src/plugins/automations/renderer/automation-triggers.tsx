@@ -181,8 +181,8 @@ export function TriggerRow({
           onChange={(e) => onChange({ kind: 'custom', cron: e.target.value })}
         />
       )}
-      <span className="text-xs text-muted-foreground">{gmtLabel()}</span>
-      <span className="text-xs text-muted-foreground">
+      <span className="type-caption">{gmtLabel()}</span>
+      <span className="type-caption">
         {error !== undefined ? error : next === null ? '' : `Next run ${next}`}
       </span>
       <span className="ms-auto opacity-0 focus-within:opacity-100 group-hover/trigger:opacity-100">

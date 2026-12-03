@@ -99,7 +99,7 @@ export function CompareView({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground text-sm">From</span>
+        <span className="type-label">From</span>
         <Select open={fromOpen} onOpenChange={setFromOpen} value={before} onValueChange={setBefore}>
           <SelectTrigger size="sm" aria-label="From revision">
             <SelectValue placeholder="Choose a commit" />
@@ -112,7 +112,7 @@ export function CompareView({
             ))}
           </SelectContent>
         </Select>
-        <span className="text-muted-foreground text-sm">
+        <span className="type-label">
           To <span className="font-mono">{shortSha(after)}</span>
         </span>
       </div>

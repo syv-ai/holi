@@ -57,8 +57,8 @@ export function SettingsHeading({
       data-heading={headingId(title)}
       className="flex scroll-mt-14 flex-col gap-0.5 pt-6 pb-1 first:pt-1"
     >
-      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
-      {blurb !== undefined && <p className="text-xs text-muted-foreground">{blurb}</p>}
+      <h3 className="type-eyebrow">{title}</h3>
+      {blurb !== undefined && <p className="type-caption">{blurb}</p>}
     </div>
   )
 }
@@ -117,9 +117,7 @@ export function SettingsRow({
             <span className="text-sm font-medium">{label}</span>
             {meta}
           </div>
-          {description !== undefined && (
-            <p className="text-sm text-pretty text-muted-foreground">{description}</p>
-          )}
+          {description !== undefined && <p className="type-label text-pretty">{description}</p>}
         </div>
         {/* Shrinkable, not `shrink-0`: once it is alone on the second line and
             still too wide, its own wrapping is the last thing left. */}
@@ -138,5 +136,5 @@ export function SettingsNote({
   children: ReactNode
   className?: string
 }): React.JSX.Element {
-  return <p className={cn('text-xs text-muted-foreground', className)}>{children}</p>
+  return <p className={cn('type-caption', className)}>{children}</p>
 }

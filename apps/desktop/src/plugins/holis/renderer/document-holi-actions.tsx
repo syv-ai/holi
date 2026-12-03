@@ -29,9 +29,7 @@ function HoliItem({ holi, path }: { holi: HoliSummary; path: string }): React.JS
       />
       <span className="min-w-0 flex-1 truncate">{holi.name}</span>
       {holi.status !== 'approved' && (
-        <span className="text-xs text-muted-foreground">
-          {holi.status === 'changed' ? 'Changed' : 'New'}
-        </span>
+        <span className="type-caption">{holi.status === 'changed' ? 'Changed' : 'New'}</span>
       )}
     </DropdownMenuItem>
   )
@@ -63,7 +61,7 @@ export function DocumentHoliActions({ path }: { path: string }): React.JSX.Eleme
                   still
                 />
                 <span className="min-w-0 flex-1 truncate">{h.name}</span>
-                <span className="text-xs text-muted-foreground">Takes other documents</span>
+                <span className="type-caption">Takes other documents</span>
               </DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>

@@ -592,7 +592,7 @@ function AppLoad({
           </CardHeader>
           <CardContent>
             <div className="flex min-w-0 flex-col gap-4">
-              <div className="grid gap-3 text-sm text-pretty text-muted-foreground">
+              <div className="grid gap-3 type-label text-pretty">
                 <p>
                   {name} can store what it reads, and what it stores may sync to others in this
                   vault or leave this machine. Allow it only if you trust who wrote it.
@@ -713,7 +713,7 @@ function WrittenBy({
     setHistoryOpen(true)
   }
   return (
-    <div className="grid gap-1.5 rounded-xl bg-muted/60 px-4 py-3 text-xs text-muted-foreground">
+    <div className="grid gap-1.5 rounded-xl bg-muted/60 px-4 py-3 type-caption">
       {added == null ? (
         <span>Not committed yet: written on this machine.</span>
       ) : (
@@ -745,7 +745,7 @@ function CommitLine({
   commit: AppCommit
   onOpen: () => void
 }): React.JSX.Element {
-  const link = '-mx-2 text-xs text-foreground'
+  const link = '-mx-2 type-caption text-foreground'
   return (
     <span className="min-w-0">
       {lead}{' '}
