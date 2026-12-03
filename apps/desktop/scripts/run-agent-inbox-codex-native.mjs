@@ -85,9 +85,11 @@ export async function runNativeCodexInbox(evidenceArg) {
   return runNativeAgentInbox(evidenceArg, 'codex')
 }
 
-export async function runNativeAgentInbox(evidenceArg, provider = 'codex') {
+export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode = 'ordinary') {
   if (!['codex', 'pi'].includes(provider))
     return { failed: true, evidence: { ok: false, error: 'Unsupported native provider' } }
+  if (!['ordinary', 'fenced'].includes(mode) || (provider !== 'pi' && mode !== 'ordinary'))
+    return { failed: true, evidence: { ok: false, error: 'Unsupported native session mode' } }
   const helper = codexHelper
   const evidence =
     typeof evidenceArg === 'string' && isAbsolute(evidenceArg) ? resolve(evidenceArg) : ''
@@ -262,6 +264,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex') {
       HOLI_928_BIN: binary,
       HOLI_928_NATIVE_HELPER: await realpath(helper),
       HOLI_INBOX_NATIVE_PROVIDER: provider,
+      HOLI_INBOX_PI_MODE: mode,
       HOLI_INBOX_PI_HELPERS: await realpath(piHelper),
       HOLI_INBOX_NATIVE_NODE: process.execPath,
       HOLI_928_NONCE: nonce,

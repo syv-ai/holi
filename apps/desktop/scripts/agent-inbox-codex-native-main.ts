@@ -18,6 +18,7 @@ const helper = process.env.HOLI_928_NATIVE_HELPER!
 const nonce = process.env.HOLI_928_NONCE!
 const provider = process.env.HOLI_INBOX_NATIVE_PROVIDER === 'pi' ? 'pi' : 'codex'
 const issue = provider === 'pi' ? 941 : 928
+const mode = process.env.HOLI_INBOX_PI_MODE ?? 'ordinary'
 const remote = provider === 'pi' ? 'fixture/941-inbox' : 'fixture/928-inbox'
 const checks: string[] = []
 const owners: Array<{ directory: string | null; removed: boolean; nativeDrained: boolean }> = []
@@ -46,6 +47,8 @@ let stopRequested = false
 let result: Record<string, unknown> = {
   ok: false,
   issue,
+  provider,
+  mode,
   nonce,
   checks,
   fixtureScope:
@@ -184,11 +187,11 @@ async function run() {
   const readyContext = context
   assert(readyContext)
   const lease = () => Boolean(leaseActive && !cleanupWork && (!win || !win.isDestroyed()))
-  const started = await readyContext.sessions.start(
-    provider,
-    { cols: 120, rows: 40, prompt: 'Reply with a short fixture acknowledgement.' },
-    lease,
-  )
+  const startArgs = { cols: 120, rows: 40, prompt: 'Reply with a short fixture acknowledgement.' }
+  const started =
+    mode === 'fenced' && 'startFenced' in readyContext
+      ? await readyContext.startFenced(startArgs, lease)
+      : await readyContext.sessions.start(provider, startArgs, lease)
   ensureRunning()
   assert(started.ok, 'Codex session did not start')
   const sessionId = context.sessions.sessions()[0]?.id

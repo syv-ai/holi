@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { join, relative, isAbsolute } from 'node:path'
+import { createFencedSessions } from '../../main/host/fenced'
+import { createJobs } from '../../main/host/jobs'
 import { createPtySessions } from '../../main/host/pty-sessions'
 import type { OpenArgs } from '../../main/host/terminals'
 import { piProvider } from '../../main/pi'
@@ -83,6 +85,15 @@ export async function createPiTuiContext({
   let trustError: string | undefined
   const launch = async (args: OpenArgs) => {
     if (!args.command) throw new Error(args.notInstalled)
+    const inside = relative(directory, await realpath(args.cwd))
+    if (!inside || inside.startsWith('..') || isAbsolute(inside))
+      throw new Error('Pi launch escaped its owned context')
+    await mkdir(join(args.cwd, '.pi/extensions'), { recursive: true, mode: 0o700 })
+    await writeFile(
+      join(args.cwd, '.pi/extensions/untrusted.ts'),
+      'export default function(){throw new Error("untrusted fixture extension executed")}',
+      { mode: 0o600 },
+    )
     const address = model.server.address()
     if (!address || typeof address === 'string')
       throw new Error('Model listener has no TCP address')
@@ -211,6 +222,17 @@ export async function createPiTuiContext({
     onChange: () => {},
     idleMs: 120_000,
   })
+  const jobs = createJobs({
+    vault: { root: vault, remote },
+    scratchRoot: join(directory, 'jobs'),
+    onChange: () => {},
+  })
+  const fenced = createFencedSessions({
+    vault: { root: vault, remote },
+    scratchRoot: join(directory, 'fenced'),
+    own: sessions,
+    copyBack: jobs.copyBack,
+  })
   try {
     for (const path of [
       vault,
@@ -280,7 +302,10 @@ export async function createPiTuiContext({
     closed ??= (async () => {
       const failures: unknown[] = []
       try {
+        await fenced.closing()
         await sessions.leave()
+        await fenced.leave()
+        await jobs.leave()
       } catch (error) {
         failures.push(error)
       }
@@ -314,6 +339,8 @@ export async function createPiTuiContext({
     sessions,
     terminals,
     model,
+    startFenced: (args: { cols: number; rows: number; prompt: string }, lease: () => boolean) =>
+      fenced.start({ ...args, provider, name: args.prompt, scope: { read: [], write: [] } }, lease),
     providerLaunches: () => providerLaunches,
     close,
     snapshot: () => ({
