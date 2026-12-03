@@ -358,6 +358,31 @@ export function isViewKey(key: string): boolean {
  *   by a plain open: a click in the sidebar while one is up must not swap
  *   out half of it. Joining one is its own gesture (`openInSplit`, a drop).
  */
+/** Pair an open document with a session in a dedicated left/right split.
+ *  The document's strip position anchors the pair; removing either key from
+ *  its former entry preserves that entry's remaining views and metadata. */
+export function pairDocumentSession(
+  ws: ShellWorkspace,
+  documentKey: string,
+  sessionKey: string,
+): ShellWorkspace {
+  const sourceAt = ws.entries.findIndex((entry) => entryViews(entry).includes(documentKey))
+  if (sourceAt === -1) return ws
+
+  const sessionAt = ws.entries.findIndex((entry) => entryViews(entry).includes(sessionKey))
+  const insertionAt = sourceAt - (sessionAt !== -1 && sessionAt < sourceAt ? 1 : 0)
+  const detachedDocument = detach(ws, documentKey)
+  const detachedSession = detach(detachedDocument, sessionKey)
+  const next = nextSplitId(detachedSession)
+  const split: ShellSplit = {
+    id: next.id,
+    views: [documentKey, sessionKey],
+    shares: evenShares(2),
+    focused: sessionKey,
+  }
+  return insertEntry({ ...detachedSession, seq: next.seq }, split, insertionAt)
+}
+
 export function openTab(
   ws: ShellWorkspace,
   key: string,

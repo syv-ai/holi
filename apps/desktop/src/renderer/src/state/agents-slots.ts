@@ -5,10 +5,18 @@
  */
 import { atom } from 'jotai'
 import { toast } from 'sonner'
-import type { AgentsSlot, ContextFile, ConversationStart } from '@/state/plugin-types'
+import type {
+  AgentsSlot,
+  ContextFile,
+  ConversationStart,
+  DocumentSessionSlot,
+} from '@/state/plugin-types'
 import { runningPluginsAtom } from './plugins'
 import { withSavedBuffers } from '@/lib/buffer-registry'
 import { activeRemoteAtom } from './vaults'
+import { captureDocumentSessionAtom } from './shell-tabs'
+import { navigationEpochAtom } from './navigation'
+import type { AskResult } from './plugin-types'
 
 /** What the Agents mode shows: a row of `owner`'s (a plugin id), by its own
  *  id. Null shows the provider's default. */
@@ -21,6 +29,142 @@ export const agentsSelectionAtom = atom<AgentsSelection | null>(null)
 
 /** The running plugins' additions, each with its plugin's id, by `order`
  *  (then list order). */
+export const documentSessionAvailableAtom = atom((get) =>
+  get(runningPluginsAtom).some(
+    (plugin) => plugin.documentSession !== undefined && get(plugin.documentSession.available),
+  ),
+)
+
+interface CleanupWarning {
+  remote: string
+  path: string
+  id?: string
+  message: string
+  cleanup?: NonNullable<DocumentSessionSlot['cleanup']>
+  pending: boolean
+  token: object
+}
+
+const cleanupWarningsAtom = atom(new Map<string, CleanupWarning>())
+const cleanupKey = (remote: string, path: string) => JSON.stringify([remote, path])
+
+export const documentSessionCleanupAtom = atom((get) => {
+  const remote = get(activeRemoteAtom)
+  const warnings = get(cleanupWarningsAtom)
+  return (path: string) => {
+    const warning = warnings.get(cleanupKey(remote ?? '', path))
+    return warning
+      ? {
+          message: warning.message,
+          sessionId: warning.id,
+          cleanupUnconfirmed: true as const,
+          pending: warning.pending,
+          canRetry: warning.cleanup !== undefined && warning.id !== undefined && !warning.pending,
+        }
+      : null
+  }
+})
+
+export const retryDocumentSessionCleanupAtom = atom(
+  null,
+  async (get, set, args: { path: string }): Promise<AskResult> => {
+    const remote = get(activeRemoteAtom)
+    const key = cleanupKey(remote ?? '', args.path)
+    const warning = get(cleanupWarningsAtom).get(key)
+    if (!warning) return { ok: true }
+    if (warning.pending) return { ok: false, message: warning.message }
+    if (!warning.cleanup || warning.id === undefined) return { ok: false, message: warning.message }
+    const token = warning.token
+    set(cleanupWarningsAtom, (current) => new Map(current).set(key, { ...warning, pending: true }))
+    let result: AskResult
+    try {
+      result = await set(warning.cleanup, { remote: warning.remote, id: warning.id })
+    } catch (error) {
+      result = { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+    const current = get(cleanupWarningsAtom).get(key)
+    if (current?.token === token) {
+      const next = new Map(get(cleanupWarningsAtom))
+      if (result.ok) next.delete(key)
+      else next.set(key, { ...current, message: result.message, pending: false })
+      set(cleanupWarningsAtom, next)
+    }
+    return result
+  },
+)
+
+export const confirmDocumentSessionCleanupAtom = atom(
+  null,
+  (get, set, args: { remote: string; id: string }) => {
+    const next = new Map(get(cleanupWarningsAtom))
+    for (const [key, warning] of next) {
+      if (warning.remote === args.remote && warning.id === args.id) next.delete(key)
+    }
+    set(cleanupWarningsAtom, next)
+  },
+)
+
+export const startDocumentSessionAtom = atom(
+  null,
+  async (get, set, args: { path: string }): Promise<AskResult> => {
+    const target = get(captureDocumentSessionAtom)(args.path)
+    if (!target) return { ok: false, message: 'This document is no longer open.' }
+    const warningKey = cleanupKey(target.remote, args.path)
+    const unresolved = get(cleanupWarningsAtom).get(warningKey)
+    if (unresolved)
+      return {
+        ok: false,
+        message: unresolved.message,
+        cleanupUnconfirmed: true,
+        sessionId: unresolved.id,
+      }
+    const navigationEpoch = get(navigationEpochAtom)
+    try {
+      let result: AskResult = {
+        ok: false,
+        message: 'The document changed before the session started.',
+      }
+      await withSavedBuffers(async () => {
+        if (
+          get(activeRemoteAtom) !== target.remote ||
+          get(navigationEpochAtom) !== navigationEpoch ||
+          get(captureDocumentSessionAtom)(args.path)?.navigationEpoch !== target.navigationEpoch
+        )
+          return
+        const slot = get(runningPluginsAtom).find(
+          (plugin) => plugin.documentSession,
+        )?.documentSession
+        if (!slot || !get(slot.available)) {
+          result = { ok: false, message: 'No available agent can start a document session.' }
+          return
+        }
+        result = await set(slot.start, { path: args.path })
+        if (!result.ok && result.cleanupUnconfirmed) {
+          const warning: CleanupWarning = {
+            remote: target.remote,
+            path: args.path,
+            id: result.sessionId,
+            message: result.message,
+            cleanup: slot.cleanup,
+            pending: false,
+            token: {},
+          }
+          set(cleanupWarningsAtom, (current) => new Map(current).set(warningKey, warning))
+          toast.error(
+            `Couldn’t confirm stopping session ${result.sessionId ?? '(unknown)'} for ${args.path}. Resolve its cleanup before starting another session.`,
+          )
+        }
+      })
+      return result
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Could not start a document session: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+  },
+)
+
 export const agentsSlotsAtom = atom((get): readonly (AgentsSlot & { plugin: string })[] =>
   get(runningPluginsAtom)
     .flatMap((p) => (p.agentsSlot === undefined ? [] : [{ ...p.agentsSlot, plugin: p.info.id }]))

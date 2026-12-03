@@ -24,6 +24,7 @@ import {
   moveEntry,
   moveOut,
   openInSplit,
+  pairDocumentSession,
   openNewTab,
   openTab,
   reopenClosed,
@@ -692,5 +693,43 @@ describe('sticky views', () => {
     ws = openTab(ws, C)
     expect(isSticky(ws, C)).toBe(false)
     expect(closeTabsWhere(ws, () => true).active).toBeNull()
+  })
+})
+
+describe('pairDocumentSession', () => {
+  const session = sessionKey({ owner: 'claude', id: 'pairing' })
+
+  test('places the session on the right of the source document', () => {
+    const result = pairDocumentSession(withTabs(A, B), A, session)
+    expect(result.entries).toHaveLength(2)
+    expect(result.entries.find(isSplit)).toMatchObject({ views: [A, session] })
+    expect(allTabs(result)).toHaveLength(3)
+  })
+
+  test('keeps former split siblings together in their own remaining entry', () => {
+    const original = openInSplit(pair(), C)
+    const sourceSplit = activeSplit(original)!
+    const result = pairDocumentSession(original, B, session)
+    expect(
+      result.entries.some(
+        (entry) => isSplit(entry) && entry.views.includes(A) && entry.views.includes(C),
+      ),
+    ).toBe(true)
+    expect(result.entries.find((entry) => isSplit(entry) && entry.views.includes(B))).toMatchObject(
+      { views: [B, session] },
+    )
+    expect(result.sticky).toEqual(original.sticky)
+    expect(sourceSplit.views.every((key) => allTabs(result).includes(key))).toBe(true)
+  })
+
+  test('moves an already-open session into the new pair only once', () => {
+    const result = pairDocumentSession(withTabs(A, B, session), A, session)
+    expect(allTabs(result).filter((key) => key === session)).toHaveLength(1)
+    expect(result.entries.find(isSplit)).toMatchObject({ views: [A, session] })
+  })
+
+  test('leaves the workspace unchanged when the source document is absent', () => {
+    const original = withTabs(B)
+    expect(pairDocumentSession(original, A, session)).toBe(original)
   })
 })

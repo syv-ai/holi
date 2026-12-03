@@ -564,6 +564,15 @@ export interface ConversationStart {
  * select `{owner: <its id>, id}` in `agentsSelectionAtom`, and while one of
  * them is selected `main` is the main view.
  */
+export interface DocumentSessionSlot {
+  /** Start a native document-context session and show its terminal beside the source. */
+  start: WritableAtom<null, [{ path: string }], Promise<AskResult>>
+  /** Retry stopping a session whose initial cleanup could not be confirmed. */
+  cleanup?: WritableAtom<null, [{ remote: string; id: string }], Promise<AskResult>>
+  /** Whether the selected default provider supports native document context. */
+  available: Atom<boolean>
+}
+
 export interface AgentsSlot {
   /** Where its section sits in the Agents sidebar: lower first. The
    *  provider's sessions are at 100; a slot without one comes after them. */
@@ -638,6 +647,8 @@ export interface RendererPlugin {
   arcadeCast?: Atom<readonly ArcadeCastMember[]>
   /** Its additions to the Agents mode another plugin provides. */
   agentsSlot?: AgentsSlot
+  /** A separate, narrow action for native document-anchored sessions. */
+  documentSession?: DocumentSessionSlot
   /**
    * What it offers to do with the open document, as rows of the Agent
    * button's menu in a pane's header (`DropdownMenuItem`s and the like from
