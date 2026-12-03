@@ -327,6 +327,8 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     const r = await rig()
     await Promise.all([r.enter(A), r.enter(B)])
     const oldSub = (await manager.sessionFor(B))!.accountSub!
+    const oldBinding = (await manager.bindingFor(B, oldSub))!
+    expect(oldBinding.isCurrent()).toBe(true)
     const oldWindow = { ...WINDOW, expectedAccountSub: oldSub }
     const oldAgenda = await r.call(B, 'agenda', oldWindow)
     expect(oldAgenda).toEqual([expect.objectContaining({ title: 'two' })])
@@ -369,6 +371,21 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
       })
       const replacement = await manager.connect(B)
       await replacement.wait()
+      const owned = manager.list(B)
+      expect(owned).toHaveLength(2)
+      expect(owned).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ sub: oldSub, email: 'two@example.test' }),
+          expect.objectContaining({ email: 'three@example.test' }),
+        ]),
+      )
+      expect((await manager.overview(B)).defaultSub).toBe(oldSub)
+      const newSub = owned.find((account) => account.email === 'three@example.test')!.sub
+      await manager.link(B, newSub)
+      expect((await manager.overview(B)).defaultSub).toBe(newSub)
+      expect(oldBinding.isCurrent()).toBe(true)
+      await manager.unlinkVault(B, oldSub)
+      expect(oldBinding.isCurrent()).toBe(false)
     } finally {
       gate.resolve()
       fetcher.mockImplementation(original)
