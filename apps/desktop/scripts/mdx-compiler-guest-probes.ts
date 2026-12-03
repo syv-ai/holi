@@ -31,6 +31,8 @@ export async function createGuestProbes() {
   let probeFailure: Error | null = null
   const storage: Array<{ cookie: string; local: number; session: number }> = []
   const children = new Set<WebContents>()
+  const transportRequests: Array<{ url: string; resourceType: string }> = []
+  let transportPositiveControl = false
   await session.defaultSession.cookies.set({
     url: origin,
     name: 'synthetic-default-session-secret',
@@ -40,7 +42,31 @@ export async function createGuestProbes() {
   const observe = (_event: Electron.Event, contents: WebContents) => {
     if (contents.session === session.defaultSession) return
     children.add(contents)
-    contents.once('destroyed', () => children.delete(contents))
+    // Observe Chromium's own network stack, independently of Node's observer and
+    // without changing the guest's production session or enforcing policy.
+    try {
+      contents.debugger.attach('1.3')
+      contents.debugger.sendCommand('Network.enable')
+      contents.debugger.on('message', (_event, method, params) => {
+        if (method !== 'Network.requestWillBeSent') return
+        const request = params as { request?: { url?: string }; type?: string }
+        const url = request.request?.url
+        if (!url) return
+        if (url === `${origin}/guest.html`) transportPositiveControl = true
+        try {
+          if (new URL(url).hostname === 'cdn.jsdelivr.net')
+            transportRequests.push({ url, resourceType: request.type ?? 'unknown' })
+        } catch {
+          // Non-URL request identifiers are irrelevant to destination accounting.
+        }
+      })
+    } catch (error) {
+      probeFailure = new Error(`Could not attach Chromium Network observer: ${String(error)}`)
+    }
+    contents.once('destroyed', () => {
+      children.delete(contents)
+      if (contents.debugger.isAttached()) contents.debugger.detach()
+    })
     const mode = next
     next = null
     contents.on('console-message', (details) => {
@@ -316,7 +342,28 @@ export async function createGuestProbes() {
       await compiler.compile(owner, '# A fresh guest has empty storage\n')
       if (probeFailure) throw probeFailure
       assert(storage.length >= 2)
-      return { policy, outboundRequests: traffic, executionChecks, freshGuests: storage.length }
+      assert(
+        transportPositiveControl,
+        'Chromium Network observer missed the guest load positive control',
+      )
+      assert.deepEqual(
+        transportRequests,
+        [],
+        'Chromium observed a request to the approved fixture host',
+      )
+      return {
+        policy,
+        outboundRequests: traffic,
+        executionChecks,
+        freshGuests: storage.length,
+        transportObservation: {
+          source: 'Chromium DevTools Protocol Network.requestWillBeSent',
+          positiveControl: 'https://mdx-compiler.invalid/guest.html',
+          positiveControlObserved: transportPositiveControl,
+          approvedHostRequests: transportRequests,
+          coverage: 'Chromium request events only; not DNS, socket, or packet-level evidence',
+        },
+      }
     },
     async crashAndHang(compiler: MdxResources) {
       const owner = compiler.createOwner(async () => true)

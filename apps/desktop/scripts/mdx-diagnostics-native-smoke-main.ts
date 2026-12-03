@@ -372,6 +372,22 @@ async function exerciseErrorPage(
   }
 }
 
+let fixtureCleanup: Promise<void> | null = null
+const cleanupFixture = () => {
+  if (fixtureCleanup) return fixtureCleanup
+  fixtureCleanup = (async () => {
+    mdxDocumentReady = () => false
+    closeRouter()
+    legacyScenarios.close()
+    stopObservingApprovals()
+    observedNetwork.close()
+    const results = await Promise.allSettled([compiler.close(), adversaries?.close()])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure?.status === 'rejected') throw failure.reason
+  })()
+  return fixtureCleanup
+}
+
 app
   .whenReady()
   .then(async () => {
@@ -523,16 +539,14 @@ app
     await routes.vaults.open({ remote })
     await createEditorWindow()
   })
-  .catch(() => {
-    console.error('Packaged MDX fixture startup failed')
-    app.exit(1)
+  .catch(async (error) => {
+    console.error('Packaged MDX fixture startup failed', error)
+    try {
+      await cleanupFixture()
+    } finally {
+      app.exit(1)
+    }
   })
 app.on('before-quit', () => {
-  mdxDocumentReady = () => false
-  closeRouter()
-  legacyScenarios.close()
-  compiler.close()
-  stopObservingApprovals()
-  observedNetwork.close()
-  void adversaries?.close()
+  void cleanupFixture()
 })
