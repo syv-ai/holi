@@ -19,7 +19,12 @@ const childWorldFixture = vi.hoisted(() => {
       key: address,
       address,
       current: () => live,
-      visibleClip: async () => null,
+      visibleClip: async (): Promise<{
+        left: number
+        top: number
+        right: number
+        bottom: number
+      } | null> => null,
       evaluate: async <T>(expression: string): Promise<T> =>
         (expression.includes('__holiPage.hints.poll(') ? [] : false) as T,
       projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) =>
@@ -258,6 +263,64 @@ describe('browser page activation', () => {
       expect(childWorldFixture.world.current()).toBe(false)
     } finally {
       pages.dispose()
+    }
+  })
+
+  it('releases child key capture when discovery is cleared before its result arrives', async () => {
+    const { createPages } = await import('../main/pages')
+    const window = win()
+    const modes: { nonce: string; attachment: string }[] = []
+    const pages = createPages({
+      window: () => window,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: (_id, mode) => modes.push(mode),
+    })
+    let captured = false
+    let release!: (targets: { id: string; label: string; x: number; y: number }[]) => void
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const clip = vi
+      .spyOn(childWorldFixture.world, 'visibleClip')
+      .mockResolvedValue({ left: 0, top: 0, right: 100, bottom: 100 })
+    const evaluate = vi
+      .spyOn(childWorldFixture.world, 'evaluate')
+      .mockImplementation(async <T>(expression: string): Promise<T> => {
+        if (expression.includes('__holiPage.hints.discover(')) {
+          captured = true
+          entered()
+          return (await new Promise((resolve) => {
+            release = resolve as typeof release
+          })) as T
+        }
+        if (expression.includes('__holiPage.hints.clear(')) captured = false
+        return true as T
+      })
+    try {
+      await pages.open({ id: 'hints', reveal: false })
+      native.views[0].webContents.emit('did-finish-load')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      pages.place('hints', { x: 0, y: 0, width: 100, height: 100 })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const mode = modes.at(-1)!
+      await pages.configureVim('hints', true, 1, mode.nonce, mode.attachment)
+      childWorldFixture.enabled = true
+      const scope = { tab: 'hints', nonce: mode.nonce, attachment: mode.attachment, request: 1 }
+      const pending = pages.discoverHints(scope)
+      await started
+      await pages.clearHints(scope)
+      release([{ id: 'child', label: 'Child', x: 5, y: 6 }])
+      expect(await pending).toBeNull()
+      expect(captured).toBe(false)
+    } finally {
+      pages.dispose()
+      clip.mockRestore()
+      evaluate.mockRestore()
     }
   })
 
