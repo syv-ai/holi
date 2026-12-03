@@ -91,6 +91,35 @@ describe('createVaultAccounts', () => {
     })
   })
 
+  it('restores only the reconnected member expiration when undoing after restart', async () => {
+    const path = await tempFile()
+    const store = createVaultAccounts(path)
+    const expiredA = 'account-a'
+    const healthyB = 'account-b'
+    const expiredC = 'account-c'
+    await store.link(VAULT, expiredA)
+    await store.link(VAULT, healthyB)
+    await store.link(VAULT, expiredC)
+    await store.expireAccount(expiredA)
+
+    const undoReconnect = await store.link(VAULT, expiredA)
+    await store.expireAccount(expiredC)
+    await undoReconnect()
+
+    const reopened = createVaultAccounts(path)
+    expect(await reopened.all()).toEqual({
+      [VAULT]: { accounts: [healthyB], defaultSub: null },
+    })
+    expect(await reopened.needsReconnect(VAULT)).toBe(true)
+
+    await reopened.link(VAULT, expiredA)
+    const afterCheckingA = createVaultAccounts(path)
+    expect(await afterCheckingA.needsReconnect(VAULT)).toBe(true)
+    await afterCheckingA.link(VAULT, expiredC)
+    const afterCheckingC = createVaultAccounts(path)
+    expect(await afterCheckingC.needsReconnect(VAULT)).toBe(false)
+  })
+
   it('does not undo a member that existed before link', async () => {
     const store = createVaultAccounts(await tempFile())
     await store.link(VAULT, SUB)
