@@ -133,10 +133,10 @@ export function useMail(account: string | null, visible = true) {
   } = mailList
 
   useEffect(() => {
-    if (!showsDrafts) return
+    if (!showsDrafts || account === null) return
     let cancelled = false
     setDrafts({ kind: 'loading' })
-    void call((r) => googleCap.drafts(r, { expectedAccountSub: account ?? undefined }))
+    void call((r) => googleCap.drafts(r, { expectedAccountSub: account }))
       .then((result) => !cancelled && setDrafts({ kind: 'ready', drafts: result }))
       .catch(
         (err: unknown) =>
@@ -155,10 +155,15 @@ export function useMail(account: string | null, visible = true) {
   // quietly: completion still works off loaded senders, and an empty send-as
   // list only means a reply-all may copy the person on their own reply.
   useEffect(() => {
-    void call((r) => googleCap.contacts(r, { expectedAccountSub: account ?? undefined }))
+    if (account === null) {
+      setContacts([])
+      setSendAs([])
+      return
+    }
+    void call((r) => googleCap.contacts(r, { expectedAccountSub: account }))
       .then(setContacts)
       .catch(() => setContacts([]))
-    void call((r) => googleCap.sendAs(r, { expectedAccountSub: account ?? undefined }))
+    void call((r) => googleCap.sendAs(r, { expectedAccountSub: account }))
       .then(setSendAs)
       .catch(() => setSendAs([]))
   }, [call, account])
