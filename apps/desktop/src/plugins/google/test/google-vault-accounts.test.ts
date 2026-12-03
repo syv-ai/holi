@@ -32,12 +32,41 @@ describe('createVaultAccounts', () => {
     expect(await store.subFor(VAULT)).toBe(SUB)
   })
 
-  it('replaces a vault choice rather than accumulating one', async () => {
+  it('adds without changing the selected vault choice', async () => {
     const store = createVaultAccounts(await tempFile())
     await store.link(VAULT, SUB)
     await store.link(VAULT, OTHER_SUB)
-    expect(await store.subFor(VAULT)).toBe(OTHER_SUB)
-    expect(await store.all()).toEqual({ [VAULT]: OTHER_SUB })
+    expect(await store.subFor(VAULT)).toBe(SUB)
+    expect(await store.all()).toEqual({ [VAULT]: { accounts: [SUB, OTHER_SUB], defaultSub: SUB } })
+  })
+
+  it('adds connections, selects a default, persists selection, and removes only one member', async () => {
+    const path = await tempFile()
+    const store = createVaultAccounts(path)
+    await store.link(VAULT, SUB)
+    await store.link(VAULT, OTHER_SUB)
+    expect(await store.all()).toEqual({ [VAULT]: { accounts: [SUB, OTHER_SUB], defaultSub: SUB } })
+    const oldA = await store.bindingFor(VAULT, SUB)
+    await store.select(VAULT, OTHER_SUB)
+    expect(store.isCurrentBinding(VAULT, oldA)).toBe(true)
+    const reopened = createVaultAccounts(path)
+    expect(await reopened.subFor(VAULT)).toBe(OTHER_SUB)
+    await reopened.unlinkConnection(VAULT, SUB)
+    expect(await reopened.all()).toEqual({
+      [VAULT]: { accounts: [OTHER_SUB], defaultSub: OTHER_SUB },
+    })
+    expect(reopened.isCurrentBinding(VAULT, oldA)).toBe(false)
+    await reopened.link(VAULT, SUB)
+    const readded = await reopened.bindingFor(VAULT, SUB)
+    expect(reopened.isCurrentBinding(VAULT, oldA)).toBe(false)
+    expect(readded.sub).toBe(SUB)
+  })
+
+  it('migrates a legacy account string as the sole default connection', async () => {
+    const path = await tempFile()
+    await writeFile(path, JSON.stringify({ [VAULT]: SUB }), 'utf8')
+    const store = createVaultAccounts(path)
+    expect(await store.all()).toEqual({ [VAULT]: { accounts: [SUB], defaultSub: SUB } })
   })
 
   it('lets two vaults share one account', async () => {
@@ -46,7 +75,10 @@ describe('createVaultAccounts', () => {
     const store = createVaultAccounts(await tempFile())
     await store.link(VAULT, SUB)
     await store.link(WORK, SUB)
-    expect(await store.all()).toEqual({ [VAULT]: SUB, [WORK]: SUB })
+    expect(await store.all()).toEqual({
+      [VAULT]: { accounts: [SUB], defaultSub: SUB },
+      [WORK]: { accounts: [SUB], defaultSub: SUB },
+    })
   })
 
   it('unlinks one vault and leaves the other alone', async () => {
@@ -68,7 +100,9 @@ describe('createVaultAccounts', () => {
 
     await store.unlinkAccount(SUB)
 
-    expect(await store.all()).toEqual({ 'a/third': OTHER_SUB })
+    expect(await store.all()).toEqual({
+      'a/third': { accounts: [OTHER_SUB], defaultSub: OTHER_SUB },
+    })
   })
 
   it('unlinking a vault that was never linked is a no-op, not an error', async () => {
@@ -89,7 +123,7 @@ describe('createVaultAccounts', () => {
     const path = await tempFile()
     await writeFile(path, JSON.stringify({ [VAULT]: SUB, [WORK]: 42 }), 'utf8')
     const store = createVaultAccounts(path)
-    expect(await store.all()).toEqual({ [VAULT]: SUB })
+    expect(await store.all()).toEqual({ [VAULT]: { accounts: [SUB], defaultSub: SUB } })
   })
 
   it('leaves no temporary file behind', async () => {

@@ -1,22 +1,8 @@
-/**
- * Which Google account each vault uses.
- *
- * **Machine-local, and outside the vault**, keyed by remote. A vault is a
- * shared git repo and its clone can be deleted and re-made; this is a fact about
- * an account, so it lives in `userData` beside the tokens and other account
- * prefs.
- *
- * Plain JSON, unencrypted, unlike `token-store.ts`: there is no credential
- * here, only the id of an account whose tokens are kept elsewhere.
- *
- * Read per call rather than cached, which removes cache invalidation from a
- * file the settings UI and the agent's door both resolve through.
- */
+/** Which Google accounts each vault uses. */
 import { jsonFileStore } from '../../../main/plugin-api'
 
-/** `owner/repo` → Google's stable account id (`sub`). */
-type VaultAccounts = Record<string, string>
-
+export type VaultAccountRecord = { accounts: string[]; defaultSub: string | null }
+type VaultAccounts = Record<string, VaultAccountRecord>
 type VaultAccountBinding = { sub: string | null; revision: number }
 
 export class VaultAccountLinkError extends Error {
@@ -31,122 +17,167 @@ export class VaultAccountLinkError extends Error {
 }
 
 export interface VaultAccountsStore {
-  /** The account this vault uses, or null for one that has never connected. */
   subFor(remote: string): Promise<string | null>
-  /** Coherent snapshot of the mapping and its main-process publication revision. */
-  bindingFor(remote: string): Promise<VaultAccountBinding>
-  /** Revalidate a snapshot from bindingFor for the same remote. Does not yield. */
+  bindingFor(remote: string, sub?: string): Promise<VaultAccountBinding>
   isCurrentBinding(remote: string, binding: VaultAccountBinding): boolean
-  /** Snapshot, for the settings UI and for `unlinkAccount`. */
   all(): Promise<VaultAccounts>
   link(remote: string, sub: string): Promise<() => Promise<void>>
-  /** Forget this vault's choice. The account and its tokens are untouched: a
-   *  vault unlinking must never cost another vault its connection. */
+  select(remote: string, sub: string): Promise<void>
+  unlinkConnection(remote: string, sub: string): Promise<void>
   unlinkVault(remote: string): Promise<void>
-  /** Forget every vault pointing at `sub`, for when the account itself goes. */
   unlinkAccount(sub: string): Promise<void>
-  /** Google refused `sub`'s grant: unlink its vaults and remember that they
-   *  need a reconnect. Not left linked, or connecting the account in another
-   *  vault would silently give these back its mailbox. */
   expireAccount(sub: string): Promise<void>
-  /** Whether this vault lost its account to a refused grant and has neither
-   *  connected again nor let go since. */
   needsReconnect(remote: string): Promise<boolean>
 }
 
-/** Not written yet (no vault has connected) or corrupt (the user loses their
- *  links, never their mail): no links. */
 function parseAccounts(parsed: unknown): VaultAccounts {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
   const out: VaultAccounts = {}
-  for (const [remote, sub] of Object.entries(parsed)) {
-    // Anything else is a hand-edit gone wrong. Dropping the entry costs one
-    // vault its link, which beats building a session or a cache filename
-    // out of a number.
-    if (typeof sub === 'string' && sub !== '') out[remote] = sub
+  for (const [remote, value] of Object.entries(parsed)) {
+    if (typeof value === 'string' && value !== '') {
+      out[remote] = { accounts: [value], defaultSub: value }
+      continue
+    }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
+    const record = value as { accounts?: unknown; defaultSub?: unknown }
+    if (!Array.isArray(record.accounts)) continue
+    const accounts = [
+      ...new Set(
+        record.accounts.filter((sub): sub is string => typeof sub === 'string' && sub !== ''),
+      ),
+    ]
+    const defaultSub =
+      typeof record.defaultSub === 'string' && accounts.includes(record.defaultSub)
+        ? record.defaultSub
+        : null
+    if (accounts.length) out[remote] = { accounts, defaultSub }
   }
   return out
 }
 
 export function createVaultAccounts(path: string): VaultAccountsStore {
   const store = jsonFileStore(path, parseAccounts)
-  /** Same shape, beside the links: a vault → the account it lost. */
   const expired = jsonFileStore(path.replace(/\.json$/, '') + '.expired.json', parseAccounts)
-  const without = (current: VaultAccounts, drop: (remote: string, sub: string) => boolean) =>
-    Object.fromEntries(Object.entries(current).filter(([remote, sub]) => !drop(remote, sub)))
-  /** One change at a time across both files: a link or a removal landing inside
-   *  an expiry would leave a mark on a vault that has moved on. */
+  const without = (
+    current: VaultAccounts,
+    drop: (remote: string, sub: string) => boolean,
+  ): VaultAccounts => {
+    const next = { ...current }
+    for (const [remote, record] of Object.entries(current)) {
+      const accounts = record.accounts.filter((sub) => !drop(remote, sub))
+      if (!accounts.length) delete next[remote]
+      else
+        next[remote] = {
+          accounts,
+          defaultSub:
+            record.defaultSub && accounts.includes(record.defaultSub) ? record.defaultSub : null,
+        }
+    }
+    return next
+  }
   let queue: Promise<unknown> = Promise.resolve()
   const serial = (change: () => Promise<void>): Promise<void> => {
     const run = queue.then(change, change)
     queue = run.catch(() => undefined)
     return run
   }
-  const owners = new Map<string, symbol>()
-  const restore = (current: VaultAccounts, remote: string, previous: string | undefined) => {
-    const next = { ...current }
-    if (previous === undefined) delete next[remote]
-    else next[remote] = previous
-    return next
-  }
   const revisions = new Map<string, number>()
-  const revisionOf = (remote: string) => revisions.get(remote) ?? 0
-  const publish = (change: (current: VaultAccounts) => VaultAccounts, relink?: string) => {
+  const bump = (key: string) => revisions.set(key, (revisions.get(key) ?? 0) + 1)
+  const publish = (change: (current: VaultAccounts) => VaultAccounts, touched: string[] = []) => {
     let changed: string[] = []
+    let currentSnapshot: VaultAccounts = {}
+    let nextSnapshot: VaultAccounts = {}
     return store.update(
       (current) => {
+        currentSnapshot = current
         const next = change(current)
-        changed = [...new Set([...Object.keys(current), ...Object.keys(next)])].filter(
-          (remote) => current[remote] !== next[remote] || remote === relink,
+        nextSnapshot = next
+        changed = [...new Set([...Object.keys(current), ...Object.keys(next), ...touched])].filter(
+          (remote) =>
+            JSON.stringify(current[remote]) !== JSON.stringify(next[remote]) ||
+            touched.includes(remote),
         )
         return next
       },
       undefined,
       () => {
-        // The store renames synchronously after this guard. Invalidate at
-        // publication, not when the surrounding async operation finishes.
-        for (const remote of changed) revisions.set(remote, revisionOf(remote) + 1)
+        for (const remote of changed) {
+          const before = currentSnapshot[remote]
+          const after = nextSnapshot[remote]
+          if (before?.defaultSub !== after?.defaultSub) bump(remote + '\\0default')
+          for (const sub of new Set([...(before?.accounts ?? []), ...(after?.accounts ?? [])]))
+            if (before?.accounts.includes(sub) !== after?.accounts.includes(sub))
+              bump(remote + '\\0' + sub)
+        }
         return true
       },
     )
   }
-  /** Only when there is one to clear: most machines never lose a grant. */
   const clearExpired = async (drop: (remote: string, sub: string) => boolean) => {
     const current = await expired.read()
-    if (Object.entries(current).some(([remote, sub]) => drop(remote, sub))) {
+    if (
+      Object.entries(current).some(([remote, record]) =>
+        record.accounts.some((sub) => drop(remote, sub)),
+      )
+    )
       await expired.update((latest) => without(latest, drop))
-    }
   }
   return {
     all: store.read,
     async subFor(remote) {
-      return (await store.read())[remote] ?? null
+      return (await store.read())[remote]?.defaultSub ?? null
     },
-    async bindingFor(remote) {
+    async bindingFor(remote, sub) {
       for (;;) {
-        const revision = revisionOf(remote)
-        const sub = (await store.read())[remote] ?? null
-        if (revision === revisionOf(remote)) return { sub, revision }
+        const revision = revisions.get(remote + '\0' + (sub ?? 'default')) ?? 0
+        const record = (await store.read())[remote]
+        const valid =
+          sub === undefined
+            ? (record?.defaultSub ?? null)
+            : record?.accounts.includes(sub)
+              ? sub
+              : null
+        if (revision === (revisions.get(remote + '\0' + (sub ?? 'default')) ?? 0))
+          return { sub: valid, revision }
       }
     },
     isCurrentBinding(remote, binding) {
-      return revisionOf(remote) === binding.revision
+      return (
+        binding.revision ===
+        (revisions.get(remote + '\0' + (binding.sub === null ? 'default' : binding.sub)) ?? 0)
+      )
     },
     async link(remote, sub) {
-      const owner = Symbol('google-vault-link')
-      let previous: string | undefined
-      let previousExpired: string | undefined
+      let previous: VaultAccountRecord | undefined
+      let previousExpired: VaultAccountRecord | undefined
+      const owner = Symbol()
       await serial(async () => {
         previous = (await store.read())[remote]
         previousExpired = (await expired.read())[remote]
         try {
-          await publish((current) => ({ ...current, [remote]: sub }), remote)
-          await clearExpired((key) => key === remote)
+          await publish(
+            (current) => {
+              const old = current[remote] ?? { accounts: [], defaultSub: null }
+              return {
+                ...current,
+                [remote]: {
+                  accounts: old.accounts.includes(sub) ? old.accounts : [...old.accounts, sub],
+                  defaultSub: old.defaultSub ?? sub,
+                },
+              }
+            },
+            [remote],
+          )
+          await clearExpired((key, member) => key === remote && member === sub)
         } catch (error) {
-          // Fail closed and report whether the durable mapping was actually
-          // restored; callers must quarantine the grant if it was not.
           try {
-            await publish((current) => restore(current, remote, previous), remote)
+            await publish(
+              (current) =>
+                previous
+                  ? { ...current, [remote]: previous }
+                  : Object.fromEntries(Object.entries(current).filter(([key]) => key !== remote)),
+              [remote],
+            )
           } catch (rollbackError) {
             throw new VaultAccountLinkError(
               'Google vault link failed and its rollback could not be proven',
@@ -158,49 +189,84 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
             cause: error,
           })
         }
-        owners.set(remote, owner)
       })
+      const revisionsAtLink = revisions.get(remote + '\0' + sub) ?? 0
       return () =>
         serial(async () => {
-          if (owners.get(remote) !== owner) return
-          // Roll back only while this transaction still owns the published
-          // value; never undo a later successful link or unlink.
-          if ((await store.read())[remote] === sub) {
-            await publish((current) => restore(current, remote, previous), remote)
-            await expired.update((current) => restore(current, remote, previousExpired))
-          }
-          owners.delete(remote)
+          if ((revisions.get(remote + '\0' + sub) ?? 0) !== revisionsAtLink) return
+          await this.unlinkConnection(remote, sub)
+          if (previousExpired)
+            await expired.update((current) => ({ ...current, [remote]: previousExpired! }))
+          else await clearExpired((key) => key === remote)
+          void owner
         })
+    },
+    select(remote, sub) {
+      return serial(async () => {
+        await publish(
+          (current) => {
+            const record = current[remote]
+            if (!record?.accounts.includes(sub))
+              throw new Error('Google account is not connected to this vault')
+            return { ...current, [remote]: { ...record, defaultSub: sub } }
+          },
+          [remote],
+        )
+        bump(remote + '\0default')
+      })
+    },
+    unlinkConnection(remote, sub) {
+      return serial(async () => {
+        await publish(
+          (current) => without(current, (key, member) => key === remote && member === sub),
+          [remote],
+        )
+        bump(remote + '\0' + sub)
+        await clearExpired((key, member) => key === remote && member === sub)
+      })
     },
     unlinkVault(remote) {
       return serial(async () => {
-        owners.delete(remote)
-        await publish((current) => without(current, (key) => key === remote))
+        await publish(
+          (current) =>
+            Object.fromEntries(Object.entries(current).filter(([key]) => key !== remote)),
+          [remote],
+        )
+        for (const sub of (await expired.read())[remote]?.accounts ?? []) bump(remote + '\0' + sub)
         await clearExpired((key) => key === remote)
       })
     },
     unlinkAccount(sub) {
       return serial(async () => {
-        for (const [remote, value] of Object.entries(await store.read()))
-          if (value === sub) owners.delete(remote)
-        await publish((current) => without(current, (_, value) => value === sub))
-        await clearExpired((_, value) => value === sub)
+        await publish((current) => without(current, (_, member) => member === sub))
+        for (const [remote, record] of Object.entries(await store.read()))
+          if (!record.accounts.includes(sub)) bump(remote + '\0' + sub)
+        await clearExpired((_, member) => member === sub)
       })
     },
     expireAccount(sub) {
       return serial(async () => {
         const links = await store.read()
-        const lost = Object.keys(links).filter((remote) => links[remote] === sub)
-        for (const remote of lost) owners.delete(remote)
-        await expired.update((current) => ({
-          ...current,
-          ...Object.fromEntries(lost.map((remote) => [remote, sub])),
-        }))
-        await publish((current) => without(current, (_, value) => value === sub))
+        const lost = Object.entries(links).flatMap(([remote, record]) =>
+          record.accounts.includes(sub) ? [remote] : [],
+        )
+        await expired.update((current) => {
+          const next = { ...current }
+          for (const remote of lost) {
+            const old = next[remote] ?? { accounts: [], defaultSub: null }
+            next[remote] = {
+              accounts: [...new Set([...old.accounts, sub])],
+              defaultSub: old.defaultSub ?? sub,
+            }
+          }
+          return next
+        })
+        await publish((current) => without(current, (_, member) => member === sub))
+        for (const remote of lost) bump(remote + '\0' + sub)
       })
     },
     async needsReconnect(remote) {
-      return (await expired.read())[remote] !== undefined
+      return ((await expired.read())[remote]?.accounts.length ?? 0) > 0
     },
   }
 }
