@@ -767,7 +767,7 @@ async function verifyTableCaption(driver: ReturnType<typeof createEditorDriver>)
     `window.captionFixture.state().markdown.includes('Table caption acceptance')`,
     'table fixture mounted',
   )
-  await js(`window.captionFixture.select('paragraph'); return true`)
+  await click('table th')
   await wait(`document.querySelector('[aria-label="Add caption"]')`, 'table caption toolbar')
   await click('[aria-label="Add caption"]')
   await insertText('Native table caption')
