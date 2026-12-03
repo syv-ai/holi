@@ -157,9 +157,11 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
     },
     async link(remote, sub) {
       let added = false
+      let wasExpired = false
 
       await serial(async () => {
         added = !(await store.read())[remote]?.accounts.includes(sub)
+        wasExpired = (await expired.read())[remote]?.accounts.includes(sub) ?? false
         try {
           await publish(
             (current) => {
@@ -206,6 +208,18 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
             (current) => without(current, (key, member) => key === remote && member === sub),
             [remote],
           )
+          if (wasExpired)
+            await expired.update((current) => {
+              const record = current[remote] ?? { accounts: [], defaultSub: null }
+              return {
+                ...current,
+                [remote]: {
+                  ...record,
+                  accounts: [...new Set([...record.accounts, sub])],
+                  defaultSub: record.defaultSub ?? sub,
+                },
+              }
+            })
         })
     },
     select(remote, sub) {
