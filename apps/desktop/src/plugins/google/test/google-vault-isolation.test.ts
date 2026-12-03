@@ -146,9 +146,9 @@ describe('Google vault isolation', () => {
       ]),
     )
     expect((await vaults.all())[remote]?.defaultSub).toBe(aId)
-    await vaults.select(remote, bId)
     const explicitA = await vaults.bindingFor(remote, aId)
     expect(explicitA.sub).toBe(aId)
+    await vaults.select(remote, bId)
     expect(vaults.isCurrentBinding(remote, explicitA)).toBe(true)
     await accounts.removeAccount(remote, aId)
     expect(accounts.list(remote)).toEqual([{ sub: bId, email: second.email }])
@@ -159,12 +159,15 @@ describe('Google vault isolation', () => {
     expect(restarted.list(remote)).toEqual([{ sub: bId, email: second.email }])
     expect((await vaults.all())[remote]?.defaultSub).toBe(bId)
 
-    await vaults.unlinkConnection(remote, bId)
     await vaults.link(remote, aId)
+    await vaults.select(remote, aId)
     await vaults.unlinkConnection(remote, aId)
-    await vaults.link(remote, bId)
     expect((await vaults.all())[remote]?.defaultSub).toBeNull()
-    await vaults.link(remote, aId)
+    const c = { ...grant, sub: 'subject-c', client: { ...client, source: 'own' as const } }
+    await tokenStore.write({ b: second, c })
+    const cId = googleConnectionId(remote, client.id, c.sub)
+    await vaults.link(remote, cId)
+    expect((await vaults.all())[remote]?.accounts).toEqual([bId, cId])
     expect((await vaults.all())[remote]?.defaultSub).toBeNull()
   })
 

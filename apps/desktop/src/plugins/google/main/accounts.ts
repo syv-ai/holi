@@ -408,12 +408,19 @@ export async function createGoogleAccounts(
     return connection.session ?? null
   }
   const unlinkVault = async (remote: string, requestedId?: string): Promise<void> => {
-    const id = requestedId ?? (await deps.vaults.subFor(remote)) ?? undefined
-    if (id === undefined) return
-    const previous = connections.get(id)
-    if (!previous || previous.remote !== remote) return
     if (connecting?.remote === remote) cancelFlow()
     vaultEpochs.set(remote, (vaultEpochs.get(remote) ?? 0) + 1)
+    const id = requestedId ?? (await deps.vaults.subFor(remote)) ?? undefined
+    if (id === undefined) {
+      const remaining = [...connections.values()].some((connection) => connection.remote === remote)
+      if (!remaining) await deps.vaults.unlinkVault(remote)
+      return
+    }
+    const previous = connections.get(id)
+    if (!previous || previous.remote !== remote) {
+      if (requestedId !== undefined) await deps.vaults.unlinkConnection(remote, requestedId)
+      return
+    }
     connections.delete(id)
     try {
       await deps.vaults.unlinkConnection(remote, id)
@@ -775,7 +782,7 @@ export async function createGoogleAccounts(
           client,
         }
       }
-      const missingScopes = scopedSession(remote, selected.id)?.missingScopes() ?? []
+      const missingScopes = scopedSession(remote, sub)?.missingScopes() ?? []
       return {
         remote,
         state: missingScopes.length > 0 ? 'missing-scope' : 'connected',

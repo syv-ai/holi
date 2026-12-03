@@ -1191,10 +1191,16 @@ describe('a grant that lands after it was let go', () => {
       await realWrite(value)
     })
     const first = (await accounts.sessionFor(VAULT))!.getAccessToken()
+    const firstOutcome = first.then(
+      () => ({ error: null }),
+      (error: unknown) => ({ error }),
+    )
     const second = (await accounts.sessionFor(WORK))!.getAccessToken()
-
-    await expect(first).rejects.toThrow('synthetic disk failure')
     await expect(second).resolves.toBe('at-refreshed')
+    await expect(firstOutcome).resolves.toMatchObject({ error: expect.any(Error) })
+    await expect(firstOutcome).resolves.toMatchObject({
+      error: expect.objectContaining({ message: 'synthetic disk failure' }),
+    })
     expect(Object.values(await store.read())).toContainEqual(
       expect.objectContaining({ sub: 'sub-2', accessToken: 'at-refreshed' }),
     )
@@ -1603,9 +1609,10 @@ describe('cancelled re-consent keeps existing ownership', () => {
     expect(await vaults.needsReconnect(VAULT)).toBe(true)
     const staleUndo = await vaults.link(VAULT, 'older')
     await vaults.link(VAULT, 'newer')
+    await vaults.select(VAULT, 'newer')
     await staleUndo()
     expect(await vaults.subFor(VAULT)).toBe('newer')
-    expect(await vaults.needsReconnect(VAULT)).toBe(false)
+    expect(await vaults.needsReconnect(VAULT)).toBe(true)
   })
 })
 
