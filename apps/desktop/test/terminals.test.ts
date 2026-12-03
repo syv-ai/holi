@@ -50,6 +50,7 @@ class FakePty implements PtyProcess {
 }
 
 function rig(over: Partial<TerminalsDeps> = {}) {
+  const runtimes = new Map<string, object>()
   const ptys: FakePty[] = []
   const events: TerminalEvent[] = []
   const summaries: string[] = []
@@ -57,6 +58,14 @@ function rig(over: Partial<TerminalsDeps> = {}) {
     // POSIX paths throughout: the rig is a mac's, whatever OS runs the test.
     platform: 'darwin',
     send: (e) => events.push(e),
+    runtime: (remote) => {
+      let runtime = runtimes.get(remote)
+      if (runtime === undefined) {
+        runtime = {}
+        runtimes.set(remote, runtime)
+      }
+      return runtime
+    },
     spawnPty: (file, args, opts) => {
       const p = new FakePty(file, args, opts)
       ptys.push(p)
@@ -154,6 +163,87 @@ describe('terminals', () => {
     expect(events.filter((e) => e.kind === 'exit')).toEqual([])
   })
 
+  it('keeps every cleanup interface fail-closed until a non-exiting shell exits', async () => {
+    vi.useFakeTimers()
+    try {
+      const { terminals, ptys } = rig()
+      terminals.create({ remote: 'o/r', root: '/r', cols: 80, rows: 24 })
+      ptys[0]!.kill = (signal) => {
+        ptys[0]!.signals.push(signal ?? 'SIGHUP')
+      }
+      const first = expect(terminals.kill('o/r', 't1')).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(1_100)
+      await first
+
+      const retries = Promise.all(
+        [terminals.kill('o/r', 't1'), terminals.closeRemote('o/r'), terminals.closeAll()].map(
+          (request) =>
+            request.then(
+              () => null,
+              (error: unknown) => error,
+            ),
+        ),
+      )
+      await vi.advanceTimersByTimeAsync(1_100)
+      expect(await retries).toEqual([expect.any(Error), expect.any(Error), expect.any(Error)])
+
+      ptys[0]!.exit(0)
+      await terminals.kill('o/r', 't1')
+      await terminals.closeRemote('o/r')
+      await terminals.closeAll()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('seals a vault drain until a fresh runtime has confirmed native cleanup', async () => {
+    const original = {}
+    let current = original
+    const other = {}
+    const { terminals, ptys } = rig({
+      runtime: (remote) => (remote === 'o/r' ? current : other),
+    })
+    const create = (remote: string) => terminals.create({ remote, root: '/r', cols: 80, rows: 24 })
+    create('o/r')
+    ptys[0]!.kill = () => {}
+    const closing = terminals.closeRemote('o/r')
+    try {
+      expect(create('o/r').ok).toBe(false)
+      expect(create('other/vault').ok).toBe(true)
+      current = {}
+      expect(create('o/r').ok).toBe(false)
+
+      current = original
+      ptys[0]!.exit(0)
+      await closing
+      expect(create('o/r').ok).toBe(false)
+      current = {}
+      expect(create('o/r').ok).toBe(true)
+    } finally {
+      ptys[0]!.exit(0)
+      await closing
+      await terminals.closeAll()
+    }
+  })
+
+  it('seals global admission before draining and keeps it sealed afterward', async () => {
+    const { terminals, ptys } = rig()
+    const create = (remote: string) => terminals.create({ remote, root: '/r', cols: 80, rows: 24 })
+    create('o/r')
+    ptys[0]!.kill = () => {}
+    const closing = terminals.closeAll()
+    try {
+      expect(create('other/vault').ok).toBe(false)
+      ptys[0]!.exit(0)
+      await closing
+      expect(create('o/r').ok).toBe(false)
+    } finally {
+      ptys[0]!.exit(0)
+      await closing
+      await terminals.closeAll()
+    }
+  })
+
   it('closeAll stops every shell, in every vault', async () => {
     const { terminals, ptys } = rig()
     terminals.create({ remote: 'o/r', root: '/r', cols: 80, rows: 24 })
@@ -229,6 +319,7 @@ describe('terminals', () => {
   it('a node-pty that will not load is an answer with the rebuild hint, not a throw', () => {
     const terminals = createTerminals({
       send: () => {},
+      runtime: () => ({}),
       spawnPty: () => {
         throw new Error(
           "The module 'pty.node' was compiled against a different Node.js version using NODE_MODULE_VERSION 127",
