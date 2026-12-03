@@ -225,7 +225,7 @@ export function useGoogleCalendar(
   )
 
   const loadCalendars = useCallback(() => {
-    if (remote === null || !ownsContext()) return
+    if (remote === null || expectedAccountSub === null || !ownsContext()) return
     // No error surface of its own: the events' error covers an outage.
     void googleCap.calendars(remote, { expectedAccountSub }).then(
       (calendars) => {
