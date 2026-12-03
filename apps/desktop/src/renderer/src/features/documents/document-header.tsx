@@ -4,9 +4,16 @@
  * then one cluster of quiet controls: the save state, History, the comments
  * and properties toggles, undo and redo, and the document menu.
  */
-import { type Ref } from 'react'
+import { type Ref, useEffect, useRef, useState } from 'react'
+import { useAtomValue, useSetAtom } from 'jotai'
 import type { Editor } from '@tiptap/react'
-import { AlertTriangleIcon, CheckIcon, MessagesSquareIcon, PanelRightIcon } from 'lucide-react'
+import {
+  AlertTriangleIcon,
+  BotIcon,
+  CheckIcon,
+  MessagesSquareIcon,
+  PanelRightIcon,
+} from 'lucide-react'
 
 import { RichTextHistory } from '@/features/documents/rich-text/rich-text-controls'
 import { useRichTextState } from '@/features/documents/rich-text/rich-text-state'
@@ -16,6 +23,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
 import { SaveStatus } from '@/composites/save-status'
+import { IconButton } from '@/composites/icon-button'
+import {
+  documentSessionAvailableAtom,
+  documentSessionCleanupAtom,
+  retryDocumentSessionCleanupAtom,
+  startDocumentSessionAtom,
+} from '@/state/agents-slots'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { FaceStack } from '@/composites/person-avatar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -112,6 +126,69 @@ export function DocumentHeader({
   ...actions
 }: DocumentHeaderProps) {
   const state = useRichTextState(editor)
+  const sessionAvailable = useAtomValue(documentSessionAvailableAtom)
+  const cleanup = useAtomValue(documentSessionCleanupAtom)(path)
+  const retryCleanup = useSetAtom(retryDocumentSessionCleanupAtom)
+  const startSession = useSetAtom(startDocumentSessionAtom)
+  const request = useRef<symbol | null>(null)
+  const [sessionPending, setSessionPending] = useState(false)
+  const [sessionError, setSessionError] = useState<{
+    path: string
+    message: string
+    cleanupUnconfirmed: boolean
+  } | null>(null)
+
+  useEffect(() => {
+    setSessionPending(false)
+    setSessionError(null)
+    return () => {
+      // A late result belongs to the document and visibility it started with.
+      request.current = null
+    }
+  }, [path, visible])
+
+  const sessionBlocked =
+    !sessionAvailable || locked || !visible || sessionPending || cleanup !== null
+  const sessionExplanation = !sessionAvailable
+    ? 'Document-focused sessions require Codex as the default agent.'
+    : cleanup !== null
+      ? 'Session cleanup is unconfirmed. Resolve the existing session before starting another.'
+      : locked
+        ? 'An agent is already editing this document.'
+        : sessionPending
+          ? 'Starting the document session…'
+          : 'Open an agent terminal beside this document.'
+
+  async function onStartSession() {
+    if (sessionBlocked || request.current !== null) return
+    const token = Symbol()
+    request.current = token
+    setSessionPending(true)
+    setSessionError(null)
+    try {
+      const result = await startSession({ path })
+      if (request.current !== token || result.ok || result.cleanupUnconfirmed) return
+      setSessionError({
+        path,
+        message: result.message,
+        cleanupUnconfirmed: result.cleanupUnconfirmed === true,
+      })
+    } catch (error) {
+      if (request.current === token) {
+        setSessionError({
+          path,
+          message: error instanceof Error ? error.message : String(error),
+          cleanupUnconfirmed: false,
+        })
+      }
+    } finally {
+      if (request.current === token) {
+        request.current = null
+        setSessionPending(false)
+      }
+    }
+  }
+
   const commentsLabel =
     comments && comments.count > 0 ? `Comments, ${comments.count} open` : 'Comments'
 
@@ -144,6 +221,18 @@ export function DocumentHeader({
         <div className="flex shrink-0 items-center gap-1">
           <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={title} />
           <FileHistoryButton path={path} visible={visible} />
+          {visible && path.endsWith('.md') ? (
+            <IconButton
+              type="button"
+              label={sessionPending ? 'Starting document session…' : 'Start document session'}
+              body={sessionExplanation}
+              aria-disabled={sessionBlocked}
+              aria-busy={sessionPending}
+              onClick={() => void onStartSession()}
+            >
+              <BotIcon aria-hidden="true" />
+            </IconButton>
+          ) : null}
           {comments ? (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -199,6 +288,48 @@ export function DocumentHeader({
           ) : null}
         </div>
       </ViewHeader>
+      {visible && (cleanup !== null || sessionError?.path === path) ? (
+        <div className="max-w-3xl px-4 pt-3">
+          <Alert>
+            <AlertTriangleIcon aria-hidden="true" />
+            <AlertTitle className="min-w-0">Could not start document session</AlertTitle>
+            <AlertDescription className="min-w-0 wrap-anywhere">
+              {cleanup?.message ?? sessionError?.message}
+              {cleanup !== null ? (
+                <span>
+                  Session cleanup is unconfirmed. Resolve the existing session before starting
+                  another. {cleanup.sessionId ? `Session: ${cleanup.sessionId}` : null}
+                </span>
+              ) : null}
+            </AlertDescription>
+            {cleanup?.canRetry || cleanup?.pending ? (
+              <AlertAction>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={cleanup.pending}
+                  onClick={() => void retryCleanup({ path })}
+                >
+                  {cleanup.pending ? 'Stopping…' : 'Retry cleanup'}
+                </Button>
+              </AlertAction>
+            ) : cleanup === null ? (
+              <AlertAction>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={sessionBlocked}
+                  onClick={() => void onStartSession()}
+                >
+                  Retry
+                </Button>
+              </AlertAction>
+            ) : null}
+          </Alert>
+        </div>
+      ) : null}
       {taskDone?.error ? (
         <div className="max-w-3xl px-4 pt-3">
           <Alert>

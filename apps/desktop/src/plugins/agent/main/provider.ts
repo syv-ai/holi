@@ -94,7 +94,12 @@ export interface RouteServer {
  *  background job id, or the id Holi gave a session it runs. */
 export interface TurnRouteDeps {
   /** The native session has identified its actual conversation. */
-  onSessionStart?(remote: string, id: string, generation: string, conversationId: string): void
+  onSessionStart?(
+    remote: string,
+    id: string,
+    generation: string,
+    conversationId: string,
+  ): string | void
   /** A completed turn, including the conversation the provider says it ended. */
   onTurnComplete?(
     remote: string,
@@ -197,6 +202,8 @@ interface ProviderCapabilities {
   fenced?: 'sandbox' | 'folder'
   /** Serve the hook routes that report turns. Returns the undo. */
   turns?: { routes(server: RouteServer, deps: TurnRouteDeps): () => void }
+  /** The provider can receive native SessionStart document context. */
+  documentContext?: boolean
   status?: {
     /** How full a session's context is, from its status report. */
     contextPercent(status: unknown): number | null
