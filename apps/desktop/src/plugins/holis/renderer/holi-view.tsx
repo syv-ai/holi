@@ -34,6 +34,15 @@ import { habitsCap } from './habits-cap'
 
 const AUTOMATIONS = 'automations'
 
+/** A habit's state: running on its clock, waiting for a new approval,
+ *  broken, or off. */
+const HABIT_STATUS_BADGE = {
+  on: { variant: 'success', label: 'Active' },
+  changed: { variant: 'warning', label: 'Changed' },
+  invalid: { variant: 'destructive', label: 'Invalid' },
+  off: { variant: 'secondary', label: 'Off' },
+} as const satisfies Record<HabitSummary['status'], { variant: string; label: string }>
+
 const nextLabel = new Intl.DateTimeFormat(undefined, {
   weekday: 'short',
   hour: '2-digit',
@@ -130,14 +139,8 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
                   .join(' · ')}
             </span>
           </span>
-          <Badge variant={h.status === 'on' ? 'default' : 'secondary'}>
-            {h.status === 'on'
-              ? 'Active'
-              : h.status === 'changed'
-                ? 'Changed'
-                : h.status === 'invalid'
-                  ? 'Invalid'
-                  : 'Off'}
+          <Badge variant={HABIT_STATUS_BADGE[h.status].variant}>
+            {HABIT_STATUS_BADGE[h.status].label}
           </Badge>
         </Button>
       ))}

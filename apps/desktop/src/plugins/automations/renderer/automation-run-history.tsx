@@ -19,6 +19,17 @@ function duration(from: string, to: string | undefined): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
+/** How a run went, in the colour of its state. */
+function RunOutcome({ run }: { run: RunRecord }): React.JSX.Element {
+  if (run.outcome === 'failed') return <Badge variant="destructive">Failed</Badge>
+  if (run.outcome !== 'started') return <Badge variant="secondary">Skipped</Badge>
+  return run.finishedAt === undefined ? (
+    <Badge variant="info">Running</Badge>
+  ) : (
+    <Badge variant="success">Finished</Badge>
+  )
+}
+
 export function RunHistory({ runs }: { runs: readonly RunRecord[] }): React.JSX.Element {
   if (runs.length === 0) {
     return <EmptyState icon={Clock} title="It has not run yet" />
@@ -40,23 +51,7 @@ export function RunHistory({ runs }: { runs: readonly RunRecord[] }): React.JSX.
             {runFormat.format(new Date(r.at))}
           </span>
           <span className="w-24 shrink-0">
-            <Badge
-              variant={
-                r.outcome === 'failed'
-                  ? 'destructive'
-                  : r.outcome === 'started'
-                    ? 'default'
-                    : 'secondary'
-              }
-            >
-              {r.outcome === 'started'
-                ? r.finishedAt === undefined
-                  ? 'Running'
-                  : 'Finished'
-                : r.outcome === 'failed'
-                  ? 'Failed'
-                  : 'Skipped'}
-            </Badge>
+            <RunOutcome run={r} />
           </span>
           <span className="w-14 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
             {duration(r.at, r.finishedAt)}

@@ -57,9 +57,9 @@ const PRIORITY_VARIANT: Record<Priority, ComponentProps<typeof Badge>['variant']
 
 type BadgeSize = ComponentProps<typeof Badge>['size']
 
-export function PriorityBadge({ priority, size }: { priority: Priority; size?: BadgeSize }) {
+export function PriorityBadge({ priority }: { priority: Priority }) {
   return (
-    <Badge variant={PRIORITY_VARIANT[priority]} size={size}>
+    <Badge variant={PRIORITY_VARIANT[priority]}>
       <FlagIcon aria-hidden="true" />
       {priorityName(priority)}
     </Badge>

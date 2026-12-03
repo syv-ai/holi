@@ -53,9 +53,7 @@ export function Keywords({ topic }: { topic: Topic }): React.JSX.Element | null 
     <ul aria-label="Keywords" className="flex flex-wrap items-center gap-1">
       {topic.keywords.map((k) => (
         <li key={k}>
-          <Badge variant="secondary" size="sm">
-            {k}
-          </Badge>
+          <Badge variant="secondary">{k}</Badge>
         </li>
       ))}
     </ul>

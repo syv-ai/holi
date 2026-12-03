@@ -124,7 +124,7 @@ export function MayStep({
           <ul aria-label="Allowed without asking" className="flex flex-wrap gap-2">
             {draft.allow.map((rule) => (
               <li key={rule}>
-                <Badge variant="secondary" size="lg" className="font-mono">
+                <Badge variant="secondary" className="font-mono">
                   {rule}
                   <IconButton
                     size="icon-xs"

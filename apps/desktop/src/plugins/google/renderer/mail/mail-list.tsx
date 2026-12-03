@@ -696,7 +696,7 @@ export function MailList({
             </DropdownMenuContent>
           </DropdownMenu>
           {unreadCount !== null && unreadCount > 0 && (
-            <Badge radius="full" variant="secondary" size="sm">
+            <Badge radius="full" variant="secondary">
               {unreadCount}
             </Badge>
           )}

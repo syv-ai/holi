@@ -79,7 +79,6 @@ function DueChip({
   return (
     <Badge
       variant={DUE_STATE_VARIANT[state]}
-      size="lg"
       className={className}
       aria-label={DUE_STATE_LABEL[state](date)}
     >
@@ -172,9 +171,9 @@ function TaskItem({
         {badges ? (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {task.priority !== undefined && !isDone ? (
-              <PriorityBadge priority={task.priority} size="lg" />
+              <PriorityBadge priority={task.priority} />
             ) : null}
-            <TagBadges tags={task.tags} size="lg" />
+            <TagBadges tags={task.tags} />
           </div>
         ) : null}
       </ItemHeader>
