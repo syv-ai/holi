@@ -3,7 +3,11 @@ import { jsonFileStore } from '../../../main/plugin-api'
 
 export type VaultAccountRecord = { accounts: string[]; defaultSub: string | null }
 type VaultAccounts = Record<string, VaultAccountRecord>
-type VaultAccountBinding = { sub: string | null; revision: number }
+type VaultAccountBinding = {
+  sub: string | null
+  revision: number
+  explicit: boolean
+}
 
 export class VaultAccountLinkError extends Error {
   constructor(
@@ -82,7 +86,11 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
     return run
   }
   const revisions = new Map<string, number>()
-  const bump = (key: string) => revisions.set(key, (revisions.get(key) ?? 0) + 1)
+  const revisionKey = (remote: string, sub: string | null) => JSON.stringify([remote, sub])
+  const bump = (remote: string, sub: string | null) => {
+    const key = revisionKey(remote, sub)
+    revisions.set(key, (revisions.get(key) ?? 0) + 1)
+  }
   const publish = (change: (current: VaultAccounts) => VaultAccounts, touched: string[] = []) => {
     let changed: string[] = []
     let currentSnapshot: VaultAccounts = {}
@@ -104,10 +112,9 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
         for (const remote of changed) {
           const before = currentSnapshot[remote]
           const after = nextSnapshot[remote]
-          if (before?.defaultSub !== after?.defaultSub) bump(remote + '\\0default')
+          if (before?.defaultSub !== after?.defaultSub) bump(remote, null)
           for (const sub of new Set([...(before?.accounts ?? []), ...(after?.accounts ?? [])]))
-            if (before?.accounts.includes(sub) !== after?.accounts.includes(sub))
-              bump(remote + '\\0' + sub)
+            if (before?.accounts.includes(sub) !== after?.accounts.includes(sub)) bump(remote, sub)
         }
         return true
       },
@@ -129,7 +136,8 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
     },
     async bindingFor(remote, sub) {
       for (;;) {
-        const revision = revisions.get(remote + '\0' + (sub ?? 'default')) ?? 0
+        const key = revisionKey(remote, sub === undefined ? null : sub)
+        const revision = revisions.get(key) ?? 0
         const record = (await store.read())[remote]
         const valid =
           sub === undefined
@@ -137,23 +145,21 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
             : record?.accounts.includes(sub)
               ? sub
               : null
-        if (revision === (revisions.get(remote + '\0' + (sub ?? 'default')) ?? 0))
-          return { sub: valid, revision }
+        if (revision === (revisions.get(key) ?? 0))
+          return { sub: valid, revision, explicit: sub !== undefined }
       }
     },
     isCurrentBinding(remote, binding) {
       return (
         binding.revision ===
-        (revisions.get(remote + '\0' + (binding.sub === null ? 'default' : binding.sub)) ?? 0)
+        (revisions.get(revisionKey(remote, binding.explicit ? binding.sub : null)) ?? 0)
       )
     },
     async link(remote, sub) {
-      let previous: VaultAccountRecord | undefined
-      let previousExpired: VaultAccountRecord | undefined
-      const owner = Symbol()
+      let added = false
+
       await serial(async () => {
-        previous = (await store.read())[remote]
-        previousExpired = (await expired.read())[remote]
+        added = !(await store.read())[remote]?.accounts.includes(sub)
         try {
           await publish(
             (current) => {
@@ -169,13 +175,14 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
             [remote],
           )
           await clearExpired((key, member) => key === remote && member === sub)
+          bump(remote, sub)
         } catch (error) {
           try {
             await publish(
               (current) =>
-                previous
-                  ? { ...current, [remote]: previous }
-                  : Object.fromEntries(Object.entries(current).filter(([key]) => key !== remote)),
+                added
+                  ? without(current, (key, member) => key === remote && member === sub)
+                  : current,
               [remote],
             )
           } catch (rollbackError) {
@@ -190,15 +197,15 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
           })
         }
       })
-      const revisionsAtLink = revisions.get(remote + '\0' + sub) ?? 0
+      const revisionsAtLink = revisions.get(revisionKey(remote, sub)) ?? 0
       return () =>
         serial(async () => {
-          if ((revisions.get(remote + '\0' + sub) ?? 0) !== revisionsAtLink) return
-          await this.unlinkConnection(remote, sub)
-          if (previousExpired)
-            await expired.update((current) => ({ ...current, [remote]: previousExpired! }))
-          else await clearExpired((key) => key === remote)
-          void owner
+          if ((revisions.get(revisionKey(remote, sub)) ?? 0) !== revisionsAtLink) return
+          if (!added) return
+          await publish(
+            (current) => without(current, (key, member) => key === remote && member === sub),
+            [remote],
+          )
         })
     },
     select(remote, sub) {
@@ -212,7 +219,7 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
           },
           [remote],
         )
-        bump(remote + '\0default')
+        bump(remote, null)
       })
     },
     unlinkConnection(remote, sub) {
@@ -221,7 +228,7 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
           (current) => without(current, (key, member) => key === remote && member === sub),
           [remote],
         )
-        bump(remote + '\0' + sub)
+        bump(remote, sub)
         await clearExpired((key, member) => key === remote && member === sub)
       })
     },
@@ -232,7 +239,7 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
             Object.fromEntries(Object.entries(current).filter(([key]) => key !== remote)),
           [remote],
         )
-        for (const sub of (await expired.read())[remote]?.accounts ?? []) bump(remote + '\0' + sub)
+        for (const sub of (await expired.read())[remote]?.accounts ?? []) bump(remote, sub)
         await clearExpired((key) => key === remote)
       })
     },
@@ -240,7 +247,7 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
       return serial(async () => {
         await publish((current) => without(current, (_, member) => member === sub))
         for (const [remote, record] of Object.entries(await store.read()))
-          if (!record.accounts.includes(sub)) bump(remote + '\0' + sub)
+          if (!record.accounts.includes(sub)) bump(remote, sub)
         await clearExpired((_, member) => member === sub)
       })
     },
@@ -262,7 +269,7 @@ export function createVaultAccounts(path: string): VaultAccountsStore {
           return next
         })
         await publish((current) => without(current, (_, member) => member === sub))
-        for (const remote of lost) bump(remote + '\0' + sub)
+        for (const remote of lost) bump(remote, sub)
       })
     },
     async needsReconnect(remote) {
