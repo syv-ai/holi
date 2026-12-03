@@ -488,7 +488,6 @@ async function run() {
   await waitFor('second inbox row', `document.body.innerText.includes('Unavailable Codex session')`)
   const requestCount = context.snapshot().requestCount
   const terminalInputsBefore = context.terminals.snapshot(terminalId).inputs.length
-  const outputBefore = context.terminals.snapshot(terminalId).output.length
   await win.webContents.executeJavaScript(
     `window.smoke542.closeSession(${JSON.stringify(sessionId)})`,
   )
@@ -516,6 +515,8 @@ async function run() {
     ).length,
     1,
   )
+  await Promise.all([...inputWrites])
+  const outputBefore = context.terminals.snapshot(terminalId).output.length
   await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
     type: 'char',
     text: 'x',
@@ -541,7 +542,7 @@ async function run() {
   const outputDeadline = Date.now() + 5000
   while (
     Date.now() < outputDeadline &&
-    context.terminals.snapshot(terminalId).output.length <= outputBefore
+    !context.terminals.snapshot(terminalId).output.slice(outputBefore).includes('x')
   )
     await pause(50)
   const nativeOutputAfter = context.terminals.snapshot(terminalId).output
@@ -646,7 +647,7 @@ void run()
   .finally(async () => {
     clearInterval(shutdownPoll)
     const settled = await cleanup().catch(() => false)
-    result = { ...result, ok: Boolean(result.ok && settled) }
+    result = { ...result, owners, ok: Boolean(result.ok && settled) }
     try {
       await persist('result.json', result)
     } catch {
