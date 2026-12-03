@@ -12,6 +12,7 @@ vi.mock('../app/native-files.ios', async () => {
 import { createManagedWorkingCopyIOS } from '../app/managed-working-copy.ios'
 import { nativeWorkingCopy } from '../app/native-working-copy.ios'
 import { createWorkingCopy } from '../app/working-copy'
+import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 
 // Foundation collections intentionally are not JS arrays/objects. This double models
 // the synchronous metadata/block/NSError contract, not native crash durability or Git.
@@ -95,6 +96,7 @@ let pending: NativeDictionary | undefined
 let outcome: 'noop' | 'already-contained' | 'fast-forward'
 let recoveryFailure: boolean
 let probeFailure: boolean
+let nativeCommitBranch: string | number
 let published: string[]
 
 function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
@@ -117,6 +119,7 @@ beforeEach(async () => {
   outcome = 'fast-forward'
   recoveryFailure = false
   probeFailure = false
+  nativeCommitBranch = 'main'
   published = []
   vi.stubGlobal('NSDictionary', NativeDictionary)
   vi.stubGlobal('NSArray', NativeArray)
@@ -142,6 +145,15 @@ beforeEach(async () => {
     integrationRecoveryPendingError(_root: string, error: ErrorReference) {
       if (probeFailure) error.value = nativeError('Unsafe integration namespace')
       return probeFailure ? false : Boolean(pending)
+    },
+    commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError() {
+      return dict({
+        outcome: 'committed',
+        treeOID: 'a'.repeat(40),
+        parentOID: 'b'.repeat(40),
+        branch: nativeCommitBranch,
+        commitOID: 'c'.repeat(40),
+      })
     },
     recoverIntegrationAuthorizeCheckpointError(
       root: string,
@@ -321,4 +333,15 @@ it('treats a false readonly native probe with NSError as a refusal, not an all-c
     refusal: { nativeError: { domain: 'HoliManagedIdentity', code: 22 } },
   })
   expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})
+
+it('decodes a Foundation commit receipt without coercing a numeric branch', async () => {
+  const commit = (branch: string) =>
+    nativeWorkingCopy.commitWorkingCopy(base, identity().remote, branch, mobileGitPathPolicy, {
+      message: 'Save note',
+      author: { name: 'Test', email: 'test@example.invalid' },
+    })
+  await expect(commit('main')).resolves.toMatchObject({ outcome: 'committed', branch: 'main' })
+  nativeCommitBranch = 7
+  await expect(commit('7')).rejects.toThrow()
 })

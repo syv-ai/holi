@@ -30,6 +30,24 @@ enabled plugins. The namespace and verb must come first. Use `--json` for
 structured output and `--name value` as an alternative to positional arguments.
 Commands that take a body can read it from stdin.
 
+## Share document links
+
+When linking to a Holi document, use a clickable Holi sharing link rather than
+a local `file:///` URL or filesystem path:
+
+```text
+https://syv-ai.github.io/holi/#vault=syv-ai/team-notes&path=notes/q3%20plan.md
+```
+
+Use the vault’s GitHub remote (`owner/repo`) and the document’s vault-relative
+path, not its local clone path. NFC-normalise and percent-encode values while
+preserving `/`. Keep the parameters in the fragment after `#`; an optional
+`heading` parameter targets a heading anchor. The sharing page opens the note
+in Holi; the recipient needs the vault added and the file synced.
+
+Do not share links to local-only files, secrets or `.holi/state/` files, which
+do not sync to other vault members.
+
 ## Read before writing
 
 List ordinary notes, then inspect the exact note to get its current revision:

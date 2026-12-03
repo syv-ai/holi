@@ -328,7 +328,19 @@ function searchParams(raw: unknown): {
   }
 }
 
-const idParams = (raw: unknown): { id: string } => ({ id: stringParam(paramsObject(raw), 'id') })
+const idParams = (raw: unknown): { id: string; expectedAccountSub?: string } => {
+  const p = paramsObject(raw)
+  const expectedAccountSub = expectedAccountParam(p)
+  return {
+    id: stringParam(p, 'id'),
+    ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
+  }
+}
+
+const accountParams = (raw: unknown): { expectedAccountSub?: string } => {
+  const expectedAccountSub = expectedAccountParam(paramsObject(raw))
+  return expectedAccountSub === undefined ? {} : { expectedAccountSub }
+}
 
 /** A JSON boolean the UI sends. */
 function booleanParam(p: Record<string, unknown>, key: string): boolean {
@@ -645,11 +657,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
   /** The vault's data layer, or the refusal that says there is none. */
   const accountOf = async (remote: string, expectedAccountSub?: string) => {
-    const session = await deps.accounts.sessionFor(remote)
+    const session = await deps.accounts.sessionFor(remote, expectedAccountSub)
     if (expectedAccountSub !== undefined && session?.accountSub !== expectedAccountSub) {
       throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
     }
-    if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+    if (session === null) {
+      if (expectedAccountSub !== undefined)
+        throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+      throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+    }
     if (expectedAccountSub !== undefined && deps.dataForSession === undefined) {
       throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
     }
@@ -662,7 +678,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     (remote: string, session: GoogleSession, view = 'the composer') =>
     async () => {
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-      const current = await deps.accounts.sessionFor(remote)
+      const current = await deps.accounts.sessionFor(remote, session.accountSub ?? undefined)
       if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
       if (current !== session)
         throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
@@ -670,7 +686,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
   const boundAgenda = async (remote: string, expectedAccountSub: string | undefined) => {
     if (expectedAccountSub === undefined) return null
-    const binding = await deps.accounts.bindingFor(remote)
+    const binding = await deps.accounts.bindingFor(remote, expectedAccountSub)
     const changed = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the agenda')
     if (!binding || binding.session.accountSub !== expectedAccountSub) throw changed()
@@ -692,7 +708,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     signal: AbortSignal,
   ) => {
     if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-    const lookup = () => untilGoogleAbort(signal, () => deps.accounts.bindingFor(remote))
+    const lookup = () =>
+      untilGoogleAbort(signal, () => deps.accounts.bindingFor(remote, expectedAccountSub))
     const binding = await lookup()
     const accountChanged = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the event.')
@@ -735,7 +752,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     expectedAccountSub: string,
     expectedBindingRevision?: string,
   ) => {
-    const binding = await deps.accounts.bindingFor(remote)
+    const binding = await deps.accounts.bindingFor(remote, expectedAccountSub)
     const session = binding?.session
     const changed = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the invitation')
@@ -812,14 +829,20 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   const apiForSession = (session: GoogleSession): GoogleApi =>
     new GoogleApi({ accessToken: () => session.getAccessToken() })
 
-  const apiOf = (remote: string): GoogleApi =>
-    new GoogleApi({
-      accessToken: async () => {
-        const session = await deps.accounts.sessionFor(remote)
-        if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        return session.getAccessToken()
-      },
+  const apiOf = (remote: string, expectedAccountSub?: string): GoogleApi => {
+    const sessionPromise = deps.accounts.sessionFor(remote, expectedAccountSub)
+    const session = sessionPromise.then((value) => {
+      if (value === null) {
+        if (expectedAccountSub !== undefined)
+          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+        throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+      }
+      if (expectedAccountSub !== undefined && value.accountSub !== expectedAccountSub)
+        throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+      return value
     })
+    return new GoogleApi({ accessToken: async () => (await session).getAccessToken() })
+  }
 
   const overrides = async (root: string) => (await deps.settings.read(root)).calendars
 
@@ -835,9 +858,18 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx) => {
         const session = await deps.accounts.sessionFor(ctx.remote).catch(() => null)
         const overview = await deps.accounts.overview(ctx.remote).catch(() => null)
+        const accounts = deps.accounts.list(ctx.remote).map((owned) => {
+          const ownedSession = deps.accounts.sessionForSub(owned.sub)
+          return {
+            ...owned,
+            missingScopes: ownedSession?.missingScopes() ?? [],
+          }
+        })
         return {
           account: session?.account ?? null,
           currentSub: session?.accountSub ?? null,
+          defaultSub: session?.accountSub ?? null,
+          accounts,
           missingScopes: session?.missingScopes() ?? [],
           needsReconnect: overview?.state === 'needs-reconnect',
         }
@@ -890,9 +922,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           connectRemote = null
         }
         if (result.kind !== 'granted') return { kind: result.kind }
-        const session = await deps.accounts.sessionFor(ctx.remote)
-        if (session === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        return { kind: 'granted' as const, account: session.account }
+        const email = result.tokens.email
+        const sub = result.tokens.sub
+        const session = sub ? await deps.accounts.sessionFor(ctx.remote, sub) : null
+        const account = email && sub ? { email, sub } : session?.account
+        if (!account) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+        return { kind: 'granted' as const, account }
       },
     }),
 
@@ -1002,9 +1037,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     /** Unlink this vault. The account and any other vault using it stay. */
     'google.disconnectVault': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) => {
-        await deps.accounts.unlinkVault(ctx.remote)
+      params: (raw) => {
+        const sub = optionalStringParam(paramsObject(raw), 'sub')
+        return sub === undefined ? {} : { sub }
+      },
+      run: async (ctx, { sub }) => {
+        await deps.accounts.unlinkVault(ctx.remote, sub)
         return ok
       },
     }),
@@ -1055,9 +1093,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      *  is on: the agenda's calendar picker. */
     'google.calendars': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) =>
-        google(async () => resolveCalendars(apiOf(ctx.remote), await overrides(ctx.root))),
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) =>
+        google(async () =>
+          resolveCalendars(apiOf(ctx.remote, expectedAccountSub), await overrides(ctx.root)),
+        ),
     }),
 
     /** Switch one calendar on or off, for the agenda view, apps and the agent. */
@@ -1093,7 +1133,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: searchParams,
       run: async (ctx, { refresh, expectedAccountSub, uiList, ...options }) => {
         const ui = ctx.door === 'ui'
-        const binding = ui ? await deps.accounts.bindingFor(ctx.remote) : undefined
+        const binding = ui
+          ? await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
+          : undefined
         if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
         const assertCurrent = () => {
           ctx.assertCurrent?.()
@@ -1280,15 +1322,22 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
           throw new CapabilityError('BAD_REQUEST', 'index must be a whole number')
         }
+        const expectedAccountSub = expectedAccountParam(p)
         return {
           messageId: stringParam(p, 'messageId'),
           index,
           filename: stringParam(p, 'filename'),
+          ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
         }
       },
-      run: (ctx, { messageId, index, filename }) =>
+      run: (ctx, { messageId, index, filename, expectedAccountSub }) =>
         google(async () => {
-          const attachment = await readAttachment(apiOf(ctx.remote), messageId, index, filename)
+          const attachment = await readAttachment(
+            apiOf(ctx.remote, expectedAccountSub),
+            messageId,
+            index,
+            filename,
+          )
           return { path: await saveAttachment(ctx.root, attachment) }
         }),
     }),
@@ -1325,10 +1374,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: { args: ['id'], flags: ['unread'], summary: 'mark a thread read (--unread: unread)' },
       params: (raw) => {
         const p = paramsObject(raw)
-        return { id: stringParam(p, 'id'), unread: flagParam(p, 'unread') }
+        return { ...idParams(p), unread: flagParam(p, 'unread') }
       },
-      run: async (ctx, { id, unread }) => {
-        const data = await dataOf(ctx.remote)
+      run: async (ctx, { id, unread, expectedAccountSub }) => {
+        const { data } = await accountOf(ctx.remote, expectedAccountSub)
         await google(() => data.setRead(id, !unread))
         return ok
       },
@@ -1466,10 +1515,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
             error instanceof Error ? error.message : String(error),
           )
         }
-        return { id, off: flagParam(p, 'off') }
+        const expectedAccountSub = expectedAccountParam(p)
+        return {
+          id,
+          off: flagParam(p, 'off'),
+          ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
+        }
       },
-      run: async (ctx, { id, off }) => {
-        const { data, session } = await accountOf(ctx.remote)
+      run: async (ctx, { id, off, expectedAccountSub }) => {
+        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
         const validate = validateSession(ctx.remote, session)
         await google(() => data.setStarred(id, !off, validate))
         return ok
@@ -1480,8 +1534,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'archive a thread: out of the inbox, still in All Mail' },
       params: idParams,
-      run: async (ctx, { id }) => {
-        const data = await dataOf(ctx.remote)
+      run: async (ctx, { id, expectedAccountSub }) => {
+        const { data } = await accountOf(ctx.remote, expectedAccountSub)
         await google(() => data.archive(id))
         return ok
       },
@@ -1493,8 +1547,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: "move a thread to Gmail's trash (recoverable for 30 days)" },
       params: idParams,
-      run: async (ctx, { id }) => {
-        const data = await dataOf(ctx.remote)
+      run: async (ctx, { id, expectedAccountSub }) => {
+        const { data } = await accountOf(ctx.remote, expectedAccountSub)
         await google(() => data.trash(id))
         return ok
       },
@@ -1508,8 +1562,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.unarchive': cap({
       doors: ['ui'],
       params: idParams,
-      run: async (ctx, { id }) => {
-        const data = await dataOf(ctx.remote)
+      run: async (ctx, { id, expectedAccountSub }) => {
+        const { data } = await accountOf(ctx.remote, expectedAccountSub)
         await google(() => data.unarchive(id))
         return ok
       },
@@ -1518,8 +1572,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.untrash': cap({
       doors: ['ui'],
       params: idParams,
-      run: async (ctx, { id }) => {
-        const data = await dataOf(ctx.remote)
+      run: async (ctx, { id, expectedAccountSub }) => {
+        const { data } = await accountOf(ctx.remote, expectedAccountSub)
         await google(() => data.untrash(id))
         return ok
       },
@@ -1529,8 +1583,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      *  `readDraft` is the one call that answers "is this ours?". */
     'google.drafts': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) => google(() => listDrafts(apiOf(ctx.remote))),
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) =>
+        google(() => listDrafts(apiOf(ctx.remote, expectedAccountSub))),
     }),
 
     'google.draftBody': cap({
@@ -1556,10 +1611,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      */
     'google.sendAs': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) => {
-        const data = await deps.dataFor(ctx.remote)
-        return google(() => data?.sendAs() ?? listSendAs(apiOf(ctx.remote)))
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) => {
+        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        return google(() => data.sendAs() ?? listSendAs(apiForSession(session)))
       },
     }),
 
@@ -1937,7 +1992,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: (raw) => {
         const p = paramsObject(raw)
         const location = optionalStringParam(p, 'location')
+        const expectedAccountSub = expectedAccountParam(p)
         return {
+          ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
           ...eventFields(p),
           ...(location === undefined ? {} : { location }),
           title: stringParam(p, 'title'),
@@ -1945,7 +2002,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           end: stringParam(p, 'end'),
         }
       },
-      run: async (ctx, event) => google(() => createEvent(apiOf(ctx.remote), event)),
+      run: async (ctx, { expectedAccountSub, ...event }) =>
+        google(() => createEvent(apiOf(ctx.remote, expectedAccountSub), event)),
     }),
 
     /** Move or retitle an event; refused when anyone is invited. The
@@ -1960,10 +2018,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       params: (raw) => {
         const p = paramsObject(raw)
-        return { id: stringParam(p, 'id'), ...eventFields(p) }
+        const expectedAccountSub = expectedAccountParam(p)
+        return {
+          id: stringParam(p, 'id'),
+          ...eventFields(p),
+          ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
+        }
       },
-      run: async (ctx, { id, ...patch }) => {
-        await google(() => updateEvent(apiOf(ctx.remote), id, patch))
+      run: async (ctx, { id, expectedAccountSub, ...patch }) => {
+        await google(() => updateEvent(apiOf(ctx.remote, expectedAccountSub), id, patch))
         return ok
       },
     }),
@@ -1974,8 +2037,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },
       params: idParams,
-      run: async (ctx, { id }) => {
-        await google(() => deleteEvent(apiOf(ctx.remote), id))
+      run: async (ctx, { id, expectedAccountSub }) => {
+        await google(() => deleteEvent(apiOf(ctx.remote, expectedAccountSub), id))
         return ok
       },
     }),
@@ -2082,25 +2145,29 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      *  request fails, so the footer says nothing rather than guess. */
     'google.mailCounts': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) => fetchMailCounts(apiOf(ctx.remote)),
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) =>
+        fetchMailCounts(apiOf(ctx.remote, expectedAccountSub)),
     }),
 
     /** The address book for `@`-completion, held per account. Never fails:
      *  completion falls back to the senders in loaded threads. */
     'google.contacts': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) =>
-        (await deps.dataFor(ctx.remote))?.contacts() ?? listContacts(apiOf(ctx.remote)),
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) => {
+        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        return data.contacts() ?? listContacts(apiOf(ctx.remote, expectedAccountSub))
+      },
     }),
 
     /** Unread per Gmail tab, for the category picker: five requests, only
      *  when the picker opens. */
     'google.categoryCounts': cap({
       doors: ['ui'],
-      params: noParams,
-      run: async (ctx) => google(() => fetchCategoryCounts(apiOf(ctx.remote))),
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) =>
+        google(() => fetchCategoryCounts(apiOf(ctx.remote, expectedAccountSub))),
     }),
 
     /** The senders whose remote images always load: this vault's local

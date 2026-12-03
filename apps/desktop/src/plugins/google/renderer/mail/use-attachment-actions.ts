@@ -8,7 +8,7 @@ import {
   useAgentService,
 } from '@/plugin-api'
 import { useStore } from 'jotai'
-import { googleAccountRevisionAtom } from '../account'
+import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import { googleCap } from '../google-cap'
 import type { MailAttachment } from '../mail-types'
 import { buildAttachmentPrompt } from '../summarize-prompt'
@@ -41,6 +41,11 @@ export function useAttachmentActions(): AttachmentActions {
   const remote = useAtomValue(activeRemoteAtom)
   const revision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
+  const verified = useGoogleAccount()
+  const selectedAccountSub =
+    !verified.loading && !verified.readError && verified.currentSub !== null
+      ? verified.currentSub
+      : null
   const snapshot = useAtomValue(snapshotAtom)
   const store = useStore()
   const openDocument = useSetAtom(openDocumentAtom)
@@ -53,7 +58,8 @@ export function useAttachmentActions(): AttachmentActions {
       remote === null ||
       store.get(activeRemoteAtom) !== remote ||
       store.get(activeRemoteRevisionValueAtom) !== revision ||
-      store.get(googleAccountRevisionAtom) !== accountRevision
+      store.get(googleAccountRevisionAtom) !== accountRevision ||
+      selectedAccountSub === null
     )
       throw new Error('The active vault or Google account changed while saving the attachment.')
     return remote
@@ -69,6 +75,7 @@ export function useAttachmentActions(): AttachmentActions {
     )
       return known
     const { path } = await googleCap.saveAttachment(currentRemoteAtStart, {
+      expectedAccountSub: selectedAccountSub!,
       messageId,
       index,
       filename: attachment.filename,

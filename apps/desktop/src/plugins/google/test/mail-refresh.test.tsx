@@ -20,6 +20,8 @@ const counts = vi.fn()
 const categories = vi.fn()
 const marker = vi.fn()
 const annotations = vi.fn()
+const thread = vi.fn()
+let statusFails = false
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
@@ -30,9 +32,12 @@ vi.mock('@/lib/trpc', () => ({
           const params = JSON.parse(input.paramsJson ?? '{}') as Record<string, unknown>
           switch (input.name) {
             case 'google.status':
+              if (statusFails) throw new Error('status unavailable')
               return {
                 account: { email: 'sender@example.test' },
                 currentSub: 'account-a',
+                defaultSub: 'account-a',
+                accounts: [{ sub: 'account-a', email: 'sender@example.test', missingScopes: [] }],
                 needsReconnect: false,
                 missingScopes: [],
               }
@@ -56,9 +61,9 @@ vi.mock('@/lib/trpc', () => ({
             case 'google.unarchive':
               return unarchive(input.remote, params)
             case 'google.mailCounts':
-              return counts(input.remote)
+              return counts(input.remote, params)
             case 'google.categoryCounts':
-              return categories(input.remote)
+              return categories(input.remote, params)
             case 'google.setMailMarker':
               return marker(input.remote, params)
             case 'google.imageSenders':
@@ -68,7 +73,7 @@ vi.mock('@/lib/trpc', () => ({
             case 'google.mailMarkerPreferences':
               return DEFAULT_MAIL_MARKER_PREFERENCES
             case 'google.thread':
-              return { id: params.id, subject: 'Opened mail', messages: [] }
+              return thread(input.remote, params)
             default:
               throw new Error(`Unexpected capability ${input.name}`)
           }
@@ -178,6 +183,12 @@ beforeEach(() => {
   categories.mockReset().mockResolvedValue({ updates: { count: 3, more: false } })
   marker.mockReset().mockResolvedValue({ ok: true })
   annotations.mockReset().mockResolvedValue({})
+  thread.mockReset().mockImplementation((_remote, params) => ({
+    id: params.id,
+    subject: 'Opened mail',
+    messages: [],
+  }))
+  statusFails = false
 })
 afterEach(async () => {
   toast.dismiss()
@@ -185,6 +196,17 @@ afterEach(async () => {
   await advance(1_000)
   cleanup()
   vi.useRealTimers()
+})
+
+test('opening a thread after account verification fails still binds it to the supplied account', async () => {
+  statusFails = true
+  const { result } = await mount()
+  await advance(1_500)
+  await act(async () => result.current.openThread(summary('unverified-open')))
+  expect(thread).toHaveBeenCalledWith(
+    'team/one',
+    expect.objectContaining({ id: 'unverified-open', expectedAccountSub: 'account-a' }),
+  )
 })
 
 test('StrictMode replay queues an initial replacement without overlapping reads or waiting for a poll', async () => {
@@ -783,6 +805,7 @@ test.each(['account', 'vault'] as const)(
   async (context) => {
     const { result, store, rerender } = await mount()
     expect(result.current.counts).toEqual({ unread: 16, total: 340 })
+    expect(counts).toHaveBeenCalledWith('team/one', { expectedAccountSub: 'account-a' })
     expect(categories).not.toHaveBeenCalled()
     categories.mockRejectedValueOnce(new Error('Offline'))
     await act(async () => result.current.loadCategoryCounts())
@@ -934,7 +957,10 @@ test('Undo restores later-page mail through authoritative coverage', async () =>
     },
   }))
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Undo' })))
-  expect(unarchive).toHaveBeenCalledWith('team/one', { id: 'later' })
+  expect(unarchive).toHaveBeenCalledWith('team/one', {
+    id: 'later',
+    expectedAccountSub: 'account-a',
+  })
   expect(result.current.threads.map((row) => row.id)).toEqual(['first', 'later'])
   expect(search.mock.lastCall?.[1].uiList.request).not.toHaveProperty('cursor')
 })

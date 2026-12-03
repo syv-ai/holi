@@ -97,6 +97,9 @@ beforeEach(async () => {
   caps.status.mockReset().mockResolvedValue({
     account: { sub: 'user-1', email: 'person@example.test' },
     currentSub: 'user-1',
+    defaultSub: 'user-1',
+    accounts: [{ sub: 'user-1', email: 'person@example.test', missingScopes: [] }],
+    needsReconnect: false,
     missingScopes: [],
   })
   caps.attachments.mockReset().mockResolvedValue({ attachments: [], canAttach: true })

@@ -46,6 +46,8 @@ export interface GoogleAccountsOverview {
   remote: string
   state: GoogleConnectionState
   /** The account this vault uses, while it is connected. */
+  accounts: Array<ConnectedAccount & { missingScopes: string[] }>
+  defaultSub: string | null
   account:
     | (ConnectedAccount & {
         missingScopes: string[]
@@ -66,20 +68,23 @@ type GoogleAccountBinding = {
 export interface GoogleAccountsManager {
   /** Only connections explicitly owned by this vault. */
   list(remote: string): ConnectedAccount[]
-  legacyConnection(remote: string): { accountSub: string; connectionId: string } | null
+  legacyConnection(
+    remote: string,
+    connectionId?: string,
+  ): { accountSub: string; connectionId: string } | null
   /** The session this vault should use, or null when it has never connected
    *  or the account it named is gone. Never throws: "not connected" is a
    *  state the UI already renders. */
-  sessionFor(remote: string): Promise<GoogleSession | null>
+  sessionFor(remote: string, connectionId?: string): Promise<GoogleSession | null>
   sessionForSub(sub: string): GoogleSession | null
-  bindingFor(remote: string): Promise<GoogleAccountBinding | null>
+  bindingFor(remote: string, connectionId?: string): Promise<GoogleAccountBinding | null>
   /** Full consent, then store the account **and** link it to `remote`. */
   connect(remote: string): Promise<LoopbackFlow>
   cancelConnect(remote: string): void
   /** Validate an existing owned choice. New ownership requires native consent. */
   link(remote: string, sub: string): Promise<void>
   /** Forget this vault's choice. Emphatically not a disconnect. */
-  unlinkVault(remote: string): Promise<void>
+  unlinkVault(remote: string, connectionId?: string): Promise<void>
   /** This vault's connection and its state, the one place that works it out. */
   overview(remote: string): Promise<GoogleAccountsOverview>
   /** Remove only this connection; revoke a physical grant only after its last owner leaves. */
@@ -190,7 +195,13 @@ export async function createGoogleAccounts(
   const grantClient = (auth: StoredGoogleAuth) => auth.client ?? legacyClient
   const issuingClient = (auth: StoredGoogleAuth, remote: string) =>
     auth.issuingClients?.[remote] ?? grantClient(auth)
-  type Connection = { grant: string; id: string; session?: GoogleSession; physical?: GoogleSession }
+  type Connection = {
+    remote: string
+    grant: string
+    id: string
+    session?: GoogleSession
+    physical?: GoogleSession
+  }
   const connections = new Map<string, Connection>()
   const vaultEpochs = new Map<string, number>()
   const notify = async (
@@ -216,37 +227,44 @@ export async function createGoogleAccounts(
     accounts = pinned
   }
   const links = await deps.vaults.all()
-  for (const [remote, selected] of Object.entries(links)) {
-    const candidates = Object.entries(accounts).filter(
-      ([, auth]) =>
-        usable(auth) &&
-        (googleConnectionId(remote, grantClient(auth).id, auth.sub) === selected ||
-          auth.sub === selected),
-    )
-    if (candidates.length !== 1) continue
-    const [grant, auth] = candidates[0]!
-    const id = googleConnectionId(remote, grantClient(auth).id, auth.sub)
-    if (selected === auth.sub && !auth.legacyVaults?.includes(remote)) {
-      const migrated = {
-        ...accounts,
-        [grant]: { ...auth, legacyVaults: [...(auth.legacyVaults ?? []), remote] },
+  for (const [remote, record] of Object.entries(links)) {
+    for (const selected of record.accounts) {
+      const candidates = Object.entries(accounts).filter(
+        ([, auth]) =>
+          usable(auth) &&
+          (googleConnectionId(remote, grantClient(auth).id, auth.sub) === selected ||
+            auth.sub === selected),
+      )
+      if (candidates.length !== 1) continue
+      const [grant, auth] = candidates[0]!
+      const id = googleConnectionId(remote, grantClient(auth).id, auth.sub)
+      if (selected === auth.sub) {
+        const migrated = {
+          ...accounts,
+          [grant]: {
+            ...auth,
+            legacyVaults: auth.legacyVaults?.includes(remote)
+              ? auth.legacyVaults
+              : [...(auth.legacyVaults ?? []), remote],
+          },
+        }
+        await deps.store.write(migrated)
+        accounts = migrated
+        await deps.vaults.migrateLegacy(remote, selected, id)
       }
-      await deps.store.write(migrated)
-      accounts = migrated
+      if (deps.clients && !(await deps.clients.hasVault(remote)))
+        await deps.clients.writeVault(remote, own)
+      await ensureVaultClient(remote)
+      connections.set(id, { remote, grant, id })
     }
-    if (deps.clients && !(await deps.clients.hasVault(remote)))
-      await deps.clients.writeVault(remote, own)
-    await ensureVaultClient(remote)
-    if (selected !== id) await deps.vaults.link(remote, id)
-    connections.set(remote, { grant, id })
   }
   const retireGrantLinks = async (grant: string, reason: 'expired' | 'removed') => {
-    for (const [remote, connection] of [...connections]) {
+    for (const [id, connection] of [...connections]) {
       if (connection.grant !== grant) continue
-      connections.delete(remote)
-      if (reason === 'expired') await deps.vaults.expireAccount(connection.id)
-      else await deps.vaults.unlinkVault(remote)
-      await notify(connection.id, reason)
+      connections.delete(id)
+      if (reason === 'expired') await deps.vaults.expireAccount(id)
+      else await deps.vaults.unlinkConnection(connection.remote, id)
+      await notify(id, reason)
     }
   }
   const persist = (change: (current: GoogleAccounts) => GoogleAccounts): Promise<void> =>
@@ -369,75 +387,98 @@ export async function createGoogleAccounts(
     return session
   }
 
-  const scopedSession = (remote: string): GoogleSession | null => {
-    const connection = connections.get(remote)
-    if (!connection) return null
+  const scopedSession = (remote: string, id: string): GoogleSession | null => {
+    const connection = connections.get(id)
+    if (!connection || connection.remote !== remote) return null
     const physical = physicalSession(connection.grant)
     if (!physical) return null
     if (connection.physical !== physical) {
       connection.physical = physical
       connection.session = physical.scoped(
         connection.id,
-        () => connections.get(remote) === connection,
-        () => unlinkVault(remote),
+        () => connections.get(id) === connection,
+        () => unlinkVault(remote, id),
         () => issuingClient(accounts[connection.grant]!, remote),
       )
     }
     return connection.session ?? null
   }
-  const unlinkVault = async (remote: string): Promise<void> => {
+  const unlinkVault = async (remote: string, requestedId?: string): Promise<void> => {
     if (connecting?.remote === remote) cancelFlow()
     vaultEpochs.set(remote, (vaultEpochs.get(remote) ?? 0) + 1)
-    const previous = connections.get(remote)
-    connections.delete(remote)
+    const id = requestedId ?? (await deps.vaults.subFor(remote)) ?? undefined
+    if (id === undefined) {
+      const record = (await deps.vaults.all())[remote]
+      if (!record || record.accounts.length === 0) {
+        await deps.vaults.unlinkVault(remote)
+      } else {
+        await deps.vaults.forgetExpired(remote)
+      }
+      return
+    }
+    const previous = connections.get(id)
+    if (!previous || previous.remote !== remote) {
+      await deps.vaults.unlinkConnection(remote, id)
+      return
+    }
+    connections.delete(id)
     try {
-      await deps.vaults.unlinkVault(remote)
+      await deps.vaults.unlinkConnection(remote, id)
     } catch (error) {
-      if (previous) connections.set(remote, { grant: previous.grant, id: previous.id })
+      connections.set(id, previous)
       throw error
     }
-    await notify(previous?.id ?? null, 'unlinked')
+    await notify(previous.id, 'unlinked')
   }
   return {
-    list: (remote) => {
-      const connection = connections.get(remote)
-      const auth = connection && accounts[connection.grant]
-      return usable(auth) && connection ? [{ sub: connection.id, email: auth.email }] : []
-    },
-    legacyConnection(remote) {
-      const connection = connections.get(remote)
+    list: (remote) =>
+      [...connections.values()]
+        .filter((connection) => connection.remote === remote)
+        .flatMap((connection) => {
+          const auth = accounts[connection.grant]
+          return usable(auth) ? [{ sub: connection.id, email: auth.email }] : []
+        }),
+    legacyConnection(remote, connectionId) {
+      const owned = [...connections.values()].filter((item) => item.remote === remote)
+      const connection = connectionId
+        ? owned.find((item) => item.id === connectionId)
+        : owned.find((item) => accounts[item.grant]?.legacyVaults?.includes(remote))
       const auth = connection && accounts[connection.grant]
       return usable(auth) && auth.legacyVaults?.includes(remote) && connection
         ? { accountSub: auth.sub, connectionId: connection.id }
         : null
     },
     sessionForSub(id) {
-      for (const [remote, connection] of connections)
-        if (connection.id === id) return scopedSession(remote)
-      return null
+      const connection = connections.get(id)
+      return connection ? scopedSession(connection.remote, id) : null
     },
-    async sessionFor(remote) {
-      return scopedSession(remote)
+    async sessionFor(remote, connectionId) {
+      const binding = await deps.vaults.bindingFor(remote, connectionId)
+      if (binding.sub === null) return null
+      const connection = connections.get(binding.sub)
+      if (!connection || connection.remote !== remote || !usable(accounts[connection.grant]))
+        return null
+      return scopedSession(remote, connection.id)
     },
 
-    async bindingFor(remote) {
-      const binding = await deps.vaults.bindingFor(remote)
-      const connection = connections.get(remote)
+    async bindingFor(remote, connectionId) {
+      const binding = await deps.vaults.bindingFor(remote, connectionId)
+      const connection = binding.sub === null ? undefined : connections.get(binding.sub)
       if (
-        binding.sub === null ||
         !connection ||
-        binding.sub !== connection.id ||
+        connection.remote !== remote ||
+        !usable(accounts[connection.grant]) ||
         !deps.vaults.isCurrentBinding(remote, binding)
       )
         return null
-      const session = scopedSession(remote)
+      const session = scopedSession(remote, connection.id)
       if (!session) return null
       const epoch = accountEpoch(connection.grant)
       return {
         session,
         revision: `${connection.id}:${binding.revision}:${epoch}`,
         isCurrent: () =>
-          connections.get(remote) === connection &&
+          connections.get(connection.id) === connection &&
           accountEpoch(connection.grant) === epoch &&
           usable(accounts[connection.grant]) &&
           deps.vaults.isCurrentBinding(remote, binding),
@@ -560,12 +601,14 @@ export async function createGoogleAccounts(
               // durable mappings before any replacement authorization publishes.
               for (const [owner, selected] of Object.entries(mappings)) {
                 const oldClient = issuingClient(oldAuth, owner)
-                if (
-                  selected === oldAuth.sub ||
-                  selected === googleConnectionId(owner, oldClient.id, oldAuth.sub)
-                ) {
-                  await deps.vaults.unlinkVault(owner)
-                  connections.delete(owner)
+                for (const member of selected.accounts) {
+                  if (
+                    member === oldAuth.sub ||
+                    member === googleConnectionId(owner, oldClient.id, oldAuth.sub)
+                  ) {
+                    await deps.vaults.unlinkConnection(owner, member)
+                    connections.delete(member)
+                  }
                 }
               }
               delete base[oldGrant]
@@ -586,9 +629,11 @@ export async function createGoogleAccounts(
                 issuingClients: {
                   ...prior?.issuingClients,
                   ...Object.fromEntries(
-                    [...connections].flatMap(([owner, connection]) =>
-                      owner !== remote && connection.grant === sub && prior !== undefined
-                        ? [[owner, issuingClient(prior, owner)]]
+                    [...connections.values()].flatMap((connection) =>
+                      connection.remote !== remote &&
+                      connection.grant === sub &&
+                      prior !== undefined
+                        ? [[connection.remote, issuingClient(prior, connection.remote)]]
                         : [],
                     ),
                   ),
@@ -612,7 +657,7 @@ export async function createGoogleAccounts(
               // both the vault and grant epochs after persistence completes.
               if (stale()) return
               accounts = published
-              connections.set(remote, { grant: sub, id: connectionId })
+              connections.set(connectionId, { remote, grant: sub, id: connectionId })
               advanceAccountEpoch(sub)
               sessions.delete(sub)
               accepted = true
@@ -690,19 +735,35 @@ export async function createGoogleAccounts(
       if (connecting?.remote === remote) cancelFlow()
     },
 
-    async link(remote, sub) {
-      const connection = connections.get(remote)
-      if (!connection || connection.id !== sub || !usable(accounts[connection.grant]))
+    async link(remote, id) {
+      const connection = connections.get(id)
+      if (!connection || connection.remote !== remote || !usable(accounts[connection.grant]))
         throw new Error('that Google connection does not belong to this vault')
+      await deps.vaults.select(remote, id)
+      await notify(id, 'connected')
     },
     unlinkVault,
 
     async overview(remote) {
       await ensureVaultClient(remote)
-      const selected = connections.get(remote)
-      const sub = selected?.id ?? null
+      const defaultSub = await deps.vaults.subFor(remote)
+      const selected = defaultSub ? connections.get(defaultSub) : undefined
+      const sub = selected?.remote === remote ? selected.id : null
       const stored =
         selected && usable(accounts[selected.grant]) ? accounts[selected.grant] : undefined
+      const liveAccounts = [...connections.values()]
+        .filter((connection) => connection.remote === remote)
+        .flatMap((connection) => {
+          const auth = accounts[connection.grant]
+          if (!usable(auth)) return []
+          return [
+            {
+              sub: connection.id,
+              email: auth.email,
+              missingScopes: scopedSession(remote, connection.id)?.missingScopes() ?? [],
+            },
+          ]
+        })
       const { id, source } =
         stored === undefined ? currentClient(remote) : issuingClient(stored, remote)
       const client = { id, source }
@@ -715,14 +776,18 @@ export async function createGoogleAccounts(
             (await deps.vaults.needsReconnect(remote))
               ? 'needs-reconnect'
               : 'not-connected',
+          accounts: liveAccounts,
+          defaultSub,
           account: null,
           client,
         }
       }
-      const missingScopes = scopedSession(remote)?.missingScopes() ?? []
+      const missingScopes = scopedSession(remote, sub)?.missingScopes() ?? []
       return {
         remote,
         state: missingScopes.length > 0 ? 'missing-scope' : 'connected',
+        accounts: liveAccounts,
+        defaultSub,
         account: {
           sub,
           email: stored.email,
@@ -734,10 +799,10 @@ export async function createGoogleAccounts(
     },
 
     async removeAccount(remote, id) {
-      const connection = connections.get(remote)
-      if (!connection || connection.id !== id)
+      const connection = connections.get(id)
+      if (!connection || connection.remote !== remote)
         throw new Error('that Google connection does not belong to this vault')
-      await unlinkVault(remote)
+      await unlinkVault(remote, id)
       if (![...connections.values()].some((other) => other.grant === connection.grant))
         await removeAccount(connection.grant)
       await notify(id, 'removed')
@@ -775,11 +840,15 @@ export async function createGoogleAccounts(
           )
           // Pin legacy provenance independently: even a rejected default save
           // must not reinterpret an old grant using a later startup default.
-          const selectedSub = connections.get(remote)?.grant
+          const selectedSub = new Set(
+            [...connections.values()]
+              .filter((connection) => connection.remote === remote)
+              .map((connection) => connection.grant),
+          )
           const migrated = Object.fromEntries(
             Object.entries(pinned).map(([sub, auth]) => {
               const issuingClients = { ...auth.issuingClients }
-              if (sub === selectedSub && auth.client.id === replacement.id) {
+              if (selectedSub.has(sub) && auth.client.id === replacement.id) {
                 issuingClients[remote] = replacement
               }
               return [sub, { ...auth, issuingClients }]

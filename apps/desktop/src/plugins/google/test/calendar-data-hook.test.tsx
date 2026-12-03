@@ -5,10 +5,11 @@ import { useGoogleCalendar } from '../renderer/calendar-data'
 const agenda = vi.fn()
 const schedule = vi.fn()
 const setCalendar = vi.fn()
+const calendars = vi.fn()
 const calendarMethods: Record<string, (params: Record<string, unknown>) => unknown> = {
   'google.agenda': (params) => agenda(params),
   'google.agendaCached': () => null,
-  'google.calendars': () => [],
+  'google.calendars': (params) => calendars(params),
   'google.schedule': (params) => schedule(params),
   'google.setCalendar': (params) => setCalendar(params),
   'google.reschedule': () => ({ ok: true }),
@@ -53,6 +54,7 @@ afterEach(() => {
   agenda.mockReset().mockResolvedValue([])
   schedule.mockReset().mockResolvedValue({ id: 'new' })
   setCalendar.mockReset().mockResolvedValue({ ok: true })
+  calendars.mockReset().mockResolvedValue([])
 })
 
 describe('useGoogleCalendar context fencing', () => {
@@ -86,6 +88,31 @@ describe('useGoogleCalendar context fencing', () => {
 
     await waitFor(() => expect(agenda).toHaveBeenCalledTimes(3))
     expect(agenda.mock.calls[2]![0]).toEqual(currentRange)
+  })
+
+  test('calendar choices stay pinned to the selected account instead of the default', async () => {
+    renderHook(() => useGoogleCalendar('account-a', 'person-a'))
+    await waitFor(() => expect(calendars).toHaveBeenCalled())
+    expect(calendars).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedAccountSub: 'person-a' }),
+    )
+  })
+
+  test('writes stay pinned to the selected account', async () => {
+    const { result } = renderHook(() => useGoogleCalendar('account-a', 'person-a'))
+    await act(async () =>
+      result.current.create({
+        title: 'Pinned event',
+        location: '',
+        description: '',
+        start: new Date(2026, 8, 7, 9),
+        end: new Date(2026, 8, 7, 10),
+        allDay: false,
+      }),
+    )
+    expect(schedule).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedAccountSub: 'person-a' }),
+    )
   })
 
   test('a completed write in the old remote cannot start a stale reload', async () => {

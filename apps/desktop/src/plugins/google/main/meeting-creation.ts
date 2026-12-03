@@ -245,9 +245,24 @@ export function createMeetingCreation(deps: {
   accounts: GoogleAccountsManager
   fetch?: typeof globalThis.fetch
 }) {
+  const ownedConnection = (remote: string, sub: string) => {
+    const owned = deps.accounts.list(remote)
+    const exact = owned.find((account) => account.sub === sub)
+    if (exact) {
+      const legacy = deps.accounts.legacyConnection(remote, exact.sub)
+      return { connectionId: exact.sub, accountSub: legacy?.accountSub ?? exact.sub }
+    }
+    const matches = owned.flatMap((account) => {
+      const legacy = deps.accounts.legacyConnection(remote, account.sub)
+      return legacy?.accountSub === sub ? [legacy] : []
+    })
+    return matches.length === 1
+      ? { connectionId: matches[0]!.connectionId, accountSub: matches[0]!.accountSub }
+      : null
+  }
   const pathFor = (remote: string, sub: string) => {
-    const legacy = deps.accounts.legacyConnection(remote)
-    const receiptOwner = legacy?.connectionId === sub ? legacy.accountSub : sub
+    const owner = ownedConnection(remote, sub)
+    const receiptOwner = owner?.accountSub ?? sub
     return join(
       deps.userData,
       'google-meetings',
@@ -255,13 +270,9 @@ export function createMeetingCreation(deps: {
     )
   }
   const assertBound = async (remote: string, sub: string) => {
-    const current = await deps.accounts.sessionFor(remote)
-    const legacy = deps.accounts.legacyConnection(remote)
-    if (
-      !current ||
-      (current.accountSub !== sub &&
-        !(legacy?.accountSub === sub && current.accountSub === legacy.connectionId))
-    )
+    const owner = ownedConnection(remote, sub)
+    const current = owner ? await deps.accounts.sessionFor(remote, owner.connectionId) : null
+    if (!current || (current.accountSub !== sub && current.accountSub !== owner?.connectionId))
       throw new CapabilityError(
         'UNAUTHORIZED',
         'The Google account changed. Reopen the meeting in the original account.',

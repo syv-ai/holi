@@ -403,6 +403,34 @@ describe('a grant Google refuses', () => {
     expect(await accounts.overview(VAULT)).toMatchObject({ state: 'not-connected' })
   })
 
+  it('forgets an expired default after restart without removing another linked account', async () => {
+    await manager(
+      [auth({ expiresAt: NOW - 1 }), auth({ sub: 'sub-2', email: 'work@syv.ai' })],
+      refused,
+      { [VAULT]: 'sub-1' },
+    )
+    const vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json'))
+    await vaults.link(VAULT, 'sub-2')
+    const linked = await manager([], refused)
+    await expect((await linked.sessionFor(VAULT))!.getAccessToken()).rejects.toThrow(
+      /expired or been revoked/,
+    )
+    const restarted = await manager()
+    const remaining = restarted.list(VAULT)
+    expect(remaining).toEqual([{ sub: expect.any(String), email: 'work@syv.ai' }])
+    expect(await restarted.overview(VAULT)).toMatchObject({
+      state: 'needs-reconnect',
+      defaultSub: null,
+    })
+    await restarted.unlinkVault(VAULT)
+    expect(
+      await createVaultAccounts(join(dir, 'google-vault-accounts.json')).needsReconnect(VAULT),
+    ).toBe(false)
+    expect(restarted.list(VAULT)).toEqual(remaining)
+    expect(await restarted.sessionFor(VAULT, remaining[0]!.sub)).not.toBeNull()
+    expect(await restarted.sessionFor(VAULT)).toBeNull()
+  })
+
   it('is not left needing a reconnect when a removal overlaps the refusal', async () => {
     const vaults = createVaultAccounts(join(dir, 'overlap.json'))
     await vaults.link(VAULT, 'sub-1')
@@ -1191,10 +1219,16 @@ describe('a grant that lands after it was let go', () => {
       await realWrite(value)
     })
     const first = (await accounts.sessionFor(VAULT))!.getAccessToken()
+    const firstOutcome = first.then(
+      () => ({ error: null }),
+      (error: unknown) => ({ error }),
+    )
     const second = (await accounts.sessionFor(WORK))!.getAccessToken()
-
-    await expect(first).rejects.toThrow('synthetic disk failure')
     await expect(second).resolves.toBe('at-refreshed')
+    await expect(firstOutcome).resolves.toMatchObject({ error: expect.any(Error) })
+    await expect(firstOutcome).resolves.toMatchObject({
+      error: expect.objectContaining({ message: 'synthetic disk failure' }),
+    })
     expect(Object.values(await store.read())).toContainEqual(
       expect.objectContaining({ sub: 'sub-2', accessToken: 'at-refreshed' }),
     )
@@ -1603,9 +1637,10 @@ describe('cancelled re-consent keeps existing ownership', () => {
     expect(await vaults.needsReconnect(VAULT)).toBe(true)
     const staleUndo = await vaults.link(VAULT, 'older')
     await vaults.link(VAULT, 'newer')
+    await vaults.select(VAULT, 'newer')
     await staleUndo()
     expect(await vaults.subFor(VAULT)).toBe('newer')
-    expect(await vaults.needsReconnect(VAULT)).toBe(false)
+    expect(await vaults.needsReconnect(VAULT)).toBe(true)
   })
 })
 
