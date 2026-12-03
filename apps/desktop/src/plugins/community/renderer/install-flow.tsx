@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { releaseTag } from '@holi/shared'
 import { activeRemoteAtom, cn, type PluginStore } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
-import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { communityCap } from './community-cap'
 import { refreshRows, refreshUpdates, rowsAtom, setupLogsAtom, type PluginRow } from './state'
 
@@ -93,9 +93,9 @@ function ConsentDialog({
           {step.kind === 'ask' ? `Run ${row.name} on this machine?` : `Setting up ${row.name}`}
         </DialogTitle>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-4">
+      <DialogBody>
         {step.kind === 'ask' ? (
-          <div className="grid gap-3 text-sm text-pretty text-muted-foreground">
+          <div className="grid gap-3 type-label text-pretty">
             <p>
               {install?.kind === 'release' ? (
                 <>
@@ -117,7 +117,7 @@ function ConsentDialog({
             {row.setup !== null && (
               <div>
                 <p>Once now, to set it up:</p>
-                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs text-foreground">
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
                   {shown(row.setup)}
                 </pre>
               </div>
@@ -132,7 +132,7 @@ function ConsentDialog({
                   ].join(' or ')}
                   :
                 </p>
-                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs text-foreground">
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
                   {shown(row.serve)}
                 </pre>
               </div>
@@ -161,7 +161,7 @@ function ConsentDialog({
                   </span>
                   , with what follows the verb added:
                 </p>
-                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs text-foreground">
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
                   {shown(row.cli.run)}
                 </pre>
               </div>
@@ -188,26 +188,24 @@ function ConsentDialog({
             {log.length > 0 && (
               <pre
                 ref={logBox}
-                className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs leading-relaxed text-muted-foreground"
+                className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption leading-relaxed"
               >
                 {log.join('\n')}
               </pre>
             )}
           </div>
         )}
-      </div>
+      </DialogBody>
       <DialogFooter>
         {step.kind === 'ask' ? (
           <>
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button variant="ghost" onClick={onClose}>
               Not now
             </Button>
-            <Button size="sm" onClick={() => void allow()}>
-              Allow and set up
-            </Button>
+            <Button onClick={() => void allow()}>Allow and set up</Button>
           </>
         ) : (
-          <Button size="sm" disabled={step.kind === 'setup'} onClick={onClose}>
+          <Button disabled={step.kind === 'setup'} onClick={onClose}>
             {step.kind === 'failed' ? 'Close' : 'Done'}
           </Button>
         )}

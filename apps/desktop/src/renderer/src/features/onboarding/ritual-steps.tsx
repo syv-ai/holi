@@ -40,7 +40,7 @@ export function RitualSteps({
   const at = shown ? steps.indexOf(current) + 1 : current === 'threshold' ? steps.length + 1 : 0
   return (
     <div className="obrit-progress" data-shown={shown || undefined} aria-hidden={!shown}>
-      <p className="text-xs text-muted-foreground tabular-nums">
+      <p className="type-caption tabular-nums">
         Step {Math.min(Math.max(at, 1), steps.length)} of {steps.length}
       </p>
       <Stepper

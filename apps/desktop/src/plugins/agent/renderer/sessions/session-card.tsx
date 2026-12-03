@@ -4,7 +4,7 @@
  * NOTICE.md): the provider's mark and the model with the age on the right, the
  * title, then where it runs. "A state worth noticing takes the time's place":
  * working spins, needs you is a badge and pins the row to the top, done shows
- * a check until the row is opened.
+ * a success-coloured check until the row is read, the open row's too.
  */
 import { CheckIcon, CircleAlertIcon, ZapIcon } from 'lucide-react'
 import type { ComponentProps } from 'react'
@@ -47,7 +47,7 @@ function CardStatus({
   }
   if (state === 'working') {
     return (
-      <span className="flex items-center gap-1 text-xs text-foreground">
+      <span className="flex items-center gap-1 type-caption text-foreground">
         <Spinner aria-hidden="true" role="presentation" className="size-3" />
         Working
       </span>
@@ -56,9 +56,9 @@ function CardStatus({
   const when = relativeAge(item.endedAt ?? item.updatedAt, now, { precise: true })
   if (state === 'done') {
     return (
-      <span className="flex items-center gap-1 text-xs text-success-foreground tabular-nums">
-        <CheckIcon aria-hidden="true" className="size-3" />
-        <span className="sr-only">Done, not opened yet,</span>
+      <span className="flex items-center gap-1 type-caption text-foreground tabular-nums">
+        <CheckIcon aria-hidden="true" className="size-3 text-success" />
+        <span className="sr-only">Done, unread,</span>
         {when}
       </span>
     )
@@ -108,7 +108,7 @@ function stateWords(row: SessionRow): string {
     case 'working':
       return 'working'
     case 'done':
-      return 'done, not opened yet'
+      return 'done, unread'
     default:
       return ''
   }
@@ -201,7 +201,7 @@ export function SessionCard({
         <span className="flex min-w-0 items-center gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">{item.title}</span>
+              <span className="min-w-0 flex-1 truncate type-body">{item.title}</span>
             </TooltipTrigger>
             <TooltipContent side="right">{item.title}</TooltipContent>
           </Tooltip>

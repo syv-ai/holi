@@ -158,7 +158,7 @@ function OwnerSwitcher({
               <OwnerAvatar owner={o} />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{o.login}</span>
-                <span className="truncate text-xs text-muted-foreground">
+                <span className="truncate type-caption">
                   {o.kind === 'personal' ? 'Personal account' : 'Organisation'}
                 </span>
               </span>

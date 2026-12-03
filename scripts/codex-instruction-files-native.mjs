@@ -26,6 +26,10 @@ export async function runNativeInstructionFilesFixture() {
         const { prepareCodexHome } = await loader.ssrLoadModule(
           '/src/plugins/agent/main/codex/home.ts',
         )
+        const { SCRATCHPAD_GUIDANCE } = await loader.ssrLoadModule(
+          '/src/plugins/agent/shared/scratchpad-guidance.ts',
+        )
+        const productionGuidance = `${SCRATCHPAD_GUIDANCE}\n`
         const vault = join(root, 'vault')
         const profile = join(root, 'profile-instructions.txt')
         const provider = `model = "gpt-5.1-codex-mini"\nmodel_provider = "holi-fixture"\n[model_providers.holi-fixture]\nname = "Holi fixture"\nbase_url = "http://127.0.0.1:${model.port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n`
@@ -96,11 +100,16 @@ export async function runNativeInstructionFilesFixture() {
             )
             const guidance = `HOLI788_GUIDANCE:${mode}:${phase}`
             const prompt = `HOLI788_PROMPT:${mode}:${phase}`
+            const generatedGuidance =
+              mode === 'ordinary' ? '' : await readFile(join(home, 'AGENTS.override.md'), 'utf8')
+            if (mode !== 'ordinary' && generatedGuidance !== productionGuidance)
+              throw Error(`${mode}: production Codex scratchpad guidance changed`)
+            const productionGuidanceObserved = mode !== 'ordinary'
             const files = [
               { path: join(home, 'AGENTS.md'), text: 'HOLI788_IGNORED_FALLBACK' },
               {
                 path: join(home, 'AGENTS.override.md'),
-                text: `${mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : ''}${guidance}`,
+                text: `${mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : generatedGuidance}${guidance}`,
               },
             ]
             for (const file of files) await writeFile(file.path, file.text)
@@ -207,6 +216,7 @@ export async function runNativeInstructionFilesFixture() {
               prompt,
               guidance,
               requestIndex,
+              productionGuidanceObserved,
               files,
               config,
               args,

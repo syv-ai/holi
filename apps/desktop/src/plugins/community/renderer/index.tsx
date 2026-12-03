@@ -224,7 +224,7 @@ function WaitingNotice(): React.JSX.Element | null {
     }
   }
   return (
-    <div className="grid gap-1.5 px-3 py-2 text-xs text-muted-foreground">
+    <div className="grid gap-1.5 px-3 py-2 type-caption">
       {waiting.map((row) => (
         <div key={row.id} className="flex items-center justify-between gap-2">
           <span className="min-w-0 text-pretty break-words">

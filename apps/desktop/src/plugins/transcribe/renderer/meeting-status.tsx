@@ -148,7 +148,7 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
             )}
             <Detail label="Topics">{topics}</Detail>
           </div>
-          {fix !== null && <p className="text-sm text-muted-foreground">{fix}</p>}
+          {fix !== null && <p className="type-label">{fix}</p>}
           {scribe !== undefined && (
             <Button
               size="sm"

@@ -53,9 +53,7 @@ export function Keywords({ topic }: { topic: Topic }): React.JSX.Element | null 
     <ul aria-label="Keywords" className="flex flex-wrap items-center gap-1">
       {topic.keywords.map((k) => (
         <li key={k}>
-          <Badge variant="secondary" size="sm">
-            {k}
-          </Badge>
+          <Badge variant="secondary">{k}</Badge>
         </li>
       ))}
     </ul>
@@ -73,9 +71,7 @@ function Items({
   if (items.length === 0) return null
   return (
     <div className="flex flex-col gap-1">
-      {title !== undefined && (
-        <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>
-      )}
+      {title !== undefined && <h4 className="type-eyebrow">{title}</h4>}
       <ul aria-label={title} className="flex list-disc flex-col gap-0.5 ps-5 text-sm">
         {items.map((x, k) => (
           <li key={k}>{x}</li>
@@ -263,7 +259,7 @@ function TopicTranscript({
   const lines = new Set(parts.flatMap((t) => t.lines))
   const all = meeting.segments.filter((s) => lines.has(s.i))
   if (all.length === 0) {
-    return <p className="text-sm text-muted-foreground">No lines in this topic yet.</p>
+    return <p className="type-label">No lines in this topic yet.</p>
   }
   return (
     <div className="flex flex-col gap-2">
@@ -273,7 +269,7 @@ function TopicTranscript({
         return (
           <div key={part.id} className="flex flex-col gap-1">
             {parts.length > 1 && (
-              <h4 className="flex items-baseline gap-2 px-2 text-xs font-medium text-muted-foreground">
+              <h4 className="flex items-baseline gap-2 px-2 type-eyebrow">
                 {topicName(part)}
                 <span className="font-normal tabular-nums">
                   {clock(part.start)}–{clock(part.end)}
@@ -329,7 +325,7 @@ function TopicBody({
   return (
     <div className="flex flex-col gap-3">
       {stale && (
-        <p className="text-xs text-muted-foreground">
+        <p className="type-caption">
           {SCRIBE_TITLE} will rewrite {parts.length > 1 ? 'part of this topic' : 'this topic'} in
           its next pass.
         </p>
@@ -339,7 +335,7 @@ function TopicBody({
       <Items title="Open questions" items={one.questions} />
       {parts.some((t) => t.suggestions.length > 0) && (
         <div className="flex flex-col gap-1">
-          <h4 className="text-xs font-medium text-muted-foreground">Suggestions</h4>
+          <h4 className="type-eyebrow">Suggestions</h4>
           <ul aria-label="Suggestions" className="flex flex-col gap-0.5">
             {parts.flatMap((t) =>
               t.suggestions.map((s) => (
@@ -353,7 +349,7 @@ function TopicBody({
       )}
       <Keywords topic={one} />
       {edited.length > 0 && (
-        <p className="text-xs text-muted-foreground">
+        <p className="type-caption">
           Edited by you: {edited.join(', ')}. {SCRIBE_TITLE} keeps your words.
         </p>
       )}
@@ -469,24 +465,22 @@ export function GroupSection({
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+                      <span className="shrink-0 type-caption font-normal tabular-nums">
                         {numbers.join(' + ')}
                       </span>
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
-                      <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+                      <span className="shrink-0 type-caption font-normal tabular-nums">
                         {parts.map((p) => `${clock(p.start)}–${clock(p.end)}`).join(', ')}
                       </span>
                     </span>
                     {target ? (
-                      <span className="ps-6 text-sm font-normal text-foreground">
+                      <span className="ps-6 type-body font-normal">
                         Drop to join with this topic
                       </span>
                     ) : (
                       !open &&
                       gist !== null && (
-                        <span className="truncate ps-6 text-sm font-normal text-muted-foreground">
-                          {gist}
-                        </span>
+                        <span className="truncate ps-6 type-label font-normal">{gist}</span>
                       )
                     )}
                   </span>
@@ -577,7 +571,7 @@ export function GroupSection({
               {editingPart !== undefined ? (
                 <div className="flex flex-col gap-3">
                   {joined && (
-                    <h4 className="flex items-baseline gap-2 text-xs font-medium text-muted-foreground">
+                    <h4 className="flex items-baseline gap-2 type-eyebrow">
                       Editing {topicName(editingPart)}
                       <span className="font-normal tabular-nums">
                         {clock(editingPart.start)}–{clock(editingPart.end)}
