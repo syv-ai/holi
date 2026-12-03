@@ -835,6 +835,7 @@ export function createPages(deps: PagesDeps): Pages & {
       retireChildHints(tab, pendingOwner)
       return null
     }
+    const dispatched: ChildHintWorld[] = []
     try {
       for (const [worldIndex, world] of worlds.entries()) {
         if (combined.length >= 200) {
@@ -862,6 +863,7 @@ export function createPages(deps: PagesDeps): Pages & {
             width: clip.right - clip.left,
             height: clip.bottom - clip.top,
           }
+          dispatched.push(world)
           const childTargets = await world.evaluate<PageHintTarget[] | null>(
             `__holiPage.hints.discover(${JSON.stringify({ ...pendingOwner, capture: tab.hintInput?.world?.key === world.key ? tab.hintInput.local : null })}, ${JSON.stringify(localClip)})`,
           )
@@ -898,6 +900,26 @@ export function createPages(deps: PagesDeps): Pages & {
       }
     } finally {
       const retained = new Set(batch.worlds)
+      const cancelled = !ownsDiscovery() || batch.worlds.some((world) => !world.current())
+      if (cancelled) {
+        await Promise.all(
+          dispatched.map((world) =>
+            world
+              .evaluate(`__holiPage.hints.clear(${JSON.stringify(pendingOwner)})`)
+              .catch(() => false),
+          ),
+        )
+      } else {
+        await Promise.all(
+          dispatched
+            .filter((world) => !retained.has(world))
+            .map((world) =>
+              world
+                .evaluate(`__holiPage.hints.clear(${JSON.stringify(pendingOwner)})`)
+                .catch(() => false),
+            ),
+        )
+      }
       for (const world of worlds) if (!retained.has(world)) world.dispose()
     }
     if (!ownsDiscovery() || batch.worlds.some((world) => !world.current())) {

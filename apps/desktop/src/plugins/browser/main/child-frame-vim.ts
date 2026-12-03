@@ -181,6 +181,10 @@ export function createChildFrameVim(
       try {
         const child = await prepare(frame, owner)
         const address = child.address
+        // Validate the direct-frame mapping before enabling child capture. This
+        // measurement is observer-free and rejects rotated/skew/perspective frames.
+        await adapter.projectDirectPoints(address, [])
+        if (!current(owner) || !adapter.isCurrent(address)) continue
         const allowed = await adapter.evaluate<boolean>(
           address,
           '__holiPage.hints.enableChild(true)',
