@@ -1,0 +1,31 @@
+name: Windows native diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build Windows CLI
+        run: node apps/desktop/scripts/build-windows-cli.mjs
+      - name: Repeat the failing native cases
+        shell: pwsh
+        run: |
+          foreach ($iteration in 1..5) {
+            Write-Host "WINDOWS_NATIVE_ITERATION $iteration"
+            pnpm --filter @holi/desktop exec vitest run test/owned-process-broker-host.test.ts test/windows-owned-process-control.test.ts test/windows-owned-process-status.test.ts --project node --testNamePattern="waits past the terminal frame for physical exit without requiring parent EOF|rejects wrong-secret AUTH on the private pipe|preserves native ExitProcess DWORD 259"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

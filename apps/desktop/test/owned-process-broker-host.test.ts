@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { gunzipSync } from 'node:zlib'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { observeCompilerArtifacts } from './helpers/compiler-artifact-observation'
 import { brokerHostPlan } from '../src/main/owned-process-broker-host'
@@ -114,14 +114,14 @@ function safeWindowsCompilerEnv(source: NodeJS.ProcessEnv, cwd: string): NodeJS.
         ([key, value]) => value !== undefined && windowsCompilerEnvKeys.has(key.toLowerCase()),
       ),
     ),
-    // CodeDOM's temporary files belong to the fixture, never the user's temp directory.
+    // Compiler temporary files belong to the fixture, never the user's temp directory.
     TEMP: cwd,
     TMP: cwd,
   }
 }
 
 function windowsJoinAdapter(cwd: string) {
-  // The Node host receives this environment and PowerShell inherits it from the host.
+  // The compiler and Node host share the allowlisted fixture environment.
   const compilerEnv = safeWindowsCompilerEnv(process.env, cwd)
   const adapter = win32Adapter('RunBroker', compilerEnv, (source) => {
     // Select whole methods by exact declaration; a changed shape must fail rather than
@@ -250,9 +250,6 @@ ${visitSelf}
 
 const joinCompile =
   "Add-Type -TypeDefinition $source -ReferencedAssemblies @('System.Web.Extensions','System.Core');"
-const joinPhaseMarker = (name: 'powershell-start' | 'compile-start' | 'compile-done') =>
-  `try { [IO.File]::WriteAllText('${name}', '') } catch {};`
-
 const joinPayload = /(?<=\[Convert\]::FromBase64String\(')[A-Za-z0-9+/]+={0,2}(?='\))/g
 
 function decodeJoinBootstrap(args: string[]) {
@@ -265,28 +262,38 @@ function decodeJoinBootstrap(args: string[]) {
 
 async function windowsJoinFixture(cwd: string, startedAt: number) {
   const adapter = windowsJoinAdapter(cwd)
-  const { bootstrap, script } = decodeJoinBootstrap(adapter.args)
+  const { script } = decodeJoinBootstrap(adapter.args)
+  const prefix = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$source=@'\n"
+  const suffix = `\n'@\n${joinCompile}exit [HoliOwnedProcess]::RunBroker()`
   if (
-    script.split(joinCompile).length !== 2 ||
-    !script.endsWith(`\n'@\n${joinCompile}exit [HoliOwnedProcess]::RunBroker()`)
+    !script.startsWith(prefix) ||
+    !script.endsWith(suffix) ||
+    script.split(joinCompile).length !== 2
   )
-    throw new Error('Expected one Add-Type statement before the native broker entry')
+    throw new Error('Expected one literal C# source block before the native broker entry')
 
+  const sourcePath = join(cwd, 'holi-owned-process.cs')
   const executablePath = join(cwd, 'holi-owned-process.exe')
-  const quotedExecutablePath = executablePath.replaceAll("'", "''")
-  const main = `\npublic static class HoliOwnedProcessFixture {\n  public static int Main() {\n    try { var runDir = Environment.GetEnvironmentVariable("HOLI_WINDOWS_AGENT_RUN_DIR"); if (!String.IsNullOrEmpty(runDir)) { var process = System.Diagnostics.Process.GetCurrentProcess(); var ticks = process.StartTime.ToUniversalTime().Ticks; var tmp = Path.Combine(runDir, "broker-root.json.tmp"); var dst = Path.Combine(runDir, "broker-root.json"); File.WriteAllText(tmp, "{\\\"pid\\\":" + process.Id.ToString(CultureInfo.InvariantCulture) + ",\\\"creationTicks\\\":" + ticks.ToString(CultureInfo.InvariantCulture) + "}"); File.Move(tmp, dst); process.Dispose(); } } catch {}\n    return HoliOwnedProcess.RunBroker();\n  }\n}\n`
-  const compileScript = script.replace(
-    `${joinCompile}exit [HoliOwnedProcess]::RunBroker()`,
-    `$source += @'\n${main}\n'@\n${joinCompile.slice(0, -1)} -OutputAssembly '${quotedExecutablePath}' -OutputType ConsoleApplication; ${joinPhaseMarker('compile-done')}exit 0`,
+  const compilerPath = join(
+    process.env.SystemRoot ?? 'C:\\Windows',
+    'Microsoft.NET',
+    'Framework64',
+    'v4.0.30319',
+    'csc.exe',
   )
-  const compilePayload = gzipSync(Buffer.from(compileScript)).toString('base64')
-  const compileCommand =
-    joinPhaseMarker('powershell-start') +
-    joinPhaseMarker('compile-start') +
-    bootstrap.replace(joinPayload, compilePayload)
+  const main = `\npublic static class HoliOwnedProcessFixture {\n  public static int Main() {\n    try { var runDir = Environment.GetEnvironmentVariable("HOLI_WINDOWS_AGENT_RUN_DIR"); if (!String.IsNullOrEmpty(runDir)) { var process = System.Diagnostics.Process.GetCurrentProcess(); var ticks = process.StartTime.ToUniversalTime().Ticks; var tmp = Path.Combine(runDir, "broker-root.json.tmp"); var dst = Path.Combine(runDir, "broker-root.json"); File.WriteAllText(tmp, "{\\\"pid\\\":" + process.Id.ToString(CultureInfo.InvariantCulture) + ",\\\"creationTicks\\\":" + ticks.ToString(CultureInfo.InvariantCulture) + "}"); File.Move(tmp, dst); process.Dispose(); } } catch {}\n    return HoliOwnedProcess.RunBroker();\n  }\n}\n`
+  writeFileSync(sourcePath, script.slice(prefix.length, -suffix.length) + main, 'utf8')
+  writeFileSync(join(cwd, 'compile-start'), '')
   const compiler = spawn(
-    adapter.file,
-    adapter.args.map((arg, index) => (index === adapter.args.length - 1 ? compileCommand : arg)),
+    compilerPath,
+    [
+      '/nologo',
+      '/target:exe',
+      '/reference:System.Web.Extensions.dll',
+      '/reference:System.Core.dll',
+      `/out:${executablePath}`,
+      sourcePath,
+    ],
     {
       cwd,
       env: adapter.env,
@@ -314,7 +321,7 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
       closed,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error('PowerShell compilation exceeded startup budget')),
+          () => reject(new Error('Native csc compilation exceeded startup budget')),
           Math.max(0, startedAt + 45_000 - performance.now()),
         )
       }),
@@ -335,9 +342,10 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
     clearTimeout(timer)
   }
   const [compileOut, compileErr] = await Promise.all([stdout, stderr])
+  writeFileSync(join(cwd, 'compile-done'), '')
   if (status[0] !== 0) {
     throw new Error(
-      `PowerShell compilation failed (${status[0]}): ${compileOut.toString()} ${compileErr.toString()}`,
+      `Native csc compilation failed (${status[0]}): ${compileOut.toString()} ${compileErr.toString()}`,
     )
   }
   // Launch the compiled fixture itself: no second PowerShell assembly-loading pipeline.
@@ -643,7 +651,6 @@ describe('owned Job broker host', () => {
         ),
         terminalSeen,
         innerEof: existsSync(innerEof),
-        powerShellEntered: existsSync(join(cwd, 'powershell-start')),
         compileStarted: existsSync(join(cwd, 'compile-start')),
         compileFinished: existsSync(join(cwd, 'compile-done')),
         nativeEntered: existsSync(join(cwd, 'native-entered')),
