@@ -32,6 +32,9 @@ async function setup() {
   let presented = true
   let resolution: Deferred<void> | null = null
   let evaluation: (Deferred<void> & { entered: Deferred<void> }) | null = null
+  let geometryCapture: Deferred<void> | null = null
+  let geometryCreates = 0
+  let geometryDisposals = 0
   const resolutionEntered = deferred<void>()
   addressing.createFrameAddressing.mockImplementation((_contents, current) => {
     const revoked = new WeakSet<object>()
@@ -83,9 +86,11 @@ async function setup() {
         }
       },
       async captureGeometry(address: object) {
+        geometryCreates++
         const capture = addresses.get(address)
         if (!capture) throw new Error('unknown address')
         valid(capture)
+        if (geometryCapture) await geometryCapture.promise
         let live = true
         const current = () => {
           if (!live) return false
@@ -99,6 +104,7 @@ async function setup() {
         return {
           current,
           dispose: () => {
+            if (live) geometryDisposals++
             live = false
           },
           visibleClip: async () =>
@@ -162,6 +168,8 @@ async function setup() {
     pauseResolution: () => (resolution = deferred<void>()),
     pauseEvaluation: () =>
       (evaluation = Object.assign(deferred<void>(), { entered: deferred<void>() })),
+    pauseGeometry: () => (geometryCapture = deferred<void>()),
+    geometryCounts: () => ({ creates: geometryCreates, disposals: geometryDisposals }),
   }
 }
 
@@ -255,6 +263,34 @@ describe('child-frame editing ownership', () => {
 
     expect(worlds).toHaveLength(1)
     expect(worlds[0]?.current()).toBe(true)
+    h.vim.dispose()
+  })
+
+  it('keeps focused-world polling free of geometry resources and shares geometry on demand', async () => {
+    const h = await setup()
+    const [world] = await h.vim.hintWorlds(true)
+    expect(world?.current()).toBe(true)
+    expect(h.geometryCounts()).toEqual({ creates: 0, disposals: 0 })
+
+    await world!.visibleClip()
+    await world!.projectDirectPoints([{ x: 3, y: 4 }])
+    expect(h.geometryCounts()).toEqual({ creates: 1, disposals: 0 })
+    world!.dispose()
+    expect(h.geometryCounts()).toEqual({ creates: 1, disposals: 1 })
+    h.vim.dispose()
+  })
+
+  it('releases geometry that finishes capturing after its world is disposed', async () => {
+    const h = await setup()
+    const [world] = await h.vim.hintWorlds(true)
+    const gate = h.pauseGeometry()
+    const pending = world!.visibleClip()
+    await vi.waitFor(() => expect(h.geometryCounts().creates).toBe(1))
+    world!.dispose()
+    gate.resolve()
+    await expect(pending).resolves.toBeNull()
+    expect(h.geometryCounts()).toEqual({ creates: 1, disposals: 1 })
+    expect(world!.current()).toBe(false)
     h.vim.dispose()
   })
 

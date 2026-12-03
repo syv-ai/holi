@@ -431,7 +431,7 @@ export function createPages(deps: PagesDeps): Pages & {
     for (const value of root) events.push({ world: null, value })
     const focused = await tab.childVim!.hintWorlds(true).catch(() => [])
     const worlds = new Map((tab.childHints?.worlds ?? []).map((world) => [world.key, world]))
-    for (const world of focused) worlds.set(world.key, world)
+    for (const world of focused) if (!worlds.has(world.key)) worlds.set(world.key, world)
     for (const input of [tab.hintInput, tab.hintRetiredInput])
       if (input?.world) worlds.set(input.world.key, input.world)
     for (const world of worlds.values()) {
@@ -831,63 +831,74 @@ export function createPages(deps: PagesDeps): Pages & {
     const combined = [...targets].slice(0, 200)
     const worlds = await tab.childVim!.hintWorlds().catch(() => [])
     if (!ownsDiscovery()) {
+      for (const world of worlds) world.dispose()
       retireChildHints(tab, pendingOwner)
       return null
     }
-    for (const [worldIndex, world] of worlds.entries()) {
-      if (combined.length >= 200) {
-        for (const unused of worlds.slice(worldIndex)) unused.dispose()
-        break
-      }
-      if (!world.current()) {
-        world.dispose()
-        continue
-      }
-      batch.worlds.push(world)
-      try {
-        const clip = await world.visibleClip()
-        if (!ownsDiscovery() || !world.current()) {
+    try {
+      for (const [worldIndex, world] of worlds.entries()) {
+        if (combined.length >= 200) {
+          for (const unused of worlds.slice(worldIndex)) unused.dispose()
+          break
+        }
+        if (!world.current()) {
+          world.dispose()
+          continue
+        }
+        try {
+          const clip = await world.visibleClip()
+          if (!ownsDiscovery() || !world.current()) {
+            world.dispose()
+            retireChildHints(tab, pendingOwner)
+            return null
+          }
+          if (!clip) {
+            world.dispose()
+            continue
+          }
+          const localClip = {
+            x: clip.left,
+            y: clip.top,
+            width: clip.right - clip.left,
+            height: clip.bottom - clip.top,
+          }
+          const childTargets = await world.evaluate<PageHintTarget[] | null>(
+            `__holiPage.hints.discover(${JSON.stringify({ ...pendingOwner, capture: tab.hintInput?.world?.key === world.key ? tab.hintInput.local : null })}, ${JSON.stringify(localClip)})`,
+          )
+          if (!ownsDiscovery()) {
+            retireChildHints(tab, pendingOwner)
+            return null
+          }
+          if (!childTargets || !world.current()) throw new Error('child snapshot departed')
+          const projected = await world.projectDirectPoints(childTargets)
+          if (!ownsDiscovery()) {
+            retireChildHints(tab, pendingOwner)
+            return null
+          }
+          if (!world.current()) throw new Error('child snapshot departed')
+          batch.worlds.push(world)
+          for (const [index, target] of childTargets.entries()) {
+            if (combined.length >= 200) break
+            const point = projected[index]
+            if (!point) continue
+            const id = randomUUID()
+            batch.targets.set(id, {
+              world,
+              localId: target.id,
+              point: { x: target.x, y: target.y },
+              projected: point,
+            })
+            combined.push({ ...target, id, x: point.x, y: point.y })
+          }
+        } catch {
+          world.dispose()
           retireChildHints(tab, pendingOwner)
           return null
         }
-        if (!clip) continue
-        const localClip = {
-          x: clip.left,
-          y: clip.top,
-          width: clip.right - clip.left,
-          height: clip.bottom - clip.top,
-        }
-        const childTargets = await world.evaluate<PageHintTarget[] | null>(
-          `__holiPage.hints.discover(${JSON.stringify({ ...pendingOwner, capture: tab.hintInput?.world?.key === world.key ? tab.hintInput.local : null })}, ${JSON.stringify(localClip)})`,
-        )
-        if (!ownsDiscovery()) {
-          retireChildHints(tab, pendingOwner)
-          return null
-        }
-        if (!childTargets || !world.current()) throw new Error('child snapshot departed')
-        const projected = await world.projectDirectPoints(childTargets)
-        if (!ownsDiscovery()) {
-          retireChildHints(tab, pendingOwner)
-          return null
-        }
-        if (!world.current()) throw new Error('child snapshot departed')
-        for (const [index, target] of childTargets.entries()) {
-          if (combined.length >= 200) break
-          const point = projected[index]
-          if (!point) continue
-          const id = randomUUID()
-          batch.targets.set(id, {
-            world,
-            localId: target.id,
-            point: { x: target.x, y: target.y },
-            projected: point,
-          })
-          combined.push({ ...target, id, x: point.x, y: point.y })
-        }
-      } catch {
-        retireChildHints(tab, pendingOwner)
-        return null
       }
+    } finally {
+      const retained = new Set(batch.worlds)
+      for (const world of worlds) if (!retained.has(world)) world.dispose()
     }
     if (!ownsDiscovery() || batch.worlds.some((world) => !world.current())) {
       retireChildHints(tab, pendingOwner)

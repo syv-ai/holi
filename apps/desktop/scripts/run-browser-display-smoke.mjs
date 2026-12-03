@@ -34,10 +34,8 @@ const evidence = resolve(
 const fixture = join(desktop, 'scripts/browser-display-fixture')
 const appHintsOnly = process.env.HOLI_509_APP_HINTS_ONLY === '1'
 const appHintVideo = appHintsOnly && process.env.HOLI_509_RECORD_VIDEO === '1'
-const nestedHintsAcceptance = process.env.HOLI_759_NESTED_HINTS === '1'
-const childHintsAcceptance = process.env.HOLI_758_CHILD_HINTS === '1' || nestedHintsAcceptance
-const childVimAcceptance =
-  process.env.HOLI_671_CHILD_VIM === '1' || process.env.HOLI_758_CHILD_HINTS === '1'
+const childHintsAcceptance = process.env.HOLI_758_CHILD_HINTS === '1'
+const childVimAcceptance = process.env.HOLI_671_CHILD_VIM === '1' || childHintsAcceptance
 const hintsAcceptance = process.env.HOLI_524_HINTS === '1' || childHintsAcceptance
 const toolbarAcceptance = !appHintsOnly && (process.env.HOLI_553_UI === '1' || hintsAcceptance)
 const recordingPath = join(evidence, 'interaction.mp4')
@@ -260,7 +258,6 @@ try {
       .filter(Boolean)
       .join(delimiter),
     HOLI_671_CHILD_VIM: childVimAcceptance ? '1' : '0',
-    HOLI_758_CHILD_HINTS: childHintsAcceptance ? '1' : '0',
     HOLI_473_ROOT: root,
     HOLI_473_EVIDENCE: evidence,
     HOLI_473_RENDERER: join(fixtureRoot, 'index.html'),
@@ -311,7 +308,6 @@ try {
           'apps/desktop/src/plugins/browser/main/frame-context-native-probes.ts',
           'apps/desktop/src/plugins/browser/main/frame-context-session-owner.ts',
           'apps/desktop/src/plugins/browser/main/frame-context-cancellation.ts',
-          'apps/desktop/src/plugins/browser/main/frame-hint-measure.ts',
           'apps/desktop/src/plugins/browser/main/capabilities.ts',
           'apps/desktop/src/plugins/browser/renderer/browser-hints.ts',
           'apps/desktop/src/renderer/src/features/shell/host-hint-layer.tsx',
@@ -331,7 +327,7 @@ try {
   delete env.ELECTRON_RUN_AS_NODE
   const launch = spawn(
     launchBinary,
-    [...(childHintsAcceptance || childVimAcceptance ? ['--site-per-process'] : []), root],
+    [...(childVimAcceptance ? ['--site-per-process'] : []), root],
     {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -369,31 +365,6 @@ try {
   assert.equal(code, 0, 'native Electron browser display smoke failed')
   const result = JSON.parse(await readFile(join(evidence, 'result.json'), 'utf8'))
   assert.equal(result.ok, true)
-  if (nestedHintsAcceptance) {
-    await writeFile(
-      join(evidence, 'scope.json'),
-      JSON.stringify(
-        {
-          mode: 'HOLI_759_NESTED_HINTS',
-          selected: [
-            'production browser surface',
-            'host hint layer',
-            'direct/child/nested hints sequence',
-            'toolbar acceptance',
-          ],
-          omitted: ['legacy #671 child Vim/native editing matrix'],
-          omittedChecksPassed: false,
-          fullLegacySuitePassed: false,
-          source: env.HOLI_553_SHA,
-          sourceHash: env.HOLI_553_SOURCE_HASH,
-          worktree: env.HOLI_553_WORKTREE,
-          worktreeStatus: env.HOLI_553_STATUS,
-        },
-        null,
-        2,
-      ),
-    )
-  }
   for (const check of [
     ...(appHintsOnly
       ? []

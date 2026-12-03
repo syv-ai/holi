@@ -8,6 +8,49 @@ import { noCoreServices } from '../../../main/capabilities/services'
 import type { PluginEvent } from '../../../main/plugin-host/events'
 import { browserMain } from '../main/index'
 import { presentation } from './hint-presentation'
+import type { FrameAddress } from '../main/frame-addressing'
+
+const childWorldFixture = vi.hoisted(() => {
+  let live = true
+  const address = Object.freeze({}) as FrameAddress
+  return {
+    enabled: false,
+    world: {
+      key: address,
+      address,
+      current: () => live,
+      visibleClip: async () => null,
+      evaluate: async <T>(expression: string): Promise<T> =>
+        (expression.includes('__holiPage.hints.poll(') ? [] : false) as T,
+      projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) =>
+        points.map(() => null),
+      clickDirect: async () => false,
+      dispose: () => {
+        live = false
+      },
+    },
+    reset: () => {
+      live = true
+      childWorldFixture.enabled = false
+    },
+  }
+})
+vi.mock('../main/child-frame-vim', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../main/child-frame-vim')>()
+  return {
+    ...actual,
+    createChildFrameVim: (...args: Parameters<typeof actual.createChildFrameVim>) => {
+      const real = actual.createChildFrameVim(...args)
+      return {
+        ...real,
+        hintWorlds: (...worldArgs: Parameters<typeof real.hintWorlds>) =>
+          childWorldFixture.enabled
+            ? Promise.resolve([childWorldFixture.world])
+            : real.hintWorlds(...worldArgs),
+      }
+    },
+  }
+})
 
 const native = vi.hoisted(() => ({
   views: [] as any[],
@@ -113,6 +156,7 @@ const win = () => {
 
 describe('browser page activation', () => {
   beforeEach(() => {
+    childWorldFixture.reset()
     native.views.length = 0
     native.menus.length = 0
     native.pageZoom = 1
@@ -163,6 +207,58 @@ describe('browser page activation', () => {
       expect.objectContaining({ type: 'mouseMove', x: 10, y: 12 }),
     )
     pages.dispose()
+  })
+
+  it('keeps root hints available when a child frame has no visible clip', async () => {
+    const { createPages } = await import('../main/pages')
+    const window = win()
+    const modes: { nonce: string; attachment: string }[] = []
+    const pages = createPages({
+      window: () => window,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: (_id, snapshot) => modes.push(snapshot),
+    })
+    try {
+      await pages.open({ id: 'hints', reveal: false })
+      const view = native.views[0]
+      view.webContents.emit('did-finish-load')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      pages.place('hints', { x: 0, y: 0, width: 100, height: 100 })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const mode = modes.at(-1)!
+      await pages.configureVim('hints', true, 1, mode.nonce, mode.attachment)
+      childWorldFixture.enabled = true
+
+      const result = await pages.discoverHints({
+        tab: 'hints',
+        nonce: mode.nonce,
+        attachment: mode.attachment,
+        request: 1,
+      })
+
+      expect(result?.targets).toHaveLength(1)
+      const target = result!.targets[0]!
+      expect(
+        await pages.presentHints(
+          result!.owner,
+          1,
+          [{ id: target.id, key: 'a' }],
+          'light',
+          presentation,
+        ),
+      ).toBe(true)
+      expect(await pages.activateHint(result!.owner, target.id)).toBe(true)
+      expect(view.webContents.sendInputEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'mouseMove', x: 5, y: 6 }),
+      )
+      expect(childWorldFixture.world.current()).toBe(false)
+    } finally {
+      pages.dispose()
+    }
   })
 
   it('does not resurrect a discovery after its native request was cleared', async () => {

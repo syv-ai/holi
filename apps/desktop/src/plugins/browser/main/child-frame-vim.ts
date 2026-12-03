@@ -174,56 +174,64 @@ export function createChildFrameVim(
     const worlds = []
     for (const frame of eligible) {
       if (!current(owner)) break
-      let geometry: Awaited<ReturnType<typeof adapter.captureGeometry>> | null = null
+      let captured: Awaited<ReturnType<typeof adapter.captureGeometry>> | null = null
+      let geometryPromise: Promise<Awaited<ReturnType<typeof adapter.captureGeometry>>> | null =
+        null
+      let worldDisposed = false
       try {
         const child = await prepare(frame, owner)
         const address = child.address
-        geometry = await adapter.captureGeometry(address)
-        if (!current(owner) || !adapter.isCurrent(address) || !geometry.current()) {
-          geometry.dispose()
-          continue
-        }
         const allowed = await adapter.evaluate<boolean>(
           address,
           '__holiPage.hints.enableChild(true)',
         )
-        if (!allowed || !current(owner) || !adapter.isCurrent(address) || !geometry.current()) {
-          geometry.dispose()
-          continue
-        }
+        if (!allowed || !current(owner) || !adapter.isCurrent(address)) continue
         const bound = child
-        const captured = geometry
+        const live = () =>
+          !worldDisposed &&
+          current(owner) &&
+          children.get(frame) === bound &&
+          adapter.isCurrent(address)
+        const geometry = () => {
+          if (!geometryPromise) {
+            geometryPromise = adapter.captureGeometry(address).then((value) => {
+              if (worldDisposed || !live()) value.dispose()
+              else captured = value
+              return value
+            })
+          }
+          return geometryPromise
+        }
         worlds.push(
           Object.freeze({
             key: address,
             address,
-            current: () =>
-              current(owner) &&
-              children.get(frame) === bound &&
-              adapter.isCurrent(address) &&
-              captured.current(),
-            visibleClip: () => captured.visibleClip(),
-            dispose: () => captured.dispose(),
+            current: () => live() && (!captured || captured.current()),
+            visibleClip: async () => (await geometry()).visibleClip(),
+            dispose: () => {
+              worldDisposed = true
+              captured?.dispose()
+            },
             evaluate: <T>(expression: string) => adapter.evaluate<T>(address, expression),
-            projectDirectPoints: (points: ReadonlyArray<{ x: number; y: number }>) =>
-              captured.projectDirectPoints(points),
-            clickDirect: (
+            projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) =>
+              (await geometry()).projectDirectPoints(points),
+            clickDirect: async (
               point: { x: number; y: number },
               guard: () => boolean,
               expected?: { x: number; y: number },
               validateTarget?: (actualLocalPoint: { x: number; y: number }) => Promise<boolean>,
-            ) =>
-              captured.clickDirect(
+            ) => {
+              const captured = await geometry()
+              return captured.clickDirect(
                 point,
-                () =>
-                  current(owner) && children.get(frame) === bound && captured.current() && guard(),
+                () => live() && captured.current() && guard(),
                 expected,
                 validateTarget,
-              ),
+              )
+            },
           }),
         )
       } catch {
-        geometry?.dispose()
         const child = children.get(frame)
         if (child && adapter.isCurrent(child.address))
           await adapter

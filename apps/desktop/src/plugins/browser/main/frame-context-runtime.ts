@@ -838,6 +838,8 @@ export function createFrameAddressingRuntime(
       throw new Error('frame points must be finite')
     return enqueue(async () => (await measureDirect(state, points)).projected)
   }
+  const sameRootCoordinate = (actual: number, expected: number) =>
+    Math.abs(actual - expected) <= 1e-7
   async function clickDirect(
     address: FrameAddress,
     point: { x: number; y: number },
@@ -862,8 +864,8 @@ export function createFrameAddressingRuntime(
     const checked = await enqueue(() => measureDirect(state, [actualLocalPoint]))
     if (
       !checked.projected[0] ||
-      checked.projected[0].x !== x ||
-      checked.projected[0].y !== y ||
+      !sameRootCoordinate(checked.projected[0].x, x) ||
+      !sameRootCoordinate(checked.projected[0].y, y) ||
       checked.map.a !== initial.map.a ||
       checked.map.b !== initial.map.b ||
       checked.map.c !== initial.map.c ||
@@ -878,8 +880,8 @@ export function createFrameAddressingRuntime(
     const finalGeometry = await enqueue(() => measureDirect(state, [actualLocalPoint]))
     if (
       !finalGeometry.projected[0] ||
-      finalGeometry.projected[0].x !== x ||
-      finalGeometry.projected[0].y !== y ||
+      !sameRootCoordinate(finalGeometry.projected[0].x, x) ||
+      !sameRootCoordinate(finalGeometry.projected[0].y, y) ||
       finalGeometry.map.a !== initial.map.a ||
       finalGeometry.map.b !== initial.map.b ||
       finalGeometry.map.c !== initial.map.c ||

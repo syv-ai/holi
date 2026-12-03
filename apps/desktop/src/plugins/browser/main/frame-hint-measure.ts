@@ -59,6 +59,8 @@ export const FRAME_HINT_MEASURE = `function measureFrameOwner(input) {
       return Number.isFinite(n) ? n : null;
     };
     const classify = style => {
+      const offsetPath = style.getPropertyValue('offset-path');
+      if (offsetPath && offsetPath !== 'none') return false;
       const transform = style.transform;
       if (transform && transform !== 'none') {
         let matrix;
