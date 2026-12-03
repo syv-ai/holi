@@ -263,10 +263,13 @@ function decodeJoinBootstrap(args: string[]) {
 async function windowsJoinFixture(cwd: string, startedAt: number) {
   const adapter = windowsJoinAdapter(cwd)
   const { script } = decodeJoinBootstrap(adapter.args)
-  const sourceMatch = script.match(
-    /^\$source = @'\n([\s\S]*?)\n'@\nAdd-Type -TypeDefinition \$source -ReferencedAssemblies @\('System\.Web\.Extensions','System\.Core'\);exit \[HoliOwnedProcess\]::RunBroker\(\)$/,
+  const prefix = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$source=@'\n"
+  const suffix = `\n'@\n${joinCompile}exit [HoliOwnedProcess]::RunBroker()`
+  if (
+    !script.startsWith(prefix) ||
+    !script.endsWith(suffix) ||
+    script.split(joinCompile).length !== 2
   )
-  if (!sourceMatch || script.split(joinCompile).length !== 2)
     throw new Error('Expected one literal C# source block before the native broker entry')
 
   const sourcePath = join(cwd, 'holi-owned-process.cs')
@@ -279,7 +282,7 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
     'csc.exe',
   )
   const main = `\npublic static class HoliOwnedProcessFixture {\n  public static int Main() {\n    try { var runDir = Environment.GetEnvironmentVariable("HOLI_WINDOWS_AGENT_RUN_DIR"); if (!String.IsNullOrEmpty(runDir)) { var process = System.Diagnostics.Process.GetCurrentProcess(); var ticks = process.StartTime.ToUniversalTime().Ticks; var tmp = Path.Combine(runDir, "broker-root.json.tmp"); var dst = Path.Combine(runDir, "broker-root.json"); File.WriteAllText(tmp, "{\\\"pid\\\":" + process.Id.ToString(CultureInfo.InvariantCulture) + ",\\\"creationTicks\\\":" + ticks.ToString(CultureInfo.InvariantCulture) + "}"); File.Move(tmp, dst); process.Dispose(); } } catch {}\n    return HoliOwnedProcess.RunBroker();\n  }\n}\n`
-  writeFileSync(sourcePath, sourceMatch[1] + main, 'utf8')
+  writeFileSync(sourcePath, script.slice(prefix.length, -suffix.length) + main, 'utf8')
   const diagnosticPath = process.env.HOLI_WINDOWS_AGENT_RUN_DIR
     ? join(process.env.HOLI_WINDOWS_AGENT_RUN_DIR, 'broker-compiler.json')
     : undefined
