@@ -620,7 +620,7 @@ export function MailComposer({
       className={cn('flex min-h-0 flex-col gap-2', !bare && 'border-t border-divider py-3')}
       aria-label="Compose mail"
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
           event.stopPropagation()
           attemptClose()
         }

@@ -38,7 +38,7 @@ function Harness({
   )
 }
 
-const field = (): HTMLElement => screen.getByRole('textbox', { name: /to/i })
+const field = (): HTMLElement => screen.getByRole('combobox', { name: /to/i })
 
 /** The chip labels alone — `chip` itself also contains the remove button. */
 function chips(): string[] {
@@ -292,6 +292,6 @@ describe('the contract with its caller', () => {
   it('is labelled, so the composer has three distinguishable fields', () => {
     render(<Harness />)
 
-    expect(screen.getByRole('textbox', { name: /to/i })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /to/i })).toBeInTheDocument()
   })
 })

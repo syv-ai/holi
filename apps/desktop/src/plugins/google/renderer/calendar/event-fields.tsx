@@ -8,12 +8,11 @@
  * never invites anyone (an invitation emails them, `docs/features/google.md`)
  * and writes only to the primary calendar.
  */
-import { memo, useId, useRef, useState, type CSSProperties } from 'react'
-import { cn } from '@/plugin-api'
+import { memo, type CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Input } from '@/components/ui/input'
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -21,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { SuggestionField } from '@/composites/suggestion-field'
 import { localDate } from '@holi/shared'
 import { WEEK_STARTS_ON, clockLabel, type TimeFormat } from './calendar-format'
 import { useTimeFormat } from './calendar-settings'
@@ -134,8 +134,6 @@ const MAX_PLACES = 8
 /**
  * A location: free text, with the places in `suggestions` that contain what is
  * typed dropping below it (all of them, most recent first, while it is empty).
- * Nothing is highlighted until an arrow key moves into the list, so Enter
- * never swaps what was typed for a suggestion the person did not pick.
  */
 export function LocationField({
   id,
@@ -151,120 +149,33 @@ export function LocationField({
   suggestions: readonly string[]
   disabled?: boolean
 }) {
-  const [focused, setFocused] = useState(false)
-  // Escape, a click outside or a pick closes the list until the next keystroke.
-  const [dismissed, setDismissed] = useState(false)
-  const [highlighted, setHighlighted] = useState(-1)
-  const input = useRef<HTMLInputElement>(null)
-  const listId = useId()
-
   const query = value.trim().toLocaleLowerCase()
-  const places = suggestions
-    .filter((place) => {
-      const key = place.toLocaleLowerCase()
-      return key !== query && key.includes(query)
-    })
-    .slice(0, MAX_PLACES)
-  const open = focused && !dismissed && !disabled && places.length > 0
-  const current = highlighted < places.length ? highlighted : -1
-
-  const choose = (place: string) => {
-    onChange(place)
-    setDismissed(true)
-    setHighlighted(-1)
-  }
+  const places = disabled
+    ? []
+    : suggestions
+        .filter((place) => {
+          const key = place.toLocaleLowerCase()
+          return key !== query && key.includes(query)
+        })
+        .slice(0, MAX_PLACES)
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setDismissed(true)
-      }}
+    <SuggestionField
+      label="Recent locations"
+      suggestions={places}
+      getKey={(place) => place}
+      renderSuggestion={(place) => place}
+      onPick={onChange}
+      highlight="none"
     >
-      <PopoverAnchor asChild>
-        <Input
-          ref={input}
-          id={id}
-          value={value}
-          disabled={disabled}
-          placeholder="Location"
-          autoComplete="off"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={open && current >= 0 ? `${listId}-${current}` : undefined}
-          onFocus={() => {
-            setFocused(true)
-            setDismissed(false)
-          }}
-          onBlur={() => {
-            setFocused(false)
-            setHighlighted(-1)
-          }}
-          onChange={(event) => {
-            onChange(event.target.value)
-            setDismissed(false)
-            setHighlighted(-1)
-          }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-              if (places.length === 0) return
-              event.preventDefault()
-              if (!open) {
-                setDismissed(false)
-                return
-              }
-              // Past either end is back in the field, with nothing highlighted.
-              const step = event.key === 'ArrowDown' ? 1 : -1
-              const slots = places.length + 1
-              setHighlighted(((current + 1 + step + slots) % slots) - 1)
-            } else if (event.key === 'Enter' && open && current >= 0) {
-              event.preventDefault()
-              choose(places[current]!)
-            }
-          }}
-        />
-      </PopoverAnchor>
-      <PopoverContent
-        align="start"
-        size="trigger"
-        // The field keeps focus: the keys above drive the list.
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        onCloseAutoFocus={(event) => event.preventDefault()}
-        onInteractOutside={(event) => {
-          if (input.current?.contains(event.target as Node)) event.preventDefault()
-        }}
-      >
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label="Recent locations"
-          className="flex flex-col gap-0.5"
-        >
-          {places.map((place, i) => (
-            <li
-              key={place}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === current}
-              className={cn(
-                'type-body cursor-default rounded-sm px-2 py-1.5 break-words',
-                i === current && 'bg-muted',
-              )}
-              onMouseMove={() => setHighlighted(i)}
-              onMouseDown={(event) => {
-                // Keep the field's focus.
-                event.preventDefault()
-                choose(place)
-              }}
-            >
-              {place}
-            </li>
-          ))}
-        </ul>
-      </PopoverContent>
-    </Popover>
+      <Input
+        id={id}
+        value={value}
+        disabled={disabled}
+        placeholder="Location"
+        autoComplete="off"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </SuggestionField>
   )
 }
