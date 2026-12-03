@@ -152,7 +152,7 @@ export function prepareCodexHome(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
   const temporary = join(home, `.scratchpad-${randomBytes(16).toString('hex')}.tmp`)
-  writeFileSync(temporary, SCRATCHPAD_GUIDANCE + String.fromCharCode(10), {
+  writeFileSync(temporary, SCRATCHPAD_GUIDANCE + '\n', {
     flag: 'wx',
     mode: 0o600,
   })

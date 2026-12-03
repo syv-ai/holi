@@ -387,7 +387,9 @@ describe('PiRpcRun', () => {
       '--mode',
       'rpc',
       '--append-system-prompt',
-      'Follow these rules' + String.fromCharCode(10, 10) + SCRATCHPAD_GUIDANCE,
+      'Follow these rules',
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
     ])
     expect(fakeProcess.commands).toMatchObject([
       { type: 'set_model', provider: 'anthropic', modelId: 'claude-sonnet' },

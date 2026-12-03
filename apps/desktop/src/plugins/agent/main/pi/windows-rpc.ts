@@ -75,10 +75,9 @@ export class WindowsPiRpcRun {
     }
     const args = ['--mode', 'rpc']
     if (options.noTools === true) args.push(...NO_TOOLS)
-    args.push(
-      '--append-system-prompt',
-      [options.system, SCRATCHPAD_GUIDANCE].filter(Boolean).join('\n\n'),
-    )
+    if (options.system !== undefined && options.system !== '')
+      args.push('--append-system-prompt', options.system)
+    args.push('--append-system-prompt', SCRATCHPAD_GUIDANCE)
     this.child = (
       options.spawn
         ? options.spawn(options.bin, args, { cwd: options.cwd, env: options.env, stdio: 'pipe' })

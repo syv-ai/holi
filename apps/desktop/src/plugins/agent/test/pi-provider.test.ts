@@ -1,37 +1,45 @@
 import { describe, expect, it } from 'vitest'
 import { NOT_INSTALLED, piProvider } from '../main/pi'
+import { withPreset } from '../main/harness/registry'
+import type { Harness } from '../main/harness/record'
 import { buildPiEnv } from '../main/pi/env'
 import { join } from 'node:path'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { appendPiGuidance } from '../main/pi'
 import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 
 const TARGET = { root: '/vault', configDir: '/home/ada/.pi', binDir: '/holi/bin' }
 
 describe('the Pi provider', () => {
-  it('combines native literal and file supplements once without consuming the prompt', () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'holi-pi-'))
-    try {
-      writeFileSync(join(cwd, 'role.md'), 'File role')
-      const args = appendPiGuidance(
-        [
-          '--append-system-prompt=Literal role',
+  it('preserves preset-native system prompt values and adds guidance before the prompt', () => {
+    const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
+    const preset = {
+      id: 'pi',
+      label: 'Pi',
+      command: {
+        bin: 'pi',
+        args: [
           '--append-system-prompt',
           'role.md',
-          '--',
-          'user prompt',
+          '--append-system-prompt',
+          'Literal role',
+          '--system-prompt',
+          'Base role',
         ],
-        cwd,
-      )
-      const flag = args.indexOf('--append-system-prompt')
-      expect(args[flag + 1]).toContain('Literal role')
-      expect(args[flag + 1]).toContain('File role')
-      expect(args[flag + 1].split(SCRATCHPAD_GUIDANCE).slice(1)).toHaveLength(1)
-      expect(args.slice(-2)).toEqual(['--', 'user prompt'])
-    } finally {
-      rmSync(cwd, { recursive: true, force: true })
-    }
+      },
+      env: {},
+    } as Harness
+    const command = withPreset(pi, () => preset).terminal(TARGET, { prompt: 'user prompt' })
+    expect(command?.args).toEqual([
+      '--append-system-prompt',
+      'role.md',
+      '--append-system-prompt',
+      'Literal role',
+      '--system-prompt',
+      'Base role',
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+      '--',
+      'user prompt',
+    ])
   })
   it("launches stock Pi with the user's environment and no prompt by default", () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })

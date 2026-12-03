@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -342,13 +343,31 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       })
       try {
         const { piProvider } = await loader.ssrLoadModule('/src/plugins/agent/main/pi/index.ts')
+        const { withPreset } = await loader.ssrLoadModule(
+          '/src/plugins/agent/main/harness/registry.ts',
+        )
         const { SCRATCHPAD_GUIDANCE } = await loader.ssrLoadModule(
           '/src/plugins/agent/shared/scratchpad-guidance.ts',
         )
-        const terminal = piProvider({ resolveBin: () => provenance.executable }).terminal(
-          { root: vault, binDir: null },
-          {},
-        )
+        const presetFile = join(profile, 'fixture-preset.md')
+        const presetBytes = Buffer.from('HOLI_PI_FILE_SUPPLEMENT')
+        writeFileSync(presetFile, presetBytes)
+        const pi = piProvider({ resolveBin: () => provenance.executable })
+        const terminal = withPreset(pi, () => ({
+          id: 'fixture-pi',
+          label: 'Fixture Pi',
+          integration: 'pi',
+          command: {
+            bin: provenance.executable,
+            args: [
+              '--append-system-prompt',
+              presetFile,
+              '--append-system-prompt',
+              'HOLI_PI_LITERAL_SUPPLEMENT',
+            ],
+          },
+          env: {},
+        })).terminal({ root: vault, binDir: null }, {})
         if (!terminal) throw new FixtureError('Production Pi provider unavailable')
         productionArgs = terminal.args
         canonicalGuidance = SCRATCHPAD_GUIDANCE
@@ -443,8 +462,22 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       )
     if (mode === 'production-guidance') {
       const requestText = fixture.requests.map((request) => JSON.stringify(request))
-      if (!requestText.every((request) => request.includes(canonicalGuidance)))
-        throw new FixtureError('Captured model requests omitted canonical production guidance')
+      if (
+        !requestText.every(
+          (request) =>
+            request.includes(canonicalGuidance) &&
+            request.includes('HOLI_PI_FILE_SUPPLEMENT') &&
+            request.includes('HOLI_PI_LITERAL_SUPPLEMENT'),
+        )
+      )
+        throw new FixtureError('Captured model requests omitted production or preset guidance')
+      if (
+        Buffer.compare(
+          readFileSync(join(profile, 'fixture-preset.md')),
+          Buffer.from('HOLI_PI_FILE_SUPPLEMENT'),
+        ) !== 0
+      )
+        throw new FixtureError('Native Pi modified the fixture-owned preset file')
     }
     actions.push({
       action: 'plain-f-and-ctrl-c-clear-recovery',
@@ -488,6 +521,15 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       },
       scenario: 'native-interactive-pi-tui',
       mode,
+      ...(mode === 'production-guidance'
+        ? {
+            productionGuidance: {
+              canonical: canonicalGuidance,
+              presetFile: 'HOLI_PI_FILE_SUPPLEMENT',
+              presetLiteral: 'HOLI_PI_LITERAL_SUPPLEMENT',
+            },
+          }
+        : {}),
       ...(consumer === undefined ? {} : { consumer }),
       source,
       actions,

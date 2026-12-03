@@ -3,8 +3,7 @@
  * normal Pi home/configuration and runs in the managed vault directory.
  */
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { resolveBin } from '../../../../main/plugin-api'
 import { buildPiEnv } from './env'
 import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
@@ -32,49 +31,6 @@ export function piCommand(deps: PiProviderDeps = {}) {
     env: (binDir: string | null | undefined): Record<string, string> =>
       buildPiEnv({ ...process.env, ...deps.env?.() }, { binDir }),
   }
-}
-
-export function appendPiGuidance(
-  args: readonly string[],
-  cwd = process.cwd(),
-  includeScratchpad = true,
-): string[] {
-  const beforeEnd: string[] = []
-  const afterEnd: string[] = []
-  const supplements: string[] = []
-  let ended = false
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!
-    if (ended) afterEnd.push(arg)
-    else if (arg === '--') {
-      ended = true
-      afterEnd.push(arg)
-    } else if (arg === '--append-system-prompt' || arg.startsWith('--append-system-prompt=')) {
-      const value =
-        arg === '--append-system-prompt' ? args[i + 1] : arg.slice('--append-system-prompt='.length)
-      if (value === undefined || (arg === '--append-system-prompt' && value.startsWith('-'))) {
-        beforeEnd.push(arg)
-        continue
-      }
-      if (arg === '--append-system-prompt') i++
-      supplements.push(value)
-    } else {
-      beforeEnd.push(arg)
-    }
-  }
-  const resolved = supplements.map((value) => {
-    const file = resolve(cwd, value)
-    if (!existsSync(file)) return value
-    try {
-      return readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-    } catch {
-      return value
-    }
-  })
-  const parts = resolved.filter((value) => value !== SCRATCHPAD_GUIDANCE)
-  if (includeScratchpad || resolved.includes(SCRATCHPAD_GUIDANCE)) parts.push(SCRATCHPAD_GUIDANCE)
-  const system = parts.join(String.fromCharCode(10, 10))
-  return [...beforeEnd, ...(system ? ['--append-system-prompt', system] : []), ...afterEnd]
 }
 
 export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
@@ -107,10 +63,11 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
               : conversation !== undefined && CONVERSATION_ID.test(conversation)
                 ? ['--session-id', conversation]
                 : []
+      args.push('--append-system-prompt', SCRATCHPAD_GUIDANCE)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
       return {
         bin: path,
-        args: appendPiGuidance(args, opts?.fence?.dir ?? target.root),
+        args,
         env: envFor(target.binDir),
       }
     },
