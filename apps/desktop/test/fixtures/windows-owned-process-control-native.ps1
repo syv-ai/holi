@@ -244,10 +244,8 @@ function Find-Root([string]$image, [string]$nonce, [int]$helper) {
   # Project only PIDs. Missing metadata on a possible child of this helper is not absence.
   $base = "SELECT ProcessId FROM Win32_Process WHERE Name = '$name'"
   $unknown = "$base AND ParentProcessId = $helper AND (ExecutablePath IS NULL OR (ExecutablePath = '$path' AND CommandLine IS NULL))"
-  [Console]::Error.WriteLine('HOLI_CONTROL_STAGE snapshot-unknown-query')
   if (@(Get-CimInstance -Query $unknown -ErrorAction Stop).Count -gt 0) { throw 'unknown-root-query' }
   $query = "$base AND ExecutablePath = '$path' AND CommandLine LIKE '%$nonce%'"
-  [Console]::Error.WriteLine('HOLI_CONTROL_STAGE snapshot-root-query')
   $pids = @(Get-CimInstance -Query $query -ErrorAction Stop | ForEach-Object {
     if ($null -eq $_.ProcessId -or $_.ProcessId -le 0) { throw 'unknown-root-query' }
     $_.ProcessId

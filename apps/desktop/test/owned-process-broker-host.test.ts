@@ -283,27 +283,7 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
   )
   const main = `\npublic static class HoliOwnedProcessFixture {\n  public static int Main() {\n    try { var runDir = Environment.GetEnvironmentVariable("HOLI_WINDOWS_AGENT_RUN_DIR"); if (!String.IsNullOrEmpty(runDir)) { var process = System.Diagnostics.Process.GetCurrentProcess(); var ticks = process.StartTime.ToUniversalTime().Ticks; var tmp = Path.Combine(runDir, "broker-root.json.tmp"); var dst = Path.Combine(runDir, "broker-root.json"); File.WriteAllText(tmp, "{\\\"pid\\\":" + process.Id.ToString(CultureInfo.InvariantCulture) + ",\\\"creationTicks\\\":" + ticks.ToString(CultureInfo.InvariantCulture) + "}"); File.Move(tmp, dst); process.Dispose(); } } catch {}\n    return HoliOwnedProcess.RunBroker();\n  }\n}\n`
   writeFileSync(sourcePath, script.slice(prefix.length, -suffix.length) + main, 'utf8')
-  const diagnosticPath = process.env.HOLI_WINDOWS_AGENT_RUN_DIR
-    ? join(process.env.HOLI_WINDOWS_AGENT_RUN_DIR, 'broker-compiler.json')
-    : undefined
-  const compilerEvents: Record<string, number | string | number[] | boolean | null> = {
-    startedAt: Date.now(),
-  }
-  const saveCompilerEvidence = () => {
-    if (!diagnosticPath) return
-    try {
-      for (const phase of ['native-csc-start', 'native-csc-done']) {
-        try {
-          compilerEvents[phase] = statSync(join(cwd, phase)).mtimeMs
-        } catch {
-          /* Not reached yet. */
-        }
-      }
-      writeFileSync(diagnosticPath, JSON.stringify(compilerEvents))
-    } catch {
-      // Evidence must never alter compiler lifecycle or assertions.
-    }
-  }
+  writeFileSync(join(cwd, 'compile-start'), '')
   const compiler = spawn(
     compilerPath,
     [
@@ -331,37 +311,6 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
     }
     return Buffer.concat(chunks)
   }
-  compiler.stdout?.once('end', () => {
-    compilerEvents.stdoutEof = true
-    saveCompilerEvidence()
-  })
-  compiler.stderr?.once('end', () => {
-    compilerEvents.stderrEof = true
-    saveCompilerEvidence()
-  })
-  compiler.once('spawn', () => {
-    compilerEvents.spawnMs = Math.round(performance.now() - startedAt)
-    try {
-      writeFileSync(join(cwd, 'native-csc-start'), '')
-    } catch {}
-    saveCompilerEvidence()
-  })
-  compiler.once('exit', (code, signal) => {
-    compilerEvents.exitCode = code
-    compilerEvents.signal = signal
-    compilerEvents.exitMs = Math.round(performance.now() - startedAt)
-    saveCompilerEvidence()
-  })
-  compiler.once('close', (code, signal) => {
-    compilerEvents.closeCode = code
-    compilerEvents.closeSignal = signal
-    compilerEvents.closeMs = Math.round(performance.now() - startedAt)
-    try {
-      writeFileSync(join(cwd, 'native-csc-done'), '')
-    } catch {}
-    saveCompilerEvidence()
-  })
-  saveCompilerEvidence()
   const stdout = bounded(compiler.stdout!)
   const stderr = bounded(compiler.stderr!)
   const closed = once(compiler, 'close')
@@ -378,8 +327,6 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
       }),
     ])) as [number | null, NodeJS.Signals | null]
   } catch (error) {
-    compilerEvents.timedOut = true
-    saveCompilerEvidence()
     if (compiler.pid && compiler.exitCode === null && compiler.signalCode === null) {
       const killer = spawn(
         join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
@@ -395,6 +342,7 @@ async function windowsJoinFixture(cwd: string, startedAt: number) {
     clearTimeout(timer)
   }
   const [compileOut, compileErr] = await Promise.all([stdout, stderr])
+  writeFileSync(join(cwd, 'compile-done'), '')
   if (status[0] !== 0) {
     throw new Error(
       `Native csc compilation failed (${status[0]}): ${compileOut.toString()} ${compileErr.toString()}`,
@@ -421,8 +369,8 @@ function readJoinMarker(cwd: string, name: string, maxBytes: number): string | u
 
 function joinCompileMs(cwd: string): number | undefined {
   try {
-    const start = statSync(join(cwd, 'native-csc-start'))
-    const done = statSync(join(cwd, 'native-csc-done'))
+    const start = statSync(join(cwd, 'compile-start'))
+    const done = statSync(join(cwd, 'compile-done'))
     if (!start.isFile() || !done.isFile() || start.size !== 0 || done.size !== 0) return
     const duration = done.mtimeMs - start.mtimeMs
     if (start.mtimeMs > 0 && Number.isFinite(duration) && duration >= 0) return Math.round(duration)
@@ -703,11 +651,10 @@ describe('owned Job broker host', () => {
         ),
         terminalSeen,
         innerEof: existsSync(innerEof),
-        powerShellEntered: existsSync(join(cwd, 'powershell-start')),
         compileStarted: existsSync(join(cwd, 'compile-start')),
         compileFinished: existsSync(join(cwd, 'compile-done')),
         compileMarkerTimes: Object.fromEntries(
-          ['powershell-start', 'compile-start', 'compile-done'].flatMap((name) => {
+          ['compile-start', 'compile-done'].flatMap((name) => {
             try {
               return [[name, statSync(join(cwd, name)).mtimeMs]]
             } catch {

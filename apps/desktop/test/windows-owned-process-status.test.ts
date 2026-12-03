@@ -19,9 +19,7 @@ function nativeExitCommand(code: number, nonce: string) {
   }`.replace(/\s+/g, ' ')
   return [
     "$ErrorActionPreference = 'Stop'",
-    "[IO.File]::WriteAllText('status-phase', 'compile-start')",
     `Add-Type -TypeDefinition '${source}'`,
-    "[IO.File]::WriteAllText('status-phase', 'compile-done')",
     `$nonce = '${nonce}'`,
     '$dir = (Get-Location).ProviderPath',
     "$tmp = [IO.Path]::Combine($dir, 'root.tmp')",
