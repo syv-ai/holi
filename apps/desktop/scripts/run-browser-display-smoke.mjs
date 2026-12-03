@@ -475,9 +475,6 @@ try {
     'production-app-frame-a-to-b-to-a-invalidates-delayed-real-capture',
     'production-app-frame-navigation-replacement-cannot-reach-hostbridge',
     'native-child-dom-removal-revokes-lease-and-suppresses-queued-bridge-reply',
-    'child-frame-ancestor-overflow-clipping-target-absent',
-    'child-frame-page-overlay-occlusion-target-absent',
-    'child-frame-unsupported-iframe-transform-target-absent',
     'root-renderer-reload-revokes-old-lease-and-fresh-frame-reads-own-note',
     'integrated-stop-a-rejects-held-resource-capture-and-door-preserves-b-native-lease',
     'integrated-restart-disable-reenable-a-preserves-b-app-door-and-native-origin',
@@ -532,6 +529,9 @@ try {
       'overlay-change-invalidates-page-and-host-labels',
       ...(childHintsAcceptance
         ? [
+            'child-frame-ancestor-overflow-clipping-target-absent',
+            'child-frame-page-overlay-occlusion-target-absent',
+            'child-frame-unsupported-iframe-transform-target-absent',
             'direct-child-same-trusted-input-and-sibling-isolation',
             'nested-same-origin-frame-trusted-activation-and-document-isolation',
             'direct-child-same-peer-trusted-input-and-sibling-isolation',

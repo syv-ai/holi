@@ -191,7 +191,7 @@ test('caps mixed shell and async browser hints at 200 and activates only an offe
     y: 100 + Math.floor(index / 20) * 30,
   }))
   const activateBrowser = vi.fn(async () => true)
-  const presentBrowser = vi.fn(async () => true)
+  const presentBrowser = vi.fn<AsyncHostHintAdapter['present']>(async () => true)
   const adapter: AsyncHostHintAdapter = {
     discover: async () => targets,
     present: presentBrowser,
