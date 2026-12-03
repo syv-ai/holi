@@ -31,7 +31,7 @@ const idle: Reader = {
 
 /** One selection and generation own the thread read and its invitation lifetime.
  * A refresh keeps the body (and the composer beside it) mounted. */
-export function useMailThread() {
+export function useMailThread(expectedAccountSub?: string | null) {
   const [reader, setReader] = useState(idle)
   const selection = useRef<{
     id: string
@@ -74,7 +74,7 @@ export function useMailThread() {
       (mode === 'refresh' &&
         (reader.recovery || epoch !== reader.epoch || reader.accountRevision !== accountRevision))
     if (recover && current?.pending) return
-    const account = verifiedAccount.current
+    const account = expectedAccountSub === undefined ? verifiedAccount.current : expectedAccountSub
     const opening = selection.current
     if (
       mode !== 'open' &&
@@ -125,9 +125,9 @@ export function useMailThread() {
       }))
     }
     void (
-      remote === null || (recover && account === null)
+      remote === null || selected.account === null || (recover && account === null)
         ? Promise.reject(new Error('Could not verify the Google account for this thread.'))
-        : googleCap.thread(remote, { id, expectedAccountSub: selected.account ?? account! })
+        : googleCap.thread(remote, { id, expectedAccountSub: selected.account })
     ).then((thread) => {
       if (!ownsRead()) return
       selected.readAt = at

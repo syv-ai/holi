@@ -227,7 +227,7 @@ export function useGoogleCalendar(
   const loadCalendars = useCallback(() => {
     if (remote === null || !ownsContext()) return
     // No error surface of its own: the events' error covers an outage.
-    void googleCap.calendars(remote).then(
+    void googleCap.calendars(remote, { expectedAccountSub }).then(
       (calendars) => {
         if (ownsContext()) setChoices({ generation: contextGeneration, calendars })
       },
@@ -235,7 +235,7 @@ export function useGoogleCalendar(
         if (ownsContext()) setChoices({ generation: contextGeneration, calendars: [] })
       },
     )
-  }, [remote, contextGeneration, ownsContext])
+  }, [remote, expectedAccountSub, contextGeneration, ownsContext])
 
   const load = useCallback(() => {
     if (remote === null || window === null || expectedAccountSub === null || !ownsContext()) return

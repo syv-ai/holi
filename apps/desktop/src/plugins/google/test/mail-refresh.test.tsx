@@ -20,6 +20,8 @@ const counts = vi.fn()
 const categories = vi.fn()
 const marker = vi.fn()
 const annotations = vi.fn()
+const thread = vi.fn()
+let statusFails = false
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
@@ -30,6 +32,7 @@ vi.mock('@/lib/trpc', () => ({
           const params = JSON.parse(input.paramsJson ?? '{}') as Record<string, unknown>
           switch (input.name) {
             case 'google.status':
+              if (statusFails) throw new Error('status unavailable')
               return {
                 account: { email: 'sender@example.test' },
                 currentSub: 'account-a',
@@ -70,7 +73,7 @@ vi.mock('@/lib/trpc', () => ({
             case 'google.mailMarkerPreferences':
               return DEFAULT_MAIL_MARKER_PREFERENCES
             case 'google.thread':
-              return { id: params.id, subject: 'Opened mail', messages: [] }
+              return thread(input.remote, params)
             default:
               throw new Error(`Unexpected capability ${input.name}`)
           }
@@ -180,6 +183,12 @@ beforeEach(() => {
   categories.mockReset().mockResolvedValue({ updates: { count: 3, more: false } })
   marker.mockReset().mockResolvedValue({ ok: true })
   annotations.mockReset().mockResolvedValue({})
+  thread.mockReset().mockImplementation((_remote, params) => ({
+    id: params.id,
+    subject: 'Opened mail',
+    messages: [],
+  }))
+  statusFails = false
 })
 afterEach(async () => {
   toast.dismiss()
@@ -187,6 +196,17 @@ afterEach(async () => {
   await advance(1_000)
   cleanup()
   vi.useRealTimers()
+})
+
+test('opening a thread after account verification fails still binds it to the supplied account', async () => {
+  statusFails = true
+  const { result } = await mount()
+  await advance(1_500)
+  await act(async () => result.current.openThread(summary('unverified-open')))
+  expect(thread).toHaveBeenCalledWith(
+    'team/one',
+    expect.objectContaining({ id: 'unverified-open', expectedAccountSub: 'account-a' }),
+  )
 })
 
 test('StrictMode replay queues an initial replacement without overlapping reads or waiting for a poll', async () => {

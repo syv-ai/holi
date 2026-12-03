@@ -79,7 +79,7 @@ export function useMail(account: string | null, visible = true) {
   const [draftsGeneration, setDraftsGeneration] = useState(0)
   const [contacts, setContacts] = useState<MailAddress[]>([])
   const [sendAs, setSendAs] = useState<string[]>([])
-  const threadReader = useMailThread()
+  const threadReader = useMailThread(account)
   const openId = threadReader.id
   const reader: ReaderState =
     openId === null
