@@ -156,6 +156,21 @@ test('type under the floor is flagged, and only that', () => {
   expect(type.map((m) => m.line)).toEqual([3, 5, 6])
 })
 
+/**
+ * Text picks a type role: a role's size spelled out beside its ink (or a heading's
+ * size beside its weight) is flagged, in a string or a template, and so is an
+ * opacity fade on a text colour. A role with a weight or its row's colour, size and
+ * weight with no ink, and a size with a line height pass.
+ */
+test('hand-assembled type and faded ink are flagged, and only those', () => {
+  const m = msgs('renderer/features/b/type-role.tsx')
+  expect(m.filter((x) => /hand-assembled type/.test(x.message)).map((x) => x.line)).toEqual([
+    3, 5, 6,
+  ])
+  expect(m.filter((x) => /opacity fade/.test(x.message)).map((x) => x.line)).toEqual([7, 8])
+  expect(m.filter((x) => x.line >= 14)).toEqual([])
+})
+
 describe('@shadcn/lint', () => {
   const byLine = (file: string, rule: string): number[] => [
     ...new Set(

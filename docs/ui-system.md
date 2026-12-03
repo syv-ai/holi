@@ -35,6 +35,8 @@ design system on top of the stock one.
   - upward imports and plugins reaching into core;
   - a `title=` tooltip on a DOM element (use `Tooltip`);
   - type under the floor: an arbitrary `text-[…]` below 12px;
+  - hand-assembled type, a role's size beside its ink (`text-xs text-muted-foreground`), and an
+    opacity fade on a text colour (`text-foreground/70`);
   - arbitrary colour literals (`bg-[#…]`, `text-[oklch(…)]`) and palette classes outside the
     categorical allow-list;
   - motion numbers at a call site: `duration-[…]`, `ease-[…]`, `delay-[…]`, `animate-[…]`, any
@@ -86,10 +88,16 @@ colour together: `type-title` (a view's or dialog's name), `type-heading` (a sec
 takes it as `variant="eyebrow"`), `type-body`, `type-label`
 (secondary text in a row, a field's label) and `type-caption` (meta: a time, a size). Hand-assembling
 `text-xs font-medium text-muted-foreground` is how the app came to have a dozen near-identical
-captions. Exceptions, each with its reason:
+captions, and the lint gate rejects it. A weight beside a role is emphasis (`type-body
+font-medium`, a row's name). Every ink tier is a token: text is never faded with an opacity
+(`text-foreground/70`). Exceptions, each with its reason:
 
 1. Stock `components/ui` files keep upstream's classes, so a re-install stays a clean diff.
 2. A role's colour yields to a parent that colours its row (destructive, selected, disabled).
+3. Text that takes its colour from its control (a button's label, avatar initials) sets a size
+   and weight without a role, since a role's ink would override the control's.
+4. Display text above the scale (`text-xl` and up: a page's hero, a large figure) and chrome rows
+   (`text-nav`) are not roles.
 
 ### Colour
 

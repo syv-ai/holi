@@ -317,9 +317,7 @@ export function BranchPicker({ trigger }: { trigger: ReactNode }) {
                           )}
                           <span className="min-w-0 truncate">{b.name}</span>
                           {b.upstream === null ? (
-                            <span className="text-muted-foreground ml-auto shrink-0 text-xs">
-                              not published
-                            </span>
+                            <span className="type-caption ml-auto shrink-0">not published</span>
                           ) : null}
                         </CommandItem>
                       ))}

@@ -62,7 +62,7 @@ function Keys({ specs, mac }: { specs: string[]; mac: boolean }) {
         const labels = hotkeyLabels(spec, mac)
         return (
           <Fragment key={spec}>
-            {index > 0 ? <span className="text-muted-foreground text-xs">or</span> : null}
+            {index > 0 ? <span className="type-caption">or</span> : null}
             <KbdGroup>
               {labels.map((label) => (
                 // The selected row is bg-muted, as a cap is: lift the cap.

@@ -95,7 +95,7 @@ function ConsentDialog({
       </DialogHeader>
       <DialogBody>
         {step.kind === 'ask' ? (
-          <div className="grid gap-3 text-sm text-pretty text-muted-foreground">
+          <div className="grid gap-3 type-label text-pretty">
             <p>
               {install?.kind === 'release' ? (
                 <>
@@ -117,7 +117,7 @@ function ConsentDialog({
             {row.setup !== null && (
               <div>
                 <p>Once now, to set it up:</p>
-                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs text-foreground">
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
                   {shown(row.setup)}
                 </pre>
               </div>
@@ -132,7 +132,7 @@ function ConsentDialog({
                   ].join(' or ')}
                   :
                 </p>
-                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs text-foreground">
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
                   {shown(row.serve)}
                 </pre>
               </div>
@@ -161,7 +161,7 @@ function ConsentDialog({
                   </span>
                   , with what follows the verb added:
                 </p>
-                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs text-foreground">
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
                   {shown(row.cli.run)}
                 </pre>
               </div>
@@ -188,7 +188,7 @@ function ConsentDialog({
             {log.length > 0 && (
               <pre
                 ref={logBox}
-                className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs leading-relaxed text-muted-foreground"
+                className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption leading-relaxed"
               >
                 {log.join('\n')}
               </pre>

@@ -174,7 +174,7 @@ export function SignIn() {
                 <div className="flex w-full flex-col items-center gap-7 text-center sm:gap-8">
                   <div className="flex flex-col gap-2">
                     <h2 className="text-xl font-semibold tracking-tight">Sign in to Holi</h2>
-                    <p className="text-sm text-balance text-muted-foreground">
+                    <p className="type-label text-balance">
                       {phase.kind === 'waiting'
                         ? 'Enter this code on GitHub to finish signing in.'
                         : 'Use your GitHub account. Holi opens GitHub in your browser to confirm.'}
@@ -214,7 +214,7 @@ export function SignIn() {
                   {/* Sign-in grants a broad `repo` token (docs/features/auth.md); a
                     fine-grained PAT is the tighter option, so the screen says so.
                     Informational only: the device flow is the sole sign-in path. */}
-                  <p className="text-center text-xs text-pretty text-muted-foreground">
+                  <p className="text-center type-caption text-pretty">
                     Holi requests broad repo access.{' '}
                     <Button
                       variant="link"
@@ -230,7 +230,7 @@ export function SignIn() {
           </main>
 
           <footer className="mx-auto w-full max-w-6xl pt-10 pb-6 sm:pt-14">
-            <p className="text-center text-xs text-muted-foreground">
+            <p className="text-center type-caption">
               Holi has no server. Your GitHub token is encrypted on this computer and used only to
               talk to GitHub.
             </p>
@@ -244,7 +244,7 @@ export function SignIn() {
 function Pitch() {
   return (
     <div className="flex max-w-xl flex-col gap-7 sm:gap-8">
-      <div className="inline-flex w-fit items-center gap-2 rounded-full border border-border/60 bg-background/80 px-3 py-1 text-sm font-medium tracking-tight text-foreground/70 backdrop-blur-sm">
+      <div className="inline-flex w-fit items-center gap-2 rounded-full border border-border/60 bg-background/80 px-3 py-1 type-label font-medium tracking-tight backdrop-blur-sm">
         <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
         <span>Local-first notes on GitHub</span>
       </div>
@@ -313,7 +313,7 @@ function Waiting({
         Open {verificationUri.replace(/^https?:\/\//, '')}
       </Button>
       <div className="flex w-full items-center justify-between gap-2">
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <p className="flex items-center gap-2 type-caption">
           <span className="size-1.5 rounded-full bg-primary motion-pulse" aria-hidden="true" />
           Waiting for you to approve…
         </p>
@@ -327,15 +327,9 @@ function Waiting({
 
 function Outcome({ phase }: { phase: Phase }) {
   if (phase.kind === 'denied')
-    return (
-      <p className="text-center text-xs text-muted-foreground">Sign-in was cancelled on GitHub.</p>
-    )
+    return <p className="text-center type-caption">Sign-in was cancelled on GitHub.</p>
   if (phase.kind === 'expired')
-    return (
-      <p className="text-center text-xs text-muted-foreground">
-        That code expired. Try again for a new one.
-      </p>
-    )
+    return <p className="text-center type-caption">That code expired. Try again for a new one.</p>
   if (phase.kind === 'failed')
     return (
       <p role="alert" className="text-center text-xs text-destructive">

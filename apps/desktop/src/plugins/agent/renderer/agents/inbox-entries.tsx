@@ -44,21 +44,17 @@ function Row({ entry, unread }: { entry: InboxEntry; unread: boolean }): React.J
           <span className="flex min-w-0 items-baseline gap-3">
             <span
               className={cn(
-                'min-w-0 flex-1 truncate text-sm text-foreground',
+                'min-w-0 flex-1 truncate type-body',
                 unread ? 'font-semibold' : 'font-medium',
               )}
             >
               {entry.title}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {when(entry.at)}
-            </span>
+            <span className="shrink-0 type-caption tabular-nums">{when(entry.at)}</span>
           </span>
-          {entry.line !== '' && (
-            <span className="whitespace-normal text-sm text-muted-foreground">{entry.line}</span>
-          )}
+          {entry.line !== '' && <span className="whitespace-normal type-label">{entry.line}</span>}
           {entry.path !== undefined && (
-            <span className="truncate font-mono text-xs text-muted-foreground">{entry.path}</span>
+            <span className="truncate font-mono type-caption">{entry.path}</span>
           )}
         </span>
       </Button>
@@ -90,7 +86,7 @@ export function InboxEntries(): React.JSX.Element | null {
   if (entries.length === 0) return null
   return (
     <section aria-label="From your agents" className="flex flex-col gap-2">
-      <h2 className="text-xs font-medium text-muted-foreground">From your agents</h2>
+      <h2 className="type-eyebrow">From your agents</h2>
       <ul className="flex flex-col gap-1">
         {entries.map((entry) => (
           <Row key={entry.id} entry={entry} unread={fresh.has(entry.id)} />

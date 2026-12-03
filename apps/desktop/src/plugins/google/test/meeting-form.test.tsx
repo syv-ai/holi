@@ -102,6 +102,7 @@ function card(options: { connected?: boolean; initial?: EventDraft; strict?: boo
 }
 const ready = async () => waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled())
 beforeEach(() => {
+  localStorage.clear()
   for (const mock of Object.values(cap)) mock.mockReset()
   toastError.mockReset()
   cap.contacts.mockResolvedValue([])
@@ -303,6 +304,48 @@ it('retains restored event fields after status clears a refusal and the card is 
     guests: ['guest@example.com', 'corrected@example.com'],
     meet: true,
   })
+})
+
+it('keeps accepted creation successful when browser storage cannot save location history', async () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  const user = userEvent.setup()
+  const result = card()
+  await ready()
+  await user.type(screen.getByLabelText('Location'), 'Synthetic room')
+  await user.click(screen.getByRole('button', { name: 'Add event' }))
+  await waitFor(() => expect(result.created).toHaveBeenCalledTimes(1))
+  expect(cap.createMeeting).toHaveBeenCalledWith(
+    identity.remote,
+    expect.objectContaining({ location: 'Synthetic room' }),
+  )
+  expect(toastError).not.toHaveBeenCalled()
+  setItem.mockRestore()
+})
+
+it('remembers a restored accepted location after Done for the next form', async () => {
+  const accepted = { ...op, accepted: true, input: { ...op.input, location: 'Synthetic room' } }
+  cap.meetingState.mockResolvedValue({ meetSupported: true, operation: accepted })
+  let durable: MeetingOperation | null = accepted
+  cap.meetingState.mockImplementation(async () => ({ meetSupported: true, operation: durable }))
+  cap.finishMeeting.mockImplementation(async () => {
+    durable = null
+    return { ok: true }
+  })
+  const user = userEvent.setup()
+  const recovered = card()
+  await screen.findByRole('button', { name: 'Done' })
+  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(cap.finishMeeting).toHaveBeenCalledTimes(1))
+  recovered.unmount()
+  card()
+  await ready()
+  const location = screen.getByLabelText('Location')
+  await user.type(location, 'Synth')
+  expect(await screen.findByRole('option', { name: 'Synthetic room' })).toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: 'Synthetic room' }))
+  expect(location).toHaveValue('Synthetic room')
 })
 
 it('allows corrected submission after a definitive refusal with no unresolved operation', async () => {

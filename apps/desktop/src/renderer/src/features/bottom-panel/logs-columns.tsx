@@ -126,9 +126,7 @@ export const LOGS_COLUMNS: ColumnDef<DataGridFeatures, AppLogEntry>[] = [
     header: ({ column }) => <DataGridColumnHeader column={column} />,
     cell: ({ row }) =>
       row.original.scope === undefined ? null : (
-        <span className="text-muted-foreground block truncate font-mono text-xs">
-          {row.original.scope}
-        </span>
+        <span className="type-caption block truncate font-mono">{row.original.scope}</span>
       ),
     size: 128,
     meta: {

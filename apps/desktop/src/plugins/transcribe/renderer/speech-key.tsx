@@ -412,7 +412,7 @@ export function SpeechKeyDialog({
             onSaved={() => setSaid('Saved.')}
           />
           {said !== null && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="type-label">
               {said}
             </p>
           )}

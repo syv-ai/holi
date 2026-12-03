@@ -167,11 +167,9 @@ export function createOutputColumns({
       header: ({ column }) => <DataGridColumnHeader column={column} />,
       cell: ({ row }) =>
         row.original.remote === undefined ? (
-          <span className="text-muted-foreground text-sm">None</span>
+          <span className="type-label">None</span>
         ) : (
-          <span className="text-muted-foreground block truncate font-mono text-xs">
-            {row.original.remote}
-          </span>
+          <span className="type-caption block truncate font-mono">{row.original.remote}</span>
         ),
       size: 200,
       meta: {

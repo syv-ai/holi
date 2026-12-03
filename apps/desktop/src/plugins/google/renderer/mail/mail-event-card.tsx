@@ -101,7 +101,7 @@ export function MailEventCard({
         )}
       </div>
       {!inCalendar && refusal !== null && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           {refusal}
         </p>
       )}

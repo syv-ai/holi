@@ -184,7 +184,7 @@ function ComingUpRow({
 
 /** One line in place of an empty state, where there is nothing to do next. */
 function Quiet({ children }: { children: ReactNode }) {
-  return <p className="text-muted-foreground text-sm">{children}</p>
+  return <p className="type-label">{children}</p>
 }
 
 type Activity =

@@ -22,12 +22,13 @@ const badgeVariants = cva(
         focus: "bg-focus text-badge-solid-foreground",
         invert: "bg-invert text-invert-foreground",
       },
+      // Holi: a step roomier than stock, and no type under text-xs.
       size: {
-        xs: "px-1 py-0.25 text-[0.6rem] leading-none h-4 min-w-4 gap-1",
-        sm: "px-1 py-0.25 text-[0.625rem] leading-none h-4.5 min-w-4.5 gap-1",
-        default: "px-1.25 py-0.5 text-xs h-5 min-w-5 gap-1",
-        lg: "px-1.5 py-0.5 text-xs h-5.5 min-w-5.5 gap-1",
-        xl: "px-2 py-0.75 text-sm h-6 min-w-6 gap-1.5",
+        xs: "px-1.5 py-0.25 text-xs leading-none h-4.5 min-w-4.5 gap-1",
+        sm: "px-2 py-0.5 text-xs h-5 min-w-5 gap-1",
+        default: "px-2.5 py-0.5 text-xs h-6 min-w-6 gap-1.5",
+        lg: "px-3 py-1 text-sm h-7 min-w-7 gap-1.5",
+        xl: "px-3.5 py-1 text-sm h-8 min-w-8 gap-2",
       },
       // Holi: a categorical colour (a task label's), a light fill under the
       // solid badges' dark text; it replaces the variant's fill.

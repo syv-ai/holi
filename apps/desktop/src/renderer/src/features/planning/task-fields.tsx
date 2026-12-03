@@ -283,9 +283,7 @@ function AssigneesField({
       <DropdownMenuContent align="start" className="max-h-80 min-w-48">
         <DropdownMenuLabel>Assign to</DropdownMenuLabel>
         {everyone.length === 0 ? (
-          <p className="text-muted-foreground px-2 py-1.5 text-xs">
-            No members found for this vault.
-          </p>
+          <p className="type-caption px-2 py-1.5">No members found for this vault.</p>
         ) : (
           everyone.map((login) => (
             <DropdownMenuCheckboxItem
@@ -727,7 +725,7 @@ function SharingField({
               {sharing.icon}
               <span className="flex flex-col">
                 <span>{sharing.name}</span>
-                <span className="text-muted-foreground text-xs">{sharing.detail}</span>
+                <span className="type-caption">{sharing.detail}</span>
               </span>
             </DropdownMenuRadioItem>
           ))}
