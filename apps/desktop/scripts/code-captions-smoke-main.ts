@@ -201,6 +201,10 @@ function createEditorDriver(win: BrowserWindow, cli: string) {
     throw new Error(`Timed out: ${label}; ${await js('return document.body.innerText')}`)
   }
   async function capture(name: string) {
+    // Chromium suspends animation frames for an occluded fixture window.
+    app.focus({ steal: true })
+    win.show()
+    win.focus()
     await js(`
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const animations = document.getAnimations().filter(animation =>
@@ -767,7 +771,7 @@ async function verifyTableCaption(driver: ReturnType<typeof createEditorDriver>)
     `window.captionFixture.state().markdown.includes('Table caption acceptance')`,
     'table fixture mounted',
   )
-  await js(`window.captionFixture.select('paragraph'); return true`)
+  await click('table th')
   await wait(`document.querySelector('[aria-label="Add caption"]')`, 'table caption toolbar')
   await click('[aria-label="Add caption"]')
   await insertText('Native table caption')
@@ -796,7 +800,7 @@ async function verifyTableCaption(driver: ReturnType<typeof createEditorDriver>)
     JSON.stringify({ saved, reopened: await js('return window.captionFixture.state()') }, null, 2),
   )
   mark('native-table-toolbar-add-caption-save-reopen-frontmatter-light-dark')
-  await js(`window.captionFixture.select('paragraph'); return true`)
+  await click('table th')
   await wait(`document.querySelector('[aria-label="Add row below"]')`, 'table row toolbar')
   await click('[aria-label="Add row below"]')
   await click('[aria-label="Add column right"]')
@@ -850,7 +854,7 @@ async function verifyTableCaption(driver: ReturnType<typeof createEditorDriver>)
     expandedBody,
   )
   await writeFile(join(evidence, 'table-expanded-saved.md.txt'), external)
-  await js(`window.captionFixture.select('paragraph'); return true`)
+  await click('table th')
   await wait(
     `document.querySelector('[aria-label="Remove caption"]')`,
     'table caption removal toolbar',
