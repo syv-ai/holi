@@ -739,7 +739,7 @@ export function HoliArcade({
       {playing ? (
         // MonoCode's thin row: the score, the speed, the way out.
         <div className="motion-in-fade absolute inset-x-0 top-0 z-10 grid grid-cols-3 items-center gap-4 px-4 py-3">
-          <p className="text-muted-foreground flex gap-3 text-xs tabular-nums">
+          <p className="type-caption flex gap-3 tabular-nums">
             <span>
               Score <span className="text-foreground font-medium">{score}</span>
             </span>

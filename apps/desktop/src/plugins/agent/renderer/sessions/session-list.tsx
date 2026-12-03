@@ -136,7 +136,7 @@ function SessionCards({
               <div
                 aria-hidden="true"
                 className={cn(
-                  'px-2 pt-1 pb-0.5 text-xs text-muted-foreground',
+                  'px-2 pt-1 pb-0.5 type-caption',
                   group.id === 'needs-you' && 'font-medium text-foreground',
                 )}
               >
@@ -272,10 +272,7 @@ export function SessionList(): React.JSX.Element {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {status === 'error' ? (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground"
-          >
+          <div role="alert" className="flex items-center justify-between gap-2 px-2 type-caption">
             Could not load the conversations.
             <Button size="xs" variant="outline" onClick={() => reload()}>
               Retry
@@ -327,10 +324,7 @@ export function SessionHistory(): React.JSX.Element {
   return (
     <section aria-label="History" className="flex flex-col gap-4">
       {status === 'error' ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 px-2 text-sm text-muted-foreground"
-        >
+        <div role="alert" className="flex items-center justify-between gap-2 px-2 type-label">
           Could not load the conversations.
           <Button size="xs" variant="outline" onClick={() => reload()}>
             Retry
@@ -355,7 +349,7 @@ export function SessionHistory(): React.JSX.Element {
           </EmptyContent>
         </Empty>
       ) : visible.length === 0 ? (
-        <div className="flex items-center justify-between gap-2 px-2 text-sm text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 px-2 type-label">
           <span>
             No conversations match.
             {query.trim() !== '' && ' Press Enter to start a new session with this as the prompt.'}

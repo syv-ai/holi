@@ -97,7 +97,7 @@ export function HoliPicker({
           />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
+      <PopoverContent align="start">
         <Command>
           <CommandInput placeholder="Search Holis…" />
           <CommandList>
@@ -109,7 +109,7 @@ export function HoliPicker({
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-medium">Claude</span>
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="truncate type-caption">
                     Claude Code as it is, no soul or memory
                   </span>
                 </span>
@@ -121,9 +121,7 @@ export function HoliPicker({
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-medium">{h.name}</span>
-                    <span className="truncate font-mono text-xs text-muted-foreground">
-                      .holi/holis/{h.id}
-                    </span>
+                    <span className="truncate font-mono type-caption">.holi/holis/{h.id}</span>
                   </span>
                 </CommandItem>
               ))}

@@ -38,7 +38,7 @@ export function ActivityButton(): React.JSX.Element {
           />
         </IconButton>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80">
+      <PopoverContent align="start" size="lg">
         <h2 className="type-eyebrow px-1">Activity</h2>
         {feed.entries === null ? (
           feed.failed ? (

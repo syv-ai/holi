@@ -71,7 +71,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
               </span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-68">
+          <PopoverContent>
             <ToggleGroup
               type="single"
               size="sm"

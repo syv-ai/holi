@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -36,10 +37,12 @@ export function ReleaseNotesRow({ version, title }: { version: string; title: st
               {answer?.kind === 'found' ? answer.notes.name : 'Release notes'}
             </DialogDescription>
           </DialogHeader>
-          <ReleaseNotes answer={answer} onRetry={retry} />
-          <div>
-            <ReleaseNotesLink answer={answer} />
-          </div>
+          <DialogBody>
+            <ReleaseNotes answer={answer} onRetry={retry} />
+            <div>
+              <ReleaseNotesLink answer={answer} />
+            </div>
+          </DialogBody>
         </DialogContent>
       </Dialog>
     </SettingsFieldRow>

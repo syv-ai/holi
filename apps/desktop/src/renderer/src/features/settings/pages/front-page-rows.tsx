@@ -96,7 +96,7 @@ function FrontPagePicker({
           <ChevronsUpDownIcon data-icon="inline-end" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" variant="flush" className="w-80" aria-label={label}>
+      <PopoverContent align="end" variant="flush" size="lg" aria-label={label}>
         <Command>
           <CommandInput placeholder="Search notes, files, apps and views" />
           <CommandList>

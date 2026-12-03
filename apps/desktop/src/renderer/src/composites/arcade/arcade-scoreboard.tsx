@@ -67,7 +67,7 @@ export function ArcadeScoreboard({
         <span className="text-muted-foreground ms-auto font-normal">{modeLabel}</span>
       </header>
       {live.length === 0 ? (
-        <p className="text-muted-foreground text-xs">
+        <p className="type-caption">
           No runs at this speed yet. Score a point to take first place.
         </p>
       ) : (

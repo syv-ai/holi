@@ -283,9 +283,7 @@ function AssigneesField({
       <DropdownMenuContent align="start" className="max-h-80 min-w-48">
         <DropdownMenuLabel>Assign to</DropdownMenuLabel>
         {everyone.length === 0 ? (
-          <p className="text-muted-foreground px-2 py-1.5 text-xs">
-            No members found for this vault.
-          </p>
+          <p className="type-caption px-2 py-1.5">No members found for this vault.</p>
         ) : (
           everyone.map((login) => (
             <DropdownMenuCheckboxItem
@@ -373,7 +371,7 @@ function DateField({
           {value !== undefined ? shortDate(value, today) : null}
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-auto">
+      <PopoverContent align="start" size="fit">
         <Calendar
           mode="single"
           selected={day}
@@ -521,7 +519,7 @@ function LabelsField({
               : `${value.length} labels`}
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64">
+      <PopoverContent align="start" size="sm">
         <PickList
           query={query}
           setQuery={setQuery}
@@ -563,7 +561,7 @@ function ProjectField({
           {value.split('/').at(-1)}
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
+      <PopoverContent align="start">
         <PickList
           query={query}
           setQuery={setQuery}
@@ -626,7 +624,7 @@ function EstimateField({
           <span className="tabular-nums">{value}</span>
         </FieldTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-60">
+      <PopoverContent align="start" size="sm">
         <div
           className="flex flex-col gap-1.5"
           onKeyDown={(event) => {
@@ -727,7 +725,7 @@ function SharingField({
               {sharing.icon}
               <span className="flex flex-col">
                 <span>{sharing.name}</span>
-                <span className="text-muted-foreground text-xs">{sharing.detail}</span>
+                <span className="type-caption">{sharing.detail}</span>
               </span>
             </DropdownMenuRadioItem>
           ))}

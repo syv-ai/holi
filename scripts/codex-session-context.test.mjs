@@ -231,3 +231,66 @@ test('native setup failure remains incomplete evidence and cannot overwrite an e
   await assert.rejects(runContextHarness({ output, nativeRunner }), { code: 'EEXIST' })
   assert.equal(await readFile(output, 'utf8'), before)
 })
+
+const scratchpadGuidance =
+  "scratchpad.local.md is the person's private scratchpad. During general cleanup, do not read, summarise, file, rename, rewrite or delete it. Work on the scratchpad when the person explicitly asks you to do so."
+
+function productionNative() {
+  const native = observedNative()
+  native.mode = 'production-guidance'
+  native.productionGuidanceObserved = true
+  for (const observation of [native.initial, native.resume, native.negativeControls[0]])
+    observation.request.input[0].content[0].text += `\n${scratchpadGuidance}`
+  return native
+}
+
+test('production guidance is demonstrated by initial and resumed requests without relabeling the baseline', async (t) => {
+  const output = await artifact(t)
+  const result = await runContextHarness({
+    output,
+    productionGuidance: true,
+    nativeRunner: async ({ productionGuidance }) =>
+      productionGuidance ? productionNative() : observedNative(),
+  })
+  assert.equal(result.evidence.outcome, 'demonstrated-unsupported-path')
+  assert.equal(validateContextEvidence(JSON.parse(await readFile(output, 'utf8'))), true)
+})
+
+test('production mode rejects missing delivery, rewritten prompts and guidance leaking through denied hooks', async (t) => {
+  const mutations = [
+    (native) => {
+      delete native.mode
+    },
+    (native) => {
+      delete native.productionGuidanceObserved
+    },
+    (native) => {
+      native.productionGuidanceObserved = false
+    },
+    (native) => {
+      native.initial.request = request('HOLI764_UNCHANGED_USER_PROMPT', ordinary('startup'))
+    },
+    (native) => {
+      native.resume.request = request('HOLI764_RESUME_PROMPT', ordinary('resume'))
+    },
+    (native) => {
+      native.resume.request.input.at(-1).content[0].text += scratchpadGuidance
+    },
+    (native) => {
+      native.negativeControls[0].request = request('control', ordinary('startup'))
+    },
+    (native) => {
+      native.negativeControls[1].request = request('control', scratchpadGuidance)
+    },
+  ]
+  for (const mutate of mutations) {
+    const native = productionNative()
+    mutate(native)
+    const result = await runContextHarness({
+      output: await artifact(t),
+      productionGuidance: true,
+      nativeRunner: async () => native,
+    })
+    assert.equal(result.evidence.outcome, 'incomplete-proof')
+  }
+})
