@@ -76,6 +76,15 @@ declare class HoliNativeGit extends NSObject {
     root: string,
     error: interop.Pointer | interop.Reference<NSError>,
   ): boolean
+  commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError(
+    root: string,
+    remote: string,
+    branch: string,
+    policy: (path: string) => number,
+    metadata: string,
+    checkpoint: ((phase: string, path: string) => void) | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
   prepareWorkingCopyTreeRemoteBranchPolicyError(
     root: string,
     remote: string,

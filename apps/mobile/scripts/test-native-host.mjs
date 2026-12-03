@@ -14,11 +14,57 @@ const build = spawnSync(process.execPath, ['scripts/build-libgit2-ios.mjs'], {
 if (build.error) throw build.error
 if (build.status !== 0) throw new Error(`Pinned host libgit2 build exited ${build.status}`)
 const generated = join(mobile, '.native-deps/libgit2-1.9.7-host/install')
+const native = join(mobile, 'App_Resources/iOS/src')
+const host = join(mobile, '.native-deps/working-copy-commit-host')
+const compile = spawnSync(
+  'xcrun',
+  [
+    'clang',
+    '-g',
+    '-fobjc-arc',
+    '-fblocks',
+    '-Wno-deprecated-declarations',
+    `-I${native}`,
+    `-I${generated}/include`,
+    join(mobile, 'test/native-commit-contract.m'),
+    ...[
+      'HoliNativeGit',
+      'HoliManagedIdentity',
+      'HoliGitSnapshot',
+      'HoliGitTree',
+      'HoliGitIntegration',
+      'HoliGitIntegrationJournal',
+      'HoliGitIntegrationFiles',
+    ].map((name) => join(native, `${name}.m`)),
+    join(generated, 'lib/libgit2.a'),
+    '-framework',
+    'Foundation',
+    '-framework',
+    'Security',
+    '-framework',
+    'SystemConfiguration',
+    '-liconv',
+    '-lz',
+    '-o',
+    host,
+  ],
+  { cwd: mobile, stdio: 'inherit' },
+)
+if (compile.error) throw compile.error
+if (compile.status !== 0) throw new Error(`Native working-copy host build exited ${compile.status}`)
 const result = spawnSync(
   'pnpm',
   // A case can run several real Git/native processes; the five-second unit default
   // is too short on hosted Intel. The complete job still has a ten-minute deadline.
-  ['exec', 'vitest', 'run', 'test/native-integration-contract.test.mjs', '--testTimeout', '15000'],
+  [
+    'exec',
+    'vitest',
+    'run',
+    'test/native-integration-contract.test.mjs',
+    'test/native-commit-contract.test.mjs',
+    '--testTimeout',
+    '15000',
+  ],
   {
     cwd: mobile,
     env: {
@@ -26,6 +72,7 @@ const result = spawnSync(
       HOLI_NATIVE_CONTRACT_REQUIRED: '1',
       HOLI_NATIVE_CONTRACT_LIBGIT2: join(generated, 'lib/libgit2.a'),
       HOLI_NATIVE_CONTRACT_HEADERS: join(generated, 'include'),
+      HOLI_NATIVE_HOST: host,
     },
     stdio: 'inherit',
   },

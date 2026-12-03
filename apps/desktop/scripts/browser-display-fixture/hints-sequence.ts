@@ -1075,7 +1075,45 @@
       hintMark(`direct-child-${name}-trusted-input-and-sibling-isolation`)
       labels = await requestDirect()
     }
-    await pageNativePress('Escape')
+    const nested = crossA.frames.find((frame) => frame.url.endsWith('/758-nested'))
+    assert(nested, 'cross-origin child did not create its nested frame')
+    await until(
+      async () => !!(await nested.executeJavaScript('document.querySelector("#action")')),
+      'nested child action ready',
+    )
+    assert.notEqual(
+      nested.processId,
+      crossA.processId,
+      'nested cross-origin fixture did not create a distinct renderer process',
+    )
+    const nestedClicksBefore = await nested.executeJavaScript('qaClicks.length')
+    const siblingClicksBefore = await Promise.all(
+      [same, crossA, crossB].map((frame) => frame.executeJavaScript('qaClicks.length')),
+    )
+    labels = await requestDirect()
+    const nestedTarget = labels.find((target: any) => target.label === 'Child nested')
+    assert(nestedTarget, 'nested OOPIF target was not discovered')
+    await pressLabel(nestedTarget.key)
+    await until(
+      async () => (await nested.executeJavaScript('qaClicks.length')) === nestedClicksBefore + 1,
+      'trusted nested OOPIF activation',
+    )
+    assert.equal(
+      await nested.executeJavaScript('qaClicks.at(-1).trusted'),
+      true,
+      'nested OOPIF activation must be trusted native input',
+    )
+    assert.deepEqual(
+      await Promise.all(
+        [same, crossA, crossB].map((frame) => frame.executeJavaScript('qaClicks.length')),
+      ),
+      siblingClicksBefore,
+    )
+    hintMark('nested-oopif-target-uses-trusted-input-in-intended-document')
+    await until(
+      async () => (await hostHintCount()) === 0,
+      'nested activation retires shared labels',
+    )
     const childPress = async (key: string) => {
       const before = await crossA.executeJavaScript('qaChildKeys.length')
       const printable = key.length === 1
