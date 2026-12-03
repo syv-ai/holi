@@ -127,7 +127,7 @@ export function useMailThread() {
     void (
       remote === null || (recover && account === null)
         ? Promise.reject(new Error('Could not verify the Google account for this thread.'))
-        : googleCap.thread(remote, recover ? { id, expectedAccountSub: account! } : { id })
+        : googleCap.thread(remote, { id, expectedAccountSub: selected.account ?? account! })
     ).then((thread) => {
       if (!ownsRead()) return
       selected.readAt = at
