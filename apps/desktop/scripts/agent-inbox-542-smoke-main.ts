@@ -157,6 +157,10 @@ async function run() {
   // All process-creating adapters fail closed; no provider binary is launched.
   const open = agentCapabilities({
     liveRemote: () => active?.remote ?? null,
+    presentationLease: () => {
+      const displayed = active
+      return () => Boolean(displayed && active === displayed && !win.isDestroyed())
+    },
     sessions: {
       open: async (args: { attach?: string }) => {
         if (args.attach === 'deadbeef') return { ok: false, message: 'That session has ended.' }
@@ -183,7 +187,10 @@ async function run() {
     } as never,
     providers: () => [],
     defaultProvider: async () => 'claude',
-    terminals: {} as never,
+    terminals: {
+      claim: (id: string, lease: () => boolean) =>
+        lease() && terminalsFor(active!.remote).some((terminal) => terminal.id === id),
+    } as never,
     fenced: {} as never,
     commitNow: async () => {},
   })['agent.open']
@@ -228,6 +235,7 @@ async function run() {
       assert.deepEqual(host.failures(remote), {})
       return snapshotFor(remote)
     }
+    if (op.path === 'settings.read') return { ...VAULT_SETTING_DEFAULTS, warnings: [] }
     if (op.path === 'cap.names') return []
     assert.equal(op.path, 'cap.run')
     // Unmounting a departed vault can detach after main has opened the next.
@@ -291,7 +299,10 @@ async function run() {
     return !!target && input?.classList.contains('xterm-helper-textarea') && target.contains(input) && input.getBoundingClientRect().width > 0 && target.getBoundingClientRect().height > 0;
   })()`
   const assertSession = async (id: string, terminalId: string) => {
-    await waitFor(win, focused(id))
+    await waitFor(
+      win,
+      `(${focused(id)}) && window.smoke542.state().viewTerminals[${JSON.stringify(id)}] === ${JSON.stringify(terminalId)}`,
+    )
     const current = await state()
     assert.deepEqual(current.active, { kind: 'session', id })
     assert.equal(current.activeSurface, `session:${id}`)

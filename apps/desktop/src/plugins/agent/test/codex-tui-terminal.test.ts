@@ -73,6 +73,85 @@ describe('Codex TUI terminal adapter', () => {
     expect(terminals.list()).toEqual([])
   })
 
+  it('attaches presentation to the owned PTY and detaches without closing it', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    fake.handle.emit(Buffer.from('existing'))
+    await expect.poll(() => terminals.snapshot(opened.id).output).toBe('existing')
+
+    const received: string[] = []
+    const lease = () => true
+    const attached = await terminals.attach(opened.id, lease, (data) => received.push(data))
+    expect(attached?.output).toBe('existing')
+    fake.handle.emit(Buffer.from('fresh'))
+    await expect.poll(() => received.join('')).toBe('fresh')
+
+    attached?.detach()
+    const reattached = await terminals.attach(opened.id, lease, (data) => received.push(data))
+    expect(reattached?.output).toBe('existingfresh')
+    reattached?.detach()
+    expect(fake.writes).toEqual([])
+    expect(terminals.list().map(({ id }) => id)).toContain(opened.id)
+    await terminals.write(opened.id, 'still-owned', lease)
+    expect(fake.writes).toEqual(['still-owned'])
+    await terminals.close(opened.id)
+  })
+
+  it('replays pending native output to the new presentation without a headless reply', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    fake.handle.emit(Buffer.from('native prompt \u001b[6'))
+
+    const received: string[] = []
+    const attached = await terminals.attach(
+      opened.id,
+      () => true,
+      (data) => received.push(data),
+    )
+    expect(attached?.output).toContain('native prompt \u001b[6')
+    expect(received).toEqual([])
+    fake.handle.emit(Buffer.from('n'))
+    await expect.poll(() => received.join('')).toBe('n')
+    expect(fake.writes).toEqual([])
+
+    fake.handle.emit(Buffer.from(' later'))
+    await expect.poll(() => received.join('')).toBe('n later')
+    expect(attached?.output + received.join('')).toContain('native prompt \u001b[6n later')
+    expect(fake.writes).toEqual([])
+
+    attached?.detach()
+    await terminals.close(opened.id)
+  })
+
+  it('does not deliver output to a revoked or retired presentation', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    let active = true
+    const received: string[] = []
+    const attached = await terminals.attach(
+      opened.id,
+      () => active,
+      (data) => received.push(data),
+    )
+    active = false
+    fake.handle.emit(Buffer.from('revoked'))
+    await expect.poll(() => terminals.snapshot(opened.id).output).toBe('revoked')
+    expect(received).toEqual([])
+    expect(attached).not.toBeNull()
+    await terminals.close(opened.id)
+    fake.handle.emit(Buffer.from('retired'))
+    expect(received).toEqual([])
+  })
+
   it('records consent only for the genuine folder-trust prompt', async () => {
     const fake = fakeHandle()
     const consents: string[] = []
@@ -103,38 +182,41 @@ describe('Codex TUI terminal adapter', () => {
     await terminals.close(opened.id)
   })
 
-  it('chooses trust all only after the genuine hooks-review prompt', async () => {
-    const fake = fakeHandle()
-    const consents: string[] = []
-    const terminals = createCodexTuiTerminals({
-      launch: async () => fake.handle,
-      fixtureConsent: async (_args, prompt) => {
-        consents.push(prompt)
-        return { root: '/disposable/vault', input: '\x1b[B\r' }
-      },
-    })
-    adapters.push(terminals)
-    const opened = terminals.open({ ...args, cwd: '/disposable/vault' })
-    if (!opened.ok) throw new Error(opened.message)
-    fake.handle.emit(
-      Buffer.from(
-        "Hooks \u001b[2;10Heed review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
-      ),
-    )
-    await expect.poll(() => fake.writes).toEqual(['\x1b[B', '\r'])
-    expect(consents).toEqual([
-      "Hooks need review 1 hook is new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
-    ])
-    expect(terminals.snapshot(opened.id).fixtureConsents).toEqual([
-      {
-        prompt: consents[0],
-        root: '/disposable/vault',
-        input: '\x1b[B\r',
-        outputOffset: expect.any(Number),
-      },
-    ])
-    await terminals.close(opened.id)
-  })
+  it.each([1, 2])(
+    'chooses trust all only after the genuine %i-hook review prompt',
+    async (count) => {
+      const fake = fakeHandle()
+      const consents: string[] = []
+      const terminals = createCodexTuiTerminals({
+        launch: async () => fake.handle,
+        fixtureConsent: async (_args, prompt) => {
+          consents.push(prompt)
+          return { root: '/disposable/vault', input: '\x1b[B\r' }
+        },
+      })
+      adapters.push(terminals)
+      const opened = terminals.open({ ...args, cwd: '/disposable/vault' })
+      if (!opened.ok) throw new Error(opened.message)
+      fake.handle.emit(
+        Buffer.from(
+          `Hooks \u001b[2;10Heed review ${count} hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip`,
+        ),
+      )
+      await expect.poll(() => fake.writes).toEqual(['\x1b[B', '\r'])
+      expect(consents).toEqual([
+        "Hooks need review <count> hooks are new or changed. Hooks can run outside the sandbox after you trust them. 1. Review hooks 2. Trust all and continue 3. Continue without trusting (hooks won't run) enter confirm esc skip",
+      ])
+      expect(terminals.snapshot(opened.id).fixtureConsents).toEqual([
+        {
+          prompt: consents[0],
+          root: '/disposable/vault',
+          input: '\x1b[B\r',
+          outputOffset: expect.any(Number),
+        },
+      ])
+      await terminals.close(opened.id)
+    },
+  )
 
   it('joins close during launch and refuses queued and late human input', async () => {
     const fake = fakeHandle()
