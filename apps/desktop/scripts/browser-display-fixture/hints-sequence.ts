@@ -1110,7 +1110,10 @@
       siblingClicksBefore,
     )
     hintMark('nested-oopif-target-uses-trusted-input-in-intended-document')
-    await pageNativePress('Escape')
+    await until(
+      async () => (await hostHintCount()) === 0,
+      'nested activation retires shared labels',
+    )
     const childPress = async (key: string) => {
       const before = await crossA.executeJavaScript('qaChildKeys.length')
       const printable = key.length === 1
