@@ -1445,6 +1445,13 @@ async function threadingHeaders(
   return { references, ...(last === undefined ? {} : { inReplyTo: last }) }
 }
 
+/** Where the mailbox's history stands: Gmail moves it on every change, mail
+ *  received, sent, read, labelled or archived. One cheap read. */
+export async function mailboxHistoryId(api: GoogleApi): Promise<string | null> {
+  const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
+  return profile.historyId ?? null
+}
+
 /** The RFC-822 `Message-ID` of each message in a thread, oldest first: one
  *  metadata read. A message without one (rare, but legal) is left out. */
 export async function threadMessageIds(api: GoogleApi, threadId: string): Promise<string[]> {

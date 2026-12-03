@@ -48,6 +48,7 @@ import { dashLauncher } from './dash-launch'
 import { detailsReader } from './details'
 import { doneLogWriter } from './done-log'
 import { heardHook } from './heard-hook'
+import { watchMail } from './mail-watch'
 import { createRadar, type RadarPayload } from './radar'
 import { radarSeed } from './seed'
 import { secretFile } from './secret-file'
@@ -398,8 +399,15 @@ async function activate(ctx: PluginCtx) {
     }),
   )
   radar.start()
+  const unwatchMail = watchMail({
+    cursor: async () =>
+      ((await ctx.call('google.mailCursor', {})) as { historyId: string | null }).historyId,
+    moved: () => void radar?.sweep('mail'),
+    log,
+  })
 
   return () => {
+    unwatchMail()
     if (heardTimer !== null) clearTimeout(heardTimer)
     unsnapshot()
     unturns()

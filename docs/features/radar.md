@@ -52,7 +52,11 @@ vault open; a failed sweep keeps what the source said last and records why.
 | Conversations | Claude Code transcripts under `~/.claude/projects/` (a terminal, the desktop app, Dash), read once quiet, live through a `Stop` hook (Conversations below)                                                                                   | Its next step is none, or it has not moved for two weeks |
 
 Google is read through the Google plugin's own capabilities (`ctx.call`), so Radar holds no
-Google token and reads only the calendars switched on there. Holi's own agent sessions keep their
+Google token and reads only the calendars switched on there. Mail is swept every five minutes and
+also as soon as the mailbox moves (`main/mail-watch.ts`): every minute Radar asks where its history
+stands (`google.mailCursor`, one cheap read, since Gmail tells a desktop app nothing by itself) and
+sweeps mail when it moved, so a mail received, or one sent from Holi, the Mail app or a phone,
+shows on its item (answered, a new ask, a case's log) within a minute. Holi's own agent sessions keep their
 transcripts in a config folder per vault, so notes work never shows as a branch.
 
 ### Discord

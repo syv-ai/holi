@@ -62,6 +62,7 @@ import {
   fetchMailCounts,
   listDrafts,
   listSendAs,
+  mailboxHistoryId,
   readDraft,
   readThread,
   replyToThread,
@@ -1211,6 +1212,16 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           }
         })
       },
+    }),
+
+    /** Where the mailbox's history stands, which every change to it moves:
+     *  how Radar hears mail come and go within a minute without reading it. */
+    'google.mailCursor': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async (ctx) => ({
+        historyId: await google(() => mailboxHistoryId(apiOf(ctx.remote))),
+      }),
     }),
 
     /** The RFC-822 `Message-ID`s of a thread's messages, oldest first: what a
