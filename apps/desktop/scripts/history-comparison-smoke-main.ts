@@ -394,6 +394,8 @@ async function journey() {
       `document.body.innerText.includes('Third version') && document.body.innerText.includes('First version')`,
     )
     checks.push('non-adjacent-A-to-C-comparison-while-HEAD-is-D')
+    await waitFor(`document.body.innerText.includes('Final newline added')`)
+    checks.push('final-newline-addition-is-visible')
     await capture('history-a-to-c-light.png', 'light')
     captures.push('history-a-to-c-light.png')
     await windowRef!.webContents.executeJavaScript(
