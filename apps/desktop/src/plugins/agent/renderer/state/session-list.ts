@@ -146,19 +146,17 @@ export interface SeenRecord {
 
 /**
  * The state a row shows. Working and needs-you are the session's own; a
- * finished turn is **done** until the row is opened after it ended, and the
- * row that is open never is (you are looking at it).
+ * finished turn is **done** until the row is read after it ended, the open
+ * row included (`sessionListVault` says when that is).
  * @public exported for its test
  */
 export function rowState(
   item: AgentsSessionItem,
   seen: SeenRecord,
-  current: boolean,
   endedAt: number | undefined = item.endedAt,
 ): SessionRowState {
   if (item.state === 'needs-you') return 'needs-you'
   if (item.state === 'working') return 'working'
-  if (current) return 'idle'
   if (seen.unread?.[item.key] === true) return 'done'
   if (endedAt === undefined) return 'idle'
   return endedAt > Math.max(seen.seen[item.key] ?? 0, seen.since) ? 'done' : 'idle'
@@ -391,7 +389,7 @@ export const sessionRowsAtom = atom((get): SessionRow[] => {
   return get(sessionItemsAtom).map((item) => {
     const current = isCurrent(item, selection, sessionView)
     const endedAt = Math.max(item.endedAt ?? 0, ended[item.key] ?? 0) || undefined
-    return { item, current, state: rowState(item, seen, current, endedAt) }
+    return { item, current, state: rowState(item, seen, endedAt) }
   })
 })
 
@@ -426,7 +424,7 @@ export const sessionTabLookAtom = atom((get) => {
   }
 })
 
-/** Mark a row read: opening it, its turn ending while it is open, or the
+/** Mark a row read: opening it, leaving it after a turn ended on it, or the
  *  menu's Mark as read. */
 export const markSessionSeenAtom = atom(null, (_get, set, key: string) =>
   set(sessionsSeenAtom, (r) => {
@@ -442,8 +440,9 @@ export const markSessionUnreadAtom = atom(null, (_get, set, key: string) =>
 
 /**
  * While the vault is open: note when each live session's turn ends (main's
- * listing says what a session does, not when it stopped), and keep the open
- * row read as its turns end. Returns the undo.
+ * listing says what a session does, not when it stopped), and read a row as
+ * it is opened and as it is left, so a turn that ends on the open row shows
+ * done until the person moves on. Returns the undo.
  */
 export function sessionListVault(store: PluginStore): () => void {
   // Persist the first `since`, so a later launch does not move it.
@@ -457,16 +456,22 @@ export function sessionListVault(store: PluginStore): () => void {
     if (next !== ended) store.set(sessionEndedAtAtom, next)
     previous = new Map(items.map((i) => [i.key, i.state]))
   })
-  // The open row is read: whenever it changes or finishes a turn.
+  // A done row is read as it becomes the open one, and as it stops being it
+  // unless the person marked it unread while it was open.
+  let open = new Set(
+    store
+      .get(sessionRowsAtom)
+      .filter((r) => r.current)
+      .map((r) => r.item.key),
+  )
   const offOpen = store.sub(sessionRowsAtom, () => {
-    for (const row of store.get(sessionRowsAtom)) {
-      if (!row.current || row.item.state !== 'idle') continue
-      const seen = store.get(sessionsSeenAtom).seen[row.item.key] ?? 0
-      const ended = Math.max(
-        row.item.endedAt ?? 0,
-        store.get(sessionEndedAtAtom)[row.item.key] ?? 0,
-      )
-      if (ended > seen) store.set(markSessionSeenAtom, row.item.key)
+    const rows = store.get(sessionRowsAtom)
+    const was = open
+    open = new Set(rows.filter((r) => r.current).map((r) => r.item.key))
+    const unread = store.get(sessionsSeenAtom).unread ?? {}
+    for (const { item, current, state } of rows) {
+      if (state !== 'done' || current === was.has(item.key)) continue
+      if (current || unread[item.key] !== true) store.set(markSessionSeenAtom, item.key)
     }
   })
   return () => {

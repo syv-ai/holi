@@ -78,17 +78,16 @@ test('a live session carries what its tokens were into its row', () => {
 })
 
 test('working and needs you are the session own; a finished turn is done until opened', () => {
-  expect(rowState(item({ state: 'working' }), seen(), false)).toBe('working')
-  expect(rowState(item({ state: 'needs-you' }), seen(), true)).toBe('needs-you')
+  expect(rowState(item({ state: 'working' }), seen())).toBe('working')
+  expect(rowState(item({ state: 'needs-you' }), seen())).toBe('needs-you')
   // Ended after it was last opened: done, unread.
-  expect(rowState(item({ endedAt: 500 }), seen(0, { 'chat:1': 100 }), false)).toBe('done')
+  expect(rowState(item({ endedAt: 500 }), seen(0, { 'chat:1': 100 }))).toBe('done')
   // Opened since: read.
-  expect(rowState(item({ endedAt: 500 }), seen(0, { 'chat:1': 900 }), false)).toBe('idle')
-  // The open row is never news, and a turn before tracking began is not either.
-  expect(rowState(item({ endedAt: 500 }), seen(), true)).toBe('idle')
-  expect(rowState(item({ endedAt: 500 }), seen(600), false)).toBe('idle')
+  expect(rowState(item({ endedAt: 500 }), seen(0, { 'chat:1': 900 }))).toBe('idle')
+  // A turn before tracking began is not news.
+  expect(rowState(item({ endedAt: 500 }), seen(600))).toBe('idle')
   // Never ran a turn: nothing to say.
-  expect(rowState(item(), seen(), false)).toBe('idle')
+  expect(rowState(item(), seen())).toBe('idle')
 })
 
 test("a stopped session is History's row, idle, unless a plugin's run or a live one has its id", () => {
@@ -245,8 +244,7 @@ test('a pinned row sits in Pinned, under what needs you and above the days', () 
 
 test('a row marked unread is done until it is opened, whenever it ended', () => {
   const unread = { since: 900, seen: { 'chat:1': 950 }, unread: { 'chat:1': true as const } }
-  expect(rowState(item(), unread, false)).toBe('done')
-  expect(rowState(item({ endedAt: 100 }), unread, false)).toBe('done')
-  expect(rowState(item(), unread, true)).toBe('idle')
-  expect(rowState(item({ state: 'working' }), unread, false)).toBe('working')
+  expect(rowState(item(), unread)).toBe('done')
+  expect(rowState(item({ endedAt: 100 }), unread)).toBe('done')
+  expect(rowState(item({ state: 'working' }), unread)).toBe('working')
 })

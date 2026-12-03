@@ -4,7 +4,7 @@
  * NOTICE.md): the provider's mark and the model with the age on the right, the
  * title, then where it runs. "A state worth noticing takes the time's place":
  * working spins, needs you is a badge and pins the row to the top, done shows
- * a check until the row is opened.
+ * a success-coloured check until the row is read, the open row's too.
  */
 import { CheckIcon, CircleAlertIcon, ZapIcon } from 'lucide-react'
 import type { ComponentProps } from 'react'
@@ -56,9 +56,9 @@ function CardStatus({
   const when = relativeAge(item.endedAt ?? item.updatedAt, now, { precise: true })
   if (state === 'done') {
     return (
-      <span className="flex items-center gap-1 text-xs text-success-foreground tabular-nums">
-        <CheckIcon aria-hidden="true" className="size-3" />
-        <span className="sr-only">Done, not opened yet,</span>
+      <span className="flex items-center gap-1 text-xs text-foreground tabular-nums">
+        <CheckIcon aria-hidden="true" className="size-3 text-success" />
+        <span className="sr-only">Done, unread,</span>
         {when}
       </span>
     )
@@ -108,7 +108,7 @@ function stateWords(row: SessionRow): string {
     case 'working':
       return 'working'
     case 'done':
-      return 'done, not opened yet'
+      return 'done, unread'
     default:
       return ''
   }

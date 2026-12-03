@@ -100,7 +100,7 @@ export type HeaderTab = {
 const STATUS_WORDS: Record<NonNullable<HeaderTab['status']>, string> = {
   working: 'working',
   'needs-you': 'needs you',
-  done: 'done, not opened yet',
+  done: 'done, unread',
   updated: 'changed since you last looked',
 }
 
