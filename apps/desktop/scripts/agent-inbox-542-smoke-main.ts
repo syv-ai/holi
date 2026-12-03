@@ -157,6 +157,18 @@ async function run() {
   // All process-creating adapters fail closed; no provider binary is launched.
   const open = agentCapabilities({
     liveRemote: () => active?.remote ?? null,
+    presentationLease: () => {
+      const remote = active?.remote
+      const context = remote ? contexts.get(remote) : undefined
+      return () =>
+        Boolean(
+          remote &&
+          context &&
+          active?.remote === remote &&
+          contexts.get(remote) === context &&
+          !win.isDestroyed(),
+        )
+    },
     sessions: {
       open: async (args: { attach?: string }) => {
         if (args.attach === 'deadbeef') return { ok: false, message: 'That session has ended.' }
@@ -183,7 +195,10 @@ async function run() {
     } as never,
     providers: () => [],
     defaultProvider: async () => 'claude',
-    terminals: {} as never,
+    terminals: {
+      claim: (id: string, lease: () => boolean) =>
+        lease() && terminalsFor(active!.remote).some((terminal) => terminal.id === id),
+    } as never,
     fenced: {} as never,
     commitNow: async () => {},
   })['agent.open']
