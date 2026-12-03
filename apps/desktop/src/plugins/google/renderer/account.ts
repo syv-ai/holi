@@ -39,6 +39,8 @@ interface Connection {
   needsReconnect: boolean
   /** The account the open vault uses, or null. */
   currentSub: string | null
+  defaultSub: string | null
+  accounts: Array<GoogleAccount & { sub: string; missingScopes: string[] }>
 }
 
 interface LifecycleState {
@@ -139,6 +141,8 @@ const connectionAtom = atom(
             missingScopes: status.missingScopes,
             needsReconnect: status.needsReconnect === true,
             currentSub: status.currentSub,
+            defaultSub: status.defaultSub,
+            accounts: status.accounts,
           }
           // Keep the cache in this Jotai store's shared request lifecycle, rather
           // than relying on a mounted React consumer to observe the result.
@@ -277,8 +281,26 @@ export const mailContinuityAtom = atom(
 )
 
 /** `undefined`: not asked yet. `null`: asked, nothing connected. */
+const selectedAccountsAtom = atom<Record<string, string | null>>({})
+
+const selectedAccountConnectionAtom = atom((get) => {
+  const connection = get(currentConnectionReadAtom)?.connection
+  if (!connection) return undefined
+  const selected = get(selectedAccountsAtom)[connection.remote ?? '']
+  const sub = selected ?? connection.defaultSub
+  const account = connection.accounts.find((entry) => entry.sub === sub)
+  // A removed explicit selection remains unavailable; never fall back to default.
+  if (selected !== undefined && !account)
+    return { ...connection, account: null, currentSub: selected }
+  return {
+    ...connection,
+    account: account ?? connection.account,
+    currentSub: account?.sub ?? connection.defaultSub,
+  }
+})
+
 const googleAccountAtom = atom(
-  (get): GoogleAccount | null | undefined => get(currentConnectionReadAtom)?.connection?.account,
+  (get): GoogleAccount | null | undefined => get(selectedAccountConnectionAtom)?.account,
 )
 
 /** Mail and the agenda show once Google is connected; "not asked yet" hides
@@ -297,6 +319,10 @@ export interface GoogleAccountState {
   needsReconnect: boolean
   /** The account the open vault uses, or null. */
   currentSub: string | null
+  defaultSub: string | null
+  accounts: Connection['accounts']
+  /** Choose an already-connected account for this vault locally. */
+  selectAccount: (sub: string) => void
   /** Re-read every part from main. */
   refresh: () => void
   refreshAndWait: () => Promise<void>
@@ -306,12 +332,30 @@ export function useGoogleAccount(): GoogleAccountState {
   const result = useAtomValue(currentConnectionReadAtom)
   const request = useAtomValue(googleAccountRevisionAtom)
   const refresh = useSetAtom(refreshGoogleAtom)
+  const selectAccount = useSetAtom(
+    atom(null, (_get, set, sub: string) => {
+      const connection = _get(currentConnectionReadAtom)?.connection
+      if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return
+      set(selectedAccountsAtom, (selections) => ({ ...selections, [connection.remote ?? '']: sub }))
+    }),
+  )
   const store = useStore()
   const refreshAndWait = async () => {
     store.set(refreshGoogleAtom)
     await store.get(connectionAtom)
   }
-  const connection = result?.connection
+  const rawConnection = result?.connection
+  const selections = useAtomValue(selectedAccountsAtom)
+  const explicit = rawConnection ? selections[rawConnection.remote ?? ''] : undefined
+  const connection = rawConnection && {
+    ...rawConnection,
+    account:
+      explicit === undefined
+        ? (rawConnection.accounts.find((entry) => entry.sub === rawConnection.defaultSub) ??
+          rawConnection.account)
+        : (rawConnection.accounts.find((entry) => entry.sub === explicit) ?? null),
+    currentSub: explicit === undefined ? rawConnection.defaultSub : explicit,
+  }
   return {
     account: connection?.account,
     loading:
@@ -322,6 +366,9 @@ export function useGoogleAccount(): GoogleAccountState {
     missingScopes: connection?.missingScopes ?? [],
     needsReconnect: connection?.needsReconnect ?? false,
     currentSub: connection?.currentSub ?? null,
+    defaultSub: connection?.defaultSub ?? null,
+    accounts: connection?.accounts ?? [],
+    selectAccount,
     refresh,
     refreshAndWait,
   }

@@ -24,6 +24,7 @@ import { useAtomValue } from 'jotai'
 import { ImageIcon, ShieldCheckIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { Button } from '@/components/ui/button'
 import {
@@ -76,6 +77,9 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     missingScopes,
     needsReconnect,
     currentSub,
+    defaultSub,
+    accounts,
+    selectAccount,
     refresh: refreshGoogle,
     refreshAndWait,
   } = useGoogleAccount()
@@ -175,9 +179,15 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
   }
 
   /** Unlink THIS vault. The account and every other vault using it survive. */
-  const disconnect = async () => {
+  const disconnect = async (sub: string) => {
     if (remote === null) return
-    await changeAccount(() => googleCap.disconnectVault(remote))
+    await changeAccount(() => googleCap.disconnectVault(remote, { sub }))
+  }
+
+  const chooseAccount = async (sub: string) => {
+    if (remote === null) return
+    const result = await changeAccount(() => googleCap.useAccount(remote, { sub }))
+    if (result === null) selectAccount(sub)
   }
 
   const connected = account != null
@@ -250,7 +260,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                     size="sm"
                     aria-label="Disconnect this vault"
                     disabled={busy}
-                    onClick={() => void disconnect()}
+                    onClick={() => void disconnect(currentSub ?? '')}
                   >
                     Disconnect
                   </Button>
@@ -269,7 +279,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() => void disconnect()}
+                      onClick={() => void disconnect(currentSub ?? '')}
                     >
                       Forget this vault's connection
                     </Button>
@@ -293,6 +303,39 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
               </Button>
             </p>
           )}
+
+          {accounts.map((entry) => (
+            <Item key={entry.sub} variant="muted">
+              <ItemContent>
+                <ItemTitle>{entry.email}</ItemTitle>
+                <ItemDescription>
+                  {entry.sub === currentSub ? 'Used by this vault' : 'Connected account'}
+                </ItemDescription>
+              </ItemContent>
+              {entry.sub === defaultSub && <Badge variant="secondary">Default</Badge>}
+              <ItemActions>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || entry.sub === currentSub}
+                  onClick={() => void chooseAccount(entry.sub)}
+                >
+                  Use account
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Disconnect ${entry.email}`}
+                  disabled={busy}
+                  onClick={() => void disconnect(entry.sub)}
+                >
+                  Disconnect
+                </Button>
+              </ItemActions>
+            </Item>
+          ))}
 
           {connected &&
             (needsReconsent ? (
