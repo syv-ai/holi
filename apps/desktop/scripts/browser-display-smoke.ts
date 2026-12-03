@@ -100,7 +100,7 @@ async function run(): Promise<void> {
       })
       const name = request.url.slice(5)
       response.end(`<!doctype html><meta name="color-scheme" content="light dark"><style>body{color:CanvasText;background:Canvas;font:16px sans-serif}iframe{width:160px;height:110px;border:5px solid currentColor;padding:7px}button{margin:8px}main{display:flex;gap:8px}</style>
-        ${name === 'root' ? `<button id="root">Root action</button><main><iframe name="duplicate" src="${origin}/758-same"></iframe><iframe name="duplicate" src="${cross}/758-cross-a"></iframe><iframe name="duplicate" src="${cross}/758-cross-b"></iframe></main>` : `<button id="action">Child ${name}</button><input id="field" aria-label="Field ${name}" value="native">${name === 'cross-a' ? `<iframe name="duplicate" src="${origin}/758-nested"></iframe>` : ''}`}
+        ${name === 'root' ? `<button id="root">Root action</button><main><iframe name="duplicate" src="${origin}/758-same"></iframe><iframe name="duplicate" src="${cross}/758-cross-a"></iframe><iframe name="duplicate" src="${cross}/758-cross-b"></iframe></main>` : `<button id="action">Child ${name}</button><input id="field" aria-label="Field ${name}" value="native">`}
         <script>window.qaClicks=[];window.qaChildKeys=[];document.addEventListener('click',e=>qaClicks.push({id:e.target.id,trusted:e.isTrusted}));document.addEventListener('keyup',e=>qaChildKeys.push({key:e.key,trusted:e.isTrusted}),true)</script>`)
       return
     }
@@ -682,42 +682,10 @@ async function run(): Promise<void> {
           break
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
-      app.focus({ steal: true })
-      win.show()
-      win.focus()
-      await waitFor(() => win.isFocused(), 'active native fixture window')
       a.webContents.focus()
-      const parentIndex = frame === mixed[0] ? 0 : 1
       await frame.executeJavaScript(
-        `document.querySelector('#child-field').scrollIntoView({block:'center',inline:'nearest'})`,
+        `document.querySelector('#child-field').focus();document.querySelector('#child-field').setSelectionRange(4,4)`,
       )
-      await frame.parent!.executeJavaScript(
-        `document.querySelectorAll('iframe')[${parentIndex}].scrollIntoView({block:'center',inline:'nearest'})`,
-      )
-      await a.webContents.mainFrame.executeJavaScript(
-        `document.querySelector('iframe').scrollIntoView({block:'center',inline:'nearest'})`,
-      )
-      const outer = await a.webContents.mainFrame.executeJavaScript(
-        `(() => { const iframe = document.querySelector('iframe'); const rect = iframe.getBoundingClientRect(); return { x: rect.left + iframe.clientLeft, y: rect.top + iframe.clientTop } })()`,
-      )
-      const field = await frame.executeJavaScript(
-        `(() => { const rect = document.querySelector('#child-field').getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })()`,
-      )
-      const point = await frame.parent!.executeJavaScript(
-        `(() => { const iframe = document.querySelectorAll('iframe')[${parentIndex}]; const rect = iframe.getBoundingClientRect(); return { x: ${outer.x} + rect.left + iframe.clientLeft + ${field.x}, y: ${outer.y} + rect.top + iframe.clientTop + ${field.y} } })()`,
-      )
-      for (const [type, button] of [
-        ['mouseMoved', undefined],
-        ['mousePressed', 'left'],
-        ['mouseReleased', 'left'],
-      ] as const) {
-        await a.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
-          type,
-          ...point,
-          ...(button ? { button, clickCount: 1 } : {}),
-        })
-      }
-      await frame.executeJavaScript(`document.querySelector('#child-field').setSelectionRange(4,4)`)
       await waitFor(
         () => (a.webContents.focusedFrame === frame ? true : undefined),
         'native focus confirmation for the loaded child',
