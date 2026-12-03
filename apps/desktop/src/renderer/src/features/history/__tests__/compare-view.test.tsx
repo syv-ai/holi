@@ -74,6 +74,22 @@ it('compares the selected non-adjacent exact endpoints and renders their diff', 
   })
 })
 
+it.each([
+  { before: 'hello', after: 'hello\n', change: /final newline added/i },
+  { before: 'hello\n', after: 'hello', change: /final newline removed/i },
+  { before: '', after: '\n', change: /final newline added/i },
+  { before: '\n', after: '', change: /final newline removed/i },
+])('shows newline termination changes for $before → $after', async ({ before, after, change }) => {
+  compareQuery.mockResolvedValue({ kind: 'text', before, after })
+  const user = userEvent.setup()
+  renderCompare()
+  await user.click(screen.getByRole('combobox', { name: 'From revision' }))
+  await user.click(await screen.findByRole('option', { name: /Initial version/ }))
+
+  expect(await screen.findByText(change)).toBeVisible()
+  expect(screen.queryByText('These revisions are unchanged')).toBeNull()
+})
+
 it('keeps a valid empty file distinct from a missing revision', async () => {
   const user = userEvent.setup()
   compareQuery.mockResolvedValueOnce({ kind: 'text', before: '', after: 'restored text' })
