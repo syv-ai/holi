@@ -454,7 +454,7 @@ try {
     git(['commit', '-qm', subject])
     return git(['rev-parse', 'HEAD'])
   }
-  await writeFile(join(vault, 'note.md'), '# A\nFirst version\n')
+  await writeFile(join(vault, 'note.md'), '# A\nFirst version')
   await writeFile(join(vault, 'archived.md'), 'Present in A\n')
   const a = commit('revision A')
   await writeFile(join(vault, 'note.md'), '# B\nSecond version\n')
