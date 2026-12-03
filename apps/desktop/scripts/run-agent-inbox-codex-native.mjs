@@ -95,6 +95,14 @@ export async function runNativeCodexInbox(evidenceArg) {
   let cancelled = false
   let error
   const nonce = randomUUID()
+  const signalOwnedElectron = (signal) => {
+    if (!electronSpawned || !Number.isSafeInteger(electronPid) || electronPid <= 0) return
+    try {
+      process.kill(-electronPid, signal)
+    } catch (caught) {
+      if (caught?.code !== 'ESRCH') throw caught
+    }
+  }
   const ensureNotCancelled = () => {
     if (cancelled) throw new Error('Native Codex smoke cancelled')
   }
@@ -258,8 +266,12 @@ export async function runNativeCodexInbox(evidenceArg) {
     await log.save()
     if (!closed) {
       await requestCleanup(root, nonce)
-      child.kill('SIGTERM')
-      closed = await waitBounded(childClosed, 60_000, null)
+      signalOwnedElectron('SIGTERM')
+      closed = await waitBounded(childClosed, 5000, null)
+      if (!closed) {
+        signalOwnedElectron('SIGKILL')
+        closed = await waitBounded(childClosed, 1500, null)
+      }
     }
     if (!closed) throw new Error('Electron did not finish its native cleanup protocol')
     electronDrainProof = await proveElectronAbsent(electronSpawned ? electronPid : undefined)
@@ -295,17 +307,20 @@ export async function runNativeCodexInbox(evidenceArg) {
   } finally {
     if (child && child.exitCode === null && electronSpawned) {
       await requestCleanup(root, nonce).catch(() => {})
-      child.kill('SIGTERM')
-      const closed =
-        childClosed &&
-        (await waitBounded(
-          childClosed.then(() => true),
-          60_000,
-          false,
-        ))
-      const proof = await proveElectronAbsent(electronSpawned ? electronPid : undefined)
+      signalOwnedElectron('SIGTERM')
+      let closed = childClosed && (await waitBounded(childClosed.then(() => true), 5000, false))
+      if (!closed) {
+        signalOwnedElectron('SIGKILL')
+        closed = childClosed && (await waitBounded(childClosed.then(() => true), 1500, false))
+      }
+      const proof = await proveElectronAbsent(electronPid)
       electronDrainProof = proof
       processDrained = Boolean(closed && proof.pidAbsent && proof.groupAbsent)
+      if (!processDrained) {
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        child.unref()
+      }
     } else if (electronSpawned) {
       electronDrainProof = await proveElectronAbsent(electronPid)
       processDrained = electronDrainProof.pidAbsent && electronDrainProof.groupAbsent
