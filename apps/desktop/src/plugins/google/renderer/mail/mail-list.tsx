@@ -44,6 +44,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { LabelBadge } from '@/composites/label-badge'
 import { cn } from '@/plugin-api'
 import { ThreadMenu, type ThreadActions } from '../thread-menu'
 import { useErrorToast } from '../use-error-toast'
@@ -278,9 +279,7 @@ function MailItem({
             <div className="flex max-w-1/2 shrink-0 items-center gap-1 overflow-hidden">
               {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
               {thread.labels.map((label) => (
-                <Badge key={label} variant="secondary">
-                  {label}
-                </Badge>
+                <LabelBadge key={label} name={label} />
               ))}
             </div>
           )}
