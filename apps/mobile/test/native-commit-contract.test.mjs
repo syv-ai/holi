@@ -8,7 +8,11 @@ import {
   inspectWorkingCopyCommit,
   workingCopyFixtureGit,
 } from './working-copy-commit-fixture.mjs'
-import { runNativeCommit } from './native-commit-contract.mjs'
+import {
+  probeNativeCommitRecovery,
+  runNativeCommit,
+  runNativeRecovery,
+} from './native-commit-contract.mjs'
 
 const binary = process.env.HOLI_NATIVE_HOST
 const available = process.platform === 'darwin' && Boolean(binary)
@@ -38,9 +42,9 @@ test.skipIf(!available && !required)(
         )
       const protectedBefore = await readProtected()
 
-      // Recovery selectors are declared but not implemented at this checkpoint.
-      // This contract covers publication only, not recovery or process interruption.
-      const result = await runNativeCommit(binary, fixture, metadata)
+      const invocation = await runNativeCommit(binary, fixture, metadata)
+      assert.equal(invocation.code, 0, invocation.stderr)
+      const result = invocation.stdout.at(-1)
       const committed = await inspectWorkingCopyCommit(root)
       assert.equal(result.outcome, 'committed')
       assert.equal(result.branch, branch)
@@ -81,7 +85,9 @@ test.skipIf(!available && !required)(
       assert.deepEqual(await readProtected(), protectedBefore)
       await assert.rejects(stat(hookMarker), { code: 'ENOENT' })
 
-      const unchanged = await runNativeCommit(binary, fixture, metadata)
+      const unchangedInvocation = await runNativeCommit(binary, fixture, metadata)
+      assert.equal(unchangedInvocation.code, 0, unchangedInvocation.stderr)
+      const unchanged = unchangedInvocation.stdout.at(-1)
       assert.equal(unchanged.outcome, 'unchanged')
       assert.equal(unchanged.treeOID, committed.treeOID)
       assert.equal((await git('rev-parse', 'HEAD')).toString().trim(), committed.commitOID)
@@ -90,3 +96,65 @@ test.skipIf(!available && !required)(
     }
   },
 )
+
+test
+  .skipIf(!available && !required)
+  .each([
+    'commit-prepared',
+    'commit-journal',
+    'commit-index-locked',
+    'commit-ref-locked',
+    'commit-ref-published',
+    'commit-index-published',
+    'commit-cleanup',
+  ])('cold recovery completes safely after interruption at %s', async (phase) => {
+  assert.ok(available, 'Required native commit host is unavailable')
+  const parent = await mkdtemp(join(tmpdir(), 'holi-native-commit-interrupt-'))
+  try {
+    const fixture = await createWorkingCopyCommitFixture(parent, phase)
+    const before = await inspectWorkingCopyCommit(fixture.root)
+    const metadata = {
+      message: `Interrupted at ${phase}`,
+      author: { name: 'Acceptance Actor', email: 'acceptance@example.invalid' },
+    }
+    const interrupted = await runNativeCommit(binary, fixture, metadata, {
+      checkpoint: { mode: 'interrupt', phase },
+    })
+    assert.equal(interrupted.code, 86, interrupted.stderr)
+    assert.equal(interrupted.stdout.at(-1)?.checkpoint, phase)
+    const pending = await probeNativeCommitRecovery(binary, fixture.root)
+    assert.equal(pending.code, 0, pending.stderr)
+    assert.equal(typeof pending.stdout.at(-1)?.pending, 'boolean')
+    const interruptedState = await inspectWorkingCopyCommit(fixture.root)
+    if (['commit-ref-published', 'commit-index-published', 'commit-cleanup'].includes(phase))
+      assert.notEqual(interruptedState.commitOID, before.commitOID)
+    const recovered = await runNativeRecovery(binary, fixture.root)
+    assert.equal(recovered.code, 0, recovered.stderr)
+    assert.equal(recovered.stdout.at(-1)?.recovered, true)
+    const afterRecovery = await inspectWorkingCopyCommit(fixture.root)
+    if (interruptedState.commitOID !== before.commitOID)
+      assert.equal(afterRecovery.commitOID, interruptedState.commitOID)
+    const retry = await runNativeCommit(binary, fixture, metadata)
+    assert.equal(retry.code, 0, retry.stderr)
+    const result = retry.stdout.at(-1)
+    const after = await inspectWorkingCopyCommit(fixture.root)
+    if (afterRecovery.commitOID === before.commitOID) {
+      // Recovery may abandon a transaction that never published its branch.
+      assert.equal(result.outcome, 'committed')
+    } else {
+      assert.equal(result.outcome, 'unchanged')
+      assert.equal(after.commitOID, afterRecovery.commitOID)
+    }
+    assert.notEqual(after.commitOID, before.commitOID)
+    assert.equal(after.details.split('\n')[0], before.commitOID)
+    assert.equal(
+      (await workingCopyFixtureGit(fixture.root, 'write-tree')).toString().trim(),
+      after.treeOID,
+    )
+    const finalPending = await probeNativeCommitRecovery(binary, fixture.root)
+    assert.equal(finalPending.code, 0, finalPending.stderr)
+    assert.equal(finalPending.stdout.at(-1)?.pending, false)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
