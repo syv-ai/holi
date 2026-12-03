@@ -264,13 +264,16 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
 **Every dialog has one shape, and its look lives in `components/ui`.** `DialogContent` takes a
 `size` (`sm` 420, `md` 480 by default, `lg` 640, `xl` 760, `nav` 960 by 760), each capped to the
 window, and no className. Inside it, in order: `DialogHeader` (the `DialogTitle` in `type-title`, an
-optional `DialogDescription`, then `actions` and the ✕, the dialog's one close button), a
-`DialogBody` that scrolls and carries the padding, and a `DialogFooter` when the dialog commits
-something. The footer is flush with the dialog (no strip, no rule) and end-aligned: Cancel `ghost`
-first, the one primary last (`destructive` when it throws work away); `start` holds a left-hand
-action (Back, Delete) and `status` a line above the buttons (an error). A dialog that applies
-its changes as they are made has no footer. Esc, the scrim and the ✕ all go through
-`onOpenChange`, so a dialog that is busy blocks every way out at once. A confirmation is
+optional `DialogDescription`, then `actions` and the ✕), a `DialogBody` that scrolls and carries
+the padding, and a `DialogFooter` when the dialog commits something. The footer is flush with the
+dialog (no strip, no rule) and end-aligned: Cancel `ghost` first, the one primary last
+(`destructive` when it throws work away); `start` holds a left-hand action (Back, Delete) and
+`status` a line above the buttons (an error). A dialog that applies its changes as they are made
+has no footer. A dialog has one visible way out: with a footer it is the footer's dismissing
+button (Cancel, Close, Not now, Done), which every footer has, and the header draws no ✕; without
+one it is the ✕. `DialogFooter` tells its `DialogContent` it is there, so no call site chooses.
+Esc and the scrim close every dialog too. They and the ✕ all go through `onOpenChange`, so a
+dialog that is busy blocks them at once. A confirmation is
 `composites/confirm-dialog`, an `AlertDialog` at the `sm` width with the same flush footer.
 A popover is `PopoverContent` at a `size` (`sm` 256, `md` 288 by default, `lg` 320, `xl` 416,
 `2xl` 576, `fit` to its content, `trigger` to its trigger's width), its title `type-heading`. The
