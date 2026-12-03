@@ -36,6 +36,11 @@ export function TextDiff({
         <span className="text-success-foreground">+{diff.added.length}</span>{' '}
         <span className="text-destructive">−{diff.removed.length}</span> {summary}
       </p>
+      {before.endsWith('\n') !== after.endsWith('\n') && (
+        <p className="text-muted-foreground text-xs">
+          {after.endsWith('\n') ? 'Final newline added' : 'Final newline removed'}
+        </p>
+      )}
       <CodeBlock
         code={diff.code}
         language={codeLanguage(path)}
