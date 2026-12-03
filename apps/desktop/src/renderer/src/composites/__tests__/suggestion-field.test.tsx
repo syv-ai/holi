@@ -76,7 +76,7 @@ test('keeps an input-group control identified while it anchors suggestions', asy
         onPick={() => undefined}
         highlight="first"
       >
-        <InputGroupInput aria-label="Place" />
+        <InputGroupInput aria-label="Place" data-slot="input-group-control" />
       </SuggestionField>
     </InputGroup>,
   )

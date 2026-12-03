@@ -204,6 +204,7 @@ export function ChipInput({
           pickKeys={PICK_KEYS}
         >
           <InputGroupInput
+            data-slot="input-group-control"
             id={id ?? inputId}
             disabled={disabled}
             aria-label={label}
