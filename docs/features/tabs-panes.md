@@ -99,7 +99,7 @@ clicking a member inside it selects the split focused on that member. + opens a 
 while the sidebar is on Agents starts a session in the default agent, in a tab of its own.
 
 **An ordinary tab says its state** in a badge at its end, which gives way to × on hover: a session's
-Working (a spinner, still under reduced motion), Needs you, or Done (not opened yet), and a
+Working (a spinner, still under reduced motion), Needs you, or Done (unread), and a
 document's **Updated** when its text changed while another tab was in front, until it is looked
 at (`state/doc-changes.ts`). The file's time is only the cue to read it: leaving a document
 writes its pending edits and the commit's tidy rewrites it seconds later, so the text is compared,

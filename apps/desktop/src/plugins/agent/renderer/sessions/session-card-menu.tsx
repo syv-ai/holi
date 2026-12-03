@@ -207,7 +207,7 @@ function useRowActions(
       label: 'Mark as read',
       run: () => markRead(item.key),
     })
-  } else if (state === 'idle' && !row.current) {
+  } else if (state === 'idle') {
     own.push({
       kind: 'item',
       label: 'Mark as unread',
