@@ -1,10 +1,11 @@
 /**
  * Where an item opens (docs/features/radar.md, What the person touches): a
- * mail in Mail on its thread, an invite in Calendar on its day, a note or
+ * mail in the system's Mail app on its thread (`radar.reveal`, by the
+ * newest message's Message-ID), an invite in Calendar on its day, a note or
  * meeting in its tab, and a web page in the system's browser, where the
  * person is signed in. A chase with no place of its own
- * (`shared/contact.ts`) opens a new message in Mail to whoever it waits on,
- * the address found in the person's mail. A conversation's card opens the
+ * (`shared/contact.ts`) opens a new message in the system's mail app to
+ * whoever it waits on, the address found in the person's mail. A conversation's card opens the
  * conversation where it lives (`radar.conversation`): its Dash task when
  * Dash has one on its branch, else the Claude app on the session.
  *
@@ -32,7 +33,8 @@ import { message, radarAtom, shownItemAtom } from './state'
 const MAIL_SEARCH = 'google.search'
 
 type Place =
-  | { kind: 'app'; app: 'mail' | 'calendar'; at: string; label: string }
+  | { kind: 'mail'; href: string; label: string }
+  | { kind: 'calendar'; at: string; label: string }
   | { kind: 'path'; path: string; label: string }
   | { kind: 'page'; url: string; label: string }
   | { kind: 'write'; id: string; who: string; label: string }
@@ -50,11 +52,10 @@ function placeOf(item: Openable, write: boolean): Place | null {
       ? { kind: 'conversation', id: item.id, label: 'Open the conversation' }
       : null
   if (item.source === 'mail' && item.signalId.startsWith('mail:')) {
-    const thread = item.signalId.replace(/^mail:(sent:)?/, '')
-    return { kind: 'app', app: 'mail', at: thread, label: 'Open in Mail' }
+    return { kind: 'mail', href: item.signalId, label: 'Open in Mail' }
   }
   if (item.source === 'calendar' && item.due !== undefined) {
-    return { kind: 'app', app: 'calendar', at: item.due, label: 'Open in Calendar' }
+    return { kind: 'calendar', at: item.due, label: 'Open in Calendar' }
   }
   if (item.path !== undefined) return { kind: 'path', path: item.path, label: 'Open in Holi' }
   if (item.url !== undefined) return { kind: 'page', url: item.url, label: 'Open in your browser' }
@@ -88,8 +89,14 @@ function useOpener(chase: boolean): Opener {
     if (place === null) return null
     const open = () => {
       switch (place.kind) {
-        case 'app':
-          return openApp(place.app, place.at)
+        case 'mail':
+          if (remote === null) return
+          void radarCap
+            .reveal(remote, { href: place.href })
+            .catch((e: unknown) => toast(`Mail could not open it: ${message(e)}`))
+          return
+        case 'calendar':
+          return openApp('calendar', place.at)
         case 'path':
           return openPath(place.path)
         case 'page':
@@ -104,7 +111,7 @@ function useOpener(chase: boolean): Opener {
                   description: 'The message is open with no one in To.',
                 })
               }
-              openApp('mail', to === null ? 'mailto:' : mailtoTarget(to))
+              openExternal(to === null ? 'mailto:' : mailtoTarget(to))
             })
             .catch((e: unknown) => toast(`Could not find whom to write to: ${message(e)}`))
           return
@@ -141,14 +148,13 @@ export function useOpenPlace(): (place: LogPlace, date?: string) => (() => void)
       case 'page':
         return () => openExternal(target.url)
       case 'mail':
-        return () => openApp('mail', target.thread)
+      case 'dash':
+      case 'conversation':
+        return () => reveal(place.href)
       case 'calendar':
         return date === undefined ? null : () => openApp('calendar', `${date}T12:00:00`)
       case 'path':
         return () => openPath(target.path)
-      case 'dash':
-      case 'conversation':
-        return () => reveal(place.href)
       case 'item': {
         // Only while it is open: a closed item has no sheet.
         const item =

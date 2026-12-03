@@ -24,7 +24,7 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import { casePathFor, newCaseText, type CaseView } from '../shared/cases'
-import { chaseWho } from '../shared/contact'
+import { chaseWho, mailMessageUrl } from '../shared/contact'
 import { targetOf } from '../shared/log-place'
 import { claudeNewUrl, claudeResumeUrl, sessionOf } from '../shared/progress'
 import { CLOSE_NOTE_LIMIT, CLOSE_WHYS, type CloseWhy } from '../shared/done-log'
@@ -93,8 +93,12 @@ export interface RadarCapabilityDeps {
   contact(who: string): Promise<{ name: string; email: string } | null>
   /** The Dash task a conversation is about, by its branch, or null. */
   conversationTask(session: string): Promise<string | null>
-  /** Open a link the renderer may not (`claude:`) in the system's app. */
+  /** Open a link the renderer may not (`claude:`, `message:`) in the
+   *  system's app. */
   openLink(url: string): Promise<void>
+  /** The RFC-822 Message-IDs of a mail thread's messages, oldest first
+   *  (`google.messageIds`). */
+  messageIds(thread: string): Promise<string[]>
   /** Complete a task file (`tasks.update` to the vault's done status). */
   completeTask(path: string): Promise<void>
   taskFolder(): Promise<string>
@@ -468,14 +472,25 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       },
     }),
 
-    /** Where a line of a case's log took place, for the places only main
-     *  opens (`shared/log-place.ts`): a Dash task in Dash, a conversation
-     *  where it lives. The renderer opens the rest itself. */
+    /** A place only main opens (`shared/log-place.ts`), for an item or a
+     *  line of a case's log: a mail thread in the system's Mail, a Dash task
+     *  in Dash, a conversation where it lives. The renderer opens the rest
+     *  itself. */
     'radar.reveal': cap({
       doors: ['ui'],
       params: (raw) => ({ href: stringParam(paramsObject(raw), 'href').trim() }),
-      run: async (_ctx, { href }): Promise<{ in: 'dash' | 'claude' }> => {
+      run: async (_ctx, { href }): Promise<{ in: 'dash' | 'claude' | 'mail' }> => {
         const target = targetOf(href)
+        if (target?.kind === 'mail') {
+          // The system's Mail finds a message by its Message-ID; the newest
+          // one opens with its conversation.
+          const newest = (await deps.messageIds(target.thread)).at(-1)
+          if (newest === undefined) {
+            throw new CapabilityError('NOT_FOUND', 'no message in it that Mail can find')
+          }
+          await deps.openLink(mailMessageUrl(newest))
+          return { in: 'mail' }
+        }
         if (target?.kind === 'dash') {
           await inDash(() => deps.dash.open(target.task))
           return { in: 'dash' }

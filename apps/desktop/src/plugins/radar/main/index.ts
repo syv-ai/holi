@@ -383,6 +383,8 @@ async function activate(ctx: PluginCtx) {
         const { shell } = await import('electron')
         await shell.openExternal(url)
       },
+      messageIds: async (thread) =>
+        (await ctx.call('google.messageIds', { id: thread })) as string[],
       createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
       completeTask: async (path) => {
         const { done } = completionStatuses(await readVaultStatuses(ctx.root))

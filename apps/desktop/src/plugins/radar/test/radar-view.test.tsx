@@ -442,13 +442,14 @@ test("Each item carries its source's colour", () => {
   expect(mark('A mail')).toHaveClass('bg-blue-600')
 })
 
-test('A mail opens in Mail on its thread, an invite in Calendar on its day', async () => {
+test("A mail opens in the system's Mail on its thread, an invite in Calendar on its day", async () => {
   const shown = vi.fn()
   function Apps() {
     useAppTarget('mail', (at) => shown('mail', at))
     useAppTarget('calendar', (at) => shown('calendar', at))
     return null
   }
+  run.mockResolvedValue({ in: 'mail' })
   const p = payload({
     now: [
       item('mail:t1', { signalId: 'mail:t1', source: 'mail', kind: 'message', title: 'A mail' }),
@@ -470,10 +471,13 @@ test('A mail opens in Mail on its thread, an invite in Calendar on its day', asy
   )
   await userEvent.click(screen.getByRole('button', { name: 'Open in Mail' }))
   await userEvent.click(screen.getByRole('button', { name: 'Open in Calendar' }))
-  expect(shown.mock.calls).toEqual([
-    ['mail', 't1'],
-    ['calendar', '2026-12-03T09:00:00Z'],
-  ])
+  // Holi's own Mail is not where a mail opens.
+  expect(shown.mock.calls).toEqual([['calendar', '2026-12-03T09:00:00Z']])
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.reveal',
+    paramsJson: JSON.stringify({ href: 'mail:t1' }),
+  })
 })
 
 test("A web page opens in the system's browser, where the person is signed in", async () => {
@@ -495,13 +499,11 @@ test("A web page opens in the system's browser, where the person is signed in", 
   Object.assign(window, { holi })
 })
 
-test('A chase writes to whom it waits on, the address found in the mail', async () => {
+test("A chase writes to whom it waits on in the system's mail app, the address found in the mail", async () => {
   capNames.mockReturnValue(['google.search'])
-  const shown = vi.fn()
-  function Apps() {
-    useAppTarget('mail', (at) => shown(at))
-    return null
-  }
+  const shown = vi.fn(async () => undefined)
+  const holi = window.holi
+  Object.assign(window, { holi: { ...holi, openExternal: shown } })
   const chase = item('chats:s1~0', {
     signalId: 'chats:s1',
     source: 'chats',
@@ -513,14 +515,12 @@ test('A chase writes to whom it waits on, the address found in the mail', async 
   render(
     <Provider store={store(payload({ waiting: [chase] }), 'overview', 'priority')}>
       <RadarView />
-      <Apps />
     </Provider>,
   )
   run.mockResolvedValueOnce({ name: 'Chris Holm', email: 'chris@syddjurs.dk' })
   await userEvent.click(await screen.findByRole('button', { name: 'Write to the Syddjurs admin' }))
-  await waitFor(() =>
-    expect(shown).toHaveBeenCalledWith('mailto:chris%40syddjurs.dk?name=Chris%20Holm'),
-  )
+  await waitFor(() => expect(shown).toHaveBeenCalledWith('mailto:chris%40syddjurs.dk'))
+  Object.assign(window, { holi })
   expect(run).toHaveBeenCalledWith({
     remote: 'syv/vault',
     name: 'radar.contact',
@@ -942,9 +942,15 @@ test('a case stands at the top of its column with where the ball is, and its ite
   const story = within(sheet).getByRole('region', { name: 'How it got here' })
   expect(within(story).getByRole('img', { name: 'Brian to you' })).toBeInTheDocument()
   expect(story).toHaveTextContent('Asked whether login is only via Intra')
-  // Each step opens where it took place: the mail in Mail, the task in Dash.
+  // Each step opens where it took place: the mail in the system's Mail, the
+  // task in Dash.
   await userEvent.click(within(story).getByRole('button', { name: 'Mail' }))
-  expect(shown).toHaveBeenCalledWith('t42')
+  expect(shown).not.toHaveBeenCalled()
+  expect(run).toHaveBeenCalledWith({
+    remote: 'syv/vault',
+    name: 'radar.reveal',
+    paramsJson: JSON.stringify({ href: 'mail:t42' }),
+  })
   await userEvent.click(within(story).getByRole('button', { name: 'Dash task' }))
   expect(run).toHaveBeenCalledWith({
     remote: 'syv/vault',

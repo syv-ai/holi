@@ -319,8 +319,8 @@ above Now. A case opens whole in a side sheet: where the ball is (the pass, sinc
 why, and how Radar knows), Who waits on whom (one row per person in its open items, waiting on you
 or you on them, and for how long), How it got here (the log's last passes as a timeline, each with
 its date and where it took place in its source's colour: Mail, Calendar, Meeting, Note, Pull
-request, Dash task, Conversation, one click opening it there, as an item opens; a Dash task or a conversation through main,
-`radar.reveal`), what is open in it
+request, Dash task, Conversation, one click opening it there, as an item opens; a mail, a Dash
+task or a conversation through main, `radar.reveal`), what is open in it
 now, one line each with its own place beside it, and Done when, folded to its progress until opened
 to tick; then
 Open the note, Mark done and Read it again now. An item's menu has Add to case, a tick per open
@@ -500,7 +500,9 @@ of its own, so the conversation goes on there, not in Radar.
   boxes included, through the safe `MarkdownText` (never HTML); a mail stays plain text. Dash, the calendar, branches,
   Discord and connected tools have nothing beyond what the item says. The sheet carries the card's
   actions and closes when the item leaves the list.
-- **Each item**: open it where it lives (`renderer/open-item.ts`: a mail in Mail on its thread, an
+- **Each item**: open it where it lives (`renderer/open-item.ts`: a mail in the system's Mail app,
+  not Holi's, on its newest message (`radar.reveal` asks `google.messageIds` for the thread's
+  Message-IDs and opens `message://<id>`; Mail finds it only where the account is set up), an
   invite in Calendar on its day, a note or meeting in its tab, a web page in the system's browser,
   where the person is signed in; a conversation's card the conversation itself, through
   `radar.conversation`: its Dash task in Dash when it is linked to one or Dash has one on its
@@ -517,8 +519,8 @@ of its own, so the conversation goes on there, not in Radar.
   of who it waits on that name someone rather than a role ("the Syddjurs admin" is `syddjurs`,
   `shared/contact.ts`), Gmail's threads to, from or copied to them, the addresses on their newest six
   counted, and the address book beside them. The address matching most of the words wins, then the
-  one mailed most, never a no-reply. Mail opens a new message to it, otherwise empty
-  (`mailto:` as Mail's target); with no address found it opens to no one and says so. Mail's own
+  one mailed most, never a no-reply. The system's mail app opens a new message to it, otherwise
+  empty (`mailto:`); with no address found it opens to no one and says so. Mail's own
   follow-ups open on their thread instead, where the answer belongs.
 - **The status tray**: while a block runs, its time left; else the next thing, or a warning naming
   a source that is not current (which the window still shows during a block).

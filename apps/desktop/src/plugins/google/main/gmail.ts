@@ -1438,18 +1438,23 @@ async function threadingHeaders(
   api: GoogleApi,
   threadId: string,
 ): Promise<{ inReplyTo?: string; references: string[] }> {
+  // The WHOLE chain, oldest first. Gmail threads on References; In-Reply-To
+  // alone sends fine and lands as a brand new thread.
+  const references = await threadMessageIds(api, threadId)
+  const last = references[references.length - 1]
+  return { references, ...(last === undefined ? {} : { inReplyTo: last }) }
+}
+
+/** The RFC-822 `Message-ID` of each message in a thread, oldest first: one
+ *  metadata read. A message without one (rare, but legal) is left out. */
+export async function threadMessageIds(api: GoogleApi, threadId: string): Promise<string[]> {
   const thread = await api.get<RawThread>(`${BASE}/threads/${encodeURIComponent(threadId)}`, {
     format: 'metadata',
     metadataHeaders: ['Message-ID'],
   })
-  const messages = thread.messages ?? []
-  // The WHOLE chain, oldest first. Gmail threads on References; In-Reply-To
-  // alone sends fine and lands as a brand new thread.
-  const references = messages
+  return (thread.messages ?? [])
     .map((message) => headerOf(message.payload, 'Message-ID'))
     .filter((id): id is string => id !== null && id !== '')
-  const last = references[references.length - 1]
-  return { references, ...(last === undefined ? {} : { inReplyTo: last }) }
 }
 
 /**

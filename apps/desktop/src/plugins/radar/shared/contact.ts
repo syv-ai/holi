@@ -110,6 +110,11 @@ export function bestContact(words: readonly string[], seen: readonly Seen[]): Se
 export const contactQuery = (words: readonly string[]): string =>
   words.map((w) => `{to:${w} from:${w} cc:${w}}`).join(' ')
 
-/** Where Mail opens a new message to `to` (`openAppAtom`'s target). */
-export const mailtoTarget = (to: { name: string; email: string }): string =>
-  `mailto:${encodeURIComponent(to.email)}${to.name === '' ? '' : `?name=${encodeURIComponent(to.name)}`}`
+/** A new message to `to` in the system's mail app. */
+export const mailtoTarget = (to: { email: string }): string =>
+  `mailto:${encodeURIComponent(to.email)}`
+
+/** The system's Mail on one message, by its RFC-822 Message-ID
+ *  (`message://%3C…%3E`): it opens the message with its conversation. */
+export const mailMessageUrl = (messageId: string): string =>
+  `message://${encodeURIComponent(`<${messageId.replace(/^<|>$/g, '')}>`)}`

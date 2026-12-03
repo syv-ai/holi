@@ -149,3 +149,24 @@ it('closes the Dash task of an item whose work went elsewhere: archived in Dash,
   await expect(none.closeDash({ id: 'mail:t1' })).rejects.toThrow('no Dash task is on this')
   expect(none.calls).toEqual([])
 })
+
+it("opens a mail thread in the system's Mail on its newest message, by its Message-ID", async () => {
+  const calls: unknown[][] = []
+  let ids = ['<a@x>', '<b+1@mail.gmail.com>']
+  const caps = radarCapabilities({
+    messageIds: async (thread: string) => {
+      calls.push(['ids of', thread])
+      return ids
+    },
+    openLink: async (url: string) => void calls.push(['link to', url]),
+  } as unknown as RadarCapabilityDeps)
+  const reveal = (raw: unknown) =>
+    caps['radar.reveal'].run({} as never, caps['radar.reveal'].params(raw) as never)
+  expect(await reveal({ href: 'mail:sent:t7' })).toEqual({ in: 'mail' })
+  expect(calls).toEqual([
+    ['ids of', 't7'],
+    ['link to', 'message://%3Cb%2B1%40mail.gmail.com%3E'],
+  ])
+  ids = []
+  await expect(reveal({ href: 'mail:t8' })).rejects.toThrow('no message in it that Mail can find')
+})

@@ -66,6 +66,7 @@ import {
   readThread,
   replyToThread,
   textOnly,
+  threadMessageIds,
   type MailboxName,
   type MailCategory,
   type MailPage,
@@ -1210,6 +1211,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           }
         })
       },
+    }),
+
+    /** The RFC-822 `Message-ID`s of a thread's messages, oldest first: what a
+     *  mail app on this machine finds the thread by (Radar opens it in the
+     *  system's Mail). */
+    'google.messageIds': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }) => google(() => threadMessageIds(apiOf(ctx.remote), id)),
     }),
 
     /**
