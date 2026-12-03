@@ -18,6 +18,7 @@ import type {
   SourceId,
   Verdict,
 } from './signal'
+import { signalIdOf } from './signal'
 
 /** How long the person's word on an item outlives the item, in case it
  *  comes back (a pull request reopened). */
@@ -35,10 +36,13 @@ function closedBetween(
   at: string,
 ): Closed[] {
   const still = new Set(after.map((s) => s.id))
-  // Closed by the person already: counted then.
-  const counted = new Set(state.closed.map((c) => c.id))
+  // Closed already since it last changed (by the person, or an earlier
+  // sweep): counted then. A thread answered, written to again and answered
+  // again closes again.
+  const counted = (s: Signal) =>
+    state.closed.some((c) => c.id === s.id && !(Date.parse(c.at) < Date.parse(s.at)))
   return before
-    .filter((s) => !still.has(s.id) && !counted.has(s.id))
+    .filter((s) => !still.has(s.id) && !counted(s))
     .filter((s) => s.kind !== 'message' || (state.verdicts[s.id]?.asks.length ?? 0) > 0)
     .map((s) => ({ id: s.id, title: s.title, source: s.source, at }))
 }
@@ -60,9 +64,6 @@ export type SweepResult =
   /** Not set up here: nothing to say, and not a failure. */
   | { ok: false; off: string }
   | { ok: false; error: string }
-
-/** The id of the signal an item comes from: an ask's is its message's. */
-const signalIdOf = (itemId: string): string => itemId.replace(/[#~]\d+$/, '')
 
 /** Drop what belongs to signals no source reports any more. */
 function prune(state: RadarState, now: number): RadarState {
@@ -131,8 +132,11 @@ export function applySweep(
   }
   const cursors =
     result.cursor === undefined ? state.cursors : { ...state.cursors, [source]: result.cursor }
+  const fresh = closedBetween(state.signals[source] ?? [], result.signals, state, at)
+  const again = new Set(fresh.map((c) => c.id))
+  // A close again replaces Radar's own earlier one; the person's stays.
   const closed = keepClosed(
-    [...state.closed, ...closedBetween(state.signals[source] ?? [], result.signals, state, at)],
+    [...state.closed.filter((c) => !again.has(c.id) || broughtBack(c)), ...fresh],
     now,
   )
   return prune(

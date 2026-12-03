@@ -46,6 +46,7 @@
 import { editYamlMapping, fileSlug, readYamlMapping } from '@holi/shared'
 import { placeText, splitPlace, type LogPlace } from './log-place'
 import type { Item } from './rank'
+import { signalIdOf } from './signal'
 
 export const CASES_FOLDER = 'Radar/cases'
 
@@ -487,7 +488,8 @@ export function caseViews(
       const open = items.filter((i) => ids.has(i.id) || ids.has(i.signalId))
       const openIds = new Set(open.flatMap((i) => [i.id, i.signalId]))
       const gone = c.items.filter((l) => !openIds.has(l.id))
-      const goneIds = new Set(gone.map((l) => l.id))
+      // What closed is a whole message when its asks went with it.
+      const goneIds = new Set(gone.flatMap((l) => [l.id, signalIdOf(l.id)]))
       const projects = open.flatMap((i) => (i.project === undefined ? [] : [i.project]))
       const project = c.project ?? projects[0]
       return {

@@ -27,6 +27,7 @@ import { EMPTY_CONFIG, projectOf, type RadarConfig } from '../shared/projects'
 import { rank, type Item, type RadarView } from '../shared/rank'
 import { review, type Review } from '../shared/review'
 import {
+  signalIdOf,
   SOURCE_LABELS,
   type AttentionEvent,
   type Closed,
@@ -126,8 +127,9 @@ export interface RadarDeps {
   triage: Triage
   /** The curator, which runs when the items changed (`curator.ts`). */
   curator?: { kick(): void; status(): TriageStatus }
-  /** The case keeper, which runs when a case's items changed. */
-  keeper?: { kick(): void; status(): TriageStatus }
+  /** The case keeper, which runs when a case's items changed; with a
+   *  case's path, at once. */
+  keeper?: { kick(path?: string): void; status(): TriageStatus }
   /** The case files, read fresh. */
   cases?(): Promise<CaseFile[]>
   now(): number
@@ -404,11 +406,12 @@ export function createRadar(deps: RadarDeps): Radar {
       if (!result.ok && 'error' in result) {
         deps.log(`Radar: ${SOURCE_LABELS[c.source]}: ${result.error}`)
       }
-      await logged((s) => applySweep(s, c.source, result, deps.now()))
+      const closes = await logged((s) => applySweep(s, c.source, result, deps.now()))
       if (c.source === 'dash' && result.ok) await closeArchived()
       deps.triage.kick()
       deps.curator?.kick()
       deps.keeper?.kick()
+      await rereadCases(closes)
     } catch (e) {
       deps.log(`Radar: ${SOURCE_LABELS[c.source]}: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -486,15 +489,16 @@ export function createRadar(deps: RadarDeps): Radar {
   /** Change the state, and add what the change closed, or brought back, to
    *  the record of finished work. Before the change the items are still
    *  there, so each line says what its item was. */
-  async function logged(change: (s: RadarState) => RadarState): Promise<void> {
+  async function logged(change: (s: RadarState) => RadarState): Promise<Closed[]> {
     let before: RadarState | undefined
     const after = await deps.store.update((s) => {
       before = s
       return change(s)
     })
-    if (deps.logDone === undefined || before === undefined) return
+    if (before === undefined) return []
     const was = before
     const closes = newCloses(was.closed, after.closed)
+    if (deps.logDone === undefined) return closes
     const reopened = was.closed.filter(
       (c) => broughtBack(c) && !after.closed.some((a) => a.id === c.id && a.at === c.at),
     )
@@ -503,7 +507,7 @@ export function createRadar(deps: RadarDeps): Radar {
     const back = reopened.filter(
       (c) => was.overrides[c.id] !== undefined && after.overrides[c.id] === undefined,
     )
-    if (closes.length === 0 && back.length === 0) return
+    if (closes.length === 0 && back.length === 0) return closes
     const items = closes.length === 0 ? [] : allItems(rank(was, deps.now(), await config()))
     const at = new Date(deps.now()).toISOString()
     const lines: DoneLine[] = [
@@ -524,6 +528,20 @@ export function createRadar(deps: RadarDeps): Radar {
     await deps.logDone(lines).catch((e: unknown) => {
       deps.log(`Radar: the record of finished work: ${e instanceof Error ? e.message : String(e)}`)
     })
+    return closes
+  }
+
+  /** A case one of whose items a sweep closed is read again now: a mail I
+   *  answered moves whose turn it is, and the keeper's earlier reading no
+   *  longer holds (docs/features/radar.md, Cases). */
+  async function rereadCases(closes: readonly Closed[]): Promise<void> {
+    if (closes.length === 0 || deps.keeper === undefined || deps.cases === undefined) return
+    const ids = new Set(closes.map((c) => c.id))
+    const files = await deps.cases().catch(() => [])
+    for (const f of files) {
+      if (!f.done && f.items.some((l) => ids.has(l.id) || ids.has(signalIdOf(l.id))))
+        deps.keeper.kick(f.path)
+    }
   }
 
   async function update(change: (s: RadarState) => RadarState): Promise<RadarPayload> {

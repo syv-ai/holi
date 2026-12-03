@@ -13,8 +13,10 @@
  * and git keeps every earlier version. A place it names for a log line is
  * kept only when main can stand behind it (`shared/log-place.ts`).
  *
- * It runs when a case's items changed and the last run is a while ago, or
- * when the person asks for one case. Claude Code only, as the curator.
+ * It runs when a case's items changed and the last run is a while ago; at
+ * once for a case the person asks for, or one whose item a sweep closed (a
+ * mail answered: whose turn it is moves then, not twenty minutes on).
+ * Claude Code only, as the curator.
  */
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import {
@@ -105,7 +107,7 @@ const NO_ANSWER =
 
 export interface Keeper {
   /** Run if a case's items changed and the last run is a while ago; with a
-   *  case's path, read that case now. */
+   *  case's path, read that case now, or as soon as the run going ends. */
   kick(path?: string): void
   /** A run's answer (`holi radar keep`). */
   answer(session: string, json: string): Promise<{ kept: number }>
@@ -120,6 +122,8 @@ export function createKeeper(deps: KeeperDeps): Keeper {
   let status: TriageStatus = { state: 'idle' }
   let disposed = false
   const opened = deps.now()
+  /** The cases asked for by path, read before anything else and at once. */
+  const wanted = new Set<string>()
 
   const set = (s: TriageStatus) => {
     status = s
@@ -133,26 +137,34 @@ export function createKeeper(deps: KeeperDeps): Keeper {
     await deps.stop(r.session).catch(() => undefined)
     if (status.state === 'running')
       set(r.answered ? { state: 'idle' } : { state: 'failed', why: NO_ANSWER })
+    if (wanted.size > 0) void start()
   }
 
-  async function start(only?: string): Promise<void> {
+  async function start(): Promise<void> {
     if (disposed || run !== null || starting) return
-    if (only === undefined && deps.now() - opened < SETTLE_MS) return
+    const asked = wanted.size > 0
+    if (!asked && deps.now() - opened < SETTLE_MS) return
     starting = true
     try {
       const state = await deps.store.read()
       const last = state.keptAt === undefined ? -Infinity : Date.parse(state.keptAt)
-      if (only === undefined && deps.now() - last < RUN_GAP_MS) return
+      if (!asked && deps.now() - last < RUN_GAP_MS) return
       const { cases, items } = await deps.input()
       const inCases = new Set(cases.flatMap((c) => c.items.map((l) => l.id)))
       const due = cases
-        .filter((c) => !c.done && (only === undefined || c.path === only))
+        .filter((c) => !c.done && (!asked || wanted.has(c.path)))
         .map((c): Due => {
           const candidates = candidatesFor(c, items, inCases)
           return { c, candidates, print: casePrint(c, candidates) }
         })
-        .filter((d) => only !== undefined || state.casePrints[d.c.path] !== d.print)
+        .filter((d) => asked || state.casePrints[d.c.path] !== d.print)
         .slice(0, KEEP_CASES)
+      // What was asked for is read now, or was no open case to read.
+      if (asked) {
+        const taken = new Set(due.map((d) => d.c.path))
+        const open = new Set(cases.filter((c) => !c.done).map((c) => c.path))
+        for (const p of [...wanted]) if (taken.has(p) || !open.has(p)) wanted.delete(p)
+      }
       if (due.length === 0) return
       if ((await deps.provider()) !== 'claude') {
         set({
@@ -186,14 +198,20 @@ export function createKeeper(deps: KeeperDeps): Keeper {
       run = r
       set({ state: 'running', count: due.length })
     } catch (e) {
+      wanted.clear()
       set({ state: 'failed', why: e instanceof Error ? e.message : String(e) })
     } finally {
       starting = false
+      // A case asked for while this one was starting, and nothing running.
+      if (run === null && wanted.size > 0) void start()
     }
   }
 
   return {
-    kick: (path) => void start(path),
+    kick(path) {
+      if (path !== undefined) wanted.add(path)
+      void start()
+    },
     status: () => status,
     async answer(session, json) {
       const r = run

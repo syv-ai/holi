@@ -8,6 +8,7 @@ import type { Collector } from '../main/collectors/types'
 import { createRadar, stateOf, type RadarPayload } from '../main/radar'
 import { createTriage, type Launched } from '../main/triage'
 import type { DoneLine } from '../shared/done-log'
+import { parseCase } from '../shared/cases'
 import { viewItems } from '../shared/rank'
 import { EMPTY_STATE, type RadarState, type Signal } from '../shared/signal'
 
@@ -213,6 +214,71 @@ describe('createRadar', () => {
       expect.objectContaining({ event: 'closed', id: 'tasks:t', by: 'you', kind: 'task' }),
       expect.objectContaining({ event: 'reopened', id: 'tasks:t' }),
     ])
+    radar.dispose()
+  })
+
+  it('closes a thread again that was answered, written to and answered again, and has its case read at once', async () => {
+    const thread = (at: string): Signal => ({ ...mail, id: 'mail:t', at, version: at })
+    let open: Signal[] = [thread('2026-12-01T08:00:00Z')]
+    const s = await store({
+      ...EMPTY_STATE,
+      verdicts: {
+        'mail:t': {
+          version: '2026-12-01T08:00:00Z',
+          asks: [{ title: 'Answer Chris' }],
+          at: '2026-12-01T08:00:00Z',
+        },
+      },
+    })
+    let now = NOW
+    const kicked: (string | undefined)[] = []
+    const radar = createRadar({
+      store: s,
+      collectors: [
+        { source: 'mail', everyMs: 60_000, sweep: async () => ({ ok: true, signals: open }) },
+      ],
+      triage: {
+        kick: vi.fn(),
+        retry: vi.fn(),
+        verdict: vi.fn(),
+        turnEnded: vi.fn(),
+        status: () => ({ state: 'idle' as const }),
+        dispose: vi.fn(),
+      },
+      keeper: { kick: (path) => void kicked.push(path), status: () => ({ state: 'idle' }) },
+      cases: async () => [
+        parseCase('Radar/cases/login.md', '---\nitems: [\"mail:t#0\"]\n---\n# Login\n'),
+        parseCase('Radar/cases/other.md', '---\nitems: [\"mail:u\"]\n---\n# Other\n'),
+      ],
+      now: () => now,
+      emit: () => undefined,
+      notify: () => undefined,
+      morningHour: async () => -1,
+      log: () => undefined,
+    })
+    const closedAt = async () => (await s.read()).closed.map((c) => [c.id, c.at])
+    await radar.sweep('mail')
+    open = [] // answered
+    now += 60_000
+    await radar.sweep('mail')
+    expect(await closedAt()).toEqual([['mail:t', new Date(now).toISOString()]])
+    expect(kicked).toContain('Radar/cases/login.md')
+    expect(kicked).not.toContain('Radar/cases/other.md')
+    // Chris writes again, and I answer again: a second close, which replaces the first.
+    const again = new Date(now + 60_000).toISOString()
+    open = [thread(again)]
+    now += 2 * 60_000
+    await radar.sweep('mail')
+    await s.update((st) => ({
+      ...st,
+      verdicts: { 'mail:t': { version: again, asks: [{ title: 'Answer Chris' }], at: again } },
+    }))
+    open = []
+    now += 60_000
+    kicked.length = 0
+    await radar.sweep('mail')
+    expect(await closedAt()).toEqual([['mail:t', new Date(now).toISOString()]])
+    expect(kicked).toContain('Radar/cases/login.md')
     radar.dispose()
   })
 

@@ -298,13 +298,19 @@ the case that waits on the person (anything but one they wait on, or a Dash task
 working) puts the ball with them, passed by whoever that item is from; otherwise an item they
 wait on puts it with that person, passed by the person. The
 keeper's reading wins when it is newer than every change to the case's items (an item arriving,
-changing or closing), since it has read the mail and the minutes the rules cannot.
+changing or closing), since it has read the mail and the minutes the rules cannot. A mail's asks
+close with their message: when the person answers a thread, the thread closes, and a case that
+linked any of its asks counts that as a change. A thread answered, written to again and answered
+again closes again; Radar's earlier close of it is replaced.
 
 **The keeper** (`main/case-keeper.ts`, `shared/case-keep.ts`) is a Claude Code background session
 like the curator, with the same read-only tools. It reads the cases whose items changed since it
 last read them (their open items, the open items of their project in no case, and which of their
 own closed), at most every twenty minutes and not in the first five after the vault opens, or one
-case at once when the person asks (Read it again now), or when a case is started. It answers once
+case at once when the person asks (Read it again now), when a case is started, or when a sweep
+closed one of the case's items, so a mail the person answered moves whose turn it is within a
+minute or two rather than at the next run. A case asked for while a run is going is read as soon
+as that run ends. It answers once
 with `holi radar keep`: per case, where the ball is and who passed it there, with its evidence and
 date, items to add (only ones it was shown) or remove, steps done or missing, and the passes since
 the log's last line; a log with no passes yet gets the story so far, at most six, oldest first.

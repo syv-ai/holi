@@ -168,6 +168,24 @@ describe('the case keeper', () => {
     await settle()
     expect(t.launches).toHaveLength(1)
   })
+
+  it('reads a case asked for while it runs as soon as that run ends', async () => {
+    const t = setup()
+    t.keeper.kick('Radar/cases/rollekatalog.md')
+    await settle()
+    t.keeper.kick('Radar/cases/rollekatalog.md') // a mail of it was answered meanwhile
+    await settle()
+    expect(t.launches).toHaveLength(1)
+    t.keeper.turnEnded('run1')
+    await settle()
+    await settle()
+    expect(t.launches).toHaveLength(2)
+    // Asked for once, read once.
+    t.keeper.turnEnded('run2')
+    await settle()
+    await settle()
+    expect(t.launches).toHaveLength(2)
+  })
 })
 
 it('keeps only what names a case it was given and an item it was shown', () => {

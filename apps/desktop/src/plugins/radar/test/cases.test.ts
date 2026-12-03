@@ -216,6 +216,16 @@ it('lists the cases with their open and gone items, those waiting on me first', 
   ])
 })
 
+it('counts a message that closed as a change to the case that linked its asks', () => {
+  // The keeper read it as mine; then I answered, and the thread's asks went.
+  const c = parseCase(
+    'Radar/cases/a.md',
+    '---\nitems: [\"mail:t#2\"]\nball:\n  on: me\n  why: Chris asks.\n  at: 2026-12-03T11:50:00.000Z\n---\n# A\n',
+  )
+  const [view] = caseViews([c], [], [{ id: 'mail:t', at: '2026-12-03T11:58:00.000Z' }])
+  expect(view!.turn.by).toBe('unknown')
+})
+
 it('reads a log line as a pass of the ball when it is one', () => {
   expect(logLine('2026-11-24 · Brian → me: Asked whether login is only via Intra')).toEqual({
     date: '2026-11-24',

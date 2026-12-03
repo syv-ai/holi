@@ -406,4 +406,7 @@ const DEFAULT_BRANCHES = new Set(['main', 'master', 'develop', 'trunk', 'HEAD', 
 export const isDefaultBranch = (branch: string): boolean => DEFAULT_BRANCHES.has(branch)
 
 /** Whether triage has to read this signal before it is an item. */
+/** The id of the signal an item comes from: an ask's is its message's. */
+export const signalIdOf = (itemId: string): string => itemId.replace(/[#~]\d+$/, '')
+
 export const needsTriage = (s: Signal): boolean => s.kind === 'message'
