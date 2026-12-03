@@ -339,8 +339,8 @@ function describeCause(c: Cause): string {
       return `file ${quote(c.id)} ${c.kind}`
     case 'mail':
       return c.from !== undefined && ADDRESS.test(c.from)
-        ? `mail thread ${quote(c.id)} from ${quote(c.from)}`
-        : `mail thread ${quote(c.id)}`
+        ? `mail thread ${quote(c.id)} on ${quote(c.account)} from ${quote(c.from)}`
+        : `mail thread ${quote(c.id)} on ${quote(c.account)}`
     case 'task':
       return `task ${quote(c.id)} ${c.kind}`
     case 'calendar': {

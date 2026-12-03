@@ -173,10 +173,11 @@ describe('approval', () => {
       '.holi/schedules/inbox.local.md',
     )
     expect((await scheduler.list(vault()))[0]!.status).toBe('changed')
-    await scheduler.tick()
-    expect(launched).toHaveLength(0)
     await expect(scheduler.run(vault(), 'inbox')).rejects.toThrow(/changed/)
     await scheduler.enable(vault(), 'inbox')
+    clock = at(10, 4)
+    await scheduler.tick()
+    expect(launched).toHaveLength(0)
     ownedAccounts = new Set(['a'])
     expect((await scheduler.list(vault()))[0]!.status).toBe('invalid')
     await expect(scheduler.enable(vault(), 'inbox')).rejects.toThrow(/unavailable/)
@@ -896,4 +897,80 @@ it('refuses approval queued behind another real store update after disposal', as
   expect(await approval).toBeInstanceOf(Error)
   await stopped
   expect((await store.read())[REMOTE]?.['.holi/schedules/inbox.local.md']?.approved).toBeUndefined()
+})
+
+it('stops a late Google-trigger launch if its selected connection disappears while launching', async () => {
+  await scheduler.dispose()
+  let release!: () => void
+  let entered!: () => void
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const started = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  cleanupReleases.push(release)
+  scheduler = make({
+    launch: async () => {
+      entered()
+      await waiting
+      return { ok: true, sessionId: 'late-account-run' }
+    },
+  })
+  scheduler.attach(vault())
+  await writeSchedule(
+    'mail.local.md',
+    `on:
+  - mail: in:inbox
+    account: a`,
+  )
+  await scheduler.enable(vault(), 'mail')
+  const run = scheduler.run(vault(), 'mail')
+  await started
+  ownedAccounts.delete('a')
+  release()
+  const result = await run
+  expect(result.outcome).toBe('skipped')
+  expect(stopped).toContain('late-account-run')
+  expect((await scheduler.list(vault()))[0]!.status).toBe('invalid')
+})
+
+it('persists independent calendar watermarks and does not repeat either account after restart', async () => {
+  await writeSchedule(
+    'calendar.local.md',
+    `on:
+  - calendar: 0
+    account: a
+  - calendar: 0
+    account: b`,
+  )
+  await scheduler.enable(vault(), 'calendar')
+  clock = at(10, 2)
+  const publish = () => {
+    for (const account of ['a', 'b'])
+      scheduler.hear({
+        type: 'upcoming',
+        source: 'calendar',
+        account,
+        moments: [{ id: 'same', kind: 'starts', account, at: at(10, 2).toISOString() }],
+      })
+  }
+  publish()
+  await scheduler.tick()
+  clock = at(10, 3)
+  await scheduler.tick()
+  expect(launched).toHaveLength(1)
+  expect(launched[0]!.prompt).toContain('on "a"')
+  expect(launched[0]!.prompt).toContain('on "b"')
+  await scheduler.dispose()
+  live = []
+  scheduler = make()
+  scheduler.attach(vault())
+  clock = at(10, 4)
+  publish()
+  await scheduler.tick()
+  clock = at(10, 10)
+  publish()
+  await scheduler.tick()
+  expect(launched).toHaveLength(1)
 })

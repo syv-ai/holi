@@ -675,6 +675,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedNow = (): boolean =>
       valid(epoch) && (generations.get(entry.path) ?? 0) === generation
     const def = entry.parsed.def
+    // A Google connection may retire while a previous run is being stopped or
+    // while launch is pending. Re-read ownership and approval at those seams.
+    const stillApproved = async (): Promise<boolean> => {
+      if (!def.on.some((trigger) => trigger.source === 'mail' || trigger.source === 'calendar'))
+        return true
+      const current = (await readAll(vault)).find((candidate) => candidate.path === entry.path)
+      const state = (await stateOf(vault.remote))[entry.path]
+      return (
+        admittedNow() &&
+        current !== undefined &&
+        statusOf(current, state) === 'on' &&
+        fingerprint(current as ValidEntry) === fingerprint(entry)
+      )
+    }
     const at = now()
     const state = (await stateOf(vault.remote))[entry.path]
     if (!admittedNow())
@@ -727,7 +741,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Pi overrides use provider/model-id pairs. Legacy Claude aliases mean
       // use Pi's configured default model.
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
-      if (!admittedNow()) return { at: at.toISOString(), trigger, outcome: 'skipped' }
+      if (!(await stillApproved().catch(() => false)) || !admittedNow())
+        return { at: at.toISOString(), trigger, outcome: 'skipped' }
       const res = await deps.sessions.launch({
         name: `${def.name} · ${clock(at)}`,
         prompt: runPrompt(
@@ -746,7 +761,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           : { allow: [...new Set([...def.allow, ...(holi?.allow ?? [])])] }),
         ...(holi === undefined ? {} : { system: holi.system }),
       })
-      if (!admittedNow()) {
+      if (!(await stillApproved().catch(() => false)) || !admittedNow()) {
         if (res.ok) await stopLate(res.sessionId)
         return {
           at: at.toISOString(),
