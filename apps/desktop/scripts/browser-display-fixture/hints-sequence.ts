@@ -1125,13 +1125,13 @@
       ),
     ])
     labels = await requestDirect()
-    const nestedTarget = labels.find((target: any) => target.label === 'Nested case target')
-    assert(nestedTarget, 'nested same-origin action must appear in shared labels')
+    const nestedSameTarget = labels.find((target: any) => target.label === 'Nested case target')
+    assert(nestedSameTarget, 'nested same-origin action must appear in shared labels')
     const nestedDocuments = [same, samePeer, nestedSame, nestedSamePeer]
     const nestedBefore = await Promise.all(
       nestedDocuments.map((frame) => frame.executeJavaScript('qaClicks.length')),
     )
-    await pressLabel(nestedTarget.key)
+    await pressLabel(nestedSameTarget.key)
     await until(
       async () => (await nestedSame.executeJavaScript('qaClicks.length')) === nestedBefore[2] + 1,
       'nested same-origin trusted target activation',
