@@ -23,6 +23,7 @@ import {
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
+  confirmDocumentSessionCleanupAtom,
   appModeAtom,
   openSurfaceAtom,
   openDocumentRequestAtom,
@@ -236,8 +237,12 @@ export const sendToAgentAtom = atom(
 
 /** Stop a session: `claude stop`. Its conversation stays in the agents list,
  *  and any window on it closes. */
-export const stopSessionAtom = atom(null, (get, _set, id: string) =>
-  inVault(get, (remote) => agentCap.stop(remote, { id })),
+export const stopSessionAtom = atom(null, async (get, set, id: string) =>
+  inVault(get, async (remote) => {
+    const result = await agentCap.stop(remote, { id })
+    if (result.ok) set(confirmDocumentSessionCleanupAtom, { remote, id })
+    return result
+  }),
 )
 
 /** A fresh process for the same conversation: `claude respawn`. It picks up

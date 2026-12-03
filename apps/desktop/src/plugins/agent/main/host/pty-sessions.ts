@@ -36,6 +36,10 @@
  * NOTE: no `electron` import, so this loads under vitest.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { lstatSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { isSecretPath, vaultRelPath } from '@holi/shared'
+import { exactPath, exactPathSync } from '@holi/shared/path-safety-node'
 import type { SessionState, SessionSummary } from '../claude/listing'
 import {
   firstSpawnNotice,
@@ -82,11 +86,29 @@ export function parsePastFile(raw: unknown): Record<string, SessionSummary[]> {
         typeof session.startedAt === 'number' &&
         Number.isFinite(session.startedAt) &&
         typeof session.conversationId === 'string' &&
-        CONVERSATION_ID.test(session.conversationId)
+        CONVERSATION_ID.test(session.conversationId) &&
+        (session.documentPath === undefined || validDocumentPath(session.documentPath))
       )
     })
   }
   return parsed
+}
+
+function validDocumentPath(path: unknown): path is string {
+  if (typeof path !== 'string') return false
+  try {
+    return (
+      vaultRelPath(path) === path &&
+      path.endsWith('.md') &&
+      !isSecretPath(path) &&
+      !path.split('/').some((part) => part.includes('.local.')) &&
+      !path
+        .split('/')
+        .some((part) => ['.holi', '.claude', '.codex', '.pi', '.agents', '.git'].includes(part))
+    )
+  } catch {
+    return false
+  }
 }
 
 const NEW_SESSION = 'New session'
@@ -164,6 +186,7 @@ export interface PtySessions {
       prompt?: string
       resume?: string
       sessionId?: string
+      documentPath?: string
       fork?: string
       fence?: Fence
       onStartupCleanup?(work: Promise<void>): void
@@ -196,6 +219,12 @@ export interface PtySessions {
   noteStatus(id: string, status: { contextPercent?: number; model?: string }): void
   /** The agent a live session runs. */
   providerOf(id: string): ProviderId | null
+  documentContext(
+    provider: ProviderId,
+    id: string,
+    generation: string,
+    conversationId: string,
+  ): string | null
   /** End every session. */
   leave(): Promise<void>
 }
@@ -211,6 +240,7 @@ interface Session {
   provider: ProviderId
   name: string | null
   startedAt: number
+  documentPath?: string
   terminalId: string
   conversationId?: string
   ownership: { generation: string; revoked: boolean; boundConversationId?: string }
@@ -367,6 +397,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         ...(s.attention ? { waitingFor: 'an answer' } : {}),
         startedAt: s.startedAt,
         ...(s.conversationId === undefined ? {} : { conversationId: s.conversationId }),
+        ...(s.documentPath === undefined ? {} : { documentPath: s.documentPath }),
         // A fenced session whose writes did not reach the vault says why.
         ...(s.copy?.error === undefined ? {} : { outcome: 'failed' as const, error: s.copy.error }),
         ...(s.copy?.leftOut === undefined ? {} : { message: s.copy.leftOut }),
@@ -428,6 +459,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       state: 'idle',
       startedAt: s.startedAt,
       conversationId: s.conversationId,
+      ...(s.documentPath === undefined ? {} : { documentPath: s.documentPath }),
     }
     return changePast((rows) => [closed, ...rows.filter((p) => p.id !== s.id)].slice(0, PAST_MAX))
   }
@@ -487,6 +519,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       rows,
       sessionId,
       fork,
+      documentPath,
       onStartupCleanup,
     }: StartArgs,
     lease: PresentationLease,
@@ -498,6 +531,28 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         ok: false,
         message: `${providerId} is not an agent on this machine. Choose one in Settings, General, Agents.`,
       }
+    }
+    if (documentPath !== undefined) {
+      if (
+        provider.id !== 'codex' ||
+        provider.custom === true ||
+        hasBackground(provider) ||
+        fence !== undefined ||
+        login === true ||
+        provider.capabilities.documentContext !== true ||
+        !validDocumentPath(documentPath)
+      )
+        return { ok: false, message: 'Document context is unavailable for this session.' }
+      const canonical = await exactPath(deps.vault.root, vaultRelPath(documentPath)).catch(
+        () => null,
+      )
+      if (
+        canonical === null ||
+        !(await stat(canonical)
+          .then((info) => info.isFile())
+          .catch(() => false))
+      )
+        return { ok: false, message: 'That document is unavailable.' }
     }
     const refused =
       provider.refuses?.({
@@ -858,6 +913,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         (name === undefined ? null : nameOf(name)) ??
         (prompt === undefined ? null : nameOf(prompt)),
       startedAt: Date.now(),
+      ...(documentPath === undefined ? {} : { documentPath }),
       terminalId: opened.id,
       ...(conversationId === undefined ? {} : { conversationId }),
       ownership: ownershipRecord,
@@ -935,6 +991,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
             name: past.name,
             resume: past.conversationId,
             sessionId: past.id,
+            ...(past.documentPath === undefined ? {} : { documentPath: past.documentPath }),
           },
           lease,
         )
@@ -1085,6 +1142,18 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     },
 
     providerOf: (id) => sessions.get(id)?.provider ?? null,
+    documentContext(provider, id, generation, conversationId) {
+      const s = liveOwnedSession(provider, id, generation)
+      if (!s || s.documentPath === undefined || s.ownership.boundConversationId !== conversationId)
+        return null
+      try {
+        const path = exactPathSync(deps.vault.root, s.documentPath)
+        if (path === null || !lstatSync(path).isFile()) return null
+      } catch {
+        return null
+      }
+      return `The user opened this Codex session from the document ${JSON.stringify(s.documentPath)}.`
+    },
 
     async leave() {
       left = true
