@@ -182,6 +182,34 @@ test('prepared app and asynchronous browser hints share unique labels and keyboa
   view.unmount()
 })
 
+test('caps shell hints at 200 allocated targets and only activates a displayed target', async () => {
+  const activated = vi.fn()
+  const controls = Array.from({ length: 205 }, (_, index) => (
+    <Button key={index} onClick={index === 0 ? activated : undefined}>
+      Control {index}
+    </Button>
+  ))
+  setup(
+    <section data-pane-focused data-pane="pane">
+      {controls}
+    </section>,
+  )
+  screen.getByRole('button', { name: 'Control 0' }).focus()
+  act(() => window.dispatchEvent(new CustomEvent(HOST_HINT_REQUEST)))
+
+  const labels = hints().map((hint) => hint.dataset.hintKey!)
+  expect(labels.length).toBeGreaterThan(0)
+  expect(labels.length).toBeLessThanOrEqual(200)
+  expect(new Set(labels).size).toBe(labels.length)
+  expect(
+    labels.every((label, index) =>
+      labels.every((other, otherIndex) => index === otherIndex || !other.startsWith(label)),
+    ),
+  ).toBe(true)
+  await userEvent.keyboard(labels[0]!)
+  expect(activated).toHaveBeenCalledOnce()
+})
+
 test('normal host f discovers actual buttons including chrome and only the focused split', async () => {
   const click = vi.fn()
   setup(

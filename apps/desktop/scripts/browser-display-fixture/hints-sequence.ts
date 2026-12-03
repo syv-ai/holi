@@ -1290,6 +1290,9 @@
           'hints-page-dark.png',
           'hints-shell-light.png',
           'hints-shell-dark.png',
+          ...(process.env.HOLI_758_CHILD_HINTS === '1'
+            ? ['child-hints-light.png', 'child-hints-dark.png']
+            : []),
         ],
         interactionFrames: hintFrame,
         captureWarnings,

@@ -1181,6 +1181,11 @@ export function createPages(deps: PagesDeps): Pages & {
       )
         return false
     }
+    const finalPointValid = await inPage<boolean>(
+      tab,
+      `__holiPage.hints.validatePoint(${JSON.stringify(owner)}, ${JSON.stringify(id)}, ${JSON.stringify({ x: at.x / pageZoom, y: at.y / pageZoom })})`,
+    ).catch(() => false)
+    if (!finalPointValid) return false
     const stillCaptured = (): boolean =>
       hintOwns(tab, owner) &&
       generation === tab.vimGeneration &&
