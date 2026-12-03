@@ -101,6 +101,8 @@ async function cleanup() {
       nonce,
       root,
       settled,
+      runSettled: runWork !== undefined,
+      contextCreated: context !== undefined,
       owners,
       processesDrained: owners.every((owner) => owner.nativeDrained),
       contextsRemoved: owners.every((owner) => owner.removed),

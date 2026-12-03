@@ -320,8 +320,15 @@ export async function runNativeCodexInbox(evidenceArg) {
       receipt.contextsRemoved === true &&
       receipt.bridgeClosed === true &&
       Array.isArray(receipt.owners) &&
-      receipt.owners.length > 0 &&
-      receipt.owners.every((owner) => owner?.nativeDrained === true && owner?.removed === true),
+      ((receipt.owners.length > 0 &&
+        receipt.owners.every(
+          (owner) => owner?.nativeDrained === true && owner?.removed === true,
+        )) ||
+        (receipt.runSettled === true &&
+          receipt.contextCreated === false &&
+          receipt.owners.length === 0 &&
+          Array.isArray(receipt.processes) &&
+          receipt.processes.length === 0)),
     )
     const safeToRemove = processDrained && setupGroupsSettled && (!electronSpawned || nativeSettled)
     let rootRemoved = false
