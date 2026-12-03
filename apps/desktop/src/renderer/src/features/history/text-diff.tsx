@@ -32,7 +32,7 @@ export function TextDiff({
   const diff = lineDiff(before, after)
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-muted-foreground text-xs tabular-nums">
+      <p className="type-caption tabular-nums">
         <span className="text-success-foreground">+{diff.added.length}</span>{' '}
         <span className="text-destructive">−{diff.removed.length}</span> {summary}
       </p>

@@ -25,6 +25,8 @@ interface AgentProviderInfo {
   jobs: boolean
   /** It has a picker of its earlier conversations. */
   resumePicker: boolean
+  /** The native SessionStart document context this provider accepts. */
+  documentContext: boolean
 }
 
 export type ProvidersState =

@@ -577,7 +577,7 @@ export function CommandMenu({
         <CommandList>
           <CommandEmpty>
             <div className="flex flex-col items-center gap-3">
-              <p className="text-muted-foreground text-sm">Nothing matches “{term.trim()}”.</p>
+              <p className="type-label">Nothing matches “{term.trim()}”.</p>
               <Button variant="outline" size="sm" onClick={() => setQuery('')}>
                 Clear search
               </Button>
@@ -649,7 +649,7 @@ export function CommandMenu({
         </CommandList>
 
         {/* What the keys do here, as the menu's foot. */}
-        <div className="text-muted-foreground flex items-center gap-4 border-t px-3 py-2 text-xs">
+        <div className="type-caption flex items-center gap-4 border-t px-3 py-2">
           {/* Removing hint nodes during field blur makes the dialog focus trap take focus. */}
           <Hint keys={['↵']}>{vimEnabled ? 'Open (insert mode)' : 'Open'}</Hint>
           <Hint keys={hotkeyLabels('⌘↵', isMac())}>Open beside</Hint>
@@ -719,7 +719,7 @@ function PlaceItem({
         )}
         <span className="truncate">{place.name}</span>
         {place.snippet !== undefined || place.detail !== undefined ? (
-          <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
+          <span className="type-caption min-w-0 flex-1 truncate">
             {place.snippet ?? place.detail}
           </span>
         ) : null}
@@ -751,9 +751,7 @@ function ActionGroup({
             <Icon aria-hidden />
             <span className="truncate">{action.label}</span>
             {action.detail !== undefined ? (
-              <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
-                {action.detail}
-              </span>
+              <span className="type-caption min-w-0 flex-1 truncate">{action.detail}</span>
             ) : null}
             {action.keys !== undefined ? (
               <CommandShortcut>{keyText(action.keys)}</CommandShortcut>

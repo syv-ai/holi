@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -159,22 +160,21 @@ function ReadyUpdateContent({
       }}
     >
       {/* Nothing focused on open: a stray Enter at launch restarts nothing. */}
-      <DialogContent size="lg" scrollable onOpenAutoFocus={(event) => event.preventDefault()}>
+      <DialogContent size="md" onOpenAutoFocus={(event) => event.preventDefault()}>
         <DialogHeader>
           <DialogTitle data-ready-update-dialog>{`Holi ${version} is ready`}</DialogTitle>
           <DialogDescription>
             Restart to install it. Your vault is saved and synced first.
           </DialogDescription>
         </DialogHeader>
-        <section className="flex min-h-0 flex-col gap-2">
-          <h3 className="type-eyebrow">What’s new</h3>
-          <ReleaseNotes answer={answer} onRetry={retry} />
-        </section>
-        <DialogFooter>
-          <div className="sm:me-auto">
-            <ReleaseNotesLink answer={answer} />
-          </div>
-          <Button variant="outline" disabled={pending} onClick={onLater}>
+        <DialogBody>
+          <section className="flex min-h-0 flex-col gap-2">
+            <h3 className="type-eyebrow">What’s new</h3>
+            <ReleaseNotes answer={answer} onRetry={retry} />
+          </section>
+        </DialogBody>
+        <DialogFooter start={<ReleaseNotesLink answer={answer} />}>
+          <Button variant="ghost" disabled={pending} onClick={onLater}>
             Later
           </Button>
           <Button disabled={pending} onClick={() => void restart()}>

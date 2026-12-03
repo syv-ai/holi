@@ -76,6 +76,8 @@ export interface SessionSummary {
   /** Claude Code's conversation id (its transcript's name), once it has
    *  said: what a read-only view of the conversation reads. */
   conversationId?: string
+  /** Original document associated with a Holi-launched Codex session. */
+  documentPath?: string
   /** What a job that completed left out (`host/jobs.ts`), in words; why one
    *  failed is its `error`. */
   message?: string

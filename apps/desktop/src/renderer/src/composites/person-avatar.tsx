@@ -110,9 +110,9 @@ export function PeopleStack({
                 +{hidden.length}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-auto">
+            <PopoverContent align="end" size="fit">
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Members</span>
+                <span className="type-eyebrow">Members</span>
                 <ul className="flex flex-col gap-1.5">
                   {logins.map((login) => (
                     <li key={login} className="flex items-center gap-2">

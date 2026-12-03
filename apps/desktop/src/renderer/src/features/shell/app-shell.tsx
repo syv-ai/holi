@@ -740,8 +740,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         }
         confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
         confirmVariant="secondary"
-        footerVariant="plain"
-
         onConfirm={confirmPendingClose}
       />
       <DialogHost />

@@ -17,7 +17,13 @@ import { Settings, Sparkles, StickyNote } from 'lucide-react'
 import { useState } from 'react'
 import { holiSettingsAtom, holisAtom, type SettingsSection } from './state'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { General } from './holi-settings-general'
 import { Soul } from './holi-settings-soul'
 import { Memory } from './holi-settings-memory'
@@ -45,40 +51,42 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
         setOpen(null)
       }}
     >
-      <DialogContent className="sm:max-w-6xl" aria-describedby={undefined}>
+      <DialogContent size="nav" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{holi.name} settings</DialogTitle>
         </DialogHeader>
-        <div className="flex h-170 min-h-0 gap-6">
-          <nav aria-label="Settings" className="flex w-40 shrink-0 flex-col gap-0.5">
-            {SECTIONS.map((s) => (
-              <Button
-                key={s.id}
-                variant="ghost"
-                className="justify-start text-nav font-medium text-muted-foreground hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/10 aria-[current=page]:text-foreground"
-                aria-current={open.section === s.id ? 'page' : undefined}
-                onClick={() => setOpen({ id: holi.id, section: s.id })}
-              >
-                <s.icon className="size-3.5" />
-                {s.label}
-              </Button>
-            ))}
-          </nav>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pe-1">
-            {error !== null && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            {open.section === 'general' ? (
-              <General holi={holi} onError={setError} />
-            ) : open.section === 'soul' ? (
-              <Soul holi={holi} onError={setError} />
-            ) : (
-              <Memory holi={holi} onError={setError} />
-            )}
+        <DialogBody>
+          <div className="flex min-h-0 flex-1 gap-6">
+            <nav aria-label="Settings" className="flex w-40 shrink-0 flex-col gap-0.5">
+              {SECTIONS.map((s) => (
+                <Button
+                  key={s.id}
+                  variant="ghost"
+                  className="justify-start text-nav font-medium text-muted-foreground hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/10 aria-[current=page]:text-foreground"
+                  aria-current={open.section === s.id ? 'page' : undefined}
+                  onClick={() => setOpen({ id: holi.id, section: s.id })}
+                >
+                  <s.icon className="size-3.5" />
+                  {s.label}
+                </Button>
+              ))}
+            </nav>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pe-1">
+              {error !== null && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              {open.section === 'general' ? (
+                <General holi={holi} onError={setError} />
+              ) : open.section === 'soul' ? (
+                <Soul holi={holi} onError={setError} />
+              ) : (
+                <Memory holi={holi} onError={setError} />
+              )}
+            </div>
           </div>
-        </div>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )

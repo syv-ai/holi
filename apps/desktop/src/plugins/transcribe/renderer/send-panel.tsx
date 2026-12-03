@@ -108,9 +108,7 @@ function RelatedRow({
     <li className="flex min-w-0 items-center gap-2">
       <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
       <label htmlFor={id} className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {clock(w.start)}
-        </span>
+        <span className="shrink-0 type-caption tabular-nums">{clock(w.start)}</span>
         <span className="min-w-0 truncate text-sm">{w.text}</span>
       </label>
     </li>
@@ -231,9 +229,7 @@ function SendForm({
         </ToggleGroup>
       </Field>
       <section aria-label="Related from elsewhere in the meeting" className="flex flex-col gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">
-          Related from elsewhere in the meeting
-        </h3>
+        <h3 className="type-eyebrow">Related from elsewhere in the meeting</h3>
         {related.state.kind === 'error' ? (
           <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
             <span>The related lines didn’t load: {related.state.message}</span>
@@ -248,7 +244,7 @@ function SendForm({
             <Skeleton className="h-4 w-3/5" />
           </div>
         ) : shown.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-label">
             Nothing else in the meeting matches yet. Say more about what should be done.
           </p>
         ) : (

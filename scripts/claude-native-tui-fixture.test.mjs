@@ -107,6 +107,104 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
   )
 }
 
+for (const scenario of [
+  'fresh yes then API prompt',
+  'yes repainted no',
+  'API prompt after arrow',
+  'stale selection during negotiation',
+  'affirmative display then exit before confirmation',
+]) {
+  test(
+    `constructed terminal producer handles ${scenario}`,
+    { skip: process.platform !== 'darwin', timeout: 25000 },
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'holi-claude-native-frame-'))
+      t.after(() => rm(root, { recursive: true, force: true }))
+      const install = join(root, 'install')
+      const packages = join(install, 'node_modules', '@anthropic-ai')
+      const wrapper = join(packages, 'claude-code')
+      const native = join(packages, `claude-code-darwin-${process.arch}`)
+      await mkdir(wrapper, { recursive: true })
+      await mkdir(native)
+      await writeFile(
+        join(wrapper, 'package.json'),
+        JSON.stringify({
+          name: '@anthropic-ai/claude-code',
+          version: '2.1.319',
+          bin: { claude: 'bin/claude.exe' },
+        }),
+      )
+      await writeFile(
+        join(native, 'package.json'),
+        JSON.stringify({
+          name: `@anthropic-ai/claude-code-darwin-${process.arch}`,
+          version: '2.1.319',
+          os: ['darwin'],
+          cpu: [process.arch],
+        }),
+      )
+      const producer = [
+        "const clear='\\x1b[2J\\x1b[H';",
+        "const yes=clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n  No, exit\\n❯ Yes, I trust this folder\\n';",
+        "const no=clear+'Quicksafetycheck: Is this a project you created or one you trust?\\n❯ No, exit\\n  Yes, I trust this folder\\n';",
+        "process.stdout.write(no+'\\x1b[?u\\x1b[c\\x1b[>0q');",
+        "let input='',negotiated=false,navigated=false;",
+        "process.stdin.on('data',b=>{input+=b.toString();",
+        "if(!negotiated&&input.includes('holi-fixture(1)')){negotiated=true;",
+        scenario === 'stale selection during negotiation' ? 'process.stdout.write(yes+no);' : '',
+        "process.stdout.write('\\x1b[>4;2m');}",
+        "if(!navigated&&input.includes('\\x1b[B')){navigated=true;",
+        scenario === 'stale selection during negotiation'
+          ? 'process.exit(0);'
+          : scenario === 'yes repainted no'
+            ? 'process.stdout.write(yes+no);process.exit(0);'
+            : scenario === 'API prompt after arrow'
+              ? "process.stdout.write(clear+'Do you want to use this API key?\\n');"
+              : 'process.stdout.write(yes);',
+        '}',
+        scenario === 'affirmative display then exit before confirmation'
+          ? "if(input.includes('\\r')){process.stdout.write(yes);process.exit(0);}"
+          : "if(input.includes('\\r'))process.stdout.write(clear+'Do you want to use this API key?\\n');",
+        '});',
+      ].join('')
+      const binary = join(native, 'claude')
+      await writeFile(
+        binary,
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} -e ${JSON.stringify(producer)}\n`,
+      )
+      await chmod(binary, 0o700)
+      const result = await runClaudeNativeTuiFixture({
+        install: relative(process.cwd(), install),
+        version: '2.1.319',
+        artifactDirectory: join(root, 'artifacts'),
+        timeout: 15000,
+      })
+      assert.equal(result.outcome, 'unverified')
+      assert.equal(result.nativeLaunched, true)
+      assert.equal(result.cleanup.runtimeRemoved, true)
+      assert.equal(result.cleanup.serverClosed, true)
+      const confirmation = result.inputs.some(
+        ({ action }) => action === 'confirm-native-workspace-consent',
+      )
+      assert.equal(
+        confirmation,
+        ['fresh yes then API prompt', 'affirmative display then exit before confirmation'].includes(
+          scenario,
+        ),
+        JSON.stringify(result),
+      )
+      assert.ok(
+        result.inputs.some(({ action }) => action === 'terminal-readiness'),
+        JSON.stringify(result),
+      )
+      if (scenario === 'affirmative display then exit before confirmation')
+        assert.equal(result.workspaceConsent, undefined, JSON.stringify(result))
+      if (scenario === 'API prompt after arrow')
+        assert.deepEqual(result.decisionNeeded, { kind: 'native-api-key-consent', approved: false })
+    },
+  )
+}
+
 test('fixture environment exposes only isolated config and does not inherit credentials or proxies', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-claude-env-'))
   t.after(() => rm(root, { recursive: true, force: true }))

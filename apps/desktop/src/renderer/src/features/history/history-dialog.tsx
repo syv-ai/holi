@@ -24,6 +24,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -163,7 +164,7 @@ export function HistoryDialog({
         onOpenChange(next)
       }}
     >
-      <DialogContent className="sm:max-w-4xl">
+      <DialogContent size="nav">
         <DialogHeader>
           <DialogTitle>{detail === null ? 'Commits' : detail.commit.subject}</DialogTitle>
           <DialogDescription>
@@ -193,107 +194,108 @@ export function HistoryDialog({
             </span>
           </DialogDescription>
         </DialogHeader>
-
-        {detail !== null ? (
-          // A grid item sizes to its content by default; min-w-0 lets the
-          // code scroll inside the dialog instead of widening it.
-          <div className="flex min-h-0 min-w-0 flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+        <DialogBody>
+          {detail !== null ? (
+            // A grid item sizes to its content by default; min-w-0 lets the
+            // code scroll inside the dialog instead of widening it.
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => setDetail(null)}>
+                  <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+                  All commits
+                </Button>
+                {folder ? null : (
+                  <>
+                    <Button
+                      variant={detail.show === 'diff' ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-pressed={detail.show === 'diff'}
+                      onClick={() => setDetail({ ...detail, show: 'diff' })}
+                    >
+                      <FileDiffIcon data-icon="inline-start" aria-hidden="true" />
+                      Changes
+                    </Button>
+                    <Button
+                      variant={detail.show === 'file' ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-pressed={detail.show === 'file'}
+                      onClick={() => setDetail({ ...detail, show: 'file' })}
+                    >
+                      <CodeIcon data-icon="inline-start" aria-hidden="true" />
+                      File at this commit
+                    </Button>
+                    <Button
+                      variant={detail.show === 'compare' ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-pressed={detail.show === 'compare'}
+                      onClick={() => setDetail({ ...detail, show: 'compare' })}
+                    >
+                      <FileDiffIcon data-icon="inline-start" aria-hidden="true" />
+                      Compare revisions
+                    </Button>
+                  </>
+                )}
+              </div>
+              <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+                {folder ? (
+                  <FolderCommitView key={detail.commit.sha} folder={path} sha={detail.commit.sha} />
+                ) : detail.show === 'compare' ? (
+                  <CompareView
+                    key={`${path}:${detail.commit.sha}:${vaultRevision}`}
+                    path={path}
+                    after={detail.commit.sha}
+                    commits={history.kind === 'ready' ? history.commits : []}
+                  />
+                ) : (
+                  <CommitView
+                    key={`${detail.commit.sha}:${detail.show}`}
+                    path={path}
+                    sha={detail.commit.sha}
+                    show={detail.show}
+                  />
+                )}
+              </div>
+            </div>
+          ) : opening !== null && history.kind === 'ready' && named === undefined ? (
+            <div className="flex min-h-0 flex-col gap-3">
               <Button variant="outline" size="sm" onClick={() => setDetail(null)}>
                 <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
                 All commits
               </Button>
-              {folder ? null : (
-                <>
-                  <Button
-                    variant={detail.show === 'diff' ? 'secondary' : 'ghost'}
-                    size="sm"
-                    aria-pressed={detail.show === 'diff'}
-                    onClick={() => setDetail({ ...detail, show: 'diff' })}
-                  >
-                    <FileDiffIcon data-icon="inline-start" aria-hidden="true" />
-                    Changes
-                  </Button>
-                  <Button
-                    variant={detail.show === 'file' ? 'secondary' : 'ghost'}
-                    size="sm"
-                    aria-pressed={detail.show === 'file'}
-                    onClick={() => setDetail({ ...detail, show: 'file' })}
-                  >
-                    <CodeIcon data-icon="inline-start" aria-hidden="true" />
-                    File at this commit
-                  </Button>
-                  <Button
-                    variant={detail.show === 'compare' ? 'secondary' : 'ghost'}
-                    size="sm"
-                    aria-pressed={detail.show === 'compare'}
-                    onClick={() => setDetail({ ...detail, show: 'compare' })}
-                  >
-                    <FileDiffIcon data-icon="inline-start" aria-hidden="true" />
-                    Compare revisions
-                  </Button>
-                </>
-              )}
-            </div>
-            <div className="max-h-160 min-w-0 overflow-auto">
-              {folder ? (
-                <FolderCommitView key={detail.commit.sha} folder={path} sha={detail.commit.sha} />
-              ) : detail.show === 'compare' ? (
-                <CompareView
-                  key={`${path}:${detail.commit.sha}:${vaultRevision}`}
-                  path={path}
-                  after={detail.commit.sha}
-                  commits={history.kind === 'ready' ? history.commits : []}
+              {exactTarget === null || exactTarget.kind === 'loading' ? (
+                <div
+                  className="flex flex-col gap-2.5 py-2"
+                  role="status"
+                  aria-label="Loading the commit"
+                >
+                  <Skeleton className="h-4 w-1/2" />
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-4 w-2/5" />
+                </div>
+              ) : exactTarget.kind === 'error' ? (
+                <ErrorState
+                  title="This commit could not be read"
+                  message={exactTarget.message}
+                  onRetry={() => setTargetAttempt((n) => n + 1)}
                 />
               ) : (
-                <CommitView
-                  key={`${detail.commit.sha}:${detail.show}`}
-                  path={path}
-                  sha={detail.commit.sha}
-                  show={detail.show}
-                />
+                <EmptyState title="This commit is no longer available." />
               )}
             </div>
-          </div>
-        ) : opening !== null && history.kind === 'ready' && named === undefined ? (
-          <div className="flex min-h-0 flex-col gap-3">
-            <Button variant="outline" size="sm" onClick={() => setDetail(null)}>
-              <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
-              All commits
-            </Button>
-            {exactTarget === null || exactTarget.kind === 'loading' ? (
-              <div
-                className="flex flex-col gap-2.5 py-2"
-                role="status"
-                aria-label="Loading the commit"
-              >
-                <Skeleton className="h-4 w-1/2" />
-                <Skeleton className="h-4 w-3/4" />
-                <Skeleton className="h-4 w-2/5" />
-              </div>
-            ) : exactTarget.kind === 'error' ? (
-              <ErrorState
-                title="This commit could not be read"
-                message={exactTarget.message}
-                onRetry={() => setTargetAttempt((n) => n + 1)}
-              />
-            ) : (
-              <EmptyState title="This commit is no longer available." />
-            )}
-          </div>
-        ) : (
-          <CommitList
-            history={history}
-            authors={authors}
-            author={author}
-            period={period}
-            onAuthor={setAuthor}
-            onPeriod={setPeriod}
-            onRetry={onRetry}
-            folder={folder}
-            onOpen={(commit, show) => setDetail({ commit, show })}
-          />
-        )}
+          ) : (
+            <CommitList
+              history={history}
+              authors={authors}
+              author={author}
+              period={period}
+              onAuthor={setAuthor}
+              onPeriod={setPeriod}
+              onRetry={onRetry}
+              folder={folder}
+              onOpen={(commit, show) => setDetail({ commit, show })}
+            />
+          )}
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )
@@ -352,7 +354,7 @@ function CommitList({
   const days = groupByDay(shown)
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-col gap-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Select
           value={author ?? ALL_USERS}
@@ -386,7 +388,7 @@ function CommitList({
         </Select>
       </div>
 
-      <div className="max-h-160 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {days.length === 0 ? (
           <EmptyState
             title="No commits match"
@@ -403,7 +405,7 @@ function CommitList({
           <ol className="flex flex-col gap-3">
             {days.map((day) => (
               <li key={day.day} className="flex flex-col gap-2">
-                <h3 className="text-muted-foreground flex items-center gap-2 text-sm">
+                <h3 className="type-label flex items-center gap-2">
                   <GitCommitHorizontalIcon aria-hidden="true" className="size-4" />
                   Commits on {day.label}
                 </h3>
@@ -482,7 +484,7 @@ function CommitRow({
         className="min-w-0 flex-1 flex-col items-start justify-start text-start"
       >
         <span className="w-full truncate text-sm font-medium">{commit.subject}</span>
-        <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+        <span className="type-caption flex items-center gap-1.5">
           <Avatar size="sm">
             {author.avatarUrl ? <AvatarImage src={author.avatarUrl} alt="" /> : null}
             <AvatarFallback className="text-xs">{initials(author.name)}</AvatarFallback>
