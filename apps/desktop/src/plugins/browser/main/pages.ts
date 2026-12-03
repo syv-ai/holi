@@ -176,6 +176,7 @@ interface Tab {
   hintDraining: boolean
   hintClosed: boolean
   hintZoom: number
+  hintPageZoom: number
   childHints: ChildHintBatch | null
   hintInput: HintInput | null
   hintRetiredInput: HintInput | null
@@ -300,6 +301,7 @@ export function createPages(deps: PagesDeps): Pages & {
   activateHint(owner: PageHintOwner, id: string): Promise<boolean>
 } {
   const tabs = new Map<string, Tab>()
+  const shellZoomListeners: { contents: WebContents; listener: () => void }[] = []
   let current: string | null = null
   let telling = false
   let disposed = false
@@ -618,8 +620,10 @@ export function createPages(deps: PagesDeps): Pages & {
     const batch = tab.childHints
     if (!batch || (owner && !sameHintOwner(batch.owner, owner))) return
     tab.childHints = null
-    for (const world of batch.worlds)
+    for (const world of batch.worlds) {
       void world.evaluate(`__holiPage.hints.clear(${JSON.stringify(batch.owner)})`).catch(() => {})
+      world.dispose()
+    }
   }
 
   function sameHintOwner(a: PageHintOwner, b: PageHintOwner): boolean {
@@ -786,7 +790,8 @@ export function createPages(deps: PagesDeps): Pages & {
     const pendingOwner: PageHintOwner = { ...ownerBase, snapshot, geometry }
     tab.hintPendingOwner = pendingOwner
     const bounds = tab.view.getBounds()
-    const zoom = deps.window()?.webContents.getZoomFactor() ?? 1
+    const shellZoom = deps.window()?.webContents.getZoomFactor() ?? 1
+    const pageZoom = tab.view.webContents.getZoomFactor()
     const targets = await inPage<PageHintTarget[] | null>(
       tab,
       `__holiPage.hints.discover(${JSON.stringify({ ...ownerBase, snapshot, geometry, capture: tab.hintInput?.world ? null : (tab.hintInput?.local ?? null) })})`,
@@ -801,7 +806,8 @@ export function createPages(deps: PagesDeps): Pages & {
       tab.hintSnapshot !== snapshot ||
       tab.hintGeometry !== geometry ||
       tab.shownLease !== lease ||
-      zoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      shellZoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      pageZoom !== tab.view.webContents.getZoomFactor() ||
       JSON.stringify(bounds) !== JSON.stringify(tab.view.getBounds()) ||
       !scopeMatches(tab, scope)
     )
@@ -819,7 +825,8 @@ export function createPages(deps: PagesDeps): Pages & {
       tab.hintGeometry === geometry &&
       !tab.hintClosed &&
       tab.childHints === batch &&
-      zoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
+      shellZoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
+      pageZoom === tab.view.webContents.getZoomFactor() &&
       JSON.stringify(bounds) === JSON.stringify(tab.view.getBounds())
     const combined = [...targets].slice(0, 200)
     const worlds = await tab.childVim!.hintWorlds().catch(() => [])
@@ -827,13 +834,31 @@ export function createPages(deps: PagesDeps): Pages & {
       retireChildHints(tab, pendingOwner)
       return null
     }
-    for (const world of worlds) {
-      if (combined.length >= 200) break
-      if (!world.current()) continue
+    for (const [worldIndex, world] of worlds.entries()) {
+      if (combined.length >= 200) {
+        for (const unused of worlds.slice(worldIndex)) unused.dispose()
+        break
+      }
+      if (!world.current()) {
+        world.dispose()
+        continue
+      }
       batch.worlds.push(world)
       try {
+        const clip = await world.visibleClip()
+        if (!ownsDiscovery() || !world.current()) {
+          retireChildHints(tab, pendingOwner)
+          return null
+        }
+        if (!clip) continue
+        const localClip = {
+          x: clip.left,
+          y: clip.top,
+          width: clip.right - clip.left,
+          height: clip.bottom - clip.top,
+        }
         const childTargets = await world.evaluate<PageHintTarget[] | null>(
-          `__holiPage.hints.discover(${JSON.stringify({ ...pendingOwner, capture: tab.hintInput?.world?.key === world.key ? tab.hintInput.local : null })})`,
+          `__holiPage.hints.discover(${JSON.stringify({ ...pendingOwner, capture: tab.hintInput?.world?.key === world.key ? tab.hintInput.local : null })}, ${JSON.stringify(localClip)})`,
         )
         if (!ownsDiscovery()) {
           retireChildHints(tab, pendingOwner)
@@ -874,7 +899,8 @@ export function createPages(deps: PagesDeps): Pages & {
     tab.hintRequestOrigin = owner.origin
     tab.hintClosed = false
     tab.hintRevision = 0
-    tab.hintZoom = zoom
+    tab.hintZoom = shellZoom
+    tab.hintPageZoom = pageZoom
     tab.hintOwner = owner
     const capture = tab.hintRequestCapture
     const pendingKeys = tab.hintPendingKeys.get(capture ?? 0) ?? []
@@ -888,8 +914,8 @@ export function createPages(deps: PagesDeps): Pages & {
       owner,
       targets: combined.map((target) => ({
         ...target,
-        x: bounds.x / zoom + target.x,
-        y: bounds.y / zoom + target.y,
+        x: (bounds.x + target.x * pageZoom) / shellZoom,
+        y: (bounds.y + target.y * pageZoom) / shellZoom,
       })),
     }
   }
@@ -916,6 +942,7 @@ export function createPages(deps: PagesDeps): Pages & {
       !tab ||
       !hintOwns(tab, owner) ||
       tab.hintZoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      tab.hintPageZoom !== tab.view.webContents.getZoomFactor() ||
       !Number.isSafeInteger(revision) ||
       revision <= tab.hintRevision
     )
@@ -1010,8 +1037,9 @@ export function createPages(deps: PagesDeps): Pages & {
     const attachment = tab.attachmentId
     const lease = tab.shownLease
     const bounds = tab.view.getBounds()
-    const zoom = deps.window()?.webContents.getZoomFactor() ?? 1
-    if (zoom !== tab.hintZoom) {
+    const shellZoom = deps.window()?.webContents.getZoomFactor() ?? 1
+    const pageZoom = tab.view.webContents.getZoomFactor()
+    if (shellZoom !== tab.hintZoom || pageZoom !== tab.hintPageZoom) {
       revokeHints(tab)
       return false
     }
@@ -1025,7 +1053,8 @@ export function createPages(deps: PagesDeps): Pages & {
         generation === tab.vimGeneration &&
         attachment === tab.attachmentId &&
         lease === tab.shownLease &&
-        zoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
+        shellZoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
+        pageZoom === tab.view.webContents.getZoomFactor() &&
         JSON.stringify(bounds) === JSON.stringify(tab.view.getBounds())
       const local = () =>
         child.world
@@ -1045,10 +1074,19 @@ export function createPages(deps: PagesDeps): Pages & {
       }
       point = await local()
       if (!point || !owns() || point.x !== child.point.x || point.y !== child.point.y) return false
-      const validateTarget = async () => {
-        const finalPoint = await local()
+      const validateTarget = async (actualLocalPoint: { x: number; y: number }) => {
+        const finalPoint = await child.world
+          .evaluate<boolean>(
+            `__holiPage.hints.validatePoint(${JSON.stringify(owner)}, ${JSON.stringify(child.localId)}, ${JSON.stringify(actualLocalPoint)})`,
+          )
+          .catch(() => false)
+        const metadata = await local()
         return (
-          !!finalPoint && finalPoint.x === child.point.x && finalPoint.y === child.point.y && owns()
+          !!finalPoint &&
+          !!metadata &&
+          metadata.x === child.point.x &&
+          metadata.y === child.point.y &&
+          owns()
         )
       }
       const clicked = await child.world
@@ -1067,7 +1105,8 @@ export function createPages(deps: PagesDeps): Pages & {
       generation !== tab.vimGeneration ||
       attachment !== tab.attachmentId ||
       lease !== tab.shownLease ||
-      zoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      shellZoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      pageZoom !== tab.view.webContents.getZoomFactor() ||
       JSON.stringify(bounds) !== JSON.stringify(tab.view.getBounds())
     )
       return false
@@ -1085,11 +1124,12 @@ export function createPages(deps: PagesDeps): Pages & {
       generation !== tab.vimGeneration ||
       attachment !== tab.attachmentId ||
       lease !== tab.shownLease ||
-      zoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      shellZoom !== (deps.window()?.webContents.getZoomFactor() ?? 1) ||
+      pageZoom !== tab.view.webContents.getZoomFactor() ||
       JSON.stringify(bounds) !== JSON.stringify(tab.view.getBounds())
     )
       return false
-    const at = { x: Math.round(check.x), y: Math.round(check.y) }
+    const at = { x: Math.round(check.x * pageZoom), y: Math.round(check.y * pageZoom) }
     const wc = tab.view.webContents
     if (point.field) {
       const entered = await inPage<boolean>(
@@ -1103,7 +1143,8 @@ export function createPages(deps: PagesDeps): Pages & {
       generation === tab.vimGeneration &&
       attachment === tab.attachmentId &&
       lease === tab.shownLease &&
-      zoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
+      shellZoom === (deps.window()?.webContents.getZoomFactor() ?? 1) &&
+      pageZoom === tab.view.webContents.getZoomFactor() &&
       JSON.stringify(bounds) === JSON.stringify(tab.view.getBounds())
     // The awaited insert-mode transition can race placement, zoom, navigation,
     // or revocation. Recheck the complete capture immediately before input.
@@ -1319,6 +1360,15 @@ export function createPages(deps: PagesDeps): Pages & {
       tab.vimNavigationPending = false
       void initializeVim(tab)
     })
+    wc.on('zoom-changed', () => revokeHints(tab))
+    const shellContents = deps.window()?.webContents
+    if (shellContents && !shellZoomListeners.some(({ contents }) => contents === shellContents)) {
+      const listener = () => {
+        for (const candidate of tabs.values()) revokeHints(candidate)
+      }
+      shellZoomListeners.push({ contents: shellContents, listener })
+      shellContents.on('zoom-changed', listener)
+    }
     wc.on('context-menu', (_event, params) => contextMenu(tab, params))
     // While a page has the keyboard, Holi's own shortcuts would go to it.
     // ⌘L, ⌘R, ⌘[ and ⌘] are the tab's; editing keys are the page's; any
@@ -1427,6 +1477,7 @@ export function createPages(deps: PagesDeps): Pages & {
       hintDraining: false,
       hintClosed: false,
       hintZoom: 1,
+      hintPageZoom: 1,
       childHints: null,
       hintInput: null,
       hintRetiredInput: null,
@@ -1708,6 +1759,9 @@ export function createPages(deps: PagesDeps): Pages & {
       if (disposed) return
       disposed = true
       offDisplay?.()
+      for (const { contents, listener } of shellZoomListeners)
+        contents.off('zoom-changed', listener)
+      shellZoomListeners.length = 0
       for (const id of [...tabs.keys()]) {
         const tab = tabs.get(id)!
         hide(tab)

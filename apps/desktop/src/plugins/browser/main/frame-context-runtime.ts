@@ -3,6 +3,7 @@ import type { WebContents, WebFrameMain } from 'electron'
 import { createFrameContextMetadata, type FrameContext } from './frame-context-metadata'
 import { createFrameContextSessionOwner } from './frame-context-session-owner'
 import { createFrameContextNativeProbes } from './frame-context-native-probes'
+import { FRAME_HINT_MEASURE, type FrameHintMeasurement } from './frame-hint-measure'
 
 type RuntimeContext = FrameContext
 
@@ -76,6 +77,12 @@ export function createFrameAddressingRuntime(
   const focusInitialized = new WeakSet<FrameAddress>()
   const focusBindings = new Map<string, { state: AddressState; token: string }>()
   const focusBindingName = `__holi_focus_${randomBytes(16).toString('hex')}`
+  const geometryBindingName = `__holi_geometry_${randomBytes(16).toString('hex')}`
+  const geometryBindings = new Map<
+    string,
+    { state: AddressState; token: string; dirty: () => void }
+  >()
+  const geometryHandles = new Set<{ dispose(): void }>()
   const worldWaiters = new Map<string, { context: Context; resolve: (context: Context) => void }>()
   let queue: Promise<unknown> = Promise.resolve()
   let disposed = false
@@ -188,6 +195,8 @@ export function createFrameAddressingRuntime(
   }
 
   const retire = (state: AddressState) => {
+    for (const handle of [...geometryHandles])
+      if ((handle as any).address === state.address) handle.dispose()
     if (state.address) {
       states.delete(state.address)
       focusObservers.get(state.address)?.clear()
@@ -294,6 +303,25 @@ export function createFrameAddressingRuntime(
         rememberWorld(session, c.auxData.frameId, c)
       }
     } else if (method === 'Runtime.bindingCalled') {
+      if (params.name === geometryBindingName && typeof params.executionContextId === 'number') {
+        const key = `${identity(session)}\\0${params.executionContextId}`
+        const context = metadata.lookup(session, params.executionContextId)
+        try {
+          const token = JSON.parse(params.payload)?.token
+          const binding = geometryBindings.get(`${key}\\0${token}`)
+          if (
+            binding &&
+            binding.state.sessionId === session &&
+            context &&
+            !context.isDefault &&
+            context.frameId === binding.state.frameId &&
+            context.uniqueId === binding.state.uniqueId &&
+            context.generation === binding.state.generation
+          )
+            binding.dirty()
+        } catch {}
+        return
+      }
       if (params.name !== focusBindingName || typeof params.executionContextId !== 'number') return
       const key = `${identity(session)}\0${params.executionContextId}`
       const binding = focusBindings.get(key)
@@ -550,8 +578,217 @@ export function createFrameAddressingRuntime(
   const assertDirectGeometry = (state: AddressState) => {
     if (!isCurrentAddress(state.address!))
       throw new Error('frame address lease is no longer current')
-    if (state.frame.parent !== contents.mainFrame || contents.getZoomFactor() !== 1)
+    let child = state.frame
+    for (const edge of state.ownerChain) {
+      if (child.parent !== edge.frame)
+        throw new Error('authenticated frame owner chain is no longer native')
+      child = edge.frame
+    }
+  }
+  type Geometry = {
+    projected: Array<{ x: number; y: number } | null>
+    visibleClip: { left: number; top: number; right: number; bottom: number }
+    map: { a: number; b: number; c: number; d: number }
+  }
+  async function measureDirect(
+    state: AddressState,
+    points: ReadonlyArray<{ x: number; y: number }>,
+  ): Promise<Geometry> {
+    assertDirectGeometry(state)
+    const viewport = await evaluate<{ width: number; height: number }>(
+      state.address!,
+      '({width:innerWidth,height:innerHeight})',
+    )
+    assertDirectGeometry(state)
+    let childViewport = viewport
+    let map = { a: 1, b: 0, c: 1, d: 0 }
+    let localClip = { left: 0, top: 0, right: viewport.width, bottom: viewport.height }
+    let projected: Array<{ x: number; y: number } | null> = points.map((p) => ({ ...p }))
+    for (const edge of state.ownerChain) {
+      assertDirectGeometry(state)
+      const world = await isolatedWorld(edge.context, edge.sessionId, 'owner')
+      assertDirectGeometry(state)
+      const resolved = (await send(
+        'DOM.resolveNode',
+        {
+          backendNodeId: edge.backendNodeId,
+          executionContextId: world.contextId,
+        },
+        edge.sessionId,
+      )) as { object?: { objectId?: string } }
+      assertDirectGeometry(state)
+      const objectId = resolved.object?.objectId
+      if (!objectId) throw new Error('authenticated frame owner is unavailable')
+      try {
+        const response = (await send(
+          'Runtime.callFunctionOn',
+          {
+            objectId,
+            functionDeclaration: FRAME_HINT_MEASURE,
+            arguments: [{ value: { points: projected, childViewport } }],
+            returnByValue: true,
+          },
+          edge.sessionId,
+        )) as { result?: { value?: FrameHintMeasurement | null } }
+        assertDirectGeometry(state)
+        const measured = response.result?.value
+        if (!measured || !Array.isArray(measured.points))
+          throw new Error('direct frame geometry is unsupported')
+        const content = measured.content
+        const sx = content.width / childViewport.width,
+          sy = content.height / childViewport.height
+        if (!(sx > 0) || !(sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy))
+          throw new Error('direct frame geometry is unsupported')
+        const edgeMap = {
+          a: map.a * sx,
+          b: map.b * sx + content.left,
+          c: map.c * sy,
+          d: map.d * sy + content.top,
+        }
+        const clip = measured.clip
+        const local = {
+          left: (clip.left - map.b) / map.a,
+          top: (clip.top - map.d) / map.c,
+          right: (clip.right - map.b) / map.a,
+          bottom: (clip.bottom - map.d) / map.c,
+        }
+        localClip = {
+          left: Math.max(localClip.left, local.left),
+          top: Math.max(localClip.top, local.top),
+          right: Math.min(localClip.right, local.right),
+          bottom: Math.min(localClip.bottom, local.bottom),
+        }
+        projected = measured.points
+        childViewport = measured.viewport
+        map = edgeMap
+      } finally {
+        await send('Runtime.releaseObject', { objectId }, edge.sessionId)
+        assertDirectGeometry(state)
+      }
+    }
+    if (localClip.right <= localClip.left || localClip.bottom <= localClip.top)
       throw new Error('direct frame geometry is unsupported')
+    return { projected, visibleClip: localClip, map }
+  }
+  async function captureGeometry(address: FrameAddress) {
+    const state = states.get(address)
+    if (!state || !isCurrentAddress(address)) throw new Error('unknown frame address lease')
+    let dirty = false,
+      disposedHandle = false
+    const registrations: Array<{
+      edge: AddressState['ownerChain'][number]
+      world: { contextId: number; uniqueId: string }
+      token: string
+    }> = []
+    const token = () => randomBytes(16).toString('hex')
+    const cleanup = () => {
+      if (disposedHandle) return
+      disposedHandle = true
+      for (const item of registrations.splice(0)) {
+        geometryBindings.delete(
+          `${identity(item.edge.sessionId)}\\0${item.world.contextId}\\0${item.token}`,
+        )
+        void send(
+          'Runtime.evaluate',
+          {
+            expression: `(${FRAME_HINT_MEASURE}).call(null,{observation:{operation:'release',token:${JSON.stringify(item.token)}}})`,
+            uniqueContextId: item.world.uniqueId,
+          },
+          item.edge.sessionId,
+          false,
+        ).catch(() => {})
+      }
+      geometryHandles.delete(handle)
+    }
+    const valid = () =>
+      !dirty && !disposedHandle && isCurrentAddress(address) && states.get(address) === state
+    const handle = {
+      address,
+      current: () => valid(),
+      dispose: cleanup,
+      visibleClip: async () => (valid() ? visibleClip(address) : null),
+      projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) =>
+        valid() ? projectDirectPoints(address, points) : points.map(() => null),
+      clickDirect: async (
+        point: { x: number; y: number },
+        guard: () => boolean,
+        expected?: { x: number; y: number },
+        validateTarget?: (actualLocalPoint: { x: number; y: number }) => Promise<boolean>,
+      ) =>
+        valid() && guard()
+          ? clickDirect(address, point, () => valid() && guard(), expected, validateTarget)
+          : false,
+    }
+    geometryHandles.add(handle)
+    try {
+      for (const edge of state.ownerChain) {
+        if (!valid()) throw new Error('frame geometry capture retired')
+        const world = await isolatedWorld(edge.context, edge.sessionId, 'owner')
+        const resolved = (await send(
+          'DOM.resolveNode',
+          { backendNodeId: edge.backendNodeId, executionContextId: world.contextId },
+          edge.sessionId,
+        )) as { object?: { objectId?: string } }
+        if (!resolved.object?.objectId) throw new Error('frame owner unavailable')
+        const registrationToken = token()
+        const key = `${identity(edge.sessionId)}\\0${world.contextId}\\0${registrationToken}`
+        geometryBindings.set(key, {
+          state,
+          token: registrationToken,
+          dirty: () => {
+            dirty = true
+          },
+        })
+        await send(
+          'Runtime.addBinding',
+          {
+            name: geometryBindingName,
+            executionContextName: runtime.worldNames.forPurpose('owner'),
+          },
+          edge.sessionId,
+        )
+        registrations.push({ edge, world, token: registrationToken })
+        const installed = (await send(
+          'Runtime.callFunctionOn',
+          {
+            objectId: resolved.object.objectId,
+            functionDeclaration: FRAME_HINT_MEASURE,
+            arguments: [
+              {
+                value: {
+                  observation: {
+                    operation: 'observe',
+                    token: registrationToken,
+                    binding: geometryBindingName,
+                  },
+                },
+              },
+            ],
+            returnByValue: true,
+          },
+          edge.sessionId,
+        )) as { result?: { value?: boolean } }
+        await send('Runtime.releaseObject', { objectId: resolved.object.objectId }, edge.sessionId)
+        if (!installed.result?.value || !valid())
+          throw new Error('geometry observation unavailable')
+      }
+      if (!valid()) throw new Error('frame geometry capture retired')
+      return Object.freeze(handle)
+    } catch (error) {
+      cleanup()
+      throw error
+    }
+  }
+  async function visibleClip(
+    address: FrameAddress,
+  ): Promise<{ left: number; top: number; right: number; bottom: number } | null> {
+    const state = states.get(address)
+    if (!state) return null
+    try {
+      return await enqueue(async () => (await measureDirect(state, [])).visibleClip)
+    } catch {
+      return null
+    }
   }
   async function projectDirectPoints(
     address: FrameAddress,
@@ -561,93 +798,58 @@ export function createFrameAddressingRuntime(
     if (!state) throw new Error('unknown frame address lease')
     if (points.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y)))
       throw new Error('frame points must be finite')
-    return enqueue(async () => {
-      assertDirectGeometry(state)
-      const viewport = await evaluate<{ width: number; height: number; scale: number }>(
-        address,
-        '({width:innerWidth,height:innerHeight,scale:globalThis.visualViewport?.scale ?? 1})',
-      )
-      assertDirectGeometry(state)
-      if (viewport.scale !== 1) throw new Error('direct frame geometry is unsupported')
-      const world = await isolatedWorld(state.ownerContext, state.ownerContextSession, 'owner')
-      assertDirectGeometry(state)
-      const resolved = (await send(
-        'DOM.resolveNode',
-        {
-          backendNodeId: state.backendNodeId,
-          executionContextId: world.contextId,
-        },
-        state.ownerContextSession,
-      )) as { object?: { objectId?: string } }
-      const objectId = resolved.object?.objectId
-      if (!objectId) throw new Error('authenticated frame owner is unavailable')
-      try {
-        assertDirectGeometry(state)
-        const response = (await send(
-          'Runtime.callFunctionOn',
-          {
-            objectId,
-            functionDeclaration: `function(points, viewport) {
-            const owner = this;
-            const vv = window.visualViewport;
-            if (vv && vv.scale !== 1) return null;
-            const style = getComputedStyle(owner);
-            const rect = owner.getBoundingClientRect();
-            if (!owner.isConnected || rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0') return null;
-            for (let node = owner; node && node.nodeType === 1; node = node.parentElement) {
-              const s = getComputedStyle(node);
-              if (s.display === 'none' || s.visibility !== 'visible' || Number(s.opacity) === 0 || s.transform !== 'none' || s.translate !== 'none' || s.rotate !== 'none' || s.scale !== 'none' || s.perspective !== 'none' || (s.zoom && s.zoom !== '1' && s.zoom !== 'normal')) return null;
-            }
-            if (owner.getRootNode() !== document) return null;
-            const paddingLeft = parseFloat(style.paddingLeft), paddingRight = parseFloat(style.paddingRight);
-            const paddingTop = parseFloat(style.paddingTop), paddingBottom = parseFloat(style.paddingBottom);
-            if (![paddingLeft, paddingRight, paddingTop, paddingBottom].every(Number.isFinite)) return null;
-            const left = rect.left + owner.clientLeft + paddingLeft, top = rect.top + owner.clientTop + paddingTop;
-            const width = owner.clientWidth - paddingLeft - paddingRight;
-            const height = owner.clientHeight - paddingTop - paddingBottom;
-            if (!(width > 0 && height > 0) || width !== viewport.width || height !== viewport.height) return null;
-            return points.map(({x,y}) => {
-              if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) return null;
-              const px = Math.round(left + x), py = Math.round(top + y);
-              if (px < left || py < top || px >= left + width || py >= top + height) return null;
-              const hit = document.elementFromPoint(px, py);
-              if (hit !== owner) return null;
-              return {x:px, y:py};
-            });
-          }`,
-            arguments: [{ value: points }, { value: viewport }],
-            returnByValue: true,
-          },
-          state.ownerContextSession,
-        )) as { result?: { value?: Array<{ x: number; y: number } | null> | null } }
-        assertDirectGeometry(state)
-        if (!Array.isArray(response.result?.value))
-          throw new Error('direct frame geometry is unsupported')
-        return response.result.value
-      } finally {
-        await send('Runtime.releaseObject', { objectId }, state.ownerContextSession)
-        assertDirectGeometry(state)
-      }
-    })
+    return enqueue(async () => (await measureDirect(state, points)).projected)
   }
   async function clickDirect(
     address: FrameAddress,
     point: { x: number; y: number },
     currentGuard: () => boolean,
     expected?: { x: number; y: number },
-    validateTarget?: () => Promise<boolean>,
+    validateTarget?: (actualLocalPoint: { x: number; y: number }) => Promise<boolean>,
   ): Promise<boolean> {
-    const projected = await projectDirectPoints(address, [point])
-    if (!projected[0] || !currentGuard() || !isCurrentAddress(address)) return false
-    if (validateTarget && !(await validateTarget())) return false
+    const state = states.get(address)
+    if (!state) return false
+    const initial = await enqueue(() => measureDirect(state, [point]))
+    const rootPoint = initial.projected[0]
+    if (!rootPoint || !currentGuard() || !isCurrentAddress(address)) return false
+    const x = Math.round(rootPoint.x),
+      y = Math.round(rootPoint.y)
+    if (!Number.isInteger(x) || !Number.isInteger(y)) return false
+    const actualLocalPoint = {
+      x: (x - initial.map.b) / initial.map.a,
+      y: (y - initial.map.d) / initial.map.c,
+    }
+    if (validateTarget && !(await validateTarget(actualLocalPoint))) return false
     if (!currentGuard() || !isCurrentAddress(address)) return false
-    const { x, y } = projected[0]
-    if (expected && (x !== expected.x || y !== expected.y)) return false
+    const checked = await enqueue(() => measureDirect(state, [actualLocalPoint]))
+    if (
+      !checked.projected[0] ||
+      checked.projected[0].x !== x ||
+      checked.projected[0].y !== y ||
+      checked.map.a !== initial.map.a ||
+      checked.map.b !== initial.map.b ||
+      checked.map.c !== initial.map.c ||
+      checked.map.d !== initial.map.d
+    )
+      return false
+    if (!currentGuard() || !isCurrentAddress(address)) return false
+    if (expected && (rootPoint.x !== expected.x || rootPoint.y !== expected.y)) return false
     // The caller must verify its target hit/nonce before invoking this method.
     contents.focus()
     if (!currentGuard() || !isCurrentAddress(address)) return false
-    const state = states.get(address)
-    if (!state) return false
+    const finalGeometry = await enqueue(() => measureDirect(state, [actualLocalPoint]))
+    if (
+      !finalGeometry.projected[0] ||
+      finalGeometry.projected[0].x !== x ||
+      finalGeometry.projected[0].y !== y ||
+      finalGeometry.map.a !== initial.map.a ||
+      finalGeometry.map.b !== initial.map.b ||
+      finalGeometry.map.c !== initial.map.c ||
+      finalGeometry.map.d !== initial.map.d ||
+      !currentGuard() ||
+      !isCurrentAddress(address)
+    )
+      return false
     const input = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', x: number, y: number) =>
       owner.sendInput(
         'Input.dispatchMouseEvent',
@@ -862,7 +1064,9 @@ export function createFrameAddressingRuntime(
     evaluate,
     verifyOwner,
     projectDirectPoints,
+    visibleClip,
     clickDirect,
+    captureGeometry,
     isCurrent: (address: FrameAddress) => isCurrentAddress(address),
     observeFocus,
     revoke,

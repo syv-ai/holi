@@ -22,8 +22,13 @@ beforeEach(() => addressing.createFrameAddressing.mockReset())
 async function setup() {
   const dom = new JSDOM('<!doctype html><input id="field">', { runScripts: 'outside-only' })
   windows.push(dom.window)
-  const frame = { detached: false }
-  const contents = { focusedFrame: frame, mainFrame: {}, isDestroyed: () => false }
+  const frame = { detached: false, url: 'https://child.example/', frames: [] as object[] }
+  const mainFrame = { detached: false, url: 'https://root.example/', frames: [frame] }
+  const contents: {
+    focusedFrame: object
+    mainFrame: typeof mainFrame
+    isDestroyed: () => boolean
+  } = { focusedFrame: frame, mainFrame, isDestroyed: () => false }
   let presented = true
   let resolution: Deferred<void> | null = null
   let evaluation: (Deferred<void> & { entered: Deferred<void> }) | null = null
@@ -76,6 +81,41 @@ async function setup() {
         } catch {
           return false
         }
+      },
+      async captureGeometry(address: object) {
+        const capture = addresses.get(address)
+        if (!capture) throw new Error('unknown address')
+        valid(capture)
+        let live = true
+        const current = () => {
+          if (!live) return false
+          try {
+            valid(capture)
+            return true
+          } catch {
+            return false
+          }
+        }
+        return {
+          current,
+          dispose: () => {
+            live = false
+          },
+          visibleClip: async () =>
+            current() ? { left: 0, top: 0, right: 1024, bottom: 768 } : null,
+          projectDirectPoints: async (points: { x: number; y: number }[]) => {
+            if (!current()) throw new Error('departed geometry')
+            return points
+          },
+          clickDirect: async (_point: { x: number; y: number }, guard: () => boolean) =>
+            current() && guard(),
+        }
+      },
+      async projectDirectPoints(_address: object, points: { x: number; y: number }[]) {
+        return points
+      },
+      async clickDirect() {
+        return true
       },
       async observeFocus(address: object, onChange: (focused: boolean) => void) {
         const capture = addresses.get(address)
@@ -201,6 +241,20 @@ describe('child-frame editing ownership', () => {
     expect(await pending).toBeNull()
     expect(queued?.current()).toBe(false)
     expect(await h.vim.mode()).toMatchObject({ mode: 'insert', enabled: true })
+    h.vim.dispose()
+  })
+
+  it('discovers descendants recursively and focuses a deeply nested HTTP frame', async () => {
+    const h = await setup()
+    const parent = h.contents.mainFrame.frames[0] as { frames: object[] }
+    const nested = { detached: false, url: 'https://nested.example/', frames: [] as object[] }
+    parent.frames.push(nested)
+    h.contents.focusedFrame = nested
+
+    const worlds = await h.vim.hintWorlds(true)
+
+    expect(worlds).toHaveLength(1)
+    expect(worlds[0]?.current()).toBe(true)
     h.vim.dispose()
   })
 

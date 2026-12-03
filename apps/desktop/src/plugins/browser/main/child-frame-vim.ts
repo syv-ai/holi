@@ -149,53 +149,81 @@ export function createChildFrameVim(
     const owner = capture
     if (!owner || !current(owner)) return []
     const adapter = (addressing ??= createFrameAddressing(contents, current))
-    const frames = contents.mainFrame.frames
-      .filter(
-        (frame) =>
-          !frame.detached &&
-          /^https?:/i.test(frame.url) &&
-          (!onlyFocused || frame === contents.focusedFrame),
-      )
-      .slice(0, 200)
+    const frames: WebFrameMain[] = []
+    const seen = new Set<WebFrameMain>([contents.mainFrame])
+    const pending: { frame: WebFrameMain; depth: number }[] = []
+    for (const frame of contents.mainFrame.frames) {
+      if (pending.length >= 199) break
+      pending.push({ frame, depth: 1 })
+    }
+    while (pending.length > 0 && seen.size < 200) {
+      const { frame, depth } = pending.shift()!
+      if (seen.has(frame) || depth > 100) continue
+      seen.add(frame)
+      if (!frame.detached && /^https?:/i.test(frame.url)) frames.push(frame)
+      if (depth < 100) {
+        for (const child of frame.frames) {
+          if (seen.size + pending.length >= 200) break
+          if (!seen.has(child)) pending.push({ frame: child, depth: depth + 1 })
+        }
+      }
+    }
+    const eligible = onlyFocused
+      ? frames.filter((frame) => frame === contents.focusedFrame)
+      : frames
     const worlds = []
-    for (const frame of frames) {
+    for (const frame of eligible) {
       if (!current(owner)) break
+      let geometry: Awaited<ReturnType<typeof adapter.captureGeometry>> | null = null
       try {
         const child = await prepare(frame, owner)
         const address = child.address
-        await adapter.projectDirectPoints(address, [])
-        if (!current(owner) || !adapter.isCurrent(address)) continue
+        geometry = await adapter.captureGeometry(address)
+        if (!current(owner) || !adapter.isCurrent(address) || !geometry.current()) {
+          geometry.dispose()
+          continue
+        }
         const allowed = await adapter.evaluate<boolean>(
           address,
           '__holiPage.hints.enableChild(true)',
         )
-        if (!allowed || !current(owner) || !adapter.isCurrent(address)) continue
+        if (!allowed || !current(owner) || !adapter.isCurrent(address) || !geometry.current()) {
+          geometry.dispose()
+          continue
+        }
         const bound = child
+        const captured = geometry
         worlds.push(
           Object.freeze({
             key: address,
             address,
             current: () =>
-              current(owner) && children.get(frame) === bound && adapter.isCurrent(address),
+              current(owner) &&
+              children.get(frame) === bound &&
+              adapter.isCurrent(address) &&
+              captured.current(),
+            visibleClip: () => captured.visibleClip(),
+            dispose: () => captured.dispose(),
             evaluate: <T>(expression: string) => adapter.evaluate<T>(address, expression),
             projectDirectPoints: (points: ReadonlyArray<{ x: number; y: number }>) =>
-              adapter.projectDirectPoints(address, points),
+              captured.projectDirectPoints(points),
             clickDirect: (
               point: { x: number; y: number },
               guard: () => boolean,
               expected?: { x: number; y: number },
-              validateTarget?: () => Promise<boolean>,
+              validateTarget?: (actualLocalPoint: { x: number; y: number }) => Promise<boolean>,
             ) =>
-              adapter.clickDirect(
-                address,
+              captured.clickDirect(
                 point,
-                () => current(owner) && children.get(frame) === bound && guard(),
+                () =>
+                  current(owner) && children.get(frame) === bound && captured.current() && guard(),
                 expected,
                 validateTarget,
               ),
           }),
         )
       } catch {
+        geometry?.dispose()
         const child = children.get(frame)
         if (child && adapter.isCurrent(child.address))
           await adapter

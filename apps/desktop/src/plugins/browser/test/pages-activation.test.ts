@@ -7,17 +7,27 @@ import { createCapabilityRegistry } from '../../../main/capabilities/registry'
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { PluginEvent } from '../../../main/plugin-host/events'
 import { browserMain } from '../main/index'
+import { presentation } from './hint-presentation'
 
-const native = vi.hoisted(() => ({ views: [] as any[], menus: [] as any[] }))
+const native = vi.hoisted(() => ({
+  views: [] as any[],
+  menus: [] as any[],
+  pageZoom: 1,
+  shellZoom: 1,
+}))
 vi.mock('electron', () => {
   class WebContentsView {
     webContents = Object.assign(new EventTarget(), {
       isDestroyed: () => false,
+      getZoomFactor: () => native.pageZoom,
+      mainFrame: { frames: [] },
+      focusedFrame: null,
       getURL: () => 'https://example.com/',
       getTitle: () => 'Example',
       isLoading: () => false,
       navigationHistory: { canGoBack: () => false, canGoForward: () => false },
       setWindowOpenHandler: vi.fn(),
+      sendInputEvent: vi.fn(),
       close: vi.fn(),
       cut: vi.fn(),
       copy: vi.fn(),
@@ -29,6 +39,10 @@ vi.mock('electron', () => {
           const code = scripts.at(-1)?.code ?? ''
           if (code.includes('__holiPage.vim.rearm()')) return 'document-nonce'
           if (code.includes('__holiPage.vim.mode()')) return { revision: 1, mode: 'insert' }
+          if (code.includes('__holiPage.hints.discover('))
+            return [{ id: 'control', label: 'Continue', x: 5, y: 6 }]
+          if (code.includes('__holiPage.hints.present(')) return true
+          if (code.includes('__holiPage.hints.activate(')) return { x: 5, y: 6, field: false }
           if (code.includes('__holiPage.vim.configure(') || code.includes('__holiPage.vim.reset('))
             return true
           return undefined
@@ -88,7 +102,12 @@ const win = () => {
         if (at >= 0) children.splice(at, 1)
       },
     },
-    webContents: { focus: vi.fn(), getZoomFactor: () => 1 },
+    webContents: {
+      focus: vi.fn(),
+      getZoomFactor: () => native.shellZoom,
+      on: vi.fn(),
+      off: vi.fn(),
+    },
   } as any
 }
 
@@ -96,6 +115,54 @@ describe('browser page activation', () => {
   beforeEach(() => {
     native.views.length = 0
     native.menus.length = 0
+    native.pageZoom = 1
+    native.shellZoom = 1
+  })
+
+  it('projects page-CSS targets through page and shell zoom into renderer coordinates', async () => {
+    const { createPages } = await import('../main/pages')
+    native.pageZoom = 2
+    native.shellZoom = 1.5
+    const window = win()
+    const modes: { nonce: string; attachment: string }[] = []
+    const pages = createPages({
+      window: () => window,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: (_id, snapshot) => modes.push(snapshot),
+    })
+    await pages.open({ id: 'hints', reveal: false })
+    const view = native.views[0]
+    view.webContents.emit('did-finish-load')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    pages.place('hints', { x: 10, y: 20, width: 100, height: 100 })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    const result = await pages.discoverHints({
+      tab: 'hints',
+      nonce: modes.at(-1)!.nonce,
+      attachment: modes.at(-1)!.attachment,
+      request: 1,
+    })
+
+    expect(result?.targets[0]).toMatchObject({ x: 50 / 3, y: 28 })
+    expect(
+      await pages.presentHints(
+        result!.owner,
+        1,
+        [{ id: result!.targets[0]!.id, key: 'a' }],
+        'light',
+        presentation,
+      ),
+    ).toBe(true)
+    expect(await pages.activateHint(result!.owner, result!.targets[0]!.id)).toBe(true)
+    expect(view.webContents.sendInputEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'mouseMove', x: 10, y: 12 }),
+    )
+    pages.dispose()
   })
 
   it('does not resurrect a discovery after its native request was cleared', async () => {
