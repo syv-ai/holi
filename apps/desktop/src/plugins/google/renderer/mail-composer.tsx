@@ -47,6 +47,7 @@ import { renderMailMarkdown } from './mail-markdown'
 import { mailHtmlToMarkdown } from './mail-unmarkdown'
 import { sanitizeMailHtml } from './mail-html'
 import { describeSendFailure, type SendFailure } from './mail-send-failure'
+import { useErrorToast } from './use-error-toast'
 import type { MailAddress } from './mail-types'
 import { googleCap } from './google-cap'
 
@@ -581,6 +582,38 @@ export function MailComposer({
     onClose()
   }
 
+  /** Run the failed call again, by hand: a send is never retried on its own. */
+  const retryFailed = () => {
+    setFailure(null)
+    switch (failedOperation) {
+      case 'load':
+        loadingRef.current = true
+        setLoadAttempt((n) => n + 1)
+        break
+      case 'save':
+        void save().catch(() => {})
+        break
+      case 'send':
+        void send()
+        break
+      case 'discard':
+        void discard()
+        break
+      case null:
+        break
+    }
+  }
+  // Why a send or save did not happen, as a toast with its one fix, not a box
+  // in the composer (docs/ui-system.md, States). The text stays as written.
+  useErrorToast('mail-composer', failure?.message ?? null, {
+    action:
+      failure?.action === 'retry'
+        ? { label: 'Retry', onClick: retryFailed }
+        : failure?.action === 'reconnect' && onReconnect !== undefined
+          ? { label: 'Reconnect', onClick: onReconnect }
+          : undefined,
+  })
+
   return (
     <section
       ref={sectionRef}
@@ -610,17 +643,14 @@ export function MailComposer({
       )}
 
       {foreign && (
-        <p
-          className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground"
-          data-testid="foreign-notice"
-        >
+        <p className="rounded-md bg-muted px-2 py-1 type-caption" data-testid="foreign-notice">
           This draft was written outside Holi and has been converted to markdown. Saving will
           replace the original formatting.
         </p>
       )}
 
       <div className="flex items-baseline gap-2">
-        <span className="w-12 shrink-0 text-xs text-muted-foreground">To</span>
+        <span className="w-12 shrink-0 type-caption">To</span>
         <ChipInput
           label="To"
           disabled={loadingRef.current || sending || departing || discarding}
@@ -655,7 +685,7 @@ export function MailComposer({
 
       {showCc && (
         <div className="flex items-baseline gap-2">
-          <span className="w-12 shrink-0 text-xs text-muted-foreground">Cc</span>
+          <span className="w-12 shrink-0 type-caption">Cc</span>
           <ChipInput
             label="Cc"
             disabled={loadingRef.current || sending || departing || discarding}
@@ -671,7 +701,7 @@ export function MailComposer({
 
       {showBcc && (
         <div className="flex items-baseline gap-2">
-          <span className="w-12 shrink-0 text-xs text-muted-foreground">Bcc</span>
+          <span className="w-12 shrink-0 type-caption">Bcc</span>
           <ChipInput
             label="Bcc"
             disabled={loadingRef.current || sending || departing || discarding}
@@ -686,7 +716,7 @@ export function MailComposer({
       )}
 
       <div className="flex items-baseline gap-2">
-        <span className="w-12 shrink-0 text-xs text-muted-foreground">Subject</span>
+        <span className="w-12 shrink-0 type-caption">Subject</span>
         <Input
           aria-label="Subject"
           disabled={loadingRef.current || sending || departing || discarding}
@@ -704,7 +734,7 @@ export function MailComposer({
       </div>
 
       {forwarded.length > 0 && (
-        <p className="text-xs text-muted-foreground" data-testid="forwarded-attachments">
+        <p className="type-caption" data-testid="forwarded-attachments">
           {/* Named, because the bytes are fetched in main at send time and this
               is the only account of what will travel. */}
           Attached: {forwarded.map((file) => file.filename).join(', ')}
@@ -752,48 +782,6 @@ export function MailComposer({
           hintScope={`composer:${accountSubRef.current ?? 'no-account'}:active-account:${currentSub ?? 'none'}:draft:${draftRef.current ?? draftId ?? 'new'}:${loads}:${tab}`}
           mailHints
         />
-      )}
-
-      {failure !== null && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-md bg-destructive/10 px-2 py-1 text-xs"
-        >
-          <span className="min-w-0 flex-1">{failure.message}</span>
-          {failure.action === 'reconnect' && onReconnect !== undefined && (
-            <Button size="sm" variant="outline" onClick={onReconnect}>
-              Reconnect
-            </Button>
-          )}
-          {failure.action === 'retry' && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setFailure(null)
-                switch (failedOperation) {
-                  case 'load':
-                    loadingRef.current = true
-                    setLoadAttempt((n) => n + 1)
-                    break
-                  case 'save':
-                    void save().catch(() => {})
-                    break
-                  case 'send':
-                    void send()
-                    break
-                  case 'discard':
-                    void discard()
-                    break
-                  case null:
-                    break
-                }
-              }}
-            >
-              Retry
-            </Button>
-          )}
-        </div>
       )}
 
       {confirmingSubject && (
@@ -857,12 +845,8 @@ export function MailComposer({
         >
           Discard
         </Button>
-        {to.length === 0 && <span className="text-xs text-muted-foreground">Add a recipient</span>}
-        <span
-          className="ml-auto text-xs text-muted-foreground"
-          data-testid="save-state"
-          aria-live="polite"
-        >
+        {to.length === 0 && <span className="type-caption">Add a recipient</span>}
+        <span className="ml-auto type-caption" data-testid="save-state" aria-live="polite">
           {SAVE_LABEL[saveState]}
         </span>
       </div>
@@ -999,7 +983,7 @@ function MarkdownEditor({
         <div className="min-h-6" data-testid="vim-mode-slot">
           {!disabled && focused && mode !== '' && (
             <span
-              className="block px-2 py-1 text-xs text-muted-foreground"
+              className="block px-2 py-1 type-caption"
               aria-live="polite"
               data-testid="vim-mode"
             >

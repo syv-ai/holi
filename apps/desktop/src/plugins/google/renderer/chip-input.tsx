@@ -21,6 +21,15 @@ export interface ChipInputProps {
   disabled?: boolean
   /** Resets native-field mode when its account, draft or overlay context changes. */
   vimIdentity?: string
+  /** The text field's id, for a label that names it. */
+  id?: string
+  /** What is typed and not yet a chip: a form whose action depends on there
+   *  being recipients counts it too. */
+  onTextChange?: (text: string) => void
+  /** Controlled uncommitted text, for a draft that outlives this field. */
+  text?: string
+  /** Its box in the caller's layout: `flex-1` to fill a field. */
+  className?: string
 }
 
 /**
@@ -59,8 +68,17 @@ export function ChipInput({
   label,
   disabled = false,
   vimIdentity = label,
+  id,
+  onTextChange,
+  text: controlledText,
+  className,
 }: ChipInputProps): React.JSX.Element {
-  const [text, setText] = React.useState('')
+  const [localText, setText] = React.useState('')
+  const text = controlledText ?? localText
+  const changeText = (next: string): void => {
+    if (controlledText === undefined) setText(next)
+    onTextChange?.(next)
+  }
   const vim = useVimField(vimIdentity, text)
   const [invalid, setInvalid] = React.useState(false)
   const [active, setActive] = React.useState(0)
@@ -78,7 +96,7 @@ export function ChipInput({
 
   const add = (address: ChipAddress): void => {
     if (!has(value, address.email)) onChange([...value, address])
-    setText('')
+    changeText('')
     setInvalid(false)
     setActive(0)
   }
@@ -146,12 +164,12 @@ export function ChipInput({
     }
 
     if (added.length > 0) onChange([...value, ...added])
-    setText(leftover.join(', '))
+    changeText(leftover.join(', '))
     setInvalid(false)
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className={cn('flex flex-wrap items-center gap-1', className)}>
       {value.map((address) => (
         <span
           key={address.email}
@@ -180,7 +198,7 @@ export function ChipInput({
 
       <div className="relative min-w-40 flex-1">
         <InputGroupInput
-          id={inputId}
+          id={id ?? inputId}
           disabled={disabled}
           aria-label={label}
           aria-invalid={invalid}
@@ -190,7 +208,7 @@ export function ChipInput({
           value={text}
           className={cn('w-full', invalid && 'text-destructive')}
           onChange={(event) => {
-            setText(event.target.value)
+            changeText(event.target.value)
             setInvalid(false)
             setActive(0)
           }}
@@ -233,7 +251,7 @@ export function ChipInput({
                 >
                   <span className="flex flex-col items-start">
                     <span>{person.name}</span>
-                    <span className="text-xs text-muted-foreground">{person.email}</span>
+                    <span className="type-caption">{person.email}</span>
                   </span>
                 </Button>
               </li>

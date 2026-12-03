@@ -19,10 +19,12 @@ import { EMPTY_PLANNING_FILTER, groupByStatus, matchesPlanningFilter } from '@/l
 import { nowAtom, todayAtom } from '@/state/clock'
 import { memberLoginsAtom } from '@/state/members'
 import {
+  boardColumnsAtom,
   planningFilterAtom,
   planningLayoutAtom,
   planningSortAtom,
   statusesAtom,
+  toggleBoardColumnAtom,
 } from '@/state/planning'
 import { createTaskAtom, setTaskStatusAtom, taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotLoadedAtom } from '@/state/vaults'
@@ -38,6 +40,7 @@ import { usePlanningBoardDrag } from './use-planning-board-drag'
 import { PlanningVisibilityContext } from './planning-visibility'
 import { PanelBody } from './panel-body'
 import { PlanningToolbar } from './planning-toolbar'
+import { useTaskMenu } from './use-task-menu'
 
 function PlanningViewContent({
   onOpenTask,
@@ -54,6 +57,8 @@ function PlanningViewContent({
   const taskMap = useAtomValue(tasksAtom)
   const loaded = useAtomValue(snapshotLoadedAtom)
   const statuses = useAtomValue(statusesAtom)
+  const columns = useAtomValue(boardColumnsAtom)
+  const toggleColumn = useSetAtom(toggleBoardColumnAtom)
   const people = useAtomValue(memberLoginsAtom)
   const tags = useAtomValue(taskTagsAtom)
   const now = useAtomValue(nowAtom)
@@ -99,6 +104,7 @@ function PlanningViewContent({
   }
 
   const openNewTask = (status = openingStatus(statuses).id) => setNewTask({ status })
+  const menu = useTaskMenu({ statuses, people, today, onOpenTask, onMove: moveTo })
 
   const noTasks = loaded && tasks.length === 0
   /** Tasks exist, but the search and filters hide every one. */
@@ -115,6 +121,11 @@ function PlanningViewContent({
       tags={tags}
       onNewTask={() => openNewTask()}
       extra={extra}
+      columns={{
+        statuses,
+        shown: columns.map((status) => status.id),
+        onToggle: toggleColumn,
+      }}
     />
   )
 
@@ -159,7 +170,7 @@ function PlanningViewContent({
     ) : layout === 'board' ? (
       <>
         {toolbar()}
-        <PanelBody>
+        <PanelBody flush="bottom">
           {notices}
           {!loaded ? (
             <TasksSkeleton variant="board" />
@@ -169,9 +180,10 @@ function PlanningViewContent({
             nothingMatches
           ) : !visible ? null : (
             <KanbanBoard
-              statuses={statuses}
+              statuses={columns}
               {...board}
-              context={{ today, isOverdue: overdue, onOpenTask }}
+              context={{ today, isOverdue: overdue, onOpenTask, actions: menu.actions }}
+              onClear={menu.clear}
               onAddTask={addTask}
               inlineAddState={inlineAddState}
               onInlineAddStateChange={(status, state) =>
@@ -212,6 +224,7 @@ function PlanningViewContent({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-planning-view>
       {body}
+      {menu.dialogs}
 
       <NewTaskDialog
         open={newTask !== null}

@@ -274,7 +274,7 @@ function SyncItems() {
         {view.problem === null ? null : <span className="max-w-48 truncate">{label.text}</span>}
       </StatusBarItem>
       {info.lastSyncAt === null ? null : (
-        <span className="text-muted-foreground hidden px-1 text-xs @2xl/status:inline">
+        <span className="type-caption hidden px-1 @2xl/status:inline">
           {syncedAgo(info.lastSyncAt, now)}
         </span>
       )}
@@ -339,7 +339,7 @@ export function StatusBar() {
     <footer
       data-slot="app-chrome"
       aria-label="Status bar"
-      className="@container/status text-muted-foreground flex h-6 shrink-0 items-center gap-1 overflow-hidden border-t px-1 text-xs"
+      className="@container/status type-caption flex h-6 shrink-0 items-center gap-1 overflow-hidden border-t px-1"
     >
       <SyncItems />
       {left.map(({ key, Component }) => (

@@ -2,7 +2,14 @@ import { atom, type createStore } from 'jotai'
 import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 import { atomWithStorage } from 'jotai/utils'
 import { toast } from 'sonner'
-import { GITKEEP, type VaultEntry, type VaultSnapshot, emptyVaultSnapshot } from '@holi/shared'
+import {
+  GITKEEP,
+  type VaultEntry,
+  type VaultSnapshot,
+  emptyVaultSnapshot,
+  keptInVaultPath,
+  numberedPath,
+} from '@holi/shared'
 import type { SyncState } from '../../../main/vault/active-vault'
 import type { HeldBackFile } from '../../../main/vault/large-files'
 import type { RendererPlugin } from '@/state/plugin-types'
@@ -146,6 +153,10 @@ export interface HistoryEpochs {
 }
 
 export const historyEpochsAtom = atom<HistoryEpochs>({ all: 0, byPath: {} })
+
+/** How often GitHub has named more of the open vault's commit authors
+ *  (`vault:authors`): the activity feed reads again on a change. */
+export const commitAuthorsEpochAtom = atom(0)
 
 /**
  * Bumps the epochs for one `onCommitted` push.
@@ -400,6 +411,9 @@ export function subscribeToVault(
     if (store.get(activeRemoteAtom) === remote)
       store.set(historyEpochsAtom, (e) => bumpHistoryEpochs(e, paths))
   })
+  const offCommitAuthors = window.holi.vault.onCommitAuthors(({ remote }) => {
+    if (store.get(activeRemoteAtom) === remote) store.set(commitAuthorsEpochAtom, (n) => n + 1)
+  })
   // Main asks for a path in a tab: a clicked reminder's task, `holi docs open`,
   // a Holi link. Cross-vault, the switch runs here, not in main, so
   // `activeRemoteAtom` stays truthful; the path opens once the new vault's
@@ -553,6 +567,7 @@ export function subscribeToVault(
     offSync()
     offHeldBack()
     offCommitted()
+    offCommitAuthors()
     offReminder()
     offNavigation()
     offLocate()
@@ -751,6 +766,37 @@ export const moveNotesAtom = atom(
     } finally {
       release()
     }
+  },
+)
+
+/**
+ * Keep in vault: rename a local file without its `.local.` marker
+ * (`keptInVaultPath`), so the next autosave commits it, its open tabs
+ * following as for any move. A name the vault already uses, in any case,
+ * gets a number (`report 2.pdf`) rather than replacing it. Nothing happens
+ * to a file whose marker is not what keeps it local.
+ */
+export const keepInVaultAtom = atom(
+  null,
+  async (get, set, path: string, expectedRemote?: string) => {
+    if (expectedRemote !== undefined && get(activeRemoteAtom) !== expectedRemote) return
+    const kept = keptInVaultPath(path)
+    if (kept === null) return
+    const snapshot = get(snapshotAtom)
+    const taken = new Set(
+      [
+        ...snapshot.docs.map((doc) => doc.path),
+        ...snapshot.files.map((file) => file.path),
+        ...Object.values(snapshot.claimed).flatMap((claim) => claim.items.map((item) => item.path)),
+        ...snapshot.dirs,
+      ].map((known) => known.toLowerCase()),
+    )
+    let n = 1
+    while (taken.has(numberedPath(kept, n).toLowerCase())) n++
+    await set(moveNotesAtom, {
+      moves: [{ from: path, to: numberedPath(kept, n) }],
+      expectedRemote,
+    })
   },
 )
 

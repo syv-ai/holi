@@ -85,30 +85,35 @@ const EVENT_CALENDAR_FADE_TRUNCATE =
   "w-full truncate @max-[10rem]:text-clip @max-[10rem]:[mask-image:linear-gradient(to_right,#000_calc(100%-0.75rem),transparent)] @max-[10rem]:rtl:[mask-image:linear-gradient(to_left,#000_calc(100%-0.75rem),transparent)]"
 
 /**
- * The drag-to-create selection, shared by every view: a dashed primary
- * outline over a faint wash with the range printed inside. `box` is the timed
- * grid's single minute-positioned rectangle; `segment` is one day-cell slice
- * of a multi-cell draft, with side borders and rounding only on the run's two
- * ends so it reads as one dashed box rather than a row of them.
+ * The drag-to-create selection, shared by every view, with the range printed
+ * inside. `box` is the timed grid's single minute-positioned rectangle;
+ * `segment` is one day-cell slice of a multi-cell draft, rounded only on the
+ * run's two ends so it reads as one box rather than a row of them.
+ *
+ * Holi: a clear brand-tinted fill and no outline (colour, not borders; see
+ * docs/ui-system.md), where upstream draws a dashed outline over a faint
+ * wash. `hover` is Holi's too: the slot a click would create, fainter.
  */
 const EVENT_CALENDAR_SLOT_DRAFT = {
-  box: "rounded-sm border border-dashed border-primary/40 bg-primary/5",
-  segment: "border-y border-dashed border-primary/40",
-  segmentStart: "rounded-s-sm border-s",
-  segmentEnd: "rounded-e-sm border-e",
+  box: "rounded-sm bg-primary/25",
+  segment: "",
+  segmentStart: "rounded-s-sm",
+  segmentEnd: "rounded-e-sm",
   /**
-   * The wash for segmented views, on the CELL not the dashed overlay: the
-   * overlay stacks above the chips, so tinting it would wash them instead.
+   * The wash for segmented views, on the CELL not the overlay: the overlay
+   * stacks above the chips, so tinting it would wash them instead.
    */
-  surface: "bg-primary/5",
+  surface: "bg-primary/20",
+  hover: "rounded-sm bg-primary/10",
   /**
    * The range readout. `leading-none` is load-bearing: the shortest timed
    * draft is one snap interval tall (16px at the default 15-minute snap and
    * 4rem hour height), and looser leading renders ~18px, clipped by the
    * draft's own overflow-hidden.
    */
+  // Holi: foreground text, never brand text on its own brand tint.
   label:
-    "text-primary truncate px-1 py-0.5 text-[0.6875rem] leading-none font-medium",
+    "text-foreground truncate px-1 py-0.5 text-[0.6875rem] leading-none font-medium",
 } as const
 
 interface EventCalendarChipContextValue<TData = unknown> {

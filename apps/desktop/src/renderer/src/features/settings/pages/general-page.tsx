@@ -20,6 +20,7 @@ import { Switch } from '@/components/ui/switch'
 import { useVaultSettings } from '../use-vault-settings'
 import { SettingsGroup, SettingsFieldRow, SettingsRowsLoading } from '../settings-kit'
 import { AgentsCard } from './agents-card'
+import { FrontPageRows } from './front-page-rows'
 import { openExternal } from '@/lib/open-external'
 import { useSettingsVisible } from '../settings-visibility'
 
@@ -47,7 +48,7 @@ function RepoSizeRow({ remote }: { remote: string }) {
       description={`GitHub recommends keeping a repository under ${formatRepoSize(REPO_SIZE_LIMIT_KB)}. It updates the size on its own schedule.`}
     >
       {sizeKb === null || percent === null ? (
-        <span className="text-muted-foreground text-sm">Asking GitHub…</span>
+        <span className="type-label">Asking GitHub…</span>
       ) : (
         <div className="flex w-full max-w-56 flex-col items-end gap-1.5">
           <div className="flex items-center gap-2">
@@ -55,7 +56,7 @@ function RepoSizeRow({ remote }: { remote: string }) {
             {percent >= 60 ? (
               <Badge variant={percent >= 90 ? 'destructive' : 'warning'}>{percent}%</Badge>
             ) : (
-              <span className="text-muted-foreground text-xs tabular-nums">{percent}%</span>
+              <span className="type-caption tabular-nums">{percent}%</span>
             )}
           </div>
           <Progress
@@ -147,6 +148,16 @@ export function GeneralPage() {
             Trust and sign in
           </Button>
         </SettingsFieldRow>
+      </SettingsGroup>
+      <SettingsGroup
+        title="Front page"
+        description="What this vault opens on: a note, a file, the daily note, the board or an app."
+      >
+        {resolved === null ? (
+          <SettingsRowsLoading rows={2} label="Reading the settings" />
+        ) : (
+          <FrontPageRows layers={resolved.frontPage} write={write} />
+        )}
       </SettingsGroup>
       <AgentsCard />
       <SettingsGroup

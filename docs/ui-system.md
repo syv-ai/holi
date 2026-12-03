@@ -18,7 +18,9 @@ design system on top of the stock one.
   never wrapped to give them a second look.
 - **A caller places a component and picks its `variant` and `size`.** It never sets height,
   radius, padding, shadow or motion on one. A look the component lacks is a variant or size added
-  to its file in `components/ui`, so every caller gets it.
+  to its file in `components/ui`, so every caller gets it: `InputGroup size="wrap"` grows with a
+  row of chips (the calendar's guests), and the event calendar's create selection is a brand fill
+  with no outline, as is its fainter hover mark on empty time.
 - **Composites** (`composites/`) are Holi's reusable pieces, built only from `components/*`:
   `icon-button`, `confirm-dialog`, `empty-state`, `setting-card`, `pane-toolbar`, `panel-header`,
   `drawer-shell`, `section-label`, `person-avatar`, `find-bar`, `vault-breadcrumb`, `save-status`. One concept, one file; see
@@ -33,6 +35,8 @@ design system on top of the stock one.
   - upward imports and plugins reaching into core;
   - a `title=` tooltip on a DOM element (use `Tooltip`);
   - type under the floor: an arbitrary `text-[…]` below 12px;
+  - hand-assembled type, a role's size beside its ink (`text-xs text-muted-foreground`), and an
+    opacity fade on a text colour (`text-foreground/70`);
   - arbitrary colour literals (`bg-[#…]`, `text-[oklch(…)]`) and palette classes outside the
     categorical allow-list;
   - motion numbers at a call site: `duration-[…]`, `ease-[…]`, `delay-[…]`, `animate-[…]`, any
@@ -83,10 +87,16 @@ colour together: `type-title` (a view's or dialog's name), `type-heading` (a sec
 takes it as `variant="eyebrow"`), `type-body`, `type-label`
 (secondary text in a row, a field's label) and `type-caption` (meta: a time, a size). Hand-assembling
 `text-xs font-medium text-muted-foreground` is how the app came to have a dozen near-identical
-captions. Exceptions, each with its reason:
+captions, and the lint gate rejects it. A weight beside a role is emphasis (`type-body
+font-medium`, a row's name). Every ink tier is a token: text is never faded with an opacity
+(`text-foreground/70`). Exceptions, each with its reason:
 
 1. Stock `components/ui` files keep upstream's classes, so a re-install stays a clean diff.
 2. A role's colour yields to a parent that colours its row (destructive, selected, disabled).
+3. Text that takes its colour from its control (a button's label, avatar initials) sets a size
+   and weight without a role, since a role's ink would override the control's.
+4. Display text above the scale (`text-xl` and up: a page's hero, a large figure) and chrome rows
+   (`text-nav`) are not roles.
 
 ### Colour
 
@@ -148,6 +158,9 @@ would only fight them.
 - **A rail icon** (`SidebarMenuButton size="rail"`) is muted at rest and, under the pointer, grows
   a little and brightens (`motion-respond`, transform and colour), settling back on leave. Its count
   (`SidebarMenuBadge placement="rail"`) sits on the icon's top-right corner in the brand's fill.
+- **A menu's one call to act** is `DropdownMenuItem variant="primary"`, filled in the brand and
+  first in the menu (Restart to update in the account menu). One per menu, and only while it
+  waits on a click; every other item stays plain.
 - **File icons are VS Code's.** `FileType` (`components/ui/file-type.tsx`) draws Material Icon
   Theme's icon for a type by default (`variant="icon"`, the icons in `file-type-icons.ts`), the
   set a vault's developers know from their editor, and a folder (`open` or shut) comes from the
@@ -171,9 +184,11 @@ would only fight them.
     from their trigger, a dialog grows from its centre, and its backdrop fades, and a view's headline rises into place
     (`motion-in-rise`; its fade alone under reduced motion). A view paged sideways comes in from
     the side it was paged towards (`motion-in-from-end`, `motion-in-from-start`; their fade alone
-    under reduced motion), as the Calendar does on a swipe. An animation, not a transition,
-    because Radix `Presence` waits for `animationend`. One exception is a transition, so a second
-    press mid-way reverses from where it is: a drawer's width.
+    under reduced motion), as the Calendar does on a swipe, once the next period is drawn so
+    the slide never plays on the old one. An animation, not a transition,
+    because Radix `Presence` waits for `animationend`. Two exceptions are transitions, so a second
+    press mid-way reverses from where it is: a drawer's width, and a field that grows to its
+    wrapped text (`motion-grow`, Mail's search).
   - **K, acknowledge**: one beat, once, for an act the user committed (`motion-ack-bloom|tick|flash|nudge`
     through `hooks/use-ack.ts`). Never blocks or queues; a repeat replays.
   - **F, in flight**: the only loops (`motion-pulse`, `motion-shimmer`, `motion-orbit`), bound to a
@@ -246,6 +261,8 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
 ### States
 
 Every region that loads has all three, in the region, not as an overlay: loading (`Skeleton` rows the height of the real rows, `role="status"`), empty (`composites/empty-state`: a muted icon, one sentence, at most one action, saying why it is empty), and error (inline, where the data would be, `role="alert"`, with Retry; the user's place is kept).
+
+That inline error is for a region with nothing else to show. Any other failure (an action that did not land, a refresh, a part of a view that did load) is an error toast, never a box printed where it failed: such a box pushes the content and cannot be dismissed. The control that failed may keep the failure as a destructive icon, with the message in its tooltip, until it next succeeds (Mail's Catch me up does).
 
 ## Drawers
 

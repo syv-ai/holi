@@ -11,12 +11,14 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
+import { toast } from 'sonner'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
   cn,
   openDocumentAtom,
+  openExternal,
   openSettingsSectionAtom,
   useAgentService,
   useCapabilityAvailability,
@@ -33,18 +35,22 @@ import {
 import type { ComposeIntent } from '../compose-intent'
 import { MailComposer, type MailComposerHandle } from '../mail-composer'
 import { ComposeSessionGate } from '../compose-session'
-import { buildSummarizePrompt } from '../summarize-prompt'
+import { buildPersonPrompt, buildSummarizePrompt } from '../summarize-prompt'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { googleCap } from '../google-cap'
 import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import { MailAccountPending } from '../mail-account-pending'
 import { AppHeader, type ThreadCommands } from './mail-header'
-import { AppSidebar } from './mail-sidebar'
+import { MailColumns } from './mail-sidebar'
 import { MailList } from './mail-list'
-import { MailReader } from './mail-reader'
+import { MailReader, type AddressActions } from './mail-reader'
+import type { CatchUpControl } from './catch-up-button'
+import type { ThreadActions } from '../thread-menu'
+import { useErrorToast } from '../use-error-toast'
 import { NavUser } from './nav-user'
 import { replyTarget, useMail, type DraftSummary } from './use-mail'
 import { consumeMailNavigationAtom, mailNavigationRequestAtom } from '../mail-navigation'
+import { requestNewEventAtom } from '../new-event-request'
 
 /** The block's provider is only context here: its open state, keyboard
  *  shortcut and cookie belong to Holi's own sidebar, so this one never
@@ -87,20 +93,28 @@ export function MailShell({
     setCatchUpError(null)
   }, [remote, remoteRevision, currentSub])
 
+  const sharedError =
+    catchUpState?.kind === 'uncertain'
+      ? [catchUpState.error, catchUpState.recoveryError].filter(Boolean).join(' ')
+      : catchUpState?.kind === 'failed' && catchUpState.revision === remoteRevision
+        ? catchUpState.error
+        : null
+  const shownCatchUpError =
+    catchUpState?.kind === 'uncertain' ? sharedError : (catchUpError ?? sharedError)
+  const showCatchUpError = useErrorToast('mail-catch-up', shownCatchUpError)
+
+  /** A second click on the same refusal changes no state, but should still
+   *  say why. */
+  const refuseCatchUp = (message: string) => {
+    if (message === shownCatchUpError) showCatchUpError()
+    else setCatchUpError(message)
+  }
   const catchUp = () => {
     if (catchUpState !== undefined && catchUpState.kind !== 'failed') return
-    if (login === null) {
-      setCatchUpError('Sign in to GitHub to catch up on tasks assigned to you.')
-      return
-    }
-    if (agent === null) {
-      setCatchUpError('No agent is running in this vault.')
-      return
-    }
-    if (remote === null) {
-      setCatchUpError('Open a vault to start a catch-up conversation.')
-      return
-    }
+    if (login === null)
+      return refuseCatchUp('Sign in to GitHub to catch up on tasks assigned to you.')
+    if (agent === null) return refuseCatchUp('No agent is running in this vault.')
+    if (remote === null) return refuseCatchUp('Open a vault to start a catch-up conversation.')
     const origin = remote
     const originRevision = store.get(activeRemoteRevisionValueAtom)
     const admissionId = beginMailCatchUp(store, origin)
@@ -183,12 +197,17 @@ export function MailShell({
     if (remote === null || catchUpState?.kind !== 'uncertain') return
     void confirmMailCatchUpCleanup(store, remote, catchUpState.id, recoveryIsCurrent())
   }
-  const sharedError =
-    catchUpState?.kind === 'uncertain'
-      ? [catchUpState.error, catchUpState.recoveryError].filter(Boolean).join(' ')
-      : catchUpState?.kind === 'failed' && catchUpState.revision === remoteRevision
-        ? catchUpState.error
-        : null
+  const catchUpControl: CatchUpControl = {
+    pending: catchUpState?.kind === 'pending',
+    error: shownCatchUpError,
+    retryable: catchUpState?.kind !== 'uncertain',
+    recovery: catchUpState?.kind === 'uncertain' && catchUpState.sessionId !== null,
+    cleanupPending: catchUpState?.kind === 'uncertain' && catchUpState.confirmation !== undefined,
+    cleanupFailed: catchUpState?.kind === 'uncertain' && catchUpState.recoveryError !== undefined,
+    start: catchUp,
+    openSurvivor: recoverCatchUp,
+    stopSurvivor: confirmCleanup,
+  }
 
   if (remote !== null && account === undefined)
     return <MailAccountPending readError={readError} onRetry={refresh} className={className} />
@@ -199,21 +218,7 @@ export function MailShell({
       account={currentSub}
       className={className}
       visible={visible}
-      catchUpPending={catchUpState?.kind === 'pending'}
-      catchUpError={
-        catchUpState?.kind === 'uncertain' ? sharedError : (catchUpError ?? sharedError)
-      }
-      catchUpRetryable={catchUpState?.kind !== 'uncertain'}
-      catchUpRecovery={catchUpState?.kind === 'uncertain' && catchUpState.sessionId !== null}
-      onCatchUp={catchUp}
-      onCatchUpRecovery={recoverCatchUp}
-      catchUpCleanupPending={
-        catchUpState?.kind === 'uncertain' && catchUpState.confirmation !== undefined
-      }
-      catchUpCleanupFailed={
-        catchUpState?.kind === 'uncertain' && catchUpState.recoveryError !== undefined
-      }
-      onCatchUpCleanup={confirmCleanup}
+      catchUp={catchUpControl}
     />
   )
 }
@@ -222,28 +227,12 @@ function MailAccountShell({
   account,
   className,
   visible,
-  catchUpPending,
-  catchUpError,
-  catchUpRetryable,
-  catchUpRecovery,
-  onCatchUp,
-  onCatchUpRecovery,
-  catchUpCleanupPending,
-  catchUpCleanupFailed,
-  onCatchUpCleanup,
+  catchUp,
 }: {
   account: string | null
   className?: string
   visible: boolean
-  catchUpPending: boolean
-  catchUpError: string | null
-  catchUpRetryable: boolean
-  catchUpRecovery: boolean
-  onCatchUp: () => void
-  onCatchUpRecovery: () => void
-  catchUpCleanupPending: boolean
-  catchUpCleanupFailed: boolean
-  onCatchUpCleanup: () => void
+  catchUp: CatchUpControl
 }) {
   const { currentSub } = useGoogleAccount()
   const mail = useMail(account, visible)
@@ -263,7 +252,6 @@ function MailAccountShell({
   const sequenceRef = useRef(0)
   const liveContext = useRef({ remote, account: currentSub, selectedThread: mail.openId })
   liveContext.current = { remote, account: currentSub, selectedThread: mail.openId }
-  const [expanded, setExpanded] = useState(true)
   /** Exactly one active composition, whether standalone or attached to a thread. */
   const [composition, setComposition] = useState<{
     intent: ComposeIntent
@@ -276,6 +264,7 @@ function MailAccountShell({
   const mailNavigation = useAtomValue(mailNavigationRequestAtom)
   const consumeMailNavigation = useSetAtom(consumeMailNavigationAtom)
   const handledMailNavigation = useRef(0)
+  const requestNewEvent = useSetAtom(requestNewEventAtom)
 
   const openConnections = () => openSettingsSection('connections')
   const thread = mail.reader.kind === 'ready' ? mail.reader.thread : null
@@ -460,16 +449,54 @@ function MailAccountShell({
       ? null
       : () => {
           const row = thread ?? mail.openRow
-          if (row === null || remote === null) return
-          void tasksCreateCap
-            .create(remote, {
-              title: row.subject,
-              folder: '',
-              description: `[${row.subject}](${row.webUrl})\n`,
-            })
-            .then(({ path }) => openNote(path))
-            .catch(() => mail.reportError('Could not make a task from this thread.'))
+          if (row !== null) linkThreadToTask(row)
         },
+  }
+
+  /** What a row's context menu does, through the same paths as the reader's
+   *  bar and the row's own star. */
+  const threadActions: ThreadActions = {
+    setRead: (id, read) => void mail.setRead(id, read),
+    toggleStar: (id, starred) => mail.activateMarker(id, starred),
+    archive: (id) => void guardedMail.removeThreads([id], 'archive'),
+    trash: (id) => void guardedMail.removeThreads([id], 'trash'),
+    linkToTask: linkThreadToTask,
+    canLinkToTask,
+    openExternal,
+  }
+
+  /** What an address in an open message offers (its menu in the reader). */
+  const addressActions: AddressActions = {
+    compose: (address) => beginComposition({ kind: 'new', to: [address] }),
+    filter: (email) => guardedMail.search(`from:${email} OR to:${email}`),
+    newEvent: (guest) => {
+      if (remote !== null) requestNewEvent({ remote, sub: currentSub, guest })
+    },
+    startSession:
+      agent === null
+        ? null
+        : (address) =>
+            void agent
+              .start({
+                name: address.name !== '' ? address.name : address.email,
+                prompt: buildPersonPrompt(address),
+              })
+              .then((result) => {
+                if (!result.ok) toast.error(result.message)
+              })
+              .catch(() => toast.error('Could not start a session.')),
+  }
+
+  function linkThreadToTask(row: { subject: string; webUrl: string }) {
+    if (remote === null) return
+    void tasksCreateCap
+      .create(remote, {
+        title: row.subject,
+        folder: '',
+        description: `[${row.subject}](${row.webUrl})\n`,
+      })
+      .then(({ path }) => openNote(path))
+      .catch(() => mail.reportError('Could not make a task from this thread.'))
   }
 
   const finishComposition = (identity: object, reloadThread: boolean) => {
@@ -526,49 +553,38 @@ function MailAccountShell({
       inert={!visible}
       style={
         {
-          '--sidebar-width': '440px',
           '--header-height': '50px',
           '--sidebar-accent': 'color-mix(in oklab, var(--color-primary) 5%, transparent)',
           '--sidebar-accent-foreground': 'var(--color-primary)',
         } as CSSProperties
       }
     >
-      {/* The list column, with the account and the mailbox menu atop it */}
-      <AppSidebar
-        expanded={expanded}
-        onToggle={() => setExpanded((value) => !value)}
-        visible={visible}
+      {/* The list column, with the account and the mailbox menu atop it, and
+          the reader beside it. No fill of their own: the window's surface
+          shows through. */}
+      <MailColumns
+        list={
+          <MailList
+            mail={guardedMail}
+            account={<NavUser onManage={openConnections} visible={visible} />}
+            onSelectFolder={(folder) => {
+              void navigate(() => mail.setFolder(folder))
+            }}
+            onSelectTab={(folder, unreadOnly) => {
+              void navigate(() => {
+                mail.setFolder(folder)
+                mail.setUnreadOnly(unreadOnly)
+              })
+            }}
+            onCompose={() => startCompose()}
+            onOpenDraft={openDraft}
+            onOpenConnections={openConnections}
+            catchUp={catchUp}
+            threadActions={threadActions}
+            visible={visible}
+          />
+        }
       >
-        <MailList
-          mail={guardedMail}
-          account={<NavUser onManage={openConnections} visible={visible} />}
-          onSelectFolder={(folder) => {
-            void navigate(() => mail.setFolder(folder))
-          }}
-          onSelectTab={(folder, unreadOnly) => {
-            void navigate(() => {
-              mail.setFolder(folder)
-              mail.setUnreadOnly(unreadOnly)
-            })
-          }}
-          onCompose={() => startCompose()}
-          onOpenDraft={openDraft}
-          onOpenConnections={openConnections}
-          onCatchUp={onCatchUp}
-          catchUpPending={catchUpPending}
-          catchUpError={catchUpError}
-          catchUpRetryable={catchUpRetryable}
-          catchUpRecovery={catchUpRecovery}
-          onCatchUpRecovery={onCatchUpRecovery}
-          catchUpCleanupPending={catchUpCleanupPending}
-          catchUpCleanupFailed={catchUpCleanupFailed}
-          onCatchUpCleanup={onCatchUpCleanup}
-          visible={visible}
-        />
-      </AppSidebar>
-
-      {/* No fill of its own: the window's surface shows through. */}
-      <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader
           mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
           commands={commands}
@@ -581,8 +597,9 @@ function MailAccountShell({
           standaloneComposer={standaloneComposer}
           visible={visible}
           accountSub={currentSub}
+          addressActions={addressActions}
         />
-      </div>
+      </MailColumns>
     </SidebarProvider>
   )
 }

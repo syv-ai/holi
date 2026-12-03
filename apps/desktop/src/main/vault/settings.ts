@@ -92,6 +92,11 @@ async function mergeIntoNow(
   // document, so a key it is not handed disappears, including `reminders`,
   // machine state this module knows nothing about.
   const next: Record<string, unknown> = { ...existing, ...patch }
+  // A `null` answer unsets: the key leaves this file, and the other file's
+  // answer, or the default, is in force again (a front page's Reset).
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete next[key]
+  }
 
   // Per transform, so a patch answering one does not silently disable the rest.
   if (patch.hooks !== undefined) {

@@ -52,12 +52,18 @@ import {
   VideoIcon,
   XIcon,
 } from 'lucide-react'
+import { InputGroup } from '@/components/ui/input-group'
+import { toast } from 'sonner'
 import type { GoogleEventData } from '../calendar-data'
+import { ChipInput } from '../chip-input'
 import { descriptionHtml } from '../event-description'
+import { googleCap } from '../google-cap'
+import type { MailAddress } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
 import { dayMonth, longDay, timeOf, type TimeFormat } from './calendar-format'
 import { useTimeFormat } from './calendar-settings'
-import { CalendarDot, DateField, TimeSelect } from './event-fields'
+import { CalendarDot, DateField, LocationField, TimeSelect } from './event-fields'
+import { useRememberedLocations } from './remembered-locations'
 import { EventAttachments } from './event-attachments'
 
 /** The edit buffer. Dates are "yyyy-MM-dd", times are "HH:mm". */
@@ -97,8 +103,29 @@ export interface EventCardAnchor {
 }
 
 export interface MeetingFormDraft {
-  guests: string
+  guests: MailAddress[]
+  guestText?: string
   meet: boolean
+}
+
+/** The account's address book, for guest completion. It fails quietly, as
+ *  Mail's does: an address can still be typed in full. */
+function useContacts(remote: string | null): MailAddress[] {
+  const [contacts, setContacts] = useState<MailAddress[]>([])
+  useEffect(() => {
+    if (remote === null) return
+    let live = true
+    googleCap.contacts(remote).then(
+      (list) => {
+        if (live) setContacts(list)
+      },
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [remote])
+  return contacts
 }
 
 interface EventCardProps {
@@ -107,9 +134,12 @@ interface EventCardProps {
   meetingDraft: MeetingFormDraft
   onMeetingDraftChange: (draft: MeetingFormDraft) => void
   onCreated: () => void
+  /** Places on the events already loaded, offered after the remembered ones. */
+  seenLocations?: readonly string[]
+  onInitialOptions?: (identity: number, hasRecovery: boolean) => void
+  onRecoveryFinished?: (identity: number) => void
   state: EventCardState | null
   anchor: EventCardAnchor | null
-  error: string | null
   saving: boolean
   /** Offered only in a vault that runs tasks. */
   canCreateTask: boolean
@@ -124,6 +154,8 @@ interface EventCardProps {
 }
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
+
+const NO_PLACES: readonly string[] = []
 
 /** ReUI inline dot separator between two rendered segments. */
 function Dot() {
@@ -200,7 +232,7 @@ function WhenDetail({ draft }: { draft: EventDraft }) {
           </>
         )}
       </div>
-      <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 text-xs">
+      <div className="type-caption mt-1 flex flex-wrap items-center gap-x-1.5">
         <span>{draft.allDay ? 'All day' : durationLabel(draft)}</span>
         {draft.allDay && days > 1 && (
           <>
@@ -225,9 +257,11 @@ export function EventCard({
   meetingDraft,
   onMeetingDraftChange,
   onCreated,
+  seenLocations = NO_PLACES,
+  onInitialOptions,
+  onRecoveryFinished,
   state,
   anchor,
-  error,
   saving,
   canCreateTask,
   onOpenChange,
@@ -271,8 +305,11 @@ export function EventCard({
         <PopoverContent
           size="calendar"
           variant="flush"
-          align="start"
-          side={anchor && anchor.rect.y > window.innerHeight / 2 ? 'top' : 'bottom'}
+          // Beside what it is about, as a calendar's card is: the full height
+          // of the window is its own, so the form fits without scrolling, and
+          // the slot or event it came from stays in view.
+          align="center"
+          side={anchor.rect.x > window.innerWidth / 2 ? 'left' : 'right'}
           aria-label={label || 'Event details'}
           aria-busy={saving}
           onOpenAutoFocus={(event) => {
@@ -287,6 +324,14 @@ export function EventCard({
             else escapeClose.current = true
           }}
           onCloseAutoFocus={(event) => {
+            // A queued card may already be open when the old focus scope settles.
+            if (
+              activeCardIdentity.current !== null &&
+              activeCardIdentity.current !== state.identity
+            ) {
+              event.preventDefault()
+              return
+            }
             const origin = anchor.element
             const target =
               origin?.isConnected &&
@@ -313,13 +358,15 @@ export function EventCard({
               key={`${meetingIdentity?.remote}:${meetingIdentity?.sub}:${state.identity}`}
               identity={state.mode === 'create' ? meetingIdentity : null}
               onCreated={onCreated}
+              seenLocations={seenLocations}
+              onInitialOptions={(hasRecovery) => onInitialOptions?.(state.identity, hasRecovery)}
+              onRecoveryFinished={() => onRecoveryFinished?.(state.identity)}
               onOpenExternal={onOpenExternal}
               draft={state.draft}
               onDraftChange={onDraftChange}
               meetingDraft={meetingDraft}
               onMeetingDraftChange={onMeetingDraftChange}
               mode={state.mode as 'edit' | 'create'}
-              error={error}
               saving={saving}
               onSave={async (draft) => {
                 successfulAction.current = false
@@ -338,7 +385,6 @@ export function EventCard({
             <EventView
               draft={state.draft}
               attachmentContext={attachmentContext}
-              error={error}
               canCreateTask={canCreateTask}
               saving={saving}
               onEdit={onEdit}
@@ -390,7 +436,6 @@ function DetailRow({ icon, children }: { icon: React.ReactNode; children: React.
 function EventView({
   draft,
   attachmentContext,
-  error,
   canCreateTask,
   saving,
   onEdit,
@@ -401,7 +446,6 @@ function EventView({
 }: {
   draft: EventDraft
   attachmentContext: EventCardProps['attachmentContext']
-  error: string | null
   canCreateTask: boolean
   saving: boolean
   onEdit: () => void
@@ -420,7 +464,7 @@ function EventView({
         <PopoverTitle
           data-event-card-focus
           tabIndex={-1}
-          className="min-w-0 shrink truncate text-lg leading-tight font-semibold"
+          className="min-w-0 shrink truncate type-title leading-tight"
         >
           {draft.title}
         </PopoverTitle>
@@ -474,9 +518,7 @@ function EventView({
               <div className="flex items-center gap-2">
                 <CalendarDot color={draft.color} />
                 <span className="text-foreground truncate">{draft.calendarName}</span>
-                {data?.mine === false && (
-                  <span className="text-muted-foreground shrink-0 text-xs">Subscribed</span>
-                )}
+                {data?.mine === false && <span className="type-caption shrink-0">Subscribed</span>}
               </div>
             </DetailRow>
 
@@ -507,7 +549,7 @@ function EventView({
 
             {data !== undefined && data.attendeeCount > 1 && (
               <DetailRow icon={<UsersIcon />}>
-                <span className="text-muted-foreground text-xs">{data.attendeeCount} people</span>
+                <span className="type-caption">{data.attendeeCount} people</span>
               </DetailRow>
             )}
 
@@ -552,12 +594,6 @@ function EventView({
                 />
               </DetailRow>
             )}
-
-            {error && (
-              <p role="alert" className="text-destructive text-sm">
-                {error}
-              </p>
-            )}
           </div>
         </ScrollArea>
       </div>
@@ -566,7 +602,7 @@ function EventView({
       <div className="bg-muted flex shrink-0 items-center gap-2 border-t px-5 py-3">
         {editable && <DeleteEventButton onDelete={onDelete} disabled={saving} />}
         {!editable && data !== undefined && (
-          <p className="text-muted-foreground min-w-0 text-xs">
+          <p className="type-caption min-w-0">
             {data.attendeeCount > 0
               ? 'Has guests: change it in Google Calendar, which emails them.'
               : 'Not on your calendar: change it in Google Calendar.'}
@@ -607,13 +643,15 @@ function EventView({
 function EventForm({
   identity,
   onCreated,
+  seenLocations,
+  onInitialOptions,
+  onRecoveryFinished,
   onOpenExternal,
   draft: initial,
   onDraftChange,
   meetingDraft,
   onMeetingDraftChange,
   mode,
-  error,
   saving,
   onSave: save,
   onDelete,
@@ -626,8 +664,10 @@ function EventForm({
   mode: 'edit' | 'create'
   identity: MeetingIdentity | null
   onCreated: () => void
+  seenLocations: readonly string[]
+  onInitialOptions?: (hasRecovery: boolean) => void
+  onRecoveryFinished?: () => void
   onOpenExternal: (url: string) => void
-  error: string | null
   saving: boolean
   onSave: (draft: EventDraft) => Promise<boolean>
   onDelete: () => Promise<void>
@@ -637,10 +677,29 @@ function EventForm({
   const initialRef = useRef(initial)
   initialRef.current = initial
   const [guests, setGuests] = useState(meetingDraft.guests)
+  const guestsRef = useRef(guests)
+  guestsRef.current = guests
+  /** An address typed but not yet a chip: it already makes this an invitation. */
+  const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
-  const [validation, setValidation] = useState<string | null>(null)
+  const contacts = useContacts(identity?.remote ?? null)
+  const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
+  const rememberLocation = locations.remember
   const meeting = useMeetingCreation(identity, onCreated)
+  const rememberedOperation = useRef<string | null>(null)
+  useEffect(() => {
+    const accepted = meeting.operation?.accepted ? meeting.operation.input : null
+    if (!accepted || rememberedOperation.current === accepted.operation) return
+    rememberedOperation.current = accepted.operation
+    rememberLocation(accepted.location)
+  }, [meeting.operation, rememberLocation])
   const restored = meeting.operation?.input
+  const optionsReported = useRef(false)
+  useEffect(() => {
+    if (!meeting.resolved || meeting.loading || optionsReported.current) return
+    optionsReported.current = true
+    onInitialOptions?.(meeting.operation !== null)
+  }, [meeting.resolved, meeting.loading, meeting.operation, onInitialOptions])
   useEffect(() => {
     if (!restored) return
     const start = new Date(restored.start)
@@ -663,14 +722,15 @@ function EventForm({
     }
     setDraft(restoredDraft)
     onDraftChange(restoredDraft)
-    const restoredGuests = restored.guests.join(', ')
+    const restoredGuests = restored.guests.map((email) => ({ name: email, email }))
     setGuests(restoredGuests)
+    setGuestText('')
     setMeet(restored.meet)
-    onMeetingDraftChange({ guests: restoredGuests, meet: restored.meet })
+    onMeetingDraftChange({ guests: restoredGuests, guestText: '', meet: restored.meet })
   }, [restored, onDraftChange, onMeetingDraftChange])
   const locked = meeting.busy || meeting.submitted !== null
   const disabled = saving || meeting.loading || meeting.busy
-  const shownError = validation ?? meeting.error ?? error
+  const invites = guests.length > 0 || guestText.trim() !== ''
   const lockedRef = useRef(false)
   const titleInput = useRef<HTMLInputElement>(null)
   lockedRef.current = locked || meeting.loading
@@ -693,16 +753,18 @@ function EventForm({
   const setEnd = useCallback((end: string) => patch({ end }), [patch])
   const onSave = () => {
     if (mode === 'edit') return save(draft)
-    if (!identity) return setValidation('Wait for the Google account to finish loading.')
+    if (!identity) return toast.error('Wait for the Google account to finish loading.')
     if (disabled) return
     const title = draft.title.trim()
-    if (!title) return setValidation('Give it a title.')
+    if (!title) return toast.error('Give it a title.')
     const start = draft.allDay ? draft.date : toDate(draft.date, draft.start).toISOString()
     const end = draft.allDay
       ? dayAfter(draft.dateEnd)
       : toDate(draft.dateEnd, draft.end).toISOString()
-    if (Date.parse(end) <= Date.parse(start)) return setValidation('It has to end after it starts.')
-    setValidation(null)
+    if (Date.parse(end) <= Date.parse(start)) return toast.error('It has to end after it starts.')
+    // The guest field keeps what is not an address, so it never quietly drops
+    // someone the person meant to invite.
+    if (guestText.trim() !== '') return toast.error('Enter a valid email address for each guest.')
     void meeting.submit({
       title,
       start,
@@ -710,25 +772,25 @@ function EventForm({
       allDay: draft.allDay,
       location: draft.location.trim(),
       description: draft.description,
-      guests: guests.trim()
-        ? guests
-            .split(/[,;\s]+/)
-            .map((email) => email.trim())
-            .filter(Boolean)
-        : [],
+      guests: guests.map((guest) => guest.email),
       meet,
     })
   }
   return (
     <>
       {/* Header */}
-      <div className="flex shrink-0 items-center gap-3 border-b px-5 py-3">
-        <PopoverTitle className="flex-1 text-base font-semibold">
-          {mode === 'edit' ? 'Edit event' : 'New event'}
-        </PopoverTitle>
-        <PopoverDescription className="sr-only">
-          {mode === 'edit' ? 'Change this event.' : 'Add an event to your own calendar.'}
-        </PopoverDescription>
+      <div className="flex shrink-0 items-start gap-3 border-b px-5 py-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <PopoverTitle>
+            <span className="type-title">{mode === 'edit' ? 'Edit event' : 'New event'}</span>
+          </PopoverTitle>
+          <PopoverDescription>
+            <span className="flex min-w-0 items-center gap-2">
+              <CalendarDot color={draft.color} />
+              <span className="type-caption truncate">{draft.calendarName}</span>
+            </span>
+          </PopoverDescription>
+        </div>
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
@@ -766,21 +828,6 @@ function EventForm({
                 />
               </Field>
 
-              <Field>
-                <FieldLabel>Calendar</FieldLabel>
-                <div className="flex min-w-0 items-center gap-2 text-sm">
-                  <CalendarDot color={draft.color} />
-                  <span className="truncate">{draft.calendarName}</span>
-                </div>
-                <FieldDescription>
-                  {mode === 'create'
-                    ? 'Added to your primary Google calendar. Invitations are sent only when you press the create button.'
-                    : draft.data?.recurring
-                      ? 'Changes this occurrence only.'
-                      : 'Nobody is invited, so nobody is emailed.'}
-                </FieldDescription>
-              </Field>
-
               <Field orientation="horizontal">
                 <FieldLabel htmlFor="event-all-day">
                   All day
@@ -790,7 +837,7 @@ function EventForm({
                         role="img"
                         tabIndex={0}
                         aria-label="About all-day events"
-                        className="text-muted-foreground/70 hover:text-muted-foreground focus-visible:ring-ring inline-flex cursor-help rounded-full outline-none focus-visible:ring-2"
+                        className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex cursor-help rounded-full outline-none focus-visible:ring-2"
                       >
                         <InfoIcon className="size-3.5" aria-hidden="true" />
                       </span>
@@ -854,6 +901,78 @@ function EventForm({
                   </Field>
                 </div>
               )}
+              {mode === 'edit' && (
+                <FieldDescription>
+                  {draft.data?.recurring
+                    ? 'Changes this occurrence only.'
+                    : 'Nobody is invited, so nobody is emailed.'}
+                </FieldDescription>
+              )}
+
+              {mode === 'create' && identity && (
+                <>
+                  {/* Guests sit above the fields that follow, so the address
+                      book's suggestions drop over them rather than past the
+                      card's end. */}
+                  <Field>
+                    <FieldLabel htmlFor="event-guests">Guests</FieldLabel>
+                    <InputGroup size="wrap">
+                      <ChipInput
+                        className="min-w-0 flex-1"
+                        id="event-guests"
+                        label="Guests"
+                        value={guests}
+                        text={guestText}
+                        suggestions={contacts}
+                        placeholder="Add people"
+                        disabled={locked || meeting.loading}
+                        vimIdentity={`event-guests:${identity.remote}:${identity.sub}`}
+                        onTextChange={(text) => {
+                          setGuestText(text)
+                          onMeetingDraftChange({ guests: guestsRef.current, guestText: text, meet })
+                        }}
+                        onChange={(next) => {
+                          guestsRef.current = next
+                          setGuests(next)
+                          onMeetingDraftChange({ guests: next, guestText, meet })
+                        }}
+                      />
+                    </InputGroup>
+                    <FieldDescription>
+                      Invitations are sent only when you press the create button.
+                    </FieldDescription>
+                  </Field>
+                  <Field orientation="horizontal">
+                    <FieldLabel htmlFor="event-meet">Add Google Meet</FieldLabel>
+                    <Switch
+                      id="event-meet"
+                      checked={meet}
+                      disabled={!meeting.supported}
+                      onCheckedChange={(checked) => {
+                        setMeet(checked)
+                        onMeetingDraftChange({ guests, guestText, meet: checked })
+                      }}
+                    />
+                  </Field>
+                  {!meeting.loading && !meeting.supported && (
+                    <p className="type-label">Google Meet is unavailable for this calendar.</p>
+                  )}
+                </>
+              )}
+
+              {mode === 'create' && (
+                // A place is set when the event is made; moving one keeps it.
+                <Field>
+                  <FieldLabel htmlFor="event-location">Location</FieldLabel>
+                  <LocationField
+                    id="event-location"
+                    value={draft.location}
+                    onChange={(location) => patch({ location })}
+                    suggestions={locations.suggestions}
+                    disabled={saving}
+                  />
+                </Field>
+              )}
 
               <Field>
                 <FieldLabel htmlFor="event-description">Description</FieldLabel>
@@ -865,67 +984,12 @@ function EventForm({
                   placeholder="Description (optional)"
                 />
               </Field>
-
-              {mode === 'create' && (
-                <>
-                  {/* A place is set when the event is made; moving one keeps it. */}
-                  <Field>
-                    <FieldLabel htmlFor="event-location">Location</FieldLabel>
-                    <Input
-                      id="event-location"
-                      value={draft.location}
-                      onChange={(event) => patch({ location: event.target.value })}
-                      disabled={saving}
-                      placeholder="Location"
-                      autoComplete="off"
-                    />
-                  </Field>
-                </>
-              )}
-              {mode === 'create' && identity && (
-                <>
-                  <Field>
-                    <FieldLabel htmlFor="event-guests">Guests</FieldLabel>
-                    <Input
-                      id="event-guests"
-                      value={guests}
-                      autoComplete="off"
-                      placeholder="Email addresses, separated by commas"
-                      onChange={(event) => {
-                        const next = event.target.value
-                        setGuests(next)
-                        onMeetingDraftChange({ guests: next, meet })
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') event.preventDefault()
-                      }}
-                    />
-                  </Field>
-                  <Field orientation="horizontal">
-                    <FieldLabel htmlFor="event-meet">Add Google Meet</FieldLabel>
-                    <Switch
-                      id="event-meet"
-                      checked={meet}
-                      disabled={!meeting.supported}
-                      onCheckedChange={(checked) => {
-                        setMeet(checked)
-                        onMeetingDraftChange({ guests, meet: checked })
-                      }}
-                    />
-                  </Field>
-                  {!meeting.loading && !meeting.supported && (
-                    <p className="text-muted-foreground text-sm">
-                      Google Meet is unavailable for this calendar.
-                    </p>
-                  )}
-                </>
-              )}
             </FieldSet>
             {meeting.loading && (
               <Skeleton className="h-8 w-full" role="status" aria-label="Loading meeting options" />
             )}
             {meeting.busy && (
-              <p role="status" className="text-muted-foreground text-sm">
+              <p role="status" className="type-label">
                 Checking with Google…
               </p>
             )}
@@ -982,16 +1046,6 @@ function EventForm({
                 </Button>
               </div>
             )}
-            {shownError && (
-              <div role="alert" className="flex flex-col gap-2 text-sm">
-                <p className="text-destructive">{shownError}</p>
-                {identity && !meeting.submitted && (
-                  <Button type="button" variant="outline" onClick={() => void meeting.load()}>
-                    Retry
-                  </Button>
-                )}
-              </div>
-            )}
           </div>
         </ScrollArea>
       </div>
@@ -1011,8 +1065,23 @@ function EventForm({
           {meeting.submitted ? 'Close' : 'Cancel'}
         </Button>
         {meeting.operation?.accepted ? (
-          <Button type="button" disabled={disabled} onClick={() => void meeting.finish(onClose)}>
+          <Button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void meeting.finish(() => {
+                onRecoveryFinished?.()
+                onClose()
+              })
+            }
+          >
             Done
+          </Button>
+        ) : mode === 'create' && meeting.failed && !meeting.submitted ? (
+          // The options could not be read, so nothing can be created yet:
+          // the action reads them again, and the toast said why.
+          <Button type="button" disabled={meeting.loading} onClick={() => void meeting.load()}>
+            Retry
           </Button>
         ) : (
           <Button
@@ -1030,7 +1099,7 @@ function EventForm({
                 ? 'Save'
                 : meeting.submitted
                   ? 'Retry same meeting'
-                  : guests.trim()
+                  : invites
                     ? 'Create and send invitations'
                     : 'Add event'}
           </Button>

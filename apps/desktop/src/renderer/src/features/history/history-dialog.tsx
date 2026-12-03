@@ -403,7 +403,7 @@ function CommitList({
           <ol className="flex flex-col gap-3">
             {days.map((day) => (
               <li key={day.day} className="flex flex-col gap-2">
-                <h3 className="text-muted-foreground flex items-center gap-2 text-sm">
+                <h3 className="type-label flex items-center gap-2">
                   <GitCommitHorizontalIcon aria-hidden="true" className="size-4" />
                   Commits on {day.label}
                 </h3>
@@ -482,7 +482,7 @@ function CommitRow({
         className="min-w-0 flex-1 flex-col items-start justify-start text-start"
       >
         <span className="w-full truncate text-sm font-medium">{commit.subject}</span>
-        <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+        <span className="type-caption flex items-center gap-1.5">
           <Avatar size="sm">
             {author.avatarUrl ? <AvatarImage src={author.avatarUrl} alt="" /> : null}
             <AvatarFallback className="text-xs">{initials(author.name)}</AvatarFallback>

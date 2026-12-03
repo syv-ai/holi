@@ -65,6 +65,9 @@ export interface UiReport {
    *  Never the text: the agent reads it from the file. */
   selection: LineRange | null
   openPaths: string[]
+  /** The notes in view: the active tab's panes. What is shown is read
+   *  (`vault/unread.ts`). */
+  shownPaths: string[]
   recents: RecentEntry[]
 }
 
@@ -78,7 +81,13 @@ export function createUiReports(): UiReports {
   return {
     set: (remote, report) => void byRemote.set(remote, report),
     get: (remote) =>
-      byRemote.get(remote) ?? { focusedPath: null, selection: null, openPaths: [], recents: [] },
+      byRemote.get(remote) ?? {
+        focusedPath: null,
+        selection: null,
+        openPaths: [],
+        shownPaths: [],
+        recents: [],
+      },
   }
 }
 

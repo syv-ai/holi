@@ -53,9 +53,7 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="flex min-w-0 flex-col gap-0.5">
               <h1 className="truncate text-xl font-semibold tracking-tight">{page.label}</h1>
-              {page.description ? (
-                <p className="text-muted-foreground text-sm">{page.description}</p>
-              ) : null}
+              {page.description ? <p className="type-label">{page.description}</p> : null}
             </div>
             {navHidden ? (
               <Select

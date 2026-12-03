@@ -9,7 +9,7 @@
  * Main keeps them; the renderer gets bytes and sends keystrokes and sizes,
  * each naming the vault and the terminal, and one about any other vault is
  * dropped. They live until their × or until Holi leaves the vault
- * (`closeAll`, from the vault host's leave hook) or quits: closing the panel
+ * (`closeRemote`, from the vault host's leave hook) or quits: closing the panel
  * only hides them.
  *
  * Each also reports where it is and the git work there (`context` pushes),
@@ -70,14 +70,17 @@ export interface Terminals {
   resize(remote: string, id: string, cols: number, rows: number): void
   /** Stop one (its ×), and forget it. Resolves once it is gone. */
   kill(remote: string, id: string): Promise<void>
-  /** Stop the terminals belonging to one vault. */
+  /** Stop this vault's terminals and permanently seal its current runtime identity.
+   *  Creation needs a fresh runtime and confirmed cleanup of the previous shells. */
   closeRemote(remote: string): Promise<void>
-  /** Stop every one: quitting. */
+  /** Stop every terminal for quit and permanently disable creation. */
   closeAll(): Promise<void>
 }
 
 export interface TerminalsDeps {
   send(event: TerminalEvent): void
+  /** A stable identity for this remote's current runtime, or null when closed. */
+  runtime(remote: string): object | null
   spawnPty?: SpawnPty
   probePid?: (pid: number) => PidState
   /** The shell to run: `$SHELL`, else `pwsh` or Windows PowerShell on Windows and
@@ -159,6 +162,7 @@ interface Live {
   /** Whether it has ever reported its cwd itself (OSC 7). */
   integrated: boolean
   timers: Set<ReturnType<typeof setTimeout>>
+  stopping?: Promise<void>
 }
 
 export function createTerminals(deps: TerminalsDeps): Terminals {
@@ -174,7 +178,10 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
   const isDirectory = deps.isDirectory ?? defaultIsDirectory
   const delayMs = deps.contextDelayMs ?? 150
   const live = new Map<string, Live>()
+  const draining = new Map<string, Live>()
   let counter = 0
+  const sealed = new WeakSet<object>()
+  let closingAll = false
 
   const info = (t: Live): TerminalInfo => ({
     id: t.id,
@@ -248,23 +255,48 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     return t !== undefined && t.remote === remote ? t : null
   }
 
-  async function stop(t: Live): Promise<void> {
+  function stop(t: Live): Promise<void> {
     live.delete(t.id)
     for (const timer of t.timers) clearTimeout(timer)
     t.timers.clear()
-    if (t.exitCode !== null) return
+    if (t.exitCode !== null) return Promise.resolve()
+    if (t.stopping) return t.stopping
+    draining.set(t.id, t)
     // SIGHUP is what a closing terminal sends, and what a shell passes to
     // its jobs; a shell ignoring it gets SIGKILL.
     signalPty(t.pty, 'SIGHUP', probe)
     const timer = setTimeout(() => {
       if (t.exitCode === null) signalPty(t.pty, 'SIGKILL', probe)
     }, graceMs)
-    await Promise.race([t.exited, new Promise((r) => setTimeout(r, graceMs + 1_000))])
-    clearTimeout(timer)
+    let deadline: ReturnType<typeof setTimeout>
+    t.stopping = Promise.race([
+      t.exited,
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(
+          () => reject(new Error(`Terminal ${t.id} in ${t.remote} did not exit`)),
+          graceMs + 1_000,
+        )
+      }),
+    ]).finally(() => {
+      clearTimeout(timer)
+      clearTimeout(deadline!)
+      if (t.exitCode !== null) draining.delete(t.id)
+      else t.stopping = undefined
+    })
+    return t.stopping
   }
 
   return {
     create({ remote, root, cols, rows }) {
+      const runtime = deps.runtime(remote)
+      if (
+        closingAll ||
+        runtime === null ||
+        sealed.has(runtime) ||
+        [...draining.values()].some((terminal) => terminal.remote === remote)
+      ) {
+        return { ok: false, message: 'Vault is closing' }
+      }
       const file = shell()
       let pty: PtyProcess
       try {
@@ -345,6 +377,7 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
       })
       pty.onExit(({ exitCode }) => {
         t.exitCode = exitCode
+        if (!live.has(id)) draining.delete(id)
         resolveExit()
         for (const timer of t.timers) clearTimeout(timer)
         t.timers.clear()
@@ -374,16 +407,23 @@ export function createTerminals(deps: TerminalsDeps): Terminals {
     },
 
     async kill(remote, id) {
-      const t = find(remote, id)
-      if (t !== null) await stop(t)
+      const t = live.get(id) ?? draining.get(id)
+      if (t !== undefined && t.remote === remote) await stop(t)
     },
 
     async closeRemote(remote) {
-      await Promise.all([...live.values()].filter((t) => t.remote === remote).map((t) => stop(t)))
+      const runtime = deps.runtime(remote)
+      if (runtime !== null) sealed.add(runtime)
+      await Promise.all(
+        [...new Set([...live.values(), ...draining.values()])]
+          .filter((t) => t.remote === remote)
+          .map((t) => stop(t)),
+      )
     },
 
     async closeAll() {
-      await Promise.all([...live.values()].map((t) => stop(t)))
+      closingAll = true
+      await Promise.all([...new Set([...live.values(), ...draining.values()])].map((t) => stop(t)))
     },
   }
 }

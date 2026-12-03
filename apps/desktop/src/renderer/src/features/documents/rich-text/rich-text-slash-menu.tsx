@@ -220,7 +220,7 @@ function SlashMenu({ ref, editor, items, loading, command, labelSource, query }:
           </IconTile>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">{item.title}</span>
-            <span className="text-muted-foreground truncate text-xs">{item.hint}</span>
+            <span className="type-caption truncate">{item.hint}</span>
           </span>
           {item.markdown ? <CommandShortcut>{item.markdown}</CommandShortcut> : null}
         </>
@@ -265,9 +265,10 @@ export const RichTextSlashCommand = Extension.create<RichTextSlashOptions>({
         command: ({ editor, range, props }) => {
           if (editorActivity(editor).focused) props.run(editor, range)
         },
-        render: createRichTextSuggestionRender((props) => (
-          <SlashMenu {...props} labelSource={labelSource} />
-        )),
+        render: createRichTextSuggestionRender(
+          (props) => <SlashMenu {...props} labelSource={labelSource} />,
+          RICH_TEXT_SLASH_KEY,
+        ),
       }),
     ]
   },

@@ -24,7 +24,7 @@
 import { formatRecord } from './app-store'
 import { fileKind } from './file-kind'
 import { isAgentSurfacePath } from './path-safety'
-import { sameLogin } from './logins'
+import { mentionedLogins, sameLogin } from './logins'
 
 /** Where every note's threads live. */
 export const COMMENTS_DIR = '.holi/comments'
@@ -482,18 +482,6 @@ export function mergeCommentsText(
 }
 
 // ------------------------------------------------------------------- mentions
-
-/**
- * The GitHub logins a comment mentions, lowercased: `@` and a login, not
- * inside a word, so `ada@syv.ai` mentions nobody.
- */
-export function mentionedLogins(body: string): string[] {
-  const out = new Set<string>()
-  for (const m of body.matchAll(/(?:^|[^\w@./-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/g)) {
-    out.add(m[1]!.toLowerCase())
-  }
-  return [...out]
-}
 
 export interface CommentMention {
   threadId: string

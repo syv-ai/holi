@@ -26,6 +26,15 @@ import { IconButton } from '@/composites/icon-button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
 
+/** An automation's state: running on its clock, waiting for a new approval,
+ *  broken, or off. */
+const STATUS_BADGE = {
+  on: { variant: 'success', label: 'Active' },
+  changed: { variant: 'warning', label: 'Changed' },
+  invalid: { variant: 'destructive', label: 'Invalid' },
+  off: { variant: 'secondary', label: 'Off' },
+} as const satisfies Record<ScheduleSummary['status'], { variant: string; label: string }>
+
 const lastFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 
 function Card({ a, current }: { a: ScheduleSummary; current: boolean }): React.JSX.Element {
@@ -41,21 +50,13 @@ function Card({ a, current }: { a: ScheduleSummary; current: boolean }): React.J
       onClick={() => select(a.path)}
     >
       <span className="flex w-full min-w-0 flex-col gap-1 py-1">
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5 type-caption">
           <Clock className="size-3" />
           <span className="min-w-0 flex-1 truncate">{a.error ?? a.when ?? ''}</span>
-          <Badge variant={a.status === 'on' ? 'default' : 'secondary'}>
-            {a.status === 'on'
-              ? 'Active'
-              : a.status === 'changed'
-                ? 'Changed'
-                : a.status === 'invalid'
-                  ? 'Invalid'
-                  : 'Off'}
-          </Badge>
+          <Badge variant={STATUS_BADGE[a.status].variant}>{STATUS_BADGE[a.status].label}</Badge>
         </span>
-        <span className="truncate text-sm font-semibold text-foreground">{a.name}</span>
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="truncate type-body font-semibold">{a.name}</span>
+        <span className="flex min-w-0 items-center gap-1.5 type-caption">
           <span className="min-w-0 truncate">{a.holiName ?? a.holi ?? 'Claude'}</span>
           {a.lastRun !== undefined && <span>· {lastFormat.format(new Date(a.lastRun))}</span>}
         </span>
@@ -103,7 +104,7 @@ function List({ open }: { open: string }): React.JSX.Element {
             action={{ label: 'Retry', onClick: () => void reload() }}
           />
         ) : shown.length === 0 ? (
-          <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+          <p className="px-2 py-6 text-center type-caption">
             {all.length === 0 ? 'No automations yet' : 'No matching automations'}
           </p>
         ) : (

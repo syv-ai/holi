@@ -90,7 +90,7 @@ function DialogContent({
             "sm:max-w-6xl max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden",
           size === "tall" &&
             "flex h-[clamp(20rem,65dvh,48rem)] max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-xl",
-          scrollable && "h-[min(40rem,calc(100dvh-2rem))] grid-rows-[auto_minmax(0,1fr)] overflow-hidden",
+          scrollable && "max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden",
           className
         )}
         {...props}

@@ -31,7 +31,7 @@ import {
   type NoteComment,
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
-import { runGit, tryGit } from '../git'
+import { changedBetween, tryGit } from '../git'
 import type { StagedChanges } from './hooks/staged'
 import type { TransformResult } from './hooks/relink'
 import {
@@ -311,30 +311,7 @@ export async function pulledMentions(
   to: string,
   login: string,
 ): Promise<{ notePath: string; mention: CommentMention }[]> {
-  const raw = await runGit(root, [
-    'diff',
-    '--name-status',
-    '-M',
-    '--diff-filter=AMR',
-    '-z',
-    from,
-    to,
-    '--',
-    COMMENTS_DIR,
-  ])
-  // `-z` name-status: a status, then one path, or two (old, new) for a rename.
-  const fields = raw.split('\0').filter((p) => p !== '')
-  const changes: { was: string; path: string }[] = []
-  for (let i = 0; i < fields.length;) {
-    const status = fields[i++]!
-    if (status.startsWith('R')) {
-      changes.push({ was: fields[i]!, path: fields[i + 1]! })
-      i += 2
-    } else {
-      changes.push({ was: fields[i]!, path: fields[i]! })
-      i += 1
-    }
-  }
+  const changes = await changedBetween(root, from, to, COMMENTS_DIR)
   const show = async (rev: string, path: string) => {
     const r = await tryGit(root, ['show', `${rev}:${path}`])
     return r.ok ? parseCommentsFile(r.stdout) : null

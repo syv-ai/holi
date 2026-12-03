@@ -18,7 +18,13 @@ import {
   stampDate,
 } from '@holi/shared'
 import { atom } from 'jotai'
+import { flushSync } from 'react-dom'
+import { flushAllBuffers, freezeBuffers } from '@/lib/buffer-registry'
 import { capClient, type UiCapability } from '@/lib/cap-client'
+import { shellWorkspaceAtom } from './shell-tabs'
+import { closeTabsWhere } from './shell-workspace'
+import { tabPath } from './tab-descriptor'
+import { trpc } from '@/lib/trpc'
 import { activeStatusesAtom, isClosedAtom } from './planning'
 import { nowAtom, todayAtom } from './clock'
 import {
@@ -216,6 +222,45 @@ export const moveTaskAtom = atom(
     return moved.path
   },
 )
+
+/** Deletes task files: a card's Delete, and clearing a Done column. Every
+ *  file is asked for at once and the vault is re-read once; git history keeps
+ *  what was shared. */
+export const deleteTasksAtom = atom(null, async (get, set, paths: readonly string[]) => {
+  const remote = get(activeRemoteAtom)
+  if (!remote || paths.length === 0) return
+
+  // Match file-tree deletion: establish a restore point before freezing the
+  // editors, then flush again while they cannot accept further changes.
+  await flushAllBuffers()
+  await trpc.sync.commitNow.mutate()
+  const release = freezeBuffers()
+  const deleted: string[] = []
+  try {
+    await flushAllBuffers()
+    const results = await Promise.allSettled(
+      paths.map(async (path) => {
+        await tasksCap.delete(remote, { path })
+        deleted.push(path)
+      }),
+    )
+    if (deleted.length > 0) {
+      const gone = new Set(deleted)
+      flushSync(() => {
+        set(shellWorkspaceAtom, (workspace) =>
+          closeTabsWhere(workspace, (key) => gone.has(tabPath(key) ?? '')),
+        )
+      })
+    }
+    await set(loadSnapshotAtom)
+    if (results.some((result) => result.status === 'rejected')) {
+      throw results.find((result) => result.status === 'rejected')?.reason
+    }
+    await trpc.sync.commitNow.mutate()
+  } finally {
+    release()
+  }
+})
 
 /**
  * Sharing is a rename (docs/features/tasks.md): a private task is

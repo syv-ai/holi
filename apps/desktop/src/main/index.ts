@@ -27,18 +27,26 @@ import {
   shell,
   type Tray,
 } from 'electron'
-import { HOLI_LINK_SCHEME, MDX_RESOURCE_EVENTS, holiLinkInArgv } from '@holi/shared'
+import {
+  HOLI_LINK_SCHEME,
+  MDX_RESOURCE_EVENTS,
+  holiLinkInArgv,
+  markRead,
+  unreadAfterPull,
+} from '@holi/shared'
 import { openHoliLink as openCheckedHoliLink } from './holi-link-opener'
 import { requestFlush } from './flush'
 import { captureTab } from './tab-capture'
 import { isApplicationSender, unauthorizedApplicationSender } from './application-sender'
 import { vaultScheme } from './vault/asset-protocol'
+import { pageScheme } from './vault/page-protocol'
 import { createSession } from './github/electron'
 import { canonicalGitHubRemote, createMdxTrustStore } from './mdx-trust'
 import { createMdxConsentStore } from './mdx-consent'
 import { trackMdxDocument } from './mdx-document-lifetime'
 import { createMdxResources } from './mdx-resources'
 import { createMembersCache } from './github/members-cache'
+import { createCommitAuthors } from './github/commit-authors'
 import { installHoliCli } from './bridge/cli'
 import { installNodeFallback } from './bridge/node-fallback'
 import { loadLoginPath } from './bin'
@@ -49,6 +57,7 @@ import { createCapabilityRegistry } from './capabilities/registry'
 import { vaultCapabilities, VAULT_NAMESPACES, type SkillsUpdated } from './capabilities/vault-caps'
 import { commentCapabilities, COMMENT_NAMESPACES } from './vault/comment-capabilities'
 import { pulledMentions } from './vault/note-comments'
+import { pulledTaskMentions } from './vault/task-mentions'
 import { coreSeed } from './vault/seed/core'
 import { MAIN_PLUGINS } from '../plugins/main'
 import { install } from './plugin-host/installed'
@@ -85,6 +94,7 @@ import { createCoreServices, createUiReports } from './capabilities/services'
 import { createVaultHost } from './vault/active-vault'
 import { startRegisteredVaults } from './vault/startup'
 import { createSubscriptions } from './vault/subscriptions'
+import { createUnread, myEmails, pulledCommits } from './vault/unread'
 import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
@@ -144,10 +154,11 @@ let tray: Tray | null = null
  *  the background says. Empty, closing the last window quits, as in any app. */
 let inBackground: readonly string[] = []
 
-// Every scheme this build serves, core's then each plugin's: vault assets,
-// and whatever plugins add (vault apps' `holi-app:`). Electron takes them only before
-// app-ready, so they are declared at module top level, not in main().
-const SCHEMES = schemeEntries([vaultScheme], MAIN_PLUGINS)
+// Every scheme this build serves, core's then each plugin's: vault assets, an
+// html file's page, and whatever plugins add (vault apps' `holi-app:`).
+// Electron takes them only before app-ready, so they are declared at module
+// top level, not in main().
+const SCHEMES = schemeEntries([vaultScheme, pageScheme], MAIN_PLUGINS)
 protocol.registerSchemesAsPrivileged(
   SCHEMES.map(({ scheme }) => ({ scheme: scheme.scheme, privileges: scheme.privileges })),
 )
@@ -370,6 +381,9 @@ async function main(): Promise<void> {
 
   // After whenReady: the keychain is not available before it.
   const session = await createSession()
+  // The GitHub accounts behind commit emails, shared by the activity feed and
+  // a task mention's author.
+  const commitAuthors = createCommitAuthors((remote) => session.api.commitAccounts(remote))
   // One app-owned handle; never construct a separate trust store per renderer request.
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
   const mdxConsent = createMdxConsentStore(join(app.getPath('userData'), 'mdx-consent.json'))
@@ -395,6 +409,7 @@ async function main(): Promise<void> {
   // installed below, long before anyone opens a terminal.
   const terminals = createTerminals({
     send: (event) => send(`terminal:${event.kind}`, event),
+    runtime: (remote) => host.get(remote),
     binDir: () => binDir,
   })
 
@@ -539,6 +554,7 @@ async function main(): Promise<void> {
   })
 
   const subscriptions = createSubscriptions(join(app.getPath('userData'), 'subscriptions.json'))
+  const unread = createUnread(join(userDataDir, 'unread.json'))
   const host = createVaultHost({
     registry,
     // Do not initialise vault tools or agent sessions until the login shell's
@@ -632,22 +648,66 @@ async function main(): Promise<void> {
       gate.run(remote, () => send('vault:committed', { remote, paths })),
     activity: activity.write,
     // A merge (a pull, or a reconcile landing) is the only way a teammate's
-    // comment arrives, so it is where a mention of the person signed in is
-    // found and handed to the plugins
-    // (the agent's inbox). Best-effort: a mention missed is still in the panel.
+    // comment or task arrives, so it is where a mention of the person signed
+    // in is found and handed to the plugins (the agent's inbox). Best-effort:
+    // a mention missed is still in the comments panel or the task.
     onPulled: ({ remote, root }, { from, to }) => {
       const runtime = gate.capture(remote)
-      const login = session.viewer?.login
-      if (!runtime || !login) return
-      void pulledMentions(root, from, to, login)
-        .then((found) => {
-          if (!gate.isCurrent(remote, runtime)) return
-          plugins.mentioned(
-            remote,
-            found.map(({ notePath, mention }) => ({ notePath, ...mention })),
-          )
+      if (!runtime) return
+      // What someone else changed is unread until it is shown; a file in view
+      // as the pull lands is read already.
+      void Promise.all([pulledCommits(root, from, to), myEmails(root, session.viewer ?? null)])
+        .then(([commits, mine]) =>
+          unread.update(remote, (paths) =>
+            unreadAfterPull(
+              paths,
+              commits,
+              mine,
+              mainWindow !== null &&
+                !mainWindow.isDestroyed() &&
+                mainWindow.isVisible() &&
+                plugins.displayed() === remote
+                ? uiReports.get(remote).shownPaths
+                : [],
+            ),
+          ),
+        )
+        .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
+        .catch((err) => console.error('[unread] after pull:', err))
+      const viewer = session.viewer
+      const generation = session.generation
+      const login = viewer?.login
+      if (!login) return
+      // Each source on its own: a task that cannot be read loses no comment.
+      const found = <T>(what: string, search: Promise<T[]>): Promise<T[]> =>
+        search.catch((err: unknown) => {
+          console.error(`[${what}] mentions after pull:`, err)
+          return []
         })
-        .catch((err) => console.error('[comments] mentions after pull:', err))
+      // A task's author as the activity feed shows them: their GitHub login,
+      // asking GitHub when it is not known yet. Null offline or for no match.
+      const accountOf = async (sha: string, email: string): Promise<string | null> => {
+        if (session.generation !== generation) return null
+        const known = commitAuthors.identify(remote, sha, email)
+        if (known !== null || session.token() === null) return known?.login ?? null
+        await commitAuthors.learn(remote, [{ sha, email }])
+        if (session.generation !== generation) return null
+        return commitAuthors.identify(remote, sha, email)?.login ?? null
+      }
+      void Promise.all([
+        found('comments', pulledMentions(root, from, to, login)),
+        found('tasks', pulledTaskMentions(root, from, to, login, accountOf)),
+      ]).then(([comments, tasks]) => {
+        if (session.generation !== generation || !gate.isCurrent(remote, runtime)) return
+        plugins.mentioned(remote, [
+          ...comments.map(({ notePath, mention }) => ({
+            kind: 'comment' as const,
+            path: notePath,
+            ...mention,
+          })),
+          ...tasks.map((task) => ({ kind: 'task' as const, ...task })),
+        ])
+      })
     },
     // What plugins run in the vault stops here, the only place that still
     // holds the vault they ran in. The panel's shells were started in its
@@ -1045,10 +1105,19 @@ async function main(): Promise<void> {
     plugins,
     opened: updateSkillsOnOpen,
     members,
+    commitAuthors,
+    // GitHub named more of the feed's people: the activity popover reads again.
+    onCommitAuthors: (remote) => gate.run(remote, () => send('vault:authors', { remote })),
     reportUi: (remote, report) => {
       uiReports.set(remote, report)
       plugins.report(remote, report)
+      void unread
+        .update(remote, (paths) => markRead(paths, report.shownPaths))
+        .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
+        .catch((err) => console.error('[unread] mark read:', err))
     },
+    unread,
+    onUnreadChanged: (remote, paths) => send('vault:unread', { remote, paths }),
     registry,
     session,
     mdxTrust,

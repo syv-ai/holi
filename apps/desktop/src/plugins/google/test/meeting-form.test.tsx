@@ -7,6 +7,7 @@ import {
   type EventCardAnchor,
   type EventCardState,
   type EventDraft,
+  type MeetingFormDraft,
 } from '../renderer/calendar/event-card'
 import type { MeetingInput, MeetingOperation } from '../main/meeting-creation'
 
@@ -15,8 +16,16 @@ const cap = vi.hoisted(() => ({
   createMeeting: vi.fn(),
   checkMeeting: vi.fn(),
   finishMeeting: vi.fn(),
+  contacts: vi.fn(),
 }))
 vi.mock('../renderer/google-cap', () => ({ googleCap: cap }))
+
+// Errors are toasts, never inline: the test reads what was raised.
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', async (original) => {
+  const actual = await original<typeof import('sonner')>()
+  return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { error: toastError }) }
+})
 
 const draft: EventDraft = {
   title: 'Synthetic planning',
@@ -66,12 +75,11 @@ function card(options: { connected?: boolean; initial?: EventDraft; strict?: boo
   const element = (
     <EventCard
       meetingIdentity={options.connected === false ? null : identity}
-      meetingDraft={{ guests: '', meet: false }}
+      meetingDraft={{ guests: [], meet: false }}
       onMeetingDraftChange={vi.fn()}
       onCreated={created}
       state={state}
       anchor={anchor}
-      error={null}
       saving={false}
       canCreateTask={false}
       onOpenChange={close}
@@ -94,7 +102,10 @@ function card(options: { connected?: boolean; initial?: EventDraft; strict?: boo
 }
 const ready = async () => waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled())
 beforeEach(() => {
+  localStorage.clear()
   for (const mock of Object.values(cap)) mock.mockReset()
+  toastError.mockReset()
+  cap.contacts.mockResolvedValue([])
   cap.meetingState.mockResolvedValue({ meetSupported: true, operation: null })
   cap.createMeeting.mockImplementation(async (_remote: string, input: MeetingInput) => ({
     ...op,
@@ -146,20 +157,18 @@ it('opening, typing and guest Enter never send; the explicit invitation button s
   expect(screen.queryByRole('button', { name: 'Retry same meeting' })).not.toBeInTheDocument()
 })
 
-it('preserves all fields when main rejects invalid input before sending', async () => {
+it('refuses a guest that is not an address and keeps every field', async () => {
   const user = userEvent.setup()
   card()
   await ready()
-  cap.createMeeting.mockRejectedValueOnce(new Error('Enter a valid email address for each guest.'))
   await user.type(screen.getByLabelText('Guests'), 'invalid')
   await user.type(screen.getByLabelText('Location'), 'Synthetic venue')
   await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Enter a valid email')
+  expect(toastError).toHaveBeenCalledWith('Enter a valid email address for each guest.')
   expect(screen.getByLabelText('Title')).toHaveValue(draft.title)
   expect(screen.getByLabelText('Location')).toHaveValue('Synthetic venue')
   expect(screen.getByLabelText('Guests')).toHaveValue('invalid')
-  await user.click(screen.getByRole('button', { name: 'Retry' }))
-  expect(cap.createMeeting).toHaveBeenCalledTimes(1)
+  expect(cap.createMeeting).not.toHaveBeenCalled()
 })
 
 it('restores unresolved intent on reopen, checks read-only, and explicitly retries the identical operation', async () => {
@@ -167,7 +176,7 @@ it('restores unresolved intent on reopen, checks read-only, and explicitly retri
   const user = userEvent.setup()
   const first = card()
   expect(await screen.findByText(/Delivery is uncertain/)).toBeInTheDocument()
-  expect(screen.getByLabelText('Guests')).toHaveValue('guest@example.com')
+  expect(screen.getByText('guest@example.com')).toBeInTheDocument()
   expect(screen.getByLabelText('Title')).toBeDisabled()
   expect(screen.getByLabelText('Description')).toHaveValue('First line\nSecond line')
   expect(screen.getByLabelText('Description')).toBeDisabled()
@@ -177,7 +186,7 @@ it('restores unresolved intent on reopen, checks read-only, and explicitly retri
   cap.checkMeeting.mockRejectedValueOnce(new Error('Status is still unavailable.'))
   await user.click(screen.getByRole('button', { name: 'Check status' }))
   expect(cap.checkMeeting).toHaveBeenCalledWith(identity.remote, { sub: identity.sub })
-  expect(await screen.findByRole('alert')).toHaveTextContent('Status is still unavailable.')
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith('Status is still unavailable.'))
   expect(screen.getByLabelText('Title')).toBeDisabled()
   expect(cap.createMeeting).not.toHaveBeenCalled()
   first.unmount()
@@ -208,10 +217,13 @@ it('retains restored event fields after status clears a refusal and the card is 
 
   function RetainedDraftHarness() {
     const [retainedDraft, setRetainedDraft] = useState(draft)
-    const [retainedMeetingDraft, setRetainedMeetingDraft] = useState({ guests: '', meet: false })
+    const [retainedMeetingDraft, setRetainedMeetingDraft] = useState<MeetingFormDraft>({
+      guests: [],
+      meet: false,
+    })
     const [parked, setParked] = useState(false)
     const retainDraft = useCallback((next: EventDraft) => setRetainedDraft(next), [])
-    const retainMeetingDraft = useCallback((next: { guests: string; meet: boolean }) => {
+    const retainMeetingDraft = useCallback((next: MeetingFormDraft) => {
       setRetainedMeetingDraft(next)
     }, [])
     const state: EventCardState = { mode: 'create', draft: retainedDraft, identity: 1 }
@@ -229,7 +241,6 @@ it('retains restored event fields after status clears a refusal and the card is 
             onCreated={vi.fn()}
             state={state}
             anchor={anchor}
-            error={null}
             saving={false}
             canCreateTask={false}
             onOpenChange={vi.fn()}
@@ -262,6 +273,12 @@ it('retains restored event fields after status clears a refusal and the card is 
   await user.click(screen.getByRole('button', { name: 'Check status' }))
   await waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled())
   expect(screen.getByRole('button', { name: 'Create and send invitations' })).toBeEnabled()
+  const guests = screen.getByLabelText('Guests')
+  expect(guests).toBeEnabled()
+  await user.click(guests)
+  expect(guests).toHaveFocus()
+  await user.type(guests, 'not-an-address')
+  expect(guests).toHaveValue('not-an-address')
   await user.click(screen.getByRole('button', { name: 'Park Calendar' }))
   await user.click(screen.getByRole('button', { name: 'Return to Calendar' }))
 
@@ -270,10 +287,65 @@ it('retains restored event fields after status clears a refusal and the card is 
   expect(screen.getByLabelText('Location')).toHaveValue('Synthetic room')
   expect(screen.getByLabelText('Starts')).toHaveTextContent(startLabel)
   expect(screen.getByLabelText('Ends')).toHaveTextContent(endLabel)
-  expect(screen.getByLabelText('Guests')).toHaveValue('guest@example.com')
+  expect(screen.getByText('guest@example.com')).toBeInTheDocument()
+  expect(screen.getByLabelText('Guests')).toHaveValue('not-an-address')
   expect(screen.getByRole('switch', { name: 'Add Google Meet' })).toBeChecked()
   expect(screen.getByRole('button', { name: 'Create and send invitations' })).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
+  expect(toastError).toHaveBeenCalledWith('Enter a valid email address for each guest.')
   expect(cap.createMeeting).not.toHaveBeenCalled()
+
+  await user.clear(screen.getByLabelText('Guests'))
+  await user.type(screen.getByLabelText('Guests'), 'corrected@example.com')
+  await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
+  await waitFor(() => expect(cap.createMeeting).toHaveBeenCalledTimes(1))
+  expect(cap.createMeeting.mock.calls[0]![1]).toMatchObject({
+    title: 'Recovered planning',
+    guests: ['guest@example.com', 'corrected@example.com'],
+    meet: true,
+  })
+})
+
+it('keeps accepted creation successful when browser storage cannot save location history', async () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  const user = userEvent.setup()
+  const result = card()
+  await ready()
+  await user.type(screen.getByLabelText('Location'), 'Synthetic room')
+  await user.click(screen.getByRole('button', { name: 'Add event' }))
+  await waitFor(() => expect(result.created).toHaveBeenCalledTimes(1))
+  expect(cap.createMeeting).toHaveBeenCalledWith(
+    identity.remote,
+    expect.objectContaining({ location: 'Synthetic room' }),
+  )
+  expect(toastError).not.toHaveBeenCalled()
+  setItem.mockRestore()
+})
+
+it('remembers a restored accepted location after Done for the next form', async () => {
+  const accepted = { ...op, accepted: true, input: { ...op.input, location: 'Synthetic room' } }
+  cap.meetingState.mockResolvedValue({ meetSupported: true, operation: accepted })
+  let durable: MeetingOperation | null = accepted
+  cap.meetingState.mockImplementation(async () => ({ meetSupported: true, operation: durable }))
+  cap.finishMeeting.mockImplementation(async () => {
+    durable = null
+    return { ok: true }
+  })
+  const user = userEvent.setup()
+  const recovered = card()
+  await screen.findByRole('button', { name: 'Done' })
+  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(cap.finishMeeting).toHaveBeenCalledTimes(1))
+  recovered.unmount()
+  card()
+  await ready()
+  const location = screen.getByLabelText('Location')
+  await user.type(location, 'Synth')
+  expect(await screen.findByRole('option', { name: 'Synthetic room' })).toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: 'Synthetic room' }))
+  expect(location).toHaveValue('Synthetic room')
 })
 
 it('allows corrected submission after a definitive refusal with no unresolved operation', async () => {
@@ -286,7 +358,7 @@ it('allows corrected submission after a definitive refusal with no unresolved op
   cap.createMeeting.mockRejectedValueOnce(new Error('Google refused the event.'))
   await user.type(screen.getByLabelText('Guests'), 'guest@example.com')
   await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
-  expect(await screen.findByText(/Google refused the event/)).toBeInTheDocument()
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith('Google refused the event.'))
   expect(cap.meetingState).toHaveBeenCalledTimes(2)
   expect(screen.getByLabelText('Title')).toBeEnabled()
   expect(screen.getByLabelText('Title')).toHaveValue(draft.title)
@@ -302,6 +374,34 @@ it('allows corrected submission after a definitive refusal with no unresolved op
   expect(cap.createMeeting.mock.calls[1]![1].operation).toBe(
     cap.createMeeting.mock.calls[0]![1].operation,
   )
+})
+
+it('Close parks a durable operation; Done clears it for the next editor', async () => {
+  let durable: MeetingOperation | null = op
+  cap.meetingState.mockImplementation(async () => ({ meetSupported: true, operation: durable }))
+  cap.finishMeeting.mockImplementation(async () => {
+    durable = null
+    return { ok: true }
+  })
+  const user = userEvent.setup()
+  const first = card()
+  expect(await screen.findByText(/Delivery is uncertain/)).toBeInTheDocument()
+  await user.click(screen.getByText('Close', { selector: 'button' }))
+  expect(cap.finishMeeting).not.toHaveBeenCalled()
+  first.unmount()
+
+  const recovery = card()
+  expect(await screen.findByText(/Delivery is uncertain/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Retry same meeting' }))
+  await waitFor(() => expect(cap.createMeeting).toHaveBeenCalledTimes(1))
+  await user.click(await screen.findByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(cap.finishMeeting).toHaveBeenCalledTimes(1))
+  recovery.unmount()
+
+  card()
+  await ready()
+  expect(screen.queryByText(/Delivery is uncertain/)).not.toBeInTheDocument()
+  expect(cap.createMeeting).toHaveBeenCalledTimes(1)
 })
 
 it('accepted Meet failure has status recovery and an external action, never a create retry', async () => {
@@ -363,8 +463,8 @@ it('read/reconnect errors keep the form and Retry only reads options', async () 
   cap.meetingState.mockRejectedValueOnce(new Error('Synthetic reconnect required'))
   const user = userEvent.setup()
   card()
-  expect(await screen.findByRole('alert')).toHaveTextContent('Synthetic reconnect required')
-  expect(screen.getByRole('button', { name: 'Add event' })).toBeDisabled()
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith('Synthetic reconnect required'))
+  expect(screen.queryByRole('button', { name: 'Add event' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Retry' }))
   await ready()
   expect(screen.getByLabelText('Title')).toHaveValue(draft.title)
@@ -404,12 +504,11 @@ it('account and vault changes discard late form results without sending again', 
   r.rerender(
     <EventCard
       meetingIdentity={{ remote: 'owner/other', sub: 'synthetic-other' }}
-      meetingDraft={{ guests: '', meet: false }}
+      meetingDraft={{ guests: [], meet: false }}
       onMeetingDraftChange={vi.fn()}
       onCreated={r.created}
       state={{ mode: 'create', draft: { ...draft, title: 'Different account draft' }, identity: 2 }}
       anchor={{ rect: new DOMRect(40, 40, 1, 1), element: null }}
-      error={null}
       saving={false}
       canCreateTask={false}
       onOpenChange={r.close}

@@ -33,6 +33,7 @@ import {
   MEMORY_INDEX,
   isHiddenPath,
   isSecretPath,
+  reconcileUnread,
   SCRATCHPAD_PATH,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
@@ -44,8 +45,10 @@ import { createCapabilityRegistry } from './capabilities/registry'
 import { noCoreServices, type UiReport } from './capabilities/services'
 import { buildLinkGraph, scanBackrefs, scanBackrefsMany, scanLinks } from './vault/backrefs'
 import { fileHistory, type FileHistory } from './vault/file-facts'
+import { existingFiles, feedEntries, readActivityLog, type FeedEntry } from './vault/activity-feed'
 import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
 import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
+import type { Unread } from './vault/unread'
 import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
 import { fileCards, type FileCard } from './vault/file-cards'
@@ -65,6 +68,7 @@ import {
 import { GitHubApiError, type Contributor, type Repo } from './github/api'
 import type { DeviceFlow } from './github/device-flow'
 import { createMembersCache, type MembersCache } from './github/members-cache'
+import { createCommitAuthors, type CommitAuthors } from './github/commit-authors'
 import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
@@ -283,10 +287,18 @@ export interface RouterDeps {
   /** The collaborator lists the capability services read too, so Settings
    *  and an app share one. Optional: absent, the router keeps its own. */
   members?: MembersCache
+  /** The accounts behind commit emails, shared with a task mention's author.
+   *  Optional: absent, the router keeps its own. */
+  commitAuthors?: CommitAuthors
   /** Where the renderer's report of what the person is looking at lands (the
    *  agent's focus file, the bridge's recents). Optional like the rest:
    *  absent, a report is dropped. */
   reportUi?: (remote: string, report: UiReport) => void
+  /** The file tree's unread marks (`vault/unread.ts`). Optional: absent, as in
+   *  tests, every file reads as read. */
+  unread?: Unread
+  /** Publish changed unread paths to the renderer after local file operations. */
+  onUnreadChanged?: (remote: string, paths: string[]) => void
   /** Updating Holi itself (`updates/updater.ts`). Optional: absent, as in
    *  tests, the app reads as a build that cannot update. */
   updates?: Omit<Updater, 'dispose'>
@@ -305,6 +317,9 @@ export interface RouterDeps {
   /** The bottom panel's shells (`terminal/terminals.ts`). Optional: absent,
    *  a terminal cannot be opened. */
   terminals?: Terminals
+  /** GitHub named the account behind more of `remote`'s commits: the activity
+   *  feed reads differently now. Optional: absent, nobody is told. */
+  onCommitAuthors?: (remote: string) => void
 }
 
 /** Whether a clone carries the `.holi/vault` marker — i.e. it is a Holi vault
@@ -454,10 +469,19 @@ function deleteManyInput(raw: unknown): { remote: string; paths: string[]; folde
 /** Home's feed: this many commits, and this many of each one's files. */
 const ACTIVITY_LIMIT = 12
 const ACTIVITY_FILES = 5
+/** Commits the activity popover reads: a day or two of a busy vault. */
+const FEED_COMMITS = 100
 
 export function createRouter(deps: RouterDeps) {
   const now = deps.now ?? (() => new Date().toISOString())
   const today = deps.today ?? (() => localDate(new Date()))
+  const reconcileUnreadFor = async (
+    remote: string,
+    changes: Parameters<typeof reconcileUnread>[1],
+  ): Promise<void> => {
+    const paths = await deps.unread?.update(remote, (unread) => reconcileUnread(unread, changes))
+    if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(remote, paths)
+  }
   let vaultOpenRevision = 0
   let completedVaultOpenRevision = 0
   // One token per live ownership context, shared by split source views. Never
@@ -486,6 +510,8 @@ export function createRouter(deps: RouterDeps) {
     })
   const members =
     deps.members ?? createMembersCache((remote) => deps.session.api.collaborators(remote))
+  const commitAuthors =
+    deps.commitAuthors ?? createCommitAuthors((remote) => deps.session.api.commitAccounts(remote))
   const subscriptions =
     deps.userData === undefined
       ? null
@@ -816,6 +842,7 @@ export function createRouter(deps: RouterDeps) {
       await deps.session.signOut()
       // Another account may see other members, or none.
       members.forget()
+      commitAuthors.forget()
       return { ok: true as const }
     }),
   })
@@ -1193,6 +1220,17 @@ export function createRouter(deps: RouterDeps) {
     absolutePath: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(({ input }): Promise<string> => onDisk(input.remote, input.path)),
+
+    /** The files someone else changed since this person last looked. */
+    unread: t.procedure
+      .input(fields({ remote: 'string' }))
+      .query(async ({ input }): Promise<string[]> => (await deps.unread?.list(input.remote)) ?? []),
+
+    /** Mark every file in the vault read. */
+    markAllRead: t.procedure.input(fields({ remote: 'string' })).mutation(async ({ input }) => {
+      const paths = await deps.unread?.update(input.remote, () => [])
+      if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(input.remote, paths)
+    }),
 
     /** Show a vault file in Finder, Explorer or the file manager. */
     reveal: t.procedure
@@ -1701,7 +1739,11 @@ export function createRouter(deps: RouterDeps) {
         }
         mdxDiagnostics.invalidatePath(input.remote, from)
         mdxDiagnostics.invalidatePath(input.remote, to)
-        return renameNote(root, from, to, { localLinksOnly: input.localLinksOnly === true })
+        const result = await renameNote(root, from, to, {
+          localLinksOnly: input.localLinksOnly === true,
+        })
+        await reconcileUnreadFor(input.remote, [{ kind: 'renamed', from, path: to }])
+        return result
       }),
 
     // Batch move: one commit-pair from the renderer, one single-pass link
@@ -1738,6 +1780,10 @@ export function createRouter(deps: RouterDeps) {
         }
         const { rewritten } = await moveNotes(root, input.moves)
         for (const f of input.folders) await carryFolder(root, safe(f.from), safe(f.to))
+        await reconcileUnreadFor(
+          input.remote,
+          movedSources.map(({ from, to }) => ({ kind: 'renamed' as const, from, path: to })),
+        )
         return { rewritten }
       }),
 
@@ -1778,6 +1824,10 @@ export function createRouter(deps: RouterDeps) {
         for (const rel of rels) await removeDocFile(root, rel)
       })
       for (const f of input.folders) await pruneEmptiedFolder(root, safe(f))
+      await reconcileUnreadFor(
+        input.remote,
+        rels.map((path) => ({ kind: 'deleted' as const, path })),
+      )
       return { ok: true as const }
     }),
 
@@ -2076,6 +2126,30 @@ export function createRouter(deps: RouterDeps) {
       },
     ),
 
+    /** Who changed what lately, for the sidebar's activity popover
+     *  (docs/features/activity.md). Answers at once with the accounts already
+     *  known; when GitHub then names more, `onCommitAuthors` says so. */
+    feed: t.procedure.query(async (): Promise<FeedEntry[]> => {
+      const active = activeOrThrow()
+      const { remote, repo } = active
+      const commits = await readActivityLog(repo.root, FEED_COMMITS)
+      if (deps.session.token() !== null) {
+        const wanted = commits.flatMap((c) => c.people.map((p) => ({ sha: c.sha, email: p.email })))
+        void commitAuthors.learn(remote, wanted).then((learned) => {
+          if (learned) deps.onCommitAuthors?.(remote)
+        })
+      }
+      const present = await existingFiles(
+        repo.root,
+        commits.flatMap((c) => c.files.map((f) => f.path)),
+      )
+      return feedEntries(
+        commits,
+        (sha, email) => commitAuthors.identify(remote, sha, email),
+        (path) => present.has(path),
+      )
+    }),
+
     /** The paths one commit changed — the file list beside a commit's diff. */
     changed: t.procedure
       .input(fields({ sha: 'string' }))
@@ -2314,6 +2388,7 @@ export function createRouter(deps: RouterDeps) {
           focusedPath?: unknown
           selection?: unknown
           openPaths?: unknown
+          shownPaths?: unknown
           recents?: unknown
         }
         const strings = (v: unknown) =>
@@ -2334,6 +2409,7 @@ export function createRouter(deps: RouterDeps) {
           focusedPath,
           selection: focusedPath === null ? null : lineRange(r.selection),
           openPaths: strings(r.openPaths),
+          shownPaths: strings(r.shownPaths),
           recents,
         }
       })

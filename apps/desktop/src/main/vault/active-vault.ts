@@ -250,6 +250,12 @@ function commitMessage(paths: string[]): string {
   return paths.length === 1 ? `Update ${paths[0]}` : `Update ${paths.length} files`
 }
 
+/** Whether a subject is one `commitMessage` writes: an autosave of what the
+ *  person typed, rather than a commit someone (or an agent) worded. */
+export function isAutosaveSubject(subject: string): boolean {
+  return /^Update \S/.test(subject)
+}
+
 /** @public exported for its test */
 export async function openActiveVault(args: {
   remote: string
@@ -1670,6 +1676,7 @@ export function createVaultHost(args: {
   const starts = new Map<string, Promise<ActiveVault>>()
   const startPreparations = new Map<string, Promise<void>>()
   const preparedStarts = new Set<string>()
+  const closeFailures = new Map<string, unknown>()
   const locks = new Map<string, Promise<unknown>>()
   const closeQueues = new Map<string, Promise<unknown>>()
   let selectionQueue: Promise<unknown> = Promise.resolve()
@@ -1740,6 +1747,8 @@ export function createVaultHost(args: {
   const pushBudgetMs = args.timings?.pushBudgetMs ?? DEFAULT_TIMINGS.pushBudgetMs
 
   async function closeRuntime(remote: string): Promise<void> {
+    const priorFailure = closeFailures.get(remote)
+    if (priorFailure !== undefined) throw priorFailure
     const vault = runtimes.get(remote)
     if (vault === undefined) return
     const errors: unknown[] = []
@@ -1783,10 +1792,16 @@ export function createVaultHost(args: {
     } catch (err) {
       errors.push(err)
     }
-    if (errors.length > 0) throw new AggregateError(errors, `Could not cleanly close ${remote}`)
+    if (errors.length > 0) {
+      const failure = new AggregateError(errors, `Could not cleanly close ${remote}`)
+      closeFailures.set(remote, failure)
+      throw failure
+    }
   }
 
   async function start(remote: string): Promise<ActiveVault> {
+    const closeFailure = closeFailures.get(remote)
+    if (closeFailure !== undefined) throw closeFailure
     const existing = runtimes.get(remote)
     if (existing !== undefined) return existing
     const pending = starts.get(remote)
@@ -1862,6 +1877,8 @@ export function createVaultHost(args: {
     remote: string,
     preparation?: (coldStart: boolean) => Promise<void>,
   ): Promise<void> {
+    const closeFailure = closeFailures.get(remote)
+    if (closeFailure !== undefined) throw closeFailure
     if (runtimes.has(remote)) {
       await preparation?.(false)
       return
@@ -1877,6 +1894,8 @@ export function createVaultHost(args: {
     remote: string,
     preparation?: (coldStart: boolean) => Promise<void>,
   ): Promise<void> {
+    const closeFailure = closeFailures.get(remote)
+    if (closeFailure !== undefined) throw closeFailure
     const starting = starts.get(remote)
     if (starting !== undefined) {
       await starting
@@ -1978,7 +1997,7 @@ export function createVaultHost(args: {
         await Promise.allSettled([...admitted])
         await Promise.allSettled([...inFlightCloses])
         await serialiseSelection(async () => {})
-        const remotes = [...runtimes.keys()]
+        const remotes = [...new Set([...runtimes.keys(), ...closeFailures.keys()])]
         const results = await Promise.allSettled(
           remotes.map((remote) => serialise(remote, () => closeRuntime(remote))),
         )

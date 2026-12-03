@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 
 import {
   Avatar,
@@ -35,6 +35,40 @@ export function PersonAvatar({
       {image && <AvatarImage src={avatarUrl(login)} alt={alt} />}
       <AvatarFallback>{initials(login)}</AvatarFallback>
     </Avatar>
+  )
+}
+
+/** A face that may not be a GitHub account: a commit's author is a name
+ *  until an account is known. */
+export interface Face {
+  key: string
+  name: string
+  avatarUrl: string | null
+}
+
+/**
+ * People as overlapping faces, up to `max`, then "+N": who wrote a note, who
+ * is on a commit. Group props (a label, a role) pass to the stock group, so a
+ * caller can make the stack a tooltip's trigger.
+ */
+export function FaceStack({
+  people,
+  max = 4,
+  ...group
+}: {
+  people: readonly Face[]
+  max?: number
+} & ComponentProps<typeof AvatarGroup>): React.JSX.Element {
+  return (
+    <AvatarGroup {...group}>
+      {people.slice(0, max).map((person) => (
+        <Avatar key={person.key} size="sm">
+          {person.avatarUrl ? <AvatarImage src={person.avatarUrl} alt={person.name} /> : null}
+          <AvatarFallback>{initials(person.name)}</AvatarFallback>
+        </Avatar>
+      ))}
+      {people.length > max ? <AvatarGroupCount>+{people.length - max}</AvatarGroupCount> : null}
+    </AvatarGroup>
   )
 }
 
@@ -78,7 +112,7 @@ export function PeopleStack({
             </PopoverTrigger>
             <PopoverContent align="end" className="w-auto">
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Members</span>
+                <span className="type-eyebrow">Members</span>
                 <ul className="flex flex-col gap-1.5">
                   {logins.map((login) => (
                     <li key={login} className="flex items-center gap-2">

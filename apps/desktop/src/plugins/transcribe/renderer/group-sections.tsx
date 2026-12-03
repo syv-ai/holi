@@ -89,11 +89,11 @@ function GatheredList({
   if (items.length === 0) return null
   return (
     <div className="flex flex-col gap-1">
-      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+      <h3 className="type-eyebrow">{title}</h3>
       <ul aria-label={title} className="flex list-disc flex-col gap-0.5 ps-5 text-sm">
         {items.map((x, k) => (
           <li key={k}>
-            {x.text} <span className="text-xs text-muted-foreground">({x.topic})</span>
+            {x.text} <span className="type-caption">({x.topic})</span>
           </li>
         ))}
       </ul>
@@ -219,7 +219,7 @@ function ScribeNotReady({
 
   return (
     <div role="status" aria-label="Assistant" className="flex flex-col gap-1">
-      <p className="text-xs text-muted-foreground">{readiness.reason}</p>
+      <p className="type-caption">{readiness.reason}</p>
       {readiness.fixes.length > 0 && (
         <div className="flex flex-wrap items-center gap-1">
           {readiness.fixes.includes('settings') && (
@@ -283,7 +283,7 @@ function NowGroup({ meeting, topic }: { meeting: MeetingState; topic: Topic }): 
           <span className="min-w-0 truncate text-sm font-medium">
             Now{topic.title.trim() === '' ? '' : `: ${topic.title.trim()}`}
           </span>
-          <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">
+          <span className="shrink-0 type-caption font-normal tabular-nums">
             from {clock(topic.start)}
           </span>
         </h3>
@@ -317,10 +317,7 @@ function NowGroup({ meeting, topic }: { meeting: MeetingState; topic: Topic }): 
         {tail.length > 0 && (
           <ol aria-label="Said now" className="flex flex-col gap-0.5">
             {tail.map((s) => (
-              <li
-                key={s.i}
-                className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground"
-              >
+              <li key={s.i} className="flex min-w-0 items-baseline gap-2 type-label">
                 <SpeakerBadge speaker={s.speaker} />
                 <span className="min-w-0 truncate">{s.text}</span>
               </li>
@@ -329,7 +326,7 @@ function NowGroup({ meeting, topic }: { meeting: MeetingState; topic: Topic }): 
         )}
         {!readiness.ready && <ScribeNotReady meeting={meeting} readiness={readiness} />}
         {summarising && (
-          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+          <p role="status" className="flex items-center gap-2 type-caption">
             <Spinner />
             {SCRIBE_TITLE} is summarising…
           </p>
@@ -431,7 +428,7 @@ export function GroupSections({
   return (
     <section aria-label="Minutes" className="flex flex-col gap-4">
       <div className="flex items-center gap-2">
-        <h2 className="text-xs font-medium text-muted-foreground">Minutes</h2>
+        <h2 className="type-eyebrow">Minutes</h2>
         {sets.length > 1 && (
           <Button
             size="xs"
@@ -457,7 +454,7 @@ export function GroupSections({
         )}
       </div>
       {updating && (
-        <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+        <p role="status" className="flex items-center gap-2 type-caption">
           <Spinner />
           {SCRIBE_TITLE} is updating the topics…
         </p>
@@ -470,7 +467,7 @@ export function GroupSections({
       {legacy ? (
         <MarkdownText body={meeting.minutes} className="text-sm" />
       ) : topics.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-label">
           {live
             ? `${SCRIBE_TITLE} groups the meeting into topics every few minutes, as it goes.`
             : 'This meeting has no topics.'}

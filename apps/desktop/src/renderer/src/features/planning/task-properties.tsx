@@ -15,13 +15,11 @@ import { useEditorActivity } from '@/hooks/use-editor-activity'
  */
 import { useState } from 'react'
 import { isPrivateTask, type PropertiesLayout, type Task } from '@holi/shared'
-import { ChevronDownIcon } from 'lucide-react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 
-import { Button } from '@/components/ui/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
+import { PropertiesSection } from '@/composites/properties-section'
 import { cn } from '@/lib/cn'
 import { todayAtom } from '@/state/clock'
 import { activeRemoteAtom } from '@/state/vaults'
@@ -159,25 +157,14 @@ export function TaskProperties({
             className,
           )}
         >
-          <h2 className="text-muted-foreground text-xs font-medium">Properties</h2>
+          <h2 className="type-eyebrow">Properties</h2>
           {fields}
         </aside>
       ) : (
         <div className={className}>
-          <Collapsible open={open} onOpenChange={setOpen}>
-            <div className="mb-1 flex">
-              <CollapsibleTrigger asChild>
-                <Button variant="section" size="inline">
-                  <ChevronDownIcon
-                    aria-hidden="true"
-                    className="motion-respond group-data-[state=closed]/button:-rotate-90"
-                  />
-                  Properties
-                </Button>
-              </CollapsibleTrigger>
-            </div>
-            <CollapsibleContent>{fields}</CollapsibleContent>
-          </Collapsible>
+          <PropertiesSection open={open} onOpenChange={setOpen}>
+            {fields}
+          </PropertiesSection>
         </div>
       )}
       <ConfirmDialog

@@ -14,6 +14,7 @@ import {
   taskClaim,
   taskFileName,
   taskFilePath,
+  taskMentionAdded,
   taskSlug,
   titleFromTaskPath,
 } from '../src/task-file'
@@ -535,5 +536,41 @@ describe('taskArea', () => {
 
   it('is the empty root lane for a task at the vault root', () => {
     expect(taskArea({ path: 'task.a.md' })).toBe('')
+  })
+})
+
+describe('taskMentionAdded', () => {
+  const file = (body: string) => `---\nstatus: todo\n---\n\n# Ship it\n\n${body}\n`
+  const added = (before: string | null, after: string) =>
+    taskMentionAdded(before, after, 'task.ship-it.md', 'ada')?.title ?? null
+
+  it('finds a mention the change added, in a new task or an edited one', () => {
+    expect(added(null, file('over to @Ada'))).toBe('Ship it')
+    expect(added(file('draft'), file('draft, @ada please look'))).toBe('Ship it')
+  })
+
+  it('quotes the line that names the person', () => {
+    const after = file('Context first.\n\n  @bob and @ada, take the copy?')
+    expect(taskMentionAdded(null, after, 'task.ship-it.md', 'ada')?.passage).toBe(
+      '@bob and @ada, take the copy?',
+    )
+  })
+
+  it('is no news when the mention was already there or was taken out', () => {
+    expect(added(file('@ada owns this'), file('@ada owns this, now with more'))).toBeNull()
+    expect(added(file('@ada owns this'), file('nobody owns this'))).toBeNull()
+  })
+
+  it('looks for the person among several names', () => {
+    expect(added(file('@bob'), file('@bob and @carl and @ada'))).toBe('Ship it')
+    expect(added(file('@bob'), file('@bob and @carl'))).toBeNull()
+  })
+
+  it('reads the description only, never a key or an email address', () => {
+    expect(added(null, '---\nstatus: todo\nnote: "@ada"\n---\n\nmail ada@syv.ai\n')).toBeNull()
+  })
+
+  it('skips a file that is not a task one can read', () => {
+    expect(added(null, '---\npriority: whenever\n---\n\n@ada\n')).toBeNull()
   })
 })

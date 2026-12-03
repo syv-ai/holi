@@ -60,7 +60,7 @@ channel; it was retired because it bound the session UI to one agent's protocol.
 
 Across the seam a document is named by its vault-relative path, validated with `vaultRelPath`,
 never by an absolute path or a generated id. A binary the renderer draws itself (a PDF) crosses as
-bytes; `holi-vault://` serves `<img>` only. Vault-scoped stores (the tree, the task set) mount in the
+bytes; `holi-vault://` serves `<img>` only, and `holi-page://` an html file's page to its sandboxed frame. Vault-scoped stores (the tree, the task set) mount in the
 app shell for the life of the active vault: a store loaded by whichever view reads it first cannot
 tell "not loaded" from "empty", and the failure looks like data loss.
 
@@ -166,7 +166,7 @@ keep nothing, so a speaker says its piece again rather than relying on a listene
 first. `ctx.onSnapshot` hears each scan of the vault, the latest one at once.
 A plugin may serve URL schemes (`MainPlugin.schemes`). Electron takes schemes only before the app
 is ready, so every scheme in the build (vault apps' `holi-app:`) is registered at boot beside
-core's `holi-vault:`, and a plugin's handler answers 404 while the open vault has the plugin off. A scheme
+core's `holi-vault:` and `holi-page:`, and a plugin's handler answers 404 while the open vault has the plugin off. A scheme
 marked `frame` serves framed pages: the window guard lets such a frame move within its scheme and
 sends a link out of it to the browser.
 A plugin's own code sits in `main/`, `renderer/` and `test/` under its folder, and `shared/` where
@@ -196,7 +196,7 @@ and `plugins.local.yaml` can only turn one off on this machine ([settings](featu
 The same pair holds each plugin's own settings under its id (`PluginInfo.settings`).
 Each vault is its own world: a plugin starts in the open vault (`MainPlugin.activate`, with one
 context bound to that vault: register capabilities, emit, hold sync, commit, read the head, hear the
-renderer's focus report, hear a pulled comment that mentions the person, serve a bridge route, ask
+renderer's focus report, hear a pulled comment or task that mentions the person, serve a bridge route, ask
 before quit, raise a native notification while no Holi window has focus) and nothing it starts outlives the
 vault, so nothing carries from one vault to the next. The plugin host (`src/main/plugin-host/`)
 keeps what is started in step with the vault's resolution (`reconcile`): at the open, on a settings
@@ -342,6 +342,8 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
 - **Vault apps** run in their own `holi-app://` origin and cannot reach the agent surface; see
   [vault-apps](features/vault-apps.md). `holi-vault://` sends no CORS header, because a packaged
   renderer and an app frame share the `null` origin and the header's absence is what keeps apps out.
+- **An html file's page** runs its scripts in the same opaque sandbox, on core's `holi-page://`,
+  which sends no CORS header either; see [editor](features/editor.md).
 - **The renderer's CSP is not an XSS defence.** It omits `script-src` because Vite's dev preamble
   is inline, and a policy with `'unsafe-inline'` would look like protection while stopping nothing.
 

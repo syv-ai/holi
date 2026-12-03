@@ -33,6 +33,7 @@ import {
 import type {
   EventCalendarOccurrence,
   EventCalendarProposedUpdate,
+  EventCalendarSelection,
   EventCalendarSlotDraft,
   EventCalendarSlotInfo,
 } from '@/components/ui/event-calendar/event-calendar-types'
@@ -50,6 +51,7 @@ import { IconButton } from '@/composites/icon-button'
 import { toast } from 'sonner'
 import {
   activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
   cn,
   openDocumentAtom,
   openSettingsSectionAtom,
@@ -57,7 +59,7 @@ import {
   openExternal,
 } from '@/plugin-api'
 import { localDate } from '@holi/shared'
-import { addMinutes, setHours, startOfDay, subDays } from 'date-fns'
+import { addMinutes, roundToNearestMinutes, setHours, startOfDay, subDays } from 'date-fns'
 import {
   CalendarDaysIcon,
   MapPinIcon,
@@ -68,7 +70,7 @@ import {
   RepeatIcon,
   UsersIcon,
 } from 'lucide-react'
-import { useGoogleAccount } from '../account'
+import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import {
   FALLBACK_COLOR,
   midnightAfter,
@@ -77,6 +79,8 @@ import {
   type GoogleEventData,
 } from '../calendar-data'
 import { messageOf } from '../google-errors'
+import type { MailAddress } from '../mail-types'
+import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { CalendarRail } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
@@ -104,9 +108,10 @@ function WheelSwipe(): null {
  *  own real time and never go through here. */
 const QUICK_ADD_HOUR = 9
 const quickAddStart = (day: Date) => setHours(startOfDay(day), QUICK_ADD_HOUR)
-
-const errorToast = (message: string) =>
-  toast.error(message, { classNames: { icon: 'text-destructive' } })
+/** An event asked for from elsewhere (Mail's New event with) is for now:
+ *  the next half-hour. */
+const nextHalfHour = (now: Date) =>
+  roundToNearestMinutes(now, { nearestTo: 30, roundingMethod: 'ceil' })
 
 /** Why an event cannot be moved, in the words its card uses. */
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
@@ -142,6 +147,8 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
+  const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const {
     account,
     currentSub,
@@ -161,9 +168,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       pending.current = false
       setSaving(false)
       setCard(null)
-      cardMeetingDraft.current = { guests: '', meet: false }
+      cardMeetingDraft.current = { guests: [], meet: false }
       setCardAnchor(null)
-      setError(null)
     }
     return () => {
       cardIdentity.current += 1
@@ -182,9 +188,26 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   const [card, setCard] = useState<EventCardState | null>(null)
   const cardDraft = useRef<EventDraft | null>(null)
-  const cardMeetingDraft = useRef<MeetingFormDraft>({ guests: '', meet: false })
+  const cardMeetingDraft = useRef<MeetingFormDraft>({ guests: [], meet: false })
   const [cardAnchor, setCardAnchor] = useState<EventCardAnchor | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // The calendar's selection: its selected events are its own; its slot is
+  // the one a create card is open for, so that slot stays marked on the grid
+  // while the card is open, however the card was opened.
+  const [selectedEvents, setSelectedEvents] = useState<string[]>([])
+  const selection = useMemo<EventCalendarSelection>(() => {
+    const draft = card?.mode === 'create' ? card.draft : null
+    const slot =
+      draft === null
+        ? null
+        : draft.allDay
+          ? { start: toDate(draft.date, '00:00'), end: midnightAfter(draft.dateEnd), allDay: true }
+          : {
+              start: toDate(draft.date, draft.start),
+              end: toDate(draft.dateEnd, draft.end),
+              allDay: false,
+            }
+    return { eventKeys: selectedEvents, slot }
+  }, [card, selectedEvents])
   const [saving, setSaving] = useState(false)
   const cardIdentity = useRef(0)
   const pending = useRef(false)
@@ -196,6 +219,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       ? { remote, sub: currentSub, openConnections }
       : null
   const newEventTrigger = useRef<HTMLButtonElement>(null)
+  const requestCardIdentity = useRef<number | null>(null)
+  const recoveredCardIdentity = useRef<number | null>(null)
+  const pausedRequestId = useRef<number | null>(null)
+  const [requestResume, setRequestResume] = useState(0)
   // The visible date, shared by the rail's mini calendar and the grid. One
   // source of truth: the mini calendar and grid nav both write it, both read it.
   const [date, setDate] = useState<Date>(() => new Date())
@@ -204,6 +231,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   // The primary calendar is the account's address: the one Holi writes to.
   const ownCalendarId = account?.email ?? null
   const ownCalendar = calendar.calendars.find((c) => c.id === ownCalendarId)
+
+  // The places on the events already loaded: the location field offers them
+  // after the ones this account remembers, at no extra request.
+  const seenLocations = useMemo(
+    () => calendar.events.flatMap((event) => (event.location ? [event.location] : [])),
+    [calendar.events],
+  )
 
   const items = useMemo(() => {
     const colors = new Map(calendar.calendars.map((c) => [c.id, c.color]))
@@ -234,14 +268,14 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     const data = update.event.data
     if (data?.sourceGeneration !== rowAuthority.current) return false
     if (data?.editable !== true) {
-      errorToast(lockedReason(update.event.title, data))
+      toast.error(lockedReason(update.event.title, data))
       return false
     }
     const times = { start: update.start, end: update.end, allDay: update.allDay }
     const { patchLocal, update: reschedule, reload } = calendarRef.current
     patchLocal(update.event.id, times)
     reschedule(data.googleId, times).catch((err: unknown) => {
-      errorToast(messageOf(err, `Could not move "${update.event.title}".`))
+      toast.error(messageOf(err, `Could not move "${update.event.title}".`))
       reload()
     })
     return true
@@ -250,7 +284,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const handleDragBlocked = useCallback(
     (occurrence: Occurrence, info: { gesture: 'move' | 'resize'; reason: string }) => {
       if (info.reason === 'readOnly') {
-        errorToast(lockedReason(occurrence.event.title, occurrence.event.data))
+        toast.error(lockedReason(occurrence.event.title, occurrence.event.data))
       }
     },
     [],
@@ -258,16 +292,27 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   // ---- Card open helpers -------------------------------------------------
   const openCreate = useCallback(
-    (start: Date, allDay = false, end?: Date, anchor?: EventCardAnchor | null) => {
-      if (pending.current || !accountReady) return
+    (
+      start: Date,
+      allDay = false,
+      end?: Date,
+      anchor?: EventCardAnchor | null,
+      guests: MailAddress[] = [],
+    ) => {
+      if (pending.current || !accountReady || card !== null) return false
       cardIdentity.current += 1
-      cardMeetingDraft.current = { guests: '', meet: false }
+      cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
-      setError(null)
       const startDay = localDate(start)
       // Slot ends are exclusive; store the inclusive last day so multi-day
-      // drag-creates keep their span.
-      const lastDay = end && end > start ? localDate(allDay ? subDays(end, 1) : end) : startDay
+      // drag-creates keep their span. A default timed end may cross midnight.
+      const effectiveEnd = allDay ? undefined : (end ?? addMinutes(start, 30))
+      const lastDay =
+        end && end > start
+          ? localDate(allDay ? subDays(end, 1) : end)
+          : effectiveEnd
+            ? localDate(effectiveEnd)
+            : startDay
       const draft: EventDraft = {
         title: '',
         location: '',
@@ -276,7 +321,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         dateEnd: lastDay < startDay ? startDay : lastDay,
         start: allDay ? '09:00' : hhmm(start),
         // A timed quick-add defaults to 30 min so Save passes on the first try.
-        end: allDay ? '10:00' : hhmm(end ?? addMinutes(start, 30)),
+        end: allDay ? '10:00' : hhmm(effectiveEnd!),
         allDay,
         calendarName: ownCalendar?.name ?? account?.email ?? 'Your calendar',
         color: ownCalendar?.color ?? FALLBACK_COLOR,
@@ -287,9 +332,59 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         identity: cardIdentity.current,
         draft,
       })
+      return true
     },
-    [ownCalendar, account, accountReady],
+    [ownCalendar, account, accountReady, card],
   )
+
+  // Mail's New event with: once this account is ready and the view shows,
+  // a create card for the next half-hour, anchored as New event's own.
+  const newEventRequest = useAtomValue(newEventRequestAtom)
+  const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
+  useEffect(() => {
+    if (newEventRequest === null || !visible || !accountReady) return
+    if (
+      newEventRequest.remote !== remote ||
+      newEventRequest.remoteRevision !== remoteRevision ||
+      newEventRequest.accountRevision !== accountRevision ||
+      newEventRequest.sub !== currentSub
+    ) {
+      consumeNewEventRequest(newEventRequest.id)
+      return
+    }
+    if (pausedRequestId.current === newEventRequest.id) return
+    if (card !== null || saving || pending.current) {
+      toast.info('Finish or close the current event before opening this request.')
+      return
+    }
+    const trigger = newEventTrigger.current
+    const start = nextHalfHour(new Date())
+    setDate(start)
+    const accepted = openCreate(
+      start,
+      false,
+      undefined,
+      trigger === null ? null : { rect: trigger.getBoundingClientRect(), element: trigger },
+      [newEventRequest.guest],
+    )
+    if (accepted) {
+      requestCardIdentity.current = cardIdentity.current
+      recoveredCardIdentity.current = null
+    }
+  }, [
+    newEventRequest,
+    consumeNewEventRequest,
+    visible,
+    accountReady,
+    remote,
+    remoteRevision,
+    accountRevision,
+    currentSub,
+    openCreate,
+    card,
+    saving,
+    requestResume,
+  ])
 
   const openView = useCallback(
     (occurrence: Occurrence, event?: React.MouseEvent | PointerEvent) => {
@@ -307,7 +402,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         element?.getBoundingClientRect() ??
         (event ? new DOMRect(event.clientX, event.clientY, 1, 1) : new DOMRect())
       setCardAnchor({ rect, element, fallback: newEventTrigger.current })
-      setError(null)
       const draft = draftFromOccurrence(occurrence)
       cardDraft.current = draft
       setCard({
@@ -329,34 +423,80 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   const startEdit = useCallback(() => {
     if (pending.current) return
-    setError(null)
     setCard((prev) => (prev ? { ...prev, mode: 'edit', draft: prev.draft } : prev))
   }, [])
 
-  const closeCard = useCallback((open: boolean) => {
-    if (!open && !pending.current) {
-      cardIdentity.current += 1
-      setCard(null)
-      setCardAnchor(null)
-      setError(null)
-    }
-  }, [])
+  const closeCard = useCallback(
+    (open: boolean) => {
+      if (!open && !pending.current) {
+        if (
+          newEventRequest !== null &&
+          (recoveredCardIdentity.current === cardIdentity.current ||
+            requestCardIdentity.current === cardIdentity.current)
+        )
+          pausedRequestId.current = newEventRequest.id
+        cardIdentity.current += 1
+        setCard(null)
+        setCardAnchor(null)
+      }
+    },
+    [newEventRequest],
+  )
+
+  const acknowledgeRequestOptions = useCallback(
+    (identity: number, hasRecovery: boolean) => {
+      if (identity !== cardIdentity.current) return
+      if (hasRecovery) recoveredCardIdentity.current = identity
+      if (
+        identity !== cardIdentity.current ||
+        identity !== requestCardIdentity.current ||
+        !newEventRequest ||
+        newEventRequest.remote !== remote ||
+        newEventRequest.remoteRevision !== remoteRevision ||
+        newEventRequest.accountRevision !== accountRevision ||
+        newEventRequest.sub !== currentSub
+      )
+        return
+      if (recoveredCardIdentity.current !== identity) {
+        consumeNewEventRequest(newEventRequest.id)
+        requestCardIdentity.current = null
+      }
+    },
+    [newEventRequest, consumeNewEventRequest, remote, remoteRevision, accountRevision, currentSub],
+  )
+
+  const finishRecovery = useCallback(
+    (identity: number) => {
+      if (
+        identity !== cardIdentity.current ||
+        !newEventRequest ||
+        newEventRequest.remote !== remote ||
+        newEventRequest.remoteRevision !== remoteRevision ||
+        newEventRequest.accountRevision !== accountRevision ||
+        newEventRequest.sub !== currentSub
+      )
+        return
+      requestCardIdentity.current = null
+      recoveredCardIdentity.current = null
+      pausedRequestId.current = null
+    },
+    [newEventRequest, remote, remoteRevision, accountRevision, currentSub],
+  )
 
   const saveDraft = async (draft: EventDraft): Promise<boolean> => {
     if (!card || card.mode !== 'edit' || pending.current) return false
     const identity = cardIdentity.current
     const title = draft.title.trim()
     if (title === '') {
-      setError('Give it a title.')
+      toast.error('Give it a title.')
       return false
     }
     const start = draft.allDay ? toDate(draft.date, '00:00') : toDate(draft.date, draft.start)
     const end = draft.allDay ? midnightAfter(draft.dateEnd) : toDate(draft.dateEnd, draft.end)
     if (end <= start) {
-      setError('It has to end after it starts.')
+      toast.error('It has to end after it starts.')
       return false
     }
-    setError(null)
     pending.current = true
     setSaving(true)
     try {
@@ -370,7 +510,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       }
       return false
     } catch (err) {
-      if (identity === cardIdentity.current) setError(messageOf(err, 'Could not save the event.'))
+      if (identity === cardIdentity.current)
+        toast.error(messageOf(err, 'Could not save the event.'))
       return false
     } finally {
       if (identity === cardIdentity.current) {
@@ -394,7 +535,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         setCardAnchor(null)
       }
     } catch (err) {
-      if (identity === cardIdentity.current) setError(messageOf(err, 'Could not delete the event.'))
+      if (identity === cardIdentity.current)
+        toast.error(messageOf(err, 'Could not delete the event.'))
     } finally {
       if (identity === cardIdentity.current) {
         pending.current = false
@@ -427,7 +569,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         openNote(path)
       }
     } catch (err) {
-      if (identity === cardIdentity.current) setError(messageOf(err, 'Could not make a task.'))
+      if (identity === cardIdentity.current) toast.error(messageOf(err, 'Could not make a task.'))
     } finally {
       if (identity === cardIdentity.current) {
         pending.current = false
@@ -447,8 +589,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       const timedBlock =
         !isBar && (view === 'week' || view === 'day' || view === 'days' || view === 'resource')
       const stacked = timedBlock && (segment.endMin ?? 0) - (segment.startMin ?? 0) >= 45
-      // Free time and someone else's event read quieter, never by opacity.
-      const quiet = event.data?.busy === false || event.data?.mine === false
+      // Someone else's event and timed free time read quieter, never by
+      // opacity. An all-day event is free by default in Google, so its
+      // transparency says nothing and it keeps the full colour.
+      const quiet = event.data?.mine === false || (!occurrence.allDay && event.data?.busy === false)
       return (
         <>
           {!timedBlock && (
@@ -472,9 +616,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           {!occurrence.allDay &&
             segment.isStart &&
             (view === 'month' ? (
-              <span className="text-muted-foreground shrink-0 text-xs">
-                {chipTimeOf(occurrence.start, clock)}
-              </span>
+              <span className="type-caption shrink-0">{chipTimeOf(occurrence.start, clock)}</span>
             ) : (
               <span
                 className={cn(
@@ -512,13 +654,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
             <RepeatIcon className="text-muted-foreground size-2.5 shrink-0" aria-hidden="true" />
           )}
           {location && (
-            <span className="text-muted-foreground hidden min-w-0 items-center gap-1 text-xs @[32rem]:flex">
+            <span className="type-caption hidden min-w-0 items-center gap-1 @[32rem]:flex">
               <MapPinIcon className="size-3 shrink-0" aria-hidden="true" />
               <span className="truncate">{location}</span>
             </span>
           )}
           {people > 1 && (
-            <span className="text-muted-foreground ms-auto hidden shrink-0 items-center gap-1 text-xs tabular-nums @[26rem]:flex">
+            <span className="type-caption ms-auto hidden shrink-0 items-center gap-1 tabular-nums @[26rem]:flex">
               <UsersIcon className="size-3" aria-hidden="true" />
               {people}
             </span>
@@ -556,6 +698,34 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     ),
     [openCreate, date],
   )
+
+  // A failed load is a toast that stays until it is retried or the error
+  // clears, never a banner that pushes the grid down; the Refresh icon turns
+  // destructive meanwhile and retries too. Without an account the empty state
+  // below says it instead.
+  const loadError = !account
+    ? null
+    : accountReadError
+      ? 'Couldn’t check your Google connection.'
+      : calendar.status.kind === 'error'
+        ? `Couldn’t load your calendar: ${calendar.status.message}`
+        : null
+  const retryLoad =
+    accountReadError || (calendar.status.kind === 'error' && calendar.status.refreshConnection)
+      ? refreshAccount
+      : calendar.reload
+  const retryLoadRef = useRef(retryLoad)
+  retryLoadRef.current = retryLoad
+  useEffect(() => {
+    if (loadError === null || !visible || accountLoading || calendar.loading) return
+    const id = toast.error(loadError, {
+      duration: Infinity,
+      action: { label: 'Retry', onClick: () => retryLoadRef.current() },
+    })
+    return () => {
+      toast.dismiss(id)
+    }
+  }, [loadError, visible, accountLoading, calendar.loading])
 
   if (
     calendar.status.kind === 'disconnected' ||
@@ -617,7 +787,10 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           locale={ISO_WEEK_LOCALE}
           i18n={i18n}
           showWeekNumbers={weekNumbers}
-          loading={calendar.loading}
+          // Dimmed only while there is nothing to show: a page's own fetch
+          // dimmed the view mid-slide and snapped it back when Google answered.
+          // The Refresh button says a fetch is in flight.
+          loading={firstLoad}
           navButtonSize="default"
           nowIndicator={visible}
           scrollToHour={8}
@@ -627,6 +800,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           showDayAddButton
           offDays
           onRangeChange={(info) => calendar.showRange(info.range)}
+          selection={selection}
+          onSelectionChange={(next) => setSelectedEvents(next.eventKeys)}
           onEventClick={(occurrence, event) => openView(occurrence, event)}
           onSlotClick={(slot: EventCalendarSlotInfo, event) =>
             openCreate(slot.date, slot.allDay, slot.end, {
@@ -715,51 +890,35 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
                 label="Refresh"
                 size="icon"
                 disabled={calendar.loading}
-                onClick={calendar.reload}
+                onClick={retryLoad}
               >
-                <RefreshCwIcon className="size-4" aria-hidden="true" />
+                <RefreshCwIcon
+                  className={cn('size-4', loadError !== null && 'text-destructive')}
+                  aria-hidden="true"
+                />
               </IconButton>
               <Button
                 ref={newEventTrigger}
                 className="flex-1 @min-[48rem]/calendar:flex-none"
-                onClick={(event) =>
+                onClick={(event) => {
+                  const resumesRequest =
+                    newEventRequest !== null && pausedRequestId.current === newEventRequest.id
+                  pausedRequestId.current = null
+                  if (resumesRequest) {
+                    setRequestResume((revision) => revision + 1)
+                    return
+                  }
                   openCreate(quickAddStart(date), false, undefined, {
                     rect: event.currentTarget.getBoundingClientRect(),
                     element: event.currentTarget,
                   })
-                }
+                }}
               >
                 <PlusIcon className="size-4" aria-hidden="true" />
                 New event
               </Button>
             </EventCalendarToolbar>
           </div>
-          {(accountReadError || calendar.status.kind === 'error') && (
-            <div
-              role="alert"
-              className="text-destructive flex items-center gap-2 border-t px-3 py-2 text-sm"
-            >
-              <span className="min-w-0 flex-1">
-                {accountReadError
-                  ? 'Couldn’t check your Google connection.'
-                  : calendar.status.kind === 'error' &&
-                    `Couldn’t load your calendar: ${calendar.status.message}`}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={
-                  accountReadError ||
-                  (calendar.status.kind === 'error' && calendar.status.refreshConnection)
-                    ? refreshAccount
-                    : calendar.reload
-                }
-              >
-                Retry
-              </Button>
-            </div>
-          )}
           <WheelSwipe />
           <EventCalendarContent />
         </EventCalendar>
@@ -768,6 +927,9 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           meetingIdentity={remote && currentSub ? { remote, sub: currentSub } : null}
           attachmentContext={attachmentContext}
           onCreated={calendar.reload}
+          seenLocations={seenLocations}
+          onInitialOptions={acknowledgeRequestOptions}
+          onRecoveryFinished={finishRecovery}
           meetingDraft={cardMeetingDraft.current}
           onMeetingDraftChange={updateMeetingDraft}
           state={
@@ -776,7 +938,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
               : { ...card, draft: cardDraft.current ?? card.draft }
           }
           anchor={visible ? cardAnchor : null}
-          error={error}
           saving={saving}
           canCreateTask={canCreateTask}
           onOpenChange={closeCard}

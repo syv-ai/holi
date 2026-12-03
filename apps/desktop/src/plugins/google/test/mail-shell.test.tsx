@@ -7,6 +7,7 @@ import { emptyVaultSnapshot } from '@holi/shared'
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
+import { Toaster } from 'sonner'
 import { afterEach, beforeEach, expect, onTestFailed, test, vi } from 'vitest'
 import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
@@ -38,6 +39,7 @@ const useAccountMock = vi.fn()
 const disconnectVaultMock = vi.fn()
 const removeAccountMock = vi.fn()
 const setClientMock = vi.fn()
+const saveAttachmentMock = vi.fn()
 let accountSub = 'a'
 let accountBinding = 1
 let toastSequence = 0
@@ -108,6 +110,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
     if (target.expectedAccountSub !== accountSub) throw new Error('Google account changed')
     return invitationMock(remote, target)
   },
+  mailEvents: () => ({ events: [], bindingRevision: `shell-binding-${accountBinding}` }),
   validateMailInvitationBinding: async (p) => {
     await validateBinding()
     const target = p as Parameters<typeof googleCap.validateMailInvitationBinding>[1]
@@ -126,6 +129,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
       throw new Error('Google account changed')
     return respondMock(remote, target)
   },
+  saveAttachment: (p) => saveAttachmentMock(p),
   'mark-read': (p) => markReadMock(p),
   star: (p) => starMock(p),
   mailMarkerAnnotations: (p) => mailMarkersMock(p),
@@ -139,12 +143,22 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   forgetImageSenders: () => ({ ok: true }),
 }
 
-vi.mock('sonner', async (original) => ({
-  ...(await original<typeof import('sonner')>()),
-  toast: Object.assign((...args: unknown[]) => toastMock(...args), {
-    dismiss: (id?: string | number) => toastMock.dismiss(id),
-  }),
-}))
+// The Undo toast is spied on; failures reach a real Toaster, mounted for each
+// test, so a test reads and acts on them as the person does.
+vi.mock('sonner', async (original) => {
+  const sonner = await original<typeof import('sonner')>()
+  return {
+    ...sonner,
+    toast: Object.assign((...args: unknown[]) => toastMock(...args), {
+      dismiss: (id?: string | number) => {
+        toastMock.dismiss(id)
+        return sonner.toast.dismiss(id)
+      },
+      error: sonner.toast.error,
+      warning: sonner.toast.warning,
+    }),
+  }
+})
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
@@ -293,6 +307,7 @@ beforeEach(async () => {
   accountBinding = 1
   toastMock.mockClear()
   toastMock.dismiss.mockClear()
+  render(<Toaster />)
   openExternal.mockReset()
   validateBinding.mockReset().mockResolvedValue(undefined)
   agentStopMock.mockReset().mockResolvedValue({ ok: true })
@@ -408,9 +423,9 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   const unread = within(unreadRow).getByText('Jane Doe')
   const unreadDate = unreadRow.querySelector('.tabular-nums')
   expect(unread).toHaveClass('text-foreground')
-  expect(unreadDate).toHaveClass('text-muted-foreground')
+  expect(unreadDate).toHaveClass('type-caption')
   expect(within(unreadRow).getByText('Q2 budget')).toHaveClass('text-foreground')
-  expect(within(unreadRow).getByText('Numbers attached')).toHaveClass('text-muted-foreground')
+  expect(within(unreadRow).getByText('Numbers attached')).toHaveClass('type-caption')
   expect(within(readRow).getByText('Jane Doe')).toHaveClass('text-foreground')
   expect(within(readRow).getByText('Filed report')).toHaveClass('text-foreground')
   expect(unreadRow.className).toContain('hover:bg-accent/60')
@@ -421,12 +436,10 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
   const draftList = await screen.findByRole('list', { name: 'Drafts' })
   const draftRow = within(draftList).getByRole('listitem')
-  expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('text-foreground')
-  expect(draftRow.querySelector('.tabular-nums')).toHaveClass('text-muted-foreground')
+  expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('type-body')
+  expect(draftRow.querySelector('.tabular-nums')).toHaveClass('type-caption')
   expect(within(draftRow).getByText('Compiler notes')).toHaveClass('text-foreground')
-  expect(within(draftRow).getByText('Still working on the draft')).toHaveClass(
-    'text-muted-foreground',
-  )
+  expect(within(draftRow).getByText('Still working on the draft')).toHaveClass('type-caption')
   expect(
     [...draftRow.querySelectorAll('*')].some((node) =>
       [...node.classList].some((name) => /^opacity-\d+$/.test(name)),
@@ -488,13 +501,13 @@ test('restarts pagination when retrying a partial continuation in the Mail shell
   render(<MailShell />)
 
   await user.click(await screen.findByRole('button', { name: 'Load more' }))
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent(/threads couldn’t be loaded/i)
+  const alert = await findToast(/threads couldn’t be loaded/i)
   await user.click(within(alert).getByRole('button', { name: 'Retry' }))
+  expect(await findToast(/threads couldn’t be loaded/i)).toBeInTheDocument()
   await user.click(await screen.findByRole('button', { name: 'Load more' }))
   expect(await screen.findByText('Recovered thread')).toBeInTheDocument()
   expect(screen.getByText('Second page thread')).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await waitFor(() => expect(queryToast(/threads couldn’t be loaded/i)).toBeNull())
   await user.click(screen.getByText('Q2 budget', { selector: 'p' }))
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
   expect(markReadMock).not.toHaveBeenCalled()
@@ -529,11 +542,20 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
     within(collapsedMessage.closest('article')!).queryByRole('button', { name: /^q2\.xlsx/ }),
   ).toBeNull()
 
-  // This message's attachment comes before its HTML body and opens the thread in Gmail.
+  // This message's attachment comes before its HTML body. Pressing it saves it
+  // into the vault by its place in the message; its menu opens the thread in Gmail.
   const expandedMessage = frame.closest('article')!
   const attachment = within(expandedMessage).getByRole('button', { name: /^q2\.xlsx/ })
   expect(attachment.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  saveAttachmentMock.mockResolvedValueOnce({ path: 'attachments/q2.local.xlsx' })
   await user.click(attachment)
+  expect(saveAttachmentMock).toHaveBeenCalledWith({
+    messageId: 'm2',
+    index: 0,
+    filename: 'q2.xlsx',
+  })
+  await user.click(within(expandedMessage).getByRole('button', { name: 'More for q2.xlsx' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Open in Gmail' }))
   expect(openExternal).toHaveBeenCalledWith('https://mail.google.com/x')
 })
 
@@ -656,8 +678,7 @@ test.each(
           screen.queryByRole('button', { name: /^(Join meeting|Accept|Maybe|Decline)$/ }),
         ).not.toBeInTheDocument()
       }
-      const unavailable = await screen.findByRole('alert')
-      expect(unavailable).toHaveTextContent(/thread is no longer available/i)
+      const unavailable = await findToast(/thread is no longer available/i)
       expectWithdrawn()
       await act(async () => finishJoin())
       expect(openExternal).not.toHaveBeenCalled()
@@ -669,8 +690,7 @@ test.each(
 
       threadMock.mockRejectedValueOnce(new Error('Gmail temporarily unavailable'))
       await user.click(within(unavailable).getByRole('button', { name: 'Retry' }))
-      const stillUnavailable = await screen.findByRole('alert')
-      expect(stillUnavailable).toHaveTextContent(/thread is no longer available/i)
+      const stillUnavailable = await findToast(/thread is no longer available/i)
       expectWithdrawn()
 
       let finishRead!: (value: typeof initial) => void
@@ -692,8 +712,7 @@ test.each(
       expect(editor).toHaveTextContent('My unsent reply')
       expect(markReadMock).not.toHaveBeenCalled()
     } else {
-      const partial = await screen.findByRole('alert')
-      expect(partial).toHaveTextContent(/threads couldn’t be loaded/i)
+      const partial = await findToast(/threads couldn’t be loaded/i)
       expect(within(partial).getByRole('button', { name: 'Retry' })).toBeEnabled()
       expect(screen.getByText('Response: Accepted')).toBeVisible()
       await act(async () => finishJoin())
@@ -774,8 +793,7 @@ test.each(
 
     if (offPage) {
       await user.click(screen.getByRole('button', { name: 'Load more' }))
-      const partial = await screen.findByRole('alert')
-      expect(partial).toHaveTextContent(/threads couldn’t be loaded/i)
+      const partial = await findToast(/threads couldn’t be loaded/i)
       expect(screen.getByText('Response: Accepted')).toBeVisible()
       await user.click(within(partial).getByRole('button', { name: 'Retry' }))
     } else {
@@ -795,8 +813,7 @@ test.each(
         notFoundThreadIds: [original.id],
       }),
     )
-    const unavailable = await screen.findByRole('alert')
-    expect(unavailable).toHaveTextContent(/thread is no longer available/i)
+    await findToast(/thread is no longer available/i)
     expect(screen.getByText(healthy.subject)).toBeVisible()
     expect(screen.queryByText(original.snippet)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: original.subject })).toBeVisible()
@@ -819,15 +836,67 @@ test.each(
 
     if (!offPage) {
       // A different query has its own first page, not proof that the open thread recovered.
-      const searchButton = screen.queryByRole('button', { name: 'Search mail' })
-      if (searchButton !== null) await user.click(searchButton)
+      await user.click(screen.getByRole('button', { name: 'Search' }))
       await user.type(screen.getByLabelText('Search mail'), 'subject:workshop{Enter}')
       expect(await screen.findByText(searchHit.subject)).toBeVisible()
-      expect(screen.getByRole('alert')).toHaveTextContent(/thread is no longer available/i)
+      expect(queryToast(/thread is no longer available/i)).not.toBeNull()
       expectWithdrawn()
     }
   },
 )
+
+/** The toast whose text matches: a failure is a toast, not an alert where it
+ *  happened. */
+function findToast(text: RegExp | string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const toast = queryToast(text)
+    if (toast === null) throw new Error(`No toast says ${String(text)}`)
+    return toast
+  })
+}
+
+function queryToast(text: RegExp | string = /./): HTMLElement | null {
+  return (
+    [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')].find((toast) => {
+      if (toast.dataset.removed === 'true') return false
+      const content = toast.textContent ?? ''
+      return typeof text === 'string' ? content.includes(text) : text.test(content)
+    }) ?? null
+  )
+}
+
+/** Catch me up is a menu while an earlier attempt may have left its session
+ *  running: open it and pick `item`. */
+async function chooseFromCatchUp(user: ReturnType<typeof userEvent.setup>, item: string) {
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
+  await user.click(await screen.findByRole('menuitem', { name: item }))
+}
+
+/** Open the menu, check one item, and close it again. */
+async function expectCatchUpItem(
+  user: ReturnType<typeof userEvent.setup>,
+  item: string,
+  disabled: boolean,
+) {
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
+  const found = await screen.findByRole('menuitem', { name: item })
+  if (disabled) expect(found).toHaveAttribute('aria-disabled', 'true')
+  else expect(found).not.toHaveAttribute('aria-disabled')
+  await user.keyboard('{Escape}')
+}
+
+/** Locked on a session that may still run: the button opens recovery, not a start. */
+const expectCatchUpLocked = () =>
+  expect(screen.getByRole('button', { name: 'Catch me up' })).toHaveAttribute(
+    'aria-haspopup',
+    'menu',
+  )
+
+const expectCatchUpFree = () => {
+  const button = screen.getByRole('button', { name: 'Catch me up' })
+  expect(button).toBeEnabled()
+  expect(button).not.toHaveAttribute('aria-haspopup')
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -905,10 +974,7 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
       })
     })
     const expectMissing = () => {
-      const readerAlert = screen
-        .getAllByRole('alert')
-        .find((alert) => within(alert).queryByRole('button', { name: 'Retry' }))
-      expect(readerAlert).toHaveTextContent(/no longer available/i)
+      expect(queryToast(/no longer available/i)).not.toBeNull()
       expect(
         screen.queryByRole('button', { name: /^(Join meeting|Accept|Maybe|Decline)$/ }),
       ).not.toBeInTheDocument()
@@ -934,7 +1000,7 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
         Object.assign(new Error('Gmail unavailable'), { data: { code: 'SERVICE_UNAVAILABLE' } }),
       )
     })
-    expectMissing()
+    await waitFor(expectMissing)
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor)
     expect(editor).toHaveTextContent('Keep this reply')
     expect(respondMock).not.toHaveBeenCalled()
@@ -1042,11 +1108,14 @@ test.each([
     checkpoint('recover list history')
     refused = true
     await user.click(driver.getByRole('button', { name: 'Refresh mail' }))
-    await driver.findByRole('button', { name: 'Try again' })
+    // The list's recovery is a toast with Try again, outside either surface.
+    await screen.findByRole('button', { name: 'Try again' })
     expect(resets).toBe(0)
     expect(reader.queryByRole('button', { name: 'Join meeting' })).not.toBeInTheDocument()
     checkpoint('request recovery snapshot')
-    await user.click(driver.getByRole('button', { name: control }))
+    await user.click(
+      (control === 'Try again' ? screen : driver).getByRole('button', { name: control }),
+    )
     if (verdict === 503) {
       await driver.findByText('Snapshot temporarily unavailable')
       // Recovery intent survives a failed snapshot; this click must not replay the gap.
@@ -1095,8 +1164,7 @@ test.each([
       await user.click(reader.getByRole('button', { name: 'Join meeting' }))
       expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://meet.google.com/xyz-wxyz-klm')
     } else {
-      const alert = await reader.findByRole('alert')
-      expect(alert).toHaveTextContent(
+      const alert = await findToast(
         verdict === 404 ? /thread is no longer available/i : /temporarily unavailable/i,
       )
       expect(reader.queryByRole('button', { name: 'Join meeting' })).not.toBeInTheDocument()
@@ -1154,6 +1222,8 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
         getDefaultStore().set(refreshGoogleAtom)
         await vi.runAllTimersAsync()
       })
+      // The failure's toast is posted on a timer of its own, after the render.
+      await act(async () => vi.advanceTimersByTimeAsync(0))
     } finally {
       vi.useRealTimers()
     }
@@ -1175,9 +1245,7 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
         expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument()
       }
     }
-    expect(getInvitation().getByRole('alert')).toHaveTextContent(
-      /could not verify the Google account/i,
-    )
+    await findToast(/could not verify the Google account/i)
     expectUnverified()
     const retry = getInvitation().getByRole('button', { name: 'Retry' })
     expect(retry).toBeEnabled()
@@ -1227,7 +1295,7 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
       conferenceUrl: 'https://meet.google.com/xyz-abcd-efg',
     } as const
     await act(async () => freshInvitation.resolve(invitations(current)))
-    expect(getInvitation().queryByRole('alert')).not.toBeInTheDocument()
+    await waitFor(() => expect(queryToast(/could not verify the Google account/i)).toBeNull())
     expect(getInvitation().getByText('Response: Tentative')).toBeVisible()
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor)
     expect(editor).toHaveTextContent('Keep the reply')
@@ -1457,7 +1525,7 @@ test.each(['sent', 'uncertain'] as const)(
       // No single-card readback: the user can reconcile, but cannot replay the RSVP.
       await user.click(region.getByRole('button', { name: 'Retry' }))
     }
-    expect(await region.findByRole('alert')).toHaveTextContent(/temporarily unavailable/i)
+    await findToast(/temporarily unavailable/i)
     if (outcome === 'sent') expect(series.getByText(/Google accepted your response/i)).toBeVisible()
     expect(occurrence.getByRole('heading', { name: workshopOccurrence.title })).toBeVisible()
     expect(occurrence.queryByText('Response: Accepted')).not.toBeInTheDocument()
@@ -1660,7 +1728,7 @@ test('keeps Google acceptance separate from a different response recorded after 
   expect(region.queryByText('Response: Accepted')).not.toBeInTheDocument()
   expect(region.getByRole('button', { name: 'Decline' })).toBeDisabled()
   await user.click(region.getByRole('button', { name: 'Retry' }))
-  expect(await region.findByRole('alert')).toHaveTextContent('Refresh unavailable')
+  await findToast('Refresh unavailable')
   expect(region.getByRole('button', { name: 'Decline' })).toBeDisabled()
   await user.click(region.getByRole('button', { name: 'Retry' }))
   expect(await region.findByText('Response: Tentative')).toBeInTheDocument()
@@ -1751,6 +1819,7 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ mailbox: 'sent' })),
   )
 
+  await user.click(screen.getByRole('button', { name: 'Search' }))
   await user.type(screen.getByRole('textbox', { name: 'Search mail' }), 'from:jane{Enter}')
   await waitFor(() =>
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'from:jane' })),
@@ -1803,7 +1872,7 @@ test('a refused primary marker reconciles the star and says why', async () => {
   )
   await user.click(primary)
 
-  expect(await screen.findByRole('alert')).toHaveTextContent(/Reconnect Google/)
+  await findToast(/Reconnect Google/)
   await waitFor(() => expect(primary).toHaveAttribute('aria-pressed', 'true'))
 })
 
@@ -2317,14 +2386,14 @@ test('catch-up uncertainty survives Mail remount and vault A-B-A for its origin'
   })
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
-  expect(screen.queryByRole('alert')).toBeNull()
+  expect(queryToast('Cleanup unconfirmed')).toBeNull()
 
   getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
 
   await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
-  expect(await screen.findByRole('alert')).toHaveTextContent('Cleanup unconfirmed')
-  expect(screen.getByRole('button', { name: 'Catch me up' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Open surviving session' }))
+  await findToast('Cleanup unconfirmed')
+  expectCatchUpLocked()
+  await chooseFromCatchUp(user, 'Open surviving session')
   expect(show).toHaveBeenCalledWith({ session: 'origin-survivor', live: true })
   expect(agentStartMock).toHaveBeenCalledTimes(1)
 })
@@ -2388,11 +2457,10 @@ test('catch-up offers existing-session recovery and blocks another launch after 
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Cleanup unconfirmed')
+  await findToast('Cleanup unconfirmed')
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-  const catchUp = screen.getByRole('button', { name: 'Catch me up' })
-  expect(catchUp).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Open surviving session' }))
+  expectCatchUpLocked()
+  await chooseFromCatchUp(user, 'Open surviving session')
   expect(show).toHaveBeenCalledWith({ session: 'session-survivor', live: true })
   expect(agentStartMock).toHaveBeenCalledTimes(1)
 })
@@ -2422,7 +2490,7 @@ test('catch-up admission survives vault A-B-A while startup is pending', async (
   await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
   finish({ ok: false, message: 'stale startup result' })
   await waitFor(() => expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled())
-  expect(screen.queryByRole('alert')).toBeNull()
+  expect(queryToast('stale startup result')).toBeNull()
 })
 
 test('catch-up ignores a stale A-B-A completion', async () => {
@@ -2441,7 +2509,7 @@ test('catch-up ignores a stale A-B-A completion', async () => {
   await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
   finish({ ok: false, message: 'stale launch error' })
   await new Promise((resolve) => setTimeout(resolve, 0))
-  expect(screen.queryByRole('alert')).toBeNull()
+  expect(queryToast('stale launch error')).toBeNull()
 })
 
 test.each([
@@ -2459,7 +2527,9 @@ test.each([
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   }
-  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  // With no vault the list says so in place; a refused start is a toast.
+  if (missing === 'vault') expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  else await findToast(message)
   expect(agentStartMock).not.toHaveBeenCalled()
 })
 
@@ -2473,8 +2543,8 @@ test('catch-up ignores duplicate clicks and permits retry after a failed launch'
   await user.click(screen.getByRole('button', { name: 'Starting catch-up' }))
   expect(agentStartMock).toHaveBeenCalledTimes(1)
   finish({ ok: false, message: 'Temporary launch failure' })
-  expect(await screen.findByRole('alert')).toHaveTextContent('Temporary launch failure')
-  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await findToast('Temporary launch failure')
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
 })
 
@@ -2487,11 +2557,11 @@ test('catch-up displays a provider refusal and clears it after a successful retr
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(/Pi is not installed/)
+  await findToast(/Pi is not installed/)
 
-  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  await waitFor(() => expect(queryToast(/Pi is not installed/)).toBeNull())
   expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled()
 })
 
@@ -2516,10 +2586,10 @@ test.each(['returned', 'thrown'] as const)(
     render(<MailShell />)
     expect(await screen.findByRole('button', { name: 'Starting catch-up' })).toBeDisabled()
     settle()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Temporary startup failure')
-    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await findToast('Temporary startup failure')
+    await user.click(screen.getByRole('button', { name: 'Catch me up' }))
     await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() => expect(queryToast('Temporary startup failure')).toBeNull())
   },
 )
 
@@ -2534,15 +2604,16 @@ test('confirmed stop of the known survivor unlocks catch-up, but opening it does
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  await user.click(await screen.findByRole('button', { name: 'Open surviving session' }))
-  expect(screen.getByRole('button', { name: 'Catch me up' })).toBeDisabled()
+  await findToast('Cleanup unconfirmed')
+  await chooseFromCatchUp(user, 'Open surviving session')
+  expectCatchUpLocked()
   expect(agentStopMock).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Stop surviving session' }))
+  await chooseFromCatchUp(user, 'Stop surviving session')
   await waitFor(() =>
     expect(agentStopMock).toHaveBeenCalledWith('syv-ai/vault', { id: 'owned-survivor' }),
   )
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled())
-  expect(screen.queryByRole('alert')).toBeNull()
+  await waitFor(expectCatchUpFree)
+  await waitFor(() => expect(queryToast('Cleanup unconfirmed')).toBeNull())
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await waitFor(() => expect(agentStartMock).toHaveBeenCalledTimes(2))
 })
@@ -2563,13 +2634,14 @@ test.each(['returned', 'thrown'] as const)(
     render(<MailShell />)
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-    await user.click(await screen.findByRole('button', { name: 'Stop surviving session' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Stop refused')
-    expect(screen.getByRole('button', { name: 'Catch me up' })).toBeDisabled()
+    await findToast('Cleanup unconfirmed')
+    await chooseFromCatchUp(user, 'Stop surviving session')
+    await findToast('Stop refused')
+    expectCatchUpLocked()
     expect(agentStartMock).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: 'Retry cleanup' }))
+    await chooseFromCatchUp(user, 'Retry cleanup')
     await waitFor(() => expect(agentStopMock).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled())
+    await waitFor(expectCatchUpFree)
   },
 )
 
@@ -2598,25 +2670,28 @@ test.each(['vault', 'account'] as const)(
     )
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-    await user.click(await screen.findByRole('button', { name: 'Stop surviving session' }))
-    expect(await screen.findByRole('button', { name: 'Confirming stop…' })).toBeDisabled()
+    await findToast('Cleanup unconfirmed')
+    await chooseFromCatchUp(user, 'Stop surviving session')
+    await expectCatchUpItem(user, 'Confirming stop…', true)
     if (scope === 'vault') {
       getDefaultStore().set(activeRemoteAtom, 'syv-ai/other')
       await vaultWorkflow(getDefaultStore()).open('syv-ai/other')
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Catch me up' })).toBeEnabled())
+      await waitFor(expectCatchUpFree)
       await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-      await screen.findByRole('button', { name: 'Stop surviving session' })
+      await waitFor(expectCatchUpLocked)
+      await expectCatchUpItem(user, 'Stop surviving session', false)
       getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
       await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
-      await screen.findByRole('button', { name: 'Confirming stop…' })
+      await waitFor(expectCatchUpLocked)
+      await expectCatchUpItem(user, 'Confirming stop…', true)
     } else {
       await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
       await screen.findByRole('button', { name: 'Connect' })
-      expect(screen.getByRole('button', { name: 'Confirming stop…' })).toBeDisabled()
+      await expectCatchUpItem(user, 'Confirming stop…', true)
     }
-    finish({ ok: true })
-    await screen.findByRole('button', { name: 'Stop surviving session' })
-    expect(screen.getByRole('button', { name: 'Catch me up' })).toBeDisabled()
+    await act(async () => finish({ ok: true }))
+    expectCatchUpLocked()
+    await expectCatchUpItem(user, 'Stop surviving session', false)
     expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/vault')?.kind).toBe(
       'uncertain',
     )
@@ -2637,7 +2712,7 @@ test('an unknown native session id remains blocked without speculative stop or l
   const first = render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('identify the run in Claude Code')
+  await findToast('identify the run in Claude Code')
   first.unmount()
   render(<MailShell />)
   expect(await screen.findByRole('button', { name: 'Catch me up' })).toBeDisabled()

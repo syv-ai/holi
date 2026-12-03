@@ -11,8 +11,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { localDate } from '@holi/shared'
 import { activeRemoteAtom } from '@/plugin-api'
 import { ShellShortcutHost } from '@/test/shell-shortcut-host'
+import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
 import { refreshGoogleAtom } from '../renderer/account'
+import { requestNewEventAtom } from '../renderer/new-event-request'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { clockLabel, type TimeFormat } from '../renderer/calendar/calendar-format'
 import { GOOGLE_INFO } from '../info'
@@ -147,6 +149,7 @@ const setCalendarMock = vi.fn()
 const namesMock = vi.fn()
 const taskMock = vi.fn()
 const meetingStateMock = vi.fn()
+const finishMeetingMock = vi.fn()
 const checkMeetingMock = vi.fn()
 const eventAttachmentsMock = vi.fn()
 const driveFilesMock = vi.fn()
@@ -172,7 +175,7 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
   'google.meetingState': () => meetingStateMock(),
   'google.createMeeting': (p) => scheduleMock(p),
   'google.checkMeeting': (p) => checkMeetingMock(p),
-  'google.finishMeeting': () => ({ ok: true }),
+  'google.finishMeeting': (p) => finishMeetingMock(p),
   'google.eventAttachments': (p, remote) => eventAttachmentsMock(remote, p),
   'google.driveFiles': (p, remote) => driveFilesMock(remote, p),
   'google.attachEventFiles': (p, remote) => attachEventFilesMock(remote, p),
@@ -214,6 +217,25 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
+// Errors are toasts, never inline: the tests read what was raised, and a
+// toast's Retry is its action.
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', async (original) => {
+  const actual = await original<typeof import('sonner')>()
+  const error = (...args: Parameters<typeof actual.toast.error>) => {
+    toastError(...args)
+    return actual.toast.error(...args)
+  }
+  return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { error }) }
+})
+/** The options of the error toast whose message matches, once it is raised. */
+const raised = (text: RegExp) =>
+  waitFor(() => {
+    const call = toastError.mock.calls.find(([message]) => text.test(String(message)))
+    expect(call).toBeDefined()
+    return call![1] as { action?: { onClick: () => void } } | undefined
+  })
+
 let store: ReturnType<typeof createStore>
 
 function render(ui: React.ReactElement) {
@@ -224,6 +246,7 @@ function render(ui: React.ReactElement) {
 
 beforeEach(async () => {
   store = createStore()
+  toastError.mockReset()
   statusMock
     .mockReset()
     .mockResolvedValue({ account: { email: ME }, currentSub: '1', missingScopes: [] })
@@ -251,6 +274,7 @@ beforeEach(async () => {
   namesMock.mockReset().mockResolvedValue([])
   taskMock.mockReset().mockResolvedValue({ path: 'Tasks/focus.md' })
   meetingStateMock.mockReset().mockResolvedValue({ meetSupported: true, operation: null })
+  finishMeetingMock.mockReset().mockResolvedValue({ ok: true })
   checkMeetingMock.mockReset()
   eventAttachmentsMock.mockReset().mockResolvedValue({ attachments: [], canAttach: false })
   driveFilesMock.mockReset()
@@ -763,7 +787,7 @@ describe('the calendar view', () => {
     expect(confirm).toBeInTheDocument()
     rejectDelete(new Error('Delete refused'))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(await within(card).findByRole('alert')).toHaveTextContent('Delete refused')
+    await raised(/Delete refused/)
     await user.click(within(card).getByRole('button', { name: 'Delete' }))
     await user.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
@@ -780,7 +804,7 @@ describe('the calendar view', () => {
     await user.click((await screen.findAllByText('Focus block'))[0]!)
     const card = await screen.findByRole('dialog')
     await user.click(await within(card).findByRole('button', { name: 'Task' }))
-    expect(await within(card).findByRole('alert')).toHaveTextContent('Task refused')
+    await raised(/Task refused/)
     await user.click(within(card).getByRole('button', { name: 'Task' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(taskMock).toHaveBeenCalledTimes(2)
@@ -892,11 +916,11 @@ describe('the calendar view', () => {
     await act(async () => cached.resolve())
     expect(screen.queryByText('Wrong cached workshop')).not.toBeInTheDocument()
     await act(async () => live.resolve())
-    const alert = await screen.findByRole('alert')
+    const failure = await raised(/Couldn’t/)
     expect(screen.queryByText('Wrong live workshop')).not.toBeInTheDocument()
 
     agendaMock.mockResolvedValue(sharedFrom('Current workshop'))
-    await user.click(within(alert).getByRole('button', { name: 'Retry' }))
+    act(() => failure?.action?.onClick())
     await user.click((await screen.findAllByText('Current workshop'))[0]!)
     const card = await screen.findByRole('dialog', { name: 'Current workshop' })
     expect(await within(card).findByText('No attachments')).toBeInTheDocument()
@@ -2123,7 +2147,7 @@ describe('the calendar view', () => {
     await waitFor(() => expect(title).toBeEnabled())
     await user.type(title, 'Lunch with Ada')
     expect(screen.getByRole('img', { name: 'About all-day events' })).toBeInTheDocument()
-    await user.type(screen.getByRole('textbox', { name: 'Location' }), 'Café')
+    await user.type(screen.getByRole('combobox', { name: 'Location' }), 'Café')
     expect(scheduleMock).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Add event' }))
     await waitFor(() => expect(scheduleMock).toHaveBeenCalledTimes(1))
@@ -2385,7 +2409,7 @@ describe('the calendar view', () => {
     const title = await screen.findByRole('textbox', { name: 'Title' })
     await user.type(title, 'Failed event')
     await user.click(screen.getByRole('button', { name: 'Add event' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Google said no')
+    await raised(/Google said no/)
 
     fireEvent.pointerDown(viewButton, { button: 0, pointerId: 1 })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -2442,24 +2466,29 @@ describe('the calendar view', () => {
     await screen.findAllByText('Focus block')
     await user.click(screen.getByRole('button', { name: 'New event' }))
     await user.click(await screen.findByRole('button', { name: 'Add event' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Give it a title.')
+    await raised(/Give it a title/)
     await user.type(screen.getByRole('textbox', { name: 'Title' }), 'Standup')
     await user.click(screen.getByRole('button', { name: 'Add event' }))
-    expect(await screen.findByText('Google said no')).toBeInTheDocument()
+    await raised(/Google said no/)
     expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Standup')
   })
 
-  test('a failed load says so inline, and Retry asks again', async () => {
-    // The outage lasts through account initialization; only Retry recovers it.
+  test('a failed load keeps its Retry toast available after another failed attempt', async () => {
     agendaMock.mockRejectedValue(new Error('Google is down'))
-    render(<CalendarView />)
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Google is down')
-    expect(alert.isConnected).toBe(true)
-    agendaMock.mockResolvedValue([FOCUS, SYNC]).mockClear()
-    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(agendaMock).toHaveBeenCalled())
-    expect((await screen.findAllByText('Focus block')).length).toBeGreaterThan(0)
+    const user = userEvent.setup()
+    render(
+      <>
+        <CalendarView />
+        <Toaster />
+      </>,
+    )
+    await raised(/Google is down/)
+    const attempts = agendaMock.mock.calls.length
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    await user.click(retry)
+    await waitFor(() => expect(agendaMock.mock.calls.length).toBeGreaterThan(attempts))
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   test('parking closes calendar menus but retains the selected view and range', async () => {
@@ -2519,7 +2548,7 @@ describe('the calendar view', () => {
     view.rerender(<CalendarView visible={false} />)
     view.rerender(<CalendarView visible />)
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Draft event')
-    expect(screen.getByRole('textbox', { name: 'Guests' })).toHaveValue('guest@example.com')
+    expect(screen.getByText('guest@example.com')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Add Google Meet' })).toBeChecked()
     expect(scheduleMock).not.toHaveBeenCalled()
 
@@ -2586,5 +2615,206 @@ describe('the calendar view', () => {
     render(<CalendarView />)
     expect(await screen.findByText('Google isn’t connected')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Connections' })).toBeInTheDocument()
+  })
+
+  describe('mail event handoff', () => {
+    const requestBob = () =>
+      act(() =>
+        store.set(requestNewEventAtom, {
+          remote: NOTES,
+          sub: '1',
+          guest: { name: 'Bob', email: 'bob@example.com' },
+        }),
+      )
+
+    test.each([
+      {
+        now: new Date(2026, 9, 30, 23, 10),
+        start: new Date(2026, 9, 30, 23, 30),
+        end: new Date(2026, 9, 31, 0, 0),
+      },
+      {
+        now: new Date(2026, 9, 30, 23, 40),
+        start: new Date(2026, 9, 31, 0, 0),
+        end: new Date(2026, 9, 31, 0, 30),
+      },
+    ])('submits the correct overnight interval at $now', async ({ now, start, end }) => {
+      const user = userEvent.setup()
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(now)
+      try {
+        render(<CalendarView />)
+        await waitFor(() => expect(screen.getByRole('button', { name: 'New event' })).toBeEnabled())
+        requestBob()
+        const title = await screen.findByRole('textbox', { name: 'Title' })
+        expect(await screen.findByText('Bob')).toBeInTheDocument()
+        await user.type(title, 'Late meeting')
+        await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
+        await waitFor(() => expect(scheduleMock).toHaveBeenCalledTimes(1))
+        expect(scheduleMock.mock.calls[0]![0]).toMatchObject({
+          title: 'Late meeting',
+          guests: ['bob@example.com'],
+          start: start.toISOString(),
+          end: end.toISOString(),
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    test.each([true, false])(
+      'keeps intent through a pending save (success=$0)',
+      async (success) => {
+        const user = userEvent.setup()
+        render(<CalendarView />)
+        await screen.findAllByText('Focus block')
+        await user.click(screen.getByRole('button', { name: 'New event' }))
+        await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Existing draft')
+        requestBob()
+        expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Existing draft')
+        await user.click(screen.getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
+        expect(await screen.findByText('Bob')).toBeInTheDocument()
+        expect(scheduleMock).not.toHaveBeenCalled()
+
+        await user.click(screen.getByRole('button', { name: 'Cancel' }))
+        await user.click((await screen.findAllByText('Focus block'))[0]!)
+        const card = await screen.findByRole('dialog', { name: 'Focus block' })
+        await user.click(within(card).getByRole('button', { name: 'Edit' }))
+        const title = await screen.findByRole('textbox', { name: 'Title' })
+        await user.clear(title)
+        await user.type(title, 'Edited focus')
+        const saved = deferred<{ ok: boolean }>()
+        rescheduleMock.mockReturnValueOnce(
+          saved.promise.then((result) => {
+            if (!result.ok) throw new Error('Save refused')
+            return result
+          }),
+        )
+        await user.click(screen.getByRole('button', { name: 'Save' }))
+        requestBob()
+        expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited focus')
+        await act(async () => saved.resolve({ ok: success }))
+        if (!success) {
+          expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Edited focus')
+          await user.click(screen.getByRole('button', { name: 'Cancel' }))
+        }
+        await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
+        expect(await screen.findByText('Bob')).toBeInTheDocument()
+        expect(scheduleMock).not.toHaveBeenCalled()
+      },
+    )
+
+    test.each(['existing', 'incoming', 'retry'] as const)(
+      'retains the $0 recovery through Close and Done without resending',
+      async (entry) => {
+        const user = userEvent.setup()
+        const operation: MeetingOperation = {
+          input: {
+            operation: '11111111-1111-4111-8111-111111111111',
+            sub: '1',
+            title: 'Alice meeting',
+            location: 'Room 4',
+            description: 'Bring the notes',
+            start: '2026-10-30T10:00:00.000Z',
+            end: '2026-10-30T11:00:00.000Z',
+            allDay: false,
+            guests: ['alice@example.com'],
+            meet: false,
+          },
+          eventId: 'alice-event',
+          conferenceRequestId: '22222222-2222-4222-8222-222222222222',
+          fingerprint: 'alice-fingerprint',
+          attempts: 1,
+          accepted: true,
+          conference: 'none',
+          htmlLink: 'https://calendar.google.com/event?eid=alice',
+          conferenceUrl: null,
+        }
+        let durable: MeetingOperation | null = operation
+        meetingStateMock.mockImplementation(async () => ({
+          meetSupported: true,
+          operation: durable,
+        }))
+        finishMeetingMock.mockImplementation(async () => {
+          durable = null
+          return { ok: true }
+        })
+        if (entry === 'retry')
+          meetingStateMock.mockRejectedValueOnce(new Error('Options unavailable'))
+        render(<CalendarView />)
+        await screen.findAllByText('Focus block')
+        if (entry === 'existing') {
+          await user.click(screen.getByRole('button', { name: 'New event' }))
+          await waitFor(() =>
+            expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting'),
+          )
+        }
+        requestBob()
+        if (entry === 'retry') {
+          await user.click(await screen.findByRole('button', { name: 'Retry' }))
+        }
+        await waitFor(() =>
+          expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting'),
+        )
+        expect(screen.getByText('alice@example.com')).toBeInTheDocument()
+        await user.click(screen.getByText('Close', { selector: 'button' }))
+        expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull()
+        expect(scheduleMock).not.toHaveBeenCalled()
+        await user.click(screen.getByRole('button', { name: 'New event' }))
+        expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Alice meeting')
+        await user.click(screen.getByRole('button', { name: 'Done' }))
+        expect(finishMeetingMock).toHaveBeenCalled()
+        await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(''))
+        expect(await screen.findByText('Bob')).toBeInTheDocument()
+        expect(scheduleMock).not.toHaveBeenCalled()
+      },
+    )
+
+    test.each(['vault', 'account'] as const)(
+      'drops deferred intent across a $0 round trip',
+      async (scope) => {
+        const user = userEvent.setup()
+        render(<CalendarView />)
+        await screen.findAllByText('Focus block')
+        await user.click(screen.getByRole('button', { name: 'New event' }))
+        requestBob()
+        if (scope === 'vault') {
+          await act(async () => vaultWorkflow(store).open('git@github.com:syv-ai/other.git'))
+        } else {
+          statusMock.mockResolvedValue({
+            account: { email: 'other@example.com' },
+            currentSub: '2',
+            missingScopes: [],
+          })
+          allAccountsMock.mockResolvedValue({
+            accounts: [{ sub: '2', email: 'other@example.com' }],
+            current: '2',
+          })
+          await act(async () => {
+            store.set(refreshGoogleAtom)
+          })
+        }
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        if (scope === 'vault') {
+          await act(async () => vaultWorkflow(store).open(NOTES))
+        } else {
+          statusMock.mockResolvedValue({
+            account: { email: ME },
+            currentSub: '1',
+            missingScopes: [],
+          })
+          allAccountsMock.mockResolvedValue({ accounts: [{ sub: '1', email: ME }], current: '1' })
+          await act(async () => {
+            store.set(refreshGoogleAtom)
+          })
+        }
+        await waitFor(() => expect(screen.getByRole('button', { name: 'New event' })).toBeEnabled())
+        await user.click(screen.getByRole('button', { name: 'New event' }))
+        expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('')
+        expect(screen.queryByText('Bob')).toBeNull()
+        expect(scheduleMock).not.toHaveBeenCalled()
+      },
+    )
   })
 })

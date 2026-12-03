@@ -20,7 +20,14 @@ import {
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { toast } from 'sonner'
-import { GITKEEP, holiWebLink, isSecretPath, TASKS_CLAIM, vaultPathIndex } from '@holi/shared'
+import {
+  GITKEEP,
+  holiWebLink,
+  isSecretPath,
+  TASKS_CLAIM,
+  unreadFolders,
+  vaultPathIndex,
+} from '@holi/shared'
 import { cn } from '@/lib/cn'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -61,6 +68,7 @@ import { canMoveInto } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { openingBeside } from '@/state/alt-open'
+import { canStartConversationAtom, startSessionWithFilesAtom } from '@/state/agents-slots'
 import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -69,6 +77,7 @@ import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
+import { markAllReadAtom, unreadAtom } from '@/state/unread'
 import {
   createFolderAtom,
   createNoteAtom,
@@ -79,6 +88,7 @@ import {
   ignoredPathsAtom,
   importFilesAtom,
   loadSnapshotAtom,
+  keepInVaultAtom,
   moveNotesAtom,
   resolveHeldBackAtom,
   snapshotAtom,
@@ -161,9 +171,19 @@ export function FilesSection({
     }
     return under
   }, [heldBack])
+  const unread = useAtomValue(unreadAtom)
+  const markAllRead = useSetAtom(markAllReadAtom)
+  /** Every folder above an unread file the tree shows: a closed one is bold
+   *  too, and never for a file it hides (a dotfile, a task file). */
+  const unreadUnder = useMemo(
+    () => unreadFolders(files.paths.filter((path) => unread.has(path))),
+    [files.paths, unread],
+  )
   const openDialog = useSetAtom(openDialogAtom)
   const vaultAppOffer = useAtomValue(vaultAppOfferAtom)
   const startVaultApp = useSetAtom(startVaultAppAtom)
+  const canStartSession = useAtomValue(canStartConversationAtom)
+  const startSession = useSetAtom(startSessionWithFilesAtom)
   const openTab = useSetAtom(openTabAtom)
   /** The tab a row opens as: a plugin's folder document (a deck) is its
    *  surface, so the row, its drag and its highlight all go by that. */
@@ -188,6 +208,7 @@ export function FilesSection({
   const createNote = useSetAtom(createNoteAtom)
   const createFolder = useSetAtom(createFolderAtom)
   const moveNotes = useSetAtom(moveNotesAtom)
+  const keepInVault = useSetAtom(keepInVaultAtom)
   const deleteMany = useSetAtom(deleteManyAtom)
   const setWorkspace = useSetAtom(shellWorkspaceAtom)
   const importFiles = useSetAtom(importFilesAtom)
@@ -806,6 +827,14 @@ export function FilesSection({
     land([id])
   }
 
+  /** What a session started from a row takes as its context: the whole
+   *  selection when the row is part of it, else that row. */
+  function sessionFiles(id: string) {
+    const item = tree.getItemInstance(id)
+    const rows = item.isSelected() ? tree.getSelectedItems() : [item]
+    return rows.map((row) => ({ path: row.getId(), folder: snapshot.dirs.includes(row.getId()) }))
+  }
+
   /** The actions on one row: what right-click on it, or ⋯ with it focused, offers. */
   function rowActionsOf(id: string): MenuAction[] {
     return rowActions({
@@ -814,6 +843,7 @@ export function FilesSection({
       remote: files.remote,
       vaultApp: vaultAppOffer,
       heldBack: heldBack.some((file) => file.path === id),
+      session: canStartSession ? sessionFiles(id).length : 0,
       pluginActions: pluginRowActions({
         id,
         remote: files.remote,
@@ -823,6 +853,7 @@ export function FilesSection({
       }),
       on: {
         openBeside: (path) => openTab(tabForPath(path), { beside: true }),
+        startSession: (path) => void startSession(sessionFiles(path)),
         reveal: (path) => {
           const remote = files.remote
           if (remote !== null)
@@ -854,6 +885,11 @@ export function FilesSection({
           void attempt(`keep “${basename(path)}” local`, () =>
             resolveHeldBack({ path, action: 'keep' }),
           ),
+        keepInVault: (path) => {
+          const remote = files.remote
+          if (remote !== null)
+            void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
+        },
       },
     })
   }
@@ -1066,6 +1102,12 @@ export function FilesSection({
                   ...newActionsOf(focused?.getId() ?? null),
                   { kind: 'separator' },
                   ...viewMenu,
+                  {
+                    kind: 'item',
+                    label: 'Mark all as read',
+                    disabled: unread.size === 0,
+                    run: () => void markAllRead(),
+                  },
                 ]}
               />
             </DropdownMenuContent>
@@ -1076,7 +1118,7 @@ export function FilesSection({
       {subscriptionData?.remote === files.remote &&
       subscriptionData.loading &&
       subscriptionData.scopes.length === 0 ? (
-        <div className="px-2 py-1 text-xs text-muted-foreground" role="status">
+        <div className="px-2 py-1 type-caption" role="status">
           Loading subscriptions…
         </div>
       ) : null}
@@ -1132,9 +1174,7 @@ export function FilesSection({
                 </div>
               ) : empty ? (
                 <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
-                  <p className="text-muted-foreground text-xs">
-                    No files yet. Drop some here, or start one.
-                  </p>
+                  <p className="type-caption">No files yet. Drop some here, or start one.</p>
                   <Button
                     variant="outline"
                     size="sm"
@@ -1155,6 +1195,13 @@ export function FilesSection({
                       aria-current={
                         tabKey(tabForPath(item.getId())) === activeId ? 'page' : undefined
                       }
+                      aria-label={`${item.getItemName()}${
+                        unread.has(item.getId())
+                          ? ', unread, changed since you last looked'
+                          : !item.isExpanded() && unreadUnder.has(item.getId())
+                            ? ', contains unread changes'
+                            : ''
+                      }`}
                       onContextMenu={() => setMenuTarget(item.getId())}
                       {...tabDrag(
                         item.isFolder() && !browsable.has(item.getId())
@@ -1196,7 +1243,7 @@ export function FilesSection({
                               <>
                                 {renameVim.vimFieldMode && (
                                   <span
-                                    className="text-xs text-muted-foreground"
+                                    className="type-caption"
                                     aria-label={`Vim ${renameVim.vimFieldMode} mode`}
                                   >
                                     {renameVim.vimFieldMode.toUpperCase()}
@@ -1234,7 +1281,18 @@ export function FilesSection({
                                 />
                               </>
                             ) : (
-                              <span className="truncate">{displayName(item)}</span>
+                              // Someone else changed it since this person
+                              // looked; a closed folder says so for its files.
+                              <span
+                                className={cn(
+                                  'truncate',
+                                  (unread.has(item.getId()) ||
+                                    (!item.isExpanded() && unreadUnder.has(item.getId()))) &&
+                                    'text-foreground font-semibold',
+                                )}
+                              >
+                                {displayName(item)}
+                              </span>
                             )}
                             {/* An open folder leaves the warning to its files. */}
                             <HeldBackMark

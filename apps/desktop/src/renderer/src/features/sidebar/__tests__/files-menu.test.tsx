@@ -6,7 +6,7 @@
  * plugin's folder document (a deck) opens from its row and expands from its
  * chevron. A note's menu has Create vault app, as the document's own does.
  */
-import { Provider, createStore } from 'jotai'
+import { atom, Provider, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { emptyVaultSnapshot, isSecretPath, TASKS_CLAIM, VAULT_SETTING_DEFAULTS } from '@holi/shared'
@@ -34,9 +34,11 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
 import { installFakeHoli } from '@/test/fake-holi'
+import { subscribeToUnread } from '@/state/unread'
 import { revealInFilesAtom } from '@/state/reveal-in-files'
 import { activateHostHint, discoverHostHintTargets } from '@/lib/host-hints'
 import { installHintLayout } from '@/test/host-hint-layout'
+import type { ConversationStart } from '@/state/plugin-types'
 
 const deleteMany = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
 const createNote = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
@@ -100,6 +102,7 @@ const capRun = vi.hoisted(() =>
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     sync: { commitNow: { mutate: async () => undefined } },
+    files: { unread: { query: async () => [] } },
     notes: {
       deleteMany: { mutate: deleteMany },
       create: { mutate: createNote },
@@ -244,6 +247,95 @@ function mount({
   )
   return { run, makeLink, onOpen, store }
 }
+
+test('unread files and closed folders expose their status to assistive technology', async () => {
+  const { store } = mount()
+  const fake = installFakeHoli()
+  const stop = subscribeToUnread(store)
+  fake.pushUnread('mara/notes', ['kunder/brief.md'])
+
+  expect(
+    await screen.findByRole('treeitem', {
+      name: 'kunder, contains unread changes',
+    }),
+  ).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('treeitem', { name: 'kunder, contains unread changes' }))
+  expect(
+    await screen.findByRole('treeitem', {
+      name: 'brief.md, unread, changed since you last looked',
+    }),
+  ).toBeInTheDocument()
+
+  stop()
+  fake.restore()
+})
+
+function installAgent(store: ReturnType<typeof createStore>, started: ConversationStart[]) {
+  store.set(installedPluginsAtom, [
+    ...store.get(installedPluginsAtom),
+    {
+      info: { id: 'agent-stand-in', label: 'Agent', default: true },
+      agentsSlot: {
+        start: atom(null, async (_get, _set, args: ConversationStart) => {
+          started.push(args)
+          return { ok: true as const }
+        }),
+      },
+    },
+  ] as never)
+}
+
+test('a context session from an unrevealed app row describes its bundle as a folder', async () => {
+  const { store } = mount()
+  const started: ConversationStart[] = []
+  installAgent(store, started)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      dirs: [...store.get(snapshotAtom)!.dirs, 'Budget.app'],
+    }),
+  )
+  fireEvent.contextMenu(await screen.findByText('Budget.app'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Start session with this context' }))
+  await waitFor(() => expect(started).toHaveLength(1))
+  expect(started[0]).toMatchObject({
+    context: [{ kind: 'files', files: [{ path: 'Budget.app', folder: true }] }],
+  })
+})
+
+test('a context session from a selected row includes the whole multi-selection', async () => {
+  const { store } = mount()
+  const started: ConversationStart[] = []
+  installAgent(store, started)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom)!,
+      docs: [
+        ...store.get(snapshotAtom)!.docs,
+        { path: 'first-a.md', title: 'first', updatedAt: '2026-10-23T10:00:00Z' },
+        { path: 'first-b.md', title: 'second', updatedAt: '2026-10-23T10:00:00Z' },
+      ] as never,
+    }),
+  )
+  const first = await screen.findByRole('treeitem', { name: 'first-a.md' })
+  const second = await screen.findByRole('treeitem', { name: 'first-b.md' })
+  fireEvent.click(first.querySelector('[data-slot=tree-item-label]')!)
+  fireEvent.click(second.querySelector('[data-slot=tree-item-label]')!, { shiftKey: true })
+  fireEvent.contextMenu(second)
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Start session with these files' }))
+  await waitFor(() => expect(started).toHaveLength(1))
+  expect(started[0]).toMatchObject({
+    context: [
+      {
+        kind: 'files',
+        files: [
+          { path: 'first-a.md', folder: false },
+          { path: 'first-b.md', folder: false },
+        ],
+      },
+    ],
+  })
+})
 
 test('Files header search opens search without displacing its other actions', async () => {
   const user = userEvent.setup()

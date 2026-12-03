@@ -9,15 +9,18 @@
  * A done card leads with a success check and mutes its title, unstruck, and
  * drops its priority: the work is finished, so how urgent it was is noise.
  */
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { stampTime, type Task } from '@holi/shared'
 import { CircleCheckIcon, ClockIcon } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { KanbanItem, KanbanItemHandle } from '@/components/ui/kanban'
 import { cn } from '@/lib/cn'
 import { PersonAvatar } from '@/composites/person-avatar'
+import { ContextMenuActions, type MenuAction } from '@/composites/menu-actions'
+import { usePlanningVisible } from '../planning-visibility'
 import { PriorityBadge, PrivateMark, TagBadges } from '../task-bits'
 import { daysUntil, shortDate } from '@/lib/planning'
 
@@ -47,6 +50,8 @@ export interface CardContext {
   today: string
   isOverdue: (task: Task) => boolean
   onOpenTask: (path: string) => void
+  /** The card's right-click menu; none on a card being dragged. */
+  actions?: (task: Task) => MenuAction[]
 }
 
 function dueState(task: Task, context: CardContext, isDone: boolean) {
@@ -74,7 +79,6 @@ function DueChip({
   return (
     <Badge
       variant={DUE_STATE_VARIANT[state]}
-      size="lg"
       className={className}
       aria-label={DUE_STATE_LABEL[state](date)}
     >
@@ -167,9 +171,9 @@ function TaskItem({
         {badges ? (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {task.priority !== undefined && !isDone ? (
-              <PriorityBadge priority={task.priority} size="lg" />
+              <PriorityBadge priority={task.priority} />
             ) : null}
-            <TagBadges tags={task.tags} size="lg" />
+            <TagBadges tags={task.tags} />
           </div>
         ) : null}
       </ItemHeader>
@@ -194,11 +198,33 @@ interface TaskCardProps extends Omit<ComponentProps<typeof KanbanItem>, 'value' 
 }
 
 export function TaskCard({ task, context, isDone = false, isOverlay, ...props }: TaskCardProps) {
+  const visible = usePlanningVisible()
+  const [menuOpen, setMenuOpen] = useState(false)
   const item = <TaskItem task={task} context={context} isDone={isDone} isOverlay={isOverlay} />
+  const actions = isOverlay ? undefined : context.actions
 
   return (
     <KanbanItem value={task.path} {...props}>
-      {isOverlay ? item : <KanbanItemHandle className="block">{item}</KanbanItemHandle>}
+      {isOverlay ? (
+        item
+      ) : (
+        <KanbanItemHandle className="block">
+          {actions === undefined ? (
+            item
+          ) : (
+            <ContextMenu open={visible && menuOpen} onOpenChange={setMenuOpen}>
+              <ContextMenuTrigger asChild>
+                <div>{item}</div>
+              </ContextMenuTrigger>
+              {visible && menuOpen ? (
+                <ContextMenuContent className="w-52" aria-label={`${task.title} actions`}>
+                  <ContextMenuActions actions={actions(task)} />
+                </ContextMenuContent>
+              ) : null}
+            </ContextMenu>
+          )}
+        </KanbanItemHandle>
+      )}
     </KanbanItem>
   )
 }

@@ -39,18 +39,21 @@ function DropdownMenuContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
   /** `wide` fits its items rather than its trigger, up to `max-w-md`: a
-   *  long list of titles opened from an icon (a book's contents). */
-  size?: "default" | "wide"
+   *  long list of titles opened from an icon (a book's contents). `roomy`
+   *  gives a short menu of plain choices room around each row (the mail
+   *  header's mailbox). */
+  size?: "default" | "wide" | "roomy"
 }) {
   const closeAutoFocus = useOverlayAutoFocus(props.onCloseAutoFocus)
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
+        data-size={size}
         sideOffset={sideOffset}
         align={align}
         // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
-        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[state=closed]:overflow-hidden data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" && "w-max min-w-64 max-w-md", className )}
+        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[state=closed]:overflow-hidden data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" && "w-max min-w-64 max-w-md", size === "roomy" && "min-w-48 p-1.5", className )}
         {...props}
         onCloseAutoFocus={closeAutoFocus}
       />
@@ -73,7 +76,9 @@ function DropdownMenuItem({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean
-  variant?: "default" | "destructive"
+  /** Holi: `primary` is a menu's one call to act, filled in the brand
+   *  (Restart to update, docs/features/updates.md). */
+  variant?: "default" | "destructive" | "primary"
 }) {
   return (
     <DropdownMenuPrimitive.Item
@@ -81,9 +86,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        // Holi: a destructive row keeps the neutral focus fill and only its text is
-        // red, never red on a red tint (docs/ui-system.md#colour).
-        "group/dropdown-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:text-destructive data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/dropdown-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none in-data-[size=roomy]:px-2.5 in-data-[size=roomy]:py-1.5 focus:bg-accent focus:text-accent-foreground data-[variant=default]:focus:**:text-accent-foreground data-[variant=primary]:bg-primary data-[variant=primary]:font-medium data-[variant=primary]:text-primary-foreground data-[variant=primary]:focus:bg-primary data-[variant=primary]:focus:text-primary-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:text-destructive data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
       {...props}
@@ -105,7 +108,7 @@ function DropdownMenuCheckboxItem({
       data-slot="dropdown-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none in-data-[size=roomy]:pl-2.5 in-data-[size=roomy]:py-1.5 focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -149,7 +152,7 @@ function DropdownMenuRadioItem({
       data-slot="dropdown-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none in-data-[size=roomy]:pl-2.5 in-data-[size=roomy]:py-1.5 focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -180,7 +183,7 @@ function DropdownMenuLabel({
       data-slot="dropdown-menu-label"
       data-inset={inset}
       className={cn(
-        "px-1.5 py-1 text-xs font-medium text-muted-foreground data-inset:pl-7",
+        "px-1.5 py-1 text-xs font-medium text-muted-foreground in-data-[size=roomy]:px-2.5 data-inset:pl-7",
         className
       )}
       {...props}
@@ -236,7 +239,7 @@ function DropdownMenuSubTrigger({
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none in-data-[size=roomy]:px-2.5 in-data-[size=roomy]:py-1.5 focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -256,12 +259,15 @@ function DropdownMenuSubContent({
   size?: "default" | "wide"
 }) {
   return (
-    <DropdownMenuPrimitive.SubContent
-      data-slot="dropdown-menu-sub-content"
-      // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
-      className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" ? "max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-64 max-w-md overflow-x-hidden overflow-y-auto data-[state=closed]:overflow-hidden" : "overflow-hidden", className )}
-      {...props}
-    />
+    // Holi: portalled, so a parent menu's overflow cannot clip it.
+    <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.SubContent
+        data-slot="dropdown-menu-sub-content"
+        // Holi: grows from its trigger and shrinks back on the house motion (docs/ui-system.md, Motion).
+        className={cn("z-50 min-w-[96px] origin-(--radix-dropdown-menu-content-transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 data-open:motion-in-origin data-closed:motion-out-origin", size === "wide" ? "max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-64 max-w-md overflow-x-hidden overflow-y-auto data-[state=closed]:overflow-hidden" : "overflow-hidden", className )}
+        {...props}
+      />
+    </DropdownMenuPrimitive.Portal>
   )
 }
 

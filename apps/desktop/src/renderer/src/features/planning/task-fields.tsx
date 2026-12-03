@@ -59,11 +59,12 @@ import { Input } from '@/components/ui/input'
 import { PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/cn'
 import { parentOf } from '@/lib/tree-paths'
-import { PRIORITIES, shortDate } from '@/lib/planning'
+import { PRIORITIES, shortDate, stampDay } from '@/lib/planning'
 import { memberLoginsAtom } from '@/state/members'
 import { taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotAtom } from '@/state/vaults'
 import { PeopleStack } from '@/composites/person-avatar'
+import { PropertyValue } from '@/composites/properties-section'
 import { StatusIcon } from './task-bits'
 import { PlanningDropdownMenu, PlanningPopover } from './planning-visibility'
 
@@ -102,13 +103,6 @@ function useProjects(): string[] {
     if (folder !== '') all.add(folder)
   }
   return [...all].sort((a, b) => a.localeCompare(b))
-}
-
-/** A stamp's day as a local Date, for the calendar. */
-function stampDay(stamp: string | undefined): Date | undefined {
-  const match = stamp?.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (!match) return undefined
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
 }
 
 /** A picked day as a stamp, keeping the time an existing stamp had. */
@@ -210,7 +204,9 @@ function FieldTrigger({
       {/* The tint reaches past the label's edge, and the value sits under it. */}
       <div className="-mx-2 flex min-w-0">
         <Button type="button" variant="ghost" size="field" {...props}>
-          {value}
+          <PropertyValue set={set} icon={valueIcon}>
+            {children}
+          </PropertyValue>
         </Button>
       </div>
     </div>
@@ -287,9 +283,7 @@ function AssigneesField({
       <DropdownMenuContent align="start" className="max-h-80 min-w-48">
         <DropdownMenuLabel>Assign to</DropdownMenuLabel>
         {everyone.length === 0 ? (
-          <p className="text-muted-foreground px-2 py-1.5 text-xs">
-            No members found for this vault.
-          </p>
+          <p className="type-caption px-2 py-1.5">No members found for this vault.</p>
         ) : (
           everyone.map((login) => (
             <DropdownMenuCheckboxItem
@@ -408,8 +402,9 @@ function DateField({
   )
 }
 
-/** A searchable list that also takes a new name: labels and projects. */
-function PickList({
+/** A searchable list that also takes a new name: labels, projects, and a
+ *  note's list properties (`document-frontmatter.tsx`). */
+export function PickList({
   placeholder,
   options,
   selected,
@@ -730,7 +725,7 @@ function SharingField({
               {sharing.icon}
               <span className="flex flex-col">
                 <span>{sharing.name}</span>
-                <span className="text-muted-foreground text-xs">{sharing.detail}</span>
+                <span className="type-caption">{sharing.detail}</span>
               </span>
             </DropdownMenuRadioItem>
           ))}

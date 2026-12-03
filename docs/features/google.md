@@ -40,14 +40,47 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   `google.untrash` (Gmail's `/untrash`), UI-door only, and re-reads the list;
   nothing is put back into the cache, because `history.list` brings both changes back.
   Mail RSVP does not paint an unconfirmed answer.
+- **Mail's panes** share one left edge: the toolbar, selection bar, find bar and
+  reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
+  Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
+  whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
+  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
+  the row fits the reader at its 280px floor. A row's checkbox shows on hover and
+  keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
+  “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
+- **Meeting invitations in Mail** use the same cards in both readers. A calendar
 - **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
-  account and the thread list, whose title switches mailbox (Inbox, Starred, Sent,
-  Drafts), beside the open thread. The thread's single-row header truncates its
-  subject and keeps Star, Archive and Trash visible. At `sm` and wider, Reply all
-  also appears unless the sender is a no-reply, mailer-daemon or notifications
-  address. Reply, Forward, Continue your draft, Mark as unread, Summarize, Make a
-  task, the sender's unsubscribe page and Open in Gmail sit in **More actions**.
-  Loading uses skeleton rows, and a list that failed offers **Try again**.
+  account and the thread list, whose title switches mailbox (Inbox, Sent, Drafts;
+  Starred is a pill beside All and Unread), beside the open thread. The list column
+  is resizable on the app sidebar's divider: a drag sets its width, which this
+  machine remembers (`holi.mail.list-width`), and a still click folds it away. The
+  list's header carries Catch me up, Search, Refresh, the Gmail tab filter and
+  Compose as icons; Search opens a field under it that wraps to show the whole
+  query and sends Gmail's grammar on Enter. Every card has the same height: Gmail's
+  tab (a solid badge per tab) and the person's labels (each in a colour that follows
+  from its name, as a task label's does) sit at the end of the preview line, and a
+  meeting invite has its own coloured icon. Right-clicking a card opens
+  its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
+  Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
+  header keeps its subject as the view's title and Star,
+  Archive and Trash on the row; Reply, Forward, Continue your draft, Mark as unread,
+  Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
+  **More actions**. An open message lists From, To, Cc and Bcc, and each address
+  opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
+  (Gmail's `from:… OR to:…`), **New event with**, which opens the Calendar's
+  create card at the next half-hour with that person as its guest, and **Start
+  session about**, an agent session seeded with the threads and meetings shared
+  with that person (only while there is an agent). Filter and Start session are
+  left off an address Gmail's grammar or a shell would misread.
+- **Mail reports a failure as a toast**, never a box where the part failed
+  ([ui-system](../ui-system.md#states)): a write that did not stick, threads that
+  could not be loaded (with Retry), a thread refresh, an invitation lookup or
+  answer, a composer's save or send (with Retry or Reconnect). Only a list or
+  thread that cannot load at all keeps its inline state with **Try again**. Catch
+  me up turns its icon destructive with the reason in its tooltip until the next
+  start; when an attempt may have left its session running, it opens a menu to open
+  or stop that session instead of starting another. A star marker that could not be
+  read shows a destructive retry icon.
 - **Meeting invitations in Mail** are cards in the reader. A calendar
   MIME part can open a card even when the thread has no attachment badge. The
   cards show the organizer, time, location and confirmed response when known. A
@@ -55,6 +88,30 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   time zone. A series and a separately invited occurrence have distinct cards:
   Accept, Maybe and Decline apply only to the eligible invitation on that card.
   A verified meeting without a response to make can still offer a link, but not RSVP.
+  An `.ics` attachment is a calendar part like an inline one (its filename or the
+  `application/ics` type finds it), so it reaches the same cards.
+- **Events in a mail's calendar files** that are not an invitation to the person
+  get a card with **Add to calendar** (`main/mail-events.ts`). An invitation to the
+  person is a `REQUEST` that lists their address as a guest and that someone else
+  organises; it keeps the invitation card above. Every other live event in a
+  `REQUEST`, a `PUBLISH` or a methodless calendar (an event someone shared, a booking
+  confirmation, a forwarded invite) is one card each, at most ten a thread, and its
+  card replaces the invitation card of the same UID. A cancellation makes none.
+  Adding is `events.import` on the primary calendar (`google.addMailEvent`, UI door
+  only), not `events.insert`: import keeps the file's UID as the event's `iCalUID`,
+  so the card finds the person's copy again by it (`events.list?iCalUID=`) and adding
+  twice updates one event rather than making two. Main reads the thread again for the
+  event rather than taking it from the renderer. Import mails nobody, and the copy
+  carries no guests or organizer: it is the person's own event. A timed event keeps
+  its instant and its IANA zone (a zone the file defines counts only when it matches
+  the IANA zone of its name); a floating time takes this machine's zone, as the
+  calendar view's writes do; an all-day event keeps its dates. A series keeps its
+  `RRULE`, `RDATE` and `EXDATE` lines; one that repeats in a zone Google can't use,
+  that changes some of its occurrences, or a lone occurrence is refused, and the card
+  says why instead of offering Add. Once the event is there, the card says **In your
+  calendar** and opens the copy in Google Calendar (and its meeting, when the copy
+  has one). A failure is a toast, and the Add icon stays destructive until it next
+  works.
 - **Mail RSVP** updates only the attendee's entry on a verified, writable Calendar
   copy, using the selected series or original occurrence. Only when Calendar
   verifies that no matching copy exists does Holi send an iTIP reply through Gmail to
@@ -103,7 +160,7 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   be running with that vault activated; this is not closed-app delivery.
   Attention polling updates the badge and banners, not Mail's thread list, which
   refreshes through its existing list flow.
-- **The calendar view** (`renderer/calendar/`, the `calendar` app tab) is ReUI's `event-calendar-3` block over the same capabilities: a rail with the calendars picker, a mini month and the selected day, beside ReUI's event calendar in day, week (the default), month and agenda views, Monday first. The view selector's Agenda is the calendar list; there is no separate Agenda launcher. A tab's **Open in split view** puts Calendar beside another view, and opening Calendar again focuses its existing tab or split. Two of the plugin's settings, the vault's (committed in `plugins.yaml`, overridable in `plugins.local.yaml`) and shown under Settings, Google, Calendar, shape how it reads: `timeFormat` (`24h`, or `12h`) is the clock of every time it writes, the grid's gutter, the chips (which drop zero minutes: `10 - 11.30`), the rail, the anchored event card and the form's time selects, and `weekNumbers` (on) puts ISO week numbers down the side of its month. A sideways trackpad swipe or a shift-scroll over it pages one day, week or month in that direction and the view slides in from that side; one swipe is one period, however long its momentum runs, and vertical scrolling stays the grid's (`use-wheel-swipe.ts`, on the calendar's own `api.next`/`api.prev`, so the stock ReUI files stay as installed). It asks `google.agenda` for whatever range the calendar shows (at most 92 days) and `google.calendars` for the colours and the picker, whose ticks are `google.setCalendar`. An event Holi may change, a solo one on the primary calendar (the account's address), can be dragged, resized, edited and deleted; the drag paints first and Google's refusal puts it back with a toast. Moves and edits are `google.reschedule`, deletes `google.unschedule` (both refused by main when anyone is invited), and the CLI's `google.schedule` remains silent solo creation. In the anchored event card, the UI can create an event on the primary calendar with guest addresses and optionally Google Meet (off by default). Sending invitations requires the explicit **Create and send invitations** action; Enter never sends. A solo event uses **Add event**. Each submission is durably bound to its account and stable event ID before Google is called. Reopening and checking status are read-only: uncertain delivery keeps the submitted details locked until its status is known, and a created event with a pending or failed Meet is recovered without creating a duplicate event. Other events open in the anchored card, with descriptions in the sandboxed frame, or in Google Calendar. Holi does not offer calendar CRUD, booking facts or notes.
+- **The calendar view** (`renderer/calendar/`, the `calendar` app tab) is ReUI's `event-calendar-3` block over the same capabilities: a rail with the calendars picker, a mini month and the selected day, beside ReUI's event calendar in day, week (the default), month and agenda views, Monday first. The view selector's Agenda is the calendar list; there is no separate Agenda launcher. A tab's **Open in split view** puts Calendar beside another view, and opening Calendar again focuses its existing tab or split. Two of the plugin's settings, the vault's (committed in `plugins.yaml`, overridable in `plugins.local.yaml`) and shown under Settings, Google, Calendar, shape how it reads: `timeFormat` (`24h`, or `12h`) is the clock of every time it writes, the grid's gutter, the chips (which drop zero minutes: `10 - 11.30`), the rail, the anchored event card and the form's time selects, and `weekNumbers` (on) puts ISO week numbers down the side of its month. A sideways trackpad swipe or a shift-scroll over it pages one day, week or month in that direction and the view slides in from that side; one swipe is one period, however long its momentum runs, and vertical scrolling stays the grid's (`use-wheel-swipe.ts`, on the calendar's own `api.next`/`api.prev`, so the stock ReUI files stay as installed). The slide starts once the next period is drawn, and a page's own fetch never dims the view: only a first load, with nothing yet to show, does, and the Refresh button says a fetch is in flight. It asks `google.agenda` for whatever range the calendar shows (at most 92 days) and `google.calendars` for the colours and the picker, whose ticks are `google.setCalendar`. Hovering empty time marks the slot a click there creates (the grid's slot length, from the snapped start under the pointer), and the slot a create card is open for stays filled with the brand colour until the card closes; dragging across time draws the same fill. An event Holi may change, a solo one on the primary calendar (the account's address), can be dragged, resized, edited and deleted, except that an all-day event has no resize handles: it moves by whole days and its length is set in the card. Someone else's event (from a calendar the person does not own) and a timed event marked free read quieter; an all-day event is free by default in Google, so its transparency says nothing and it keeps its full colour; the drag paints first and Google's refusal puts it back with a toast. Moves and edits are `google.reschedule`, deletes `google.unschedule` (both refused by main when anyone is invited), and the CLI's `google.schedule` remains silent solo creation. The anchored card opens beside the slot or event it is about, so the window's full height is its own and the form fits without scrolling. In it, the UI can create an event on the primary calendar with guests, picked from the account's address book (`google.contacts`, as Mail's composer does) or typed in full, and optionally Google Meet (off by default). Its location field takes free text and suggests places used before: those of events this account created here, most recent first (up to 20, kept per Google account in this machine's `localStorage`, never in the vault), then those on the events already loaded. A typed address counts as a guest before it becomes a chip, and text that is not an address is refused rather than dropped. Sending invitations requires the explicit **Create and send invitations** action; Enter never sends. A solo event uses **Add event**. Each submission is durably bound to its account and stable event ID before Google is called. Reopening and checking status are read-only: uncertain delivery keeps the submitted details locked until its status is known, and a created event with a pending or failed Meet is recovered without creating a duplicate event. Other events open in the anchored card, with descriptions in the sandboxed frame, or in Google Calendar. A failure is a toast, never a line inside the card or above the grid: a failed load stays until it is retried or clears, offers **Retry**, and turns the Refresh icon destructive meanwhile; options the create form could not read make its action **Retry**. Holi does not offer calendar CRUD, booking facts or notes.
 - **Composer:** markdown with a preview through the reader's sanitiser and frame; main sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open (unmarked ones via `turndown`). Autosave from the first edit, 2 s idle, single-flight. Reply is sender-only unless reply-all. Edit and Preview are a `ToggleGroup`; the editor is named "Message", and the compose dialog's visible title, "New message", is its accessible name.
 - **Linking** a thread or event makes a task with the permalink as a plain markdown link in its body ([tasks](tasks.md)).
 - **One set of capabilities, three doors** (`google.*`, [architecture](../architecture.md)): the views call them at the UI door, the agent as `holi google <verb>` through the core bridge, which already authenticates per vault and names the caller's remote, and a vault app reads `google.agenda` and `google.search` at the app door behind its `appGrant`. Every call resolves the account from the caller's remote, never the vault on screen. Reads and writes go through the account's data layer, which is never stale: mail is the cache brought current by a delta, the agenda is always fetched. The agent's `read` is prose only (`textOnly`), a separate entry from the reader's `thread`, so unsanitised HTML reaches only the renderer. At the CLI text seam, `read` conservatively removes confidently recognized quoted reply/forward history, signature delimiters and calendar join boilerplate; ambiguous text and ordinary sign-offs remain. `holi google read <id> --full` returns the complete body as before. CLI search snippets likewise lose invisible preheader controls and decode HTML entities; the UI, reader, Gmail data and HTML are unchanged. `send` takes a composed message with its body on stdin, or `--draft <id>`, which reads no stdin. Google's error kinds cross as refusal codes (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `NOT_FOUND`), so the UI picks Reconnect or Retry by code.
@@ -164,4 +221,5 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - `main/invite.ts` provides the legacy meeting-hint wrapper. `main/mail-invitation.ts`
   and `main/mail-invitation-*.ts` own calendar MIME discovery, provider reconciliation,
   response authorization, and durable RSVP recovery.
+  `main/mail-events.ts` reads the same calendar parts for events to add.
 - `renderer/`: the Mail and Calendar sidebar app registrations (a vault app's `holi.open('mail')` and `holi.open('calendar')` open them) and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.

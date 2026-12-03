@@ -16,6 +16,7 @@ import type {
   CommentMention,
   PluginInfo,
   SnapshotClaim,
+  TaskMentioned,
   VaultEvent,
   VaultSnapshot,
 } from '@holi/shared'
@@ -261,11 +262,12 @@ export interface PluginCtx extends LiveVault, SchemeContext {
    */
   hear(from: string, name: string, handler: (payload: unknown) => void): () => void
   /**
-   * Hear about a comment a pull brought into this vault that mentions the
-   * person signed in, written by someone else (docs/features/note-comments.md).
+   * Hear about a mention of the person signed in that a pull brought into
+   * this vault, written by someone else: a comment's
+   * (docs/features/note-comments.md) or a task's (docs/features/tasks.md).
    * Only on a pull: there is no server to say so sooner. Returns the undo.
    */
-  onMention(cb: (mention: NoteMention) => void): () => void
+  onMention(cb: (mention: Mention) => void): () => void
   /**
    * Bring a vault forward and deliver one event to this plugin after the
    * renderer has switched to it. Used for native notification click targets.
@@ -297,9 +299,22 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   }
 }
 
-/** A comment on the note `notePath` that mentions the person (`PluginCtx.onMention`). */
+/** A mention of the person (`PluginCtx.onMention`), in the file at `path`. */
+export type Mention = NoteMention | TaskMention
+
+/** A comment on the note `path` that mentions the person. */
 export interface NoteMention extends CommentMention {
-  notePath: string
+  kind: 'comment'
+  path: string
+}
+
+/** The task at `path`, whose description now mentions the person. */
+export interface TaskMention extends TaskMentioned {
+  kind: 'task'
+  path: string
+  /** Who wrote it, a task having no author of its own: the commit author's
+   *  GitHub login, else their git name. */
+  author: string
 }
 
 /** A native notification (`PluginCtx.notify`). */
@@ -479,4 +494,4 @@ export { readVaultEnv } from './vault/dotenv'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
 export { shellJobId, shellReadBridgeEnv } from './bridge/env-file'
-export { mimeFor } from './vault/asset-protocol'
+export { mimeFor, webMimeFor } from './vault/asset-protocol'

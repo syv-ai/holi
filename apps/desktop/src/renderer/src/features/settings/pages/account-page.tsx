@@ -34,9 +34,7 @@ export function AccountPage() {
             </Avatar>
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{name}</span>
-              <span className="text-muted-foreground truncate text-xs font-normal">
-                @{viewer?.login}
-              </span>
+              <span className="type-caption truncate font-normal">@{viewer?.login}</span>
             </span>
           </span>
         }

@@ -39,3 +39,16 @@ export function cleanLogins(raw: Iterable<string>): string[] {
 export function toggleLogin(logins: readonly string[], login: string): string[] {
   return hasLogin(logins, login) ? logins.filter((l) => !sameLogin(l, login)) : [...logins, login]
 }
+
+/**
+ * The GitHub logins a text mentions, lowercased: `@` and a login, not inside a
+ * word, so `ada@syv.ai` mentions nobody. A comment's and a task's mentions
+ * alike (docs/features/note-comments.md, docs/features/tasks.md).
+ */
+export function mentionedLogins(text: string): string[] {
+  const out = new Set<string>()
+  for (const m of text.matchAll(/(?:^|[^\w@./-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/g)) {
+    out.add(m[1]!.toLowerCase())
+  }
+  return [...out]
+}
