@@ -80,7 +80,18 @@ export function createFrameAddressingRuntime(
   const geometryBindingName = `__holi_geometry_${randomBytes(16).toString('hex')}`
   const geometryBindings = new Map<
     string,
-    { state: AddressState; token: string; dirty: () => void }
+    {
+      state: AddressState
+      token: string
+      source: {
+        sessionId?: string
+        contextId: number
+        uniqueId: string
+        frameId: string
+        generation: number
+      }
+      dirty: () => void
+    }
   >()
   const geometryHandles = new Set<{ dispose(): void }>()
   const worldWaiters = new Map<string, { context: Context; resolve: (context: Context) => void }>()
@@ -311,14 +322,20 @@ export function createFrameAddressingRuntime(
           const binding = geometryBindings.get(`${key}\\0${token}`)
           if (
             binding &&
-            binding.state.sessionId === session &&
             context &&
+            binding.source.sessionId === session &&
+            context.sessionId === binding.source.sessionId &&
+            context.contextId === binding.source.contextId &&
             !context.isDefault &&
-            context.frameId === binding.state.frameId &&
-            context.uniqueId === binding.state.uniqueId &&
-            context.generation === binding.state.generation
-          )
-            binding.dirty()
+            context.frameId === binding.source.frameId &&
+            context.uniqueId === binding.source.uniqueId &&
+            context.generation === binding.source.generation &&
+            metadata.isLive(session, context.contextId) &&
+            isCurrentAddress(binding.state.address!)
+          ) {
+            const event = JSON.parse(params.payload)
+            if (event?.token === binding.token) binding.dirty()
+          }
         } catch {}
         return
       }
@@ -647,10 +664,10 @@ export function createFrameAddressingRuntime(
         }
         const clip = measured.clip
         const local = {
-          left: (clip.left - map.b) / map.a,
-          top: (clip.top - map.d) / map.c,
-          right: (clip.right - map.b) / map.a,
-          bottom: (clip.bottom - map.d) / map.c,
+          left: (clip.left - edgeMap.b) / edgeMap.a,
+          top: (clip.top - edgeMap.d) / edgeMap.c,
+          right: (clip.right - edgeMap.b) / edgeMap.a,
+          bottom: (clip.bottom - edgeMap.d) / edgeMap.c,
         }
         localClip = {
           left: Math.max(localClip.left, local.left),
@@ -706,9 +723,16 @@ export function createFrameAddressingRuntime(
       address,
       current: () => valid(),
       dispose: cleanup,
-      visibleClip: async () => (valid() ? visibleClip(address) : null),
-      projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) =>
-        valid() ? projectDirectPoints(address, points) : points.map(() => null),
+      visibleClip: async () => {
+        if (!valid()) return null
+        const clip = await visibleClip(address)
+        return valid() ? clip : null
+      },
+      projectDirectPoints: async (points: ReadonlyArray<{ x: number; y: number }>) => {
+        if (!valid()) return points.map(() => null)
+        const projected = await projectDirectPoints(address, points)
+        return valid() ? projected : points.map(() => null)
+      },
       clickDirect: async (
         point: { x: number; y: number },
         guard: () => boolean,
@@ -729,48 +753,62 @@ export function createFrameAddressingRuntime(
           { backendNodeId: edge.backendNodeId, executionContextId: world.contextId },
           edge.sessionId,
         )) as { object?: { objectId?: string } }
-        if (!resolved.object?.objectId) throw new Error('frame owner unavailable')
+        const objectId = resolved.object?.objectId
+        if (!valid()) throw new Error('frame geometry capture retired')
+        if (!objectId) throw new Error('frame owner unavailable')
         const registrationToken = token()
         const key = `${identity(edge.sessionId)}\\0${world.contextId}\\0${registrationToken}`
         geometryBindings.set(key, {
           state,
           token: registrationToken,
+          source: {
+            sessionId: edge.sessionId,
+            contextId: world.contextId,
+            uniqueId: world.uniqueId,
+            frameId: edge.context.frameId,
+            generation: edge.context.generation,
+          },
           dirty: () => {
             dirty = true
           },
         })
-        await send(
-          'Runtime.addBinding',
-          {
-            name: geometryBindingName,
-            executionContextName: runtime.worldNames.forPurpose('owner'),
-          },
-          edge.sessionId,
-        )
         registrations.push({ edge, world, token: registrationToken })
-        const installed = (await send(
-          'Runtime.callFunctionOn',
-          {
-            objectId: resolved.object.objectId,
-            functionDeclaration: FRAME_HINT_MEASURE,
-            arguments: [
-              {
-                value: {
-                  observation: {
-                    operation: 'observe',
-                    token: registrationToken,
-                    binding: geometryBindingName,
+        try {
+          await send(
+            'Runtime.addBinding',
+            {
+              name: geometryBindingName,
+              executionContextName: runtime.worldNames.forPurpose('owner'),
+            },
+            edge.sessionId,
+          )
+          if (!valid()) throw new Error('frame geometry capture retired')
+          const installed = (await send(
+            'Runtime.callFunctionOn',
+            {
+              objectId,
+              functionDeclaration: FRAME_HINT_MEASURE,
+              arguments: [
+                {
+                  value: {
+                    observation: {
+                      operation: 'observe',
+                      token: registrationToken,
+                      binding: geometryBindingName,
+                    },
                   },
                 },
-              },
-            ],
-            returnByValue: true,
-          },
-          edge.sessionId,
-        )) as { result?: { value?: boolean } }
-        await send('Runtime.releaseObject', { objectId: resolved.object.objectId }, edge.sessionId)
-        if (!installed.result?.value || !valid())
-          throw new Error('geometry observation unavailable')
+              ],
+              returnByValue: true,
+            },
+            edge.sessionId,
+          )) as { result?: { value?: boolean } }
+          if (!valid()) throw new Error('frame geometry capture retired')
+          if (!installed.result?.value) throw new Error('geometry observation unavailable')
+        } finally {
+          await send('Runtime.releaseObject', { objectId }, edge.sessionId).catch(() => {})
+        }
+        if (!valid()) throw new Error('frame geometry capture retired')
       }
       if (!valid()) throw new Error('frame geometry capture retired')
       return Object.freeze(handle)

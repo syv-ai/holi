@@ -1075,7 +1075,7 @@
       hintMark(`direct-child-${name}-trusted-input-and-sibling-isolation`)
       labels = await requestDirect()
     }
-    const nested = page.mainFrame.frames.find((frame) => frame.url.endsWith('/758-nested'))
+    const nested = crossA.frames.find((frame) => frame.url.endsWith('/758-nested'))
     assert(nested, 'cross-origin child did not create its nested frame')
     await until(
       async () => !!(await nested.executeJavaScript('document.querySelector("#action")')),
@@ -1087,6 +1087,9 @@
       'nested cross-origin fixture did not create a distinct renderer process',
     )
     const nestedClicksBefore = await nested.executeJavaScript('qaClicks.length')
+    const siblingClicksBefore = await Promise.all(
+      [same, crossA, crossB].map((frame) => frame.executeJavaScript('qaClicks.length')),
+    )
     labels = await requestDirect()
     const nestedTarget = labels.find((target: any) => target.label === 'Child nested')
     assert(nestedTarget, 'nested OOPIF target was not discovered')
@@ -1100,8 +1103,12 @@
       true,
       'nested OOPIF activation must be trusted native input',
     )
-    assert.equal(await crossA.executeJavaScript('qaClicks.length'), 0)
-    assert.equal(await crossB.executeJavaScript('qaClicks.length'), 0)
+    assert.deepEqual(
+      await Promise.all(
+        [same, crossA, crossB].map((frame) => frame.executeJavaScript('qaClicks.length')),
+      ),
+      siblingClicksBefore,
+    )
     hintMark('nested-oopif-target-uses-trusted-input-in-intended-document')
     await pageNativePress('Escape')
     const childPress = async (key: string) => {

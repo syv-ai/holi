@@ -69,7 +69,7 @@ async function run(): Promise<void> {
       allowed =
         target.protocol === 'http:' &&
         (target.hostname === '127.0.0.1' ||
-          (process.env.HOLI_671_CHILD_VIM === '1' &&
+          ((process.env.HOLI_671_CHILD_VIM === '1' || process.env.HOLI_758_CHILD_HINTS === '1') &&
             target.hostname === 'localhost' &&
             owned !== null &&
             typeof owned === 'object' &&
