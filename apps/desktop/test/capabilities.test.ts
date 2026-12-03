@@ -49,7 +49,7 @@ let grantStatus: AppGrants['status'] = async () => ({ codeHash: '', affordances:
 registry.register(
   GOOGLE_NAMESPACES,
   googleCapabilities({
-    accounts: {} as GoogleAccountsManager,
+    accounts: { bindingFor: async () => null } as unknown as GoogleAccountsManager,
     dataFor: async () => null,
     calendarPrefs: { read: async () => ({}), set: async () => {} },
     imagePrefs: { read: async () => [], allow: async () => {}, clear: async () => {} },

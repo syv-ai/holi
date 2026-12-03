@@ -9,9 +9,18 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { build } from 'vite'
 
-if (process.argv[3] === 'native-codex') {
-  const { runNativeCodexInbox } = await import('./run-agent-inbox-codex-native.mjs')
-  const result = await runNativeCodexInbox(process.argv[2])
+if (
+  process.argv[3] === 'native-codex' ||
+  process.argv[3] === 'native-pi' ||
+  process.argv[3] === 'native-pi-fenced'
+) {
+  const provider = process.argv[3].startsWith('native-pi') ? 'pi' : 'codex'
+  const { runNativeAgentInbox } = await import('./run-agent-inbox-codex-native.mjs')
+  const result = await runNativeAgentInbox(
+    process.argv[2],
+    provider,
+    process.argv[3] === 'native-pi-fenced' ? 'fenced' : 'ordinary',
+  )
   process.exitCode = result.failed ? 1 : 0
 } else {
   const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')

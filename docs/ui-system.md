@@ -256,7 +256,10 @@ ritual's shape (`features/onboarding/`, `features/auth/sign-in.tsx`).
 - **A toast** is `toast()` from `sonner`, shown by the one `<Toaster />`
   (`components/ui/sonner`) the vault host mounts; never a hand-rolled status box. Its status is
   the icon alone (`text-success`, `-info`, `-warning`, `destructive`) on the neutral popover
-  surface with foreground text: no tinted toast, no `richColors`. A dialog is
+  surface with foreground text: no tinted toast, no `richColors`. Leaving a toast puts focus back
+  where it was only when focus was lost with it, never once the person moved it elsewhere
+  (`patches/sonner@2.0.7.patch`; stock sonner took it back from whatever they had clicked into).
+  A dialog is
   `Dialog` or `AlertDialog`; a confirmation is `composites/confirm-dialog`.
 
 ### Dialogs and popovers
