@@ -69,8 +69,14 @@ function rig() {
     googleCapabilities({
       accounts: {
         sessionFor: async () => ({ accountSub: 'attachment-account' }),
+        bindingFor: async () => ({
+          session: { accountSub: 'attachment-account' },
+          revision: 'attachment-binding',
+          isCurrent: () => true,
+        }),
       } as unknown as GoogleAccountsManager,
       dataFor: async () => data,
+      dataForSession: () => data,
       settings: {
         read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
         write: async () => {},

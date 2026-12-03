@@ -30,6 +30,7 @@ describe('CLI vault selector', () => {
           'one.pdf',
           '--attach=two.pdf',
           '--vault=owner/repo',
+          '--account=second@example.test',
         ],
         [googleSend],
         'hello',
@@ -40,6 +41,7 @@ describe('CLI vault selector', () => {
       vault: 'owner/repo',
       params: {
         to: 'ada@example.com',
+        account: 'second@example.test',
         attach: ['one.pdf', 'two.pdf'],
         body: 'hello',
       },
