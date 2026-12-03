@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execSync, spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { reconcileCodexSessionStart } from '../main/codex/hook-config'
 import { registerCodexRoutes } from '../main/codex'
 import { createBridgeServer } from '../../../main/bridge/server'
+import { SCRATCHPAD_PATH } from '@holi/shared'
 
 async function vault(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'holi-codex-hooks-'))
@@ -38,15 +39,18 @@ describe('vault-local Codex SessionStart hook reconciliation', () => {
       expect(parsed.custom).toEqual(initial.custom)
       expect(parsed.hooks.OtherEvent).toEqual(initial.hooks.OtherEvent)
       expect(parsed.hooks.SessionStart[0]).toEqual(initial.hooks.SessionStart[0])
-      expect(parsed.hooks.SessionStart[1].hooks).toHaveLength(2)
+      expect(parsed.hooks.SessionStart[1].hooks).toHaveLength(1)
       expect(parsed.hooks.SessionStart[1].hooks[0]).toMatchObject({
         type: 'command',
         command: expect.any(String),
         commandWindows: expect.any(String),
       })
       const guidance = parsed.hooks.SessionStart[2].hooks[0]
-      expect(guidance.command).toContain('additionalContext')
-      expect(guidance.command).toContain('scratchpad.md')
+      const output = JSON.parse(execSync(guidance.command, { encoding: 'utf8' }))
+      expect(output.hookSpecificOutput).toMatchObject({
+        hookEventName: 'SessionStart',
+        additionalContext: expect.stringContaining(SCRATCHPAD_PATH),
+      })
       expect(guidance.commandWindows).toBe(guidance.command)
     } finally {
       await rm(root, { recursive: true, force: true })

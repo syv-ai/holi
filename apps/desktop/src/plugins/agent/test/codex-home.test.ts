@@ -88,7 +88,9 @@ describe("a Codex run's folder", () => {
     const home = prepareCodexHome(state, [], { CODEX_HOME: person })
     expect(home).toBe(join(state, 'codex-home'))
     expect(await readFile(join(home, 'auth.json'), 'utf8')).toBe(AUTH)
-    expect(await readFile(join(home, 'AGENTS.override.md'), 'utf8')).toContain('scratchpad.md')
+    expect(await readFile(join(home, 'AGENTS.override.md'), 'utf8')).toContain(
+      'scratchpad.local.md',
+    )
     expect(await readdir(person)).toContain('auth.json')
     expect(await readdir(person)).not.toContain('AGENTS.override.md')
   })

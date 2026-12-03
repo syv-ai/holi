@@ -100,7 +100,10 @@ export function withPreset<P extends AgentProvider>(base: P, current: () => Harn
         bin: command.bin,
         args:
           base.id === 'pi'
-            ? appendPiGuidance([...h.command.args, ...command.args])
+            ? appendPiGuidance(
+                [...h.command.args, ...command.args],
+                opts?.fence?.dir ?? target.root,
+              )
             : [...h.command.args, ...command.args],
         env: bindAgentBinEnv(
           {

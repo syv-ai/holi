@@ -77,7 +77,7 @@ export class WindowsPiRpcRun {
     if (options.noTools === true) args.push(...NO_TOOLS)
     args.push(
       '--append-system-prompt',
-      [options.system, SCRATCHPAD_GUIDANCE].filter(Boolean).join('\\n\\n'),
+      [options.system, SCRATCHPAD_GUIDANCE].filter(Boolean).join('\n\n'),
     )
     this.child = (
       options.spawn
