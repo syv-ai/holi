@@ -682,6 +682,10 @@ async function run(): Promise<void> {
           break
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
+      app.focus({ steal: true })
+      win.show()
+      win.focus()
+      await waitFor(() => win.isFocused(), 'active native fixture window')
       a.webContents.focus()
       const parentIndex = frame === mixed[0] ? 0 : 1
       await frame.executeJavaScript(
