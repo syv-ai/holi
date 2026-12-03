@@ -37,6 +37,8 @@ import {
   optionalStringParam,
   paramsObject,
   stringParam,
+  type Capability,
+  type Door,
   type CapabilityContext,
   type CapabilityTable,
 } from '../../../main/plugin-api'
@@ -364,6 +366,22 @@ function addressesParam(p: Record<string, unknown>, key: string): string[] {
  * in `buildRfc822`, the last thing to see the message, which already refuses a
  * newline in any header.
  */
+type AccountChoice = { account?: string; expectedAccountSub?: string }
+
+/** Parse an explicit CLI connection selector without changing UI account guards. */
+function accountChoiceParams(p: Record<string, unknown>): AccountChoice {
+  const account = p.account === undefined ? undefined : stringParam(p, 'account').trim()
+  if (account === '') throw new CapabilityError('BAD_REQUEST', '--account must not be empty')
+  const expectedAccountSub = expectedAccountParam(p)
+  if (account !== undefined && expectedAccountSub !== undefined) {
+    throw new CapabilityError('BAD_REQUEST', '--account cannot be combined with expectedAccountSub')
+  }
+  return {
+    ...(account === undefined ? {} : { account }),
+    ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
+  }
+}
+
 function expectedAccountParam(p: Record<string, unknown>): string | undefined {
   const sub = optionalStringParam(p, 'expectedAccountSub')
   if (sub !== undefined && !/^[A-Za-z0-9_-]+$/.test(sub)) {
@@ -638,6 +656,18 @@ function accountsText(value: GoogleAccountsOverview): string {
       lines.push(`  also linked to ${a.otherVaults} other vault${a.otherVaults === 1 ? '' : 's'}`)
     }
   }
+  if (value.accounts.length > 0) {
+    lines.push('', 'connections (use --account <id-or-email>):')
+    for (const account of value.accounts) {
+      lines.push(
+        '  ' +
+          account.sub +
+          '  ' +
+          account.email +
+          (account.sub === value.defaultSub ? ' (default)' : ''),
+      )
+    }
+  }
   lines.push('', `client: ${value.client.source} (${value.client.id})`)
   return lines.join('\n')
 }
@@ -655,8 +685,66 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   let disposed = false
   let connectGeneration = 0
 
+  // Each CLI invocation owns its binding, including the default chosen at admission.
+  // The trusted context, not caller params or a mutable remote-wide cache, carries it.
+  const cliRequests = new WeakMap<CapabilityContext, Awaited<ReturnType<typeof cliBinding>>>()
+  const cliData = (ctx: CapabilityContext): GoogleData | undefined => {
+    const owned = cliRequests.get(ctx)
+    if (!owned) return undefined
+    owned.assertCurrent()
+    if (!deps.dataForSession)
+      throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
+    return deps.dataForSession(owned.binding.session)
+  }
+
+  /** Google's CLI door selects once; UI and app doors retain their existing guards. */
+  function accountCap<P extends object, R, const D extends readonly Door[]>(
+    definition: Capability<P, R> & { doors: D },
+    readOnly = false,
+  ) {
+    return cap<P & AccountChoice, R, D>({
+      ...definition,
+      ...(definition.cli
+        ? {
+            cli: {
+              ...definition.cli,
+              ...(definition.cli.values ? { values: [...definition.cli.values, 'account'] } : {}),
+              summary:
+                definition.cli.summary +
+                '; --account <connection-id-or-email> selects a vault-owned account (omitted: vault default)',
+            },
+          }
+        : {}),
+      params: (raw) => ({ ...definition.params(raw), ...accountChoiceParams(paramsObject(raw)) }),
+      run: async (ctx, params) => {
+        const { account, ...input } = params
+        if (ctx.door !== 'cli') {
+          if (account !== undefined)
+            throw new CapabilityError('BAD_REQUEST', '--account is only available to the CLI')
+          return definition.run(ctx, input as P)
+        }
+        const owned = await cliBinding(ctx.remote, params)
+        const scoped = { ...ctx }
+        const assertBinding = owned.assertCurrent
+        const assertCurrent = () => {
+          ctx.assertCurrent?.()
+          assertBinding()
+        }
+        cliRequests.set(scoped, { ...owned, assertCurrent })
+        assertCurrent()
+        const result = await definition.run(scoped, input as P)
+        // Do not turn a confirmed external write into a retryable failure.
+        if (readOnly) assertCurrent()
+        return result
+      },
+    })
+  }
+
   /** The vault's data layer, or the refusal that says there is none. */
-  const accountOf = async (remote: string, expectedAccountSub?: string) => {
+  const accountOf = async (ctx: CapabilityContext, expectedAccountSub?: string) => {
+    const scoped = cliRequests.get(ctx)
+    if (scoped) return { session: scoped.binding.session, data: cliData(ctx)! }
+    const remote = ctx.remote
     const session = await deps.accounts.sessionFor(remote, expectedAccountSub)
     if (expectedAccountSub !== undefined && session?.accountSub !== expectedAccountSub) {
       throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
@@ -684,7 +772,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
     }
 
-  const boundAgenda = async (remote: string, expectedAccountSub: string | undefined) => {
+  const boundAgenda = async (ctx: CapabilityContext, expectedAccountSub: string | undefined) => {
+    const scoped = cliRequests.get(ctx)
+    if (scoped) return { data: cliData(ctx)!, assertCurrent: scoped.assertCurrent }
+    const remote = ctx.remote
     if (expectedAccountSub === undefined) return null
     const binding = await deps.accounts.bindingFor(remote, expectedAccountSub)
     const changed = () =>
@@ -819,7 +910,44 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }
   }
 
-  const dataOf = async (remote: string): Promise<GoogleData> => {
+  const cliBinding = async (remote: string, choice: AccountChoice) => {
+    if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+    let connectionId = choice.account
+    if (connectionId !== undefined) {
+      const owned = deps.accounts.list(remote)
+      const byId = owned.filter((account) => account.sub === connectionId)
+      const byEmail = owned.filter(
+        (account) => account.email.toLowerCase() === connectionId!.toLowerCase(),
+      )
+      const matches = byId.length > 0 ? byId : byEmail
+      if (matches.length !== 1) {
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          'account must identify one connection owned by this vault',
+        )
+      }
+      connectionId = matches[0]!.sub
+    }
+    const binding = await deps.accounts.bindingFor(remote, connectionId)
+    if (!binding) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+    if (
+      choice.expectedAccountSub !== undefined &&
+      binding.session.accountSub !== choice.expectedAccountSub
+    )
+      throw new CapabilityError('FORBIDDEN', 'Google account changed; retry the request')
+    const assertCurrent = () => {
+      if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+      if (!binding.isCurrent())
+        throw new CapabilityError('FORBIDDEN', 'Google account changed; retry the request')
+    }
+    assertCurrent()
+    return { binding, assertCurrent }
+  }
+
+  const dataOf = async (ctx: CapabilityContext): Promise<GoogleData> => {
+    const scoped = cliData(ctx)
+    if (scoped) return scoped
+    const remote = ctx.remote
     const data = await deps.dataFor(remote)
     if (data === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
     return data
@@ -829,7 +957,14 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   const apiForSession = (session: GoogleSession): GoogleApi =>
     new GoogleApi({ accessToken: () => session.getAccessToken() })
 
-  const apiOf = (remote: string, expectedAccountSub?: string): GoogleApi => {
+  const apiOf = (ctx: CapabilityContext, expectedAccountSub?: string): GoogleApi => {
+    const scoped = cliRequests.get(ctx)
+    if (scoped)
+      return new GoogleApi({
+        accessToken: () => scoped.binding.session.getAccessToken(),
+        assertRequest: scoped.assertCurrent,
+      })
+    const remote = ctx.remote
     const sessionPromise = deps.accounts.sessionFor(remote, expectedAccountSub)
     const session = sessionPromise.then((value) => {
       if (value === null) {
@@ -970,7 +1105,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         args: [],
         summary: "this vault's Google account and its state (no tokens)",
       },
-      params: noParams,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        if (p.account !== undefined)
+          throw new CapabilityError('BAD_REQUEST', 'google accounts does not accept --account')
+        return {}
+      },
       run: (ctx) => deps.accounts.overview(ctx.remote),
       text: accountsText,
     }),
@@ -1052,26 +1192,29 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * is the renderer's fact. Always fetched, never served from the cache; a
      * calendar the person switched off is left out for every door.
      */
-    'google.agenda': cap({
-      doors: ['ui', 'cli', 'app'],
-      appGrant: 'calendar',
-      cli: {
-        args: ['from?', 'to?'],
-        summary: 'the agenda, from and to ISO instants (next 7 days)',
+    'google.agenda': accountCap(
+      {
+        doors: ['ui', 'cli', 'app'],
+        appGrant: 'calendar',
+        cli: {
+          args: ['from?', 'to?'],
+          summary: 'the agenda, from and to ISO instants (next 7 days)',
+        },
+        params: agendaParams,
+        run: async (ctx, { expectedAccountSub, ...window }) => {
+          const bound = await boundAgenda(ctx, expectedAccountSub)
+          const data = bound?.data ?? (await dataOf(ctx))
+          return google(async () => {
+            bound?.assertCurrent()
+            const events = await data.agenda(agendaWindow(window), await overrides(ctx.root))
+            bound?.assertCurrent()
+            return events
+          })
+        },
+        cliValue: fenceEvents,
       },
-      params: agendaParams,
-      run: async (ctx, { expectedAccountSub, ...window }) => {
-        const bound = await boundAgenda(ctx.remote, expectedAccountSub)
-        const data = bound?.data ?? (await dataOf(ctx.remote))
-        return google(async () => {
-          bound?.assertCurrent()
-          const events = await data.agenda(agendaWindow(window), await overrides(ctx.root))
-          bound?.assertCurrent()
-          return events
-        })
-      },
-      cliValue: fenceEvents,
-    }),
+      true,
+    ),
 
     /** The last agenda for this exact window and calendar set, or null. Never
      *  a request: the view paints it while `agenda` is in flight. */
@@ -1079,7 +1222,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: agendaParams,
       run: async (ctx, { expectedAccountSub, ...window }) => {
-        const bound = await boundAgenda(ctx.remote, expectedAccountSub)
+        const bound = await boundAgenda(ctx, expectedAccountSub)
         bound?.assertCurrent()
         const data = bound?.data ?? (await deps.dataFor(ctx.remote))
         const events =
@@ -1096,7 +1239,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) =>
         google(async () =>
-          resolveCalendars(apiOf(ctx.remote, expectedAccountSub), await overrides(ctx.root)),
+          resolveCalendars(apiOf(ctx, expectedAccountSub), await overrides(ctx.root)),
         ),
     }),
 
@@ -1120,79 +1263,82 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * a fresh page; --json exposes its continuation token. Ordinary CLI text
      * remains a thread array; --needs-reply and partial pages include the envelope.
      */
-    'google.search': cap({
-      doors: ['ui', 'cli', 'app'],
-      appGrant: 'mail',
-      cli: {
-        args: ['query?'],
-        flags: ['needs-reply', 'include-cc', 'include-automated', 'unread'],
-        values: ['pageToken', 'category', 'mailbox'],
-        summary:
-          "threads matching Gmail's search grammar (the inbox). --needs-reply is a factual shortlist, not a classification of obligation: it selects incoming mail after the latest sent message, so a new incoming message remains eligible after an older reply; a draft is not a sent reply. The facts replied, lastReplyAt, addressedAs and automated describe Gmail evidence, not semantics: replied means a sent message followed an incoming message, and lastReplyAt is the latest such sent message time. addressedAs is the latest incoming message's recipient classification (to, cc, neither or unknown), or null when there is no incoming message; known send-as aliases are matched and unknown recipients remain eligible. Direct To is the default only with --needs-reply; --include-cc opts into Cc-only and --include-automated opts into positively recognized automation only in that mode, and neither flag otherwise filters results. No recognized automation evidence is not proof a human wrote it; automationUnknown marks MIME evidence that was unavailable or truncated and remains eligible. Filters apply to one Gmail page. Use --json to receive nextPageToken and continue with --pageToken <token>; an empty filtered page may still have a token and is not exhausted until nextPageToken is null.",
-      },
-      params: searchParams,
-      run: async (ctx, { refresh, expectedAccountSub, uiList, ...options }) => {
-        const ui = ctx.door === 'ui'
-        const binding = ui
-          ? await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
-          : undefined
-        if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        const assertCurrent = () => {
-          ctx.assertCurrent?.()
-          if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-          if (
-            binding &&
-            (!binding.isCurrent() ||
-              (expectedAccountSub !== undefined &&
-                binding.session.accountSub !== expectedAccountSub))
-          )
-            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload Mail')
-        }
-        assertCurrent()
-        if (binding && !deps.dataForSession)
-          throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
-        const data = binding ? deps.dataForSession!(binding.session) : await dataOf(ctx.remote)
-        const page = (await google(async () => {
-          assertCurrent()
-          try {
-            return await data.threads(options, {
-              freshPage: !ui,
-              refresh: ui && refresh,
-              ...(ui && uiList ? { uiList } : {}),
-              bindingRevision: binding?.revision,
-              assertCurrent,
-            })
-          } finally {
-            assertCurrent()
+    'google.search': accountCap(
+      {
+        doors: ['ui', 'cli', 'app'],
+        appGrant: 'mail',
+        cli: {
+          args: ['query?'],
+          flags: ['needs-reply', 'include-cc', 'include-automated', 'unread'],
+          values: ['pageToken', 'category', 'mailbox'],
+          summary:
+            "threads matching Gmail's search grammar (the inbox). --needs-reply is a factual shortlist, not a classification of obligation: it selects incoming mail after the latest sent message, so a new incoming message remains eligible after an older reply; a draft is not a sent reply. The facts replied, lastReplyAt, addressedAs and automated describe Gmail evidence, not semantics: replied means a sent message followed an incoming message, and lastReplyAt is the latest such sent message time. addressedAs is the latest incoming message's recipient classification (to, cc, neither or unknown), or null when there is no incoming message; known send-as aliases are matched and unknown recipients remain eligible. Direct To is the default only with --needs-reply; --include-cc opts into Cc-only and --include-automated opts into positively recognized automation only in that mode, and neither flag otherwise filters results. No recognized automation evidence is not proof a human wrote it; automationUnknown marks MIME evidence that was unavailable or truncated and remains eligible. Filters apply to one Gmail page. Use --json to receive nextPageToken and continue with --pageToken <token>; an empty filtered page may still have a token and is not exhausted until nextPageToken is null.",
+        },
+        params: searchParams,
+        run: async (ctx, { refresh, expectedAccountSub, uiList, ...options }) => {
+          const ui = ctx.door === 'ui'
+          const binding =
+            cliRequests.get(ctx)?.binding ??
+            (ui ? await deps.accounts.bindingFor(ctx.remote, expectedAccountSub) : undefined)
+          if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
+          const assertCurrent = () => {
+            ctx.assertCurrent?.()
+            if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+            if (
+              binding &&
+              (!binding.isCurrent() ||
+                (expectedAccountSub !== undefined &&
+                  binding.session.accountSub !== expectedAccountSub))
+            )
+              throw new CapabilityError('FORBIDDEN', 'Google account changed; reload Mail')
           }
-        })) as CliMailPage
-        if (ctx.door === 'cli' && options.needsReply === true) {
-          Object.defineProperty(page, NEEDS_REPLY_CLI_TEXT, { value: true })
-        }
-        return page
-      },
-      cliValue: (page: CliMailPage) => {
-        const value = {
-          ...page,
-          threads: fenceThreads(
-            page.threads.map((thread) => ({
-              ...thread,
-              snippet: cleanSearchSnippet(thread.snippet),
-            })),
+          assertCurrent()
+          if (binding && !deps.dataForSession)
+            throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
+          const data = binding ? deps.dataForSession!(binding.session) : await dataOf(ctx)
+          const page = (await google(async () => {
+            assertCurrent()
+            try {
+              return await data.threads(options, {
+                freshPage: !ui,
+                refresh: ui && refresh,
+                ...(ui && uiList ? { uiList } : {}),
+                bindingRevision: binding?.revision,
+                assertCurrent,
+              })
+            } finally {
+              assertCurrent()
+            }
+          })) as CliMailPage
+          if (ctx.door === 'cli' && options.needsReply === true) {
+            Object.defineProperty(page, NEEDS_REPLY_CLI_TEXT, { value: true })
+          }
+          return page
+        },
+        cliValue: (page: CliMailPage) => {
+          const value = {
+            ...page,
+            threads: fenceThreads(
+              page.threads.map((thread) => ({
+                ...thread,
+                snippet: cleanSearchSnippet(thread.snippet),
+              })),
+            ),
+          }
+          if (page[NEEDS_REPLY_CLI_TEXT]) {
+            Object.defineProperty(value, NEEDS_REPLY_CLI_TEXT, { value: true })
+          }
+          return value as CliMailPage
+        },
+        text: (page: CliMailPage) =>
+          JSON.stringify(
+            page[NEEDS_REPLY_CLI_TEXT] || page.unreadableThreadIds ? page : page.threads,
+            null,
+            2,
           ),
-        }
-        if (page[NEEDS_REPLY_CLI_TEXT]) {
-          Object.defineProperty(value, NEEDS_REPLY_CLI_TEXT, { value: true })
-        }
-        return value as CliMailPage
       },
-      text: (page: CliMailPage) =>
-        JSON.stringify(
-          page[NEEDS_REPLY_CLI_TEXT] || page.unreadableThreadIds ? page : page.threads,
-          null,
-          2,
-        ),
-    }),
+      true,
+    ),
 
     /** Account-bound invitation and join-only meeting cards, scoped per original occurrence. */
     'google.mailInvitation': cap({
@@ -1287,7 +1433,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, expectedAccountSub }) => {
-        if (expectedAccountSub === undefined) return google(() => readThread(apiOf(ctx.remote), id))
+        if (expectedAccountSub === undefined) return google(() => readThread(apiOf(ctx), id))
         const { session, assertBinding } = await invitationBinding(ctx.remote, expectedAccountSub)
         return google(async () => {
           assertBinding()
@@ -1333,7 +1479,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: (ctx, { messageId, index, filename, expectedAccountSub }) =>
         google(async () => {
           const attachment = await readAttachment(
-            apiOf(ctx.remote, expectedAccountSub),
+            apiOf(ctx, expectedAccountSub),
             messageId,
             index,
             filename,
@@ -1347,21 +1493,24 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * than `thread`'s text, so `--json` cannot hand the agent the raw markup
      * either: unsanitized HTML reaches exactly one consumer, the renderer.
      */
-    'google.read': cap({
-      doors: ['cli'],
-      cli: {
-        args: ['id'],
-        flags: ['full'],
-        summary: 'one thread, as text (--full: include quoted history and boilerplate)',
+    'google.read': accountCap(
+      {
+        doors: ['cli'],
+        cli: {
+          args: ['id'],
+          flags: ['full'],
+          summary: 'one thread, as text (--full: include quoted history and boilerplate)',
+        },
+        params: (raw) => {
+          const p = paramsObject(raw)
+          return { ...idParams(p), full: flagParam(p, 'full') }
+        },
+        run: async (ctx, { id, full }) =>
+          google(async () => textOnly(await readThread(apiOf(ctx), id), { full })),
+        cliValue: fenceThread,
       },
-      params: (raw) => {
-        const p = paramsObject(raw)
-        return { ...idParams(p), full: flagParam(p, 'full') }
-      },
-      run: async (ctx, { id, full }) =>
-        google(async () => textOnly(await readThread(apiOf(ctx.remote), id), { full })),
-      cliValue: fenceThread,
-    }),
+      true,
+    ),
 
     /**
      * The mailbox writes. Each goes through the vault's data layer, which
@@ -1369,7 +1518,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * an agent's archive leaves the list the view paints from at the same
      * moment it leaves Gmail.
      */
-    'google.mark-read': cap({
+    'google.mark-read': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['unread'], summary: 'mark a thread read (--unread: unread)' },
       params: (raw) => {
@@ -1377,7 +1526,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return { ...idParams(p), unread: flagParam(p, 'unread') }
       },
       run: async (ctx, { id, unread, expectedAccountSub }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.setRead(id, !unread))
         return ok
       },
@@ -1404,7 +1553,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return { ids: ids as string[], expectedAccountSub }
       },
       run: async (ctx, { ids, expectedAccountSub }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         return google(() => data.mailMarkerAnnotations(ids, validateSession(ctx.remote, session)))
       },
     }),
@@ -1430,7 +1579,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return { ids: ids as string[], expectedAccountSub }
       },
       run: async (ctx, { ids, expectedAccountSub }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         const validate = validateSession(ctx.remote, session)
         return google(() => data.mailMarkers(ids, validate))
       },
@@ -1445,7 +1594,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return { expectedAccountSub }
       },
       run: async (ctx, { expectedAccountSub }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         return google(() => data.mailMarkerPreferences(validateSession(ctx.remote, session)))
       },
     }),
@@ -1469,7 +1618,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return { expectedAccountSub, preferences }
       },
       run: async (ctx, { expectedAccountSub, preferences }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         await google(() =>
           data.setMailMarkerPreferences(preferences, validateSession(ctx.remote, session)),
         )
@@ -1494,14 +1643,14 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, marker, expectedAccountSub }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         const validate = validateSession(ctx.remote, session)
         await google(() => data.setMailMarker(id, marker, validate))
         return ok
       },
     }),
 
-    'google.star': cap({
+    'google.star': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['off'], summary: 'star a thread (--off: unstar)' },
       params: (raw) => {
@@ -1523,19 +1672,19 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, off, expectedAccountSub }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         const validate = validateSession(ctx.remote, session)
         await google(() => data.setStarred(id, !off, validate))
         return ok
       },
     }),
 
-    'google.archive': cap({
+    'google.archive': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'archive a thread: out of the inbox, still in All Mail' },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.archive(id))
         return ok
       },
@@ -1543,12 +1692,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
     /** Trash, which Gmail keeps for 30 days. Not delete: permanent removal
      *  needs `https://mail.google.com/`, which Holi does not request. */
-    'google.trash': cap({
+    'google.trash': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: "move a thread to Gmail's trash (recoverable for 30 days)" },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.trash(id))
         return ok
       },
@@ -1563,7 +1712,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.unarchive(id))
         return ok
       },
@@ -1573,7 +1722,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.untrash(id))
         return ok
       },
@@ -1585,7 +1734,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) =>
-        google(() => listDrafts(apiOf(ctx.remote, expectedAccountSub))),
+        google(() => listDrafts(apiOf(ctx, expectedAccountSub))),
     }),
 
     'google.draftBody': cap({
@@ -1599,7 +1748,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, expectedAccountSub }) => {
-        const { session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { session } = await accountOf(ctx, expectedAccountSub)
         return google(() => readDraft(apiForSession(session), id))
       },
     }),
@@ -1613,7 +1762,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) => {
-        const { data, session } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         return google(() => data.sendAs() ?? listSendAs(apiForSession(session)))
       },
     }),
@@ -1624,7 +1773,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: composeParams,
       run: async (ctx, { expectedAccountSub, ...input }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         return google(() => data.saveDraft(input))
       },
     }),
@@ -1642,7 +1791,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { expectedAccountSub, ...input }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.discardDraft(input))
         return ok
       },
@@ -1653,7 +1802,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * its skill teaches as the default. `--thread` files it in the
      * conversation; without it Gmail makes a loose draft.
      */
-    'google.draft': cap({
+    'google.draft': accountCap({
       doors: ['cli'],
       cli: {
         args: [],
@@ -1673,7 +1822,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       run: async (ctx, { mail, thread, update, attach }) => {
         const attached = await withAttachments(ctx, mail, attach)
-        return google(() => createDraft(apiOf(ctx.remote), attached, thread, update))
+        return google(() => createDraft(apiOf(ctx), attached, thread, update))
       },
     }),
 
@@ -1683,7 +1832,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * message. From the CLI: `--draft <id>`, or a composed message with its
      * body on stdin. Reaches another person: the agent's send gate asks first.
      */
-    'google.send': cap({
+    'google.send': accountCap({
       doors: ['ui', 'cli'],
       cli: {
         args: [],
@@ -1695,7 +1844,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       params: sendParams,
       run: async (ctx, { attach, expectedAccountSub, ...input }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
+        const { data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
         return google(() => data.sendMail({ ...input, mail }))
       },
@@ -1706,7 +1855,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * (`replyToThread`). The sender only, unless `--all`: the prompt cannot
      * show a derived recipient list, so it must not silently be everyone.
      */
-    'google.reply': cap({
+    'google.reply': accountCap({
       doors: ['cli'],
       cli: {
         args: ['thread'],
@@ -1728,7 +1877,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx, { thread, body, all, attach }) => {
         const attachments = attach.length === 0 ? [] : await vaultAttachments(ctx, attach)
         return google(() =>
-          replyToThread(apiOf(ctx.remote), thread, body, {
+          replyToThread(apiOf(ctx), thread, body, {
             all,
             ...(attachments.length === 0 ? {} : { attachments }),
           }),
@@ -1982,7 +2131,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     /** The agent and Agenda's existing solo-only creation path stays silent. */
-    'google.schedule': cap({
+    'google.schedule': accountCap({
       doors: ['ui', 'cli'],
       cli: {
         args: [],
@@ -2003,13 +2152,13 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { expectedAccountSub, ...event }) =>
-        google(() => createEvent(apiOf(ctx.remote, expectedAccountSub), event)),
+        google(() => createEvent(apiOf(ctx, expectedAccountSub), event)),
     }),
 
     /** Move or retitle an event; refused when anyone is invited. The
      *  calendar view moves and edits the person's own events through it too.
      *  Read back flat, with the names the caller sent, as `schedule`'s are. */
-    'google.reschedule': cap({
+    'google.reschedule': accountCap({
       doors: ['ui', 'cli'],
       cli: {
         args: ['id'],
@@ -2026,19 +2175,19 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, expectedAccountSub, ...patch }) => {
-        await google(() => updateEvent(apiOf(ctx.remote, expectedAccountSub), id, patch))
+        await google(() => updateEvent(apiOf(ctx, expectedAccountSub), id, patch))
         return ok
       },
     }),
 
     /** Delete an event; refused when anyone is invited, since it would email
      *  them a cancellation. The calendar view's Delete is this call. */
-    'google.unschedule': cap({
+    'google.unschedule': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
-        await google(() => deleteEvent(apiOf(ctx.remote, expectedAccountSub), id))
+        await google(() => deleteEvent(apiOf(ctx, expectedAccountSub), id))
         return ok
       },
     }),
@@ -2048,7 +2197,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * occurrence of a recurring meeting, since `agenda`'s ids are occurrences.
      * Google tells the organizer: the agent's send gate asks first.
      */
-    'google.respond': cap({
+    'google.respond': accountCap({
       doors: ['cli'],
       cli: {
         args: ['id'],
@@ -2065,7 +2214,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, answer, comment }) => {
-        await google(() => respondToEvent(apiOf(ctx.remote), id, answer, comment))
+        await google(() => respondToEvent(apiOf(ctx), id, answer, comment))
         return { ok: true as const, response: answer }
       },
     }),
@@ -2078,36 +2227,29 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
      * and fences the answer itself: which text is whose depends on the API
      * the call went to, which the result alone no longer says.
      */
-    'google.api': cap({
+    'google.api': accountCap({
       doors: ['cli'],
       cli: {
         args: ['method', 'path'],
         summary:
-          'call the Gmail or Calendar API: METHOD gmail/v1/users/me/... or calendar/v3/..., [--body -] (JSON on stdin); METHOD in capitals; asks first unless GET',
+          'call the Gmail or Calendar API: METHOD gmail/v1/users/me/... or calendar/v3/..., [--account <connection-id-or-email>] [--body -] (JSON on stdin); METHOD in capitals; asks first unless GET',
         stdin: 'body',
         stdinOnDash: true,
         positionalOnly: true,
       },
       params: (raw) => {
         const p = paramsObject(raw)
-        return planApiCall(
-          stringParam(p, 'method'),
-          stringParam(p, 'path'),
-          optionalStringParam(p, 'body'),
-        )
+        return {
+          ...planApiCall(
+            stringParam(p, 'method'),
+            stringParam(p, 'path'),
+            optionalStringParam(p, 'body'),
+          ),
+        }
       },
       run: async (ctx, call) => {
-        const binding = await deps.accounts.bindingFor(ctx.remote)
-        if (binding === null) throw new CapabilityError('UNAVAILABLE', NOT_CONNECTED, CONNECT)
-        const assertBinding = () => {
-          if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
-          if (!binding.isCurrent())
-            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the request')
-        }
-        const api = new GoogleApi({
-          accessToken: () => binding.session.getAccessToken(),
-          assertRequest: assertBinding,
-        })
+        const assertBinding = cliRequests.get(ctx)!.assertCurrent
+        const api = apiOf(ctx)
         if (call.source === 'calendar') {
           const calendars = await google(async () =>
             resolveCalendars(api, await overrides(ctx.root)),
@@ -2146,8 +2288,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.mailCounts': cap({
       doors: ['ui'],
       params: accountParams,
-      run: async (ctx, { expectedAccountSub }) =>
-        fetchMailCounts(apiOf(ctx.remote, expectedAccountSub)),
+      run: async (ctx, { expectedAccountSub }) => fetchMailCounts(apiOf(ctx, expectedAccountSub)),
     }),
 
     /** The address book for `@`-completion, held per account. Never fails:
@@ -2156,8 +2297,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) => {
-        const { data } = await accountOf(ctx.remote, expectedAccountSub)
-        return data.contacts() ?? listContacts(apiOf(ctx.remote, expectedAccountSub))
+        const { data } = await accountOf(ctx, expectedAccountSub)
+        return data.contacts() ?? listContacts(apiOf(ctx, expectedAccountSub))
       },
     }),
 
@@ -2167,7 +2308,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) =>
-        google(() => fetchCategoryCounts(apiOf(ctx.remote, expectedAccountSub))),
+        google(() => fetchCategoryCounts(apiOf(ctx, expectedAccountSub))),
     }),
 
     /** The senders whose remote images always load: this vault's local

@@ -25,6 +25,7 @@ minimumReleaseAgeExclude:
 patchedDependencies:
   'codemirror-markdown-tables@1.0.0': patches/codemirror-markdown-tables@1.0.0.patch
   'docx-preview@0.4.1': patches/docx-preview@0.4.1.patch
+  sonner@2.0.7: patches/sonner@2.0.7.patch
 
 packageExtensions:
   '@nativescript/webpack@5.0.41':

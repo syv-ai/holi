@@ -1,7 +1,8 @@
 /**
  * The one mount for dialogs asked for through the registry (`state/dialogs.ts`):
  * a plugin's dialog, drawn in the stock `Dialog` at the size it asked for.
- * The plugin draws everything inside: its header (with the ✕), body and footer.
+ * The plugin draws everything inside: its header, body and footer (the ✕ shows
+ * only when it draws no footer).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Dialog, DialogContent } from '@/components/ui/dialog'

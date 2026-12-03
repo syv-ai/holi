@@ -152,9 +152,26 @@ function setup() {
 }
 
 describe('composer focus', () => {
+  it('keeps the composer open when Escape only dismisses recipient suggestions', async () => {
+    const user = setup()
+    const { onClose } = await mount({
+      intent: { kind: 'new' },
+      suggestions: [{ name: 'Ada Lovelace', email: 'ada@example.com' }],
+    })
+    const recipient = screen.getByRole('combobox', { name: /to/i })
+
+    await user.type(recipient, 'ada')
+    expect(screen.getByRole('listbox', { name: 'To suggestions' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Compose mail' })).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('focuses the recipient for a new message and the real editor for a reply', async () => {
     const { unmount } = await mount({ intent: { kind: 'new' } })
-    expect(screen.getByRole('textbox', { name: /to/i })).toHaveFocus()
+    expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()
     unmount()
 
     await mount()
@@ -221,7 +238,7 @@ describe('composer focus', () => {
     render(<Host />)
     const trigger = screen.getByRole('button', { name: 'Compose' })
     await user.click(trigger)
-    expect(screen.getByRole('textbox', { name: /to/i })).toHaveFocus()
+    expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(trigger).toHaveFocus())
   })
@@ -286,7 +303,7 @@ describe('leaving the composer', () => {
     await user.click(screen.getByRole('button', { name: 'Send' }))
     expect(await handle.current!.prepareToLeave()).toBe(false)
     expect(subjectField()).toBeDisabled()
-    expect(screen.getByRole('textbox', { name: /to/i })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: /to/i })).toBeDisabled()
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
       'contenteditable',
       'false',
@@ -368,7 +385,7 @@ describe('leaving the composer', () => {
     await mount({ intent: { kind: 'new' }, ref: handle })
     const body = screen.getByRole('textbox', { name: 'Message' })
     await user.type(body, 'body')
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
     await user.type(subjectField(), 'Subject')
 
     await user.click(screen.getByRole('button', { name: 'Send' }))
@@ -402,9 +419,9 @@ describe('Bcc recipients', () => {
   it('autosaves and sends committed Bcc recipients in the payload', async () => {
     const user = setup()
     await mount({ intent: { kind: 'new' } })
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
     await user.click(screen.getByRole('button', { name: 'Bcc' }))
-    await user.type(screen.getByRole('textbox', { name: 'Bcc' }), 'hidden@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: 'Bcc' }), 'hidden@example.com{Enter}')
     await user.type(subjectField(), 'Bcc payload')
 
     await vi.advanceTimersByTimeAsync(2000)
@@ -424,7 +441,7 @@ describe('Bcc recipients', () => {
     const reveal = screen.getByRole('button', { name: 'Bcc' })
     expect(reveal).toBeDisabled()
     await setup().click(reveal)
-    expect(screen.queryByRole('textbox', { name: 'Bcc' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Bcc' })).not.toBeInTheDocument()
 
     resolveDraft({
       draftId: 'd-7',
@@ -446,9 +463,9 @@ describe('Bcc recipients', () => {
     send.mockImplementationOnce(() => new Promise((resolve) => (resolveSend = resolve)))
     await mount({ intent: { kind: 'new' } })
     await user.type(subjectField(), 'Bcc send guard')
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
     await user.click(screen.getByRole('button', { name: 'Bcc' }))
-    const bcc = screen.getByRole('textbox', { name: 'Bcc' })
+    const bcc = screen.getByRole('combobox', { name: 'Bcc' })
     await user.type(bcc, 'hidden@example.com{Enter}')
     await user.click(screen.getByRole('button', { name: 'Send' }))
 
@@ -463,12 +480,12 @@ describe('Bcc recipients', () => {
     let resolveSave!: (value: { id: string }) => void
     saveDraft.mockImplementationOnce(() => new Promise((resolve) => (resolveSave = resolve)))
     await mount({ intent: { kind: 'new' }, ref: handle })
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
     await user.click(screen.getByRole('button', { name: 'Bcc' }))
-    await user.type(screen.getByRole('textbox', { name: 'Bcc' }), 'hidden@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: 'Bcc' }), 'hidden@example.com{Enter}')
 
     const leaving = handle.current!.prepareToLeave()
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Bcc' })).toBeDisabled())
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Bcc' })).toBeDisabled())
     expect(saveDraft.mock.calls[0]![0]).toMatchObject({ mail: { bcc: ['hidden@example.com'] } })
     resolveSave({ id: 'd-1' })
     expect(await leaving).toBe(true)
@@ -492,7 +509,7 @@ describe('Bcc recipients', () => {
       foreign: false,
     })
     await mount({ intent: { kind: 'new' }, draftId: 'd-7' })
-    const bcc = await screen.findByRole('textbox', { name: 'Bcc' })
+    const bcc = await screen.findByRole('combobox', { name: 'Bcc' })
     await user.click(screen.getByRole('button', { name: 'Discard' }))
     await user.click(screen.getByRole('button', { name: 'Discard draft' }))
 
@@ -769,7 +786,7 @@ describe('sending', () => {
     // a reply can never actually reach Send with an empty subject.
     const user = setup()
     await mount({ intent: { kind: 'new' } })
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
 
     await user.click(screen.getByRole('button', { name: 'Send' }))
     expect(send).not.toHaveBeenCalled()
@@ -783,7 +800,7 @@ describe('sending', () => {
   it('sends an empty body without complaint', async () => {
     const user = setup()
     await mount({ intent: { kind: 'new' }, sendAs: [] })
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
     // A subject, so the empty-SUBJECT confirmation does not intercept the
     // empty BODY this test is about.
     await user.type(subjectField(), 'Quick one')
@@ -896,7 +913,7 @@ describe('an existing draft with Bcc recipients', () => {
     const user = setup()
     await mount({ intent: { kind: 'new' }, draftId: 'd-1' })
 
-    await screen.findByRole('textbox', { name: 'Bcc' })
+    await screen.findByRole('combobox', { name: 'Bcc' })
     expect(screen.getByText('hidden@example.com')).toBeInTheDocument()
 
     await user.type(subjectField(), '!')
@@ -955,7 +972,7 @@ describe('a draft written outside Holi', () => {
     await waitFor(() =>
       expect(screen.getByTestId('mail-body')).toHaveTextContent('Hello from the draft'),
     )
-    expect(screen.getByRole('textbox', { name: /to/i })).toHaveFocus()
+    expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()
   })
 
   it('does not save a loaded draft back over itself before it is touched', async () => {
@@ -1202,7 +1219,7 @@ describe('Vim in compose fields', () => {
       },
       true,
     )
-    const to = screen.getByRole('textbox', { name: 'To' })
+    const to = screen.getByRole('combobox', { name: 'To' })
     await user.type(to, 'bo@example.com')
     await user.keyboard('{Escape}{Enter}')
 
@@ -1307,7 +1324,7 @@ describe('Vim in the message body', () => {
         }),
     )
     await mount({ intent: { kind: 'new' } }, true)
-    await user.type(screen.getByRole('textbox', { name: /to/i }), 'bo@example.com{Enter}')
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
     await user.type(subjectField(), 'Subject')
     const body = screen.getByRole('textbox', { name: 'Message' })
     const editor = EditorView.findFromDOM(body)!

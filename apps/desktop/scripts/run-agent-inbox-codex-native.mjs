@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,12 +19,17 @@ import tailwindcss from '@tailwindcss/vite'
 import { build } from 'vite'
 import { producerCommandFailure, runProducerCommand } from '../../../scripts/producer-command.mjs'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
+import {
+  verifyPiProvenance,
+  reviewedPiRelease,
+} from '../../../scripts/pi-native-tui-provenance.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
 const nativeMain = join(desktop, 'scripts/agent-inbox-codex-native-main.ts')
-const helper = join(repository, 'scripts/pi-native-tui-process.mjs')
-const release = '@openai/codex@0.166.0'
+const codexHelper = join(repository, 'scripts/pi-native-tui-process.mjs')
+const piHelper = join(repository, 'scripts/pi-native-tui-fixture.mjs')
+const releases = { codex: '@openai/codex@0.166.0', pi: '@earendil-works/pi-coding-agent@1.5.2' }
 const timeoutMs = 120_000
 const maxOutput = 1_048_576
 
@@ -77,9 +91,23 @@ async function proveElectronAbsent(pid) {
 }
 
 export async function runNativeCodexInbox(evidenceArg) {
+  return runNativeAgentInbox(evidenceArg, 'codex')
+}
+
+export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode = 'ordinary') {
+  if (!['codex', 'pi'].includes(provider))
+    return { failed: true, evidence: { ok: false, error: 'Unsupported native provider' } }
+  if (!['ordinary', 'fenced'].includes(mode) || (provider !== 'pi' && mode !== 'ordinary'))
+    return { failed: true, evidence: { ok: false, error: 'Unsupported native session mode' } }
+  const helper = codexHelper
   const evidence =
     typeof evidenceArg === 'string' && isAbsolute(evidenceArg) ? resolve(evidenceArg) : ''
-  const result = { ok: false, issue: 928, checks: [], evidence: evidence || evidenceArg }
+  const result = {
+    ok: false,
+    issue: provider === 'pi' ? 941 : 928,
+    checks: [],
+    evidence: evidence || evidenceArg,
+  }
   if (!evidence || (await exists(evidence))) {
     result.error = 'Evidence path must be a new absolute directory'
     return { failed: true, evidence: result }
@@ -139,7 +167,15 @@ export async function runNativeCodexInbox(evidenceArg) {
     ensureNotCancelled()
     const installed = await runProducerCommand(
       'npm',
-      ['install', '--prefix', installation, '--ignore-scripts', '--no-audit', '--no-fund', release],
+      [
+        'install',
+        '--prefix',
+        installation,
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        releases[provider],
+      ],
       { cwd: root, env, timeout: 60_000, maxOutput },
     )
     setupGroupsSettled = !installed.cleanupError
@@ -148,12 +184,25 @@ export async function runNativeCodexInbox(evidenceArg) {
     if (installFailure || installed.cleanupError)
       throw new Error(installFailure ?? installed.cleanupError)
     ensureNotCancelled()
-    const provenance = verifyCodexTuiProvenance(installation)
-    const binary = provenance.executable
+    const provenance =
+      provider === 'pi'
+        ? await verifyPiProvenance({
+            bin: join(
+              installation,
+              'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
+            ),
+            expectedVersion: reviewedPiRelease.supportedVersion,
+          })
+        : verifyCodexTuiProvenance(installation)
+    if (provider === 'pi' && provenance.packageDigest !== reviewedPiRelease.reviewedBundleDigest)
+      throw new Error('Pinned Pi reviewed bundle digest mismatch')
+    const binary = provenance.executable ?? provenance.bin
     if (!binary) throw new Error('Pinned Codex provenance has no verified executable path')
     const verified = await runProducerCommand(
       '/usr/bin/sandbox-exec',
-      ['-p', seatbeltPolicy(root), binary, '--version'],
+      provider === 'pi'
+        ? ['-p', seatbeltPolicy(root), process.execPath, binary, '--version']
+        : ['-p', seatbeltPolicy(root), binary, '--version'],
       { cwd: root, env, timeout: 10_000, maxOutput: 16_384 },
     )
     setupGroupsSettled &&= !verified.cleanupError
@@ -161,11 +210,28 @@ export async function runNativeCodexInbox(evidenceArg) {
     if (producerCommandFailure(verified, 'Pinned Codex version check') || verified.cleanupError)
       throw new Error('Pinned Codex version verification failed')
     result.provenance = provenance
-    result.codexVersion = verified.stdout.trim()
-    if (result.codexVersion !== 'codex-cli 0.166.0')
-      throw new Error(`Unexpected pinned Codex version: ${result.codexVersion || '(empty)'}`)
-    result.checks.push('pinned-codex-provenance', 'sandboxed-version')
+    result.providerVersion = verified.stdout.trim()
+    if (provider === 'codex' && result.providerVersion !== 'codex-cli 0.166.0')
+      throw new Error(`Unexpected pinned Codex version: ${result.providerVersion || '(empty)'}`)
+    if (provider === 'pi' && result.providerVersion !== reviewedPiRelease.supportedVersion)
+      throw new Error(`Unexpected pinned Pi version: ${result.providerVersion || '(empty)'}`)
+    result.checks.push(`pinned-${provider}-provenance`, 'sandboxed-version')
 
+    if (provider === 'pi') {
+      const built = await runProducerCommand(
+        process.execPath,
+        [join(desktop, 'scripts/build-posix-lease.mjs')],
+        { cwd: repository, env, timeout: 30000, maxOutput },
+      )
+      setupGroupsSettled &&= !built.cleanupError
+      if (producerCommandFailure(built, 'Pi native process lease build') || built.cleanupError)
+        throw new Error('Pi native process lease build failed')
+      await mkdir(join(root, 'build/native'), { recursive: true })
+      await copyFile(
+        join(desktop, 'build/native/holi-posix-lease'),
+        join(root, 'build/native/holi-posix-lease'),
+      )
+    }
     ensureNotCancelled()
     const rendererOut = join(root, 'renderer')
     await build({
@@ -212,7 +278,7 @@ export async function runNativeCodexInbox(evidenceArg) {
     ensureNotCancelled()
     await writeFile(
       join(root, 'package.json'),
-      JSON.stringify({ name: 'holi-928-codex-native', main: 'main.cjs' }),
+      JSON.stringify({ name: 'holi-native-inbox', main: 'main.cjs' }),
     )
     ensureNotCancelled()
     const envRuntime = {
@@ -221,6 +287,10 @@ export async function runNativeCodexInbox(evidenceArg) {
       HOLI_542_EVIDENCE: evidence,
       HOLI_928_BIN: binary,
       HOLI_928_NATIVE_HELPER: await realpath(helper),
+      HOLI_INBOX_NATIVE_PROVIDER: provider,
+      HOLI_INBOX_PI_MODE: mode,
+      HOLI_INBOX_PI_HELPERS: await realpath(piHelper),
+      HOLI_INBOX_NATIVE_NODE: process.execPath,
       HOLI_928_NONCE: nonce,
     }
     delete envRuntime.ELECTRON_RUN_AS_NODE
@@ -296,7 +366,12 @@ export async function runNativeCodexInbox(evidenceArg) {
       Array.isArray(owners) &&
       owners.length > 0 &&
       owners.every((owner) => owner?.nativeDrained === true && owner?.removed === true)
-    if (closed.code !== 0 || report.ok !== true || report.nonce !== nonce || report.issue !== 928)
+    if (
+      closed.code !== 0 ||
+      report.ok !== true ||
+      report.nonce !== nonce ||
+      report.issue !== (provider === 'pi' ? 941 : 928)
+    )
       throw new Error(report.error || 'Native Codex inbox scenario did not pass')
     if (!identityVerified || !ownersDrained)
       throw new Error('Native Codex inbox identity or owner cleanup proof is incomplete')

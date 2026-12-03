@@ -9,6 +9,7 @@ import { X } from 'lucide-react'
 import { cn, useVimField, VimFieldMode } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { InputGroupInput } from '@/components/ui/input-group'
+import { SuggestionField } from '@/composites/suggestion-field'
 import type { MailAddress as ChipAddress } from './mail-types'
 
 export interface ChipInputProps {
@@ -56,6 +57,9 @@ function parseOne(text: string): ChipAddress | null {
   return { name: trimmed, email: trimmed.toLowerCase() }
 }
 
+/** A separator takes the highlighted suggestion as Enter does: `ada,` adds Ada. */
+const PICK_KEYS = ['Enter', ',', ';']
+
 function has(value: ChipAddress[], email: string): boolean {
   return value.some((address) => address.email === email.toLowerCase())
 }
@@ -81,12 +85,11 @@ export function ChipInput({
   }
   const vim = useVimField(vimIdentity, text)
   const [invalid, setInvalid] = React.useState(false)
-  const [active, setActive] = React.useState(0)
   const inputId = React.useId()
 
   const query = text.trim().toLowerCase()
   const matches =
-    query === ''
+    query === '' || disabled
       ? []
       : suggestions.filter(
           (person) =>
@@ -98,7 +101,6 @@ export function ChipInput({
     if (!has(value, address.email)) onChange([...value, address])
     changeText('')
     setInvalid(false)
-    setActive(0)
   }
 
   /** Returns whether anything was committed, so callers can decide whether to
@@ -118,22 +120,12 @@ export function ChipInput({
     return true
   }
 
+  /** Runs after the suggestions had their turn: a highlighted one was taken
+   *  on these keys before they arrive here. */
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'ArrowDown' && matches.length > 0) {
-      event.preventDefault()
-      setActive((current) => Math.min(current + 1, matches.length - 1))
-      return
-    }
-    if (event.key === 'ArrowUp' && matches.length > 0) {
-      event.preventDefault()
-      setActive((current) => Math.max(current - 1, 0))
-      return
-    }
     if (event.key === 'Enter' || event.key === ',' || event.key === ';') {
       event.preventDefault()
-      const chosen = matches[active]
-      if (chosen !== undefined) add(chosen)
-      else commit(text)
+      commit(text)
       return
     }
     if (event.key === 'Tab') {
@@ -197,67 +189,47 @@ export function ChipInput({
       ))}
 
       <div className="relative min-w-40 flex-1">
-        <InputGroupInput
-          id={id ?? inputId}
-          disabled={disabled}
-          aria-label={label}
-          aria-invalid={invalid}
-          // Not an ARIA combobox: without `aria-activedescendant` wiring the
-          // role would describe navigation that does not exist.
-          placeholder={placeholder}
-          value={text}
-          className={cn('w-full', invalid && 'text-destructive')}
-          onChange={(event) => {
-            changeText(event.target.value)
-            setInvalid(false)
-            setActive(0)
-          }}
-          {...vim.vimFieldProps}
-          onKeyDown={(event) => {
-            vim.vimFieldProps.onKeyDown?.(event)
-            if (event.defaultPrevented || vim.vimFieldMode === 'normal') return
-            onKeyDown(event)
-          }}
-          onPaste={onPaste}
-          onBlur={(event) => {
-            vim.vimFieldProps.onBlur?.(event)
-            commit(text)
-          }}
-        />
+        <SuggestionField
+          label={`${label} suggestions`}
+          suggestions={matches}
+          getKey={(person) => person.email}
+          renderSuggestion={(person) => (
+            <span className="flex flex-col">
+              <span>{person.name}</span>
+              <span className="type-caption">{person.email}</span>
+            </span>
+          )}
+          onPick={add}
+          highlight="first"
+          pickKeys={PICK_KEYS}
+        >
+          <InputGroupInput
+            data-slot="input-group-control"
+            id={id ?? inputId}
+            disabled={disabled}
+            aria-label={label}
+            aria-invalid={invalid}
+            placeholder={placeholder}
+            value={text}
+            className={cn('w-full', invalid && 'text-destructive')}
+            onChange={(event) => {
+              changeText(event.target.value)
+              setInvalid(false)
+            }}
+            {...vim.vimFieldProps}
+            onKeyDown={(event) => {
+              vim.vimFieldProps.onKeyDown?.(event)
+              if (event.defaultPrevented || vim.vimFieldMode === 'normal') return
+              onKeyDown(event)
+            }}
+            onPaste={onPaste}
+            onBlur={(event) => {
+              vim.vimFieldProps.onBlur?.(event)
+              commit(text)
+            }}
+          />
+        </SuggestionField>
         <VimFieldMode mode={vim.vimFieldMode} />
-
-        {matches.length > 0 && (
-          <ul
-            role="listbox"
-            aria-label={`${label} suggestions`}
-            className="absolute z-10 mt-1 max-h-56 w-full overflow-auto rounded-md border border-border bg-popover shadow-md"
-          >
-            {matches.map((person, index) => (
-              <li key={person.email}>
-                <Button
-                  type="button"
-                  disabled={disabled}
-                  variant="ghost"
-                  size="row"
-                  role="option"
-                  aria-selected={index === active}
-                  className={cn('w-full', index === active && 'bg-accent')}
-                  // `onMouseDown`: with `onClick` the input's blur commits and
-                  // closes the list before the click lands.
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                    add(person)
-                  }}
-                >
-                  <span className="flex flex-col items-start">
-                    <span>{person.name}</span>
-                    <span className="type-caption">{person.email}</span>
-                  </span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
     </div>
   )

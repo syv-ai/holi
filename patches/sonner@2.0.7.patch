@@ -1,0 +1,90 @@
+diff --git a/dist/index.js b/dist/index.js
+index bd21e898f431298b70e941833c78819a1eb53a36..8a9cac6707a746fa34609ed74681b11598e21e37 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1069,15 +1069,20 @@ const Toaster = /*#__PURE__*/ React__default.default.forwardRef(function Toaster
+         hotkey
+     ]);
+     React__default.default.useEffect(()=>{
+-        if (listRef.current) {
++        const list = listRef.current;
++        if (list) {
+             return ()=>{
+-                if (lastFocusedElementRef.current) {
++                // Holi patch: give focus back only when it was lost with the
++                // list, never once the person has moved it somewhere else.
++                const active = document.activeElement;
++                const lost = active === null || active === document.body || list.contains(active);
++                if (lastFocusedElementRef.current && lost) {
+                     lastFocusedElementRef.current.focus({
+                         preventScroll: true
+                     });
+-                    lastFocusedElementRef.current = null;
+-                    isFocusWithinRef.current = false;
+                 }
++                lastFocusedElementRef.current = null;
++                isFocusWithinRef.current = false;
+             };
+         }
+     }, [
+@@ -1116,12 +1121,13 @@ const Toaster = /*#__PURE__*/ React__default.default.forwardRef(function Toaster
+             onBlur: (event)=>{
+                 if (isFocusWithinRef.current && !event.currentTarget.contains(event.relatedTarget)) {
+                     isFocusWithinRef.current = false;
+-                    if (lastFocusedElementRef.current) {
++                    // Holi patch: focus the person moved somewhere stays there.
++                    if (lastFocusedElementRef.current && event.relatedTarget === null) {
+                         lastFocusedElementRef.current.focus({
+                             preventScroll: true
+                         });
+-                        lastFocusedElementRef.current = null;
+                     }
++                    lastFocusedElementRef.current = null;
+                 }
+             },
+             onFocus: (event)=>{
+diff --git a/dist/index.mjs b/dist/index.mjs
+index d0c7a5a1fa1ed8b19c27bea968bb404f2437a07e..f1b9feb0edf98df760c43333a4bc610d0a08c06a 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1062,15 +1062,20 @@ const Toaster = /*#__PURE__*/ React.forwardRef(function Toaster(props, ref) {
+         hotkey
+     ]);
+     React.useEffect(()=>{
+-        if (listRef.current) {
++        const list = listRef.current;
++        if (list) {
+             return ()=>{
+-                if (lastFocusedElementRef.current) {
++                // Holi patch: give focus back only when it was lost with the
++                // list, never once the person has moved it somewhere else.
++                const active = document.activeElement;
++                const lost = active === null || active === document.body || list.contains(active);
++                if (lastFocusedElementRef.current && lost) {
+                     lastFocusedElementRef.current.focus({
+                         preventScroll: true
+                     });
+-                    lastFocusedElementRef.current = null;
+-                    isFocusWithinRef.current = false;
+                 }
++                lastFocusedElementRef.current = null;
++                isFocusWithinRef.current = false;
+             };
+         }
+     }, [
+@@ -1109,12 +1114,13 @@ const Toaster = /*#__PURE__*/ React.forwardRef(function Toaster(props, ref) {
+             onBlur: (event)=>{
+                 if (isFocusWithinRef.current && !event.currentTarget.contains(event.relatedTarget)) {
+                     isFocusWithinRef.current = false;
+-                    if (lastFocusedElementRef.current) {
++                    // Holi patch: focus the person moved somewhere stays there.
++                    if (lastFocusedElementRef.current && event.relatedTarget === null) {
+                         lastFocusedElementRef.current.focus({
+                             preventScroll: true
+                         });
+-                        lastFocusedElementRef.current = null;
+                     }
++                    lastFocusedElementRef.current = null;
+                 }
+             },
+             onFocus: (event)=>{

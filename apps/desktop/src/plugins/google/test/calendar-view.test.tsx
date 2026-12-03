@@ -2221,13 +2221,13 @@ describe('the calendar view', () => {
     await waitFor(() => expect(title).toBeEnabled())
     await user.type(title, 'Planning session')
     await user.type(
-      screen.getByRole('textbox', { name: 'Guests' }),
+      screen.getByRole('combobox', { name: 'Guests' }),
       'ada@example.com, grace@example.com',
     )
     const meetSwitch = screen.getByRole('switch', { name: 'Add Google Meet' })
     await user.click(meetSwitch)
     expect(meetSwitch).toBeChecked()
-    screen.getByRole('textbox', { name: 'Guests' }).focus()
+    screen.getByRole('combobox', { name: 'Guests' }).focus()
     await user.keyboard('{Enter}')
     expect(scheduleMock).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
@@ -2338,7 +2338,7 @@ describe('the calendar view', () => {
         await user.click(within(card).getByRole('button', { name: 'Check status' }))
       } else {
         await user.type(within(card).getByRole('textbox', { name: 'Title' }), 'Planning session')
-        await user.type(within(card).getByRole('textbox', { name: 'Guests' }), 'guest@example.com')
+        await user.type(within(card).getByRole('combobox', { name: 'Guests' }), 'guest@example.com')
         await user.click(within(card).getByRole('switch', { name: 'Add Google Meet' }))
         await user.click(within(card).getByRole('button', { name: 'Create and send invitations' }))
       }
@@ -2566,7 +2566,7 @@ describe('the calendar view', () => {
     await screen.findAllByText('Focus block')
     await user.click(screen.getByRole('button', { name: 'New event' }))
     await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Draft event')
-    await user.type(screen.getByRole('textbox', { name: 'Guests' }), 'guest@example.com')
+    await user.type(screen.getByRole('combobox', { name: 'Guests' }), 'guest@example.com')
     await user.click(screen.getByRole('switch', { name: 'Add Google Meet' }))
     expect(scheduleMock).not.toHaveBeenCalled()
 

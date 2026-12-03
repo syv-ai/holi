@@ -93,6 +93,15 @@ function focusFirstControl(event: Event) {
   if (control instanceof HTMLInputElement) control.select()
 }
 
+/** Holi: a dialog has one visible way out. A `DialogFooter` holds it (its
+ *  Cancel or Done) and tells its `DialogContent` it is there, so the header
+ *  draws no ✕; a dialog without a footer keeps the ✕ (docs/ui-system.md,
+ *  Dialogs and popovers). */
+const DialogFooterContext = React.createContext<{
+  hasFooter: boolean
+  announceFooter: () => () => void
+} | null>(null)
+
 function DialogContent({
   className,
   children,
@@ -109,6 +118,15 @@ function DialogContent({
     if (!event.defaultPrevented) focusFirstControl(event)
   })
   const closeAutoFocus = useOverlayAutoFocus(props.onCloseAutoFocus)
+  const [footers, setFooters] = React.useState(0)
+  const announceFooter = React.useCallback(() => {
+    setFooters((n) => n + 1)
+    return () => setFooters((n) => n - 1)
+  }, [])
+  const footer = React.useMemo(
+    () => ({ hasFooter: footers > 0, announceFooter }),
+    [footers, announceFooter]
+  )
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -125,7 +143,7 @@ function DialogContent({
         onOpenAutoFocus={openAutoFocus}
         onCloseAutoFocus={closeAutoFocus}
       >
-        {children}
+        <DialogFooterContext value={footer}>{children}</DialogFooterContext>
       </DialogPrimitive.Content>
     </DialogPortal>
   )
@@ -133,7 +151,8 @@ function DialogContent({
 
 /** Holi: the title line. `DialogTitle` and an optional `DialogDescription`
  *  as children, then `actions` (icon buttons) and the ✕, the dialog's close
- *  button. A palette, which closes on Esc, sets `showCloseButton={false}`. */
+ *  button, which a dialog with a `DialogFooter` leaves to the footer. A
+ *  palette, which closes on Esc, sets `showCloseButton={false}`. */
 function DialogHeader({
   className,
   children,
@@ -144,6 +163,8 @@ function DialogHeader({
   actions?: React.ReactNode
   showCloseButton?: boolean
 }) {
+  const footer = React.use(DialogFooterContext)
+  const showClose = showCloseButton && footer?.hasFooter !== true
   return (
     <div
       data-slot="dialog-header"
@@ -151,10 +172,10 @@ function DialogHeader({
       {...props}
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1">{children}</div>
-      {actions !== undefined || showCloseButton ? (
+      {actions !== undefined || showClose ? (
         <div className="-me-2 flex shrink-0 items-center gap-1">
           {actions}
-          {showCloseButton && (
+          {showClose && (
             <DialogPrimitive.Close data-slot="dialog-close" asChild>
               <Button variant="ghost" size="icon-sm">
                 <XIcon />
@@ -183,7 +204,9 @@ function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 /** Holi: the actions, flush with the dialog: end-aligned, Cancel (`ghost`)
- *  first and the one primary last. `start` holds a left-hand action (Back,
+ *  first and the one primary last. It is the dialog's way out, so it always
+ *  holds a button that dismisses it (Cancel, Close, Done) and the header
+ *  draws no ✕. `start` holds a left-hand action (Back,
  *  Delete), `status` a line above the buttons (an error). A dialog that
  *  applies its changes as they are made has no footer. */
 function DialogFooter({
@@ -196,6 +219,8 @@ function DialogFooter({
   start?: React.ReactNode
   status?: React.ReactNode
 }) {
+  const announceFooter = React.use(DialogFooterContext)?.announceFooter
+  React.useLayoutEffect(() => announceFooter?.(), [announceFooter])
   return (
     <div
       data-slot="dialog-footer"
