@@ -21,8 +21,8 @@ export function Group({
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <div className="flex flex-col gap-0.5 px-1">
-        <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>
-        {blurb !== undefined && <p className="text-xs text-muted-foreground">{blurb}</p>}
+        <h4 className="type-eyebrow">{title}</h4>
+        {blurb !== undefined && <p className="type-caption">{blurb}</p>}
       </div>
       <Frame stacked spacing="sm">
         {children}
@@ -49,7 +49,7 @@ export function Row({
         <div className="flex items-center gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm font-medium">{label}</span>
-            {hint !== undefined && <span className="text-xs text-muted-foreground">{hint}</span>}
+            {hint !== undefined && <span className="type-caption">{hint}</span>}
           </div>
           {control}
         </div>
@@ -102,7 +102,7 @@ export function Loading(): React.JSX.Element {
 
 export function ReadError({ retry }: { retry: () => void }): React.JSX.Element {
   return (
-    <div role="alert" className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div role="alert" className="flex items-center gap-2 type-label">
       Could not read its files.
       <Button size="xs" variant="secondary" onClick={retry}>
         Retry

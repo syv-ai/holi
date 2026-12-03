@@ -188,7 +188,7 @@ export function DriveFilesDialog({
                 ))}
               </ul>
               {busy && (
-                <p role="status" className="text-muted-foreground text-sm">
+                <p role="status" className="type-label">
                   Waiting for Google to confirm attachments and guest access…
                 </p>
               )}
@@ -244,7 +244,7 @@ export function DriveFilesDialog({
                             />
                             <span className="min-w-0 wrap-anywhere">{file.name}</span>
                             {(attached || unconfirmed) && (
-                              <span className="text-muted-foreground text-xs">
+                              <span className="type-caption">
                                 {attached
                                   ? 'Already attached'
                                   : 'Previous Calendar update not confirmed'}
@@ -323,7 +323,7 @@ export function DriveFilesDialog({
                   ))}
               </div>
               <div className="flex items-center gap-2">
-                <span role="status" className="text-muted-foreground text-xs tabular-nums">
+                <span role="status" className="type-caption tabular-nums">
                   {selection.length} selected · {remaining} attachment{' '}
                   {remaining === 1 ? 'slot' : 'slots'} left
                   {selection.length > slots

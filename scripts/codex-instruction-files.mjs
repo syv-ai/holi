@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { parse as parseToml } from 'smol-toml'
 import { runNativeInstructionFilesFixture } from './codex-instruction-files-native.mjs'
+const productionGuidance =
+  "scratchpad.local.md is the person's private scratchpad. During general cleanup, do not read, summarise, file, rename, rewrite or delete it. Work on the scratchpad when the person explicitly asks you to do so.\n"
 
 const schema = 'holi.codex-instruction-files.v1'
 const preservedConfigKeys = [
@@ -169,6 +171,18 @@ function inspectNative(native) {
         )
       const raw = JSON.stringify(request)
       assert(!raw.includes('HOLI788_IGNORED_FALLBACK'), 'Native override precedence lost')
+      if (mode === 'ordinary') {
+        assert(
+          item.productionGuidanceObserved === false,
+          'Ordinary baseline claimed production guidance',
+        )
+      } else {
+        assert(
+          item.productionGuidanceObserved === true &&
+            users.some((message) => textOf(message).includes(productionGuidance.trim())),
+          'Production scratchpad guidance missing from captured restricted model request',
+        )
+      }
       const config = parseToml(item.config)
       assert(
         config.projects?.[join(native.root, 'vault')]?.trust_level === 'untrusted' &&
@@ -194,7 +208,7 @@ function inspectNative(native) {
       assert(
         fallback?.text === 'HOLI788_IGNORED_FALLBACK' &&
           active?.text ===
-            `${mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : ''}${item.guidance}`,
+            `${mode === 'ordinary' ? 'HOLI788_GLOBAL_INSTRUCTIONS\n' : productionGuidance}${item.guidance}`,
         'Managed instruction composition invalid',
       )
       assert(
@@ -389,6 +403,9 @@ function inspectNative(native) {
         roles,
         projectInstructions: 'excluded-untrusted',
         delivered,
+        productionGuidanceObserved:
+          item.productionGuidanceObserved === true &&
+          users.some((message) => textOf(message).includes(productionGuidance.trim())),
       })
     }
   }

@@ -262,7 +262,7 @@ function DaySheetRows({
 }) {
   const clock = useTimeFormat()
   if (occurrences.length === 0) {
-    return <p className="text-muted-foreground px-2 py-4 text-xs">Nothing on this day.</p>
+    return <p className="type-caption px-2 py-4">Nothing on this day.</p>
   }
   return (
     <>
@@ -290,7 +290,7 @@ function DaySheetRows({
               >
                 {occurrence.event.title}
               </span>
-              <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="type-caption flex min-w-0 items-center gap-1.5">
                 <span
                   aria-hidden="true"
                   className="size-1.5 shrink-0 rounded-full bg-(color:--swatch)"

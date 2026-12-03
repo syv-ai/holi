@@ -91,7 +91,7 @@ function HoliItem({ holi }: { holi: PickableHoli }): React.JSX.Element {
       <span className="flex min-w-0 flex-col">
         <span className="truncate">{holi.name}</span>
         {!approved && (
-          <span className="text-xs text-muted-foreground">
+          <span className="type-caption">
             {holi.status === 'changed' ? 'Changed: approve it again' : 'Approve it first'} in Agents
           </span>
         )}

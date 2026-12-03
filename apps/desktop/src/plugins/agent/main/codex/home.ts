@@ -35,11 +35,20 @@
  * No `electron` import: this loads under plain Node in the tests.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { parse, stringify } from 'smol-toml'
+import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 
 /** The person's Codex folder: `CODEX_HOME`, else `~/.codex`. */
 export const personCodexHome = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -133,6 +142,25 @@ export function prepareCodexHome(
   const person = personCodexHome(env)
   const home = join(state, HOME)
   mkdirSync(home, { recursive: true, mode: 0o700 })
+  if (lstatSync(home).isSymbolicLink() || !lstatSync(home).isDirectory())
+    throw new Error("Holi could not safely prepare Codex's run folder.")
+  const guidance = join(home, 'AGENTS.override.md')
+  try {
+    if (lstatSync(guidance).isSymbolicLink() || !lstatSync(guidance).isFile())
+      throw new Error("Holi could not safely prepare Codex's run guidance.")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  const temporary = join(home, `.scratchpad-${randomBytes(16).toString('hex')}.tmp`)
+  writeFileSync(temporary, SCRATCHPAD_GUIDANCE + '\n', {
+    flag: 'wx',
+    mode: 0o600,
+  })
+  try {
+    renameSync(temporary, guidance)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
   let config: string | null
   let auth: string | null
   try {
