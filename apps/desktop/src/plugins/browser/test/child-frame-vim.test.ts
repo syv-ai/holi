@@ -33,6 +33,8 @@ async function setup() {
   let resolution: Deferred<void> | null = null
   let evaluation: (Deferred<void> & { entered: Deferred<void> }) | null = null
   let geometryCapture: Deferred<void> | null = null
+  let rejectDirectMapping = false
+  let childEnableCalls = 0
   let geometryCreates = 0
   let geometryDisposals = 0
   const resolutionEntered = deferred<void>()
@@ -67,6 +69,7 @@ async function setup() {
         // Native evaluation dispatches before awaiting its response. Run the
         // actual expression in its own DOM world, including nonce validation.
         const result = dom.window.eval(expression)
+        if (expression.includes('hints.enableChild(true)')) childEnableCalls++
         const paused = evaluation
         if (paused) {
           paused.entered.resolve()
@@ -118,6 +121,7 @@ async function setup() {
         }
       },
       async projectDirectPoints(_address: object, points: { x: number; y: number }[]) {
+        if (rejectDirectMapping) throw new Error('unsupported direct mapping')
         return points
       },
       async clickDirect() {
@@ -169,6 +173,8 @@ async function setup() {
     pauseEvaluation: () =>
       (evaluation = Object.assign(deferred<void>(), { entered: deferred<void>() })),
     pauseGeometry: () => (geometryCapture = deferred<void>()),
+    rejectDirectMapping: () => (rejectDirectMapping = true),
+    childEnableCalls: () => childEnableCalls,
     geometryCounts: () => ({ creates: geometryCreates, disposals: geometryDisposals }),
   }
 }
@@ -263,6 +269,15 @@ describe('child-frame editing ownership', () => {
 
     expect(worlds).toHaveLength(1)
     expect(worlds[0]?.current()).toBe(true)
+    h.vim.dispose()
+  })
+
+  it('does not enable child hints when its frame mapping is unsupported', async () => {
+    const h = await setup()
+    h.rejectDirectMapping()
+
+    expect(await h.vim.hintWorlds(true)).toEqual([])
+    expect(h.childEnableCalls()).toBe(0)
     h.vim.dispose()
   })
 
