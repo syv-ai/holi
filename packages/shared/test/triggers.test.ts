@@ -47,6 +47,14 @@ describe('on:', () => {
     })
   })
 
+  it('rejects unsafe explicit connection ids while retaining legacy omission', () => {
+    expect(parseTriggers([{ mail: 'from:me' }])).toEqual({
+      ok: true,
+      triggers: [{ source: 'mail', query: 'from:me' }],
+    })
+    expect(parseTriggers([{ mail: 'from:me', account: 'a\u0000b' }])).toMatchObject({ ok: false })
+  })
+
   it('refuses what it cannot fire on, and says why', () => {
     const error = (raw: unknown) => {
       const p = parseTriggers(raw)

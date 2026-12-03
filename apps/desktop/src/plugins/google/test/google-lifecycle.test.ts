@@ -295,12 +295,12 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     ctxB.events.on((event) => {
       if (event.type === 'upcoming') eventsB.push(event)
     })
-    const interest = {
+    const interestFor = (remote: string) => ({
       type: 'interest' as const,
-      interest: { task: false, calendar: ['account-a'], mail: [] },
-    }
-    ctxA.events.emit(interest)
-    ctxB.events.emit(interest)
+      interest: { task: false, calendar: [manager.list(remote)[0]!.sub], mail: [] },
+    })
+    ctxA.events.emit(interestFor(A))
+    ctxB.events.emit(interestFor(B))
     await vi.waitFor(() => expect(eventsA).toHaveLength(1))
     await vi.waitFor(() => expect(eventsB).toHaveLength(1))
     expect(eventsA[0]).toMatchObject({ moments: [expect.objectContaining({ id: 'one' })] })

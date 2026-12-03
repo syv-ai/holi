@@ -226,10 +226,13 @@ export const googleMain: MainPlugin = {
     })
 
     let stopped = false
+    const onAbort = () => void stopTriggers()
+    ctx.activationSignal.addEventListener('abort', onAbort, { once: true })
     return async () => {
       if (stopped) return
       stopped = true
-      stopTriggers()
+      ctx.activationSignal.removeEventListener('abort', onAbort)
+      await stopTriggers()
       disposeGoogleCapabilities(capabilities)
       await localEventUploads.dispose()
       await attention.stop()
