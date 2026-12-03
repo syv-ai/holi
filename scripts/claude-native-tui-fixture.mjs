@@ -83,6 +83,16 @@ export async function runClaudeNativeTuiFixture({
     terminalOffset = output.length
     await new Promise((resolve) => terminal.write(bytes, resolve))
   }
+  const sendInput = async (action, bytes, text) => {
+    const outputOffset = tui.output.length
+    try {
+      await tui.write(text)
+      inputs.push({ action, bytes, outputOffset, delivery: 'delivered' })
+    } catch (error) {
+      inputs.push({ action, bytes, outputOffset, delivery: 'uncertain' })
+      throw error
+    }
+  }
   const currentScreen = () => {
     const buffer = terminal.buffer.active
     return Array.from({ length: buffer.length }, (_, row) => {
@@ -243,9 +253,7 @@ console.log(JSON.stringify({local,denied}));`,
     ]) {
       if (!tui.output.toString().includes(query))
         throw new Error('Native trust selector terminal readiness query missing')
-      const outputOffset = tui.output.length
-      inputs.push({ action: 'terminal-readiness', bytes: [...Buffer.from(response)], outputOffset })
-      await tui.write(response)
+      await sendInput('terminal-readiness', [...Buffer.from(response)], response)
     }
     for (;;) {
       if (
@@ -274,12 +282,7 @@ console.log(JSON.stringify({local,denied}));`,
     )
       throw new Error('Native workspace selection changed during terminal negotiation')
     const selectionStart = tui.output.length
-    inputs.push({
-      action: 'select-native-workspace-consent',
-      bytes: [27, 91, 66],
-      outputOffset: selectionStart,
-    })
-    await tui.write('\u001b[B')
+    await sendInput('select-native-workspace-consent', [27, 91, 66], '\u001b[B')
     for (;;) {
       await flushTerminal()
       const selected = currentScreen().replace(/\s/g, '')
@@ -317,13 +320,7 @@ console.log(JSON.stringify({local,denied}));`,
       confirmScreen.includes('DoyouwanttousethisAPIkey?')
     )
       throw new Error('Current native workspace selection is not unambiguous')
-    inputs.push({
-      action: 'confirm-native-workspace-consent',
-      bytes: [13],
-      outputOffset: tui.output.length,
-    })
-    await tui.write('\r')
-    workspaceConsent = { selected: 'Yes, I trust this folder', confirmed: true }
+    await sendInput('confirm-native-workspace-consent', [13], '\r')
     for (;;) {
       await flushTerminal()
       const output = currentScreen().replace(/\s/g, '')
@@ -333,6 +330,7 @@ console.log(JSON.stringify({local,denied}));`,
       if (Date.now() >= deadline) throw new Error('Native API-key consent prompt deadline exceeded')
       await delay(20)
     }
+    workspaceConsent = { selected: 'Yes, I trust this folder', confirmed: true }
     decisionNeeded = { kind: 'native-api-key-consent', approved: false }
     detail =
       'Native workspace consent selected and confirmed; native API-key consent is required and was not approved.'

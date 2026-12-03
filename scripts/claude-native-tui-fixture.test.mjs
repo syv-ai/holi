@@ -112,6 +112,7 @@ for (const scenario of [
   'yes repainted no',
   'API prompt after arrow',
   'stale selection during negotiation',
+  'affirmative display then exit before confirmation',
 ]) {
   test(
     `constructed terminal producer handles ${scenario}`,
@@ -161,7 +162,9 @@ for (const scenario of [
               ? "process.stdout.write(clear+'Do you want to use this API key?\\n');"
               : 'process.stdout.write(yes);',
         '}',
-        "if(input.includes('\\r'))process.stdout.write(clear+'Do you want to use this API key?\\n');",
+        scenario === 'affirmative display then exit before confirmation'
+          ? "if(input.includes('\\r')){process.stdout.write(yes);process.exit(0);}"
+          : "if(input.includes('\\r'))process.stdout.write(clear+'Do you want to use this API key?\\n');",
         '});',
       ].join('')
       const binary = join(native, 'claude')
@@ -183,11 +186,19 @@ for (const scenario of [
       const confirmation = result.inputs.some(
         ({ action }) => action === 'confirm-native-workspace-consent',
       )
-      assert.equal(confirmation, scenario === 'fresh yes then API prompt', JSON.stringify(result))
+      assert.equal(
+        confirmation,
+        ['fresh yes then API prompt', 'affirmative display then exit before confirmation'].includes(
+          scenario,
+        ),
+        JSON.stringify(result),
+      )
       assert.ok(
         result.inputs.some(({ action }) => action === 'terminal-readiness'),
         JSON.stringify(result),
       )
+      if (scenario === 'affirmative display then exit before confirmation')
+        assert.equal(result.workspaceConsent, undefined, JSON.stringify(result))
       if (scenario === 'API prompt after arrow')
         assert.deepEqual(result.decisionNeeded, { kind: 'native-api-key-consent', approved: false })
     },
