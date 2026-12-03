@@ -44,10 +44,14 @@ export function useRememberedLocations(sub: string | null, seen: readonly string
   const remember = useCallback(
     (place: string) => {
       if (sub === null || place.trim() === '') return
-      setAll((current) => ({
-        ...current,
-        [sub]: distinct([place, ...(current[sub] ?? NONE)]).slice(0, CAP),
-      }))
+      try {
+        setAll((current) => ({
+          ...current,
+          [sub]: distinct([place, ...(current[sub] ?? NONE)]).slice(0, CAP),
+        }))
+      } catch {
+        // Location history is optional; a storage failure must not fail the event.
+      }
     },
     [sub, setAll],
   )

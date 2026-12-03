@@ -686,10 +686,15 @@ function EventForm({
   const [meet, setMeet] = useState(meetingDraft.meet)
   const contacts = useContacts(identity?.remote ?? null)
   const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
-  const meeting = useMeetingCreation(identity, (created) => {
-    locations.remember(created.location)
-    onCreated()
-  })
+  const rememberLocation = locations.remember
+  const meeting = useMeetingCreation(identity, onCreated)
+  const rememberedOperation = useRef<string | null>(null)
+  useEffect(() => {
+    const accepted = meeting.operation?.accepted ? meeting.operation.input : null
+    if (!accepted || rememberedOperation.current === accepted.operation) return
+    rememberedOperation.current = accepted.operation
+    rememberLocation(accepted.location)
+  }, [meeting.operation, rememberLocation])
   const restored = meeting.operation?.input
   const optionsReported = useRef(false)
   useEffect(() => {
