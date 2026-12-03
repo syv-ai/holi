@@ -10,7 +10,7 @@ import { installFakeHoli } from '../src/renderer/src/test/fake-holi'
 import { openVaultAtom, openedRemoteAtom, subscribeToVault } from '../src/renderer/src/state/vaults'
 import { hostPluginVaults, installedPluginsAtom } from '../src/renderer/src/state/plugins'
 import { shellWorkspaceAtom } from '../src/renderer/src/state/shell-tabs'
-import { loadVaultSettingsAtom } from '../src/renderer/src/state/settings'
+import { useVaultSettings } from '../src/renderer/src/features/settings/use-vault-settings'
 import { allTabs, closeTab, focusedTab } from '../src/renderer/src/state/shell-workspace'
 import { parseTabKey } from '../src/renderer/src/state/tab-descriptor'
 import { useSessionTabs } from '../src/renderer/src/hooks/use-session-tabs'
@@ -66,12 +66,10 @@ const api = {
     if (!vaults[0]) throw new Error('The fixture has no owned vault')
     store.set(vaultsAtom, vaults as never)
     await store.set(openVaultAtom, vaults[0].remote)
-    await store.set(loadVaultSettingsAtom)
     store.set(appModeAtom, 'agents')
   },
   switchVault: async (remote: string) => {
     await store.set(openVaultAtom, remote)
-    await store.set(loadVaultSettingsAtom)
   },
   closeSession: (id: string) => {
     const workspace = store.get(shellWorkspaceAtom)
@@ -111,6 +109,7 @@ const api = {
 // Only the frame is a fixture. Rows, canonical session selections, lifecycle,
 // and session/xterm views below are production modules. No invented UI states.
 function Demo() {
+  useVaultSettings()
   const remote = useAtomValue(activeRemoteAtom)
   const workspace = useAtomValue(shellWorkspaceAtom)
   const sessions = useAtomValue(agentSessionsAtom)
