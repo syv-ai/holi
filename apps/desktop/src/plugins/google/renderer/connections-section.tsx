@@ -329,7 +329,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={busy || (entry.sub === currentSub && entry.sub === defaultSub)}
+                  disabled={busy || (entry.sub === defaultSub && entry.sub === currentSub)}
                   onClick={() => void chooseAccount(entry.sub)}
                 >
                   Use account

@@ -572,6 +572,24 @@ it('uses B only after buffers and mutation finish, preserving both members', asy
   }
 })
 
+it('lets a removed local selection recover to the machine default explicitly', async () => {
+  status.mockResolvedValue({
+    account: ADA,
+    currentSub: ADA.sub,
+    defaultSub: WORK.sub,
+    needsReconnect: false,
+    missingScopes: [],
+    accounts: [{ ...WORK, missingScopes: [] }],
+  })
+  await render()
+  const row = await screen.findByRole('group', { name: WORK.email })
+  expect(within(row).getByText('Default')).toBeInTheDocument()
+  const use = within(row).getByRole('button', { name: 'Use account' })
+  await waitFor(() => expect(use).toBeEnabled())
+  await userEvent.click(use)
+  await waitFor(() => expect(chooseAccountMock).toHaveBeenCalledWith({ sub: WORK.sub }))
+})
+
 it('blocks Use B on a failed buffer save', async () => {
   status.mockResolvedValue(memberStatus(ADA.sub))
   await render()

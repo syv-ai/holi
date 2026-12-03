@@ -148,6 +148,7 @@ async function confirmDriveFiles(user: ReturnType<typeof userEvent.setup>, names
 
 const statusMock = vi.fn()
 const allAccountsMock = vi.fn()
+const chooseAccountMock = vi.fn()
 const agendaMock = vi.fn()
 const agendaCachedMock = vi.fn()
 const scheduleMock = vi.fn()
@@ -171,6 +172,7 @@ const finishConsentMock = vi.fn()
 
 const google: Record<string, (params: Record<string, unknown>, remote: string) => unknown> = {
   'google.status': (_p, remote) => statusMock(remote),
+  'google.useAccount': (p, remote) => chooseAccountMock(remote, p),
   'google.allAccounts': (_p, remote) => allAccountsMock(remote),
   'google.agenda': (p, remote) => agendaMock(p, remote),
   'google.agendaCached': (p, remote) => agendaCachedMock(p, remote),
@@ -256,6 +258,7 @@ beforeEach(async () => {
   store = createStore()
   toastError.mockReset()
   statusMock.mockReset().mockResolvedValue(statusResult(ME, '1'))
+  chooseAccountMock.mockReset().mockResolvedValue({ ok: true })
   allAccountsMock
     .mockReset()
     .mockResolvedValue({ accounts: [{ sub: '1', email: ME }], current: '1' })
@@ -901,7 +904,7 @@ describe('the calendar view', () => {
       read(cached.promise, params, 'Wrong cached workshop'),
     )
     agendaMock.mockImplementationOnce((params) => read(live.promise, params, 'Wrong live workshop'))
-    render(<CalendarView />)
+    const mounted = render(<CalendarView />)
     await waitFor(() => {
       for (const request of [agendaMock, agendaCachedMock]) {
         expect(request).toHaveBeenCalledWith(
@@ -926,6 +929,25 @@ describe('the calendar view', () => {
 
     agendaMock.mockResolvedValue(sharedFrom('Current workshop'))
     act(() => failure?.action?.onClick())
+    await waitFor(() => expect(agendaMock).toHaveBeenCalled())
+    expect(screen.queryByText('Current workshop')).not.toBeInTheDocument()
+
+    statusMock.mockResolvedValue({
+      ...statusResult(ME, '2'),
+      defaultSub: '2',
+      accounts: [
+        { sub: '1', email: 'old@example.com', missingScopes: [] },
+        { sub: '2', email: ME, missingScopes: [] },
+      ],
+    })
+    render(<ConnectionsSection />)
+    await user.click(
+      within(await screen.findByRole('group', { name: ME })).getByRole('button', {
+        name: 'Use account',
+      }),
+    )
+    await waitFor(() => expect(chooseAccountMock).toHaveBeenCalledWith(NOTES, { sub: '2' }))
+    mounted.rerender(<CalendarView />)
     await user.click((await screen.findAllByText('Current workshop'))[0]!)
     const card = await screen.findByRole('dialog', { name: 'Current workshop' })
     expect(await within(card).findByText('No attachments')).toBeInTheDocument()
