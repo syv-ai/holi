@@ -240,7 +240,8 @@ export function createTriggerRouter(): TriggerRouter {
           floors.set(fkey, first)
         }
         const from = Math.max(first, floor.approvedAt, now - LATE_MS)
-        for (const [key, at] of done) if (at <= from) done.delete(key)
+        for (const [key, at] of done)
+          if (key.startsWith(`${source}\u0000`) && at <= from) done.delete(key)
         const momentKey = source
         const told = moments.get(momentKey)
         if (told === undefined || told.unavailable || now - told.heard > STALE_MS) continue

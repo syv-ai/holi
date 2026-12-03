@@ -403,6 +403,22 @@ describe('running on events', () => {
         from: 'ada@acme.com',
       })
     }
+    // Name/time-only edits retain waiting causes and working-run suppression.
+    const saved = await scheduler.save(
+      vault(),
+      {
+        name: 'Renamed',
+        crons: ['0 12 * * *'],
+        prompt: 'Check my mail.',
+        on: [
+          { source: 'file', glob: 'inbox/**', changed: false },
+          { source: 'mail', account: 'a', query: 'from:@acme.com' },
+        ],
+      },
+      '.holi/schedules/inbox.local.md',
+    )
+    expect(saved.status).toBe('on')
+    scheduler.snapshot(scan('inbox/a.pdf', 'inbox/summary.md', 'inbox/own-after-edit.md'))
     clock = at(10, 10)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
@@ -411,9 +427,10 @@ describe('running on events', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(2)
     expect(launched[1]!.prompt).toContain(
-      'mail thread "t1" from "ada@acme.com"; mail thread "t2" from "ada@acme.com"',
+      'mail thread "t1" on "a" from "ada@acme.com"; mail thread "t2" on "a" from "ada@acme.com"',
     )
     expect(launched[1]!.prompt).not.toContain('summary.md')
+    expect(launched[1]!.prompt).not.toContain('own-after-edit.md')
     const [entry] = await scheduler.list(vault())
     expect(entry!.runs.filter((r) => r.outcome === 'skipped')).toEqual([])
   })

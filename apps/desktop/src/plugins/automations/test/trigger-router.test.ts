@@ -293,3 +293,37 @@ it('keeps identical thread versions from different accounts as separate causes',
   expect(describeBatch(batch)).toContain('on "a"')
   expect(describeBatch(batch)).toContain('on "b"')
 })
+
+it('retains fired B moments when A has a later persisted watermark', () => {
+  const router = createTriggerRouter()
+  const schedule = {
+    path: 'calendar',
+    on: [
+      { source: 'calendar', account: 'a', before: 0 },
+      { source: 'calendar', account: 'b', before: 0 },
+    ] as Trigger[],
+  }
+  const floor: MomentFloor = {
+    since: (source) => (source === 'calendar:a' ? 100 * MIN : 10 * MIN),
+    approvedAt: 0,
+  }
+  router.hear(
+    {
+      type: 'upcoming',
+      source: 'calendar',
+      account: 'b',
+      moments: [
+        { id: 'late-b', kind: 'starts', account: 'b', at: new Date(50 * MIN).toISOString() },
+      ],
+    },
+    [schedule],
+    110 * MIN,
+  )
+  router.sweep(schedule, floor, 110 * MIN)
+  expect(router.due(schedule.path, 111 * MIN, null)?.causes).toEqual([
+    { source: 'calendar', account: 'b', id: 'late-b', at: 50 * MIN },
+  ])
+  router.take(schedule.path)
+  router.sweep(schedule, floor, 111 * MIN)
+  expect(router.due(schedule.path, 112 * MIN, null)).toBeNull()
+})

@@ -1378,7 +1378,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive(epoch)
-      if (before !== text) {
+      const previous = before === undefined ? undefined : parseScheduleFile(before, target)
+      if (
+        !previous?.ok ||
+        scheduleApprovalText(previous.def) !== scheduleApprovalText(parsed.def)
+      ) {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
       }
