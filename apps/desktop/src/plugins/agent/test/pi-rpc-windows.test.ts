@@ -1,3 +1,4 @@
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import { ChildProcess } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -84,6 +85,36 @@ const text = (delta: string) => ({
 afterEach(() => vi.useRealTimers())
 
 describe('pi-rpc Windows integration', () => {
+  it('preserves caller context alongside guidance and no-tools restrictions', async () => {
+    const rpc = fake()
+    const child = Object.assign(rpc.child, {
+      pid: 43210,
+      ownedCompletion: Promise.resolve('empty' as const),
+    })
+    let argv: readonly string[] = []
+    const run = createRun({
+      bin: 'pi',
+      cwd: '/vault',
+      platform: 'win32',
+      noTools: true,
+      system: 'Caller policy',
+      spawn: (_bin, args) => {
+        argv = args
+        return child
+      },
+    })
+    try {
+      for (const flag of ['--no-tools', '--no-extensions', '--no-context-files', '--no-approve'])
+        expect(argv).toContain(flag)
+      expect(argv.filter((_value, index) => argv[index - 1] === '--append-system-prompt')).toEqual([
+        'Caller policy',
+        SCRATCHPAD_GUIDANCE,
+      ])
+    } finally {
+      await run.close()
+    }
+  })
+
   it('joins Windows EMPTY and actual output settlement, not child close alone', async () => {
     const rpc = fake(false)
     let resolveProof!: (result: OwnedCompletion) => void

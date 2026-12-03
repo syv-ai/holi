@@ -1,33 +1,96 @@
 import { describe, expect, it } from 'vitest'
 import { NOT_INSTALLED, piProvider } from '../main/pi'
+import { withPreset } from '../main/harness/registry'
+import type { Harness } from '../main/harness/record'
 import { buildPiEnv } from '../main/pi/env'
 import { join } from 'node:path'
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 
 const TARGET = { root: '/vault', configDir: '/home/ada/.pi', binDir: '/holi/bin' }
 
 describe('the Pi provider', () => {
+  it('preserves preset-native system prompt values and adds guidance before the prompt', () => {
+    const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
+    const preset = {
+      id: 'pi',
+      label: 'Pi',
+      command: {
+        bin: 'pi',
+        args: [
+          '--append-system-prompt',
+          'role.md',
+          '--append-system-prompt',
+          'Literal role',
+          '--system-prompt',
+          'Base role',
+        ],
+      },
+      env: {},
+    } as Harness
+    const command = withPreset(pi, () => preset).terminal(TARGET, { prompt: 'user prompt' })
+    expect(command?.args).toEqual([
+      '--append-system-prompt',
+      'role.md',
+      '--append-system-prompt',
+      'Literal role',
+      '--system-prompt',
+      'Base role',
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+      '--',
+      'user prompt',
+    ])
+  })
   it("launches stock Pi with the user's environment and no prompt by default", () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
     const cmd = pi.terminal(TARGET)
-    expect(cmd).toMatchObject({ bin: '/usr/local/bin/pi', args: [] })
+    expect(cmd).toMatchObject({ bin: '/usr/local/bin/pi' })
+    expect(cmd?.args).toContain('--append-system-prompt')
+    expect(cmd?.args.join('\n')).toContain(SCRATCHPAD_GUIDANCE)
     expect(cmd?.env.PATH).toContain(join('/holi/bin', 'fallback'))
   })
 
   it('uses Pi’s interactive resume picker and accepts a first prompt', () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
-    expect(pi.terminal(TARGET, { resume: 'pick' })?.args).toEqual(['--resume'])
+    expect(pi.terminal(TARGET, { resume: 'pick' })?.args).toEqual([
+      '--resume',
+      '--append-system-prompt',
+      expect.any(String),
+    ])
     const id = '018f1234-5678-7abc-8def-0123456789ab'
-    expect(pi.terminal(TARGET, { resume: id })?.args).toEqual(['--session-id', id])
-    expect(pi.terminal(TARGET, { conversation: id })?.args).toEqual(['--session-id', id])
+    expect(pi.terminal(TARGET, { resume: id })?.args).toEqual([
+      '--session-id',
+      id,
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+    ])
+    expect(pi.terminal(TARGET, { conversation: id })?.args).toEqual([
+      '--session-id',
+      id,
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+    ])
     expect(
       pi.terminal(TARGET, { fork: id, conversation: '018f1234-5678-7abc-8def-0123456789ac' })?.args,
-    ).toEqual(['--fork', id, '--session-id', '018f1234-5678-7abc-8def-0123456789ac'])
-    expect(pi.terminal(TARGET, { resume: 'not-a-session' })?.args).toEqual([])
+    ).toEqual([
+      '--fork',
+      id,
+      '--session-id',
+      '018f1234-5678-7abc-8def-0123456789ac',
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+    ])
+    expect(pi.terminal(TARGET, { resume: 'not-a-session' })?.args).toEqual([
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
+    ])
     expect(pi.terminal(TARGET, { prompt: 'Review this vault' })?.args).toEqual([
+      '--append-system-prompt',
+      SCRATCHPAD_GUIDANCE,
       '--',
       'Review this vault',
     ])
-    expect(pi.terminal(TARGET, { prompt: '--help' })?.args).toEqual(['--', '--help'])
+    expect(pi.terminal(TARGET, { prompt: '--help' })?.args.slice(-2)).toEqual(['--', '--help'])
   })
 
   it('strips inherited Pi session state but preserves user config and Holi PATH', () => {

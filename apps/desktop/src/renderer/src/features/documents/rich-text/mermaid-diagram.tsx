@@ -181,7 +181,7 @@ export function MermaidDiagram({
   return (
     <>
       {!renderMatches ? (
-        <span role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
+        <span role="status" className="flex items-center gap-2 type-label">
           <Skeleton aria-hidden="true" className="size-4" />
           Rendering diagram…
         </span>

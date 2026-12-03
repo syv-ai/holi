@@ -47,7 +47,7 @@ function CardStatus({
   }
   if (state === 'working') {
     return (
-      <span className="flex items-center gap-1 text-xs text-foreground">
+      <span className="flex items-center gap-1 type-caption text-foreground">
         <Spinner aria-hidden="true" role="presentation" className="size-3" />
         Working
       </span>
@@ -201,7 +201,7 @@ export function SessionCard({
         <span className="flex min-w-0 items-center gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">{item.title}</span>
+              <span className="min-w-0 flex-1 truncate type-body">{item.title}</span>
             </TooltipTrigger>
             <TooltipContent side="right">{item.title}</TooltipContent>
           </Tooltip>

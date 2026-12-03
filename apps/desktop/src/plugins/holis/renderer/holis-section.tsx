@@ -107,7 +107,7 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
           {holi.name}
         </span>
         {label !== '' && (
-          <span className="shrink-0 text-xs font-normal text-muted-foreground group-focus-within/holi:invisible group-hover/holi:invisible">
+          <span className="shrink-0 type-caption font-normal group-focus-within/holi:invisible group-hover/holi:invisible">
             {label}
           </span>
         )}
@@ -156,7 +156,7 @@ function MeetHolis(): React.JSX.Element {
           <PixelPersona key={m} name={m} color={HOLI_COLOURS[i % HOLI_COLOURS.length]!} still />
         ))}
       </div>
-      <p className="text-xs text-pretty text-muted-foreground">
+      <p className="type-caption text-pretty">
         Agents of this vault with a soul and a memory. Send one a document, or give one an
         automation to carry out.
       </p>
@@ -205,7 +205,7 @@ export function HolisSection(): React.JSX.Element {
           <Skeleton className="h-6" />
         </div>
       ) : loaded === 'error' ? (
-        <div role="alert" className="flex items-center gap-2 px-2 text-xs text-muted-foreground">
+        <div role="alert" className="flex items-center gap-2 px-2 type-caption">
           Could not read the Holis.
           <Button size="xs" variant="secondary" onClick={() => void reload()}>
             Retry

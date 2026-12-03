@@ -446,12 +446,12 @@ export function GraphView({
 
   return (
     <div className="bg-background relative flex h-full min-h-0 flex-1 flex-col" data-graph-view="">
-      <p className="text-muted-foreground pointer-events-none absolute top-3 left-4 z-10 text-xs">
+      <p className="type-caption pointer-events-none absolute top-3 left-4 z-10">
         {nodes.length} {nodes.length === 1 ? 'note' : 'notes'} · {linkCount}{' '}
         {linkCount === 1 ? 'link' : 'links'}
         {drawn.total > nodes.length ? ` · the ${nodes.length} best-linked of ${drawn.total}` : null}
       </p>
-      <p className="text-muted-foreground pointer-events-none absolute right-4 bottom-3 z-10 flex gap-3 text-xs">
+      <p className="type-caption pointer-events-none absolute right-4 bottom-3 z-10 flex gap-3">
         {KINDS.map((kind) => (
           <span key={kind.label} className="flex items-center gap-1.5">
             <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true">

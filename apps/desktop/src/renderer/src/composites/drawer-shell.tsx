@@ -177,9 +177,7 @@ export function DrawerShell({
         >
           {header}
           {aside !== undefined && (
-            <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-              {aside}
-            </span>
+            <span className="ml-auto shrink-0 type-caption tabular-nums">{aside}</span>
           )}
         </PanelHeader>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
@@ -223,7 +221,7 @@ export function DrawerTitle({
     <>
       <span className="shrink-0 text-nav font-medium text-foreground">{title}</span>
       {subtitle !== undefined && (
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{subtitle}</span>
+        <span className="min-w-0 flex-1 truncate type-caption">{subtitle}</span>
       )}
     </>
   )

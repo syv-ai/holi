@@ -40,17 +40,11 @@ function Row({ memory }: { memory: Memory }): React.JSX.Element {
       >
         <span className="flex w-full min-w-0 flex-col gap-1 py-1">
           <span className="flex min-w-0 items-baseline gap-3">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-              {memory.title}
-            </span>
-            {meta.length > 0 && (
-              <span className="shrink-0 text-xs text-muted-foreground">{meta.join(' · ')}</span>
-            )}
+            <span className="min-w-0 flex-1 truncate type-body font-medium">{memory.title}</span>
+            {meta.length > 0 && <span className="shrink-0 type-caption">{meta.join(' · ')}</span>}
           </span>
           {memory.description !== '' && (
-            <span className="whitespace-normal text-sm text-muted-foreground">
-              {memory.description}
-            </span>
+            <span className="whitespace-normal type-label">{memory.description}</span>
           )}
         </span>
       </Button>
@@ -143,7 +137,7 @@ export function MemoryList(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       {types.map((type) => (
         <section key={type} aria-label={type} className="flex flex-col gap-2">
-          <h2 className="text-xs font-medium text-muted-foreground">
+          <h2 className="type-eyebrow">
             {/* Sentence case, as the Inbox's headings: types are written lowercase. */}
             {type.charAt(0).toUpperCase() + type.slice(1)}
           </h2>

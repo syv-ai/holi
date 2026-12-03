@@ -123,8 +123,10 @@ the summary:
 - **Colour** is a semantic token (`bg-background`, `text-muted-foreground`). State is a readable solid `Badge` variant or an `Alert` variant. Badges have no border and never pair text and background of the same hue; neutral badges use `secondary`. A raw palette class is for categorical identity only (a tag colour, a file type), always with its `dark:` pair. No `bg-[#fff]` literals.
 - **Spacing** is `gap-*` on the parent: `gap-1` to `gap-2` in a row, `gap-3` to `gap-4` between
   groups, `gap-6` to `gap-8` between sections.
-- **Type**: `text-sm` body, `text-xs` meta, nothing smaller. Never resize `CardTitle` or
-  `FrameTitle`. No native `title=` tooltip; use `Tooltip`.
+- **Type**: `text-sm` body, `text-xs` meta, nothing smaller. Text takes a type role
+  (`type-caption`, `type-label`, `type-body`, `type-eyebrow`, `type-heading`, `type-title`), not
+  a size and an ink by hand, and never a faded ink. Never resize `CardTitle` or `FrameTitle`.
+  No native `title=` tooltip; use `Tooltip`.
 - **Motion** goes through the utilities in `index.css`: `motion-respond` for hover, `motion-in-*` and `motion-out-*` for arriving
   and leaving, `motion-ack-*` once for a committed act, `motion-pulse` and `motion-shimmer` while
   waiting. Transform and opacity only; never `transition-all`, never a stagger on 20+ rows, one

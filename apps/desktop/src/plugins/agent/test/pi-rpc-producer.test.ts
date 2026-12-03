@@ -1,3 +1,4 @@
+import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 import type { ChildProcessWithoutNullStreams, SpawnOptions } from 'node:child_process'
 
 import { createServer } from 'node:http'
@@ -756,8 +757,10 @@ it.skipIf(!nativeProbeEnabled)(
             'number'
             ? 'pass'
             : 'unverified',
-        appendSystemPrompt: endpointRequests.some((request) =>
-          JSON.stringify(request.messages).includes('Holi native fixture instruction'),
+        appendSystemPrompt: endpointRequests.some(
+          (request) =>
+            JSON.stringify(request.messages).includes('Holi native fixture instruction') &&
+            JSON.stringify(request.messages).includes(SCRATCHPAD_GUIDANCE),
         )
           ? 'pass'
           : 'unverified',

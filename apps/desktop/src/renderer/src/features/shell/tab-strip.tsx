@@ -843,7 +843,7 @@ function EntryMenu({
       <ContextMenuSeparator />
       {member !== null ? (
         <>
-          <ContextMenuLabel className="text-muted-foreground truncate text-xs font-normal">
+          <ContextMenuLabel className="type-caption truncate font-normal">
             {member.title}
           </ContextMenuLabel>
           <ContextMenuItem onSelect={() => onMoveOut(member.id)}>Move out of split</ContextMenuItem>

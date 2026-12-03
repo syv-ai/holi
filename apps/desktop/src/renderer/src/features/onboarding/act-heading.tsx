@@ -16,7 +16,7 @@ export function ActHeading({
     <div className={cn('flex flex-col gap-1.5', center && 'items-center text-center')}>
       <h1 className="text-2xl font-semibold tracking-tight text-balance">{title}</h1>
       {description !== undefined && (
-        <p className="max-w-lg text-sm text-pretty text-muted-foreground">{description}</p>
+        <p className="max-w-lg type-label text-pretty">{description}</p>
       )}
     </div>
   )

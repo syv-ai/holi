@@ -157,7 +157,7 @@ export function TaskProperties({
             className,
           )}
         >
-          <h2 className="text-muted-foreground text-xs font-medium">Properties</h2>
+          <h2 className="type-eyebrow">Properties</h2>
           {fields}
         </aside>
       ) : (
