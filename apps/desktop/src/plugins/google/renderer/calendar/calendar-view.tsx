@@ -232,6 +232,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const ownCalendarId = account?.email ?? null
   const ownCalendar = calendar.calendars.find((c) => c.id === ownCalendarId)
 
+  // The places on the events already loaded: the location field offers them
+  // after the ones this account remembers, at no extra request.
+  const seenLocations = useMemo(
+    () => calendar.events.flatMap((event) => (event.location ? [event.location] : [])),
+    [calendar.events],
+  )
+
   const items = useMemo(() => {
     const colors = new Map(calendar.calendars.map((c) => [c.id, c.color]))
     return calendar.events.map((event) =>
@@ -609,9 +616,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           {!occurrence.allDay &&
             segment.isStart &&
             (view === 'month' ? (
-              <span className="text-muted-foreground shrink-0 text-xs">
-                {chipTimeOf(occurrence.start, clock)}
-              </span>
+              <span className="type-caption shrink-0">{chipTimeOf(occurrence.start, clock)}</span>
             ) : (
               <span
                 className={cn(
@@ -649,13 +654,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
             <RepeatIcon className="text-muted-foreground size-2.5 shrink-0" aria-hidden="true" />
           )}
           {location && (
-            <span className="text-muted-foreground hidden min-w-0 items-center gap-1 text-xs @[32rem]:flex">
+            <span className="type-caption hidden min-w-0 items-center gap-1 @[32rem]:flex">
               <MapPinIcon className="size-3 shrink-0" aria-hidden="true" />
               <span className="truncate">{location}</span>
             </span>
           )}
           {people > 1 && (
-            <span className="text-muted-foreground ms-auto hidden shrink-0 items-center gap-1 text-xs tabular-nums @[26rem]:flex">
+            <span className="type-caption ms-auto hidden shrink-0 items-center gap-1 tabular-nums @[26rem]:flex">
               <UsersIcon className="size-3" aria-hidden="true" />
               {people}
             </span>
@@ -922,6 +927,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           meetingIdentity={remote && currentSub ? { remote, sub: currentSub } : null}
           attachmentContext={attachmentContext}
           onCreated={calendar.reload}
+          seenLocations={seenLocations}
           onInitialOptions={acknowledgeRequestOptions}
           onRecoveryFinished={finishRecovery}
           meetingDraft={cardMeetingDraft.current}

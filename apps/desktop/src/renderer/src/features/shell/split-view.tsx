@@ -608,7 +608,7 @@ function DropLabel({
   return (
     <div
       className={cn(
-        'text-muted-foreground flex size-full items-center justify-center gap-2 overflow-hidden px-4 text-sm',
+        'type-label flex size-full items-center justify-center gap-2 overflow-hidden px-4',
         className,
       )}
     >

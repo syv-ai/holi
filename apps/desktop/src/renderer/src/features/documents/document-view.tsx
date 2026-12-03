@@ -64,6 +64,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -1193,7 +1194,7 @@ function DocumentEditor({
               onChange={(value) => editBatchItem(item.id, value)}
             />
             {!item.valid ? (
-              <span role="status" className="text-sm text-muted-foreground">
+              <span role="status" className="type-label">
                 Target changed; reselect
               </span>
             ) : null}
@@ -1224,7 +1225,7 @@ function DocumentEditor({
         </p>
       ) : null}
       {batchSubmitting ? (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="type-label">
           Submitting batch…
         </p>
       ) : null}
@@ -1513,8 +1514,7 @@ function DocumentEditor({
                   ) : null}
                   <Dialog open={batchDialogOpen} onOpenChange={setBatchDialogOpen}>
                     <DialogContent
-                      size="lg"
-                      scrollable
+                      size="md"
                       onCloseAutoFocus={(event) => {
                         event.preventDefault()
                         if (visible && focused && editor && !editor.isDestroyed) editor.view.focus()
@@ -1526,7 +1526,7 @@ function DocumentEditor({
                           Review the queued passages and instructions before submitting.
                         </DialogDescription>
                       </DialogHeader>
-                      <div className="flex min-h-0">{batchOverview}</div>
+                      <DialogBody>{batchOverview}</DialogBody>
                     </DialogContent>
                   </Dialog>
                 </>

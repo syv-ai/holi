@@ -1,3 +1,4 @@
+import { SCRATCHPAD_GUIDANCE } from '../../shared/scratchpad-guidance'
 import {
   joinOwnedProgram,
   spawnOwnedProgram,
@@ -74,7 +75,9 @@ export class WindowsPiRpcRun {
     }
     const args = ['--mode', 'rpc']
     if (options.noTools === true) args.push(...NO_TOOLS)
-    if (options.system !== undefined) args.push('--append-system-prompt', options.system)
+    if (options.system !== undefined && options.system !== '')
+      args.push('--append-system-prompt', options.system)
+    args.push('--append-system-prompt', SCRATCHPAD_GUIDANCE)
     this.child = (
       options.spawn
         ? options.spawn(options.bin, args, { cwd: options.cwd, env: options.env, stdio: 'pipe' })

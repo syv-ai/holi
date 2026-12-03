@@ -156,6 +156,21 @@ test('type under the floor is flagged, and only that', () => {
   expect(type.map((m) => m.line)).toEqual([3, 5, 6])
 })
 
+/**
+ * Text picks a type role: a role's size spelled out beside its ink (or a heading's
+ * size beside its weight) is flagged, in a string or a template, and so is an
+ * opacity fade on a text colour. A role with a weight or its row's colour, size and
+ * weight with no ink, and a size with a line height pass.
+ */
+test('hand-assembled type and faded ink are flagged, and only those', () => {
+  const m = msgs('renderer/features/b/type-role.tsx')
+  expect(m.filter((x) => /hand-assembled type/.test(x.message)).map((x) => x.line)).toEqual([
+    3, 5, 6,
+  ])
+  expect(m.filter((x) => /opacity fade/.test(x.message)).map((x) => x.line)).toEqual([7, 8])
+  expect(m.filter((x) => x.line >= 14)).toEqual([])
+})
+
 describe('@shadcn/lint', () => {
   const byLine = (file: string, rule: string): number[] => [
     ...new Set(
@@ -166,9 +181,12 @@ describe('@shadcn/lint', () => {
   ]
 
   test('no-restyle: a caller places a component and does not restyle it', () => {
-    // Button p-4/rounded-full (9), DialogContent padding (12), CardTitle resize
-    // (17), Badge shadow (20). A width on DialogContent and a colour are placement and pass. `<Button className="w-full mt-4">` (8) passes.
-    expect(byLine('renderer/features/b/restyle.tsx', 'shadcn/no-restyle')).toEqual([9, 12, 17, 20])
+    // Button p-4/rounded-full (10), DialogContent padding and width (13), CardTitle resize
+    // (18), Badge shadow (21), a width on PopoverContent (24): overlay content takes no
+    // className, a width is its size. `<Button className="w-full mt-4">` (9) passes.
+    expect(byLine('renderer/features/b/restyle.tsx', 'shadcn/no-restyle')).toEqual([
+      10, 13, 18, 21, 24,
+    ])
   })
 
   test('the token rules each catch their own violation', () => {

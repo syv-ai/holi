@@ -103,7 +103,7 @@ function InboxView(): React.JSX.Element {
           <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-6">
             {waiting.length > 0 && (
               <section aria-label="Sessions waiting on you" className="flex flex-col gap-2">
-                <h2 className="text-xs font-medium text-muted-foreground">Waiting on you</h2>
+                <h2 className="type-eyebrow">Waiting on you</h2>
                 <div className="flex flex-col gap-1">
                   {waiting.map((row) => (
                     <SessionCard

@@ -55,7 +55,9 @@ export function SidebarNavItem({
       </SidebarMenuButton>
       {inProgress ? (
         <SidebarMenuBadge aria-hidden="true">
-          <Badge variant="secondary">In progress</Badge>
+          <Badge variant="info" size="sm">
+            In progress
+          </Badge>
         </SidebarMenuBadge>
       ) : count > 0 ? (
         <SidebarMenuBadge aria-hidden="true">{count}</SidebarMenuBadge>
