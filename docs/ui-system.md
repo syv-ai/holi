@@ -41,8 +41,9 @@ design system on top of the stock one.
     `transition-*` except `transition-none`, and literal transitions in a `style` object. A
     computed value (an `animationDelay` built in code) passes;
   - a restyled stock component (`shadcn/no-restyle`): `Button` and `Badge` take layout classes
-    only, overlay content (`DialogContent`, `AlertDialogContent`, `SheetContent`,
-    `PopoverContent`) takes none, `CardTitle` and `FrameTitle` are never resized.
+    only, overlay content (`DialogContent`, `AlertDialogContent`, `PopoverContent`) takes none,
+    not even a width, `SheetContent` only a width and placement, `CardTitle` and `FrameTitle`
+    are never resized.
 
   `components/ui` are exempt from the class-shape rules only. Each rule, its
   message and its exemptions are in the [rules registry](../.agents/skills/holi-rules/SKILL.md).
