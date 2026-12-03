@@ -11,6 +11,7 @@ import type { StatusDef, Task } from '@holi/shared'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -142,33 +143,30 @@ export function NewTaskDialog({
       }}
     >
       <DialogContent
-        className="sm:max-w-xl"
+        size="lg"
         onOpenAutoFocus={(event) => !dialogFocused && event.preventDefault()}
         onCloseAutoFocus={(event) => (!visible || !dialogFocused) && event.preventDefault()}
         onFocusOutside={(event) => !dialogFocused && event.preventDefault()}
         onInteractOutside={(event) => !dialogFocused && event.preventDefault()}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          // Enter in a one-line field creates, as the form it replaced did.
+          if (
+            event.key === 'Enter' &&
+            event.target instanceof HTMLInputElement &&
+            !busy &&
+            title.trim() !== ''
+          ) {
+            event.preventDefault()
+            void submit()
+          }
+        }}
       >
-        <div
-          className="flex flex-col gap-6"
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return
-            // Enter in a one-line field creates, as the form it replaced did.
-            if (
-              event.key === 'Enter' &&
-              event.target instanceof HTMLInputElement &&
-              !busy &&
-              title.trim() !== ''
-            ) {
-              event.preventDefault()
-              void submit()
-            }
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>New task</DialogTitle>
-            <DialogDescription>Saved as a task file in the vault.</DialogDescription>
-          </DialogHeader>
-
+        <DialogHeader>
+          <DialogTitle>New task</DialogTitle>
+          <DialogDescription>Saved as a task file in the vault.</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
           <FieldGroup>
             <VimFieldMode mode={vim.vimFieldMode} />
             <Field>
@@ -214,27 +212,26 @@ export function NewTaskDialog({
             />
             {error !== null ? <FieldError>{error}</FieldError> : null}
           </FieldGroup>
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                reset()
-                onOpenChange(false)
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={busy || title.trim() === ''}
-              onClick={() => void submit()}
-            >
-              Create task
-            </Button>
-          </DialogFooter>
-        </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              reset()
+              onOpenChange(false)
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={busy || title.trim() === ''}
+            onClick={() => void submit()}
+          >
+            Create task
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

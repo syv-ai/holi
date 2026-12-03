@@ -211,7 +211,7 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
           }
         }}
       >
-        <DialogContent>
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Approve MDX source</DialogTitle>
             <DialogDescription>
@@ -220,15 +220,18 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
               filesystem, shell, or other capabilities.
             </DialogDescription>
           </DialogHeader>
-          {error ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-          <DialogFooter>
+          <DialogFooter
+            status={
+              error ? (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : undefined
+            }
+          >
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               disabled={pending}
               onClick={() => setConfirmation(null)}
             >

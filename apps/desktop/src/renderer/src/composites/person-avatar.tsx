@@ -110,7 +110,7 @@ export function PeopleStack({
                 +{hidden.length}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-auto">
+            <PopoverContent align="end" size="fit">
               <div className="flex flex-col gap-2">
                 <span className="type-eyebrow">Members</span>
                 <ul className="flex flex-col gap-1.5">

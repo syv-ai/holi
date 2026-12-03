@@ -93,7 +93,7 @@ export function PluginSearch({
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          className="w-(--radix-popover-trigger-width)"
+          size="trigger"
           // The input keeps the keyboard: arrows move through the list and
           // Enter chooses, as in the palette.
           onOpenAutoFocus={(e) => e.preventDefault()}

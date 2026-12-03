@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -49,14 +50,14 @@ export function AskNameDialog({
   }
   return (
     <Dialog open={asking !== null} onOpenChange={(open) => !open && close()}>
-      <DialogContent className="sm:max-w-md">
-        <div className="flex flex-col gap-6">
-          <DialogHeader>
-            <DialogTitle>{label}</DialogTitle>
-            <DialogDescription>
-              {asking?.parent ? `In ${asking.parent}.` : 'At the vault’s top.'}
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{label}</DialogTitle>
+          <DialogDescription>
+            {asking?.parent ? `In ${asking.parent}.` : 'At the vault’s top.'}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
           <Field data-invalid={error !== null || undefined}>
             <FieldLabel htmlFor="ask-name" className="sr-only">
               {label}
@@ -85,15 +86,15 @@ export function AskNameDialog({
             <VimFieldMode mode={vim.vimFieldMode} />
             {error !== null ? <FieldError>{error}</FieldError> : null}
           </Field>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              Cancel
-            </Button>
-            <Button type="button" disabled={busy || name.trim() === ''} onClick={submit}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </DialogFooter>
-        </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || name.trim() === ''} onClick={submit}>
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

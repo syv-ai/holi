@@ -181,9 +181,12 @@ describe('@shadcn/lint', () => {
   ]
 
   test('no-restyle: a caller places a component and does not restyle it', () => {
-    // Button p-4/rounded-full (9), DialogContent padding (12), CardTitle resize
-    // (17), Badge shadow (20). A width on DialogContent and a colour are placement and pass. `<Button className="w-full mt-4">` (8) passes.
-    expect(byLine('renderer/features/b/restyle.tsx', 'shadcn/no-restyle')).toEqual([9, 12, 17, 20])
+    // Button p-4/rounded-full (10), DialogContent padding and width (13), CardTitle resize
+    // (18), Badge shadow (21), a width on PopoverContent (24): overlay content takes no
+    // className, a width is its size. `<Button className="w-full mt-4">` (9) passes.
+    expect(byLine('renderer/features/b/restyle.tsx', 'shadcn/no-restyle')).toEqual([
+      10, 13, 18, 21, 24,
+    ])
   })
 
   test('the token rules each catch their own violation', () => {

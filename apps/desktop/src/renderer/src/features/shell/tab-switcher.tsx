@@ -170,7 +170,7 @@ export function TabSwitcher({
       <PopoverContent
         align="center"
         variant="flush"
-        className="w-80"
+        size="lg"
         // A group, not Radix's dialog: it takes no focus, and the shortcut
         // dispatcher holds every key while a dialog is open, the next Tab
         // included.

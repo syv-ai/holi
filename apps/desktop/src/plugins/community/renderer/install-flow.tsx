@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { releaseTag } from '@holi/shared'
 import { activeRemoteAtom, cn, type PluginStore } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
-import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { communityCap } from './community-cap'
 import { refreshRows, refreshUpdates, rowsAtom, setupLogsAtom, type PluginRow } from './state'
 
@@ -93,7 +93,7 @@ function ConsentDialog({
           {step.kind === 'ask' ? `Run ${row.name} on this machine?` : `Setting up ${row.name}`}
         </DialogTitle>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-4">
+      <DialogBody>
         {step.kind === 'ask' ? (
           <div className="grid gap-3 type-label text-pretty">
             <p>
@@ -195,19 +195,17 @@ function ConsentDialog({
             )}
           </div>
         )}
-      </div>
+      </DialogBody>
       <DialogFooter>
         {step.kind === 'ask' ? (
           <>
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button variant="ghost" onClick={onClose}>
               Not now
             </Button>
-            <Button size="sm" onClick={() => void allow()}>
-              Allow and set up
-            </Button>
+            <Button onClick={() => void allow()}>Allow and set up</Button>
           </>
         ) : (
-          <Button size="sm" disabled={step.kind === 'setup'} onClick={onClose}>
+          <Button disabled={step.kind === 'setup'} onClick={onClose}>
             {step.kind === 'failed' ? 'Close' : 'Done'}
           </Button>
         )}
