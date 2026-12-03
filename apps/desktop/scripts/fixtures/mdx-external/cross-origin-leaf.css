@@ -1,0 +1,4 @@
+/* Inert cross-origin CSS and relative image fixture; no unsupported font MIME. */
+.cross-origin-fixture {
+  background-image: url('./tiny.png');
+}
