@@ -73,6 +73,11 @@ beforeEach(async () => {
           },
         ],
       })
+    if (url.includes('/gmail/v1/users/me/drafts')) return Response.json({ id: `draft-${identity}` })
+    if (url.includes('/gmail/v1/users/me/settings/sendAs'))
+      return Response.json({
+        sendAs: [{ sendAsEmail: `${identity}@example.test`, isPrimary: true }],
+      })
     if (url.includes('/connections')) return Response.json({ connections: [] })
     throw new Error(`unexpected synthetic Google request: ${url}`)
   })
@@ -327,6 +332,8 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     const r = await rig()
     await Promise.all([r.enter(A), r.enter(B)])
     const oldSub = (await manager.sessionFor(B))!.accountSub!
+    const oldBinding = (await manager.bindingFor(B, oldSub))!
+    expect(oldBinding.isCurrent()).toBe(true)
     const oldWindow = { ...WINDOW, expectedAccountSub: oldSub }
     const oldAgenda = await r.call(B, 'agenda', oldWindow)
     expect(oldAgenda).toEqual([expect.objectContaining({ title: 'two' })])
@@ -369,6 +376,21 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
       })
       const replacement = await manager.connect(B)
       await replacement.wait()
+      const owned = manager.list(B)
+      expect(owned).toHaveLength(2)
+      expect(owned).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ sub: oldSub, email: 'two@example.test' }),
+          expect.objectContaining({ email: 'three@example.test' }),
+        ]),
+      )
+      expect((await manager.overview(B)).defaultSub).toBe(oldSub)
+      const newSub = owned.find((account) => account.email === 'three@example.test')!.sub
+      await manager.link(B, newSub)
+      expect((await manager.overview(B)).defaultSub).toBe(newSub)
+      expect(oldBinding.isCurrent()).toBe(true)
+      await manager.unlinkVault(B, oldSub)
+      expect(oldBinding.isCurrent()).toBe(false)
     } finally {
       gate.resolve()
       fetcher.mockImplementation(original)
@@ -381,6 +403,73 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     await expect(r.call(B, 'agendaCached', oldWindow)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(r.call(B, 'agendaCached', newWindow)).resolves.toEqual(newAgenda)
     expect(await r.call(A, 'status')).toMatchObject({ account: { email: 'one@example.test' } })
+  })
+
+  it('routes a captured draft to its owning connection and refuses it after unlink', async () => {
+    const r = await rig()
+    await Promise.all([r.enter(A), r.enter(B)])
+    const oldSub = (await manager.sessionFor(B))!.accountSub!
+    const payload = {
+      expectedAccountSub: oldSub,
+      mail: {
+        from: 'two@example.test',
+        to: ['recipient@example.test'],
+        subject: 'Captured',
+        body: 'Draft body',
+      },
+    }
+
+    listen.mockImplementationOnce(async () => ({
+      port: 1,
+      waitForRedirect: async () => ({ code: 'replacement', state: consentState }),
+      close: vi.fn(),
+    }))
+    const originalFetch = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (url, init) => {
+      if (String(url).includes('/token'))
+        return Response.json({
+          access_token: 'access-three',
+          refresh_token: 'refresh-three',
+          expires_in: 3600,
+          scope: GOOGLE_SCOPES.join(' '),
+          id_token: `header.${Buffer.from(
+            JSON.stringify({ sub: 'three', email: 'three@example.test' }),
+          ).toString('base64url')}.signature`,
+        })
+      return originalFetch(url, init)
+    })
+    const replacement = await manager.connect(B)
+    await replacement.wait()
+    fetcher.mockImplementation(originalFetch)
+    const newSub = manager.list(B).find((account) => account.email === 'three@example.test')!.sub
+    await manager.link(B, newSub)
+    expect((await manager.overview(B)).defaultSub).toBe(newSub)
+    expect(manager.list(B)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sub: oldSub }),
+        expect.objectContaining({ sub: newSub }),
+      ]),
+    )
+
+    const result = await r.call(B, 'saveDraft', payload)
+    expect(result).toEqual({ id: 'draft-two' })
+    const draftRequest = fetcher.mock.calls.find(([url]) =>
+      String(url).includes('/gmail/v1/users/me/drafts'),
+    )!
+    expect(new Headers(draftRequest[1]?.headers).get('Authorization')).toBe('Bearer access-two')
+    const encoded = (JSON.parse(String(draftRequest[1]?.body)) as { message: { raw: string } })
+      .message.raw
+    expect(Buffer.from(encoded, 'base64url').toString()).toContain('To: recipient@example.test')
+    expect(
+      fetcher.mock.calls.filter(([url]) => String(url).includes('/gmail/v1/users/me/drafts')),
+    ).toHaveLength(1)
+
+    await manager.unlinkVault(B, oldSub)
+    await expect(r.call(B, 'saveDraft', payload)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(r.call(A, 'saveDraft', payload)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(
+      fetcher.mock.calls.filter(([url]) => String(url).includes('/gmail/v1/users/me/drafts')),
+    ).toHaveLength(1)
   })
 
   it('drops a late agenda result after removal and does not recreate its cache', async () => {

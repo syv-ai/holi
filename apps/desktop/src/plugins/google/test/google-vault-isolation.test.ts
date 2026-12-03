@@ -122,6 +122,77 @@ describe('Google vault isolation', () => {
     expect(network).not.toHaveBeenCalled()
   })
 
+  it('forgets a stale default without dropping another persisted vault member', async () => {
+    const remote = 'owner/stale-default'
+    const otherRemote = 'owner/other-vault'
+    const client = ownClient('stale-issuer')
+    const live = { ...grant, sub: 'live-subject', client: { ...client, source: 'own' as const } }
+    await tokenStore.write({ live })
+    const staleId = 'forgotten-opaque-connection'
+    const liveId = googleConnectionId(remote, client.id, live.sub)
+    await vaults.link(remote, staleId)
+    await vaults.link(remote, liveId)
+    await vaults.link(otherRemote, staleId)
+
+    const accounts = await manager()
+    await accounts.unlinkVault(remote)
+
+    expect((await vaults.all())[remote]).toEqual({ accounts: [liveId], defaultSub: null })
+    expect((await vaults.all())[otherRemote]).toEqual({
+      accounts: [staleId],
+      defaultSub: staleId,
+    })
+  })
+
+  it('preserves a missing default while adding a member and keeps multi-account ownership isolated across restart', async () => {
+    const remote = 'owner/multi'
+    const client = ownClient('shared-issuer')
+    const first = { ...grant, sub: 'subject-a', client: { ...client, source: 'own' as const } }
+    const second = {
+      ...grant,
+      sub: 'subject-b',
+      email: 'b@example.com',
+      client: { ...client, source: 'own' as const },
+    }
+    await tokenStore.write({ a: first, b: second })
+    const aId = googleConnectionId(remote, client.id, first.sub)
+    const bId = googleConnectionId(remote, client.id, second.sub)
+    await vaults.link(remote, aId)
+    await vaults.link(remote, bId)
+    await vaults.select(remote, aId)
+    const accounts = await manager()
+    expect(accounts.list(remote)).toEqual(
+      expect.arrayContaining([
+        { sub: aId, email: first.email },
+        { sub: bId, email: second.email },
+      ]),
+    )
+    expect((await vaults.all())[remote]?.defaultSub).toBe(aId)
+    const explicitA = await vaults.bindingFor(remote, aId)
+    expect(explicitA.sub).toBe(aId)
+    await vaults.select(remote, bId)
+    expect(vaults.isCurrentBinding(remote, explicitA)).toBe(true)
+    await accounts.removeAccount(remote, aId)
+    expect(accounts.list(remote)).toEqual([{ sub: bId, email: second.email }])
+    expect(await accounts.sessionFor(remote)).not.toBeNull()
+    expect(await accounts.sessionFor('owner/foreign')).toBeNull()
+    await expect(accounts.removeAccount('owner/foreign', bId)).rejects.toThrow()
+    const restarted = await manager()
+    expect(restarted.list(remote)).toEqual([{ sub: bId, email: second.email }])
+    expect((await vaults.all())[remote]?.defaultSub).toBe(bId)
+
+    await vaults.link(remote, aId)
+    await vaults.select(remote, aId)
+    await vaults.unlinkConnection(remote, aId)
+    expect((await vaults.all())[remote]?.defaultSub).toBeNull()
+    const c = { ...grant, sub: 'subject-c', client: { ...client, source: 'own' as const } }
+    await tokenStore.write({ b: second, c })
+    const cId = googleConnectionId(remote, client.id, c.sub)
+    await vaults.link(remote, cId)
+    expect((await vaults.all())[remote]?.accounts).toEqual([bId, cId])
+    expect((await vaults.all())[remote]?.defaultSub).toBeNull()
+  })
+
   it('migrates only explicit legacy links and never assigns an unlinked stored grant', async () => {
     await clients.write(ownClient('machine'))
     await tokenStore.write({ subject: grant })

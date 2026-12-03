@@ -12,6 +12,24 @@ import { activeRemoteAtom, readyVaultAtom } from '@/plugin-api'
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
 
+/** A complete google.status transport response, including vault membership. */
+function statusResult(value: {
+  account: { email: string } | null
+  currentSub: string | null
+  missingScopes: string[]
+  needsReconnect?: boolean
+}) {
+  return {
+    ...value,
+    needsReconnect: value.needsReconnect ?? false,
+    defaultSub: value.currentSub,
+    accounts:
+      value.account && value.currentSub
+        ? [{ ...value.account, sub: value.currentSub, missingScopes: value.missingScopes }]
+        : [],
+  }
+}
+
 const statusMock = vi.fn()
 const accountsMock = vi.fn()
 const openMock = vi.fn()
@@ -38,12 +56,15 @@ vi.mock('@/lib/trpc', () => ({
 }))
 
 function Probe() {
-  const { account, missingScopes } = useGoogleAccount()
+  const { account, missingScopes, currentSub, defaultSub, selectAccount } = useGoogleAccount()
   return (
     <>
       <span data-testid="account">
         {account === undefined ? 'unknown' : (account?.email ?? 'none')}
       </span>
+      <span data-testid="selected">{currentSub}</span>
+      <span data-testid="default">{defaultSub}</span>
+      <button onClick={() => selectAccount('b')}>Select B</button>
       <span data-testid="missing">{missingScopes.length}</span>
     </>
   )
@@ -73,11 +94,13 @@ afterEach(() => {
 })
 
 test('starts unknown, then reports the connected account', async () => {
-  statusMock.mockResolvedValue({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada@syv.ai',
+      missingScopes: [],
+    }),
+  )
 
   const { getByTestId } = await renderProbe()
 
@@ -89,7 +112,7 @@ test('starts unknown, then reports the connected account', async () => {
 
 test('a successful disconnected result is authoritative and does not retry', async () => {
   vi.useFakeTimers()
-  statusMock.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+  statusMock.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
 
   const { getByTestId } = await renderProbe()
 
@@ -102,11 +125,13 @@ test('a successful disconnected result is authoritative and does not retry', asy
 })
 
 test('recovers from a transient status failure and reveals the sidebar connection', async () => {
-  statusMock.mockRejectedValueOnce(new Error('Google is not ready yet')).mockResolvedValue({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockRejectedValueOnce(new Error('Google is not ready yet')).mockResolvedValue(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada@syv.ai',
+      missingScopes: [],
+    }),
+  )
 
   vi.useFakeTimers()
   const { getByTestId, store } = await renderProbe()
@@ -146,11 +171,13 @@ test('an exhausted read is an error and an explicit refresh starts a fresh seque
     await Promise.resolve()
   })
   expect(getByTestId('account').textContent).toBe('unknown')
-  statusMock.mockResolvedValue({
-    account: { email: 'recovered@syv.ai' },
-    currentSub: 'recovered@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'recovered@syv.ai' },
+      currentSub: 'recovered@syv.ai',
+      missingScopes: [],
+    }),
+  )
   store.set(refreshGoogleAtom)
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_250)
@@ -169,11 +196,13 @@ test('remount after cancelling a retry starts a fresh request in the same store'
   })
   expect(statusMock).toHaveBeenCalledTimes(1)
   unmount()
-  statusMock.mockResolvedValue({
-    account: { email: 'remounted@syv.ai' },
-    currentSub: 'remounted-sub',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'remounted@syv.ai' },
+      currentSub: 'remounted-sub',
+      missingScopes: [],
+    }),
+  )
   const view = await renderProbe(store, 'syv-ai/remount-test')
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_250)
@@ -203,11 +232,13 @@ test('late rejection after unmount cannot start retries', async () => {
 })
 
 test('Google account reads safely under React StrictMode', async () => {
-  statusMock.mockResolvedValue({
-    account: { email: 'strict@syv.ai' },
-    currentSub: 'strict@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'strict@syv.ai' },
+      currentSub: 'strict@syv.ai',
+      missingScopes: [],
+    }),
+  )
   const store = createStore()
   store.set(activeRemoteAtom, 'strict/remount')
   await vaultWorkflow(store).open('strict/remount')
@@ -224,16 +255,20 @@ test('Google account reads safely under React StrictMode', async () => {
 
 test('independent stores do not share a same-vault result', async () => {
   statusMock
-    .mockResolvedValueOnce({
-      account: { email: 'first@syv.ai' },
-      currentSub: 'first-sub',
-      missingScopes: [],
-    })
-    .mockResolvedValueOnce({
-      account: { email: 'second@syv.ai' },
-      currentSub: 'second-sub',
-      missingScopes: [],
-    })
+    .mockResolvedValueOnce(
+      statusResult({
+        account: { email: 'first@syv.ai' },
+        currentSub: 'first-sub',
+        missingScopes: [],
+      }),
+    )
+    .mockResolvedValueOnce(
+      statusResult({
+        account: { email: 'second@syv.ai' },
+        currentSub: 'second-sub',
+        missingScopes: [],
+      }),
+    )
   const first = await renderProbe(createStore(), 'same/remote')
   const second = await renderProbe(createStore(), 'same/remote')
   await waitFor(() =>
@@ -252,11 +287,7 @@ test('independent stores do not share a same-vault result', async () => {
 test('unmounting one store does not cancel another same-remote request', async () => {
   vi.useFakeTimers()
   let rejectFirst!: (error: Error) => void
-  let resolveSecond!: (value: {
-    account: { email: string }
-    currentSub: string | null
-    missingScopes: string[]
-  }) => void
+  let resolveSecond!: (value: ReturnType<typeof statusResult>) => void
   statusMock
     .mockImplementationOnce(
       () =>
@@ -275,11 +306,13 @@ test('unmounting one store does not cancel another same-remote request', async (
   expect(statusMock).toHaveBeenCalledTimes(2)
   first.unmount()
   await act(async () => {
-    resolveSecond({
-      account: { email: 'second@syv.ai' },
-      currentSub: 'second@syv.ai',
-      missingScopes: [],
-    })
+    resolveSecond(
+      statusResult({
+        account: { email: 'second@syv.ai' },
+        currentSub: 'second@syv.ai',
+        missingScopes: [],
+      }),
+    )
     await Promise.resolve()
   })
   expect(second.container.querySelector('[data-testid="account"]')?.textContent).toBe(
@@ -296,7 +329,7 @@ test('unmounting one of several same-store readers does not cancel the other', a
   vi.useFakeTimers()
   statusMock
     .mockRejectedValueOnce(new Error('temporary'))
-    .mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+    .mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   const store = createStore()
   store.set(activeRemoteAtom, 'same/store')
   await vaultWorkflow(store).open('same/store')
@@ -322,7 +355,7 @@ test('unmounting one of several same-store readers does not cancel the other', a
 })
 
 test('asks once, however many components read it', async () => {
-  statusMock.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+  statusMock.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   const store = createStore()
 
   const remote = 'syv-ai/shared-vault'
@@ -336,11 +369,13 @@ test('asks once, however many components read it', async () => {
 test('carries the scopes a stored grant is missing — connected is not the same as sufficient', async () => {
   // The state a widened GOOGLE_SCOPES produces: the grant still works, mail
   // still lists, and only the new calls fail.
-  statusMock.mockResolvedValue({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada-sub',
-    missingScopes: ['https://www.googleapis.com/auth/gmail.modify'],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada-sub',
+      missingScopes: ['https://www.googleapis.com/auth/gmail.modify'],
+    }),
+  )
 
   const { getByTestId } = await renderProbe()
 
@@ -350,12 +385,14 @@ test('carries the scopes a stored grant is missing — connected is not the same
 })
 
 test('retries a status failure and reveals the connected account', async () => {
-  statusMock.mockRejectedValueOnce(new Error('Google is not ready yet')).mockResolvedValue({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada-sub',
-    missingScopes: [],
-    needsReconnect: false,
-  })
+  statusMock.mockRejectedValueOnce(new Error('Google is not ready yet')).mockResolvedValue(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada-sub',
+      missingScopes: [],
+      needsReconnect: false,
+    }),
+  )
 
   vi.useFakeTimers()
   const { getByTestId } = await renderProbe()
@@ -382,18 +419,16 @@ test('unmounting cancels a pending retry', async () => {
 })
 
 test('a vault switch does not let a late prior answer overwrite the new vault', async () => {
-  let resolveOld!: (value: {
-    account: { email: string }
-    currentSub: string | null
-    missingScopes: string[]
-  }) => void
+  let resolveOld!: (value: ReturnType<typeof statusResult>) => void
   statusMock
     .mockImplementationOnce(() => new Promise((resolve) => (resolveOld = resolve)))
-    .mockResolvedValue({
-      account: { email: 'new@syv.ai' },
-      currentSub: 'new@syv.ai',
-      missingScopes: [],
-    })
+    .mockResolvedValue(
+      statusResult({
+        account: { email: 'new@syv.ai' },
+        currentSub: 'new@syv.ai',
+        missingScopes: [],
+      }),
+    )
   const store = createStore()
   const { getByTestId } = await renderProbe(store)
 
@@ -401,7 +436,13 @@ test('a vault switch does not let a late prior answer overwrite the new vault', 
   await vaultWorkflow(store).open('other/vault')
   await waitFor(() => expect(getByTestId('account').textContent).toBe('new@syv.ai'))
   await act(async () => {
-    resolveOld({ account: { email: 'old@syv.ai' }, currentSub: 'old@syv.ai', missingScopes: [] })
+    resolveOld(
+      statusResult({
+        account: { email: 'old@syv.ai' },
+        currentSub: 'old@syv.ai',
+        missingScopes: [],
+      }),
+    )
     await Promise.resolve()
   })
   expect(getByTestId('account').textContent).toBe('new@syv.ai')
@@ -409,11 +450,13 @@ test('a vault switch does not let a late prior answer overwrite the new vault', 
 
 test('the sidebar subscription preserves a connection without a React account reader', async () => {
   vi.useFakeTimers()
-  statusMock.mockResolvedValue({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada@syv.ai',
+      missingScopes: [],
+    }),
+  )
   const store = createStore()
   store.set(activeRemoteAtom, 'syv-ai/sidebar-only')
   await vaultWorkflow(store).open('syv-ai/sidebar-only')
@@ -425,7 +468,7 @@ test('the sidebar subscription preserves a connection without a React account re
   await vi.advanceTimersByTimeAsync(1_250)
   expect(store.get(googleConnectedAtom)).toBe(true)
 
-  statusMock.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+  statusMock.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   store.set(refreshGoogleAtom)
   await vi.advanceTimersByTimeAsync(1_250)
   expect(store.get(googleConnectedAtom)).toBe(false)
@@ -433,11 +476,13 @@ test('the sidebar subscription preserves a connection without a React account re
 })
 
 test('refresh failures preserve the last connected account', async () => {
-  statusMock.mockResolvedValueOnce({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValueOnce(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada@syv.ai',
+      missingScopes: [],
+    }),
+  )
   const store = createStore()
   const { getByTestId } = await renderProbe(store)
   await waitFor(() => expect(getByTestId('account').textContent).toBe('ada@syv.ai'))
@@ -456,29 +501,29 @@ test('refresh failures preserve the last connected account', async () => {
 })
 
 test('an explicit refresh prevents an older in-flight answer from winning', async () => {
-  let resolveOld!: (value: {
-    account: { email: string }
-    currentSub: string | null
-    missingScopes: string[]
-  }) => void
+  let resolveOld!: (value: ReturnType<typeof statusResult>) => void
   statusMock
     .mockImplementationOnce(() => new Promise((resolve) => (resolveOld = resolve)))
-    .mockResolvedValue({
-      account: { email: 'refreshed@syv.ai' },
-      currentSub: 'refreshed@syv.ai',
-      missingScopes: [],
-    })
+    .mockResolvedValue(
+      statusResult({
+        account: { email: 'refreshed@syv.ai' },
+        currentSub: 'refreshed@syv.ai',
+        missingScopes: [],
+      }),
+    )
   const store = createStore()
   const { getByTestId } = await renderProbe(store)
 
   store.set(refreshGoogleAtom)
   await waitFor(() => expect(getByTestId('account').textContent).toBe('refreshed@syv.ai'))
   await act(async () => {
-    resolveOld({
-      account: { email: 'stale@syv.ai' },
-      currentSub: 'stale@syv.ai',
-      missingScopes: [],
-    })
+    resolveOld(
+      statusResult({
+        account: { email: 'stale@syv.ai' },
+        currentSub: 'stale@syv.ai',
+        missingScopes: [],
+      }),
+    )
     await Promise.resolve()
   })
   expect(getByTestId('account').textContent).toBe('refreshed@syv.ai')
@@ -486,11 +531,13 @@ test('an explicit refresh prevents an older in-flight answer from winning', asyn
 
 test('switching vaults cancels a scheduled retry', async () => {
   vi.useFakeTimers()
-  statusMock.mockRejectedValueOnce(new Error('Google is not ready yet')).mockResolvedValue({
-    account: { email: 'new@syv.ai' },
-    currentSub: 'new@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockRejectedValueOnce(new Error('Google is not ready yet')).mockResolvedValue(
+    statusResult({
+      account: { email: 'new@syv.ai' },
+      currentSub: 'new@syv.ai',
+      missingScopes: [],
+    }),
+  )
   const store = createStore()
   const { getByTestId } = await renderProbe(store)
   await act(async () => {
@@ -509,7 +556,7 @@ test('switching vaults cancels a scheduled retry', async () => {
 })
 
 test('a refresh is visible to every reader: connecting lights the nav up', async () => {
-  statusMock.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+  statusMock.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   const store = createStore()
 
   const { getByTestId } = await renderProbe(store)
@@ -517,17 +564,19 @@ test('a refresh is visible to every reader: connecting lights the nav up', async
   expect(store.get(googleConnectedAtom)).toBe(false)
 
   // What the Connections section does after a successful connect.
-  statusMock.mockResolvedValue({
-    account: { email: 'ada@syv.ai' },
-    currentSub: 'ada@syv.ai',
-    missingScopes: [],
-  })
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'ada@syv.ai' },
+      currentSub: 'ada@syv.ai',
+      missingScopes: [],
+    }),
+  )
   store.set(refreshGoogleAtom)
 
   await waitFor(() => expect(getByTestId('account').textContent).toBe('ada@syv.ai'))
   expect(store.get(googleConnectedAtom)).toBe(true)
 
-  statusMock.mockResolvedValue({ account: null, currentSub: null, missingScopes: [] })
+  statusMock.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   store.set(refreshGoogleAtom)
   await waitFor(() => expect(getByTestId('account').textContent).toBe('none'))
   expect(store.get(googleConnectedAtom)).toBe(false)
@@ -555,11 +604,13 @@ test('observes stored Google account when deferred vault opening completes after
     return Promise.resolve(value)
   }
   statusMock.mockImplementation(() =>
-    read({
-      account: { email: 'stored@example.test' },
-      currentSub: 'stored-sub',
-      missingScopes: [],
-    }),
+    read(
+      statusResult({
+        account: { email: 'stored@example.test' },
+        currentSub: 'stored-sub',
+        missingScopes: [],
+      }),
+    ),
   )
   accountsMock.mockImplementation(() =>
     read({ accounts: [{ sub: 'stored', email: 'stored@example.test' }], current: 'stored' }),
@@ -598,7 +649,9 @@ test.each(['switch back', 'reopen'] as const)(
     const remote = 'owner/a'
     const view = await renderProbe(store, remote)
     if (transition === 'switch back') {
-      statusMock.mockResolvedValueOnce({ account: null, currentSub: null, missingScopes: [] })
+      statusMock.mockResolvedValueOnce(
+        statusResult({ account: null, currentSub: null, missingScopes: [] }),
+      )
       act(() => store.set(activeRemoteAtom, 'owner/b'))
       await act(async () => {
         await vaultWorkflow(store).open('owner/b')
@@ -615,21 +668,59 @@ test.each(['switch back', 'reopen'] as const)(
       await vaultWorkflow(store).open(remote)
     })
     await act(async () => {
-      finishOld({
-        account: { email: 'stale@example.test' },
-        currentSub: 'stale-sub',
-        missingScopes: [],
-      })
+      finishOld(
+        statusResult({
+          account: { email: 'stale@example.test' },
+          currentSub: 'stale-sub',
+          missingScopes: [],
+        }),
+      )
     })
     expect(view.getByTestId('account').textContent).toBe('unknown')
     expect(store.get(googleConnectedAtom)).toBe(false)
     await act(async () => {
-      finishNew({
-        account: { email: 'current@example.test' },
-        currentSub: 'current-sub',
-        missingScopes: [],
-      })
+      finishNew(
+        statusResult({
+          account: { email: 'current@example.test' },
+          currentSub: 'current-sub',
+          missingScopes: [],
+        }),
+      )
     })
     expect(view.getByTestId('account').textContent).toBe('current@example.test')
   },
 )
+
+test('shared selection survives additive consent and default changes; removal stays unavailable', async () => {
+  const a = { sub: 'a', email: 'a@example.test', missingScopes: [] }
+  const b = { sub: 'b', email: 'b@example.test', missingScopes: ['calendar'] }
+  const response = (
+    accounts: Array<{ sub: string; email: string; missingScopes: string[] }>,
+    defaultSub: string | null,
+  ) => ({
+    accounts,
+    defaultSub,
+    currentSub: defaultSub,
+    account: accounts.find((account) => account.sub === defaultSub) ?? null,
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  statusMock.mockResolvedValue(response([a], 'a'))
+  const view = await renderProbe()
+  await waitFor(() => expect(view.getByTestId('selected')).toHaveTextContent('a'))
+  for (const defaultSub of ['a', 'b']) {
+    statusMock.mockResolvedValue(response([a, b], defaultSub))
+    act(() => view.store.set(refreshGoogleAtom))
+    await waitFor(() => expect(view.getByTestId('default')).toHaveTextContent(defaultSub))
+    expect(view.getByTestId('account')).toHaveTextContent(a.email)
+  }
+  statusMock.mockResolvedValue(response([b], 'b'))
+  act(() => view.store.set(refreshGoogleAtom))
+  await waitFor(() => expect(view.getByTestId('account')).toHaveTextContent('none'))
+  expect(view.getByTestId('selected')).toHaveTextContent('a')
+  expect(view.store.get(googleConnectedAtom)).toBe(false)
+  act(() => view.getByText('Select B').click())
+  expect(view.getByTestId('account')).toHaveTextContent(b.email)
+  expect(view.getByTestId('missing')).toHaveTextContent('1')
+  expect(view.store.get(googleConnectedAtom)).toBe(true)
+})

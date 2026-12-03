@@ -97,11 +97,20 @@ function rig({
   const registry = createCapabilityRegistry()
   const capabilities = googleCapabilities({
     accounts: {
-      sessionFor: async () => (googleData === null ? null : accountSession),
-      bindingFor: async (remote: string) => {
+      sessionFor: async (_remote: string, expectedAccountSub?: string) =>
+        googleData === null ||
+        (expectedAccountSub !== undefined && expectedAccountSub !== accountSession.accountSub)
+          ? null
+          : accountSession,
+      bindingFor: async (remote: string, expectedAccountSub?: string) => {
         const session = await (
-          accounts.sessionFor ?? (async () => (googleData === null ? null : accountSession))
-        )(remote)
+          accounts.sessionFor ??
+          (async (_remote: string, expected?: string) =>
+            googleData === null ||
+            (expected !== undefined && expected !== accountSession.accountSub)
+              ? null
+              : accountSession)
+        )(remote, expectedAccountSub)
         return session === null ? null : { session, revision: 'binding-1', isCurrent: () => true }
       },
       ...accounts,
@@ -1204,12 +1213,22 @@ describe('accounts per vault', () => {
         remote,
         state: sub === undefined ? 'not-connected' : 'needs-reconnect',
         account: null,
+        accounts: [],
+        defaultSub: null,
         client,
       }
     }
     return {
       remote,
       state: sub === 'sub-1' ? 'missing-scope' : 'connected',
+      accounts: [
+        {
+          sub,
+          email: sub === 'sub-1' ? 'ada@syv.ai' : 'work@syv.ai',
+          missingScopes: sub === 'sub-1' ? ['gmail.modify'] : [],
+        },
+      ],
+      defaultSub: sub,
       account: {
         sub,
         email: sub === 'sub-1' ? 'ada@syv.ai' : 'work@syv.ai',
@@ -1303,6 +1322,8 @@ describe('accounts per vault', () => {
       current: null,
     })
     expect(await call('status', undefined, 'ada-holm/notes')).toEqual({
+      accounts: [],
+      defaultSub: null,
       account: null,
       currentSub: null,
       missingScopes: [],

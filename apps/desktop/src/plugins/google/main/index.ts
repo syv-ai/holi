@@ -150,8 +150,10 @@ export const googleMain: MainPlugin = {
       void ownerPromise.catch(() => owners.delete(ctx.userData))
     }
     const { accounts, dataForSession, mailInvitations, mailAttention } = await ownerPromise
-    const legacy = accounts.legacyConnection(ctx.remote)
-    if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
+    for (const connection of accounts.list(ctx.remote)) {
+      const legacy = accounts.legacyConnection(ctx.remote, connection.sub)
+      if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
+    }
 
     /**
      * Keep a removed account's cache off the disk. On `onChange` rather than

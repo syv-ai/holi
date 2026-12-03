@@ -212,10 +212,12 @@ export function MailShell({
   if (remote !== null && account === undefined)
     return <MailAccountPending readError={readError} onRetry={refresh} className={className} />
 
+  const mailAccount = account === null ? null : currentSub
+
   return (
     <MailAccountShell
-      key={currentSub ?? 'disconnected'}
-      account={currentSub}
+      key={mailAccount ?? 'disconnected'}
+      account={mailAccount}
       className={className}
       visible={visible}
       catchUp={catchUpControl}
@@ -407,7 +409,7 @@ function MailAccountShell({
       const expectedRemote = remote
       const expectedAccount = currentSub
       void mail
-        .call((r) => googleCap.drafts(r))
+        .call((r) => googleCap.drafts(r, { expectedAccountSub: currentSub ?? undefined }))
         .then((drafts) => {
           if (
             request !== continueRef.current ||

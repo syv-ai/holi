@@ -96,7 +96,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
       assertBinding()
     }
   },
-  drafts: () => draftsMock(),
+  drafts: (p) => draftsMock(p),
   saveDraft: (p) => saveDraftMock(p),
   draftBody: (p) => draftBodyMock(p),
   discardDraft: () => undefined,
@@ -260,6 +260,16 @@ beforeEach(async () => {
     account:
       accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
     currentSub: accountSub || null,
+    defaultSub: accountSub || null,
+    accounts: accountSub
+      ? [
+          {
+            sub: accountSub,
+            email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test',
+            missingScopes: [],
+          },
+        ]
+      : [],
     missingScopes: [],
     needsReconnect: false,
   }))
@@ -357,6 +367,70 @@ test('retained mail saves before disconnecting this vault and keeps the draft on
   expect(saveDraftMock.mock.calls.at(-1)![0]).toMatchObject({ mail: { subject: 'still here' } })
   expect(await screen.findByRole('button', { name: 'Google account' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
+})
+
+test('removed selection cannot read the surviving default account through Drafts or address lookup', async () => {
+  const user = userEvent.setup()
+  const members = [
+    { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+    { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+  ]
+  statusMock.mockImplementation(() => ({
+    account: members[0],
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: members,
+    missingScopes: [],
+    needsReconnect: false,
+  }))
+  const contacts = vi.spyOn(google, 'contacts')
+  const sendAs = vi.spyOn(google, 'sendAs')
+  try {
+    render(<MailShell />)
+    await screen.findByRole('list', { name: 'Inbox' })
+    await screen.findByRole('button', { name: 'Google account ada@syv.ai' })
+    accountSub = 'b'
+    statusMock.mockResolvedValue({
+      account: members[1],
+      currentSub: 'b',
+      defaultSub: 'b',
+      accounts: members,
+      missingScopes: [],
+      needsReconnect: false,
+    })
+    await act(async () => getDefaultStore().set(refreshGoogleAtom))
+    expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeInTheDocument()
+    contacts.mockClear()
+    sendAs.mockClear()
+    statusMock.mockResolvedValue({
+      account: members[1],
+      currentSub: 'b',
+      defaultSub: 'b',
+      accounts: [members[1]],
+      missingScopes: [],
+      needsReconnect: false,
+    })
+    draftsMock.mockResolvedValue([
+      {
+        draftId: 'b-private',
+        threadId: null,
+        date: '2026-08-04',
+        to: [],
+        subject: 'B private draft',
+      },
+    ])
+    await act(async () => getDefaultStore().set(refreshGoogleAtom))
+    await screen.findByRole('button', { name: 'Google account' })
+    await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+    expect(screen.queryByText('B private draft')).not.toBeInTheDocument()
+    expect(draftsMock).not.toHaveBeenCalled()
+    expect(contacts).not.toHaveBeenCalled()
+    expect(sendAs).not.toHaveBeenCalled()
+  } finally {
+    contacts.mockRestore()
+    sendAs.mockRestore()
+  }
 })
 
 test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
@@ -520,8 +594,8 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
 
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
 
-  expect(threadMock).toHaveBeenCalledWith({ id: 't1' })
-  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false })
+  expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
+  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
 
   // Only the last message is open; its HTML lives in a frame, not the app.
@@ -550,6 +624,7 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   saveAttachmentMock.mockResolvedValueOnce({ path: 'attachments/q2.local.xlsx' })
   await user.click(attachment)
   expect(saveAttachmentMock).toHaveBeenCalledWith({
+    expectedAccountSub: 'a',
     messageId: 'm2',
     index: 0,
     filename: 'q2.xlsx',
@@ -1274,6 +1349,8 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
       finishStatus({
         account: { email: 'ada@syv.ai' },
         currentSub: 'a',
+        defaultSub: 'a',
+        accounts: [{ sub: 'a', email: 'ada@syv.ai', missingScopes: [] }],
         missingScopes: [],
         needsReconnect: false,
       }),
@@ -1848,7 +1925,7 @@ test('archive takes the thread out at once and offers Undo', async () => {
 
   await user.click(await screen.findByRole('button', { name: 'Archive thread' }))
 
-  expect(archiveMock).toHaveBeenCalledWith({ id: 't1' })
+  expect(archiveMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
   await waitFor(() => expect(screen.queryByText('Q2 budget', { selector: 'p' })).toBeNull())
   await waitFor(() =>
     expect(toastMock).toHaveBeenCalledWith(
@@ -2180,7 +2257,7 @@ test('a deferred Continue draft is ignored after the selected thread changes', a
   ])
 
   await screen.findByRole('heading', { name: 'Q2 budget' })
-  expect(threadMock).toHaveBeenCalledWith({ id: 't2' })
+  expect(threadMock).toHaveBeenCalledWith({ id: 't2', expectedAccountSub: 'a' })
   expect(screen.queryByText('New message')).toBeNull()
   expect(screen.queryByRole('textbox', { name: 'Subject' })).toBeNull()
 })
@@ -2241,7 +2318,9 @@ test('thread navigation waits for the latest content save', async () => {
   await waitFor(() => expect(saveDraftMock).toHaveBeenCalledTimes(2))
   expect(saveDraftMock.mock.calls[1]![0]).toMatchObject({ mail: { subject: 'first-latest' } })
   finishSave?.({ id: 'd-new' })
-  await waitFor(() => expect(threadMock).toHaveBeenCalledWith({ id: 't1' }))
+  await waitFor(() =>
+    expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' }),
+  )
   expect(screen.queryByRole('textbox', { name: 'Subject' })).toBeNull()
 })
 
@@ -2285,8 +2364,8 @@ test('the mail row itself still opens with keyboard activation', async () => {
   await user.keyboard('{Enter}')
 
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
-  expect(threadMock).toHaveBeenCalledWith({ id: 't1' })
-  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false })
+  expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
+  expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
 })
 
 test('renders all configured marker symbols in the app-shell list', async () => {

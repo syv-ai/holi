@@ -40,7 +40,14 @@ Range.prototype.getClientRects ??= () =>
 
 /** Google's capabilities, by name, through the UI door. */
 const google: Record<string, (params: unknown) => unknown> = {
-  'google.status': () => ({ account: { email: 'ada@syv.ai' }, missingScopes: [] }),
+  'google.status': () => ({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'sub-1',
+    defaultSub: 'sub-1',
+    accounts: [{ sub: 'sub-1', email: 'ada@syv.ai', missingScopes: [] }],
+    needsReconnect: false,
+    missingScopes: [],
+  }),
   'google.accounts': () => ({
     accounts: [{ sub: 'sub-1', email: 'ada@syv.ai' }],
     current: 'sub-1',
