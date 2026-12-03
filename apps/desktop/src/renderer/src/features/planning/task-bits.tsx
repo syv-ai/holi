@@ -55,8 +55,6 @@ const PRIORITY_VARIANT: Record<Priority, ComponentProps<typeof Badge>['variant']
   low: 'secondary',
 }
 
-type BadgeSize = ComponentProps<typeof Badge>['size']
-
 export function PriorityBadge({ priority }: { priority: Priority }) {
   return (
     <Badge variant={PRIORITY_VARIANT[priority]}>
@@ -116,11 +114,11 @@ function tagHue(tag: string): (typeof TAG_HUES)[number] {
   return TAG_HUES[hash % TAG_HUES.length]!
 }
 
-export function TagBadges({ tags, size }: { tags: readonly string[]; size?: BadgeSize }) {
+export function TagBadges({ tags }: { tags: readonly string[] }) {
   return (
     <>
       {tags.map((tag) => (
-        <Badge key={tag} size={size} hue={tagHue(tag)}>
+        <Badge key={tag} hue={tagHue(tag)}>
           {tag}
         </Badge>
       ))}
