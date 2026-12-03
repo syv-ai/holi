@@ -1,6 +1,4 @@
-@import url('https://raw.githubusercontent.com/syv-ai/holi/d8fa8782f37c92f7e7b8b5b97bb7deb0e135ae68/apps/desktop/scripts/fixtures/mdx-external/nested.css');
-
-/* Inert cross-origin authorization fixture. */
-.cross-origin-fixture {
-  color: inherit;
-}
+/* Frozen public CSS/image bytes use a second origin; fonts stay on the CDN
+   because GitHub Raw declares WOFF2 as unsupported application/octet-stream. */
+@import url('https://raw.githubusercontent.com/syv-ai/holi/d8fa8782f37c92f7e7b8b5b97bb7deb0e135ae68/apps/desktop/scripts/fixtures/mdx-external/child.css');
+@import './nested.css';
