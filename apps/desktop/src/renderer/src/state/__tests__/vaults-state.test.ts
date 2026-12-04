@@ -1177,4 +1177,28 @@ describe('a failed open, with another on its way', () => {
     expect(store.get(vaultOpenFailureAtom)?.message).toBe('locked')
     unregister()
   })
+
+  it('stays hidden while the newer open of another vault is in main', async () => {
+    const entered = deferred<void>()
+    const inMain = deferred<VaultSnapshot>()
+    let attempts = 0
+    holi = installFakeHoli(async (op) => {
+      if (op.path !== 'vaults.open') return undefined
+      attempts += 1
+      if (attempts === 1) throw new Error('locked')
+      entered.resolve()
+      return inMain.promise
+    })
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    await expect(store.set(openVaultAtom, 'syv-ai/alpha')).rejects.toThrow('locked')
+
+    const newer = store.set(openVaultAtom, 'syv-ai/beta')
+    await entered.promise
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+
+    inMain.reject(new Error('no clone'))
+    await expect(newer).rejects.toThrow('no clone')
+    expect(store.get(vaultOpenFailureAtom)?.message).toBe('locked')
+  })
 })

@@ -228,9 +228,9 @@ export const vaultNavigationKeyAtom = atom(
 
 const openFailureAtom = atom<{ revision: number; remote: string; message: string } | null>(null)
 
-/** The latest open request while it is still saving buffers, before it asks
- *  main. */
-const savingRequestAtom = atom<number | null>(null)
+/** The latest `openVaultAtom` request until it settles, saving buffers or
+ *  waiting on main. */
+const openingRequestAtom = atom<number | null>(null)
 
 /** Why the selected vault is not open: the open that was to ready it failed.
  *  Null while a newer open is on its way (a Retry then would take its place), after
@@ -240,7 +240,7 @@ export const vaultOpenFailureAtom = atom((get) => {
   return failure !== null &&
     failure.revision === get(activeRemoteRevisionAtom) &&
     get(openedRemoteAtom) === null &&
-    get(savingRequestAtom) !== get(openRequestAtom)
+    get(openingRequestAtom) !== get(openRequestAtom)
     ? { remote: failure.remote, message: failure.message }
     : null
 })
@@ -310,6 +310,26 @@ export const openVaultAtom = atom(
     set,
     target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number },
   ): Promise<boolean> => {
+    // The run claims its request number before its first await, so it is
+    // read straight after it starts.
+    const run = set(openVaultRunAtom, target)
+    const request = get(openRequestAtom)
+    set(openingRequestAtom, request)
+    try {
+      return await run
+    } finally {
+      if (get(openingRequestAtom) === request) set(openingRequestAtom, null)
+    }
+  },
+)
+
+const openVaultRunAtom = atom(
+  null,
+  async (
+    get,
+    set,
+    target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number },
+  ): Promise<boolean> => {
     const remote = typeof target === 'string' ? target : target.remote
     const documentIntentId = typeof target === 'string' ? undefined : target.documentIntentId
     const navigationEpoch = typeof target === 'string' ? undefined : target.navigationEpoch
@@ -322,12 +342,7 @@ export const openVaultAtom = atom(
     // still mounted: what was typed goes into the vault it was typed in before
     // changing the display. A switch from the vault menu flushed already
     // (`switchVaultAtom`), and this finds nothing left to write.
-    set(savingRequestAtom, request)
-    try {
-      await flushAllBuffers()
-    } finally {
-      if (get(savingRequestAtom) === request) set(savingRequestAtom, null)
-    }
+    await flushAllBuffers()
     // A newer selection or open request owns the main-process transition now.
     // Do not switch the renderer or clear per-vault state for a stale request.
     if (
