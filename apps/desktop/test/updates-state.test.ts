@@ -150,9 +150,7 @@ describe('parseUpdatePrefs', () => {
 })
 
 describe('defaultUpdateChannel', () => {
-  it('is stable on macOS and Linux, and dev on Windows', () => {
-    expect(defaultUpdateChannel('darwin')).toBe('stable')
-    expect(defaultUpdateChannel('linux')).toBe('stable')
-    expect(defaultUpdateChannel('win32')).toBe('dev')
+  it('defaults to stable', () => {
+    expect(defaultUpdateChannel()).toBe('stable')
   })
 })

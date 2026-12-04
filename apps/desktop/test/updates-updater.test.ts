@@ -736,7 +736,7 @@ describe('updater default channel', () => {
   })
 
   it.each([
-    ['win32', 'dev', 'dev'],
+    ['win32', 'stable', 'latest'],
     ['darwin', 'stable', 'latest'],
     ['linux', 'stable', 'latest'],
   ] as const)(
@@ -752,13 +752,13 @@ describe('updater default channel', () => {
     },
   )
 
-  it('keeps a chosen channel over the default on every platform', async () => {
+  it('keeps an explicit dev choice over the stable Windows default', async () => {
     onPlatform('win32')
-    mocks.read.mockResolvedValue({ enabled: true, channel: 'stable' })
+    mocks.read.mockResolvedValue({ enabled: true, channel: 'dev' })
     const updater = create()
     await tick()
-    expect(updater.status().channel).toBe('stable')
-    expect(mocks.updater.channel).toBe('latest')
+    expect(updater.status().channel).toBe('dev')
+    expect(mocks.updater.channel).toBe('dev')
     updater.dispose()
   })
 

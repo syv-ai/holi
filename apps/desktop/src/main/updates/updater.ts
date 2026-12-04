@@ -168,7 +168,7 @@ export function createUpdater(deps: {
 
   const initialization = prefs.read().then(
     ({ enabled, channel: chosen }) => {
-      const channel = chosen ?? defaultUpdateChannel(process.platform)
+      const channel = chosen ?? defaultUpdateChannel()
       status = { ...status, enabled, channel }
       autoUpdater.channel = channel === 'dev' ? 'dev' : 'latest'
       autoUpdater.allowPrerelease = channel === 'dev'
