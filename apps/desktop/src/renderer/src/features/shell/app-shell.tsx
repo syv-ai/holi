@@ -60,6 +60,8 @@ import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
   openedRemoteAtom,
+  retryVaultOpenAtom,
+  vaultOpenFailureAtom,
   snapshotAtom,
   snapshotLoadedAtom,
   vaultNavigationKeyAtom,
@@ -88,6 +90,7 @@ import { SplitView, type MemberSlot } from './split-view'
 import { isLauncherSurfaceKey, useRetainedSurfaces } from './retained-surfaces'
 import { isCoreTextFilePath } from '@/features/files/file-view'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ErrorState } from '@/composites/empty-state'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { claimsAtom } from '@/state/plugins'
@@ -122,6 +125,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     revealRequest.remote === remote &&
     revealRequest.navigation === navigationKey
   const openedRemote = useAtomValue(openedRemoteAtom)
+  const openFailure = useAtomValue(vaultOpenFailureAtom)
+  const retryVaultOpen = useSetAtom(retryVaultOpenAtom)
   const settings = useAtomValue(vaultSettingsAtom)
   const loadSettings = useSetAtom(loadVaultSettingsAtom)
   const store = useStore()
@@ -496,7 +501,13 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               settings?.remote === remote
             }
             fallback={
-              settingsReadFailed === remote && remote !== null ? (
+              openFailure !== null ? (
+                <ErrorState
+                  title={`Could not open ${openFailure.remote}`}
+                  message={openFailure.message}
+                  onRetry={() => void retryVaultOpen()}
+                />
+              ) : settingsReadFailed === remote && remote !== null ? (
                 <Alert variant="destructive">
                   <AlertTitle>Could not load this vault's settings</AlertTitle>
                   <AlertDescription>
