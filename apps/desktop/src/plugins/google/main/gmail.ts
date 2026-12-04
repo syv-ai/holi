@@ -111,6 +111,8 @@ export interface MailThreadSummary {
   automated: boolean
   /** MIME evidence could not be fully checked; this is not proof of a human sender. */
   automationUnknown?: boolean
+  /** The summary uses metadata only; label names and invitation evidence are pending. */
+  detailsPending?: boolean
   /** Whether a real incoming message is later than the latest real sent reply. */
   needsReply: boolean
 }
@@ -582,10 +584,17 @@ export async function summarizeThreadMetadata(
   api: GoogleApi,
   rows: ThreadMetadata[],
   knownAddresses?: string[],
-  options: { strictLabels?: boolean } = {},
+  options: { strictLabels?: boolean; basic?: boolean } = {},
 ): Promise<MailThreadSummary[]> {
   const readable = rows.filter((row) => row.kind === 'readable')
   if (readable.length === 0) return []
+  if (options.basic)
+    return readable.map((thread) => ({
+      ...summarize(thread, new Map(), undefined),
+      automationUnknown: true,
+      detailsPending: true,
+      hasInvite: false,
+    }))
   const names = options.strictLabels ? await fetchLabelNamesStrict(api) : await fetchLabelNames(api)
   return projectThreadRows(api, readable, names, knownAddresses)
 }

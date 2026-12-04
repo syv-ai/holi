@@ -16,6 +16,7 @@ import {
   fetchMailCounts,
   htmlToText,
   listThreads,
+  summarizeThreadMetadata,
   messageUrl,
   readThread,
   setThreadRead,
@@ -1271,6 +1272,26 @@ describe('listThreads', () => {
     const { api } = gmail([{ id: 't1' }], { t1: filed }, [])
 
     expect((await listThreads(api)).threads[0]!.labels).toEqual([])
+  })
+
+  it('returns basic metadata summaries without optional Gmail requests', async () => {
+    const { api, seen } = gmail([], {}, USER_LABELS)
+    const summaries = await summarizeThreadMetadata(
+      api,
+      [{ id: 't1', kind: 'readable', messages: filed.messages as never }],
+      undefined,
+      { basic: true },
+    )
+
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]).toMatchObject({
+      id: 't1',
+      labels: [],
+      automationUnknown: true,
+      detailsPending: true,
+      hasInvite: false,
+    })
+    expect(seen).toEqual([])
   })
 
   it('asks Gmail for the label names once, not once per thread', async () => {
