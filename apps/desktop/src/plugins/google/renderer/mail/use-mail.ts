@@ -119,6 +119,7 @@ export function useMail(account: string | null, visible = true) {
     drafts: showsDrafts,
     supported: !searching && !showsDrafts,
     params,
+    visibleRowCount,
     watchNotFound: threadReader.watchNotFound,
   })
   const {
