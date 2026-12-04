@@ -228,6 +228,202 @@ describe('Google calendar reminder receipts', () => {
     expect(notice).toHaveBeenCalledTimes(2)
   })
 
+  it('drops reminders that expire during a delayed fetch for both vaults sharing a subject', async () => {
+    const root = await tempDir()
+    const notice = vi.fn()
+    const fireAt = new Date('2026-02-01T10:00:00Z').getTime()
+    let at = new Date(fireAt - 4 * 60_000 - 59_000)
+    let calls = 0
+    const vaults = [
+      { remote: 'a/one', root: '/one' },
+      { remote: 'a/two', root: '/two' },
+    ]
+    const receipts = createCalendarReminderReceipts(root)
+    const handle = startCalendarReminders({
+      ctx: { vaults: async () => vaults, notify: notice, openExternal: vi.fn() },
+      accounts: {
+        list: () => [{ sub: 'c' }],
+        bindingFor: async () => ({
+          session: { googleSubject: 'shared' },
+          revision: '1',
+          isCurrent: () => true,
+        }),
+        onChange: () => () => {},
+      } as never,
+      readSettings: async () => ({ calendars: {} }),
+      dataForSession: () =>
+        ({
+          fetchAgenda: async () => {
+            if (++calls === 1) at = new Date(fireAt + 5 * 60_000 + 1_000)
+            return [event({ start: new Date(fireAt).toISOString() })]
+          },
+        }) as never,
+      receipts,
+      now: () => at,
+      setInterval: () => 1 as never,
+      clearInterval: () => {},
+    })
+    await handle.refresh()
+    await handle.close()
+    expect(notice).not.toHaveBeenCalled()
+    expect(
+      await receipts.claim(
+        JSON.stringify(['shared', 'cal', 'event-1', new Date(fireAt).toISOString(), 0]),
+        fireAt + 5 * 60_000,
+        fireAt,
+      ),
+    ).toBe(true)
+  })
+
+  it('deduplicates a shared subject across vaults, refreshes, and runtime restarts', async () => {
+    const root = await tempDir()
+    const notice = vi.fn()
+    const vaults = [
+      { remote: 'a/one', root: '/one' },
+      { remote: 'a/two', root: '/two' },
+    ]
+    const receipts = createCalendarReminderReceipts(root)
+    const start = () =>
+      startCalendarReminders({
+        ctx: { vaults: async () => vaults, notify: notice, openExternal: vi.fn() },
+        accounts: {
+          list: () => [{ sub: 'c' }],
+          bindingFor: async () => ({
+            session: { googleSubject: 'same-person' },
+            revision: '1',
+            isCurrent: () => true,
+          }),
+          onChange: () => () => {},
+        } as never,
+        readSettings: async () => ({ calendars: {} }),
+        dataForSession: () => ({ fetchAgenda: async () => [event()] }) as never,
+        receipts,
+        now: () => new Date(60_000),
+        setInterval: () => 1 as never,
+        clearInterval: () => {},
+      })
+    const first = start()
+    await first.refresh()
+    await first.refresh()
+    await first.close()
+    expect(notice).toHaveBeenCalledTimes(1)
+    const restarted = start()
+    await restarted.refresh()
+    await restarted.close()
+    expect(notice).toHaveBeenCalledTimes(1)
+  })
+
+  it('filters explicit overrides and accepts the maximum reminder offset', async () => {
+    const root = await tempDir()
+    const notice = vi.fn()
+    const events = [
+      event({
+        id: 'valid-one-minute',
+        title: 'One minute',
+        start: new Date(120_000).toISOString(),
+        reminders: {
+          useDefault: false,
+          overrides: [0, 1, 1, -1, 40_321, 1.5]
+            .map((minutes) => ({ method: 'popup' as const, minutes }))
+            .concat([{ method: 'email' as const, minutes: 1 }]),
+        },
+      }),
+      event({
+        id: 'disabled',
+        title: 'Disabled',
+        start: new Date(120_000).toISOString(),
+        reminders: { useDefault: false, overrides: [] },
+      }),
+      event({
+        id: 'maximum',
+        title: 'Maximum',
+        start: new Date(40_320 * 60_000).toISOString(),
+        reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 40_320 }] },
+      }),
+      event({ id: 'too-old', title: 'Too old', start: new Date(-6 * 60_000).toISOString() }),
+    ]
+    const handle = startCalendarReminders({
+      ctx: {
+        vaults: async () => [{ remote: 'a/b', root: '/v' }],
+        notify: notice,
+        openExternal: vi.fn(),
+      },
+      accounts: {
+        list: () => [{ sub: 'c' }],
+        bindingFor: async () => ({
+          session: { googleSubject: 's' },
+          revision: '1',
+          isCurrent: () => true,
+        }),
+        onChange: () => () => {},
+      } as never,
+      readSettings: async () => ({ calendars: {} }),
+      dataForSession: () => ({ fetchAgenda: async () => events }) as never,
+      receipts: createCalendarReminderReceipts(root),
+      now: () => new Date(60_000),
+      setInterval: () => 1 as never,
+      clearInterval: () => {},
+    })
+    await handle.refresh()
+    await handle.close()
+    expect(notice.mock.calls.map(([item]) => item.title)).toEqual(['One minute', 'Maximum'])
+  })
+
+  it('resolves all-day midnight across DST and skips missing or invalid zones', async () => {
+    const root = await tempDir()
+    const notice = vi.fn()
+    const handle = startCalendarReminders({
+      ctx: {
+        vaults: async () => [{ remote: 'a/b', root: '/v' }],
+        notify: notice,
+        openExternal: vi.fn(),
+      },
+      accounts: {
+        list: () => [{ sub: 'c' }],
+        bindingFor: async () => ({
+          session: { googleSubject: 's' },
+          revision: '1',
+          isCurrent: () => true,
+        }),
+        onChange: () => () => {},
+      } as never,
+      readSettings: async () => ({ calendars: {} }),
+      dataForSession: () =>
+        ({
+          fetchAgenda: async () => [
+            event({
+              id: 'dst',
+              title: 'DST midnight',
+              start: '2026-03-09',
+              allDay: true,
+              calendarTimeZone: 'America/New_York',
+            }),
+            event({
+              id: 'no-zone',
+              title: 'No zone',
+              start: '2026-03-09',
+              allDay: true,
+              calendarTimeZone: undefined,
+            }),
+            event({
+              id: 'bad-zone',
+              title: 'Bad zone',
+              start: '2026-03-09',
+              allDay: true,
+              calendarTimeZone: 'Not/A_Zone',
+            }),
+          ],
+        }) as never,
+      receipts: createCalendarReminderReceipts(root),
+      now: () => new Date('2026-03-09T04:00:00Z'),
+      setInterval: () => 1 as never,
+      clearInterval: () => {},
+    })
+    await handle.refresh()
+    await handle.close()
+    expect(notice.mock.calls.map(([item]) => item.title)).toEqual(['DST midnight'])
+  })
+
   it('deduplicates across refreshes and refuses delivery after shutdown', async () => {
     const root = await tempDir()
     const notice = vi.fn()
