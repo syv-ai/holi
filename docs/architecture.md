@@ -356,8 +356,8 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
 `pnpm dev` runs the app and `pnpm --filter @holi/desktop build` builds it with electron-vite.
 `pnpm --filter @holi/desktop package:mac` packages it with electron-builder
 (`apps/desktop/electron-builder.yml`); CI publishes a signed, notarized build as a GitHub release
-whenever the version changes, and the installed app updates itself from there
-([updates](features/updates.md)). There is no Docker, database or compose file.
+whenever the version changes for macOS, Linux and Windows, and the installed app updates itself
+from there ([updates](features/updates.md)). There is no Docker, database or compose file.
 
 Every structural rule is a tool, and `.github/workflows/ci.yml` runs them all on each push and
 pull request: `pnpm typecheck`, `pnpm lint` (layers, styling, motion, the plugin seam), `pnpm knip`,

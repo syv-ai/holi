@@ -1,7 +1,7 @@
 # Updates
 
-Holi updates itself. CI builds a signed, notarized macOS app and an x64 Linux deb and AppImage from
-`main` (and an unsigned x64 Windows installer, as a dev prerelease only) and publishes them as a GitHub release of `syv-ai/holi`; the installed app finds it there, downloads it in the background, and
+Holi updates itself. CI builds a signed, notarized macOS app, an x64 Linux deb and AppImage, and an
+unsigned x64 Windows installer from `main`, and publishes them as a GitHub release of `syv-ai/holi`; the installed app finds it there, downloads it in the background, and
 installs it when Holi next quits. There is no update server: the release is the feed, and its notes
 are the release notes. A release's newer skills and hooks are offered to each vault, or brought in
 on open by a vault that asks for that.
@@ -10,9 +10,10 @@ on open by a vault that asks for that.
 
 **Shipping stable is bumping the version.** On each `main` push, `.github/workflows/release.yml`
 checks the version in `apps/desktop/package.json`. If `v<version>` has no tag, it builds arm64
-macOS and x64 Linux with `electron-builder` (`apps/desktop/electron-builder.yml`) and publishes,
-once both have built, the dmg, zip, blockmaps and `latest-mac.yml` with the deb, AppImage and
-`latest-linux.yml`. Existing tags skip stable publication; concurrent builds cannot
+macOS, x64 Linux and x64 Windows with `electron-builder` (`apps/desktop/electron-builder.yml`) and
+publishes once all three have built. Stable assets include the macOS dmg, zip, blockmaps and
+`latest-mac.yml`, the Linux deb, AppImage and `latest-linux.yml`, and the Windows NSIS `.exe`,
+`.exe.blockmap` and `latest.yml`. Existing tags skip stable publication; concurrent builds cannot
 overwrite its assets. Every push keeps its own CI run.
 
 **Every `main` commit also gets a dev prerelease**, `<next patch>-dev.<run number>`, built by the
@@ -53,16 +54,15 @@ checks only files marked as downloaded from the web, so an install that skips th
 without the mark: download the release asset in PowerShell with `Invoke-WebRequest` or with
 `curl.exe`, or tick **Unblock** in the file's Properties after a browser download. Windows 11
 Smart App Control, where it is turned on, blocks unsigned apps outright instead of warning. Like Linux, the
-updater checks the download against the sha512 in the feed file. Windows has only dev builds for
-now: `build-prerelease-win` adds the `.exe`, its `.blockmap` (so the next update downloads only what
-changed) and `dev.yml` to the prerelease, after the mac job created it and with nothing waiting on
-it. electron-updater names a Windows feed after the channel with no platform suffix, so `dev.yml`
-does not collide with `dev-mac.yml` and `dev-linux.yml`. There is no stable Windows feed, so an
-install that never chose a channel follows the dev channel (`defaultUpdateChannel`,
-`src/main/updates/state.ts`); macOS and Linux follow stable. Only a chosen channel is written to
-`updates.json`, so changing another setting never pins an install to the default. Because of that, **Dev prereleases**
-is already on there, and turning it off points a Windows install at a stable release that has no
-Windows file: its checks then fail until it is turned back on. Install is the same **Restart now** /
+updater checks the download against the sha512 in the feed file. Stable Windows builds use the same unsigned NSIS setup and `npmRebuild=false` prebuilt native
+module as dev. The stable Windows job contributes its `.exe`, `.exe.blockmap` and `latest.yml`
+artifact before the release is published. `build-prerelease-win` continues adding `.exe`,
+`.exe.blockmap` and `dev.yml` to each dev prerelease. electron-updater names a Windows feed after
+the channel with no platform suffix, so `latest.yml` and `dev.yml` do not collide with macOS or
+Linux feeds. An install without an explicitly chosen channel follows stable on every platform
+(`defaultUpdateChannel`, `src/main/updates/state.ts`). Only a chosen channel is written to
+`updates.json`, so changing another setting never pins an install to the default. **Dev prereleases**
+is an explicit choice; turning it off selects stable and its matching Windows feed. Install is the same **Restart now** /
 **Later** dialog, and `quitAndInstall()` runs the installer and starts Holi again (`--force-run`,
 which electron-updater passes unless the install is silent). Holi needs Git for Windows,
 since it shells out to the system `git`. The job does not rebuild native modules: `node-pty` ships a
@@ -167,14 +167,14 @@ A dev build reports updates as unsupported.
   overwritten. The dev prerelease uses the CI run number in its version and bundle metadata;
   rerunning the same workflow run reuses that prerelease tag and deliberately replaces its assets.
 - An update is never installed behind someone's back mid-session; it waits for a quit or the button.
-- Stable is the default channel, except on Windows, which has only dev builds and starts there. Dev
-  prereleases are otherwise an explicit per-app opt-in, and switching back to stable can install an
-  older version on restart.
+- Stable is the default channel on every platform. Dev prereleases are an explicit per-app choice,
+  and switching back to stable can install an older version on restart.
 - A vault's files change only when someone asks: by default the skills offer writes nothing until
   Update skills is chosen. A vault can opt in to updating on open (`autoUpdateSkills`, committed);
   it is off by default, runs exactly the asked-for update, and never starts an agent session.
-- Repository secrets the workflow needs: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
-  `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. `GITHUB_TOKEN` publishes the release.
+- Repository secrets the workflow needs for macOS: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
+  `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. Windows is unsigned and needs no signing secrets;
+  `GITHUB_TOKEN` publishes the release.
 
 ## Rejected
 
