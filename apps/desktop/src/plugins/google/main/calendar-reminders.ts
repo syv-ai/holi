@@ -50,7 +50,7 @@ function reminderInstant(event: CalendarEvent, minutes: number): number | null {
       } catch {
         return null
       }
-    } else start = Date.parse(event.start)
+    } else return null
     return Number.isFinite(start) ? start - minutes * MINUTE : null
   }
   const zone = event.calendarTimeZone

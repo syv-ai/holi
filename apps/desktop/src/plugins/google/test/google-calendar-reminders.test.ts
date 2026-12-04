@@ -46,12 +46,15 @@ describe('Google calendar reminder receipts', () => {
     const root = await tempDir()
     expect(await createCalendarReminderReceipts(root).claim('identity', 10_000, 1)).toBe(true)
     expect(await createCalendarReminderReceipts(root).claim('identity', 10_000, 2)).toBe(false)
-    expect(await createCalendarReminderReceipts(root).claim('identity', 10_000, 10_001)).toBe(true)
+    expect(await createCalendarReminderReceipts(root).claim('identity', 10_000, 10_001)).toBe(false)
+    expect(await createCalendarReminderReceipts(root).claim('identity', 20_000, 10_001)).toBe(true)
     const file = join(root, 'google-calendar-reminder-receipts.json')
     await writeFile(file, '{broken')
     await expect(createCalendarReminderReceipts(root).claim('other', 20_000, 1)).rejects.toThrow()
+    const blocker = join(root, 'blocker')
+    await writeFile(blocker, 'not a directory')
     await expect(
-      createCalendarReminderReceipts(join(root, 'missing', 'child')).claim('x', 5, 1),
+      createCalendarReminderReceipts(join(blocker, 'child')).claim('x', 5, 1),
     ).rejects.toThrow()
   })
 
@@ -125,6 +128,7 @@ describe('Google calendar reminder receipts', () => {
         ({
           fetchAgenda: async () => [
             event({ start: '2026-01-01T10:00:00', startTimeZone: 'America/Los_Angeles' }),
+            event({ id: 'floating-no-zone', start: '2026-01-01T10:00:00' }),
             event({
               id: 'all-day',
               start: '2026-01-01',
@@ -150,6 +154,78 @@ describe('Google calendar reminder receipts', () => {
     await handle.refresh()
     expect(notice).toHaveBeenCalledTimes(2)
     await handle.close()
+  })
+
+  it('re-reads calendar settings and honors removed, declined, or disabled reminders', async () => {
+    const root = await tempDir()
+    const notice = vi.fn()
+    let settings = { calendars: {} }
+    let events = [event()]
+    const handle = startCalendarReminders({
+      ctx: {
+        vaults: async () => [{ remote: 'a/b', root: '/v' }],
+        notify: notice,
+        openExternal: vi.fn(),
+      },
+      accounts: {
+        list: () => [{ sub: 'c' }],
+        bindingFor: async () => ({
+          session: { googleSubject: 'person' },
+          revision: '1',
+          isCurrent: () => true,
+        }),
+        onChange: () => () => {},
+      } as never,
+      readSettings: async () => settings,
+      dataForSession: () =>
+        ({
+          fetchAgenda: async (_window: unknown, calendars: Record<string, boolean>) =>
+            calendars.removed === false ? [] : events,
+        }) as never,
+      receipts: createCalendarReminderReceipts(root),
+      now: () => new Date(60_000),
+      setInterval: () => 1 as never,
+      clearInterval: () => {},
+    })
+    await handle.refresh()
+    events = [event({ id: 'removed' })]
+    settings = { calendars: { removed: false } }
+    await handle.refresh()
+    events = [event({ id: 'declined', myResponse: 'declined' })]
+    settings = { calendars: {} }
+    await handle.refresh()
+    await handle.close()
+    expect(notice).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers per physical subject across vaults once, and allows a distinct subject', async () => {
+    const root = await tempDir()
+    const notice = vi.fn()
+    const vaults = [
+      { remote: 'a/one', root: '/one' },
+      { remote: 'a/two', root: '/two' },
+    ]
+    const handle = startCalendarReminders({
+      ctx: { vaults: async () => vaults, notify: notice, openExternal: vi.fn() },
+      accounts: {
+        list: () => [{ sub: 'c' }],
+        bindingFor: async (remote: string) => ({
+          session: { googleSubject: remote === 'a/two' ? 'other' : 'same' },
+          revision: '1',
+          isCurrent: () => true,
+        }),
+        onChange: () => () => {},
+      } as never,
+      readSettings: async () => ({ calendars: {} }),
+      dataForSession: () => ({ fetchAgenda: async () => [event()] }) as never,
+      receipts: createCalendarReminderReceipts(root),
+      now: () => new Date(60_000),
+      setInterval: () => 1 as never,
+      clearInterval: () => {},
+    })
+    await handle.refresh()
+    await handle.close()
+    expect(notice).toHaveBeenCalledTimes(2)
   })
 
   it('deduplicates across refreshes and refuses delivery after shutdown', async () => {
@@ -185,9 +261,10 @@ describe('Google calendar reminder receipts', () => {
       clearInterval: () => {},
     })
     const first = handle.refresh()
-    await handle.close()
+    await vi.waitFor(() => expect(data.fetchAgenda).toHaveBeenCalled())
+    const closing = handle.close()
     release([event()])
-    await first
+    await Promise.all([closing, first])
     expect(notice).not.toHaveBeenCalled()
   })
 })
