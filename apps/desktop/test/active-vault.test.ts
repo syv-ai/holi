@@ -1848,7 +1848,7 @@ describe('ActiveVault — sync', () => {
     expect((await active.repo.status()).merging).toBe(false)
   })
 
-  it('keeps a queued autosave after a conflicting pull settles', async () => {
+  it('keeps a queued autosave after a conflicting pull settles', async ({ onTestFinished }) => {
     // The banner is non-blocking — ignore it and you keep working on an
     // unbroken vault. Only a reconcile pauses autosave.
     const { active, dir, teammate } = await withTeammate({
@@ -1864,6 +1864,7 @@ describe('ActiveVault — sync', () => {
     let enteredStatus!: () => void
     const statusGate = new Promise<void>((resolve) => (releaseStatus = resolve))
     const statusEntered = new Promise<void>((resolve) => (enteredStatus = resolve))
+    onTestFinished(() => releaseStatus())
     active.repo.pull = async () => {
       const result = await realPull()
       if (result.kind === 'conflict') conflictReturned = true
@@ -1877,13 +1878,12 @@ describe('ActiveVault — sync', () => {
       }
       return realStatus()
     }
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    // Let the vault's own autosave commit our side rather than racing it with a
-    // manual `git commit` — with a fast heal tick it wins, and the test's commit
-    // then fails with "nothing to commit". Waiting for a clean tree is both
-    // deterministic and closer to what actually happens.
+    // Let the vault autosave our side before the teammate publishes. That
+    // establishes committed divergence before any pull can enter its cleanup
+    // gate, while still exercising the ordinary automatic autosave path.
     await waitFor('our edit to be autosaved', async () => !(await realStatus()).dirty)
+    await theyPublish(teammate, 'README.md', '# Theirs\n')
     await statusEntered
 
     const before = await count(dir)
