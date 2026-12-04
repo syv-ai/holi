@@ -323,9 +323,10 @@ describe('Google calendar reminder receipts', () => {
         start: new Date(120_000).toISOString(),
         reminders: {
           useDefault: false,
-          overrides: [0, 1, 1, -1, 40_321, 1.5]
-            .map((minutes) => ({ method: 'popup' as const, minutes }))
-            .concat([{ method: 'email' as const, minutes: 1 }]),
+          overrides: [
+            ...[0, 1, 1, -1, 40_321, 1.5].map((minutes) => ({ method: 'popup' as const, minutes })),
+            { method: 'email', minutes: 1 },
+          ],
         },
       }),
       event({
