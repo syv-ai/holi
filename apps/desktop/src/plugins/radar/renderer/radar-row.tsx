@@ -56,7 +56,7 @@ import {
   ItemTitle,
 } from '@/components/ui/item'
 import { IconButton } from '@/composites/icon-button'
-import type { Item as RadarItem } from '../shared/rank'
+import { viewItems, type Item as RadarItem } from '../shared/rank'
 import { type SignalKind } from '../shared/signal'
 import { CaseTags, useCasesOf } from './case-card'
 import { ago } from './case-visual'
@@ -247,6 +247,72 @@ function CaseMenu({ item }: { item: RadarItem }): React.JSX.Element | null {
   )
 }
 
+/** The most items the menu offers to wait for. */
+const WAIT_CHOICES = 15
+
+/** Say what an item waits for (`radar.after`): the open items of its cases
+ *  and its project, those it waits for ticked. The person's word stands
+ *  over Radar's reading. */
+function WaitsFor({ item }: { item: RadarItem }): React.JSX.Element | null {
+  const remote = useAtomValue(activeRemoteAtom)
+  const radar = useAtomValue(radarAtom)
+  const setRadar = useSetAtom(radarAtom)
+  if (radar === null) return null
+  const now = (item.after ?? []).map((a) => a.id)
+  const holds = new Set((item.unlocks ?? []).map((u) => u.id))
+  const near = new Set(
+    radar.cases
+      .filter((c) => c.open.some((i) => i.id === item.id))
+      .flatMap((c) => c.open.map((i) => i.id)),
+  )
+  const choices = viewItems(radar.view)
+    .filter(
+      (i) =>
+        i.id !== item.id &&
+        !holds.has(i.id) &&
+        (near.has(i.id) ||
+          now.includes(i.id) ||
+          (item.project !== undefined && i.project === item.project)),
+    )
+    .sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id)))
+    .slice(0, WAIT_CHOICES)
+  if (choices.length === 0 && now.length === 0) return null
+  const say = async (on: string[]) => {
+    if (remote === null) return
+    try {
+      setRadar(await radarCap.after(remote, { id: item.id, on, auto: false }))
+    } catch (e) {
+      toast(`Could not link it: ${message(e)}`)
+    }
+  }
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>Waits for</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        {choices.map((i) => (
+          <DropdownMenuCheckboxItem
+            key={i.id}
+            checked={now.includes(i.id)}
+            onSelect={() =>
+              void say(now.includes(i.id) ? now.filter((id) => id !== i.id) : [...now, i.id])
+            }
+          >
+            <span className="max-w-64 truncate">{i.title}</span>
+          </DropdownMenuCheckboxItem>
+        ))}
+        {now.length > 0 && (
+          <>
+            {choices.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={() => void say([])}>
+              Nothing: it can move now
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  )
+}
+
 /** How urgent it is, who it is between, and the cases it serves, in a row
  *  of their own. Null when it has none. */
 function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
@@ -354,6 +420,7 @@ export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element 
           <DropdownMenuItem onSelect={() => void focus(item)}>Focus on this</DropdownMenuItem>
           <MoveTo item={item} />
           <CaseMenu item={item} />
+          <WaitsFor item={item} />
           <DropdownMenuItem onSelect={() => void act(item, { verb: 'pin', off: item.pinned })}>
             {item.pinned ? 'Unpin' : 'Pin to the top'}
           </DropdownMenuItem>

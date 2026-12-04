@@ -30,6 +30,7 @@ function assistantPrompt(ask: string): string {
     '- `holi radar snooze <id> <3h|tomorrow|monday|next-week|YYYY-MM-DD>`',
     '- `holi radar pin <id>` (`--off` unpins)',
     '- `holi radar place <id> "<project>"`: move an item to another project ("" for none)',
+    '- `holi radar after <id> "<other id>"`: say an item waits for another ("" for nothing)',
     '- `holi radar caseItem <case path> <id>`: put an item in a case (`--remove` takes it out)',
     '- `holi radar caseDone <case path> --done`: close a finished case',
     '- `holi radar drop <id>`: only for what I say is not mine',

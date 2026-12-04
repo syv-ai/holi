@@ -152,6 +152,9 @@ export interface Signal {
    *  a Discord channel. */
   email?: string
   channel?: string
+  /** The ids of the items it cannot move before (`rank.ts`, After): its
+   *  source said so, as a conversation does of what it waits on. */
+  after?: string[]
 }
 
 /** What one item a person wrote asks of me, as triage read it. */
@@ -311,6 +314,9 @@ interface Curation {
   proposals: Proposal[]
   /** Keys of suggestions the person said no to. */
   declined: string[]
+  /** The items each item cannot move before, by item id, as the curator
+   *  strung them together (`rank.ts`, After). */
+  after: Record<string, string[]>
   /** The cases among them, with their items: the same work suggested again
    *  under another title is still what they said no to. */
   declinedCases: DeclinedCase[]
@@ -356,6 +362,9 @@ export interface RadarState {
   /** The person's own placements, by item id, which beat the projects file
    *  and the curator; '' takes an item out of every project. */
   placed: Record<string, string>
+  /** The person's own word on what an item waits for, by item id, which
+   *  beats its source and the curator; none means it waits for nothing. */
+  linked: Record<string, string[]>
   /** The Dash task Radar started for an item, by item id: the item shows
    *  the task's state, and the task is not an item of its own. */
   dashLinks: Record<string, DashLink>
@@ -389,8 +398,9 @@ export const EMPTY_STATE: RadarState = {
   focusLog: [],
   today: null,
   closed: [],
-  curation: { assign: {}, proposals: [], declined: [], declinedCases: [] },
+  curation: { assign: {}, after: {}, proposals: [], declined: [], declinedCases: [] },
   placed: {},
+  linked: {},
   dashLinks: {},
   casePrints: {},
   progress: {},

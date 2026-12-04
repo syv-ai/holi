@@ -25,12 +25,14 @@ const MAX_REASON = 300
 const MAX_NAME = 60
 const MAX_LIST = 20
 
-export const CURATE_SYSTEM = `You keep one person's work list tidy. Radar, a tool, collects their open items from GitHub, Dash, their branches, calendar, mail, Discord, meetings, task files and notes. You get the list and the projects already named, and do four things:
+export const CURATE_SYSTEM = `You keep one person's work list tidy. Radar, a tool, collects their open items from GitHub, Dash, their branches, calendar, mail, Discord, meetings, task files and notes. You get the list and the projects already named, and do five things:
 
 1. Place each item in a project. Use a project already named when one fits; code items in an unnamed repository belong to a project named after the repository. A mail, message or meeting belongs where its people, subject and customer point. Leave out an item you cannot place with some confidence.
 2. Suggest projects for the projects file, so Radar places future items by itself: a short name a person would say ("Memoctopus", "Nationalmuseet", not "OS2sandbox/memoctopus-mvp"), its GitHub repositories (owner/name), the mail domains or addresses of its customer or partner, and a few distinctive words that appear in its meetings' and items' titles. Suggest one for each group of related items the file does not name yet, a group named only after its repository included; when you suggest one, place its items under that name. Never one the file already names.
 3. Suggest cases. A case is a larger piece of work that takes many back-and-forths over weeks (several meetings, mails, tasks and agent runs towards one outcome: a feature for a customer, an integration, a rollout), not one task. Suggest one when two or more open items clearly serve the same outcome and no case listed below covers it, kept or said no to: a case the person said no to stays no under any other title, and so does one made mostly of its items' mails, conversations and tasks. Leave out of a case every item you close. Give it a short title a person would say, its project, the ids of the items that belong to it, two to six steps that together say when it is done (each an outcome someone can check: "Chris confirms login only via Intra", not "work on login"), a line on what it is, and why you suggest it. An item may be in a case and still be placed in a project.
 4. Close what later work settled or overtook. Each item has a date ("since"), and work moves on: a step to decide what goes in a contract is over once the contract went out; "review before it goes out" is over once it went out; a next step a conversation named is over when a later conversation, mail or meeting shows it done or replaced. Read each item against what came after its date: the later items in its project, what got done lately in the person's conversations and what closed lately (both listed below), and the person's sent mail and meetings. Close an item when you found concrete evidence dated after it: a mail the person sent that does what it asks, a meeting held since with the person it concerns, a reply that answers it, a later conversation that did it or moved past it, or another item that is the same piece of work further on. When the same work goes on as another open item, give that item's id as "into", so the two are linked. Age alone is never a reason. Do not close pull requests, reviews, branches, issues or Dash tasks: their sources close them.
+
+5. String the items together. Work comes in order: nobody can be chased for a thing that cannot start before somebody else has answered, and a step cannot be taken before what it builds on is there. For each item that cannot move before another open item is done, say which in "after": the item, and the ids of the items it waits for ("the admin connects the roles" waits for "Lars confirms who the admin is"; "send the contract" waits for "Anna approves the price"). Only where the order is real: the later one would be pointless, impossible or premature now. Never because two items are merely related, and never on a pull request, review or branch that can move by itself. Give every link that holds now, those the items already show ("waits for") included: one you leave out is dropped. The same question asked twice (in two conversations, or a conversation and a mail) is one item: close the older into the newer (4) rather than linking them.
 
 Look before you suggest a close. You may run, as often as you need:
 - holi google search '<gmail query>' --mailbox sent   (what the person sent: e.g. 'to:anna@example.com newer_than:21d')
@@ -43,7 +45,7 @@ Answer once, at the end, with one command:
 
 holi radar curate '<json>'
 
-where <json> is {"assign":{"<item id>":"<project>"},"projects":[{"name":"…","repos":["owner/name"],"mail":["example.com"],"keywords":["…"],"reason":"…"}],"cases":[{"title":"…","project":"…","items":["<item id>"],"steps":["…"],"summary":"…","reason":"…"}],"close":[{"item":"<item id>","reason":"…","into":"<item id, optional>"}]}.
+where <json> is {"assign":{"<item id>":"<project>"},"projects":[{"name":"…","repos":["owner/name"],"mail":["example.com"],"keywords":["…"],"reason":"…"}],"cases":[{"title":"…","project":"…","items":["<item id>"],"steps":["…"],"summary":"…","reason":"…"}],"close":[{"item":"<item id>","reason":"…","into":"<item id, optional>"}],"after":[{"item":"<item id>","on":["<item id>"]}]}.
 
 Radar closes at once what it read itself (a conversation's next step, what a conversation, mail, chat or meeting asked); anything else waits for the person's yes. Both can be brought back.
 
@@ -66,6 +68,7 @@ export function itemLine(i: Item): string {
     i.detail === undefined ? '' : `state: ${i.detail}`,
     `since: ${i.at.slice(0, 10)}`,
     i.project === undefined ? '' : `project now: ${i.project}`,
+    i.after === undefined ? '' : `waits for: ${i.after.map((a) => a.id).join(', ')}`,
   ]
   return parts.filter((p) => p !== '').join(' | ')
 }
@@ -217,8 +220,12 @@ export interface Curation {
   projects: SuggestedProject[]
   cases: SuggestedCase[]
   close: { item: string; reason: string; into?: string }[]
+  /** What each item cannot move before, by item id. */
+  after?: Record<string, string[]>
 }
 
+/** The most items one item waits for. */
+const MAX_AFTER = 4
 const MAX_STEPS = 8
 const MAX_STEP = 160
 
@@ -248,7 +255,7 @@ export function parseCuration(json: string, ids: ReadonlySet<string>): Curation 
   try {
     raw = JSON.parse(json)
   } catch {
-    throw new Error('not JSON: answer {"assign":{},"projects":[],"cases":[],"close":[]}')
+    throw new Error('not JSON: answer {"assign":{},"projects":[],"cases":[],"close":[],"after":[]}')
   }
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   const assign: Record<string, string> = {}
@@ -303,5 +310,15 @@ export function parseCuration(json: string, ids: ReadonlySet<string>): Curation 
         : undefined
     close.push({ item, reason, ...(into === undefined ? {} : { into }) })
   }
-  return { assign, projects, cases, close }
+  const after: Record<string, string[]> = {}
+  for (const a of Array.isArray(r['after']) ? r['after'] : []) {
+    const o = (typeof a === 'object' && a !== null ? a : {}) as Record<string, unknown>
+    const item = typeof o['item'] === 'string' ? o['item'] : ''
+    // What this answer closes waits for nothing, and nothing waits for it.
+    const gone = (id: string) => close.some((c) => c.item === id)
+    if (!ids.has(item) || gone(item)) continue
+    const on = list(o['on'], (s) => ids.has(s) && s !== item && !gone(s)).slice(0, MAX_AFTER)
+    if (on.length > 0) after[item] = [...new Set([...(after[item] ?? []), ...on])]
+  }
+  return { assign, projects, cases, close, after }
 }

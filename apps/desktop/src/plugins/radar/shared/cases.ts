@@ -45,7 +45,7 @@
  */
 import { editYamlMapping, fileSlug, readYamlMapping } from '@holi/shared'
 import { placeText, splitPlace, type LogPlace } from './log-place'
-import type { Item } from './rank'
+import { isBlocked, type Item } from './rank'
 import { signalIdOf } from './signal'
 
 export const CASES_FOLDER = 'Radar/cases'
@@ -395,8 +395,10 @@ export interface Ball {
 }
 
 /** Whether an open item waits on me. Something I wait for (a reply, a
- *  review, an agent at work) is somebody else's turn. */
+ *  review, an agent at work) is somebody else's turn, and what cannot move
+ *  before another item is nobody's yet. */
 export const waitsOnMe = (i: Item): boolean =>
+  !isBlocked(i) &&
   i.stance !== 'waiting' &&
   !(i.dash !== undefined && (i.dash.state === 'working' || i.dash.state === 'starting'))
 
@@ -445,7 +447,7 @@ export function ballOf(
       ...(mine.who === undefined ? {} : { from: mine.who }),
     }
   }
-  const theirs = open[0]
+  const theirs = open.find((i) => !isBlocked(i))
   if (theirs !== undefined) {
     const who = theirs.who ?? (theirs.dash !== undefined ? 'An agent in Dash' : undefined)
     return {
@@ -479,6 +481,41 @@ export interface CaseView extends CaseFile {
   open: Item[]
   /** Its items that are no longer open. */
   gone: CaseLink[]
+}
+
+/** A strand of a case: the item that can move now, and what comes after
+ *  it, nearest first. */
+export interface Thread {
+  front: Item
+  then: Item[]
+}
+
+/**
+ * A case's open items as its strands (docs/features/radar.md, After): each
+ * item that can move now with everything in the case that waits for it,
+ * directly or through another, and `held`, what waits for something outside
+ * the case. An item that waits for two strands stands under the first.
+ */
+export function threadsOf(open: readonly Item[]): { threads: Thread[]; held: Item[] } {
+  const threads = open.filter((i) => !isBlocked(i)).map((front): Thread => ({ front, then: [] }))
+  const placed = new Map(threads.map((t) => [t.front.id, t]))
+  let left = open.filter(isBlocked)
+  for (let grew = true; grew && left.length > 0;) {
+    grew = false
+    const next: Item[] = []
+    for (const i of left) {
+      const t = (i.after ?? []).map((a) => placed.get(a.id)).find((x) => x !== undefined)
+      if (t === undefined) {
+        next.push(i)
+        continue
+      }
+      t.then.push(i)
+      placed.set(i.id, t)
+      grew = true
+    }
+    left = next
+  }
+  return { threads, held: left }
 }
 
 const ORDER: Readonly<Record<BallOn, number>> = { me: 0, them: 1, none: 2 }

@@ -159,7 +159,8 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
     view.next.length +
     view.followUps.length +
     view.waiting.length +
-    view.later.length
+    view.later.length +
+    view.blocked.length
   const writing = radar.writing
   const cases = radar.cases.filter((c) => !c.done)
   const doneCases = radar.cases.filter((c) => c.done)
@@ -238,6 +239,13 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
             <Folded title="Later" count={view.later.length}>
               <ItemGroup role="list">
                 {view.later.map((i) => (
+                  <RadarRow key={i.id} item={i} />
+                ))}
+              </ItemGroup>
+            </Folded>
+            <Folded title="Blocked" count={view.blocked.length}>
+              <ItemGroup role="list">
+                {view.blocked.map((i) => (
                   <RadarRow key={i.id} item={i} />
                 ))}
               </ItemGroup>

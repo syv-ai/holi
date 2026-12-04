@@ -32,7 +32,7 @@ import { SectionLabel } from '@/composites/section-label'
 import type { ItemDetails } from '../main/details'
 import { viewItems, type Item } from '../shared/rank'
 import { SOURCE_LABELS, type Closed } from '../shared/signal'
-import { shortDate } from './case-visual'
+import { ago, shortDate } from './case-visual'
 import { badgesOf } from './item-badges'
 import { radarCap } from './radar-cap'
 import { DashStatus } from './dash-status'
@@ -41,6 +41,7 @@ import { CloseWithNote, iconOf, ItemActionBar, OpenButton } from './radar-row'
 import { SourceMark } from './source-mark'
 import { useStartDash } from './work-on'
 import { message, radarAtom, shownItemAtom } from './state'
+import type { ItemRef } from '../shared/rank'
 
 type Loaded =
   | { kind: 'loading' }
@@ -195,6 +196,51 @@ function Earlier({ item }: { item: Item }): React.JSX.Element | null {
   )
 }
 
+function Refs({ label, refs }: { label: string; refs: readonly ItemRef[] }): React.JSX.Element {
+  const [, show] = useAtom(shownItemAtom)
+  return (
+    <section className="flex flex-col gap-1" aria-label={label}>
+      <SectionLabel>
+        {label} <span className="tabular-nums">{refs.length}</span>
+      </SectionLabel>
+      <ul className="flex flex-col gap-1">
+        {refs.map((r) => (
+          <li key={r.id} className="flex min-w-0">
+            <Button
+              type="button"
+              variant="text"
+              size="inline"
+              onClick={() => show(r.id)}
+              className="min-w-0 text-start hover:text-primary"
+            >
+              <span className="line-clamp-2">{r.title}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** What the item cannot move before, what waits for it, and what unlocked
+ *  it (docs/features/radar.md, After). Null when it stands alone. */
+function Links({ item }: { item: Item }): React.JSX.Element | null {
+  const now = useNow(60_000)
+  const { after = [], unlocks = [], released } = item
+  if (after.length === 0 && unlocks.length === 0 && released === undefined) return null
+  return (
+    <>
+      {released !== undefined && (
+        <p className="text-sm text-muted-foreground">
+          Unlocked {ago(Date.parse(released.at), now)}: “{released.by}” closed.
+        </p>
+      )}
+      {after.length > 0 && <Refs label="Waits for" refs={after} />}
+      {unlocks.length > 0 && <Refs label="Unlocks" refs={unlocks} />}
+    </>
+  )
+}
+
 /** Where the item came from, opened there: the mail in Mail, the page, the
  *  note, the conversation resumed in a terminal, the task in Dash. At the
  *  top, so it is the first thing to reach for. */
@@ -257,6 +303,7 @@ function Body({ item }: { item: Item }): React.JSX.Element {
           {item.dash !== undefined && (
             <DashStatus dash={item.dash} onOpen={() => void startDash(item)} />
           )}
+          <Links item={item} />
           <Earlier item={item} />
           <Text item={item} />
         </div>

@@ -349,6 +349,11 @@ export function applyCuration(
     Object.entries(state.curation.assign).filter(([id]) => !given.has(id)),
   )
   Object.assign(assign, answer.assign)
+  // The order it gave the items it read replaces what it said of them.
+  const after = Object.fromEntries(
+    Object.entries(state.curation.after).filter(([id]) => !given.has(id)),
+  )
+  Object.assign(after, answer.after ?? {})
   const fresh: Proposal[] = [
     ...answer.projects.map((p): Proposal => ({
       kind: 'project',
@@ -413,7 +418,7 @@ export function applyCuration(
       !(p.kind === 'case' && freshCases.some((ids) => sameWork(caseIds(p), ids))),
   )
   const proposals = [...waiting, ...fresh].slice(-PROPOSALS_KEPT)
-  return { ...state, curation: { ...state.curation, at, assign, proposals } }
+  return { ...state, curation: { ...state.curation, at, assign, after, proposals } }
 }
 
 /** A suggestion answered: gone from the list, and if declined, never made
@@ -448,4 +453,12 @@ export function answerProposal(state: RadarState, key: string, declined: boolean
  *  whatever the projects file or the curator say. */
 export function applyPlacement(state: RadarState, itemId: string, project: string): RadarState {
   return { ...state, placed: { ...state.placed, [itemId]: project } }
+}
+
+/** The person said what an item waits for: those items and no others
+ *  (none: it waits for nothing), whatever its source or the curator say.
+ *  `null` takes their word back, so Radar's reading stands again. */
+export function applyAfter(state: RadarState, itemId: string, on: string[] | null): RadarState {
+  const { [itemId]: _had, ...rest } = state.linked
+  return { ...state, linked: on === null ? rest : { ...rest, [itemId]: on } }
 }

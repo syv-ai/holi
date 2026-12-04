@@ -1,13 +1,13 @@
 /**
  * A case opened whole (docs/features/radar.md, Cases), for its context in a
  * minute: where the ball is now and who passed it there, what in it waits on
- * the person, who waits on whom, how it got there (the log as a timeline of
+ * the person (each strand with what comes after it), who waits on whom, how it got there (the log as a timeline of
  * passes, newest first, `case-visual.tsx`), what they wait on others for,
  * and what done means, folded until asked for. Everything here is the case's
  * note in the vault, which opens for editing.
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, CornerDownRight } from 'lucide-react'
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom, openPathAtom, useNow } from '@/plugin-api'
@@ -26,7 +26,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { SectionLabel } from '@/composites/section-label'
-import { waitsOnMe, type CaseView } from '../shared/cases'
+import { threadsOf, waitsOnMe, type CaseView, type Thread } from '../shared/cases'
 import { itemPlace } from '../shared/log-place'
 import { TurnBadge } from './case-card'
 import { ago, CasePass, People, PlaceLink, shortDate, Story } from './case-visual'
@@ -91,19 +91,49 @@ function Ball({ c }: { c: CaseView }): React.JSX.Element {
   )
 }
 
-/** Open items of the case, one line each: the title opens it in Radar, its
- *  place where it lives, and how long ago it last moved. */
+/** What comes after an item in its strand, nearest first: each opens in
+ *  Radar. */
+function Then({ items }: { items: Thread['then'] }): React.JSX.Element | null {
+  const show = useSetAtom(shownItemAtom)
+  if (items.length === 0) return null
+  return (
+    <ol className="flex flex-col gap-1 pt-1" aria-label="Then">
+      {items.map((i) => (
+        <li key={i.id} className="flex min-w-0 items-start gap-1 text-muted-foreground">
+          <CornerDownRight aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <Button
+            type="button"
+            variant="text"
+            size="inline"
+            onClick={() => show(i.id)}
+            className="min-w-0 text-start text-muted-foreground hover:text-primary"
+          >
+            <span className="line-clamp-2">
+              {i.title}
+              {i.who === undefined ? '' : ` (${i.who})`}
+            </span>
+          </Button>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** Strands of the case, one line each for the item that can move now: the
+ *  title opens it in Radar, its place where it lives, how long ago it last
+ *  moved, and under it what waits for it. */
 function OpenItems({
   label,
-  items,
+  threads,
   empty,
 }: {
   label: string
-  items: CaseView['open']
+  threads: readonly Thread[]
   empty?: string
 }): React.JSX.Element | null {
   const show = useSetAtom(shownItemAtom)
   const now = useNow(60_000)
+  const items = threads.map((t) => ({ ...t.front, then: t.then }))
   if (items.length === 0 && empty === undefined) return null
   return (
     <section className="flex flex-col gap-2" aria-label={label}>
@@ -137,6 +167,7 @@ function OpenItems({
                     {ago(Date.parse(i.at), now)}
                   </span>
                 </div>
+                <Then items={i.then} />
               </div>
             </li>
           ))}
@@ -221,9 +252,11 @@ function Body({ c }: { c: CaseView }): React.JSX.Element {
   const now = useNow(60_000)
   const reading = useAtomValue(radarAtom)?.keeper.state === 'running'
   // What waits on the person comes first; what they wait on others for (a
-  // reply, an agent at work) is what to chase, below the story.
-  const yours = c.open.filter(waitsOnMe)
-  const chase = c.open.filter((i) => !waitsOnMe(i))
+  // reply, an agent at work) is what to chase, below the story. Only what
+  // can move now is either: the rest stands under what it waits for.
+  const { threads, held } = threadsOf(c.open)
+  const yours = threads.filter((t) => waitsOnMe(t.front))
+  const chase = threads.filter((t) => !waitsOnMe(t.front))
   return (
     <>
       <SheetHeader>
@@ -242,7 +275,7 @@ function Body({ c }: { c: CaseView }): React.JSX.Element {
           <Ball c={c} />
           <OpenItems
             label="Yours"
-            items={yours}
+            threads={yours}
             empty={
               c.open.length === 0
                 ? 'Nothing in it is open. Add an item from its menu, Add to case.'
@@ -251,7 +284,11 @@ function Body({ c }: { c: CaseView }): React.JSX.Element {
           />
           <People c={c} />
           <Story c={c} />
-          <OpenItems label="To chase" items={chase} />
+          <OpenItems label="To chase" threads={chase} />
+          <OpenItems
+            label="Waiting for something outside the case"
+            threads={held.map((front) => ({ front, then: [] }))}
+          />
           <DoneWhen c={c} />
         </div>
       </ScrollArea>

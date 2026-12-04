@@ -33,6 +33,8 @@ export const KEEP_SYSTEM = `You keep one person's cases current. A case is a lar
 4. Lines for its log, so the log reads as where the ball has been: each pass written "<from> → <to>: <what, in a few words>" with "me" for the person ("Brian → me: Asked whether login is only via Intra"), and its date as "YYYY-MM-DD | " in front. When the log has no such lines yet, write the story so far: the passes that brought the case here, oldest first, at most six. Otherwise only the passes since its last line; none when the ball has not moved.
 5. Where each log line took place, so the person can go and look: after it, " | " and one of: the id of an item listed here (open or no longer open), "mail:<thread id>" of a mail thread you read, or the vault path of the meeting's folder or the note. Leave it off when you cannot point to one; never a web address. Every log line shown that ends with no link ("· [Mail](…)") gets its place too, in "placed": the line exactly as shown, after "- ", and where; look it up as you would for a new line, and leave out only those you cannot point to.
 
+An item that says "waits for" cannot move before the items it names: it is nobody's turn yet, and never where the ball is.
+
 Look before you decide. You may run, as often as you need:
 - holi google search '<gmail query>' --mailbox sent   (what the person sent: e.g. 'to:anna@example.com newer_than:21d')
 - holi google search '<gmail query>'                 (their inbox)

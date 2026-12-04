@@ -26,7 +26,9 @@ const item = (over: Partial<Item> = {}): Item => ({
 
 function setup(it: Item, onBranch: string | null = null) {
   const calls: unknown[][] = []
-  const payload = { view: { now: [it], next: [], waiting: [], followUps: [], later: [] } }
+  const payload = {
+    view: { now: [it], next: [], waiting: [], followUps: [], later: [], blocked: [] },
+  }
   const caps = radarCapabilities({
     radar: {
       payload: async () => payload as unknown as RadarPayload,

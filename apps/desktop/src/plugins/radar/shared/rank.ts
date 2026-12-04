@@ -16,10 +16,12 @@
  *
  * Now holds at most three, from the first four tiers, and only what fits
  * before the next meeting; Next holds seven; Later is counted. What I wait on
- * others for is a band of its own, out of the way.
+ * others for is a band of its own, out of the way, and so is what cannot
+ * move before another open item (`afterOf`).
  */
 import {
   needsTriage,
+  signalIdOf,
   SOURCE_LABELS,
   type DashLink,
   type DashState,
@@ -98,7 +100,23 @@ export interface Item {
   /** Its next step, from a conversation about it (`progress.ts`): mine, or
    *  `<who>: <step>` when it is somebody else's. */
   next?: string
+  /** The open items it cannot move before: while any is open it is blocked,
+   *  out of every band but `blocked`. */
+  after?: ItemRef[]
+  /** The open items that wait for this one. */
+  unlocks?: ItemRef[]
+  /** What it waited for closed lately: it can move since `at`. */
+  released?: { at: string; by: string }
 }
+
+/** Another item, named. */
+export interface ItemRef {
+  id: string
+  title: string
+}
+
+/** Whether an item waits for another that is still open. */
+export const isBlocked = (i: Pick<Item, 'after'>): boolean => (i.after ?? []).length > 0
 
 /** Everything between me and one person. */
 export interface PersonRow {
@@ -128,6 +146,8 @@ export interface RadarView {
   /** What I have waited on long enough to chase. */
   followUps: Item[]
   later: Item[]
+  /** What waits for another open item: nothing to do or chase yet. */
+  blocked: Item[]
   /** Everyone I owe something or who owes me, most owed first. */
   people: PersonRow[]
   /** Every project with an open item, by name. */
@@ -148,6 +168,7 @@ export const viewItems = (view: RadarView): Item[] => [
   ...view.followUps,
   ...view.waiting,
   ...view.later,
+  ...view.blocked,
 ]
 
 const URGENCY_ORDER: Readonly<Record<Urgency, number>> = { urgent: 0, high: 1, medium: 2, low: 3 }
@@ -176,6 +197,8 @@ interface Draft extends Omit<Item, 'tier' | 'reason' | 'pinned'> {
   urgency?: Urgency
   email?: string
   channel?: string
+  /** What its source says it comes after, as ids. */
+  afterIds?: string[]
 }
 
 function tierOf(d: Draft, pinned: boolean, now: number): { tier: number; reason: string } {
@@ -226,6 +249,7 @@ function fromSignal(s: Signal): Draft {
     ...(s.email === undefined ? {} : { email: s.email }),
     ...(s.channel === undefined ? {} : { channel: s.channel }),
     ...(s.next === undefined ? {} : { next: s.next }),
+    ...(s.after === undefined ? {} : { afterIds: s.after }),
   }
 }
 
@@ -410,12 +434,88 @@ const strip = ({
   urgency: _u,
   email: _e,
   channel: _c,
+  afterIds: _a,
   ...item
 }: Item & Draft): Item => item
 
-/** Whether I have waited on it long enough to chase it. */
-const chase = (i: Item & Draft, now: number): boolean =>
-  now - Date.parse(i.at) >= FOLLOW_UP_MS || (i.due !== undefined && dueMs(i.due) < now)
+/** Whether I have waited on it long enough to chase it: since it last
+ *  moved, or since what it waited for closed. */
+const chase = (i: Item & Draft, now: number, freed: number | undefined): boolean =>
+  now - Math.max(Date.parse(i.at), freed ?? -Infinity) >= FOLLOW_UP_MS ||
+  (i.due !== undefined && dueMs(i.due) < now)
+
+/** How long an item says what unlocked it. */
+const RELEASED_MS = 3 * DAY_MS
+
+/**
+ * After (docs/features/radar.md, After): what each open item cannot move
+ * before. The person's word on an item beats its source's and the curator's,
+ * which add up. A link holds while the item it names is open, so a closed
+ * one releases what waited for it; a link that would close a circle is left
+ * out, so nothing waits for itself. An id names an item, a message with its
+ * asks, or a conversation or Dash task folded into another item (`alias`).
+ */
+function afterOf(
+  state: RadarState,
+  live: readonly (Item & Draft)[],
+  asleep: readonly Draft[],
+  alias: ReadonlyMap<string, string>,
+): {
+  after: Map<string, ItemRef[]>
+  unlocks: Map<string, ItemRef[]>
+  /** When the last thing an item waited for closed, and what it was. */
+  freed: Map<string, { at: string; by: string }>
+} {
+  // A snoozed item is still open: what waits for it waits on.
+  const byId = new Map<string, ItemRef>()
+  for (const i of [...live, ...asleep]) if (!byId.has(i.signalId)) byId.set(i.signalId, i)
+  for (const i of [...live, ...asleep]) byId.set(i.id, i)
+  const openOf = (id: string): ItemRef | undefined => {
+    let at = id
+    for (let hop = 0; hop < 3 && !byId.has(at); hop++) {
+      const next = alias.get(at)
+      if (next === undefined) break
+      at = next
+    }
+    return byId.get(at)
+  }
+  const edges = new Map<string, string[]>()
+  const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+    if (from === to) return true
+    if (seen.has(from)) return false
+    seen.add(from)
+    return (edges.get(from) ?? []).some((n) => reaches(n, to, seen))
+  }
+  const freed = new Map<string, { at: string; by: string }>()
+  for (const i of live) {
+    const ids = state.linked[i.id] ?? [...(i.afterIds ?? []), ...(state.curation.after[i.id] ?? [])]
+    for (const id of new Set(ids)) {
+      const on = openOf(id)
+      if (on === undefined) {
+        const gone = state.closed
+          .filter((c) => c.id === id || signalIdOf(c.id) === id)
+          .sort((a, b) => b.at.localeCompare(a.at))[0]
+        const had = freed.get(i.id)
+        if (gone !== undefined && (had === undefined || gone.at > had.at)) {
+          freed.set(i.id, { at: gone.at, by: gone.title })
+        }
+        continue
+      }
+      if (on.id === i.id || reaches(on.id, i.id)) continue
+      const list = edges.get(i.id) ?? []
+      if (!list.includes(on.id)) edges.set(i.id, [...list, on.id])
+    }
+  }
+  const ref = (id: string): ItemRef => ({ id, title: byId.get(id)!.title })
+  const after = new Map<string, ItemRef[]>()
+  const unlocks = new Map<string, ItemRef[]>()
+  for (const [id, ons] of edges) {
+    after.set(id, ons.map(ref))
+    freed.delete(id)
+    for (const on of ons) unlocks.set(on, [...(unlocks.get(on) ?? []), ref(id)])
+  }
+  return { after, unlocks, freed }
+}
 
 /** Everyone between me and the items, most owed first. */
 export function peopleOf(items: readonly Item[]): PersonRow[] {
@@ -480,6 +580,7 @@ export function rank(
       .map(([, l]) => `dash:${l.task}`),
   )
   let snoozed = 0
+  const asleep: Draft[] = []
   const live: (Item & Draft)[] = []
   for (const drafted of all) {
     if (drafted.kind === 'dash-task' && folded.has(drafted.id)) continue
@@ -489,7 +590,10 @@ export function rank(
     const d = talk === undefined ? drafted : withNext(drafted, talk)
     const o = state.overrides[d.id]
     const why = hidden(o, d.version, now)
-    if (why === 'snoozed') snoozed++
+    if (why === 'snoozed') {
+      snoozed++
+      asleep.push(d)
+    }
     if (why !== null) continue
     const pinned = o?.pinned === true
     const project = projectOf(config, {
@@ -540,10 +644,37 @@ export function rank(
   }
   live.sort(compare)
 
-  const waitingAll = live.filter((i) => i.waiting && i.tier > 1)
-  const followUps = waitingAll.filter((i) => chase(i, now))
-  const waiting = waitingAll.filter((i) => !chase(i, now))
-  const rest = live.filter((i) => !(i.waiting && i.tier > 1))
+  // A conversation or Dash task folded into another item goes by that item.
+  const alias = new Map<string, string>()
+  for (const [host, talk] of hosted) alias.set(talk.id, host)
+  for (const [id, link] of Object.entries(state.dashLinks)) alias.set(`dash:${link.task}`, id)
+  const links = afterOf(state, live, asleep, alias)
+  const linked = live.map((i): Item & Draft => {
+    const after = links.after.get(i.id)
+    const unlocks = links.unlocks.get(i.id)
+    const freed = links.freed.get(i.id)
+    return {
+      ...i,
+      ...(after === undefined
+        ? {}
+        : { after, reason: `Waits for: ${after.map((a) => a.title).join('; ')}` }),
+      ...(unlocks === undefined ? {} : { unlocks }),
+      ...(freed !== undefined && now - Date.parse(freed.at) < RELEASED_MS
+        ? { released: freed }
+        : {}),
+    }
+  })
+  const blocked = linked.filter(isBlocked)
+  const free = linked.filter((i) => !isBlocked(i))
+  const freedAt = (i: Item): number | undefined => {
+    const f = links.freed.get(i.id)
+    return f === undefined ? undefined : Date.parse(f.at)
+  }
+
+  const waitingAll = free.filter((i) => i.waiting && i.tier > 1)
+  const followUps = waitingAll.filter((i) => chase(i, now, freedAt(i)))
+  const waiting = waitingAll.filter((i) => !chase(i, now, freedAt(i)))
+  const rest = free.filter((i) => !(i.waiting && i.tier > 1))
 
   const meeting = state.nextMeeting
   const before = meeting === null ? Infinity : (Date.parse(meeting.start) - now) / 60_000
@@ -571,11 +702,13 @@ export function rank(
     waiting: waiting.map(strip),
     followUps: followUps.map((i) => ({
       ...strip(i),
-      reason: `Waiting ${span(now - Date.parse(i.at))}${i.who === undefined ? '' : ` on ${i.who}`}`,
+      reason: `Waiting ${span(now - Math.max(Date.parse(i.at), freedAt(i) ?? -Infinity))}${i.who === undefined ? '' : ` on ${i.who}`}`,
     })),
-    people: peopleOf(live.map(strip)),
+    blocked: blocked.map(strip),
+    // What cannot move yet is between nobody for now.
+    people: peopleOf(free.map(strip)),
     projects: [
-      ...new Set(live.flatMap((i) => (i.project === undefined ? [] : [i.project]))),
+      ...new Set(linked.flatMap((i) => (i.project === undefined ? [] : [i.project]))),
     ].sort(),
     setAside: setAside.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
     unread,

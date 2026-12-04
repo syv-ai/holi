@@ -79,6 +79,7 @@ const payload = (
     waiting: [],
     followUps: [],
     later: [],
+    blocked: [],
     people: [],
     projects: [],
     setAside: [],
@@ -978,6 +979,52 @@ test('a case stands at the top of its column with where the ball is, and its ite
       done: true,
     }),
   })
+})
+
+test('shows a case as strands: what can move now, with what waits for it under it', async () => {
+  const lars = item('lars', {
+    title: 'Lars confirms the admin',
+    kind: 'follow-up',
+    who: 'Lars',
+    stance: 'waiting',
+    unlocks: [{ id: 'admin', title: 'Admin connects the roles' }],
+  })
+  const admin = item('admin', {
+    title: 'Admin connects the roles',
+    kind: 'follow-up',
+    who: 'the admin',
+    stance: 'waiting',
+    reason: 'Waits for: Lars confirms the admin',
+    after: [{ id: 'lars', title: 'Lars confirms the admin' }],
+  })
+  const kase = caseViews(
+    [parseCase('Radar/cases/strands.md', '---\nitems: [lars, admin]\n---\n# Strands\n')],
+    [lars, admin],
+    [],
+  )
+  run.mockResolvedValue(payload())
+  render(
+    <Provider store={store({ ...payload({ waiting: [lars], blocked: [admin] }), cases: kase })}>
+      <RadarView />
+    </Provider>,
+  )
+  // The one that holds the other up says so; the other is folded away.
+  const waiting = screen.getByRole('region', { name: 'Waiting on others' })
+  expect(waiting).toHaveTextContent('Unlocks 1')
+  expect(waiting).not.toHaveTextContent('Admin connects the roles')
+
+  const card = screen.getByRole('listitem', { name: 'Case: Strands' })
+  await userEvent.click(within(card).getByRole('button', { name: 'Strands' }))
+  const sheet = await screen.findByRole('dialog')
+  const chase = within(sheet).getByRole('region', { name: 'To chase' })
+  expect(chase).toHaveTextContent('To chase 1')
+  expect(within(chase).getByRole('list', { name: 'Then' })).toHaveTextContent(
+    'Admin connects the roles (the admin)',
+  )
+  // Nobody is chased for what cannot start yet.
+  expect(within(sheet).getByRole('region', { name: 'Who waits on whom' })).not.toHaveTextContent(
+    'the admin',
+  )
 })
 
 test('a case starts minimized with its items folded in, and stays as it was left', async () => {

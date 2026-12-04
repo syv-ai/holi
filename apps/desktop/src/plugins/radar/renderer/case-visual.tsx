@@ -25,7 +25,7 @@ import { PersonAvatar } from '@/composites/person-avatar'
 import { SectionLabel } from '@/composites/section-label'
 import { logLine, type CaseView } from '../shared/cases'
 import { placeSource, type LogPlace } from '../shared/log-place'
-import { peopleOf } from '../shared/rank'
+import { isBlocked, peopleOf } from '../shared/rank'
 import { useOpenPlace } from './open-item'
 import { SourceDot } from './source-mark'
 
@@ -109,7 +109,8 @@ export function CasePass({
 /** Everyone the case's open items are between you and, and which way. */
 export function People({ c }: { c: CaseView }): React.JSX.Element | null {
   const now = useNow(60_000)
-  const rows = peopleOf(c.open)
+  // What cannot move yet is between nobody for now.
+  const rows = peopleOf(c.open.filter((i) => !isBlocked(i)))
   if (rows.length === 0) return null
   // How long the oldest has waited: "8d" however long ago, not a date.
   const longest = (items: readonly { at: string }[]) => {

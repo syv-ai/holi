@@ -100,7 +100,8 @@ already is (a pull request first, then a Dash task, then the branch), whose reas
 <step>" and which, when the step is mine, is my work stopped (tier 4 of Ranking); its version
 changes with each new step, so the case it is in is read again. A Dash task Radar started for an
 item carries its conversation to that item. A conversation on no such branch, or on a default branch such as `main`, which many pieces of work share, is an item of its own;
-what it says I wait on is a follow-up on that person.
+what it says I wait on is a follow-up on that person, and each may say what it comes after: another
+of them, or the next step (After).
 
 One piece of work often runs over several conversations: a pull request closed in one is opened
 again as a new one in the next, on another branch or in another worktree. So the run also gets,
@@ -180,6 +181,30 @@ What I wait on others for (CI running, a review requested of someone else, a Das
 is its own band. A follow-up (something somebody owes me) that has waited two days, or whose due
 date has passed, moves to Follow up: mine to chase. One piece of work is one item: a branch goes when a pull request or Dash task
 stands for it, and a Dash task with nothing to ask goes when a pull request does.
+
+## After
+
+Work comes in order, and a flat list hides that: "the admin connects the roles" cannot be chased
+before "Lars confirms who the admin is" is answered, yet each would start its own two-day chase
+clock and stand as open. So an item may come after others (`afterOf` in `shared/rank.ts`). While
+any item it comes after is open, snoozed included, it is blocked: out of Now, Next, Waiting and
+Follow up, out of the projects board and of who waits on whom, and never what makes a case the
+person's turn. It stands in its own band (Blocked, folded under All items), under the item it waits
+for (that item says Unlocks and how many, and its sheet lists them) and in its case. When what it
+waited for closes, however that happens, it is back at once, says Unlocked for three days with
+what closed, and its chase clock counts from that moment, not from when it was first seen. A link
+names an item by its id, a message by its signal's, or a conversation or Dash task folded into
+another item, which it then follows; a link that would close a circle is left out.
+
+The links come from three places, and Radar's own apply at once, since they hide nothing for good:
+
+- **A conversation's reading** (Conversations): each thing the person waits on may name the entry
+  of the same list it comes after, or the next step; the next step may name an entry too.
+- **The curator**, which strings items together across sources (The curator).
+- **The person**: an item's menu has Waits for, the open items of its cases and project with a
+  tick each, and "Nothing: it can move now" (`radar.after`, also `holi radar after <id> <other>`,
+  `""` for nothing, `--auto` to take the word back). The person's word on an item replaces both
+  other sources for it.
 
 ## Projects and people
 
@@ -274,6 +299,13 @@ agents. It answers once, with `holi radar curate`:
   waits for a yes, which closes it as Done does. Either way it is under Closed this week, where
   Restore brings it back. A Dash task whose conversation says it is finished is suggested by
   Radar itself (Conversations), not by the curator.
+- **Order**: which open items cannot move before which others (After), across sources: a
+  follow-up from a conversation after a mail the person sent, a step after an approval. Only
+  where the order is real, the later one pointless or impossible now, never because two items are
+  related, and never on a pull request, review or branch that moves by itself. Each item's line
+  shows what it already waits for, and the answer gives every link that holds: for the items the
+  run read, it replaces what the curator said before. The same question asked twice, in two
+  conversations or a conversation and a mail, is closed into the newer one, not linked.
 
 A no is remembered: that suggestion is not made again. The run reads untrusted text (mail,
 minutes), so it can be talked into a wrong suggestion, which the person sees with its reason
@@ -353,7 +385,10 @@ its date and where it took place in its source's colour: Mail, Calendar, Meeting
 request, Dash task, Conversation, one click opening it there, as an item opens; a mail, a Dash
 task or a conversation through main, `radar.reveal`), To chase (what you wait on others for, an
 agent at work included; shown when there is any), each item one line with its own place and how
-long ago it last moved, and Done when, folded to its progress until opened
+long ago it last moved. Yours and To chase list strands, not items (`threadsOf`): only what can
+move now has a line, and under it, nearest first, what waits for it (After), so a chain of five
+steps reads as one line and four to come. What waits for something outside the case has a list of
+its own. Then Done when, folded to its progress until opened
 to tick; then
 Open the note, Mark done and Read it again now. An item's menu has Add to case, a tick per open
 case. `holi radar cases` lists them for an agent
@@ -571,8 +606,8 @@ of its own, so the conversation goes on there, not in Radar.
 triage's verdicts and tries, the person's overrides, the last eight days' attention and how far each
 transcript was read, the week's meetings, the focus block and its log, today's plan, and the
 month's closed items (the record of everything closed is in the vault, under Finished work), the
-curator's placements, waiting suggestions and the ones declined (a declined case with its items), the
-person's own placements, and what each case's items were when the keeper last read it. Local by its name and inside machine
+curator's placements, the order it gave items (After), waiting suggestions and the ones declined (a declined case with its items), the
+person's own placements and their word on what an item waits for, and what each case's items were when the keeper last read it. Local by its name and inside machine
 state, where no vault app may read it, since it holds message text until triage has read it. A
 broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and
 pins. The newest notes the person left as they closed items stay for the tidy-up. Conversations keep their last reading by session and how far each transcript was read, in

@@ -16,6 +16,7 @@ import type { JsonFileStore } from '../../../main/plugin-api'
 import {
   answerProposal,
   applyOverride,
+  applyAfter,
   applyPlacement,
   applySweep,
   broughtBack,
@@ -182,6 +183,8 @@ export interface Radar {
   plan(ids: readonly string[]): Promise<RadarPayload>
   /** The person moved an item to a project ('' for none). */
   place(itemId: string, project: string): Promise<RadarPayload>
+  /** The person's word on what an item waits for (`applyAfter`). */
+  after(itemId: string, on: string[] | null): Promise<RadarPayload>
   /** A suggestion answered: gone, and if declined, not made again. */
   settle(key: string, declined: boolean): Promise<RadarPayload>
   /** Radar started a Dash task for an item: the item shows its state. */
@@ -228,6 +231,7 @@ const allItems = (v: RadarView): Item[] => [
   ...v.followUps,
   ...v.waiting,
   ...v.later,
+  ...v.blocked,
 ]
 
 export function createRadar(deps: RadarDeps): Radar {
@@ -652,6 +656,7 @@ export function createRadar(deps: RadarDeps): Radar {
       })
     },
     place: (itemId, project) => update((s) => applyPlacement(s, itemId, project)),
+    after: (itemId, on) => update((s) => applyAfter(s, itemId, on)),
     settle: (key, declined) => update((s) => answerProposal(s, key, declined)),
     linkDash: (itemId, task) =>
       update((s) => ({

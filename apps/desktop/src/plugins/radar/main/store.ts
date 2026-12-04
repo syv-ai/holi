@@ -23,6 +23,7 @@ function curationOf(raw: unknown): RadarState['curation'] {
   return {
     ...(typeof raw['at'] === 'string' ? { at: raw['at'] } : {}),
     assign: isRecord(raw['assign']) ? (raw['assign'] as Record<string, string>) : {},
+    after: isRecord(raw['after']) ? (raw['after'] as Record<string, string[]>) : {},
     proposals: Array.isArray(raw['proposals'])
       ? (raw['proposals'] as RadarState['curation']['proposals'])
       : [],
@@ -59,6 +60,7 @@ function parseState(raw: unknown): RadarState {
     closed: list('closed'),
     curation: curationOf(raw['curation']),
     placed: pick('placed'),
+    linked: pick('linked'),
     dashLinks: pick('dashLinks'),
     casePrints: pick('casePrints'),
     progress: pick('progress'),

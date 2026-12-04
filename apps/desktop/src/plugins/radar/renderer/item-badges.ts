@@ -1,9 +1,9 @@
 /**
  * What a card says at a glance (docs/features/radar.md, What the person
- * touches): how urgent it is, and who it is between me and. One of each at
- * most. What its Dash task is doing has a panel of its own (`dash-status.tsx`).
+ * touches): how urgent it is, who it is between me and, and what it holds
+ * up or was held up by. One of each at most. What its Dash task is doing has a panel of its own (`dash-status.tsx`).
  */
-import type { Item } from '../shared/rank'
+import { isBlocked, type Item } from '../shared/rank'
 
 export interface ItemBadge {
   text: string
@@ -45,6 +45,8 @@ function urgencyOf(item: Item, now: number): ItemBadge | null {
 function personOf(item: Item): ItemBadge | null {
   const who = item.who
   if (who === undefined) return null
+  // Nobody is chased for what cannot start yet.
+  if (isBlocked(item)) return { text: `Later: ${who}`, variant: 'secondary' }
   if (item.kind === 'follow-up') return { text: `Chase ${who}`, variant: 'info' }
   if (item.stance === 'blocking') {
     if (item.kind === 'review') return { text: `Review for ${who}`, variant: 'warning' }
@@ -57,6 +59,15 @@ function personOf(item: Item): ItemBadge | null {
   return null
 }
 
+/** What waits for it, or that what it waited for has closed. */
+function linkOf(item: Item): ItemBadge | null {
+  if (item.released !== undefined) return { text: 'Unlocked', variant: 'success' }
+  const n = item.unlocks?.length ?? 0
+  return n === 0 ? null : { text: `Unlocks ${n}`, variant: 'secondary' }
+}
+
 export function badgesOf(item: Item, now: number): ItemBadge[] {
-  return [urgencyOf(item, now), personOf(item)].filter((b): b is ItemBadge => b !== null)
+  return [urgencyOf(item, now), personOf(item), linkOf(item)].filter(
+    (b): b is ItemBadge => b !== null,
+  )
 }

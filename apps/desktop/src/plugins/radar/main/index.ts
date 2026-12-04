@@ -206,7 +206,7 @@ async function activate(ctx: PluginCtx) {
       const p = (await radar?.payload()) as RadarPayload
       const v = p.view
       return {
-        items: [...v.now, ...v.next, ...v.followUps, ...v.waiting, ...v.later],
+        items: viewItems(v),
         config: await config(),
         known: v.projects,
         cases: p.cases.map((c) => c.title),
@@ -255,9 +255,7 @@ async function activate(ctx: PluginCtx) {
       const today = new Date().toISOString().slice(0, 10)
       if (project === undefined) return taskNotePrompt(note, null, today)
       const v = ((await radar?.payload()) as RadarPayload).view
-      const items = [...v.now, ...v.next, ...v.followUps, ...v.waiting, ...v.later].filter(
-        (i) => i.project === project,
-      )
+      const items = viewItems(v).filter((i) => i.project === project)
       return taskNotePrompt(note, { name: project, config: await config(), items }, today)
     },
     create: addTask,

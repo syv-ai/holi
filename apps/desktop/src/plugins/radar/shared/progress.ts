@@ -56,6 +56,17 @@ interface NextStep {
   on: StepOn
   title?: string
   who?: string
+  /** The entry of `waiting` (its place in the list) it cannot be done
+   *  before. */
+  after?: number
+}
+
+/** Something the person waits on somebody for, and what it cannot move
+ *  before: another entry of the list (its place), or the next step. */
+interface Awaited {
+  title: string
+  who: string
+  after?: number | 'next'
 }
 
 /** The last reading of one conversation. */
@@ -71,7 +82,7 @@ export interface Progress {
   topic: string
   next: NextStep
   /** What the person waits on others for. */
-  waiting: { title: string; who: string }[]
+  waiting: Awaited[]
   /** What got done in the turns read last. */
   done: string[]
   decisions: string[]
@@ -234,7 +245,7 @@ export const PROGRESS_SYSTEM = `You keep track of where one person's work stands
 For each, say:
 - "topic": what the work is, in a few words a person would use for it ("Outlook add-in for Memoctopus", "Clean-up of the Syddjurs server").
 - "next": the very next step and whose it is. "on": "me" when the person has to act: test something, decide, deploy, answer the agent, send or ask somebody, review. "them" when it waits on someone else, named in "who" (a person, or "the agent" while it works on what it was asked). "none" when the work is finished or was left. "title": that step as a short imperative a person can act on ("Test the smaller features on localhost:3005", "Deploy the outlook-addin branch and set TEAMS_INVITE_MAILBOX").
-- "waiting": what the person waits on others for, each with "who" ("Read access to the mailbox's calendar", who "the Syddjurs admin"). Leave it out when there is none.
+- "waiting": what the person waits on others for, each with "who" ("Read access to the mailbox's calendar", who "the Syddjurs admin"). Leave it out when there is none. When one cannot move before another thing is done, say which in "after": the number of another entry of this list (0 is the first), or "next" when it comes after the next step ("the admin connects the roles" comes after "Lars confirms who the admin is": nobody can be chased for the first before the second is answered). Leave "after" out for what can move now. The next step takes "after" too, a number, when it cannot be done before that entry arrives.
 - "done": what got done in these turns, at most three short lines.
 - "decisions": what was decided, at most three short lines.
 - "same": the keys of the other readings listed with it ("other readings here") that are this same piece of work, carried on or redone in another conversation: the same pull request, feature or deliverable, so what one says is left the other has settled or taken over. Never merely the same repository. Leave it out when none is.
@@ -245,7 +256,7 @@ Answer once for every conversation, with one command:
 
 holi radar progress '<json>'
 
-where <json> is {"conversations":[{"key":"c1","topic":"…","next":{"on":"me|them|none","title":"…","who":"…"},"waiting":[{"title":"…","who":"…"}],"done":["…"],"decisions":["…"],"same":["…"]}]}.
+where <json> is {"conversations":[{"key":"c1","topic":"…","next":{"on":"me|them|none","title":"…","who":"…","after":0},"waiting":[{"title":"…","who":"…","after":"next"}],"done":["…"],"decisions":["…"],"same":["…"]}]}.
 
 ${ANSWER_FORM}
 
@@ -261,7 +272,9 @@ function knownLine(p: Progress): string {
     p.next.on === 'none'
       ? 'nothing left'
       : `${p.next.on === 'me' ? 'mine' : `with ${p.next.who ?? 'them'}`}: ${p.next.title ?? ''}`
-  const waiting = p.waiting.map((w) => `${w.title} (${w.who})`).join('; ')
+  const waiting = p.waiting
+    .map((w, n) => `${n}: ${w.title} (${w.who})${w.after === undefined ? '' : ` after ${w.after}`}`)
+    .join('; ')
   return `known before (${p.read.slice(0, 10)}): ${p.topic}; next ${next}${waiting === '' ? '' : `; waiting on ${waiting}`}`
 }
 
@@ -332,14 +345,20 @@ function nextOf(value: unknown): NextStep {
   const who = text(r['who'], 80)
   // A step with no words is none: there is nothing to show for it.
   if (on === 'none' || title === undefined) return { on: 'none' }
-  return { on, title, ...(on === 'them' && who !== undefined ? { who } : {}) }
+  const after = r['after']
+  return {
+    on,
+    title,
+    ...(on === 'them' && who !== undefined ? { who } : {}),
+    ...(typeof after === 'number' && Number.isInteger(after) && after >= 0 ? { after } : {}),
+  }
 }
 
 export interface ParsedProgress {
   key: string
   topic: string
   next: NextStep
-  waiting: { title: string; who: string }[]
+  waiting: Awaited[]
   done: string[]
   decisions: string[]
   /** The keys of the other readings it was shown that are the same work. */
@@ -372,16 +391,38 @@ export function parseProgress(json: string, keys: ReadonlySet<string>): ParsedPr
             const o = w as Record<string, unknown>
             const title = text(o['title'], MAX_TITLE)
             const who = text(o['who'], 80)
-            return title === undefined || who === undefined ? null : { title, who }
+            if (title === undefined || who === undefined) return null
+            const after = o['after']
+            return <Awaited>{
+              title,
+              who,
+              ...(after === 'next' || (typeof after === 'number' && Number.isInteger(after))
+                ? { after }
+                : {}),
+            }
           })
-          .filter((w): w is { title: string; who: string } => w !== null)
+          // An entry left out keeps its place, so "after" still names the
+          // entry the run meant.
           .slice(0, MAX_WAITING)
       : []
+    const kept = waiting.filter((w): w is Awaited => w !== null)
+    const placeOf = (n: number): number | undefined => {
+      const w = waiting[n]
+      return w === null || w === undefined ? undefined : kept.indexOf(w)
+    }
+    const next = nextOf(r['next'])
+    const nextAfter = next.after === undefined ? undefined : placeOf(next.after)
     out.push({
       key,
       topic,
-      next: nextOf(r['next']),
-      waiting,
+      next: {
+        ...(({ after: _a, ...rest }) => rest)(next),
+        ...(nextAfter === undefined ? {} : { after: nextAfter }),
+      },
+      waiting: kept.map(({ after, ...w }, n) => {
+        const at = typeof after === 'number' ? placeOf(after) : after
+        return { ...w, ...(at === undefined || at === n ? {} : { after: at }) }
+      }),
       done: lines(r['done']),
       decisions: lines(r['decisions']),
       same: Array.isArray(r['same'])
@@ -429,10 +470,21 @@ export function progressSignals(
         next: step,
         ...(p.next.on === 'me' ? { stuck: true } : { waiting: true }),
         ...(p.next.on === 'them' && p.next.who !== undefined ? { who: p.next.who } : {}),
+        ...(p.next.after !== undefined && p.next.after < p.waiting.length
+          ? { after: [`chats:${p.session}~${p.next.after}`] }
+          : {}),
         ...where,
       })
     }
     p.waiting.forEach((w, n) => {
+      const after =
+        w.after === 'next'
+          ? step === undefined
+            ? undefined
+            : `chats:${p.session}`
+          : w.after !== undefined && w.after < p.waiting.length
+            ? `chats:${p.session}~${w.after}`
+            : undefined
       out.push({
         id: `chats:${p.session}~${n}`,
         source: 'chats',
@@ -443,6 +495,7 @@ export function progressSignals(
         waiting: true,
         at: p.at,
         version,
+        ...(after === undefined ? {} : { after: [after] }),
         ...where,
       })
     })

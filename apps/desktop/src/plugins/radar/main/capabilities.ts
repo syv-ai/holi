@@ -186,6 +186,7 @@ function listText(p: RadarPayload): string {
     ...band('NEXT', view.next),
     ...band('FOLLOW UP', view.followUps),
     ...band('WAITING ON OTHERS', view.waiting),
+    ...band('BLOCKED (waits for another open item)', view.blocked),
     ...(p.proposals.length === 0
       ? []
       : [
@@ -705,6 +706,40 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         })
         return { path: PROJECTS_FILE }
       },
+    }),
+
+    /** The person said what an item waits for: the items named and no
+     *  others, none for nothing, or with `auto` Radar's own reading again. */
+    'radar.after': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id', 'on'],
+        flags: ['auto'],
+        summary:
+          'say which item another waits for, by their ids; "" for none; --auto takes your word back',
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const on = p['on']
+        return {
+          id: stringParam(p, 'id').trim(),
+          on: Array.isArray(on)
+            ? on.filter((v): v is string => typeof v === 'string').slice(0, 8)
+            : typeof on === 'string' && on.trim() !== ''
+              ? [on.trim()]
+              : [],
+          auto: flagParam(p, 'auto'),
+        }
+      },
+      run: async (_ctx, { id, on, auto }) => {
+        await itemOf(id)
+        for (const other of on) await itemOf(other)
+        if (on.includes(id)) {
+          throw new CapabilityError('BAD_REQUEST', 'an item cannot wait for itself')
+        }
+        return deps.radar.after(id, auto ? null : on)
+      },
+      text: () => 'linked',
     }),
 
     /** The person moved an item to a project, or out of every one (''). */
