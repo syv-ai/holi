@@ -75,7 +75,10 @@ export interface GoogleData {
   cachedAgenda(window: AgendaWindow, overrides: CalendarOverrides): CalendarEvent[] | null
   /** Ordinary lists use a delta; CLI reads can request an independent fresh page. */
   threads(options: ListThreadsOptions, context?: MailListRead): Promise<MailPage>
-  mailListDetails(ids: readonly string[], assertCurrent?: () => void | Promise<void>): Promise<Partial<MailThreadSummary>[]>
+  mailListDetails(
+    ids: readonly string[],
+    assertCurrent?: () => void | Promise<void>,
+  ): Promise<Partial<MailThreadSummary>[]>
   /**
    * The address book, fetched **once per connected account**.
    *
@@ -312,9 +315,9 @@ export function createGoogleData({
           knownAddresses = context?.basic
             ? undefined
             : await (aliases ??= listSendAs(api()).catch((error: unknown) => {
-            aliases = null
-            throw error
-          }))
+                aliases = null
+                throw error
+              }))
         } catch (error) {
           if (
             error instanceof GoogleApiError &&
@@ -328,14 +331,19 @@ export function createGoogleData({
         const result = await syncThreads(api(), cache, options, knownAddresses, {
           ...context,
           assertCurrent,
-          ...(context?.basic ? { captureMetadata: (rows: ThreadMetadata[]) => {
-            assertCurrent()
-            for (const row of rows) {
-              capturedMetadata.delete(row.id)
-              if (row.kind === 'readable') capturedMetadata.set(row.id, row)
-            }
-            while (capturedMetadata.size > 500) capturedMetadata.delete(capturedMetadata.keys().next().value!)
-          } } : {}),
+          ...(context?.basic
+            ? {
+                captureMetadata: (rows: ThreadMetadata[]) => {
+                  assertCurrent()
+                  for (const row of rows) {
+                    capturedMetadata.delete(row.id)
+                    if (row.kind === 'readable') capturedMetadata.set(row.id, row)
+                  }
+                  while (capturedMetadata.size > 500)
+                    capturedMetadata.delete(capturedMetadata.keys().next().value!)
+                },
+              }
+            : {}),
         })
         if (options.needsReply !== true) return result
         return {
@@ -383,19 +391,42 @@ export function createGoogleData({
     },
 
     async mailListDetails(ids, validate) {
-      const check = async () => { assertActive(); await validate?.(); assertActive() }
+      const check = async () => {
+        assertActive()
+        await validate?.()
+        assertActive()
+      }
       await check()
       const missing = ids.filter((id) => !capturedMetadata.has(id))
-      const fetched = missing.length ? await fetchThreadMetadata(api(), missing, undefined, { failOnTransient: true }) : []
+      const fetched = missing.length
+        ? await fetchThreadMetadata(api(), missing, undefined, { failOnTransient: true })
+        : []
       await check()
       for (const row of fetched) if (row.kind === 'readable') capturedMetadata.set(row.id, row)
-      const rows = ids.flatMap((id) => { const row = capturedMetadata.get(id); return row?.kind === 'readable' ? [row] : [] })
+      const rows = ids.flatMap((id) => {
+        const row = capturedMetadata.get(id)
+        return row?.kind === 'readable' ? [row] : []
+      })
       let knownAddresses: string[] | undefined
-      try { knownAddresses = await (aliases ??= listSendAs(api())) } catch { aliases = null }
+      try {
+        knownAddresses = await (aliases ??= listSendAs(api()))
+      } catch {
+        aliases = null
+      }
       await check()
       const summaries = await summarizeThreadMetadata(api(), rows, knownAddresses)
       await check()
-      return summaries.map(({ id, labels, hasInvite, automated, automationUnknown, addressedAs }) => ({ id, labels, hasInvite, automated, automationUnknown, addressedAs, detailsPending: false }))
+      return summaries.map(
+        ({ id, labels, hasInvite, automated, automationUnknown, addressedAs }) => ({
+          id,
+          labels,
+          hasInvite,
+          automated,
+          automationUnknown,
+          addressedAs,
+          detailsPending: false,
+        }),
+      )
     },
 
     async contacts() {

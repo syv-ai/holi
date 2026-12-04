@@ -268,10 +268,6 @@ function agendaParams(raw: unknown): {
     throw new CapabilityError('BAD_REQUEST', `at most ${MAX_AGENDA_DAYS} days at a time`)
   }
   const expectedAccountSub = expectedAccountParam(p)
-  const basic = p.basic === undefined ? false : booleanParam(p, 'basic')
-  if (basic && expectedAccountSub === undefined) throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required for basic mail lists')
-  if (basic && (p.uiList === null || typeof p.uiList !== 'object')) throw new CapabilityError('BAD_REQUEST', 'basic mail lists require uiList')
-  if (basic && p['needs-reply'] === true) throw new CapabilityError('BAD_REQUEST', 'basic mail lists cannot use needs-reply')
   return {
     from: new Date(start).toISOString(),
     to: new Date(end).toISOString(),
@@ -298,6 +294,7 @@ const MAIL_CATEGORIES: readonly MailCategory[] = [
 /** A mail search. An unknown category means none, and an unknown mailbox the
  *  inbox: the worst either can do is a list the person can see is wrong. */
 function searchParams(raw: unknown): {
+  limit?: number
   query?: string
   pageToken?: string
   refresh?: boolean
@@ -319,10 +316,20 @@ function searchParams(raw: unknown): {
   const pageToken = optionalStringParam(p, 'pageToken')
   const expectedAccountSub = expectedAccountParam(p)
   const basic = p.basic === undefined ? false : booleanParam(p, 'basic')
-  if (basic && expectedAccountSub === undefined) throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required for basic mail lists')
-  if (basic && (p.uiList === null || typeof p.uiList !== 'object')) throw new CapabilityError('BAD_REQUEST', 'basic mail lists require uiList')
-  if (basic && p['needs-reply'] === true) throw new CapabilityError('BAD_REQUEST', 'basic mail lists cannot use needs-reply')
+  if (basic && expectedAccountSub === undefined)
+    throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required for basic mail lists')
+  if (basic && (p.uiList === null || typeof p.uiList !== 'object'))
+    throw new CapabilityError('BAD_REQUEST', 'basic mail lists require uiList')
+  if (basic && flagParam(p, 'needs-reply'))
+    throw new CapabilityError('BAD_REQUEST', 'basic mail lists cannot use needs-reply')
+  const limit = p.limit
+  if (
+    limit !== undefined &&
+    (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 500)
+  )
+    throw new CapabilityError('BAD_REQUEST', 'limit must be an integer from 1 to 500')
   return {
+    ...(limit === undefined ? {} : { limit: limit as number }),
     ...(query === undefined ? {} : { query }),
     ...(pageToken === undefined ? {} : { pageToken }),
     ...(p.refresh === true ? { refresh: true } : {}),
@@ -1287,6 +1294,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         params: searchParams,
         run: async (ctx, { refresh, expectedAccountSub, uiList, basic, ...options }) => {
           const ui = ctx.door === 'ui'
+          if (basic && !ui)
+            throw new CapabilityError('FORBIDDEN', 'basic mail lists are only available in Mail')
           const binding =
             cliRequests.get(ctx)?.binding ??
             (ui ? await deps.accounts.bindingFor(ctx.remote, expectedAccountSub) : undefined)
@@ -1548,10 +1557,19 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: (raw) => {
         const p = paramsObject(raw)
         const ids = p.ids
-        if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) throw new CapabilityError('BAD_REQUEST', 'ids must be a list of Gmail thread ids')
-        try { validateBatch(ids as string[]) } catch (error) { throw new CapabilityError('BAD_REQUEST', error instanceof Error ? error.message : String(error)) }
+        if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string'))
+          throw new CapabilityError('BAD_REQUEST', 'ids must be a list of Gmail thread ids')
+        try {
+          validateBatch(ids as string[])
+        } catch (error) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            error instanceof Error ? error.message : String(error),
+          )
+        }
         const expectedAccountSub = expectedAccountParam(p)
-        if (expectedAccountSub === undefined) throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        if (expectedAccountSub === undefined)
+          throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
         return { ids: ids as string[], expectedAccountSub }
       },
       run: async (ctx, { ids, expectedAccountSub }) => {

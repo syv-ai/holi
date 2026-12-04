@@ -196,7 +196,7 @@ export function useMailList({
       }
       const previous = owner.list
       const append = kind === 'more'
-      const refresh = supported && previous.kind === 'ready' && !append
+      const refresh = previous.kind === 'ready' && !append
       owner.countsRequest++
       owner.categoryRequest++
       const at = ++owner.request
@@ -227,7 +227,7 @@ export function useMailList({
       try {
         const page = await googleCap.search(remote, {
           ...params,
-          basic: true,
+          ...(visibleRowCount === undefined ? {} : { basic: true }),
           ...(visibleRowCount !== undefined && visibleRowCount !== null
             ? { limit: visibleRowCount }
             : {}),
@@ -239,9 +239,7 @@ export function useMailList({
             request: {
               loadedIds: [
                 ...new Set([
-                  ...(previous.kind === 'ready'
-                    ? previous.threads.map((thread) => thread.id)
-                    : []),
+                  ...(previous.kind === 'ready' ? previous.threads.map((thread) => thread.id) : []),
                   ...owner.restorationIds,
                 ]),
               ],
@@ -309,25 +307,42 @@ export function useMailList({
           const detailRequest = owner.request
           const detailBatch = async (batch: typeof detailRows): Promise<void> => {
             try {
-              const details = await googleCap.mailListDetails(batch.map(({ id }) => id), {
+              const details = await googleCap.mailListDetails(remote, {
+                ids: batch.map(({ id }) => id),
                 expectedAccountSub: account,
               })
               if (
-                !active() || owner.revision !== detailRevision ||
-                owner.activity !== detailActivity || owner.request !== detailRequest
-              ) return
+                !active() ||
+                owner.revision !== detailRevision ||
+                owner.activity !== detailActivity ||
+                owner.request !== detailRequest
+              )
+                return
               const currentList = owner.list
               if (currentList.kind !== 'ready') return
               const byId = new Map(details.map((detail) => [detail.id, detail]))
               const merged = currentList.threads.map((row) => {
                 const detail = byId.get(row.id)
                 if (!detail || row !== batch.find((item) => item.id === row.id)) return row
-                const { id: _id, date: _date, starred: _starred, unread: _unread, ...decoration } = detail
-                return { ...row, ...decoration, starred: row.starred, unread: row.unread, date: row.date }
+                return {
+                  ...row,
+                  labels: detail.labels ?? row.labels,
+                  hasInvite: detail.hasInvite ?? row.hasInvite,
+                  automated: detail.automated ?? row.automated,
+                  automationUnknown: detail.automationUnknown,
+                  addressedAs:
+                    detail.addressedAs === undefined ? row.addressedAs : detail.addressedAs,
+                  detailsPending: false,
+                }
               })
               paint({ ...currentList, threads: merged })
             } catch {
-              if (active() && owner.revision === detailRevision && owner.activity === detailActivity && owner.request === detailRequest)
+              if (
+                active() &&
+                owner.revision === detailRevision &&
+                owner.activity === detailActivity &&
+                owner.request === detailRequest
+              )
                 toast('Some mail details could not be loaded.', {
                   action: { label: 'Retry', onClick: () => void detailBatch(batch) },
                 })
@@ -341,7 +356,12 @@ export function useMailList({
         if (!valid()) return
         if (append && !isDisconnected(cause) && codeOf(cause) !== 'FORBIDDEN')
           setWriteError(explainWriteFailure(cause))
-        else if ((kind === 'poll' || refresh) && previous.kind === 'ready') {
+        else if (
+          !isDisconnected(cause) &&
+          codeOf(cause) !== 'FORBIDDEN' &&
+          (kind === 'poll' || refresh) &&
+          previous.kind === 'ready'
+        ) {
           paint(previous)
           if (refresh)
             toast(explainWriteFailure(cause), {
@@ -408,10 +428,7 @@ export function useMailList({
     owner.activity++
     if (enabled) {
       setWorking(owner.more ? 'more' : null)
-      if (
-        (owner.list.kind === 'loading' || owner.reconcile) &&
-        (visibleRowCount === undefined || (visibleRowCount !== null && visibleRowCount > 0))
-      ) {
+      if (owner.list.kind === 'loading' || owner.reconcile) {
         owner.reconcile = false
         void latestRead.current(owner.list.kind === 'loading' ? 'initial' : 'manual')
       }
@@ -432,7 +449,24 @@ export function useMailList({
       for (const id of owner.undoToasts) toast.dismiss(id)
       owner.undoToasts.clear()
     }
-  }, [owner, enabled, account, loadCounts, visibleRowCount])
+  }, [owner, enabled, account, loadCounts])
+
+  useEffect(() => {
+    if (
+      active() &&
+      visibleRowCount !== null &&
+      visibleRowCount !== undefined &&
+      visibleRowCount > 0
+    ) {
+      if (owner.list.kind === 'loading') void latestRead.current('initial')
+      else if (
+        owner.list.kind === 'ready' &&
+        owner.list.threads.length < visibleRowCount &&
+        owner.list.nextPageToken !== null
+      )
+        void latestRead.current('more')
+    }
+  }, [visibleRowCount, active, owner])
 
   const invalidateRead = () => {
     if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true

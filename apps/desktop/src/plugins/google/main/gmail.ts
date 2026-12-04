@@ -517,7 +517,9 @@ function verifyThreadMetadata(thread: RawThread, id: string): RawMessage[] {
   return messages
 }
 
-export type ThreadMetadata = { id: string; kind: 'readable'; messages: RawMessage[] } | { id: string; kind: 'not-found' | 'unreadable' }
+export type ThreadMetadata =
+  | { id: string; kind: 'readable'; messages: RawMessage[] }
+  | { id: string; kind: 'not-found' | 'unreadable' }
 type ReadableThreadMetadata = Extract<ThreadMetadata, { kind: 'readable' }>
 
 /** Exact reads for rows and probes share one pool. Membership checks require

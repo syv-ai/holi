@@ -16,7 +16,9 @@ export function useMailListViewport(
   const scrollVersion = useRef(0)
 
   useLayoutEffect(() => {
-    const viewport = viewportRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    const viewport = viewportRef.current?.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )
     if (!viewport) return
     const onScroll = () => {
       scrollVersion.current += 1
@@ -41,7 +43,9 @@ export function useMailListViewport(
   }, [visible, reportVisibleRowCount])
 
   useLayoutEffect(() => {
-    const viewport = viewportRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    const viewport = viewportRef.current?.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )
     if (!viewport) return
     const previous = prior.current
     prior.current = { ids: [...rowIds], scope, top: viewport.scrollTop }
@@ -52,7 +56,10 @@ export function useMailListViewport(
     if (previous.ids.length === rowIds.length && previous.ids.every((id, i) => rowIds[i] === id))
       return
     const version = scrollVersion.current
-    const oldIndex = Math.max(0, Math.floor(previous.top / (rowRef.current?.getBoundingClientRect().height || 1)))
+    const oldIndex = Math.max(
+      0,
+      Math.floor(previous.top / (rowRef.current?.getBoundingClientRect().height || 1)),
+    )
     const anchorId = previous.ids.slice(oldIndex).find((id) => rowIds.includes(id))
     if (!anchorId) return
     const row = viewport.querySelector<HTMLElement>(`[id="${CSS.escape(anchorId)}"]`)

@@ -1,4 +1,12 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import {
   CalendarDaysIcon,
   ChevronDownIcon,
@@ -99,7 +107,7 @@ function MailRow({
   isSelected: boolean
   onClick: () => void
   children: ReactNode
-  measureRef?: (node: HTMLDivElement | null) => void
+  measureRef?: Ref<HTMLDivElement>
 }) {
   return (
     <div
@@ -169,7 +177,7 @@ function MailItem({
   marker: MarkerState
   onRetryMarker: () => void
   onPrimaryMarker: () => void
-  measureRef?: (node: HTMLDivElement | null) => void
+  measureRef?: Ref<HTMLDivElement>
 }) {
   const chip = categoryChip(thread.category)
   return (
@@ -331,7 +339,7 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
 }
 
 /** Loading, in the rows' own shape. */
-function MailSkeleton({ label, measureRef }: { label: string; measureRef?: (node: HTMLDivElement | null) => void }) {
+function MailSkeleton({ label, measureRef }: { label: string; measureRef?: Ref<HTMLDivElement> }) {
   return (
     <div role="status" aria-label={label}>
       {Array.from({ length: 6 }, (_, index) => (
@@ -500,7 +508,8 @@ export function MailList({
   const body = (() => {
     if (mail.showsDrafts) {
       const drafts = mail.drafts
-      if (drafts.kind === 'loading') return <MailSkeleton label="Loading drafts" measureRef={viewport.rowRef} />
+      if (drafts.kind === 'loading')
+        return <MailSkeleton label="Loading drafts" measureRef={viewport.rowRef} />
       if (drafts.kind === 'error')
         return (
           <ListMessage
@@ -539,7 +548,8 @@ export function MailList({
     }
 
     const list = mail.list
-    if (list.kind === 'loading') return <MailSkeleton label="Loading mail" measureRef={viewport.rowRef} />
+    if (list.kind === 'loading')
+      return <MailSkeleton label="Loading mail" measureRef={viewport.rowRef} />
     if (list.kind === 'disconnected')
       return (
         <ListMessage
