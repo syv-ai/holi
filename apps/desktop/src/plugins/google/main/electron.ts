@@ -18,6 +18,14 @@ import { createVaultAccounts } from './vault-accounts'
 import { listenLoopback } from './loopback-server'
 import { createClientStore } from './credentials'
 
+export function openGoogleExternal(url: string): void {
+  void shell
+    .openExternal(url)
+    .catch((error) =>
+      console.warn(`[google] could not open event in the system browser: ${String(error)}`),
+    )
+}
+
 export async function chooseLocalEventFile(window: BrowserWindow | null): Promise<string | null> {
   const options: OpenDialogOptions = {
     title: 'Choose a file for this Calendar event',

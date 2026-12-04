@@ -10,7 +10,8 @@ export const GOOGLE_INFO: PluginInfo = {
   addsTo: ['agent'],
   description:
     'Mail and Calendar, for you and for the agent, once you connect a Google account on this machine.',
-  whenOff: 'Mail and Calendar close. A connected account stays connected on this machine, unused.',
+  whenOff:
+    'Mail and Calendar stop, including Calendar reminders. A connected account stays connected on this machine, unused.',
   // Choices about your own account are per vault and per machine: pushed to
   // teammates they would be a disclosure, not a preference.
   settings: [

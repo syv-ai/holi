@@ -177,6 +177,49 @@ describe('resolveCalendars', () => {
 })
 
 describe('listAgenda', () => {
+  it('preserves calendar defaults and explicit event reminder overrides across pages', async () => {
+    const { api } = googleApi({
+      [CAL_LIST]: {
+        items: [
+          {
+            id: 'primary',
+            summary: 'Me',
+            accessRole: 'owner',
+            timeZone: 'America/New_York',
+            defaultReminders: [{ method: 'popup', minutes: 15 }],
+          },
+        ],
+      },
+      [eventsUrl('primary')]: [
+        {
+          items: [
+            timed('inherited', 'Inherited', '2026-08-04T09:00:00-04:00', {
+              start: { dateTime: '2026-08-04T09:00:00-04:00', timeZone: 'America/New_York' },
+            }),
+          ],
+          nextPageToken: 'next',
+        },
+        {
+          items: [
+            timed('none', 'No reminder', '2026-08-04T10:00:00-04:00', {
+              start: { dateTime: '2026-08-04T10:00:00-04:00', timeZone: 'America/New_York' },
+              reminders: { useDefault: false, overrides: [] },
+            }),
+          ],
+        },
+      ],
+    })
+
+    const events = await listAgenda(api, WINDOW)
+
+    expect(events.map((item) => item.id)).toEqual(['inherited', 'none'])
+    expect(events[0]).toMatchObject({
+      calendarTimeZone: 'America/New_York',
+      startTimeZone: 'America/New_York',
+      defaultReminders: [{ method: 'popup', minutes: 15 }],
+    })
+    expect(events[1]?.reminders).toEqual({ useDefault: false, overrides: [] })
+  })
   it('expands recurring events rather than returning the series rule', async () => {
     const { api, seen } = googleApi({
       [CAL_LIST]: { items: [{ id: 'primary', summary: 'Me', accessRole: 'owner' }] },
