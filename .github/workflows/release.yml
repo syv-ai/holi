@@ -110,6 +110,35 @@ jobs:
             apps/desktop/release/latest-linux.yml
           if-no-files-found: error
 
+  build-windows:
+    needs: version
+    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup
+
+      # Unsigned Windows builds can trigger SmartScreen on first install.
+      # Keep the dev build's native prebuild: node-pty is already Electron-ready.
+      - name: Package
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Holi-windows-x64
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.exe.blockmap
+            apps/desktop/release/latest.yml
+          if-no-files-found: error
+
   build-prerelease-mac:
     # Every main commit gets an isolated prerelease version and feed. Re-runs
     # reuse the run number, tag and release, replacing the same release assets.
@@ -284,7 +313,7 @@ jobs:
           exit 1
 
   release:
-    needs: [version, build-mac, build-linux]
+    needs: [version, build-mac, build-linux, build-windows]
     # Two commits with the same bumped version can build concurrently. Only
     # one may create the stable tag; a later run observes it and stops.
     if: inputs.mode != 'connection-test'

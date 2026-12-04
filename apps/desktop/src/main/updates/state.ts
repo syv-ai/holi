@@ -26,13 +26,11 @@ export function parseUpdatePrefs(raw: unknown): {
 }
 
 /**
- * The channel an install follows when none was chosen: stable, except on
- * Windows, which publishes only dev builds until it has a stable release. There
- * a fresh install would look for a `latest.yml` that does not exist and never
- * update.
+ * The channel an install follows when none was chosen. Explicit channel choices
+ * remain stored independently of this platform-wide default.
  */
-export function defaultUpdateChannel(platform: NodeJS.Platform): UpdateChannel {
-  return platform === 'win32' ? 'dev' : 'stable'
+export function defaultUpdateChannel(): UpdateChannel {
+  return 'stable'
 }
 
 export interface UpdateStatus {
