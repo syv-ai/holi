@@ -30,7 +30,8 @@ export function recordSnapshotMetric(
   value.estimatedBytes += estimatedBytes
 }
 
-/** Read detached values, or reset all counters at a measurement phase boundary. */
+/** Read detached values, or reset all counters at a measurement phase boundary.
+ * @public Exported for the diagnostic interface tests. */
 export function snapshotProfile(action: 'read' | 'reset' = 'read'): Profile | null {
   if (!snapshotProfileEnabled) return null
   if (action === 'reset') profile = fresh()
