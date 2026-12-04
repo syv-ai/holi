@@ -374,7 +374,7 @@ export function createGoogleData({
         context?.basic,
       ])
       const previous = mailReads.get(key)
-      const sharesCache = !context?.freshPage && !options.needsReply
+      const sharesCache = !context?.basic && !context?.freshPage && !options.needsReply
       let pending: Promise<MailPage>
       if (!sharesCache) pending = read()
       else if (previous?.signature === signature) pending = previous.pending

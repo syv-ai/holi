@@ -178,6 +178,17 @@ async function mount() {
 }
 
 beforeEach(() => {
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('h-28') ? new DOMRect(0, 0, 500, 112) : rect.call(this)
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.dataset.slot === 'scroll-area-viewport' ? 112 : 0
+  })
   vi.useFakeTimers()
   search.mockReset().mockResolvedValue(page('existing'))
   details.mockReset().mockResolvedValue([])
@@ -200,6 +211,7 @@ afterEach(async () => {
   await advance(100)
   await advance(1_000)
   cleanup()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -241,7 +253,7 @@ test('opening a thread after account verification fails still binds it to the su
   )
 })
 
-test('StrictMode replay queues an initial replacement without overlapping reads or waiting for a poll', async () => {
+test('StrictMode waits for measured demand before starting one initial read', async () => {
   const store = createStore()
   store.set(activeRemoteAtom, 'team/one')
   const initial = deferred<ReturnType<typeof page>>()
@@ -258,9 +270,9 @@ test('StrictMode replay queues an initial replacement without overlapping reads 
   await act(async () => {
     initial.resolve(page('retired-initial'))
   })
-  expect(search).toHaveBeenCalledTimes(2)
+  expect(search).toHaveBeenCalledTimes(1)
   expect(result.current.list.kind).toBe('ready')
-  expect(result.current.threads.map((thread) => thread.id)).toEqual(['current-ready'])
+  expect(result.current.threads.map((thread) => thread.id)).toEqual(['retired-initial'])
 })
 
 test('a successful retained-reader write replaces its invalidated initial search without polling', async () => {
@@ -353,18 +365,24 @@ test('a write invalidates a stalled poll without releasing its single-flight slo
 })
 
 test('history refresh preserves later pages and continuation after cached rows disappear', async () => {
-  search
-    .mockResolvedValueOnce(pageWithToken('next', 'cached'))
-    .mockResolvedValueOnce(delta(['arrived'], ['cached'], [], 'fresh-next'))
-    .mockResolvedValueOnce(pageWithToken('older', 'later'))
-    .mockResolvedValueOnce(delta([], ['arrived', 'cached', 'later'], ['cached'], 'fresh-older'))
-    .mockResolvedValueOnce(page('last'))
+  let refreshes = 0
+  search.mockImplementation(async (_remote, params) => {
+    if (params.pageToken === 'next' || params.pageToken === 'fresh-next')
+      return pageWithToken('older', 'later')
+    if (params.pageToken === 'older' || params.pageToken === 'fresh-older') return page('last')
+    if (!params.uiList.request.refresh) return pageWithToken('next', 'cached')
+    return ++refreshes === 1
+      ? delta(['arrived'], ['cached'], [], 'fresh-next')
+      : delta([], ['arrived', 'cached', 'later'], ['cached'], 'fresh-older')
+  })
   const { result } = await mount()
   await advance()
   expect(result.current.list).toMatchObject({ kind: 'ready', nextPageToken: 'fresh-next' })
   await act(async () => result.current.loadMore())
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['arrived', 'cached', 'later'])
-  expect(search.mock.calls[2]?.[1]).toMatchObject({
+  expect(
+    search.mock.calls.find(([, params]) => params.pageToken === 'fresh-next')?.[1],
+  ).toMatchObject({
     pageToken: 'fresh-next',
     uiList: {
       owner: '1:0:account-a',
@@ -378,7 +396,7 @@ test('history refresh preserves later pages and continuation after cached rows d
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['arrived', 'later'])
   expect(result.current.list).toMatchObject({ kind: 'ready', nextPageToken: 'fresh-older' })
   await act(async () => result.current.loadMore())
-  expect(search.mock.calls[4]?.[1]).toMatchObject({ pageToken: 'fresh-older' })
+  expect(search.mock.calls.some(([, params]) => params.pageToken === 'fresh-older')).toBe(true)
   expect(result.current.threads.map((thread) => thread.id).sort()).toEqual([
     'arrived',
     'last',
@@ -388,17 +406,20 @@ test('history refresh preserves later pages and continuation after cached rows d
 })
 
 test('pagination is single flight with polling and refresh uses every loaded row', async () => {
-  search.mockResolvedValueOnce(pageWithToken('next', 'cached'))
-  const { result } = await mount()
   const later = deferred<ReturnType<typeof page>>()
-  search.mockReturnValueOnce(later.promise)
+  search.mockImplementation((_remote, params) =>
+    params.pageToken === 'next' ? later.promise : Promise.resolve(pageWithToken('next', 'cached')),
+  )
+  const { result } = await mount()
   await act(async () => result.current.loadMore())
   await advance(90_000)
   expect(search).toHaveBeenCalledTimes(2)
   await act(async () => later.resolve(pageWithToken('older', 'later')))
   search.mockResolvedValue(delta(['arrived', 'cached'], ['cached', 'later'], [], 'fresh'))
   await advance()
-  expect(search.mock.lastCall?.[1]).toMatchObject({
+  expect(
+    [...search.mock.calls].reverse().find(([, params]) => !params.pageToken)?.[1],
+  ).toMatchObject({
     uiList: {
       owner: '1:0:account-a',
       request: {
@@ -441,7 +462,9 @@ test('the Mail app retains the reader across arrivals, updates and authoritative
   expect(screen.getByText('Updated preview', { exact: true })).toBeInTheDocument()
   expect(screen.queryByText('departed', { exact: true })).toBeNull()
   expect(screen.getByRole('heading', { name: 'Opened mail' })).toBe(reader)
-  expect(search.mock.lastCall?.[1]).toMatchObject({
+  expect(
+    [...search.mock.calls].reverse().find(([, params]) => !params.pageToken)?.[1],
+  ).toMatchObject({
     uiList: {
       owner: '1:0:account-a',
       request: {
@@ -661,7 +684,8 @@ test('a manual search refresh hidden before completion resumes without waiting f
   const pending = deferred<ReturnType<typeof page>>()
   search.mockReturnValueOnce(pending.promise)
   await act(async () => result.current.refresh())
-  expect(result.current.list.kind).toBe('loading')
+  expect(result.current.list.kind).toBe('ready')
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['search-row'])
   rerender({ account: 'account-a', visible: false })
   await act(async () => pending.resolve(page('stale-search')))
   search.mockResolvedValue(page('fresh-search'))
@@ -688,10 +712,13 @@ test('a hidden-era response cannot publish after showing Mail or block the next 
 })
 
 test('a deferred later page cannot cross an account switch or lose the current rows', async () => {
-  search.mockResolvedValueOnce(pageWithToken('next', 'existing'))
-  const { result, rerender } = await mount()
   const later = deferred<ReturnType<typeof page>>()
-  search.mockReturnValueOnce(later.promise)
+  search.mockImplementation((_remote, params) =>
+    params.pageToken === 'next'
+      ? later.promise
+      : Promise.resolve(pageWithToken('next', 'existing')),
+  )
+  const { result, rerender } = await mount()
   await act(async () => result.current.loadMore())
   await advance()
   expect(search).toHaveBeenCalledTimes(2)
@@ -1019,3 +1046,80 @@ test.each(['folder', 'filter', 'hidden'] as const)(
     expect(unarchive).not.toHaveBeenCalled()
   },
 )
+
+test('lookahead is bounded and Load more promotes the buffered page', async () => {
+  search.mockImplementation(async (_remote, params) =>
+    params.pageToken === 'next'
+      ? pageWithToken('older', 'second')
+      : params.pageToken === 'older'
+        ? page('third')
+        : pageWithToken('next', 'first'),
+  )
+  const { result } = await mount()
+  await act(async () => {})
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['first'])
+  expect(search).toHaveBeenCalledTimes(2)
+  await act(async () => result.current.loadMore())
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['first', 'second'])
+  expect(search.mock.calls.filter(([, params]) => params.pageToken === 'next')).toHaveLength(1)
+  expect(search).toHaveBeenCalledTimes(3)
+  await act(async () => {})
+  expect(search).toHaveBeenCalledTimes(3)
+})
+
+test('foreground refresh does not wait for speculative older mail', async () => {
+  const older = deferred<ReturnType<typeof page>>()
+  const refreshed = deferred<ReturnType<typeof page>>()
+  let first = true
+  search.mockImplementation((_remote, params) => {
+    if (params.pageToken) return older.promise
+    if (first) {
+      first = false
+      return Promise.resolve(pageWithToken('next', 'first'))
+    }
+    return refreshed.promise
+  })
+  const { result } = await mount()
+  await act(async () => result.current.refreshList())
+  expect(search).toHaveBeenCalledTimes(3)
+  expect(result.current.refreshing).toBe(true)
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['first'])
+  await act(async () => refreshed.resolve(delta(['fresh'], ['first'], ['first'])))
+  await act(async () => older.resolve(page('stale-older')))
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['fresh'])
+})
+
+test('opening unread mail while details load does not strand decorations or undo read state', async () => {
+  const pending = deferred<ThreadSummary[]>()
+  search.mockResolvedValue({
+    ...page('unread'),
+    threads: [{ ...summary('unread'), unread: true, detailsPending: true }],
+  })
+  details.mockReturnValue(pending.promise)
+  const { result } = await mount()
+  await act(async () => result.current.openThread(result.current.threads[0]!))
+  expect(result.current.threads[0]?.unread).toBe(false)
+  await act(async () =>
+    pending.resolve([
+      { ...summary('unread'), unread: true, labels: ['Projects'], hasInvite: true },
+    ]),
+  )
+  expect(result.current.threads[0]).toMatchObject({
+    unread: false,
+    hasInvite: true,
+    labels: ['Projects'],
+    detailsPending: false,
+  })
+})
+
+test('refreshing a time-sensitive search replaces expired results without blanking the list', async () => {
+  const { result } = await mount()
+  search.mockResolvedValue(page('yesterday'))
+  await act(async () => result.current.search('newer_than:1d'))
+  const refreshed = deferred<ReturnType<typeof page>>()
+  search.mockReturnValueOnce(refreshed.promise)
+  await act(async () => result.current.refreshList())
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['yesterday'])
+  await act(async () => refreshed.resolve(page('today')))
+  expect(result.current.threads.map(({ id }) => id)).toEqual(['today'])
+})

@@ -95,3 +95,10 @@ test('new rows preserve the current scroll anchor and navigation resets it', () 
   view.rerender(<List ids={['x', 'y']} scope="sent" />)
   expect(viewport.scrollTop).toBe(0)
 })
+
+test('empty pages retain measured row capacity for continuation', () => {
+  const view = render(<List ids={['a']} />)
+  expect(screen.getByLabelText('Row demand')).toHaveTextContent('3')
+  view.rerender(<List ids={[]} />)
+  expect(screen.getByLabelText('Row demand')).toHaveTextContent('3')
+})

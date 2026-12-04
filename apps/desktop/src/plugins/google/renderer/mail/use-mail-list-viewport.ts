@@ -9,6 +9,7 @@ export function useMailListViewport(
 ) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
+  const measuredHeight = useRef(0)
   const prior = useRef<{
     ids: readonly string[]
     scope: string
@@ -23,7 +24,9 @@ export function useMailListViewport(
     )
     if (!viewport) return
     const report = () => {
-      const height = rowRef.current?.getBoundingClientRect().height ?? 0
+      const measured = rowRef.current?.getBoundingClientRect().height ?? 0
+      if (measured > 0) measuredHeight.current = measured
+      const height = measuredHeight.current
       reportVisibleRowCount(
         visible && viewport.clientHeight > 0 && height > 0
           ? Math.min(500, Math.max(1, Math.ceil(viewport.clientHeight / height)))

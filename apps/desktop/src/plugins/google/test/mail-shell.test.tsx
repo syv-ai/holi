@@ -253,6 +253,18 @@ const thread = {
 }
 
 beforeEach(async () => {
+  // jsdom has no layout: model a viewport with one complete, fixed-height row.
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('h-28') ? new DOMRect(0, 0, 500, 112) : rect.call(this)
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.dataset.slot === 'scroll-area-viewport' ? 112 : 0
+  })
   openVaultMock.mockReset().mockResolvedValue(emptyVaultSnapshot())
 
   searchMock.mockReset().mockResolvedValue(page([summary()]))
@@ -338,6 +350,7 @@ beforeEach(async () => {
   window.holi = { openExternal }
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   // @ts-expect-error: as above.
   delete window.holi
 })
@@ -1192,9 +1205,9 @@ test.each([
       (control === 'Try again' ? screen : driver).getByRole('button', { name: control }),
     )
     if (verdict === 503) {
-      await driver.findByText('Snapshot temporarily unavailable')
+      await findToast('Snapshot temporarily unavailable')
       // Recovery intent survives a failed snapshot; this click must not replay the gap.
-      await user.click(driver.getByRole('button', { name: 'Try again' }))
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
     }
     const expectedResets = verdict === 503 ? 2 : 1
     fireEvent.click(driver.getByRole('button', { name: 'Refresh mail' }))
