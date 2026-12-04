@@ -449,6 +449,7 @@ export class GoogleApi {
       all.push(...items(page))
       pageToken = page.nextPageToken
       if (pageToken === undefined) break
+      if (i === cap - 1) throw new Error(`Google pagination exceeded ${cap} pages`)
     }
     return all
   }
