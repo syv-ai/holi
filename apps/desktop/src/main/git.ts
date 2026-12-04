@@ -2176,7 +2176,10 @@ export async function cloneRepo(
 
   await mkdir(dirname(dest), { recursive: true })
   // Run from the parent: `dest` may not exist yet, and cwd must.
-  await runGit(dirname(dest), ['clone', url, dest], {
+  // `core.autocrlf` is set before the checkout, over whatever the user's own
+  // config says: Git for Windows converts to CRLF by default, and preparing
+  // such a clone rewrites its files one at a time (`prepareManagedClone`).
+  await runGit(dirname(dest), ['clone', '--config', 'core.autocrlf=false', url, dest], {
     token: deps.token,
     gitPath: deps.gitPath,
     env: deps.env,
