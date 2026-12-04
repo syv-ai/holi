@@ -13,7 +13,7 @@ const CATCHUP = 5 * MINUTE
 const POLL = 60_000
 
 export interface CalendarReminderDeps {
-  ctx: Pick<AppCtx, 'vaults' | 'notify' | 'open'>
+  ctx: Pick<AppCtx, 'vaults' | 'notify'> & { openExternal(url: string): void }
   accounts: Pick<GoogleAccountsManager, 'list' | 'bindingFor' | 'onChange'>
   readSettings(root: string): Promise<{ calendars: CalendarOverrides }>
   dataForSession(session: GoogleSession): GoogleData
@@ -27,7 +27,30 @@ export interface CalendarReminderDeps {
 function reminderInstant(event: CalendarEvent, minutes: number): number | null {
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 40_320) return null
   if (!event.allDay) {
-    const start = Date.parse(event.start)
+    const zone = event.startTimeZone ?? event.calendarTimeZone
+    const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(event.start)
+    let start: number
+    if (hasOffset) start = Date.parse(event.start)
+    else if (zone) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?$/.exec(
+        event.start,
+      )
+      if (!match) return null
+      try {
+        start = new TZDate(
+          +match[1]!,
+          +match[2]! - 1,
+          +match[3]!,
+          +match[4]!,
+          +match[5]!,
+          +match[6]!,
+          +(match[7] ?? '0').padEnd(3, '0').slice(0, 3),
+          zone,
+        ).getTime()
+      } catch {
+        return null
+      }
+    } else start = Date.parse(event.start)
     return Number.isFinite(start) ? start - minutes * MINUTE : null
   }
   const zone = event.calendarTimeZone
@@ -181,7 +204,7 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
                 ...(url
                   ? {
                       onClick: () => {
-                        void openEvent(url, valid, deps.ctx.open, vault.remote)
+                        void openEvent(url, valid, deps.ctx.openExternal)
                       },
                     }
                   : {}),
@@ -198,11 +221,10 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
   async function openEvent(
     url: string,
     valid: () => Promise<boolean>,
-    open: AppCtx['open'],
-    remote: string,
+    openExternal: (url: string) => void,
   ) {
     const safe = googleEventUrl(url)
-    if (safe && (await valid()) && !closed) open(remote, safe)
+    if (safe && (await valid()) && !closed) openExternal(safe)
   }
 
   timer = timerFactory(() => {
