@@ -75,6 +75,8 @@ export function useMailList({
       countsRequest: 0,
       categoryRequest: 0,
       pendingRead: null as { replaceOnInvalidation: boolean } | null,
+      prefetch: null as Promise<void> | null,
+      buffer: null as { page: Page; revision: number; activity: number; request: number; cursor: NonNullable<Page['uiList']>['cursor']; token: string; loadedIds: string[] } | null,
       more: false,
       recovery: false,
       resetting: false,
@@ -139,6 +141,10 @@ export function useMailList({
   const read = useCallback(
     async (kind: 'initial' | 'manual' | 'poll' | 'more' | 'retry'): Promise<void> => {
       if (!active() || owner.resetting) return
+      if (owner.prefetch) {
+        await owner.prefetch
+        if (!active()) return
+      }
       if (
         visibleRowCount !== undefined &&
         (visibleRowCount === null || visibleRowCount <= 0) &&
@@ -217,6 +223,15 @@ export function useMailList({
         owner.revision === revision &&
         owner.activity === activity
       const before = store.get(mailContinuityAtom)?.epoch
+      const buffered = append ? owner.buffer : null
+      const loadedIds = [
+        ...new Set([
+          ...(previous.kind === 'ready' ? previous.threads.map((thread) => thread.id) : []),
+          ...owner.restorationIds,
+        ]),
+      ]
+      const useBuffer = !!buffered && buffered.revision === revision && buffered.activity === activity && buffered.request === owner.request - 1 && buffered.cursor === owner.cursor && buffered.token === previous.nextPageToken && JSON.stringify(buffered.loadedIds) === JSON.stringify(loadedIds)
+      if (useBuffer) owner.buffer = null
       if (force) {
         owner.recovery = true
         owner.resetting = true
@@ -225,7 +240,7 @@ export function useMailList({
       let published = false
       const reportNotFound = watchNotFound()
       try {
-        const page = await googleCap.search(remote, {
+        const page = useBuffer ? buffered!.page : await googleCap.search(remote, {
           ...params,
           ...(visibleRowCount === undefined ? {} : { basic: true }),
           ...(visibleRowCount !== undefined && visibleRowCount !== null
@@ -237,12 +252,7 @@ export function useMailList({
           uiList: {
             owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
             request: {
-              loadedIds: [
-                ...new Set([
-                  ...(previous.kind === 'ready' ? previous.threads.map((thread) => thread.id) : []),
-                  ...owner.restorationIds,
-                ]),
-              ],
+              loadedIds,
               ...(owner.cursor === undefined || owner.restorationIds.size > 0
                 ? {}
                 : { cursor: owner.cursor }),
@@ -254,6 +264,7 @@ export function useMailList({
         if (!valid()) return
         if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
         if (page.historyRecoveryRequired) {
+          owner.buffer = null
           owner.recovery = true
           owner.cursor = undefined
           if (store.get(mailContinuityAtom)?.epoch === before) store.set(mailContinuityAtom, 'lost')
@@ -385,6 +396,18 @@ export function useMailList({
             owner.reconcile = false
             void latestRead.current('manual')
           }
+          if (active() && published && visibleRowCount !== undefined && visibleRowCount > 0 && owner.list.kind === 'ready' && !owner.recovery && owner.cursor !== undefined && owner.list.nextPageToken !== null && account !== null && remote !== null && owner.list.threads.length > 0) {
+            const base = { revision: owner.revision, activity: owner.activity, request: owner.request, cursor: owner.cursor, token: owner.list.nextPageToken, loadedIds: [...new Set(owner.list.threads.map(({ id }) => id))] }
+            const job = (async () => {
+              try {
+                const next = await googleCap.search(remote, { ...params, basic: true, limit: visibleRowCount, pageToken: base.token, expectedAccountSub: account, uiList: { owner: `${remoteRevision}:${accountRevision}:${account}`, request: { loadedIds: base.loadedIds, cursor: base.cursor } } })
+                if (active() && owner.revision === base.revision && owner.activity === base.activity && owner.request === base.request && owner.cursor === base.cursor && owner.list.kind === 'ready' && owner.list.nextPageToken === base.token && !owner.recovery)
+                  owner.buffer = { ...base, page: next }
+              } catch { /* Background lookahead is opportunistic; the next click retries. */ }
+            })()
+            owner.prefetch = job
+            void job.finally(() => { if (owner.prefetch === job) owner.prefetch = null })
+          }
         }
       }
     },
@@ -442,6 +465,7 @@ export function useMailList({
     return () => {
       if (timer !== undefined) window.clearInterval(timer)
       owner.visible = false
+      owner.buffer = null
       if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
       owner.activity++
       owner.countsRequest++
@@ -469,6 +493,7 @@ export function useMailList({
   }, [visibleRowCount, active, owner])
 
   const invalidateRead = () => {
+    owner.buffer = null
     if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
     return ++owner.revision
   }
