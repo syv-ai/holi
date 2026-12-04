@@ -28,6 +28,7 @@ export function useMailList({
   supported,
   params,
   watchNotFound,
+  visibleRowCount,
 }: {
   remote: string | null
   account: string | null
@@ -36,6 +37,7 @@ export function useMailList({
   supported: boolean
   params: Params
   watchNotFound: () => (ids: readonly string[]) => void
+  visibleRowCount?: number | null
 }) {
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
@@ -137,6 +139,13 @@ export function useMailList({
   const read = useCallback(
     async (kind: 'initial' | 'manual' | 'poll' | 'more' | 'retry'): Promise<void> => {
       if (!active() || owner.resetting) return
+      if (
+        visibleRowCount !== undefined &&
+        visibleRowCount !== null &&
+        visibleRowCount <= 0 &&
+        (kind === 'initial' || kind === 'more')
+      )
+        return
       if (remote === null) {
         paint({ kind: 'error', message: 'No vault is open.' })
         return
@@ -219,30 +228,30 @@ export function useMailList({
       try {
         const page = await googleCap.search(remote, {
           ...params,
+          basic: true,
+          ...(visibleRowCount !== undefined && visibleRowCount !== null
+            ? { limit: visibleRowCount }
+            : {}),
           expectedAccountSub: account,
           ...(force ? { refresh: true } : {}),
           ...(append && previous.kind === 'ready' ? { pageToken: previous.nextPageToken! } : {}),
-          ...(supported
-            ? {
-                uiList: {
-                  owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
-                  request: {
-                    loadedIds: [
-                      ...new Set([
-                        ...(previous.kind === 'ready'
-                          ? previous.threads.map((thread) => thread.id)
-                          : []),
-                        ...owner.restorationIds,
-                      ]),
-                    ],
-                    ...(owner.cursor === undefined || owner.restorationIds.size > 0
-                      ? {}
-                      : { cursor: owner.cursor }),
-                    ...(refresh || force ? { refresh: true } : {}),
-                  },
-                },
-              }
-            : {}),
+          uiList: {
+            owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
+            request: {
+              loadedIds: [
+                ...new Set([
+                  ...(previous.kind === 'ready'
+                    ? previous.threads.map((thread) => thread.id)
+                    : []),
+                  ...owner.restorationIds,
+                ]),
+              ],
+              ...(owner.cursor === undefined || owner.restorationIds.size > 0
+                ? {}
+                : { cursor: owner.cursor }),
+              ...(refresh || force ? { refresh: true } : {}),
+            },
+          },
         })
         published = !page.historyRecoveryRequired
         if (!valid()) return
@@ -335,6 +344,7 @@ export function useMailList({
       verifiedAccount,
       remoteRevision,
       accountRevision,
+      visibleRowCount,
     ],
   )
   const latestRead = useRef(read)
@@ -359,7 +369,10 @@ export function useMailList({
     owner.activity++
     if (enabled) {
       setWorking(owner.more ? 'more' : null)
-      if (owner.list.kind === 'loading' || owner.reconcile) {
+      if (
+        (owner.list.kind === 'loading' || owner.reconcile) &&
+        (visibleRowCount === undefined || (visibleRowCount !== null && visibleRowCount > 0))
+      ) {
         owner.reconcile = false
         void latestRead.current(owner.list.kind === 'loading' ? 'initial' : 'manual')
       }
@@ -380,7 +393,7 @@ export function useMailList({
       for (const id of owner.undoToasts) toast.dismiss(id)
       owner.undoToasts.clear()
     }
-  }, [owner, enabled, account, loadCounts])
+  }, [owner, enabled, account, loadCounts, visibleRowCount])
 
   const invalidateRead = () => {
     if (owner.pendingRead?.replaceOnInvalidation) owner.reconcile = true
