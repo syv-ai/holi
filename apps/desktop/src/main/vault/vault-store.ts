@@ -28,6 +28,7 @@ import {
   type SnapshotClaim,
   type VaultSnapshot,
 } from '@holi/shared'
+import { recordSnapshotMetric, snapshotProfileEnabled } from '../snapshot-profile'
 import { ignoredPaths } from './git-ignored'
 import { isNonContentPath, listFiles } from './vault-files'
 
@@ -82,6 +83,7 @@ export async function scanVault(
   root: string,
   claims: readonly ScanClaim[],
 ): Promise<VaultSnapshot> {
+  const started = snapshotProfileEnabled ? performance.now() : null
   const snapshot: VaultSnapshot = {
     docs: [],
     claimed: Object.fromEntries(claims.map((c) => [c.plugin, { items: [], broken: [] }])),
@@ -178,5 +180,6 @@ export async function scanVault(
     snapshot.docs.push({ path, kind: isDaily(text) ? 'daily' : 'note', updatedAt: await mtime() })
   }
 
+  if (started !== null) recordSnapshotMetric('scans', performance.now() - started)
   return snapshot
 }

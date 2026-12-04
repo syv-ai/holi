@@ -12,6 +12,7 @@ import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { recordSnapshotMetric, snapshotProfileEnabled } from './snapshot-profile'
 import {
   app,
   BrowserWindow,
@@ -591,7 +592,14 @@ async function main(): Promise<void> {
     onSnapshot: (remote, snapshot) => {
       const runtime = gate.capture(remote)
       if (runtime === null) return
+      const publishStarted = snapshotProfileEnabled ? performance.now() : null
       send('vault:snapshot', { remote, snapshot })
+      if (publishStarted !== null)
+        recordSnapshotMetric(
+          'publications',
+          performance.now() - publishStarted,
+          Buffer.byteLength(JSON.stringify({ remote, snapshot })),
+        )
       // Host startup snapshots arrive before the router has seeded and
       // reconciled plugins. The router's `opened` callback supplies the initial
       // snapshot after that sequence; later snapshots handle hand edits.
@@ -600,16 +608,27 @@ async function main(): Promise<void> {
       // follows it now, not at the next open. When it changed which plugins
       // claim files, that scan used the old claims: scan again with the new
       // ones.
+      const invalidateStarted = snapshotProfileEnabled ? performance.now() : null
       plugins.invalidate(remote)
+      if (invalidateStarted !== null)
+        recordSnapshotMetric('invalidations', performance.now() - invalidateStarted)
+      const reconcileStarted = snapshotProfileEnabled ? performance.now() : null
       const active = runtime
       void plugins
         .reconcile(active, 'snapshot')
+        .finally(() => {
+          if (reconcileStarted !== null)
+            recordSnapshotMetric('reconciliations', performance.now() - reconcileStarted)
+        })
         .then(async () => {
           if (!gate.isCurrent(remote, active)) return
           // What the started plugins read off the files: file triggers, tasks'
           // due moments. A delayed reconcile from the former selection must not
           // feed its snapshot into whichever vault became selected meanwhile.
+          const callbackStarted = snapshotProfileEnabled ? performance.now() : null
           plugins.snapshot(remote, snapshot)
+          if (callbackStarted !== null)
+            recordSnapshotMetric('pluginSnapshots', performance.now() - callbackStarted)
           const claims = await plugins.scanClaimsFor(active.root)
           if (!gate.isCurrent(remote, active)) return
           const now = new Set(claims.map((c) => c.plugin))
