@@ -1134,8 +1134,8 @@ describe('a failed open', () => {
   })
 
   // An open of another vault (a recording's, say) does not change the
-  // selection, and its caller reports it.
-  it('of another vault is not shown as the selected vault’s', async () => {
+  // selection: main is put back on it, and its caller reports the error.
+  it('of another vault brings the selected one back, without blaming it', async () => {
     holi = installFakeHoli((op) => {
       if (op.path !== 'vaults.open') return undefined
       const { remote } = op.input as { remote: string }
@@ -1149,6 +1149,10 @@ describe('a failed open', () => {
     await expect(store.set(openVaultAtom, 'syv-ai/beta')).rejects.toThrow('no clone')
 
     expect(store.get(vaultOpenFailureAtom)).toBeNull()
+    expect(store.get(openedRemoteAtom)).toBe('syv-ai/alpha')
+    expect(
+      holi.calls.filter((call) => call.path === 'vaults.open').map((call) => call.input),
+    ).toEqual([{ remote: 'syv-ai/alpha' }, { remote: 'syv-ai/beta' }, { remote: 'syv-ai/alpha' }])
   })
 })
 

@@ -257,8 +257,7 @@ const openInMainAtom = atom(
       return await trpc.vaults.open.mutate({ remote })
     } catch (error) {
       // Only the selected vault's own refusal is shown: an open of another
-      // vault (a recording's) leaves the selection as it was, and its caller
-      // reports it.
+      // vault leaves the selection as it was, and is put back (`openVaultAtom`).
       if (get(openRequestAtom) === request && get(activeRemoteAtom) === remote) {
         const message = error instanceof Error ? error.message : String(error)
         set(openFailureAtom, { revision, remote, message })
@@ -337,7 +336,26 @@ export const openVaultAtom = atom(
       return false
 
     // Main can now leave the selected vault, even if this request later loses.
-    const snapshot = await set(openInMainAtom, { remote, request })
+    let snapshot: VaultSnapshot
+    try {
+      snapshot = await set(openInMainAtom, { remote, request })
+    } catch (error) {
+      // An open of another vault that fails leaves main on neither: bring the
+      // selected one back. A document intent's caller (`onOpen`, `onNavigate`)
+      // restores it itself; the others (a recording's) report the error only.
+      if (
+        documentIntentId === undefined &&
+        get(openRequestAtom) === request &&
+        get(activeRemoteAtom) !== remote
+      ) {
+        await set(restoreSelectedVaultAtom, {
+          request,
+          revision: selectionRevision,
+          documentIntentId: get(documentOpenIntentAtom),
+        }).catch((restoreError: unknown) => console.error('[vault] restore failed:', restoreError))
+      }
+      throw error
+    }
     if (
       get(openRequestAtom) !== request ||
       get(activeRemoteRevisionAtom) !== selectionRevision ||
