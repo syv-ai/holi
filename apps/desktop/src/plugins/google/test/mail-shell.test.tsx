@@ -19,6 +19,7 @@ import { ConnectionsSection } from '../renderer/connections-section'
 import { resetMailImagesForTests } from '../renderer/mail-images'
 
 const searchMock = vi.fn()
+const listDetailsMock = vi.fn()
 const statusMock = vi.fn()
 const threadMock = vi.fn()
 const draftsMock = vi.fn()
@@ -79,6 +80,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   client: () => ({ id: 'holi.apps.googleusercontent.com', source: 'shipped' }),
   setClient: (p) => setClientMock(p),
   search: (p) => searchMock(p),
+  mailListDetails: (p) => listDetailsMock(p),
   thread: async (p) => {
     const { expectedAccountSub } = p as Parameters<typeof googleCap.thread>[1]
     const binding = accountBinding
@@ -268,6 +270,7 @@ beforeEach(async () => {
   openVaultMock.mockReset().mockResolvedValue(emptyVaultSnapshot())
 
   searchMock.mockReset().mockResolvedValue(page([summary()]))
+  listDetailsMock.mockReset().mockResolvedValue([])
   statusMock.mockReset().mockImplementation(() => ({
     account:
       accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
@@ -2853,3 +2856,20 @@ test('a failed known-account refresh retains the mounted editable draft', async 
   expect(subject).toHaveValue('Keep this draft and edit it')
   expect(screen.queryByRole('status', { name: 'Loading Google account' })).toBeNull()
 })
+
+test.each([{ labels: ['Finance'] }, { labels: [] }])(
+  'pending mail details show a loading badge before labels resolve: $labels',
+  async ({ labels }) => {
+    const pending = deferred<ThreadSummary[]>()
+    searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
+    listDetailsMock.mockReturnValue(pending.promise)
+    render(<MailShell />)
+    const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
+    const subject = inbox.getByText('Q2 budget', { selector: 'p' })
+    expect(inbox.getByText('Loading details…')).toBeVisible()
+    await act(async () => pending.resolve([summary({ labels })]))
+    expect(inbox.queryByText('Loading details…')).not.toBeInTheDocument()
+    expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
+    for (const label of labels) expect(inbox.getByText(label)).toBeVisible()
+  },
+)

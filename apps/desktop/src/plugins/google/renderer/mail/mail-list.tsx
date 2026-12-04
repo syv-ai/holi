@@ -50,6 +50,7 @@ import {
 } from '@/components/ui/input-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { LabelBadge } from '@/composites/label-badge'
@@ -289,9 +290,14 @@ function MailItem({
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
           <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden">
             {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
-            {thread.labels.map((label) => (
-              <LabelBadge key={label} name={label} />
-            ))}
+            {thread.detailsPending ? (
+              <Badge variant="secondary" role="status">
+                <Spinner aria-hidden="true" />
+                Loading details…
+              </Badge>
+            ) : (
+              thread.labels.map((label) => <LabelBadge key={label} name={label} />)
+            )}
           </div>
         </div>
       </div>
