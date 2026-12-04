@@ -69,7 +69,7 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
           timeout: 10_000,
         })
         if (result.error) throw result.error
-        if (result.status !== 0 && groupExists(record))
+        if (result.status !== 0)
           throw new Error(`taskkill failed for owned tree ${pid}: ${result.stderr}`)
       } else process.kill(-pid, name)
     } catch (error) {

@@ -187,7 +187,7 @@ it.skipIf(process.platform !== 'win32')(
     const processes = create(abort.signal)
     const record = processes.start(process.execPath, [
       '-e',
-      "const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' }); process.stdout.write('DESCENDANT_PID=' + child.pid + '\n'); setInterval(() => {}, 1000)",
+      "const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' }); console.log('DESCENDANT_PID=' + child.pid); setInterval(() => {}, 1000)",
     ])
     const deadline = Date.now() + 5000
     while (!record.output.includes('DESCENDANT_PID=') && Date.now() < deadline)

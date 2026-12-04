@@ -743,6 +743,7 @@ async function run(): Promise<void> {
           break
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
+      app.focus()
       win.focus()
       a.webContents.focus()
       await frame.executeJavaScript(
