@@ -214,6 +214,11 @@ export class GoogleSession {
     return this.#current()?.sub ?? null
   }
 
+  /** Stable Google account identity, independent of a vault connection id. */
+  get googleSubject(): string | null {
+    return this.#current()?.sub ?? null
+  }
+
   /**
    * A valid access token, refreshing if needed. **The only way to get one.**
    *
@@ -374,6 +379,10 @@ class ScopedGoogleSession extends GoogleSession {
 
   get accountSub(): string | null {
     return this.#valid() ? this.#connectionId : null
+  }
+
+  get googleSubject(): string | null {
+    return this.#valid() ? this.#source.googleSubject : null
   }
 
   missingScopes(): string[] {
