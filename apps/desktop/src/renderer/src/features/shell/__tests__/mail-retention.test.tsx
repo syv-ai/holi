@@ -191,6 +191,18 @@ const thread = {
 }
 
 beforeEach(async () => {
+  // jsdom has no layout; Mail waits for a measured viewport before fetching rows.
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('h-28') ? new DOMRect(0, 0, 500, 112) : rect.call(this)
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.dataset.slot === 'scroll-area-viewport' ? 112 : 0
+  })
   currentAccount = 'a'
   ownedAccounts = new Set(['a'])
   searchMock
@@ -227,6 +239,7 @@ beforeEach(async () => {
 afterEach(() => {
   // @ts-expect-error: as above.
   delete window.holi
+  vi.restoreAllMocks()
 })
 
 const mailKey = tabKey({ kind: 'app', id: 'mail' })
