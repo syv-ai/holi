@@ -957,6 +957,13 @@ export async function openActiveVault(args: {
     if (pushTimer !== null) clearTimeout(pushTimer)
     pushTimer = setTimeout(() => {
       pushTimer = null
+      // A scheduled push can expire while a status/commit or pull owns the
+      // index. Keep its intent until that work settles; explicit pushNow still
+      // declines immediately at its existing single-flight guard.
+      if (pullInFlight || committing) {
+        schedulePush()
+        return
+      }
       void pushNow()
     }, timings.pushQuietMs)
   }

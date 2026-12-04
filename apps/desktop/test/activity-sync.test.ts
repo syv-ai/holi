@@ -36,20 +36,28 @@ afterAll(cleanupFixtures)
 
 const CLAIMS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 
-async function rig(opts: { pullIntervalMs?: number; repo?: (real: GitRepo) => GitRepo } = {}) {
+async function rig(
+  opts: {
+    pullIntervalMs?: number
+    repo?: (real: GitRepo) => GitRepo
+    onCommitted?: (active: ActiveVault, paths: string[] | null) => void
+  } = {},
+) {
   const origin = await makeRemote()
   const dir = await makeClone(origin)
   const teammate = await makeClone(origin, 'teammate')
   await sleep(150)
   const log: ActivityLog = createActivityLog()
   const real = openRepo(dir)
-  const active = await openActiveVault({
+  let active: ActiveVault
+  active = await openActiveVault({
     claims: CLAIMS,
     remote: 'syv-ai/notes',
     repo: opts.repo?.(real) ?? real,
     onSnapshot: () => {},
     onSyncState: () => {},
     activity: log.write,
+    onCommitted: (paths) => opts.onCommitted?.(active, paths),
     timings: {
       commitQuietMs: 50,
       pushQuietMs: 50,
@@ -175,6 +183,47 @@ describe('activity log — sync engine', () => {
       remote: 'syv-ai/notes',
     })
     expect(lines()).toContain('git:info:Pushed 1 commit to origin/main')
+  })
+
+  it('pushes autosave after a concurrent clean commit settles', async () => {
+    let holdNextStatus = false
+    let releaseStatus!: () => void
+    let markStatusHeld!: () => void
+    const statusHeld = new Promise<void>((resolve) => (releaseStatus = resolve))
+    const statusStarted = new Promise<void>((resolve) => (markStatusHeld = resolve))
+    const { active, dir, origin } = await rig({
+      repo: (real) =>
+        new Proxy(real, {
+          get(target, property, receiver) {
+            const method = Reflect.get(target, property, receiver)
+            if (property !== 'status' || typeof method !== 'function') return method
+            return async (...args: unknown[]) => {
+              if (holdNextStatus) {
+                holdNextStatus = false
+                markStatusHeld()
+                await statusHeld
+              }
+              return method.apply(target, args)
+            }
+          },
+        }) as GitRepo,
+      onCommitted: (vault, paths) => {
+        if (paths === null) return
+        holdNextStatus = true
+        queueMicrotask(() => void vault.commitNow())
+      },
+    })
+    await active.caughtUp()
+    await active.pushNow()
+    await writeFile(join(dir, 'note.md'), 'hello\n', 'utf8')
+    await statusStarted
+    await sleep(100)
+    releaseStatus()
+    await waitFor('the autosaved commit on the remote', async () => {
+      const remoteHead = await plainGit(origin, ['rev-parse', 'refs/heads/main'])
+      const localHead = await plainGit(dir, ['rev-parse', 'HEAD'])
+      return remoteHead.trim() === localHead.trim()
+    })
   })
 
   it('logs a merged pull, and a quiet pull not at all', async () => {
