@@ -513,6 +513,12 @@ jobs:
       - name: Run isolated native IPC sender smoke
         run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
 
+      - name: Install native acceptance media tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+
       - name: Run strict native child-hint acceptance
         run: |
           command -v ffmpeg || { echo 'ffmpeg is required for strict native child-hint evidence' >&2; exit 1; }
