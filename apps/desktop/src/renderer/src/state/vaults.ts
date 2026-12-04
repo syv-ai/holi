@@ -310,13 +310,11 @@ export const openVaultAtom = atom(
     set,
     target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number },
   ): Promise<boolean> => {
-    // The run claims its request number before its first await, so it is
-    // read straight after it starts.
-    const run = set(openVaultRunAtom, target)
-    const request = get(openRequestAtom)
+    const request = get(openRequestAtom) + 1
+    set(openRequestAtom, request)
     set(openingRequestAtom, request)
     try {
-      return await run
+      return await set(openVaultRunAtom, { target, request })
     } finally {
       if (get(openingRequestAtom) === request) set(openingRequestAtom, null)
     }
@@ -328,13 +326,17 @@ const openVaultRunAtom = atom(
   async (
     get,
     set,
-    target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number },
+    {
+      target,
+      request,
+    }: {
+      target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number }
+      request: number
+    },
   ): Promise<boolean> => {
     const remote = typeof target === 'string' ? target : target.remote
     const documentIntentId = typeof target === 'string' ? undefined : target.documentIntentId
     const navigationEpoch = typeof target === 'string' ? undefined : target.navigationEpoch
-    const request = get(openRequestAtom) + 1
-    set(openRequestAtom, request)
     const selectionRevision = get(activeRemoteRevisionAtom)
     set(attemptedOpenRevisionAtom, selectionRevision)
 

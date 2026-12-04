@@ -58,7 +58,7 @@ test('the view and the files show the reason, and Retry opens the vault', async 
     </Provider>,
   )
 
-  expect(await screen.findByText(/EPERM: operation not permitted/)).toBeTruthy()
+  expect((await screen.findAllByText(/EPERM: operation not permitted/)).length).toBe(2)
   expect(screen.getAllByText('Could not open owner/repo')).toHaveLength(2)
   expect(screen.queryByRole('status', { name: 'Loading view' })).toBeNull()
   expect(screen.queryByLabelText('Loading files')).toBeNull()
@@ -108,7 +108,7 @@ test('a failed switch leaves no refused subscription request behind', async () =
   selected = 'owner/other'
   await act(() => store.set(switchVaultAtom, selected))
 
-  expect(await screen.findByText(/EPERM: operation not permitted/)).toBeTruthy()
+  expect((await screen.findAllByText(/EPERM: operation not permitted/)).length).toBe(2)
   await waitFor(() =>
     expect(screen.queryByText('The vault changed; retry in the active vault.')).toBeNull(),
   )

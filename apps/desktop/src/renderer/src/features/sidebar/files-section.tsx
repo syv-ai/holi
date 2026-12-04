@@ -1188,6 +1188,7 @@ export function FilesSection({
                   <ErrorState
                     compact
                     title={`Could not open ${openFailure.remote}`}
+                    message={openFailure.message}
                     onRetry={() => void retryVaultOpen()}
                   />
                 </div>
