@@ -42,6 +42,10 @@ import {
   untrashThread,
   type ListThreadsOptions,
   type MailPage,
+  type MailThreadSummary,
+  fetchThreadMetadata,
+  summarizeThreadMetadata,
+  type ThreadMetadata,
 } from './gmail'
 import type { MailAddress } from './gmail-headers'
 import type { MailPart, OutgoingMail } from './mime'
@@ -71,6 +75,10 @@ export interface GoogleData {
   cachedAgenda(window: AgendaWindow, overrides: CalendarOverrides): CalendarEvent[] | null
   /** Ordinary lists use a delta; CLI reads can request an independent fresh page. */
   threads(options: ListThreadsOptions, context?: MailListRead): Promise<MailPage>
+  mailListDetails(
+    ids: readonly string[],
+    assertCurrent?: () => void | Promise<void>,
+  ): Promise<Partial<MailThreadSummary>[]>
   /**
    * The address book, fetched **once per connected account**.
    *
@@ -186,6 +194,7 @@ export function createGoogleData({
    */
   let forwarded: { messageId: string; bytes: Promise<MailPart[]> } | null = null
   const mailReads = new Map<string, { signature: string; pending: Promise<MailPage> }>()
+  const capturedMetadata = new Map<string, ThreadMetadata>()
   let retired = false
   const assertActive = () => {
     if (retired) throw new Error('that Google account is no longer connected')
@@ -303,10 +312,12 @@ export function createGoogleData({
         assertCurrent()
         let knownAddresses: string[] | undefined
         try {
-          knownAddresses = await (aliases ??= listSendAs(api()).catch((error: unknown) => {
-            aliases = null
-            throw error
-          }))
+          knownAddresses = context?.basic
+            ? undefined
+            : await (aliases ??= listSendAs(api()).catch((error: unknown) => {
+                aliases = null
+                throw error
+              }))
         } catch (error) {
           if (
             error instanceof GoogleApiError &&
@@ -320,6 +331,19 @@ export function createGoogleData({
         const result = await syncThreads(api(), cache, options, knownAddresses, {
           ...context,
           assertCurrent,
+          ...(context?.basic
+            ? {
+                captureMetadata: (rows: ThreadMetadata[]) => {
+                  assertCurrent()
+                  for (const row of rows) {
+                    capturedMetadata.delete(row.id)
+                    if (row.kind === 'readable') capturedMetadata.set(row.id, row)
+                  }
+                  while (capturedMetadata.size > 500)
+                    capturedMetadata.delete(capturedMetadata.keys().next().value!)
+                },
+              }
+            : {}),
         })
         if (options.needsReply !== true) return result
         return {
@@ -346,9 +370,11 @@ export function createGoogleData({
         options.needsReply,
         options.includeCc,
         options.includeAutomated,
+        options.limit,
+        context?.basic,
       ])
       const previous = mailReads.get(key)
-      const sharesCache = !context?.freshPage && !options.needsReply
+      const sharesCache = !context?.basic && !context?.freshPage && !options.needsReply
       let pending: Promise<MailPage>
       if (!sharesCache) pending = read()
       else if (previous?.signature === signature) pending = previous.pending
@@ -362,6 +388,49 @@ export function createGoogleData({
         if (sharesCache && mailReads.get(key)?.pending === pending) mailReads.delete(key)
         assertCurrent()
       }
+    },
+
+    async mailListDetails(ids, validate) {
+      const check = async () => {
+        assertActive()
+        await validate?.()
+        assertActive()
+      }
+      await check()
+      const missing = ids.filter((id) => !capturedMetadata.has(id))
+      const fetched = missing.length
+        ? await fetchThreadMetadata(api(), missing, undefined, { failOnTransient: true })
+        : []
+      await check()
+      for (const row of fetched) if (row.kind === 'readable') capturedMetadata.set(row.id, row)
+      while (capturedMetadata.size > 500)
+        capturedMetadata.delete(capturedMetadata.keys().next().value!)
+      const rows = ids.flatMap((id) => {
+        const row = capturedMetadata.get(id)
+        return row?.kind === 'readable' ? [row] : []
+      })
+      let knownAddresses: string[] | undefined
+      try {
+        knownAddresses = await (aliases ??= listSendAs(api()))
+      } catch {
+        aliases = null
+      }
+      await check()
+      const summaries = await summarizeThreadMetadata(api(), rows, knownAddresses, {
+        strictLabels: true,
+      })
+      await check()
+      return summaries.map(
+        ({ id, labels, hasInvite, automated, automationUnknown, addressedAs }) => ({
+          id,
+          labels,
+          hasInvite,
+          automated,
+          automationUnknown,
+          addressedAs,
+          detailsPending: false,
+        }),
+      )
     },
 
     async contacts() {
@@ -535,6 +604,7 @@ export function createGoogleData({
     forget() {
       retired = true
       mailReads.clear()
+      capturedMetadata.clear()
       addressBook = null
       aliases = null
       cache.retire()

@@ -19,6 +19,7 @@ import { ConnectionsSection } from '../renderer/connections-section'
 import { resetMailImagesForTests } from '../renderer/mail-images'
 
 const searchMock = vi.fn()
+const listDetailsMock = vi.fn()
 const statusMock = vi.fn()
 const threadMock = vi.fn()
 const draftsMock = vi.fn()
@@ -79,6 +80,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   client: () => ({ id: 'holi.apps.googleusercontent.com', source: 'shipped' }),
   setClient: (p) => setClientMock(p),
   search: (p) => searchMock(p),
+  mailListDetails: (p) => listDetailsMock(p),
   thread: async (p) => {
     const { expectedAccountSub } = p as Parameters<typeof googleCap.thread>[1]
     const binding = accountBinding
@@ -253,9 +255,22 @@ const thread = {
 }
 
 beforeEach(async () => {
+  // jsdom has no layout: model a viewport with one complete, fixed-height row.
+  const rect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains('h-28') ? new DOMRect(0, 0, 500, 112) : rect.call(this)
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.dataset.slot === 'scroll-area-viewport' ? 112 : 0
+  })
   openVaultMock.mockReset().mockResolvedValue(emptyVaultSnapshot())
 
   searchMock.mockReset().mockResolvedValue(page([summary()]))
+  listDetailsMock.mockReset().mockResolvedValue([])
   statusMock.mockReset().mockImplementation(() => ({
     account:
       accountSub === '' ? null : { email: accountSub === 'a' ? 'ada@syv.ai' : 'ada@home.test' },
@@ -338,6 +353,7 @@ beforeEach(async () => {
   window.holi = { openExternal }
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   // @ts-expect-error: as above.
   delete window.holi
 })
@@ -1054,7 +1070,7 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
         screen.queryByRole('button', { name: /^(Join meeting|Accept|Maybe|Decline)$/ }),
       ).not.toBeInTheDocument()
     }
-    expectMissing()
+    await waitFor(expectMissing)
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
     expect(screen.getByText(healthy.subject)).toBeVisible()
     expect(screen.queryByText(selected.snippet)).not.toBeInTheDocument()
@@ -1192,9 +1208,9 @@ test.each([
       (control === 'Try again' ? screen : driver).getByRole('button', { name: control }),
     )
     if (verdict === 503) {
-      await driver.findByText('Snapshot temporarily unavailable')
+      const failure = await findToast('Snapshot temporarily unavailable')
       // Recovery intent survives a failed snapshot; this click must not replay the gap.
-      await user.click(driver.getByRole('button', { name: 'Try again' }))
+      await user.click(within(failure).getByRole('button', { name: 'Retry' }))
     }
     const expectedResets = verdict === 503 ? 2 : 1
     fireEvent.click(driver.getByRole('button', { name: 'Refresh mail' }))
@@ -2840,3 +2856,22 @@ test('a failed known-account refresh retains the mounted editable draft', async 
   expect(subject).toHaveValue('Keep this draft and edit it')
   expect(screen.queryByRole('status', { name: 'Loading Google account' })).toBeNull()
 })
+
+test.each([{ labels: ['Finance'] }, { labels: [] }])(
+  'pending mail details show a quiet placeholder before labels resolve: $labels',
+  async ({ labels }) => {
+    const pending = deferred<ThreadSummary[]>()
+    searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
+    listDetailsMock.mockReturnValue(pending.promise)
+    render(<MailShell />)
+    const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
+    const subject = inbox.getByText('Q2 budget', { selector: 'p' })
+    const placeholder = inbox.getByRole('status', { name: 'Loading mail details' })
+    expect(placeholder).toBeVisible()
+    expect(placeholder).toBeEmptyDOMElement()
+    await act(async () => pending.resolve([summary({ labels })]))
+    expect(inbox.queryByRole('status', { name: 'Loading mail details' })).not.toBeInTheDocument()
+    expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
+    for (const label of labels) expect(inbox.getByText(label)).toBeVisible()
+  },
+)

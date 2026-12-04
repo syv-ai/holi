@@ -111,6 +111,8 @@ export interface MailThreadSummary {
   automated: boolean
   /** MIME evidence could not be fully checked; this is not proof of a human sender. */
   automationUnknown?: boolean
+  /** The summary uses metadata only; label names and invitation evidence are pending. */
+  detailsPending?: boolean
   /** Whether a real incoming message is later than the latest real sent reply. */
   needsReply: boolean
 }
@@ -515,8 +517,10 @@ function verifyThreadMetadata(thread: RawThread, id: string): RawMessage[] {
   return messages
 }
 
-type ReadableThreadMetadata = { id: string; kind: 'readable'; messages: RawMessage[] }
-type ThreadMetadata = ReadableThreadMetadata | { id: string; kind: 'not-found' | 'unreadable' }
+export type ThreadMetadata =
+  | { id: string; kind: 'readable'; messages: RawMessage[] }
+  | { id: string; kind: 'not-found' | 'unreadable' }
+type ReadableThreadMetadata = Extract<ThreadMetadata, { kind: 'readable' }>
 
 /** Exact reads for rows and probes share one pool. Membership checks require
  * an explicit label array on every message, unlike a previously listed row. */
@@ -582,10 +586,17 @@ export async function summarizeThreadMetadata(
   api: GoogleApi,
   rows: ThreadMetadata[],
   knownAddresses?: string[],
-  options: { strictLabels?: boolean } = {},
+  options: { strictLabels?: boolean; basic?: boolean } = {},
 ): Promise<MailThreadSummary[]> {
   const readable = rows.filter((row) => row.kind === 'readable')
   if (readable.length === 0) return []
+  if (options.basic)
+    return readable.map((thread) => ({
+      ...summarize(thread, new Map(), undefined),
+      automationUnknown: true,
+      detailsPending: true,
+      hasInvite: false,
+    }))
   const names = options.strictLabels ? await fetchLabelNamesStrict(api) : await fetchLabelNames(api)
   return projectThreadRows(api, readable, names, knownAddresses)
 }
@@ -600,8 +611,10 @@ async function projectThreadRows(
 
   // Metadata omits MIME children. Inspect only multipart MIME structure and
   // headers of the latest incoming; never request body bytes.
-  const { invitationIds, unknownIds } = await fetchLatestIncomingInvitations(api, threads)
-  const invites = await fetchInviteIds(api, summaries)
+  const [{ invitationIds, unknownIds }, invites] = await Promise.all([
+    fetchLatestIncomingInvitations(api, threads),
+    fetchInviteIds(api, summaries),
+  ])
   return summaries.map((summary) => ({
     ...summary,
     automated: summary.automated || invitationIds.has(summary.id),
