@@ -251,3 +251,11 @@ keeping speaker numbers stable across them.
 
 **Profiles shared with the team.** Profiles are per machine because they can hand sessions an MCP
 config. Shared profiles in the vault would need the per-machine approval Holis use.
+
+## Community plugins
+
+**Following a folder install's links where git writes them as files.** Git checks a link out as
+a small file holding its path on Windows by default, or anywhere with `core.symlinks=false`. A
+release's skills follow those against the release's git objects
+([community-plugins](features/community-plugins.md)); a folder install has no release to read them
+against, so its skills reach the vault with the small files in place of what they link to.

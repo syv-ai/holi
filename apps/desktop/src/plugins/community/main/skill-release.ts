@@ -310,6 +310,8 @@ export async function validateSkillSnapshot(
     const prefix = [sourcePath, skill].filter(Boolean).join('/')
     const expectedFiles = new Map<string, { bytes: Buffer; mode: number }>()
     const expectedDirs = new Set<string>()
+    // Every link the skill reaches, by its path in the plugin folder, with its link text.
+    const links = new Map<string, Buffer>()
     // Resolve path links asynchronously while preserving the virtual output path.
     const resolveLink = async (linkPath: string, seen: Set<string>): Promise<string> => {
       if (!cleanPath(linkPath)) throw new Error('invalid skill symlink path')
@@ -319,7 +321,11 @@ export async function validateSkillSnapshot(
         const entry = entries.get(component)
         if (entry?.mode !== '120000') continue
         if (seen.has(component)) throw new Error('invalid or cyclic skill symlink')
-        const target = (await readBlob(entry)).toString('utf8')
+        const linkText = await readBlob(entry)
+        if (!sourcePath) links.set(component, linkText)
+        else if (component.startsWith(`${sourcePath}/`))
+          links.set(component.slice(sourcePath.length + 1), linkText)
+        const target = linkText.toString('utf8')
         if (isAbsolute(target) || target.includes('\\')) throw new Error('unsafe skill symlink')
         const resolvedTarget = posix.normalize(posix.join(posix.dirname(component), target))
         if (
@@ -400,6 +406,7 @@ export async function validateSkillSnapshot(
         bytes: file.bytes,
         mode: file.mode,
       })),
+      links: [...links].map(([path, target]) => ({ path, target })),
     }
     authenticated.push(expectedSnapshot)
     if (snapshot !== undefined) {
