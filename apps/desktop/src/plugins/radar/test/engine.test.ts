@@ -282,7 +282,7 @@ describe('createRadar', () => {
     radar.dispose()
   })
 
-  it('shows a suggested case with only its items still open and in no case', async () => {
+  it('shows a suggested case with only its items still open and in no case, and the same work once', async () => {
     const task = (id: string): Signal => ({
       id,
       source: 'tasks',
@@ -308,6 +308,8 @@ describe('createRadar', () => {
         proposals: [
           // One open, one in a case, one gone: no case left.
           suggested('case:Radar/cases/a.md', ['tasks:a', 'tasks:kept', 'tasks:gone']),
+          // The same work suggested twice: shown once, as the newer.
+          suggested('case:Radar/cases/b-older.md', ['tasks:b', 'tasks:a']),
           suggested('case:Radar/cases/b.md', ['tasks:a', 'tasks:b', 'tasks:gone']),
         ],
       },

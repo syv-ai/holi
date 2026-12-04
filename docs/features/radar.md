@@ -256,7 +256,10 @@ agents. It answers once, with `holi radar curate`:
   half or more of the same messages, conversations and tasks is dropped under any title (a
   message's asks are numbered anew when it is read again, so the message is what counts). A case
   leaves out what the same answer closes, and shows only its items still open and in no case;
-  with fewer than two left it is not shown.
+  with fewer than two left it is not shown. One piece of work is one suggestion: two cases count
+  as the same work when either is mostly made of the other's messages, conversations and tasks,
+  so an answer's second title for it is dropped, a newer run's suggestion replaces the waiting
+  one, and answering one, yes or no, takes the others for that work with it.
 - **Closes**: an item later work settled or overtook, each with its evidence and date ("You sent
   Adam the signed contract on 1 Dec"), never for age alone, and never a pull request, review,
   branch, issue or Dash task, whose sources close them. Work has a timeline: each item is read

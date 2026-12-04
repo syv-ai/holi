@@ -19,6 +19,8 @@ import {
   applyPlacement,
   applySweep,
   broughtBack,
+  caseIds,
+  sameWork,
   type OverrideChange,
 } from '../shared/merge'
 import { caseViews, type CaseFile, type CaseView } from '../shared/cases'
@@ -284,18 +286,25 @@ export function createRadar(deps: RadarDeps): Radar {
         ...(state.curation.at === undefined ? {} : { at: state.curation.at }),
       },
       proposals: [
-        ...state.curation.proposals.flatMap((p): Proposal[] => {
-          if (p.kind === 'close') return byItem.get(p.id)?.version === p.version ? [p] : []
-          if (p.kind === 'project')
-            return cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase())
-              ? []
-              : [p]
-          if (kept.has(p.key)) return []
-          // A suggested case holds only what is still open and in no case;
-          // with less than two of those left it is no case.
-          const left = p.items.filter((l) => byItem.has(l.id) && !inCases.has(l.id))
-          return left.length < 2 ? [] : [{ ...p, items: left }]
-        }),
+        ...state.curation.proposals
+          .flatMap((p): Proposal[] => {
+            if (p.kind === 'close') return byItem.get(p.id)?.version === p.version ? [p] : []
+            if (p.kind === 'project')
+              return cfg.projects.some((c) => c.name.toLowerCase() === p.name.toLowerCase())
+                ? []
+                : [p]
+            if (kept.has(p.key)) return []
+            // A suggested case holds only what is still open and in no case;
+            // with less than two of those left it is no case.
+            const left = p.items.filter((l) => byItem.has(l.id) && !inCases.has(l.id))
+            return left.length < 2 ? [] : [{ ...p, items: left }]
+          })
+          // Two waiting cases for the same work show as the newer one.
+          .filter(
+            (p, n, all) =>
+              p.kind !== 'case' ||
+              !all.slice(n + 1).some((q) => q.kind === 'case' && sameWork(caseIds(p), caseIds(q))),
+          ),
         // A Dash task its conversation says is finished, unless declined.
         ...finishedCloses(state, items).filter(
           (p) =>

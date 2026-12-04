@@ -277,16 +277,27 @@ const PROPOSALS_KEPT = 30
 const DECLINED_KEPT = 500
 const DECLINED_CASES_KEPT = 100
 
-/** Whether a suggested case is one the person said no to under another
- *  title: half or more of its items come from the messages, conversations
- *  and tasks of one they declined. An item's asks are read again under new
+/** Whether half or more of `items` come from the messages, conversations
+ *  and tasks `of` comes from. An item's asks are read again under new
  *  numbers, so its message is what counts. */
-function declinedAgain(items: readonly string[], declinedCases: readonly DeclinedCase[]): boolean {
-  return declinedCases.some((d) => {
-    const theirs = new Set(d.items.map(signalIdOf))
-    return items.filter((id) => theirs.has(signalIdOf(id))).length * 2 >= items.length
-  })
+function mostlyOf(items: readonly string[], of: readonly string[]): boolean {
+  const theirs = new Set(of.map(signalIdOf))
+  return items.filter((id) => theirs.has(signalIdOf(id))).length * 2 >= items.length
 }
+
+/** Whether two suggested cases are the same work under two titles: either
+ *  is mostly made of the other's. */
+export const sameWork = (a: readonly string[], b: readonly string[]): boolean =>
+  mostlyOf(a, b) || mostlyOf(b, a)
+
+/** A suggested case's item ids; none for another suggestion. */
+export const caseIds = (p: Proposal): string[] =>
+  p.kind === 'case' ? p.items.map((i) => i.id) : []
+
+/** Whether a suggested case is one the person said no to under another
+ *  title: mostly made of one they declined. */
+const declinedAgain = (items: readonly string[], declinedCases: readonly DeclinedCase[]): boolean =>
+  declinedCases.some((d) => mostlyOf(items, d.items))
 
 /** The cases the person said no to, as the curator is told them: by title,
  *  and with what they were made of when Radar kept that. */
@@ -383,13 +394,25 @@ export function applyCuration(
             },
           ]
     }),
-  ].filter(
-    (p) => !declined.has(p.key) && !(p.kind === 'project' && named.has(p.name.toLowerCase())),
-  )
+  ]
+    .filter(
+      (p) => !declined.has(p.key) && !(p.kind === 'project' && named.has(p.name.toLowerCase())),
+    )
+    // One case for one piece of work, however many titles the answer gave it.
+    .filter(
+      (p, n, all) =>
+        p.kind !== 'case' ||
+        !all.slice(0, n).some((q) => q.kind === 'case' && sameWork(caseIds(p), caseIds(q))),
+    )
   const keys = new Set(fresh.map((p) => p.key))
-  const proposals = [...state.curation.proposals.filter((p) => !keys.has(p.key)), ...fresh].slice(
-    -PROPOSALS_KEPT,
+  const freshCases = fresh.filter((p) => p.kind === 'case').map(caseIds)
+  // A case suggested anew replaces a waiting one for the same work.
+  const waiting = state.curation.proposals.filter(
+    (p) =>
+      !keys.has(p.key) &&
+      !(p.kind === 'case' && freshCases.some((ids) => sameWork(caseIds(p), ids))),
   )
+  const proposals = [...waiting, ...fresh].slice(-PROPOSALS_KEPT)
   return { ...state, curation: { ...state.curation, at, assign, proposals } }
 }
 
@@ -401,7 +424,12 @@ export function answerProposal(state: RadarState, key: string, declined: boolean
     ...state,
     curation: {
       ...state.curation,
-      proposals: state.curation.proposals.filter((x) => x.key !== key),
+      // A case answered takes the waiting ones for the same work with it.
+      proposals: state.curation.proposals.filter(
+        (x) =>
+          x.key !== key &&
+          !(p?.kind === 'case' && x.kind === 'case' && sameWork(caseIds(x), caseIds(p))),
+      ),
       declined: declined
         ? [...state.curation.declined.filter((k) => k !== key), key].slice(-DECLINED_KEPT)
         : state.curation.declined,

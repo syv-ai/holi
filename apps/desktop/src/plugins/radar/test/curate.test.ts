@@ -177,6 +177,49 @@ describe('a case said no to', () => {
     ).toEqual(['haralds dilemma', 'DSB (Give Peter access)'])
   })
 
+  it('is gone with the waiting ones for the same work under other titles', () => {
+    const s = applyCuration(
+      EMPTY_STATE,
+      {
+        assign: {},
+        projects: [],
+        close: [],
+        cases: [
+          {
+            title: 'Pharmadanmark: agent',
+            items: ['mail:t#0', 'mail:t~0'],
+            steps: ['s'],
+            summary: 's',
+            reason: 'r',
+          },
+          {
+            title: 'Kontrakt',
+            items: ['mail:u#0', 'chats:c~0'],
+            steps: ['s'],
+            summary: 's',
+            reason: 'r',
+          },
+        ],
+      },
+      given,
+      EMPTY_CONFIG,
+      NOW,
+    )
+    // Waiting alongside, from a run before the waiting one was answered.
+    const twice = {
+      ...s,
+      curation: {
+        ...s.curation,
+        proposals: [
+          ...s.curation.proposals,
+          { ...s.curation.proposals[0]!, key: 'case:Radar/cases/pharmadanmark-agenten.md' },
+        ],
+      },
+    }
+    const no = answerProposal(twice, 'case:Radar/cases/pharmadanmark-agent.md', true)
+    expect(no.curation.proposals.map((p) => p.key)).toEqual(['case:Radar/cases/kontrakt.md'])
+  })
+
   it('leaves out of a case what the same answer closes', () => {
     const s = applyCuration(
       EMPTY_STATE,
@@ -187,6 +230,51 @@ describe('a case said no to', () => {
     )
     // One item left is no case.
     expect(s.curation.proposals.filter((p) => p.kind === 'case')).toEqual([])
+  })
+})
+
+describe('one piece of work', () => {
+  const given = ['mail:t#0', 'mail:t~0', 'mail:t#1', 'mail:u#0', 'chats:c~0'].map((id) =>
+    item(id, { signalId: id.replace(/[#~]\d+$/, '') }),
+  )
+  const answer = (cases: { title: string; items: string[] }[]) => ({
+    assign: {},
+    projects: [],
+    cases: cases.map((c) => ({ ...c, steps: ['s'], summary: 's', reason: 'r' })),
+    close: [],
+  })
+
+  it('is one suggested case, however many titles an answer or a later run gives it', () => {
+    const s = applyCuration(
+      EMPTY_STATE,
+      answer([
+        {
+          title: 'Pharmadanmark: agent til ansættelseskontrakter',
+          items: ['mail:t#0', 'mail:t~0'],
+        },
+        { title: 'Pharmadanmark-agent til gennemgang', items: ['mail:t~0', 'mail:t#0'] },
+        { title: 'Kontrakt', items: ['mail:u#0', 'chats:c~0'] },
+      ]),
+      given,
+      EMPTY_CONFIG,
+      NOW,
+    )
+    expect(s.curation.proposals.map((p) => p.key)).toEqual([
+      'case:Radar/cases/pharmadanmark-agent-til-ansaettelseskontrakter.md',
+      'case:Radar/cases/kontrakt.md',
+    ])
+    // A later run names it again, its asks read anew: the newer replaces it.
+    const later = applyCuration(
+      s,
+      answer([{ title: 'Pharmadanmark-agent til gennemgang', items: ['mail:t#1', 'mail:t~0'] }]),
+      given,
+      EMPTY_CONFIG,
+      NOW + 60_000,
+    )
+    expect(later.curation.proposals.map((p) => p.key)).toEqual([
+      'case:Radar/cases/kontrakt.md',
+      'case:Radar/cases/pharmadanmark-agent-til-gennemgang.md',
+    ])
   })
 })
 
