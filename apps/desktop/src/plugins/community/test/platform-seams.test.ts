@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nullDevice } from '../main/skill-release'
+import { inPinsDir, nullDevice } from '../main/skill-release'
 import { slashRelative } from '../main/skill-transaction'
 
 // Each platform's branch, run on whatever machine runs the tests.
@@ -27,4 +27,21 @@ describe('a checkout path relative to its plugin, as the release names it', () =
       'odd\\name.md',
     )
   })
+})
+
+describe('a pin file inside the vault pins folder', () => {
+  it.each([
+    ['darwin', '/vault', '/vault/.holi/plugins/other/manifest.json'],
+    ['linux', '/vault', '/vault/.holi/plugins/other/manifest.json'],
+    ['win32', 'C:\\vault', 'C:\\vault\\.holi\\plugins\\other\\manifest.json'],
+  ] as const)('on %s is found with its own separator', (platform, root, file) => {
+    expect(inPinsDir(root, file, platform)).toBe(true)
+  })
+
+  it.each(['darwin', 'linux'] as const)(
+    'on %s is not a name that only looks like the folder',
+    (platform) => {
+      expect(inPinsDir('/vault', '/vault/.holi\\plugins/other/manifest.json', platform)).toBe(false)
+    },
+  )
 })

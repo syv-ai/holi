@@ -19,7 +19,7 @@ import { communityCapabilities } from '../main/capabilities'
 import { createChecks } from '../main/checks'
 import { createConsentStore } from '../main/consent'
 import { publishPin } from '../main/pin-publication'
-import { createGitReader } from '../main/skill-release'
+import { assertNoCompetingSkillClaims, createGitReader } from '../main/skill-release'
 import { createInstallStore } from '../main/store'
 import { createSupervisor } from '../main/supervisor'
 
@@ -265,9 +265,7 @@ describe('a release checkout without symlinks (Windows by default, or core.symli
     },
   )
 
-  // On Windows the refresh capability stops earlier, at its check for competing pins, which
-  // compares a platform-separated path with `.holi/plugins`: a separate fault, not this one.
-  it.skipIf(process.platform === 'win32').each([false, true])(
+  it.each([false, true])(
     'refreshes the pinned skill the same way (core.autocrlf=%s)',
     async (autocrlf) => {
       const f = await symlinkRelease(autocrlf)
@@ -426,5 +424,29 @@ describe('a plugin in a folder of its repository, checked out without symlinks',
     await expect(f.pinPublication()).rejects.toThrow('skill symlink escapes plugin')
     await expect(lstat(join(f.vault, pluginPinPath('demo')))).rejects.toThrow()
     await expect(lstat(join(f.vault, '.claude/skills/demo'))).rejects.toThrow()
+  })
+})
+
+describe('competing skill claims', () => {
+  it('reads the pins a vault already holds on this platform', async () => {
+    const vault = await tempRoot()
+    const other: PluginPin = {
+      id: 'other',
+      name: 'Other',
+      version: '1.0.0',
+      opens: [],
+      skills: ['skills/other'],
+      repo: 'local/other',
+      path: '',
+      commit: 'a'.repeat(40),
+    }
+    await mkdir(dirname(join(vault, pluginPinPath('other'))), { recursive: true })
+    await writeFile(join(vault, pluginPinPath('other')), JSON.stringify(other))
+    await expect(assertNoCompetingSkillClaims(vault, 'demo', ['skills/demo'])).resolves.toBe(
+      undefined,
+    )
+    await expect(assertNoCompetingSkillClaims(vault, 'demo', ['guides/other'])).rejects.toThrow(
+      'skill destination claimed by other',
+    )
   })
 })

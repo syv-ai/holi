@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lstat, readdir, realpath } from 'node:fs/promises'
-import { isAbsolute, join, posix, relative, resolve } from 'node:path'
+import { isAbsolute, join, posix, resolve } from 'node:path'
 import { PLUGIN_PINS_DIR, parsePluginPin, parsePluginManifest } from '@holi/shared'
 import { readBoundedRegularText } from './fetch'
-import type { SkillSnapshot } from './skill-transaction'
+import { slashRelative, type SkillSnapshot } from './skill-transaction'
 
 const MAX_TREE_BYTES = 16 * 1024 * 1024
 const MAX_TREE_ENTRIES = 10_000
@@ -438,6 +438,16 @@ export async function validateSkillSnapshot(
   return authenticated
 }
 
+/**
+ * Whether `file` lies in the vault's pins folder, read with the platform's own separator.
+ * @public exported for its test
+ */
+export const inPinsDir = (
+  root: string,
+  file: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => slashRelative(root, file, platform).startsWith(PLUGIN_PINS_DIR)
+
 /** Read pins strictly: a malformed or symlink pin cannot hide a competing claim. */
 export async function assertNoCompetingSkillClaims(
   vaultRoot: string,
@@ -461,7 +471,7 @@ export async function assertNoCompetingSkillClaims(
       !info?.isFile() ||
       info.isSymbolicLink() ||
       resolve(file) !== file ||
-      !relative(root, file).startsWith(PLUGIN_PINS_DIR)
+      !inPinsDir(root, file)
     )
       throw new Error('unsafe plugin pin path')
     let parsed
