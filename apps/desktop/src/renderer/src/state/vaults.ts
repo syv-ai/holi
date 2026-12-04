@@ -226,6 +226,50 @@ export const vaultNavigationKeyAtom = atom(
     `${get(activeRemoteRevisionAtom)}:${get(documentOpenIntentAtom)}:${get(navigationEpochAtom)}`,
 )
 
+const openFailureAtom = atom<{ revision: number; remote: string; message: string } | null>(null)
+
+/** The latest `openVaultAtom` request until it settles, saving buffers or
+ *  waiting on main. */
+const openingRequestAtom = atom<number | null>(null)
+
+/** Why the selected vault is not open: the open that was to ready it failed.
+ *  Null while a newer open is on its way (a Retry then would take its place), after
+ *  one lands, and once another vault is selected. */
+export const vaultOpenFailureAtom = atom((get) => {
+  const failure = get(openFailureAtom)
+  return failure !== null &&
+    failure.revision === get(activeRemoteRevisionAtom) &&
+    get(openedRemoteAtom) === null &&
+    get(openingRequestAtom) !== get(openRequestAtom)
+    ? { remote: failure.remote, message: failure.message }
+    : null
+})
+
+/** The one way the window asks main to open a vault: not ready while it runs,
+ *  and a refusal of the latest request is kept for the views to show. */
+const openInMainAtom = atom(
+  null,
+  async (get, set, { remote, request }: { remote: string; request: number }) => {
+    const revision = get(activeRemoteRevisionAtom)
+    set(openedRemoteAtom, null)
+    // An open of another vault (a recording's) does not retry the selected
+    // one, so it leaves that vault's failure showing.
+    if (get(activeRemoteAtom) === remote) set(openFailureAtom, null)
+    try {
+      return await trpc.vaults.open.mutate({ remote })
+    } catch (error) {
+      // Only the selected vault's own refusal is shown: an open of another
+      // vault (a recording's) leaves the selection as it was, and its caller
+      // reports it.
+      if (get(openRequestAtom) === request && get(activeRemoteAtom) === remote) {
+        const message = error instanceof Error ? error.message : String(error)
+        set(openFailureAtom, { revision, remote, message })
+      }
+      throw error
+    }
+  },
+)
+
 // Return main to the unchanged renderer selection, never depart from it. No
 // buffers or tabs are touched: a failed departure flush must retain dirty text.
 // Consuming the expected request deduplicates recovery; a newer request,
@@ -244,8 +288,7 @@ const restoreSelectedVaultAtom = atom(
     const request = expected.request + 1
     set(openRequestAtom, request)
     set(attemptedOpenRevisionAtom, expected.revision)
-    set(openedRemoteAtom, null)
-    const snapshot = await trpc.vaults.open.mutate({ remote })
+    const snapshot = await set(openInMainAtom, { remote, request })
     if (
       get(openRequestAtom) !== request ||
       get(activeRemoteRevisionAtom) !== expected.revision ||
@@ -267,11 +310,33 @@ export const openVaultAtom = atom(
     set,
     target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number },
   ): Promise<boolean> => {
+    const request = get(openRequestAtom) + 1
+    set(openRequestAtom, request)
+    set(openingRequestAtom, request)
+    try {
+      return await set(openVaultRunAtom, { target, request })
+    } finally {
+      if (get(openingRequestAtom) === request) set(openingRequestAtom, null)
+    }
+  },
+)
+
+const openVaultRunAtom = atom(
+  null,
+  async (
+    get,
+    set,
+    {
+      target,
+      request,
+    }: {
+      target: string | { remote: string; documentIntentId?: number; navigationEpoch?: number }
+      request: number
+    },
+  ): Promise<boolean> => {
     const remote = typeof target === 'string' ? target : target.remote
     const documentIntentId = typeof target === 'string' ? undefined : target.documentIntentId
     const navigationEpoch = typeof target === 'string' ? undefined : target.navigationEpoch
-    const request = get(openRequestAtom) + 1
-    set(openRequestAtom, request)
     const selectionRevision = get(activeRemoteRevisionAtom)
     set(attemptedOpenRevisionAtom, selectionRevision)
 
@@ -291,8 +356,7 @@ export const openVaultAtom = atom(
       return false
 
     // Main can now leave the selected vault, even if this request later loses.
-    set(openedRemoteAtom, null)
-    const snapshot = await trpc.vaults.open.mutate({ remote })
+    const snapshot = await set(openInMainAtom, { remote, request })
     if (
       get(openRequestAtom) !== request ||
       get(activeRemoteRevisionAtom) !== selectionRevision ||
@@ -318,6 +382,15 @@ export const openVaultAtom = atom(
     return true
   },
 )
+
+/** Try the selected vault again after a failed open. */
+export const retryVaultOpenAtom = atom(null, async (get, set): Promise<void> => {
+  await set(restoreSelectedVaultAtom, {
+    request: get(openRequestAtom),
+    revision: get(activeRemoteRevisionAtom),
+    documentIntentId: get(documentOpenIntentAtom),
+  }).catch((error: unknown) => console.error('[vault] open failed:', error))
+})
 
 /**
  * Clone a repo the user already has, and open it.

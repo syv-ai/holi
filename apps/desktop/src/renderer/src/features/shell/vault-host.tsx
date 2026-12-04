@@ -50,9 +50,12 @@ export function VaultHost() {
     if (!activeRemote || openAttempted) return
     // Landed: main may send the opens it held for a window that had not
     // (a clicked reminder, `holi docs open`, a Holi link).
-    void openVault(activeRemote).then((landed) => {
-      if (landed) window.holi.vault.openReady()
-    })
+    void openVault(activeRemote)
+      .then((landed) => {
+        if (landed) window.holi.vault.openReady()
+      })
+      // The views show why (`vaultOpenFailureAtom`); this is for the log.
+      .catch((error: unknown) => console.error('[vault] open failed:', error))
   }, [activeRemote, activeRemoteRevision, openAttempted, openVault])
 
   /** Adding a vault opens it, leaving this one as a switch does. Asked at the
