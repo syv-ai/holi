@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { createRequire } from 'node:module'
 import { constants, readdirSync } from 'node:fs'
@@ -649,18 +649,6 @@ try {
       await work()
     } catch (error) {
       cleanupFailures.push(label + ': ' + error.message)
-    }
-  }
-  // Windows needs taskkill's tree semantics; the shared helper is PID-only there.
-  if (process.platform === 'win32') {
-    for (const pid of ownedProcesses.remainingPids) {
-      await attempt('Windows process tree ' + pid, async () => {
-        await new Promise((resolveKill, reject) => {
-          const kill = spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore' })
-          kill.once('error', reject)
-          kill.once('close', resolveKill)
-        })
-      })
     }
   }
   await attempt('owned process shutdown', () => ownedProcesses.stopAll())

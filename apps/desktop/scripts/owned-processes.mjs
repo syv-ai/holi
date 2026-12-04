@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn } from 'node:child_process'
+import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 
 const pollIntervalMs = 20
 
@@ -59,7 +59,19 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     const pid = record.child.pid
     if (!pid) return
     try {
-      process.kill(process.platform === 'win32' ? pid : -pid, name)
+      if (process.platform === 'win32') {
+        // Stop the tree while its leader still exists: killing the PID first
+        // loses taskkill's ability to find descendants (and can strand pipes).
+        if (record.child.exitCode !== null || record.child.signalCode !== null) return
+        const result = spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], {
+          stdio: 'pipe',
+          windowsHide: true,
+          timeout: 10_000,
+        })
+        if (result.error) throw result.error
+        if (result.status !== 0 && groupExists(record))
+          throw new Error(`taskkill failed for owned tree ${pid}: ${result.stderr}`)
+      } else process.kill(-pid, name)
     } catch (error) {
       if (error?.code !== 'ESRCH') throw error
     }
