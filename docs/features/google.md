@@ -138,7 +138,10 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - **Calendar** shows calendars the user owns by default; per-calendar overrides
   are the plugin's `calendars` setting in the vault's
   `.holi/settings/plugins.local.yaml`, read in main so the agent and apps honour
-  them too. Events carry `mine`. Calendar prefers structured conference fields
+  them too. Events carry `mine`, the calendar's time zone and default reminders,
+  and the event's reminder selection and overrides. Explicit empty overrides are
+  preserved; consumers can distinguish inherited defaults from no reminders.
+  Calendar prefers structured conference fields
   over links in the description or location. Mail and Calendar recognize the
   same conference hosts and paths in prose. In Mail, **Join meeting** requires
   a recognized conference URL, and **Open in Google Calendar** requires a Google

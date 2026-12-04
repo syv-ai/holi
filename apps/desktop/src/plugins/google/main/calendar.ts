@@ -77,6 +77,15 @@ export interface CalendarEvent {
    *  body. See `conferenceUrlOf` for why the third is needed. */
   conferenceUrl: string | null
   recurring: boolean
+  calendarTimeZone?: string
+  startTimeZone?: string
+  defaultReminders?: CalendarReminder[]
+  reminders?: { useDefault?: boolean; overrides?: CalendarReminder[] }
+}
+
+export interface CalendarReminder {
+  method: 'popup' | 'email'
+  minutes: number
 }
 
 export interface RawEvent {
@@ -105,6 +114,7 @@ export interface RawEvent {
   originalStartTime?: RawEvent['start']
   conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] }
   start?: { date?: string; dateTime?: string; timeZone?: string }
+  reminders?: { useDefault?: boolean; overrides?: CalendarReminder[] }
   end?: RawEvent['start']
   endTimeUnspecified?: boolean
   attendeesOmitted?: boolean
@@ -136,6 +146,8 @@ export interface CalendarListEntry {
   accessRole?: string
   /** Google's own hex colour for the calendar, e.g. `#039be5`. */
   backgroundColor?: string
+  timeZone?: string
+  defaultReminders?: CalendarReminder[]
 }
 
 /** A calendar as the picker shows it, and as the agenda decides by. */
@@ -150,6 +162,8 @@ export interface CalendarChoice {
   enabled: boolean
   /** Google's declared primary calendar, used to resolve the documented `primary` alias. */
   primary: boolean
+  timeZone?: string
+  defaultReminders?: CalendarReminder[]
 }
 
 /** Per-calendar on/off, as the user has explicitly set it. Absent = the default
@@ -161,6 +175,7 @@ async function listCalendars(api: GoogleApi): Promise<CalendarListEntry[]> {
     `${BASE}/users/me/calendarList`,
     { minAccessRole: 'reader', showDeleted: 'false', showHidden: 'true' },
     (page) => page.items ?? [],
+    100,
   )
   return items.filter((c) => c.deleted !== true)
 }
@@ -218,6 +233,10 @@ export async function resolveCalendars(
     color: calendar.backgroundColor ?? null,
     enabled: agendaCalendarEnabled(calendar, overrides),
     primary: calendar.primary === true,
+    ...(calendar.timeZone !== undefined ? { timeZone: calendar.timeZone } : {}),
+    ...(calendar.defaultReminders !== undefined
+      ? { defaultReminders: calendar.defaultReminders }
+      : {}),
   }))
 }
 
@@ -261,6 +280,7 @@ export async function listAgenda(
             maxResults: '250',
           },
           (page) => page.items ?? [],
+          100,
         )
         return { calendar, raw: raw.filter(isAgendaEventVisible) }
       }),
@@ -355,6 +375,10 @@ function toCalendarEvent(
     organizerEmail: event.organizer?.email ?? null,
     conferenceUrl: conferenceUrlOf(event),
     recurring: event.recurringEventId !== undefined,
+    ...(calendar.timeZone !== undefined ? { calendarTimeZone: calendar.timeZone } : {}),
+    ...(event.start?.timeZone !== undefined ? { startTimeZone: event.start.timeZone } : {}),
+    ...(calendar.defaultReminders !== undefined ? { defaultReminders: calendar.defaultReminders } : {}),
+    ...(event.reminders !== undefined ? { reminders: event.reminders } : {}),
   }
 }
 

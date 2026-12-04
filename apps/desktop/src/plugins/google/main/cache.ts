@@ -93,7 +93,7 @@ export interface GoogleCache {
  * Bump this when a cached type, classification or `cacheKey` changes. Clear
  * history cursors too: unchanged threads otherwise keep their old classification.
  */
-const SHAPE_VERSION = '7'
+const SHAPE_VERSION = '8'
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta (
