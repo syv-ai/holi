@@ -743,8 +743,6 @@ async function run(): Promise<void> {
           break
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
-      app.focus()
-      win.focus()
       a.webContents.focus()
       await frame.executeJavaScript(
         `document.querySelector('#child-field').focus();document.querySelector('#child-field').setSelectionRange(4,4)`,
