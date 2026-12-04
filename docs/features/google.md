@@ -234,7 +234,7 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 ## Code
 
 - The `google` plugin, on by default (nothing shows until an account is connected on this machine): `apps/desktop/src/plugins/google/`.
-- `main/`: `index.ts` (activation: the accounts manager, each account's cache, the capabilities), `untrusted.ts` (what the CLI door fences), `passthrough.ts` (`holi google api`'s rule table and its answer's fence), auth (`loopback-flow`, `pkce`, `credentials`, `session`, `accounts`, `vault-accounts`, `token-store`, `electron`, loaded only at activation), data (`gmail`, `mail-sync`, `cache`, `data`, `calendar`, `invite`, `people`, `mime`), `capabilities` (every door) and `seed.ts` with `vault/shipped/.claude/hooks/google-send-gate.mjs` and `skills/gmail-calendar/`, plus the gate's hook entries and ask rules.
+- `main/`: `index.ts` (activation, background reminders and the capabilities), `owner.ts` (the shared accounts manager and each account's cache), `untrusted.ts` (what the CLI door fences), `passthrough.ts` (`holi google api`'s rule table and its answer's fence), auth (`loopback-flow`, `pkce`, `credentials`, `session`, `accounts`, `vault-accounts`, `token-store`, `electron`, loaded only when activation or background work starts), data (`gmail`, `mail-sync`, `cache`, `data`, `calendar`, `invite`, `people`, `mime`), `capabilities` (every door) and `seed.ts` with `vault/shipped/.claude/hooks/google-send-gate.mjs` and `skills/gmail-calendar/`, plus the gate's hook entries and ask rules.
 - `main/invite.ts` provides the legacy meeting-hint wrapper. `main/mail-invitation.ts`
   and `main/mail-invitation-*.ts` own calendar MIME discovery, provider reconciliation,
   response authorization, and durable RSVP recovery.
