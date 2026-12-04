@@ -189,6 +189,7 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
                 const occurrenceStart = reminderInstant(event, 0)
                 if (occurrenceStart === null) continue
                 if (
+                  occurrenceStart + CATCHUP <= now().getTime() ||
                   !(await deps.receipts.claim(identity, occurrenceStart + CATCHUP, now().getTime()))
                 )
                   continue
@@ -196,7 +197,13 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
                 log(String(e))
                 continue
               }
+              // Fetches and vault/account validation can cross the catch-up cutoff.
+              // Never persist or deliver a reminder that expired while waiting.
+              const deliveryAt = now().getTime()
+              if (deliveryAt < fireAt || deliveryAt - fireAt > CATCHUP) continue
               if (!(await valid())) continue
+              const checkedAt = now().getTime()
+              if (checkedAt < fireAt || checkedAt - fireAt > CATCHUP) continue
               const url = googleEventUrl(event.htmlLink)
               deps.ctx.notify({
                 title: event.title || 'Calendar reminder',

@@ -51,7 +51,7 @@ describe('Google calendar reminder receipts', () => {
     await writeFile(file, '{broken')
     await expect(createCalendarReminderReceipts(root).claim('other', 20_000, 1)).rejects.toThrow()
     await expect(
-      createCalendarReminderReceipts(join('/dev/null', 'child')).claim('x', 5, 1),
+      createCalendarReminderReceipts(join(root, 'missing', 'child')).claim('x', 5, 1),
     ).rejects.toThrow()
   })
 
