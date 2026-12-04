@@ -456,7 +456,10 @@ test('the Mail app retains the reader across arrivals, updates and authoritative
   const reader = screen.getByRole('heading', { name: 'Opened mail' })
   const update = delta(['incoming', 'existing'], ['existing', 'departed'], ['departed'], 'fresh')
   update.threads[1] = { ...summary('existing'), snippet: 'Updated preview' }
-  search.mockResolvedValueOnce(update)
+  const later = deferred<ReturnType<typeof page>>()
+  search.mockImplementation((_remote, params) =>
+    params.pageToken === 'fresh' ? later.promise : Promise.resolve(update),
+  )
   await advance()
   expect(screen.getByText('incoming', { exact: true })).toBeInTheDocument()
   expect(screen.getByText('Updated preview', { exact: true })).toBeInTheDocument()
@@ -474,8 +477,6 @@ test('the Mail app retains the reader across arrivals, updates and authoritative
       },
     },
   })
-  const later = deferred<ReturnType<typeof page>>()
-  search.mockReturnValueOnce(later.promise)
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Load more' })))
   expect(search.mock.lastCall?.[1]).toMatchObject({ pageToken: 'fresh' })
   const reads = search.mock.calls.length

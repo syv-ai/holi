@@ -1067,7 +1067,7 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
         screen.queryByRole('button', { name: /^(Join meeting|Accept|Maybe|Decline)$/ }),
       ).not.toBeInTheDocument()
     }
-    expectMissing()
+    await waitFor(expectMissing)
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
     expect(screen.getByText(healthy.subject)).toBeVisible()
     expect(screen.queryByText(selected.snippet)).not.toBeInTheDocument()
@@ -1205,9 +1205,9 @@ test.each([
       (control === 'Try again' ? screen : driver).getByRole('button', { name: control }),
     )
     if (verdict === 503) {
-      await findToast('Snapshot temporarily unavailable')
+      const failure = await findToast('Snapshot temporarily unavailable')
       // Recovery intent survives a failed snapshot; this click must not replay the gap.
-      await user.click(screen.getByRole('button', { name: 'Try again' }))
+      await user.click(within(failure).getByRole('button', { name: 'Retry' }))
     }
     const expectedResets = verdict === 503 ? 2 : 1
     fireEvent.click(driver.getByRole('button', { name: 'Refresh mail' }))
