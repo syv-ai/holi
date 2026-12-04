@@ -50,6 +50,8 @@ export interface MailListRead {
   /** Identical requests can share work within one live vault binding. */
   bindingRevision?: string
   uiList?: MailListContext
+  basic?: boolean
+  captureMetadata?: (rows: ThreadMetadata[]) => void
 }
 
 /**
@@ -137,7 +139,7 @@ async function syncLoadedList(
             .sort()
             .join(',') || 'unknown'
         }`
-  const key = `${cacheKey(options)}${identityKey}`
+  const key = `${cacheKey({ ...options, limit: undefined })}${identityKey}`
   const previous = request.cursor
   const validCursor =
     previous?.version === 1 &&
@@ -160,8 +162,9 @@ async function syncLoadedList(
         failOnTransient: true,
       })
       assertLoadedMetadataComplete(metadata)
+      context.captureMetadata?.(metadata)
       const threads = await summarizeThreadMetadata(api, metadata, knownAddresses, {
-        strictLabels: true,
+        strictLabels: true, basic: context.basic,
       })
       page = {
         threads,
@@ -176,12 +179,14 @@ async function syncLoadedList(
       if (remaining === 1) throw new Error('Gmail continuation exceeded loaded coverage')
     }
     const additions = (page?.threads ?? []).filter(({ id }) => !loaded.has(id))
+    if (!context.basic) {
     const diskKey = `ui:${key}`
     const cached = _cache.readThreads(diskKey) ?? []
     _cache.writeThreads(diskKey, [
       ...additions,
       ...cached.filter(({ id }) => loaded.has(id) && !additions.some((row) => row.id === id)),
     ])
+    }
     return {
       ...(page ?? { threads: [], nextPageToken: null, syncedAt: '' }),
       threads: additions,
@@ -247,16 +252,18 @@ async function syncLoadedList(
     failOnTransient: true,
   })
   assertLoadedMetadataComplete(freshOutcomes)
+  context.captureMetadata?.(freshOutcomes)
   const fresh = await summarizeThreadMetadata(api, freshOutcomes, knownAddresses, {
-    strictLabels: true,
+    strictLabels: true, basic: context.basic,
   })
   const outcomes = await fetchThreadMetadata(api, revalidate, revalidate, {
     failOnTransient: true,
   })
   assertLoadedMetadataComplete(outcomes)
   context.assertCurrent?.()
+  context.captureMetadata?.(outcomes)
   const revalidated = await summarizeThreadMetadata(api, outcomes, knownAddresses, {
-    strictLabels: true,
+    strictLabels: true, basic: context.basic,
   })
   const summaries = [...fresh, ...revalidated]
   const membershipQuery = describeThreadList(options).q
@@ -300,7 +307,7 @@ async function syncLoadedList(
   const diskKey = `ui:${key}`
   const cached = _cache.readThreads(diskKey) ?? []
   const current = new Map(summaries.map((thread) => [thread.id, thread]))
-  _cache.writeThreads(
+  if (!context.basic) _cache.writeThreads(
     diskKey,
     [
       ...current.values(),
