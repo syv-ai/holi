@@ -2858,7 +2858,7 @@ test('a failed known-account refresh retains the mounted editable draft', async 
 })
 
 test.each([{ labels: ['Finance'] }, { labels: [] }])(
-  'pending mail details show a loading badge before labels resolve: $labels',
+  'pending mail details show a quiet placeholder before labels resolve: $labels',
   async ({ labels }) => {
     const pending = deferred<ThreadSummary[]>()
     searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
@@ -2866,9 +2866,11 @@ test.each([{ labels: ['Finance'] }, { labels: [] }])(
     render(<MailShell />)
     const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
     const subject = inbox.getByText('Q2 budget', { selector: 'p' })
-    expect(inbox.getByText('Loading details…')).toBeVisible()
+    const placeholder = inbox.getByRole('status', { name: 'Loading mail details' })
+    expect(placeholder).toBeVisible()
+    expect(placeholder).toBeEmptyDOMElement()
     await act(async () => pending.resolve([summary({ labels })]))
-    expect(inbox.queryByText('Loading details…')).not.toBeInTheDocument()
+    expect(inbox.queryByRole('status', { name: 'Loading mail details' })).not.toBeInTheDocument()
     expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
     for (const label of labels) expect(inbox.getByText(label)).toBeVisible()
   },
