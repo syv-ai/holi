@@ -282,6 +282,7 @@ export function useMail(account: string | null, visible = true) {
     drafts,
     reloadDrafts: () => setDraftsGeneration((n) => n + 1),
     listWorking: working,
+    refreshing: mailList.refreshing,
     loadMore,
     retryPartial,
     counts,

@@ -96,7 +96,7 @@ export function useMailList({
     owner: typeof owner
     value: CategoryCounts | null
   }>()
-  const [working, setWorking] = useState<'more' | 'retry' | null>(null)
+  const [working, setWorking] = useState<'more' | 'retry' | 'refresh' | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
   const active = useCallback(
     () =>
@@ -141,8 +141,7 @@ export function useMailList({
       if (!active() || owner.resetting) return
       if (
         visibleRowCount !== undefined &&
-        visibleRowCount !== null &&
-        visibleRowCount <= 0 &&
+        (visibleRowCount === null || visibleRowCount <= 0) &&
         (kind === 'initial' || kind === 'more')
       )
         return
@@ -209,8 +208,8 @@ export function useMailList({
       }
       owner.pendingRead = pendingRead
       owner.more = append
-      setWorking(append ? 'more' : kind === 'retry' ? 'retry' : null)
-      if (!append && kind !== 'poll' && kind !== 'retry')
+      setWorking(append ? 'more' : kind === 'retry' ? 'retry' : refresh ? 'refresh' : null)
+      if (!append && !refresh && kind !== 'poll' && kind !== 'retry')
         setListState({ owner, value: { kind: 'loading' } })
       const valid = () =>
         active() &&
@@ -293,22 +292,62 @@ export function useMailList({
         ])
           owner.restorationIds.delete(id)
         for (const id of unreadable) owner.restorationIds.add(id)
+        const threads = [...rows.values()].sort(
+          (a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id),
+        )
         paint({
           ...page,
           kind: 'ready',
-          threads: [...rows.values()].sort(
-            (a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id),
-          ),
+          threads,
           nextPageToken: page.nextPageToken,
           syncedAt: page.syncedAt,
         })
+        if (visibleRowCount !== undefined && threads.some((thread) => thread.detailsPending)) {
+          const detailRows = threads.filter((thread) => thread.detailsPending)
+          const detailRevision = owner.revision
+          const detailActivity = owner.activity
+          const detailRequest = owner.request
+          const detailBatch = async (batch: typeof detailRows): Promise<void> => {
+            try {
+              const details = await googleCap.mailListDetails(batch.map(({ id }) => id), {
+                expectedAccountSub: account,
+              })
+              if (
+                !active() || owner.revision !== detailRevision ||
+                owner.activity !== detailActivity || owner.request !== detailRequest
+              ) return
+              const currentList = owner.list
+              if (currentList.kind !== 'ready') return
+              const byId = new Map(details.map((detail) => [detail.id, detail]))
+              const merged = currentList.threads.map((row) => {
+                const detail = byId.get(row.id)
+                if (!detail || row !== batch.find((item) => item.id === row.id)) return row
+                const { id: _id, date: _date, starred: _starred, unread: _unread, ...decoration } = detail
+                return { ...row, ...decoration, starred: row.starred, unread: row.unread, date: row.date }
+              })
+              paint({ ...currentList, threads: merged })
+            } catch {
+              if (active() && owner.revision === detailRevision && owner.activity === detailActivity && owner.request === detailRequest)
+                toast('Some mail details could not be loaded.', {
+                  action: { label: 'Retry', onClick: () => void detailBatch(batch) },
+                })
+            }
+          }
+          for (let index = 0; index < detailRows.length; index += 500)
+            void detailBatch(detailRows.slice(index, index + 500))
+        }
         loadCounts()
       } catch (cause) {
         if (!valid()) return
         if (append && !isDisconnected(cause) && codeOf(cause) !== 'FORBIDDEN')
           setWriteError(explainWriteFailure(cause))
-        else if (kind === 'poll' && previous.kind === 'ready') paint(previous)
-        else
+        else if ((kind === 'poll' || refresh) && previous.kind === 'ready') {
+          paint(previous)
+          if (refresh)
+            toast(explainWriteFailure(cause), {
+              action: { label: 'Retry', onClick: () => void latestRead.current('manual') },
+            })
+        } else
           setListState({
             owner,
             value: isDisconnected(cause)
@@ -454,6 +493,7 @@ export function useMailList({
     counts: countsState?.owner === owner ? countsState.value : null,
     categoryCounts: categoryState?.owner === owner ? categoryState.value : null,
     working,
+    refreshing: working === 'refresh',
     writeError,
     scope: key,
     enabled,
