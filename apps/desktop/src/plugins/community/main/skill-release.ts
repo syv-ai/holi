@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, posix, relative, resolve } from 'node:path'
-import { devNull } from 'node:os'
 import { PLUGIN_PINS_DIR, parsePluginPin, parsePluginManifest } from '@holi/shared'
 import { readBoundedRegularText } from './fetch'
 import type { SkillSnapshot } from './skill-transaction'
@@ -23,11 +22,23 @@ export type GitReader = {
 
 const GIT_TIMEOUT_MS = 5_000
 
+/**
+ * The null device as git accepts it. Git for Windows rejects `os.devNull` (`\\.\nul`) as
+ * `GIT_CONFIG_GLOBAL` ("unable to access '\\.\nul': Invalid argument") and as `HOME` whenever it
+ * looks for config there ('\\.\nul/.config/git/config'); only `core.hooksPath` takes it. So
+ * every verification command would fail there; `NUL` names the same device. Elsewhere this is
+ * `os.devNull`.
+ * @public exported for its test
+ */
+export const nullDevice = (platform: NodeJS.Platform = process.platform): string =>
+  platform === 'win32' ? 'NUL' : '/dev/null'
+
 export function createGitReader(root: string, signal?: AbortSignal): GitReader {
   return {
     read(args, maxBuffer = MAX_GIT_OUTPUT_BYTES) {
       return new Promise<Buffer>((resolveOutput, reject) => {
         if (signal?.aborted) return reject(new Error('Git verification cancelled'))
+        const NULL_DEVICE = nullDevice()
         const env = Object.fromEntries(
           Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
         )
@@ -42,7 +53,7 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
             '-c',
             'core.fsmonitor=false',
             '-c',
-            `core.hooksPath=${devNull}`,
+            `core.hooksPath=${NULL_DEVICE}`,
             '-c',
             'core.attributesFile=',
             ...args,
@@ -51,9 +62,9 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
             cwd: root,
             env: {
               PATH: env.PATH ?? '/usr/bin:/bin',
-              HOME: devNull,
+              HOME: NULL_DEVICE,
               GIT_CONFIG_NOSYSTEM: '1',
-              GIT_CONFIG_GLOBAL: devNull,
+              GIT_CONFIG_GLOBAL: NULL_DEVICE,
               GIT_NO_REPLACE_OBJECTS: '1',
               GIT_NO_LAZY_FETCH: '1',
               GIT_TERMINAL_PROMPT: '0',
