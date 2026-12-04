@@ -18,18 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm --filter @holi/desktop build
+      - uses: ./.github/actions/setup
 
       - name: Package, sign and notarize
         working-directory: apps/desktop
@@ -52,18 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: pnpm/action-setup@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm --filter @holi/desktop build
+      - uses: ./.github/actions/setup
 
       # Unsigned: SmartScreen warns on first launch ("More info" → "Run anyway").
       - name: Package
