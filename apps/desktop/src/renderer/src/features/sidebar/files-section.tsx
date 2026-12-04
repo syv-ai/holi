@@ -39,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
+import { ErrorState } from '@/composites/empty-state'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -93,6 +94,8 @@ import {
   resolveHeldBackAtom,
   snapshotAtom,
   snapshotLoadedAtom,
+  retryVaultOpenAtom,
+  vaultOpenFailureAtom,
   vaultsAtom,
 } from '@/state/vaults'
 import {
@@ -140,6 +143,9 @@ export function FilesSection({
   const store = useStore()
   const mounted = useRef(true)
   const loaded = useAtomValue(snapshotLoadedAtom)
+  const openFailure = useAtomValue(vaultOpenFailureAtom)
+  const openFailed = openFailure !== null
+  const retryVaultOpen = useSetAtom(retryVaultOpenAtom)
   const order = useAtomValue(treeOrderAtom)
   const setOrder = useSetAtom(setTreeOrderAtom)
   const subscriptionRequest = useRef(0)
@@ -324,8 +330,17 @@ export function FilesSection({
       setSubscriptionData(null)
       return
     }
+    // Main answers only for a vault it has open. After a failed open the
+    // region says so instead, and a request already out may not answer.
+    if (openFailed) {
+      subscriptionRequest.current += 1
+      setSubscriptionData(null)
+      return
+    }
+    // Before the first snapshot there is nothing to ask about.
+    if (!loaded) return
     void loadSubscriptions(files.remote)
-  }, [files.remote, loadSubscriptions])
+  }, [files.remote, loaded, openFailed, loadSubscriptions])
 
   async function toggleSubscription(path: string) {
     subscriptionRequest.current += 1
@@ -1166,7 +1181,18 @@ export function FilesSection({
                 'data-dropping:bg-foreground/5 data-dropping:ring-ring/50 data-dropping:ring-1',
               )}
             >
-              {!loaded ? (
+              {openFailure !== null ? (
+                // Before the tree: after a failed switch the snapshot is still
+                // the vault just left.
+                <div className="px-2 py-1">
+                  <ErrorState
+                    compact
+                    title={`Could not open ${openFailure.remote}`}
+                    message={openFailure.message}
+                    onRetry={() => void retryVaultOpen()}
+                  />
+                </div>
+              ) : !loaded ? (
                 <div aria-busy="true" aria-label="Loading files">
                   {Array.from({ length: 6 }, (_, index) => (
                     <SidebarMenuSkeleton key={index} showIcon />

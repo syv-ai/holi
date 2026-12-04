@@ -983,6 +983,21 @@ describe('cloneRepo', () => {
     expect(status.defaultBranch).toBe('main')
   })
 
+  // Git for Windows turns this on system-wide. A vault checked out with CRLF
+  // has to be rewritten file by file before it can open.
+  it('checks out LF where the user config converts line endings', async () => {
+    const remote = await makeRemote()
+    const base = await tmp('holi-git-clonecrlf-')
+    const config = join(base, 'gitconfig')
+    await writeFile(config, '[core]\n\tautocrlf = true\n', 'utf8')
+    const dest = join(base, 'repo')
+
+    await cloneRepo({ url: remote, dest }, { env: { GIT_CONFIG_GLOBAL: config } })
+
+    expect(await readFile(join(dest, 'README.md'), 'utf8')).toBe('# Vault\n')
+    expect(await plainGit(dest, ['config', '--local', 'core.autocrlf'])).toContain('false')
+  })
+
   it('creates parent directories on the way', async () => {
     const remote = await makeRemote()
     const base = await tmp('holi-git-clonedeep-')
