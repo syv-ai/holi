@@ -1848,7 +1848,7 @@ describe('ActiveVault — sync', () => {
     expect((await active.repo.status()).merging).toBe(false)
   })
 
-  it('keeps committing while a conflict banner is up', async () => {
+  it('keeps a queued autosave after a conflicting pull settles', async () => {
     // The banner is non-blocking — ignore it and you keep working on an
     // unbroken vault. Only a reconcile pauses autosave.
     const { active, dir, teammate } = await withTeammate({
@@ -1856,20 +1856,45 @@ describe('ActiveVault — sync', () => {
       rescanDebounceMs: 30,
       commitQuietMs: 60,
     })
+    // Hold the final status refresh while the pull still owns the git index.
+    const realPull = active.repo.pull.bind(active.repo)
+    const realStatus = active.repo.status.bind(active.repo)
+    let conflictReturned = false
+    let releaseStatus!: () => void
+    let enteredStatus!: () => void
+    const statusGate = new Promise<void>((resolve) => (releaseStatus = resolve))
+    const statusEntered = new Promise<void>((resolve) => (enteredStatus = resolve))
+    active.repo.pull = async () => {
+      const result = await realPull()
+      if (result.kind === 'conflict') conflictReturned = true
+      return result
+    }
+    active.repo.status = async () => {
+      if (conflictReturned) {
+        conflictReturned = false
+        enteredStatus()
+        await statusGate
+      }
+      return realStatus()
+    }
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
     // Let the vault's own autosave commit our side rather than racing it with a
     // manual `git commit` — with a fast heal tick it wins, and the test's commit
     // then fails with "nothing to commit". Waiting for a clean tree is both
     // deterministic and closer to what actually happens.
-    await waitFor('our edit to be autosaved', async () => !(await active.repo.status()).dirty)
-    // The auto-pull loop reaches the divergence and reports the conflict itself.
-    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
+    await waitFor('our edit to be autosaved', async () => !(await realStatus()).dirty)
+    await statusEntered
 
     const before = await count(dir)
     await writeFile(join(dir, 'carrying-on.md'), 'still working\n', 'utf8')
-    await waitFor('a commit despite the banner', async () => (await count(dir)) === before + 1)
-    // The banner survives the commit rather than being overwritten by it.
+    // The watcher debounce expires while the pull is holding the index.
+    await sleep(100)
+    expect(await count(dir)).toBe(before)
+    releaseStatus()
+    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
+    await waitFor('the queued autosave', async () => (await count(dir)) === before + 1)
+    // The conflict remains visible after autosave retries.
     expect(active.syncState().kind).toBe('conflict')
   })
 

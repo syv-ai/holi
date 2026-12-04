@@ -698,8 +698,15 @@ export async function openActiveVault(args: {
    * losing it (see the file header).
    */
   async function maybeCommit(duringPull = false, duringDelivery = false): Promise<string | null> {
-    if (closed || committing || manualPause !== null || (deliveryVerifying && !duringDelivery))
+    if (closed || manualPause !== null || (deliveryVerifying && !duringDelivery)) return null
+    // A watcher debounce can expire while a pull or commit owns git's index.
+    // Keep that autosave pending; otherwise the hint is consumed and only the
+    // much slower heal tick will notice the still-dirty tree.
+    if ((!duringPull && pullInFlight) || (committing && !duringPull)) {
+      scheduleCommit()
       return null
+    }
+    if (committing) return null
     /**
      * A commit must not run while a pull is merging: `git commit` and
      * `git merge` both take `.git/index.lock`, so an autosave landing inside a
