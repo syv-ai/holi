@@ -639,6 +639,12 @@ export function createPages(deps: PagesDeps): Pages & {
   }
 
   function revokeHints(tab: Tab): void {
+    const input = tab.hintInput
+    if (input) {
+      const call = `__holiPage.hints.cancelCapture(${JSON.stringify(input.local)})`
+      if (input.world) void input.world.evaluate(call).catch(() => false)
+      else if (tab.vimNonce) void inPage<boolean>(tab, call).catch(() => false)
+    }
     retireChildHints(tab)
     tab.hintInput = null
     tab.hintRetiredInput = null
@@ -1038,6 +1044,7 @@ export function createPages(deps: PagesDeps): Pages & {
     tab.hintRequest = scope.request
     tab.hintClosed = true
     const owner = tab.hintOwner ?? tab.hintPendingOwner
+    const input = tab.hintInput
     retireChildHints(tab, owner ?? undefined)
     tab.hintOwner = null
     tab.hintPendingOwner = null
@@ -1057,6 +1064,11 @@ export function createPages(deps: PagesDeps): Pages & {
     tab.hintPendingKeys.clear()
     tab.hintSnapshot++
     tab.hintRevision++
+    if (input) {
+      const call = `__holiPage.hints.cancelCapture(${JSON.stringify(input.local)})`
+      if (input.world) await input.world.evaluate(call).catch(() => false)
+      else await inPage<boolean>(tab, call).catch(() => false)
+    }
     if (owner)
       await inPage<boolean>(tab, `__holiPage.hints.clear(${JSON.stringify(owner)})`).catch(
         () => false,

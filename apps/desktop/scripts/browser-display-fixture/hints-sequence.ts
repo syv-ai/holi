@@ -1352,6 +1352,68 @@
     await childPress('Escape')
     await until(async () => (await hostHintCount()) === 0, 'child Escape retires shared labels')
     hintMark('direct-oopif-origin-f-backspace-escape')
+    // Hold real UI discovery before it reaches any page world. The native
+    // originating child has captured f, but has no discovery owner yet.
+    let releaseDiscovery!: () => void
+    let discoveryEntered!: () => void
+    let discoverySettled!: (outcome: { ok: boolean; value?: unknown }) => void
+    const enteredDiscovery = new Promise<void>((resolve) => (discoveryEntered = resolve))
+    const settledDiscovery = new Promise<{ ok: boolean; value?: unknown }>(
+      (resolve) => (discoverySettled = resolve),
+    )
+    hintDiscoveryGate = {
+      wait: new Promise<void>((resolve) => (releaseDiscovery = resolve)),
+      entered: discoveryEntered,
+      settled: discoverySettled,
+    }
+    await crossA.executeJavaScript(
+      "window.qaOrdinaryKeys=[];document.addEventListener('keydown',e=>qaOrdinaryKeys.push({key:e.key,trusted:e.isTrusted}),true)",
+    )
+    try {
+      await childPress('f')
+      await enteredDiscovery
+      const scope = hintUiCalls.findLast((call) => call.name === 'browser.hints-discover')!.params
+      const clear = await ui(
+        'holi.trpc(' +
+          JSON.stringify({
+            path: 'cap.run',
+            input: { remote: 'A', name: 'browser.hints-clear', paramsJson: JSON.stringify(scope) },
+          }) +
+          ')',
+      )
+      assert.equal(clear.ok, true)
+      releaseDiscovery()
+      const stale = await settledDiscovery
+      assert.equal(stale.ok, true)
+      assert.equal(stale.value, null, 'cancelled discovery must not produce targets')
+      await until(
+        async () => (await hostHintCount()) === 0,
+        'cancelled child discovery has no host labels',
+      )
+      await childPress('x')
+      assert(
+        await crossA.executeJavaScript("qaOrdinaryKeys.some(e=>e.key==='x' && e.trusted)"),
+        'cancelled ownerless child capture must release ordinary native keys',
+      )
+    } finally {
+      hintDiscoveryGate = undefined
+      releaseDiscovery()
+    }
+    page.focus()
+    await crossA.executeJavaScript('document.body.focus()')
+    const recoveredRequest = hintSnapshots.at(-1)
+    await childPress('f')
+    labels = await labelsForChildren(recoveredRequest)
+    const recoveredTarget = labels.find((target: any) => target.label === 'Child cross-a')!
+    assert(recoveredTarget)
+    const recoveredClicks = await crossA.executeJavaScript('qaClicks.length')
+    for (const key of recoveredTarget.key) await childPress(key)
+    await until(
+      async () => (await crossA.executeJavaScript('qaClicks.length')) === recoveredClicks + 1,
+      'fresh child capture activates after early cancellation',
+    )
+    assert.equal(await crossA.executeJavaScript('qaClicks.at(-1).trusted'), true)
+    hintMark('direct-child-prediscovery-clear-releases-native-input-and-fresh-capture')
     for (const theme of ['light', 'dark'] as const) {
       await setActualTheme(theme)
       labels = await requestDirect()

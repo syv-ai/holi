@@ -15,6 +15,7 @@
         settled?(outcome: { ok: boolean; value?: unknown }): void
       }
     | undefined
+  let hintDiscoveryGate: typeof hintActivationGate
   const hintUiCalls: { name: string; params: any }[] = []
   const hintSnapshots: any[] = []
   const hintPresentations: { params: any; result: unknown }[] = []
@@ -24,7 +25,12 @@
     const { remote, name, paramsJson } = op.input
     assert(name.startsWith('browser.'))
     assert(['A', 'B'].includes(remote))
-    const activationGate = name === 'browser.hints-activate' ? hintActivationGate : undefined
+    const activationGate =
+      name === 'browser.hints-activate'
+        ? hintActivationGate
+        : name === 'browser.hints-discover'
+          ? hintDiscoveryGate
+          : undefined
     try {
       if (name.startsWith('browser.hints-')) {
         hintUiCalls.push({ name, params: paramsJson ? JSON.parse(paramsJson) : undefined })
