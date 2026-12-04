@@ -36,6 +36,8 @@ import {
   historyEpochsAtom,
   subscribeToVault,
   vaultsAtom,
+  retryVaultOpenAtom,
+  vaultOpenFailureAtom,
 } from '@/state/vaults'
 
 let holi: FakeHoli | null = null
@@ -1054,5 +1056,122 @@ describe('getting a vault in the first place', () => {
 
     await expect(store.set(addVaultAtom, 'syv-ai/nope')).rejects.toThrow(/could not clone/)
     expect(store.get(activeRemoteAtom)).toBeNull()
+  })
+})
+
+describe('a failed open', () => {
+  const failFirst = () => {
+    let attempts = 0
+    holi = installFakeHoli((op) => {
+      if (op.path !== 'vaults.open') return undefined
+      attempts += 1
+      if (attempts === 1) throw new Error('EPERM: operation not permitted')
+      return snapshot('note.md')
+    })
+  }
+
+  it('is kept with its reason, and a retry opens the vault', async () => {
+    failFirst()
+    const signal = vi.spyOn(window.holi.vault, 'openReady')
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+
+    await expect(store.set(openVaultAtom, 'syv-ai/alpha')).rejects.toThrow('EPERM')
+    expect(store.get(vaultOpenFailureAtom)).toEqual({
+      remote: 'syv-ai/alpha',
+      message: 'EPERM: operation not permitted',
+    })
+
+    await store.set(retryVaultOpenAtom)
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+    expect(store.get(openedRemoteAtom)).toBe('syv-ai/alpha')
+    expect(store.get(snapshotAtom).docs.map((doc) => doc.path)).toEqual(['note.md'])
+    // Main holds clicked reminders and links until the first open lands.
+    expect(signal).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays reported when the retry fails too', async () => {
+    holi = installFakeHoli((op) => {
+      if (op.path === 'vaults.open') throw new Error('still locked')
+      return undefined
+    })
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    await expect(store.set(openVaultAtom, 'syv-ai/alpha')).rejects.toThrow('still locked')
+
+    await store.set(retryVaultOpenAtom)
+
+    expect(store.get(vaultOpenFailureAtom)?.message).toBe('still locked')
+  })
+
+  it('is forgotten once another vault is selected', async () => {
+    failFirst()
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    await expect(store.set(openVaultAtom, 'syv-ai/alpha')).rejects.toThrow()
+
+    store.set(activeRemoteAtom, 'syv-ai/beta')
+
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+  })
+
+  it('is not reported for an open a newer one has replaced', async () => {
+    const { opens } = controlledOpens(2)
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    const first = store.set(openVaultAtom, 'syv-ai/alpha')
+    await opens[0]!.entered.promise
+    const second = store.set(openVaultAtom, 'syv-ai/alpha')
+    await opens[1]!.entered.promise
+
+    opens[0]!.response.reject(new Error('stale'))
+    await expect(first).rejects.toThrow('stale')
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+
+    opens[1]!.response.resolve(snapshot())
+    await second
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+  })
+
+  // An open of another vault (a recording's, say) does not change the
+  // selection, and its caller reports it.
+  it('of another vault is not shown as the selected vault’s', async () => {
+    holi = installFakeHoli((op) => {
+      if (op.path !== 'vaults.open') return undefined
+      const { remote } = op.input as { remote: string }
+      if (remote === 'syv-ai/beta') throw new Error('no clone')
+      return snapshot()
+    })
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    await store.set(openVaultAtom, 'syv-ai/alpha')
+
+    await expect(store.set(openVaultAtom, 'syv-ai/beta')).rejects.toThrow('no clone')
+
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+  })
+})
+
+describe('a failed open, with another on its way', () => {
+  // Retry takes the latest request's place, so offering it while a newer open
+  // is still saving buffers would cancel that open without a word.
+  it('is not offered while the newer open saves, and returns if that one never reaches main', async () => {
+    holi = installFakeHoli((op) => {
+      if (op.path === 'vaults.open') throw new Error('locked')
+      return undefined
+    })
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    await expect(store.set(openVaultAtom, 'syv-ai/alpha')).rejects.toThrow('locked')
+    const saving = deferred<void>()
+    const unregister = registerBuffer(() => saving.promise)
+
+    const newer = store.set(openVaultAtom, 'syv-ai/beta')
+    expect(store.get(vaultOpenFailureAtom)).toBeNull()
+
+    saving.reject(new Error('disk full'))
+    await expect(newer).rejects.toThrow()
+    expect(store.get(vaultOpenFailureAtom)?.message).toBe('locked')
+    unregister()
   })
 })
