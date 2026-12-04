@@ -1,9 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 
-const MIN_ROWS = 1
-const MAX_ROWS = 500
-
-/** Measures the real scroll viewport and a real/skeleton row without polling. */
+/** Fixed-height rows let refreshes retain the reader's exact place without animation. */
 export function useMailListViewport(
   visible: boolean,
   rowIds: readonly string[],
@@ -12,35 +9,40 @@ export function useMailListViewport(
 ) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
-  const prior = useRef<{ ids: readonly string[]; scope: string; top: number } | null>(null)
-  const scrollVersion = useRef(0)
+  const prior = useRef<{
+    ids: readonly string[]
+    scope: string
+    top: number
+    height: number
+  } | null>(null)
 
+  // Reattach when the representative skeleton is replaced by a real row.
   useLayoutEffect(() => {
     const viewport = viewportRef.current?.querySelector<HTMLElement>(
       '[data-slot="scroll-area-viewport"]',
     )
     if (!viewport) return
+    const report = () => {
+      const height = rowRef.current?.getBoundingClientRect().height ?? 0
+      reportVisibleRowCount(
+        visible && viewport.clientHeight > 0 && height > 0
+          ? Math.min(500, Math.max(1, Math.ceil(viewport.clientHeight / height)))
+          : null,
+      )
+    }
     const onScroll = () => {
-      scrollVersion.current += 1
+      if (prior.current) prior.current.top = viewport.scrollTop
     }
-    viewport.addEventListener('scroll', onScroll, { passive: true })
-    const measure = () => {
-      if (!visible || viewport.clientHeight <= 0) return null
-      const row = rowRef.current
-      const height = row?.getBoundingClientRect().height ?? 0
-      if (height <= 0) return null
-      return Math.max(MIN_ROWS, Math.min(MAX_ROWS, Math.ceil(viewport.clientHeight / height)))
-    }
-    const report = () => reportVisibleRowCount(measure())
     const observer = new ResizeObserver(report)
     observer.observe(viewport)
     if (rowRef.current) observer.observe(rowRef.current)
+    viewport.addEventListener('scroll', onScroll, { passive: true })
     report()
     return () => {
       observer.disconnect()
       viewport.removeEventListener('scroll', onScroll)
     }
-  }, [visible, reportVisibleRowCount])
+  })
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current?.querySelector<HTMLElement>(
@@ -48,28 +50,17 @@ export function useMailListViewport(
     )
     if (!viewport) return
     const previous = prior.current
-    prior.current = { ids: [...rowIds], scope, top: viewport.scrollTop }
-    if (!visible || !previous || previous.scope !== scope || previous.top === 0) {
-      if (previous?.scope !== scope) viewport.scrollTop = 0
-      return
-    }
-    if (previous.ids.length === rowIds.length && previous.ids.every((id, i) => rowIds[i] === id))
-      return
-    const version = scrollVersion.current
-    const oldIndex = Math.max(
-      0,
-      Math.floor(previous.top / (rowRef.current?.getBoundingClientRect().height || 1)),
-    )
-    const anchorId = previous.ids.slice(oldIndex).find((id) => rowIds.includes(id))
-    if (!anchorId) return
-    const row = viewport.querySelector<HTMLElement>(`[id="${CSS.escape(anchorId)}"]`)
-    if (!row) return
-    const offset = previous.top - oldIndex * (rowRef.current?.getBoundingClientRect().height || 1)
-    requestAnimationFrame(() => {
-      if (scrollVersion.current !== version || !viewport.isConnected) return
-      const current = viewport.querySelector<HTMLElement>(`[id="${CSS.escape(anchorId)}"]`)
-      if (current) viewport.scrollTop = current.offsetTop + offset
-    })
+    const height = rowRef.current?.getBoundingClientRect().height ?? previous?.height ?? 0
+    if (visible && previous && previous.scope === scope && previous.height > 0 && height > 0) {
+      const first = Math.floor(previous.top / previous.height)
+      const anchor = previous.ids.slice(first).find((id) => rowIds.includes(id))
+      if (previous.top === 0) viewport.scrollTop = 0
+      else if (anchor) {
+        const offset = previous.top - previous.ids.indexOf(anchor) * previous.height
+        viewport.scrollTop = Math.max(0, rowIds.indexOf(anchor) * height + offset)
+      }
+    } else if (previous?.scope !== scope) viewport.scrollTop = 0
+    prior.current = { ids: [...rowIds], scope, top: viewport.scrollTop, height }
   }, [rowIds, scope, visible])
 
   return { viewportRef, rowRef }

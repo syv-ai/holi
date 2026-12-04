@@ -611,8 +611,10 @@ async function projectThreadRows(
 
   // Metadata omits MIME children. Inspect only multipart MIME structure and
   // headers of the latest incoming; never request body bytes.
-  const { invitationIds, unknownIds } = await fetchLatestIncomingInvitations(api, threads)
-  const invites = await fetchInviteIds(api, summaries)
+  const [{ invitationIds, unknownIds }, invites] = await Promise.all([
+    fetchLatestIncomingInvitations(api, threads),
+    fetchInviteIds(api, summaries),
+  ])
   return summaries.map((summary) => ({
     ...summary,
     automated: summary.automated || invitationIds.has(summary.id),

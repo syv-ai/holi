@@ -279,6 +279,7 @@ export function useMail(account: string | null, visible = true) {
     threads,
     visibleRowCount,
     reportVisibleRowCount,
+    listScope: mailList.scope,
     drafts,
     reloadDrafts: () => setDraftsGeneration((n) => n + 1),
     listWorking: working,

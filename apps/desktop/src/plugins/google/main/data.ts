@@ -403,6 +403,8 @@ export function createGoogleData({
         : []
       await check()
       for (const row of fetched) if (row.kind === 'readable') capturedMetadata.set(row.id, row)
+      while (capturedMetadata.size > 500)
+        capturedMetadata.delete(capturedMetadata.keys().next().value!)
       const rows = ids.flatMap((id) => {
         const row = capturedMetadata.get(id)
         return row?.kind === 'readable' ? [row] : []
@@ -414,7 +416,9 @@ export function createGoogleData({
         aliases = null
       }
       await check()
-      const summaries = await summarizeThreadMetadata(api(), rows, knownAddresses)
+      const summaries = await summarizeThreadMetadata(api(), rows, knownAddresses, {
+        strictLabels: true,
+      })
       await check()
       return summaries.map(
         ({ id, labels, hasInvite, automated, automationUnknown, addressedAs }) => ({

@@ -423,7 +423,7 @@ export function MailList({
   const viewport = useMailListViewport(
     visible,
     rowIds,
-    `${mail.folder}:${mail.searchQuery}:${mail.category}:${mail.unreadOnly}`,
+    mail.listScope,
     mail.reportVisibleRowCount ?? (() => {}),
   )
   // A search sent from elsewhere (an address's Filter inbox to) shows in the
@@ -746,9 +746,14 @@ export function MailList({
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Refresh mail"
+                aria-busy={mail.refreshing}
+                disabled={mail.refreshing}
                 onClick={mail.refresh}
               >
-                <RefreshCwIcon aria-hidden="true" />
+                <RefreshCwIcon
+                  aria-hidden="true"
+                  className={mail.refreshing ? 'motion-pulse' : undefined}
+                />
               </Button>
             </TooltipTrigger>
             {visible && <TooltipContent>Refresh</TooltipContent>}

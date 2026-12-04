@@ -76,7 +76,15 @@ export function useMailList({
       categoryRequest: 0,
       pendingRead: null as { replaceOnInvalidation: boolean } | null,
       prefetch: null as Promise<void> | null,
-      buffer: null as { page: Page; revision: number; activity: number; request: number; cursor: NonNullable<Page['uiList']>['cursor']; token: string; loadedIds: string[] } | null,
+      buffer: null as {
+        page: Page
+        revision: number
+        activity: number
+        request: number
+        cursor: NonNullable<Page['uiList']>['cursor']
+        token: string
+        loadedIds: string[]
+      } | null,
       more: false,
       recovery: false,
       resetting: false,
@@ -200,6 +208,7 @@ export function useMailList({
         })
         return
       }
+      if (kind !== 'more') owner.buffer = null
       const previous = owner.list
       const append = kind === 'more'
       const refresh = previous.kind === 'ready' && !append
@@ -230,7 +239,15 @@ export function useMailList({
           ...owner.restorationIds,
         ]),
       ]
-      const useBuffer = !!buffered && buffered.revision === revision && buffered.activity === activity && buffered.request === owner.request - 1 && buffered.cursor === owner.cursor && buffered.token === previous.nextPageToken && JSON.stringify(buffered.loadedIds) === JSON.stringify(loadedIds)
+      const useBuffer =
+        !!buffered &&
+        buffered.revision === revision &&
+        buffered.activity === activity &&
+        buffered.request === owner.request - 1 &&
+        buffered.cursor === owner.cursor &&
+        previous.kind === 'ready' &&
+        buffered.token === previous.nextPageToken &&
+        JSON.stringify(buffered.loadedIds) === JSON.stringify(loadedIds)
       if (useBuffer) owner.buffer = null
       if (force) {
         owner.recovery = true
@@ -240,26 +257,30 @@ export function useMailList({
       let published = false
       const reportNotFound = watchNotFound()
       try {
-        const page = useBuffer ? buffered!.page : await googleCap.search(remote, {
-          ...params,
-          ...(visibleRowCount === undefined ? {} : { basic: true }),
-          ...(visibleRowCount !== undefined && visibleRowCount !== null
-            ? { limit: visibleRowCount }
-            : {}),
-          expectedAccountSub: account,
-          ...(force ? { refresh: true } : {}),
-          ...(append && previous.kind === 'ready' ? { pageToken: previous.nextPageToken! } : {}),
-          uiList: {
-            owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
-            request: {
-              loadedIds,
-              ...(owner.cursor === undefined || owner.restorationIds.size > 0
-                ? {}
-                : { cursor: owner.cursor }),
-              ...(refresh || force ? { refresh: true } : {}),
-            },
-          },
-        })
+        const page = useBuffer
+          ? buffered!.page
+          : await googleCap.search(remote, {
+              ...params,
+              ...(visibleRowCount === undefined ? {} : { basic: true }),
+              ...(visibleRowCount !== undefined && visibleRowCount !== null
+                ? { limit: visibleRowCount }
+                : {}),
+              expectedAccountSub: account,
+              ...(force ? { refresh: true } : {}),
+              ...(append && previous.kind === 'ready'
+                ? { pageToken: previous.nextPageToken! }
+                : {}),
+              uiList: {
+                owner: `${remoteRevision}:${accountRevision}:${account ?? 'unbound'}`,
+                request: {
+                  loadedIds,
+                  ...(owner.cursor === undefined || owner.restorationIds.size > 0
+                    ? {}
+                    : { cursor: owner.cursor }),
+                  ...(refresh || force ? { refresh: true } : {}),
+                },
+              },
+            })
         published = !page.historyRecoveryRequired
         if (!valid()) return
         if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
@@ -359,8 +380,8 @@ export function useMailList({
                 })
             }
           }
-          for (let index = 0; index < detailRows.length; index += 500)
-            void detailBatch(detailRows.slice(index, index + 500))
+          for (let index = 0; index < detailRows.length; index += 100)
+            void detailBatch(detailRows.slice(index, index + 100))
         }
         loadCounts()
       } catch (cause) {
@@ -396,17 +417,62 @@ export function useMailList({
             owner.reconcile = false
             void latestRead.current('manual')
           }
-          if (active() && published && visibleRowCount !== undefined && visibleRowCount > 0 && owner.list.kind === 'ready' && !owner.recovery && owner.cursor !== undefined && owner.list.nextPageToken !== null && account !== null && remote !== null && owner.list.threads.length > 0) {
-            const base = { revision: owner.revision, activity: owner.activity, request: owner.request, cursor: owner.cursor, token: owner.list.nextPageToken, loadedIds: [...new Set(owner.list.threads.map(({ id }) => id))] }
+          if (
+            valid() &&
+            owner.pendingRead === null &&
+            owner.prefetch === null &&
+            published &&
+            visibleRowCount !== undefined &&
+            visibleRowCount !== null &&
+            visibleRowCount > 0 &&
+            owner.list.kind === 'ready' &&
+            !owner.recovery &&
+            owner.cursor !== undefined &&
+            owner.list.nextPageToken !== null &&
+            account !== null &&
+            remote !== null &&
+            owner.list.threads.length > 0
+          ) {
+            const base = {
+              revision: owner.revision,
+              activity: owner.activity,
+              request: owner.request,
+              cursor: owner.cursor,
+              token: owner.list.nextPageToken,
+              loadedIds: [...new Set(owner.list.threads.map(({ id }) => id))],
+            }
             const job = (async () => {
               try {
-                const next = await googleCap.search(remote, { ...params, basic: true, limit: visibleRowCount, pageToken: base.token, expectedAccountSub: account, uiList: { owner: `${remoteRevision}:${accountRevision}:${account}`, request: { loadedIds: base.loadedIds, cursor: base.cursor } } })
-                if (active() && owner.revision === base.revision && owner.activity === base.activity && owner.request === base.request && owner.cursor === base.cursor && owner.list.kind === 'ready' && owner.list.nextPageToken === base.token && !owner.recovery)
+                const next = await googleCap.search(remote, {
+                  ...params,
+                  basic: true,
+                  limit: visibleRowCount,
+                  pageToken: base.token,
+                  expectedAccountSub: account,
+                  uiList: {
+                    owner: `${remoteRevision}:${accountRevision}:${account}`,
+                    request: { loadedIds: base.loadedIds, cursor: base.cursor },
+                  },
+                })
+                if (
+                  active() &&
+                  owner.revision === base.revision &&
+                  owner.activity === base.activity &&
+                  owner.request === base.request &&
+                  owner.cursor === base.cursor &&
+                  owner.list.kind === 'ready' &&
+                  owner.list.nextPageToken === base.token &&
+                  !owner.recovery
+                )
                   owner.buffer = { ...base, page: next }
-              } catch { /* Background lookahead is opportunistic; the next click retries. */ }
+              } catch {
+                /* Background lookahead is opportunistic; the next click retries. */
+              }
             })()
             owner.prefetch = job
-            void job.finally(() => { if (owner.prefetch === job) owner.prefetch = null })
+            void job.finally(() => {
+              if (owner.prefetch === job) owner.prefetch = null
+            })
           }
         }
       }
