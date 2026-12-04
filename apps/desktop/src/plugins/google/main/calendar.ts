@@ -379,7 +379,9 @@ function toCalendarEvent(
     recurring: event.recurringEventId !== undefined,
     ...(calendar.timeZone !== undefined ? { calendarTimeZone: calendar.timeZone } : {}),
     ...(event.start?.timeZone !== undefined ? { startTimeZone: event.start.timeZone } : {}),
-    ...(calendar.defaultReminders !== undefined ? { defaultReminders: calendar.defaultReminders } : {}),
+    ...(calendar.defaultReminders !== undefined
+      ? { defaultReminders: calendar.defaultReminders }
+      : {}),
     ...(event.reminders !== undefined ? { reminders: event.reminders } : {}),
   }
 }
