@@ -75,6 +75,10 @@ export function useMail(account: string | null, visible = true) {
   const [unreadOnly, setUnreadOnly] = useState(false)
   /** The query actually fetched: typing does not spend a request per key. */
   const [submitted, setSubmitted] = useState('')
+  const [visibleRowCount, setVisibleRowCount] = useState<number | null>(null)
+  const reportVisibleRowCount = useCallback((count: number | null) => {
+    setVisibleRowCount((current) => (current === count ? current : count))
+  }, [])
   const [drafts, setDrafts] = useState<DraftsState>({ kind: 'loading' })
   const [draftsGeneration, setDraftsGeneration] = useState(0)
   const [contacts, setContacts] = useState<MailAddress[]>([])
@@ -272,6 +276,8 @@ export function useMail(account: string | null, visible = true) {
     showsDrafts,
     list,
     threads,
+    visibleRowCount,
+    reportVisibleRowCount,
     drafts,
     reloadDrafts: () => setDraftsGeneration((n) => n + 1),
     listWorking: working,
