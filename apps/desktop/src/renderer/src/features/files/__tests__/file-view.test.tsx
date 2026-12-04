@@ -660,39 +660,57 @@ test('a code file switched away from and back to keeps its caret', async () => {
   expect(back.state.selection.main.head).toBe(12)
 })
 
-test('external updates reload a clean Vim buffer but do not replace a dirty one', async () => {
-  read.mockResolvedValueOnce('original\n')
-  historyList.mockResolvedValue([])
-  setup('src/external.txt', false, true)
-  const content = await waitFor(() => {
-    const node = document.querySelector<HTMLElement>('.cm-content')
-    if (node === null) throw new Error('no editor yet')
-    return node
-  })
-  const { EditorView } = await import('@codemirror/view')
-  const view = EditorView.findFromDOM(content)!
-  await screen.findByText('Saved')
+test.each(['mtime', 'content'])(
+  'external updates reload a clean Vim buffer but do not replace a dirty one (%s)',
+  async (evidence) => {
+    read.mockResolvedValueOnce('original\n')
+    historyList.mockResolvedValue([])
+    setup('src/external.txt', false, true)
+    const content = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>('.cm-content')
+      if (node === null) throw new Error('no editor yet')
+      return node
+    })
+    const { EditorView } = await import('@codemirror/view')
+    const view = EditorView.findFromDOM(content)!
+    await screen.findByText('Saved')
 
-  read.mockResolvedValueOnce('from disk\n')
-  act(() =>
-    lastStore.set(snapshotAtom, {
-      ...emptyVaultSnapshot(),
-      files: [{ path: 'src/external.txt', updatedAt: '2026-10-24T10:00:00Z' }],
-    }),
-  )
-  await waitFor(() => expect(view.state.doc.toString()).toBe('from disk\n'))
+    const originalTime = lastStore
+      .get(snapshotAtom)
+      .files.find((file) => file.path === 'src/external.txt')!.updatedAt
+    read.mockResolvedValueOnce('from disk\n')
+    act(() =>
+      lastStore.set(snapshotAtom, {
+        ...emptyVaultSnapshot(),
+        files: [
+          {
+            path: 'src/external.txt',
+            updatedAt: evidence === 'content' ? originalTime : '2026-10-24T10:00:00Z',
+            ...(evidence === 'content' ? { contentVersion: 'second' } : {}),
+          },
+        ],
+      }),
+    )
+    await waitFor(() => expect(view.state.doc.toString()).toBe('from disk\n'))
 
-  await typeInto('local edit\n')
-  read.mockResolvedValueOnce('external conflict\n')
-  act(() =>
-    lastStore.set(snapshotAtom, {
-      ...emptyVaultSnapshot(),
-      files: [{ path: 'src/external.txt', updatedAt: '2026-10-25T10:00:00Z' }],
-    }),
-  )
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
-  expect(view.state.doc.toString()).toBe('local edit\n')
-})
+    await typeInto('local edit\n')
+    read.mockResolvedValueOnce('external conflict\n')
+    act(() =>
+      lastStore.set(snapshotAtom, {
+        ...emptyVaultSnapshot(),
+        files: [
+          {
+            path: 'src/external.txt',
+            updatedAt: evidence === 'content' ? originalTime : '2026-10-25T10:00:00Z',
+            ...(evidence === 'content' ? { contentVersion: 'third' } : {}),
+          },
+        ],
+      }),
+    )
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+    expect(view.state.doc.toString()).toBe('local edit\n')
+  },
+)
 
 test('Vim commands edit and undo by keyboard, while normal-mode f remains unused', async () => {
   const user = userEvent.setup()

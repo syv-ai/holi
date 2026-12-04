@@ -18,6 +18,8 @@
  * files are plain notes.
  */
 import { readFile, stat } from 'node:fs/promises'
+import { createReadStream, type BigIntStats } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   appBundleOf,
   isKeepFile,
@@ -29,6 +31,8 @@ import {
   type VaultSnapshot,
 } from '@holi/shared'
 import { recordSnapshotMetric, snapshotProfileEnabled } from '../snapshot-profile'
+import { rememberSnapshotEvidence, snapshotCandidateEnabled } from './snapshot-candidate'
+
 import { ignoredPaths } from './git-ignored'
 import { isNonContentPath, listFiles } from './vault-files'
 
@@ -84,6 +88,13 @@ export async function scanVault(
   claims: readonly ScanClaim[],
 ): Promise<VaultSnapshot> {
   const started = snapshotProfileEnabled ? performance.now() : null
+  let complete = true
+  const incomplete = snapshotCandidateEnabled
+    ? () => {
+        complete = false
+      }
+    : undefined
+  const digests = new Map<string, string>()
   const snapshot: VaultSnapshot = {
     docs: [],
     claimed: Object.fromEntries(claims.map((c) => [c.plugin, { items: [], broken: [] }])),
@@ -99,7 +110,10 @@ export async function scanVault(
   // would mean a render where a folder's icon had not arrived yet.
   const iconJson = await Promise.all(
     [ICONS_FILE, ICONS_LOCAL_FILE].map((rel) =>
-      readFile(`${root}/${rel}`, 'utf8').catch(() => null),
+      readFile(`${root}/${rel}`, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') incomplete?.()
+        return null
+      }),
     ),
   )
   snapshot.icons = resolveIconMap(iconJson[0] ?? null, iconJson[1] ?? null).icons
@@ -107,7 +121,7 @@ export async function scanVault(
   // Exclude only true non-content (dirs/tmp/junk). Local-only files (`*.local.*`)
   // DO reach the snapshot so the tree can show them under show-hidden; git keeps
   // them out of a commit, not this filter.
-  const all = (await listFiles(root)).filter((rel) => !isNonContentPath(rel))
+  const all = (await listFiles(root, '', incomplete)).filter((rel) => !isNonContentPath(rel))
 
   // Every ancestor directory of every file on disk. The tree shows a folder from
   // this set even when its own contents are all filtered out downstream (a
@@ -133,17 +147,46 @@ export async function scanVault(
   //
   // Directories are included because a wholly-ignored FOLDER looking like
   // ordinary content is the same complaint one level up from a file doing it.
-  snapshot.ignored = await ignoredPaths(root, [...all, ...snapshot.dirs])
+  snapshot.ignored = await ignoredPaths(root, [...all, ...snapshot.dirs], incomplete)
 
   for (const path of all) {
     // A keep-marker exists only to hold its directory open (already captured in
     // `dirs`); it is never content, so it joins no list and shows as no leaf.
     if (isKeepFile(path)) continue
 
+    let after: BigIntStats | null = null
+    const observe = async () =>
+      stat(`${root}/${path}`, { bigint: true }).catch(() => {
+        incomplete?.()
+        return null
+      })
+    const before = snapshotCandidateEnabled ? await observe() : null
+    const remember = async (digest: string, bytes: bigint) => {
+      after = await observe()
+      if (
+        before &&
+        after &&
+        before.isFile() &&
+        after.isFile() &&
+        before.dev === after.dev &&
+        before.ino === after.ino &&
+        before.size === after.size &&
+        after.size === bytes &&
+        before.mtimeNs === after.mtimeNs &&
+        before.ctimeNs === after.ctimeNs
+      ) {
+        digests.set(path, digest)
+      } else incomplete?.()
+    }
+    const version = () =>
+      snapshotCandidateEnabled ? { contentVersion: digests.get(path) ?? randomUUID() } : {}
     const mtime = () =>
-      stat(`${root}/${path}`)
+      (snapshotCandidateEnabled && after ? Promise.resolve(after) : stat(`${root}/${path}`))
         .then((s) => s.mtime.toISOString())
-        .catch(() => new Date(0).toISOString())
+        .catch(() => {
+          incomplete?.()
+          return new Date(0).toISOString()
+        })
 
     // Ask claims before treating local-only Markdown as a plain file. A plugin
     // may own private content (for example, a local task) even though it is not
@@ -154,14 +197,35 @@ export async function scanVault(
     // Markdown remains visible to the vault snapshot, but not CLI writes or the
     // link-aware note graph.
     if (claim === undefined && (!path.endsWith('.md') || isLocalOnlyPath(path))) {
-      snapshot.files.push({ path, updatedAt: await mtime() })
+      if (snapshotCandidateEnabled) {
+        try {
+          const hash = createHash('sha256')
+          let bytes = 0n
+          for await (const chunk of createReadStream(`${root}/${path}`)) {
+            hash.update(chunk)
+            bytes += BigInt(chunk.length)
+          }
+          await remember(hash.digest('hex'), bytes)
+        } catch {
+          incomplete?.()
+        }
+      }
+      snapshot.files.push({ path, updatedAt: await mtime(), ...version() })
       continue
     }
 
-    const text = await readFile(`${root}/${path}`, 'utf8').catch(() => null)
-    // A file that vanished between the walk and the read is not an error: the
-    // watcher is about to tell us about it anyway.
-    if (text === null) continue
+    let text: string | null
+    if (snapshotCandidateEnabled) {
+      const raw = await readFile(`${root}/${path}`).catch(() => null)
+      text = raw?.toString('utf8') ?? null
+      if (raw !== null)
+        await remember(createHash('sha256').update(raw).digest('hex'), BigInt(raw.length))
+    } else text = await readFile(`${root}/${path}`, 'utf8').catch(() => null)
+    // Vanished files stay omitted as before, but cannot establish equality.
+    if (text === null) {
+      incomplete?.()
+      continue
+    }
 
     if (claim !== undefined) {
       const into = snapshot.claimed[claim.plugin]!
@@ -174,12 +238,18 @@ export async function scanVault(
     }
 
     if (!isOrdinaryNotePath(path, claims, true)) {
-      snapshot.files.push({ path, updatedAt: await mtime() })
+      snapshot.files.push({ path, updatedAt: await mtime(), ...version() })
       continue
     }
-    snapshot.docs.push({ path, kind: isDaily(text) ? 'daily' : 'note', updatedAt: await mtime() })
+    snapshot.docs.push({
+      path,
+      kind: isDaily(text) ? 'daily' : 'note',
+      updatedAt: await mtime(),
+      ...version(),
+    })
   }
 
+  if (snapshotCandidateEnabled) rememberSnapshotEvidence(snapshot, digests, complete)
   if (started !== null) recordSnapshotMetric('scans', performance.now() - started)
   return snapshot
 }

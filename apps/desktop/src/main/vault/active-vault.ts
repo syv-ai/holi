@@ -263,7 +263,7 @@ export async function openActiveVault(args: {
   /** What the scanner claims in this vault, asked on every scan: the plugins
    *  it runs can change while it is open. */
   claims: () => Promise<readonly ScanClaim[]>
-  onSnapshot: (snapshot: VaultSnapshot) => void
+  onSnapshot: (snapshot: VaultSnapshot, force?: boolean) => void
   onSyncState: (state: SyncState) => void
   /** The large-file gate's held-back set, pushed every commit tick (including
    *  empty, so a resolved file clears the surface). */
@@ -579,7 +579,7 @@ export async function openActiveVault(args: {
             return scanVault(root, claims)
           })
           .catch(() => emptyVaultSnapshot())
-        if (!closed) args.onSnapshot(cached)
+        if (!closed) args.onSnapshot(cached, force)
       } finally {
         scanning = false
         if (rescanQueued && !closed) {
@@ -1642,7 +1642,7 @@ export function createVaultHost(args: {
   commitProvenance?: (remote: string, root: string) => NonNullable<GitDeps['commitProvenance']>
   /** What the scanner claims in the vault at `root` (`openActiveVault`). */
   claims: (root: string) => Promise<readonly ScanClaim[]>
-  onSnapshot: (remote: string, snapshot: VaultSnapshot) => void
+  onSnapshot: (remote: string, snapshot: VaultSnapshot, force?: boolean) => void
   onSyncState: (remote: string, state: SyncState) => void
   onHeldBack?: (remote: string, files: HeldBackFile[]) => void
   onCommitted?: (remote: string, paths: string[] | null) => void
@@ -1830,8 +1830,8 @@ export function createVaultHost(args: {
             : { commitProvenance: args.commitProvenance(remote, entry.path) }),
         }),
         claims: () => args.claims(entry.path),
-        onSnapshot: (snapshot) => {
-          if (callbacksEnabled) safely(() => args.onSnapshot(remote, snapshot))
+        onSnapshot: (snapshot, force) => {
+          if (callbacksEnabled) safely(() => args.onSnapshot(remote, snapshot, force))
         },
         onSyncState: (state) => {
           if (callbacksEnabled) safely(() => args.onSyncState(remote, state))
@@ -1962,7 +1962,7 @@ export function createVaultHost(args: {
           })
           // Startup callbacks can precede the runtime's insertion into `runtimes`.
           // Replay its authoritative view after selection so those first updates survive.
-          notify(() => args.onSnapshot(remote, vault.snapshot()))
+          notify(() => args.onSnapshot(remote, vault.snapshot(), true))
           notify(() => args.onSyncState(remote, vault.syncState()))
           notify(() => args.onHeldBack?.(remote, vault.heldBack()))
           return vault
