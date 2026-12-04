@@ -13,6 +13,7 @@ import { DEFAULT_MAIL_MARKER_PREFERENCES } from '../shared/mail-markers'
 import { useMail, type ThreadSummary } from '../renderer/mail/use-mail'
 
 const search = vi.fn()
+const details = vi.fn()
 const archive = vi.fn()
 const unarchive = vi.fn()
 const markRead = vi.fn()
@@ -48,6 +49,8 @@ vi.mock('@/lib/trpc', () => ({
               }
             case 'google.search':
               return search(input.remote, params)
+            case 'google.mailListDetails':
+              return details(input.remote, params)
             case 'google.contacts':
             case 'google.sendAs':
             case 'google.drafts':
@@ -170,12 +173,14 @@ async function mount() {
     ),
   })
   await act(async () => {})
+  await act(async () => hook.result.current.reportVisibleRowCount(6))
   return { ...hook, store }
 }
 
 beforeEach(() => {
   vi.useFakeTimers()
   search.mockReset().mockResolvedValue(page('existing'))
+  details.mockReset().mockResolvedValue([])
   archive.mockReset().mockResolvedValue({ ok: true })
   unarchive.mockReset().mockResolvedValue({ ok: true })
   markRead.mockReset().mockResolvedValue(undefined)
@@ -196,6 +201,33 @@ afterEach(async () => {
   await advance(1_000)
   cleanup()
   vi.useRealTimers()
+})
+
+test('mail rows become ready before delayed details and details preserve user-visible flags', async () => {
+  const pending = deferred<Awaited<ReturnType<typeof page>>>()
+  search.mockReturnValueOnce(pending.promise)
+  const delayedDetails = deferred<ThreadSummary[]>()
+  details.mockReturnValueOnce(delayedDetails.promise)
+  const { result } = await mount()
+  await act(async () => {
+    pending.resolve({
+      ...page('early'),
+      threads: [{ ...summary('early'), detailsPending: true }],
+    })
+  })
+  expect(result.current.list.kind).toBe('ready')
+  expect(result.current.threads[0]).toMatchObject({ id: 'early', detailsPending: true })
+  await act(async () => {
+    delayedDetails.resolve([{ ...summary('early'), labels: ['IMPORTANT'], hasInvite: true }])
+  })
+  expect(result.current.threads[0]).toMatchObject({
+    id: 'early',
+    labels: ['IMPORTANT'],
+    hasInvite: true,
+    unread: false,
+    starred: false,
+    detailsPending: false,
+  })
 })
 
 test('opening a thread after account verification fails still binds it to the supplied account', async () => {
@@ -221,6 +253,7 @@ test('StrictMode replay queues an initial replacement without overlapping reads 
     ),
   })
   await act(async () => {})
+  await act(async () => result.current.reportVisibleRowCount(6))
   expect(search).toHaveBeenCalledTimes(1)
   await act(async () => {
     initial.resolve(page('retired-initial'))
