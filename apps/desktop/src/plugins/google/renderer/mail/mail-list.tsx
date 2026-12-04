@@ -55,6 +55,7 @@ import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
 import { CATEGORIES, MAILBOXES, initialsOf, type MailFolder } from './data'
 import { senderIconUrl } from './sender-icon'
 import type { DraftSummary, MailState, ThreadSummary } from './use-mail'
+import { useMailListViewport } from './use-mail-list-viewport'
 
 // ── Filter Tabs ──
 
@@ -92,15 +93,18 @@ function MailRow({
   isSelected,
   onClick,
   children,
+  measureRef,
 }: {
   id: string
   isSelected: boolean
   onClick: () => void
   children: ReactNode
+  measureRef?: (node: HTMLDivElement | null) => void
 }) {
   return (
     <div
       id={id}
+      ref={measureRef}
       role="listitem"
       aria-current={isSelected ? 'true' : undefined}
       tabIndex={0}
@@ -118,7 +122,7 @@ function MailRow({
         }
       }}
       className={cn(
-        'relative flex cursor-pointer items-start gap-1.5 md:gap-2.5',
+        'relative flex h-28 cursor-pointer items-start gap-1.5 md:gap-2.5',
         'border-border/40 border-b px-1.5 py-2 md:px-3 md:py-3',
         'focus-visible:ring-ring motion-respond focus-visible:ring-1 focus-visible:outline-none focus-visible:ring-inset',
         isSelected
@@ -157,6 +161,7 @@ function MailItem({
   marker,
   onRetryMarker,
   onPrimaryMarker,
+  measureRef,
 }: {
   thread: ThreadSummary
   isSelected: boolean
@@ -164,10 +169,11 @@ function MailItem({
   marker: MarkerState
   onRetryMarker: () => void
   onPrimaryMarker: () => void
+  measureRef?: (node: HTMLDivElement | null) => void
 }) {
   const chip = categoryChip(thread.category)
   return (
-    <MailRow id={thread.id} isSelected={isSelected} onClick={onClick}>
+    <MailRow id={thread.id} isSelected={isSelected} onClick={onClick} measureRef={measureRef}>
       {/* Unread indicator */}
       <div className="flex w-2 shrink-0 justify-center pt-3 md:pt-3.5">
         {thread.unread && (
@@ -237,13 +243,15 @@ function MailItem({
                 aria-label="You replied"
               />
             )}
-            {thread.hasInvite && (
-              <CalendarDaysIcon
-                className="text-info size-3"
-                role="img"
-                aria-label="Meeting invite"
-              />
-            )}
+            <span className="flex size-3 shrink-0 items-center justify-center">
+              {thread.hasInvite && (
+                <CalendarDaysIcon
+                  className="text-info size-3"
+                  role="img"
+                  aria-label="Meeting invite"
+                />
+              )}
+            </span>
             <span
               className={cn(
                 'text-xs whitespace-nowrap tabular-nums',
@@ -271,14 +279,12 @@ function MailItem({
             one line a badge's height, so every card is as tall as the next. */}
         <div className="flex h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          {(chip !== null || thread.labels.length > 0) && (
-            <div className="flex max-w-1/2 shrink-0 items-center gap-1 overflow-hidden">
-              {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
-              {thread.labels.map((label) => (
-                <LabelBadge key={label} name={label} />
-              ))}
-            </div>
-          )}
+          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden">
+            {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
+            {thread.labels.map((label) => (
+              <LabelBadge key={label} name={label} />
+            ))}
+          </div>
         </div>
       </div>
     </MailRow>
@@ -325,13 +331,14 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
 }
 
 /** Loading, in the rows' own shape. */
-function MailSkeleton({ label }: { label: string }) {
+function MailSkeleton({ label, measureRef }: { label: string; measureRef?: (node: HTMLDivElement | null) => void }) {
   return (
     <div role="status" aria-label={label}>
       {Array.from({ length: 6 }, (_, index) => (
         <div
           key={index}
-          className="border-border/40 flex items-start gap-1.5 border-b px-1.5 py-2 md:gap-2.5 md:px-3 md:py-3"
+          ref={index === 0 ? measureRef : undefined}
+          className="border-border/40 flex h-28 items-start gap-1.5 border-b px-1.5 py-2 md:gap-2.5 md:px-3 md:py-3"
         >
           <div className="w-2 shrink-0" />
           <Skeleton className="size-6 shrink-0 rounded-full md:size-8" />
@@ -404,6 +411,13 @@ export function MailList({
   visible,
 }: MailListProps) {
   const [query, setQuery] = useState(mail.searchQuery)
+  const rowIds = mail.list.kind === 'ready' ? mail.list.threads.map((thread) => thread.id) : []
+  const viewport = useMailListViewport(
+    visible,
+    rowIds,
+    `${mail.folder}:${mail.searchQuery}:${mail.category}:${mail.unreadOnly}`,
+    mail.reportVisibleRowCount ?? (() => {}),
+  )
   // A search sent from elsewhere (an address's Filter inbox to) shows in the
   // field, adjusted while rendering rather than in an effect.
   const [shownSearch, setShownSearch] = useState(mail.searchQuery)
@@ -486,7 +500,7 @@ export function MailList({
   const body = (() => {
     if (mail.showsDrafts) {
       const drafts = mail.drafts
-      if (drafts.kind === 'loading') return <MailSkeleton label="Loading drafts" />
+      if (drafts.kind === 'loading') return <MailSkeleton label="Loading drafts" measureRef={viewport.rowRef} />
       if (drafts.kind === 'error')
         return (
           <ListMessage
@@ -525,7 +539,7 @@ export function MailList({
     }
 
     const list = mail.list
-    if (list.kind === 'loading') return <MailSkeleton label="Loading mail" />
+    if (list.kind === 'loading') return <MailSkeleton label="Loading mail" measureRef={viewport.rowRef} />
     if (list.kind === 'disconnected')
       return (
         <ListMessage
@@ -615,6 +629,7 @@ export function MailList({
                 <MailItem
                   thread={displayed}
                   isSelected={mail.openId === thread.id}
+                  measureRef={thread.id === rowIds[0] ? viewport.rowRef : undefined}
                   marker={marker}
                   onRetryMarker={() => {
                     mail.markers.invalidate([thread.id])
@@ -830,9 +845,11 @@ export function MailList({
         )}
 
         <TabsContent value={tab} className="max-h-full min-h-0 grow">
-          <ScrollArea className="h-full grow [&>[data-slot=scroll-area-viewport]>div]:block! [&>[data-slot=scroll-area-viewport]>div]:h-full">
-            {body}
-          </ScrollArea>
+          <div ref={viewport.viewportRef} className="h-full min-h-0 grow">
+            <ScrollArea className="h-full grow [&>[data-slot=scroll-area-viewport]>div]:block! [&>[data-slot=scroll-area-viewport]>div]:h-full">
+              {body}
+            </ScrollArea>
+          </div>
         </TabsContent>
       </Tabs>
     </div>
