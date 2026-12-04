@@ -1134,25 +1134,24 @@ describe('a failed open', () => {
   })
 
   // An open of another vault (a recording's, say) does not change the
-  // selection: main is put back on it, and its caller reports the error.
-  it('of another vault brings the selected one back, without blaming it', async () => {
+  // selection, and its caller reports it: the selected vault's own failure,
+  // if one is showing, stays.
+  it('of another vault is not shown as the selected vault’s, and hides nothing', async () => {
     holi = installFakeHoli((op) => {
       if (op.path !== 'vaults.open') return undefined
       const { remote } = op.input as { remote: string }
-      if (remote === 'syv-ai/beta') throw new Error('no clone')
-      return snapshot()
+      throw new Error(remote === 'syv-ai/beta' ? 'no clone' : 'locked')
     })
     const store = createStore()
     store.set(activeRemoteAtom, 'syv-ai/alpha')
-    await store.set(openVaultAtom, 'syv-ai/alpha')
+    await expect(store.set(openVaultAtom, 'syv-ai/alpha')).rejects.toThrow('locked')
 
     await expect(store.set(openVaultAtom, 'syv-ai/beta')).rejects.toThrow('no clone')
 
-    expect(store.get(vaultOpenFailureAtom)).toBeNull()
-    expect(store.get(openedRemoteAtom)).toBe('syv-ai/alpha')
-    expect(
-      holi.calls.filter((call) => call.path === 'vaults.open').map((call) => call.input),
-    ).toEqual([{ remote: 'syv-ai/alpha' }, { remote: 'syv-ai/beta' }, { remote: 'syv-ai/alpha' }])
+    expect(store.get(vaultOpenFailureAtom)).toEqual({
+      remote: 'syv-ai/alpha',
+      message: 'locked',
+    })
   })
 })
 
