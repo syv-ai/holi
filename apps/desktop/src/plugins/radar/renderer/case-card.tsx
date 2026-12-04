@@ -11,7 +11,7 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Briefcase, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { useMemo } from 'react'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, useNow } from '@/plugin-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,7 +26,7 @@ import {
 import { IconButton } from '@/composites/icon-button'
 import type { CaseView } from '../shared/cases'
 import type { Item as RadarItem } from '../shared/rank'
-import { CasePass, shortDate } from './case-visual'
+import { ago, CasePass, shortDate } from './case-visual'
 import { expandedCasesAtom, radarAtom, shownCaseAtom } from './state'
 
 export function TurnBadge({ c }: { c: CaseView }): React.JSX.Element {
@@ -93,9 +93,12 @@ export function CaseCard({ c }: { c: CaseView }): React.JSX.Element {
   const { expanded, toggle } = useExpandedCases()
   const small = !expanded.has(c.path)
   const { done, total } = c.progress
-  const meta = [total === 0 ? '' : `${done} of ${total} done`, `${c.open.length} open`].filter(
-    (t) => t !== '',
-  )
+  const now = useNow(60_000)
+  const meta = [
+    total === 0 ? '' : `${done} of ${total} done`,
+    `${c.open.length} open`,
+    c.updated === undefined ? '' : `updated ${ago(Date.parse(c.updated), now)}`,
+  ].filter((t) => t !== '')
   const title = (
     <ItemTitle className="w-full">
       <Button

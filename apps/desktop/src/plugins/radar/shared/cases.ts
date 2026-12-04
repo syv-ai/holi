@@ -396,15 +396,21 @@ export interface Ball {
 
 /** Whether an open item waits on me. Something I wait for (a reply, a
  *  review, an agent at work) is somebody else's turn. */
-const onMe = (i: Item): boolean =>
+export const waitsOnMe = (i: Item): boolean =>
   i.stance !== 'waiting' &&
   !(i.dash !== undefined && (i.dash.state === 'working' || i.dash.state === 'starting'))
 
+/** Where the person's own agents work: their conversations, sessions and
+ *  Dash tasks move all day, and that alone moves no ball. */
+const AGENT_SOURCES: ReadonlySet<Item['source']> = new Set(['chats', 'sessions', 'dash'])
+
 /**
  * Whose turn it is in a case. The keeper read it after everything linked last
- * changed: its reading (it has read the mails and minutes). Else the rules,
- * on the open items, most pressing first: one that waits on me puts the ball
- * with me, else one I wait on puts it with them. A case done is nobody's.
+ * changed: its reading (it has read the mails and minutes). An agent of the
+ * person's at work is no such change: the keeper reads that at its next run,
+ * and the rules would only guess meanwhile. Else the rules, on the open items,
+ * most pressing first: one that waits on me puts the ball with me, else one I
+ * wait on puts it with them. A case done is nobody's.
  * @public exported for its test
  */
 export function ballOf(
@@ -415,7 +421,7 @@ export function ballOf(
   if (c.done) return { on: 'none', why: 'Done', by: 'rule' }
   const latest = Math.max(
     -Infinity,
-    ...open.map((i) => Date.parse(i.at)),
+    ...open.filter((i) => !AGENT_SOURCES.has(i.source)).map((i) => Date.parse(i.at)),
     ...closed.map((x) => Date.parse(x.at)),
   )
   const kept = c.ball
@@ -429,7 +435,7 @@ export function ballOf(
       ...(kept.since === undefined ? {} : { since: kept.since }),
     }
   }
-  const mine = open.find(onMe)
+  const mine = open.find(waitsOnMe)
   if (mine !== undefined) {
     return {
       on: 'me',
@@ -465,6 +471,9 @@ export function ballOf(
 export interface CaseView extends CaseFile {
   /** Whose turn it is now (`ballOf`). */
   turn: Ball
+  /** When something in it last happened: an open item moved, one closed, or
+   *  a line in its log. */
+  updated?: string
   progress: { done: number; total: number }
   /** Its open items, in Radar's order. */
   open: Item[]
@@ -492,14 +501,21 @@ export function caseViews(
       const goneIds = new Set(gone.flatMap((l) => [l.id, signalIdOf(l.id)]))
       const projects = open.flatMap((i) => (i.project === undefined ? [] : [i.project]))
       const project = c.project ?? projects[0]
+      const went = closed.filter((x) => goneIds.has(x.id))
+      const updated = Math.max(
+        -Infinity,
+        ...open.map((i) => Date.parse(i.at)),
+        ...went.map((x) => Date.parse(x.at)),
+        ...c.log.flatMap((l) => {
+          const date = logLine(l).date
+          return date === undefined ? [] : [Date.parse(`${date}T12:00:00Z`)]
+        }),
+      )
       return {
         ...c,
         ...(project === undefined ? {} : { project }),
-        turn: ballOf(
-          c,
-          open,
-          closed.filter((x) => goneIds.has(x.id)),
-        ),
+        turn: ballOf(c, open, went),
+        ...(Number.isFinite(updated) ? { updated: new Date(updated).toISOString() } : {}),
         progress: { done: c.steps.filter((s) => s.done).length, total: c.steps.length },
         open,
         gone,

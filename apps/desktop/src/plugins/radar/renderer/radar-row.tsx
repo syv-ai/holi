@@ -59,6 +59,7 @@ import { IconButton } from '@/composites/icon-button'
 import type { Item as RadarItem } from '../shared/rank'
 import { type SignalKind } from '../shared/signal'
 import { CaseTags, useCasesOf } from './case-card'
+import { ago } from './case-visual'
 import { DashStatus } from './dash-status'
 import { badgesOf } from './item-badges'
 import { SendPopover } from './start-dialog'
@@ -267,13 +268,15 @@ function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
   )
 }
 
-/** Why it stands there, who it is for, and what state it is in, each once. */
-function subline(item: RadarItem): string {
+/** Why it stands there, who it is for, what state it is in, each once, and
+ *  how long ago it last moved. */
+function subline(item: RadarItem, now: number): string {
   const parts = [item.reason]
   if (item.who !== undefined && !item.reason.includes(item.who)) parts.push(item.who)
   if (item.next !== undefined && !item.reason.includes(item.next)) parts.push(`Next: ${item.next}`)
   if (item.detail !== undefined && item.detail !== item.reason) parts.push(item.detail)
-  return parts.join(' · ')
+  parts.push(ago(Date.parse(item.at), now))
+  return parts.filter((p) => p !== '').join(' · ')
 }
 
 /** Open an item where it lives: the mail, the invite, the page, the note,
@@ -379,6 +382,7 @@ export function RadarRow({
 }): React.JSX.Element {
   const show = useSetAtom(shownItemAtom)
   const startDash = useStartDash()
+  const now = useNow(60_000)
   const actions = <ItemActionBar item={item} />
   const dash = item.dash !== undefined && (
     <DashStatus dash={item.dash} onOpen={() => void startDash(item)} />
@@ -410,7 +414,7 @@ export function RadarRow({
             </Button>
             {pin}
           </ItemTitle>
-          <ItemDescription>{subline(item)}</ItemDescription>
+          <ItemDescription>{subline(item, now)}</ItemDescription>
           {dash}
         </ItemContent>
         <ItemFooter>
@@ -440,7 +444,7 @@ export function RadarRow({
           </Button>
           {pin}
         </ItemTitle>
-        <ItemDescription>{subline(item)}</ItemDescription>
+        <ItemDescription>{subline(item, now)}</ItemDescription>
         {dash}
       </ItemContent>
       <ItemActions>

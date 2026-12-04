@@ -29,11 +29,15 @@ import { peopleOf } from '../shared/rank'
 import { useOpenPlace } from './open-item'
 import { SourceDot } from './source-mark'
 
-/** The most passes shown; the note has them all. */
-const LOG_SHOWN = 8
-
 /** A name in a pass of the ball: the person is "you". */
 const nameOf = (who: string): string => (who.toLowerCase() === 'me' ? 'you' : who)
+
+/** How long ago, in words: "just now", "2h ago", "on 26 Nov". */
+export function ago(at: number, now: number): string {
+  const age = relativeAge(at, now)
+  if (age === '' || age === 'now') return age === '' ? '' : 'just now'
+  return /^\d/.test(age) ? `${age} ago` : `on ${age}`
+}
 
 /** A `YYYY-MM-DD` as "1 Dec". */
 export function shortDate(date: string): string {
@@ -152,16 +156,17 @@ export function PlaceLink({ place, date }: { place: LogPlace; date?: string }): 
   )
 }
 
-/** The log as a timeline, oldest first: each pass of the ball as faces, and
- *  where it took place. */
+/** The log as a timeline, newest first, so reading down goes back in time:
+ *  each pass of the ball as faces, and where it took place. */
 export function Story({ c }: { c: CaseView }): React.JSX.Element | null {
   if (c.log.length === 0) return null
   // In date order: the keeper writes the story so far after the lines
-  // already there, and a sort keeps lines of one day as written.
+  // already there, and a sort keeps lines of one day as written; turned
+  // round whole, the last written of a day comes first.
   const lines = c.log
     .map(logLine)
     .sort((x, y) => (x.date ?? '').localeCompare(y.date ?? ''))
-    .slice(-LOG_SHOWN)
+    .reverse()
   return (
     <section className="flex flex-col gap-2" aria-label="How it got here">
       <SectionLabel>How it got here</SectionLabel>

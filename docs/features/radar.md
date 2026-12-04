@@ -306,7 +306,9 @@ the case that waits on the person (anything but one they wait on, or a Dash task
 working) puts the ball with them, passed by whoever that item is from; otherwise an item they
 wait on puts it with that person, passed by the person. The
 keeper's reading wins when it is newer than every change to the case's items (an item arriving,
-changing or closing), since it has read the mail and the minutes the rules cannot. A mail's asks
+changing or closing), since it has read the mail and the minutes the rules cannot. The person's own
+agents at work (a conversation, a session, a Dash task) are no such change: they move all day, and
+the rules would only guess until the keeper's next run reads them. A mail's asks
 close with their message: when the person answers a thread, the thread closes, and a case that
 linked any of its asks counts that as a change. A thread answered, written to again and answered
 again closes again; Radar's earlier close of it is replaced.
@@ -337,17 +339,21 @@ top of its column, filled and badged Case so they read as a different kind of ca
 pass that put it there, why, and how many steps are done and items open. The case's items keep
 their own cards, each with a badge in the case colour naming the case, which opens it: a task in a
 case is spotted at a glance and carries the context of the work it serves. Every case starts minimized to one line (its title, whose turn, how many steps are done and items
-open): on the board its items fold into it and leave the column, unless an expanded case holds
+open, and how long ago something in it last happened: an open item moving, one closing, or a log
+line): on the board its items fold into it and leave the column, unless an expanded case holds
 them too, so a column shows what is going on rather than every step of it. Expand opens it out to
 the whole card with its items in the column. Which cases are expanded is kept per vault on this
 machine, as a way of looking, not part of the case. All items lists the open cases
-above Now. A case opens whole in a side sheet: where the ball is (the pass, since when,
-why, and how Radar knows), Who waits on whom (one row per person in its open items, waiting on you
-or you on them, and for how long), How it got here (the log's last passes as a timeline, each with
+above Now. A case opens whole in a side sheet, its header saying how long ago it was updated: where
+the ball is (the pass, since when, why, and how Radar knows), Yours (its open items that wait on
+you, first, since they are what to do), Who waits on whom (one row per person in its open items,
+waiting on you or you on them, and for how long), How it got here (the log as a timeline, newest
+first, so reading down goes back in time, each with
 its date and where it took place in its source's colour: Mail, Calendar, Meeting, Note, Pull
 request, Dash task, Conversation, one click opening it there, as an item opens; a mail, a Dash
-task or a conversation through main, `radar.reveal`), what is open in it
-now, one line each with its own place beside it, and Done when, folded to its progress until opened
+task or a conversation through main, `radar.reveal`), To chase (what you wait on others for, an
+agent at work included; shown when there is any), each item one line with its own place and how
+long ago it last moved, and Done when, folded to its progress until opened
 to tick; then
 Open the note, Mark done and Read it again now. An item's menu has Add to case, a tick per open
 case. `holi radar cases` lists them for an agent
@@ -509,7 +515,8 @@ of its own, so the conversation goes on there, not in Radar.
   every item by priority, Later, Closed this week and Set aside. Time: the week (Time and the week).
 - **Each card** says at a glance how urgent it is and who it is between, one badge of each at most
   (`renderer/item-badges.ts`): Overdue, Due today, Due tomorrow, Due on a day, Urgent or Pinned; and
-  Answer, Review for, a person waits, Chase or Waiting on, by name.
+  Answer, Review for, a person waits, Chase or Waiting on, by name. Its line under the title ends
+  with how long ago the item last moved ("2h ago", "on 26 Nov").
 - **An item opened whole**: its title opens a side sheet (`renderer/item-sheet.tsx`) with the title
   uncut, its badges, why it stands there, and at its top a button that opens where it came from
   (`useOpenSource`: the place the card's Open goes, except that a chase opens what it was read

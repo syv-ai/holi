@@ -171,6 +171,7 @@ describe('whose turn it is', () => {
   })
 
   it('is theirs when what is open waits on them, an agent at work included', () => {
+    const { ball: _kept, ...unread } = c
     const open = [
       item({
         id: 'dash:t1',
@@ -182,12 +183,15 @@ describe('whose turn it is', () => {
         dash: { task: 't1', state: 'working' },
       }),
     ]
-    expect(ballOf(c, open, [])).toMatchObject({
+    expect(ballOf(unread, open, [])).toMatchObject({
       on: 'them',
       who: 'An agent in Dash',
       from: 'me',
       by: 'rule',
     })
+    // An agent of the person's moving since the keeper read it is no reason
+    // to guess instead: the keeper's reading stands.
+    expect(ballOf(c, open, [])).toMatchObject({ on: 'them', who: 'Brian', by: 'keeper' })
   })
 
   it("is the keeper's reading when it is newer than every change", () => {
@@ -200,6 +204,19 @@ describe('whose turn it is', () => {
   it('is nobody’s when the case is done', () => {
     expect(ballOf({ ...c, done: true }, [item({})], []).on).toBe('none')
   })
+})
+
+it('dates a case by the last thing that happened in it', () => {
+  const c = parseCase(
+    'Radar/cases/a.md',
+    '---\nitems: [\"mail:x\", \"mail:y\"]\n---\n# A\n\n## Log\n\n- 2026-11-20 · Asked.\n',
+  )
+  const [view] = caseViews(
+    [c],
+    [item({ id: 'mail:y', signalId: 'mail:y', at: '2026-11-25T08:00:00Z' })],
+    [{ id: 'mail:x', at: '2026-11-28T09:30:00.000Z' }],
+  )
+  expect(view!.updated).toBe('2026-11-28T09:30:00.000Z')
 })
 
 it('lists the cases with their open and gone items, those waiting on me first', () => {

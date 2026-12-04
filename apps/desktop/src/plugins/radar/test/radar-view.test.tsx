@@ -939,9 +939,19 @@ test('a case stands at the top of its column with where the ball is, and its ite
   expect(within(sheet).getByRole('region', { name: 'Who waits on whom' })).toHaveTextContent(
     'BrianWaits on you',
   )
+  // What waits on you first, with when it last moved; nothing to chase.
+  expect(sheet).toHaveTextContent(/Case · Memoctopus · updated/)
+  expect(within(sheet).getByRole('region', { name: 'Yours' })).toHaveTextContent(
+    /Login via Intra\?.*ago|Login via Intra\?.*on /,
+  )
+  expect(within(sheet).queryByRole('region', { name: 'To chase' })).toBeNull()
   const story = within(sheet).getByRole('region', { name: 'How it got here' })
   expect(within(story).getByRole('img', { name: 'Brian to you' })).toBeInTheDocument()
-  expect(story).toHaveTextContent('Asked whether login is only via Intra')
+  // Newest first: reading down goes back in time.
+  const told = story.textContent ?? ''
+  expect(told.indexOf('Started the fix')).toBeLessThan(
+    told.indexOf('Asked whether login is only via Intra'),
+  )
   // Each step opens where it took place: the mail in the system's Mail, the
   // task in Dash.
   await userEvent.click(within(story).getByRole('button', { name: 'Mail' }))

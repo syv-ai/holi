@@ -1,15 +1,15 @@
 /**
  * A case opened whole (docs/features/radar.md, Cases), for its context in a
- * minute: where the ball is now and who passed it there, who waits on whom,
- * how it got there (the log as a timeline of passes, `case-visual.tsx`),
- * what is open in it now, and what done means, folded until asked for. Everything here is the case's note in
- * the vault, which opens for editing.
+ * minute: where the ball is now and who passed it there, what in it waits on
+ * the person, who waits on whom, how it got there (the log as a timeline of
+ * passes, newest first, `case-visual.tsx`), what they wait on others for,
+ * and what done means, folded until asked for. Everything here is the case's
+ * note in the vault, which opens for editing.
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ChevronRight } from 'lucide-react'
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
-import { relativeAge } from '@holi/shared'
 import { activeRemoteAtom, openPathAtom, useNow } from '@/plugin-api'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -26,10 +26,10 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { SectionLabel } from '@/composites/section-label'
-import type { CaseView } from '../shared/cases'
+import { waitsOnMe, type CaseView } from '../shared/cases'
 import { itemPlace } from '../shared/log-place'
 import { TurnBadge } from './case-card'
-import { CasePass, People, PlaceLink, shortDate, Story } from './case-visual'
+import { ago, CasePass, People, PlaceLink, shortDate, Story } from './case-visual'
 import { radarCap } from './radar-cap'
 import { iconOf } from './radar-row'
 import { SourceMark } from './source-mark'
@@ -55,10 +55,9 @@ function useCaseCall(): (
 function Ball({ c }: { c: CaseView }): React.JSX.Element {
   const now = useNow(60_000)
   const { turn } = c
-  const age = c.ball === undefined ? '' : relativeAge(Date.parse(c.ball.at), now)
   const how =
-    turn.by === 'keeper'
-      ? `Read from the mails and minutes ${age === 'now' ? 'just now' : /^\d/.test(age) ? `${age} ago` : `on ${age}`}.`
+    turn.by === 'keeper' && c.ball !== undefined
+      ? `Read from the mails and minutes ${ago(Date.parse(c.ball.at), now)}.`
       : turn.by === 'rule' && !c.done
         ? 'From an open item; the keeper reads the case again soon.'
         : ''
@@ -92,22 +91,30 @@ function Ball({ c }: { c: CaseView }): React.JSX.Element {
   )
 }
 
-/** What is open in the case now, one line each: the title opens it in
- *  Radar, and its place where it lives. */
-function OpenNow({ c }: { c: CaseView }): React.JSX.Element {
+/** Open items of the case, one line each: the title opens it in Radar, its
+ *  place where it lives, and how long ago it last moved. */
+function OpenItems({
+  label,
+  items,
+  empty,
+}: {
+  label: string
+  items: CaseView['open']
+  empty?: string
+}): React.JSX.Element | null {
   const show = useSetAtom(shownItemAtom)
+  const now = useNow(60_000)
+  if (items.length === 0 && empty === undefined) return null
   return (
-    <section className="flex flex-col gap-2" aria-label="Open now">
+    <section className="flex flex-col gap-2" aria-label={label}>
       <SectionLabel>
-        Open now <span className="tabular-nums">{c.open.length}</span>
+        {label} <span className="tabular-nums">{items.length}</span>
       </SectionLabel>
-      {c.open.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Nothing in it is open. Add an item from its menu, Add to case.
-        </p>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{empty}</p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {c.open.map((i) => (
+          {items.map((i) => (
             <li key={i.id} className="flex min-w-0 items-start gap-2">
               <SourceMark source={i.source} icon={iconOf(i)} />
               <div className="flex min-w-0 flex-col">
@@ -121,11 +128,14 @@ function OpenNow({ c }: { c: CaseView }): React.JSX.Element {
                   <span className="line-clamp-2">{i.title}</span>
                 </Button>
                 <span className="truncate text-xs text-muted-foreground">{i.reason}</span>
-                <div className="flex">
+                <div className="flex items-center gap-2">
                   <PlaceLink
                     place={itemPlace(i)}
                     {...(i.due === undefined ? {} : { date: i.due.slice(0, 10) })}
                   />
+                  <span className="text-xs text-muted-foreground">
+                    {ago(Date.parse(i.at), now)}
+                  </span>
                 </div>
               </div>
             </li>
@@ -208,13 +218,19 @@ function DoneWhen({ c }: { c: CaseView }): React.JSX.Element {
 function Body({ c }: { c: CaseView }): React.JSX.Element {
   const call = useCaseCall()
   const openPath = useSetAtom(openPathAtom)
+  const now = useNow(60_000)
   const reading = useAtomValue(radarAtom)?.keeper.state === 'running'
+  // What waits on the person comes first; what they wait on others for (a
+  // reply, an agent at work) is what to chase, below the story.
+  const yours = c.open.filter(waitsOnMe)
+  const chase = c.open.filter((i) => !waitsOnMe(i))
   return (
     <>
       <SheetHeader>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <TurnBadge c={c} />
           Case{c.project === undefined ? '' : ` · ${c.project}`}
+          {c.updated !== undefined && ` · updated ${ago(Date.parse(c.updated), now)}`}
         </div>
         <SheetTitle>{c.title}</SheetTitle>
         {c.summary !== '' && <SheetDescription>{c.summary}</SheetDescription>}
@@ -224,9 +240,18 @@ function Body({ c }: { c: CaseView }): React.JSX.Element {
             instead of widening the scroll area past the sheet. */}
         <div className="flex flex-col gap-6 px-4 pb-4 wrap-anywhere contain-inline-size">
           <Ball c={c} />
+          <OpenItems
+            label="Yours"
+            items={yours}
+            empty={
+              c.open.length === 0
+                ? 'Nothing in it is open. Add an item from its menu, Add to case.'
+                : 'Nothing in it waits on you now.'
+            }
+          />
           <People c={c} />
           <Story c={c} />
-          <OpenNow c={c} />
+          <OpenItems label="To chase" items={chase} />
           <DoneWhen c={c} />
         </div>
       </ScrollArea>
