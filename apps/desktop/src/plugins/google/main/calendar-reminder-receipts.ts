@@ -52,6 +52,7 @@ export function createCalendarReminderReceipts(userData: string): CalendarRemind
   )
   return {
     async claim(identity, expiresAt, now) {
+      if (expiresAt <= now) return false
       const hash = createHash('sha256').update(identity).digest('hex')
       let claimed = false
       await store.update((current) => {

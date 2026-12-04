@@ -438,6 +438,7 @@ export class GoogleApi {
     params: GoogleParams,
     items: (page: { items?: T[]; nextPageToken?: string }) => T[],
     cap = 10,
+    strict = false,
   ): Promise<T[]> {
     const all: T[] = []
     let pageToken: string | undefined
@@ -449,7 +450,7 @@ export class GoogleApi {
       all.push(...items(page))
       pageToken = page.nextPageToken
       if (pageToken === undefined) break
-      if (i === cap - 1) throw new Error(`Google pagination exceeded ${cap} pages`)
+      if (strict && i === cap - 1) throw new Error(`Google pagination exceeded ${cap} pages`)
     }
     return all
   }

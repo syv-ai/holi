@@ -176,6 +176,7 @@ async function listCalendars(api: GoogleApi): Promise<CalendarListEntry[]> {
     { minAccessRole: 'reader', showDeleted: 'false', showHidden: 'true' },
     (page) => page.items ?? [],
     100,
+    true,
   )
   return items.filter((c) => c.deleted !== true)
 }
@@ -281,6 +282,7 @@ export async function listAgenda(
           },
           (page) => page.items ?? [],
           100,
+          true,
         )
         return { calendar, raw: raw.filter(isAgendaEventVisible) }
       }),
