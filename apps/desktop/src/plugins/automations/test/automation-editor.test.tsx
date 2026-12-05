@@ -42,24 +42,31 @@ const SUMMARY: ScheduleSummary = {
 
 const accountA = { sub: 'account-a', email: 'ada@example.com', missingScopes: [] }
 const accountB = { sub: 'account-b', email: 'grace@example.com', missingScopes: [] }
-const foreignAccount = { sub: 'foreign', email: 'foreign@example.com', missingScopes: [] }
 
 beforeEach(() => {
   run.mockReset()
   status.mockReset().mockResolvedValue({
     account: null,
     currentSub: null,
-    defaultSub: null,
+    defaultSub: accountA.sub,
     missingScopes: [],
     needsReconnect: false,
     accounts: [accountA, accountB],
   })
-  run.mockImplementation(async ({ name, paramsJson }: { name: string; paramsJson?: string }) => {
-    if (name === 'holis.list') return []
-    if (name === 'google.status') return status()
-    if (name === 'schedules.save') return { ...SUMMARY, ...JSON.parse(paramsJson!).draft }
-    return { ok: true, fingerprint: 'saved-fingerprint' }
-  })
+  run.mockImplementation(
+    async ({ name, paramsJson, remote }: { name: string; paramsJson?: string; remote: string }) => {
+      if (name === 'holis.list') return []
+      if (name === 'google.status') return status(remote)
+      if (name === 'schedules.save')
+        return {
+          ...SUMMARY,
+          ...JSON.parse(paramsJson!).draft,
+          status: 'changed',
+          fingerprint: 'saved-fingerprint',
+        }
+      return { ok: true, fingerprint: 'saved-fingerprint' }
+    },
+  )
 })
 
 function setup(summary = SUMMARY, active = false) {
@@ -120,7 +127,7 @@ test('a glob outside the vault is refused before saving', async () => {
 
 test('choosing a nondefault mail account survives query edits and Save', async () => {
   const user = userEvent.setup()
-  setup({ ...SUMMARY, on: [{ source: 'mail', account: undefined, query: 'from:' }] })
+  const { unmount } = setup({ ...SUMMARY, on: [{ source: 'mail', query: 'from:' }] })
   await chooseAccount(user, 'grace@example.com')
   const query = screen.getByRole('textbox', { name: 'Gmail search' })
   await user.clear(query)
@@ -132,6 +139,13 @@ test('choosing a nondefault mail account survives query edits and Save', async (
   expect(savedDraft().on).toEqual([
     { source: 'mail', account: 'account-b', query: 'from:ada@example.com' },
   ])
+  const saved = { ...SUMMARY, ...savedDraft() }
+  unmount()
+  setup(saved)
+  expect(await screen.findByRole('combobox', { name: 'Watched Google account' })).toHaveTextContent(
+    'grace@example.com',
+  )
+  expect(screen.getByRole('textbox', { name: 'Gmail search' })).toHaveValue('from:ada@example.com')
 })
 
 test('choosing a nondefault calendar account survives lead edits and Save', async () => {
@@ -148,7 +162,6 @@ test('choosing a nondefault calendar account survives lead edits and Save', asyn
 })
 
 test('a saved account is shown on reopening the editor', async () => {
-  const user = userEvent.setup()
   const summary = {
     ...SUMMARY,
     on: [{ source: 'mail' as const, account: 'account-b', query: 'is:unread' }],
@@ -184,10 +197,10 @@ test('unavailable saved accounts stay editable and foreign accounts are not offe
   status.mockResolvedValue({
     account: null,
     currentSub: null,
-    defaultSub: null,
+    defaultSub: accountA.sub,
     missingScopes: [],
     needsReconnect: false,
-    accounts: [accountA, foreignAccount],
+    accounts: [accountA],
   })
   setup({ ...SUMMARY, on: [{ source: 'mail', account: 'legacy-account', query: 'from:' }] })
   const picker = await screen.findByRole('combobox', { name: 'Watched Google account' })
@@ -196,6 +209,7 @@ test('unavailable saved accounts stay editable and foreign accounts are not offe
   expect(screen.getByRole('option', { name: /legacy-account/ })).toBeInTheDocument()
   expect(screen.queryByRole('option', { name: 'foreign@example.com' })).not.toBeInTheDocument()
   await user.keyboard('{Escape}')
+  await user.type(screen.getByRole('textbox', { name: 'Gmail search' }), 'updated')
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await vi.waitFor(() =>
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
@@ -208,7 +222,7 @@ test('account list errors can be retried', async () => {
   status.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
     account: null,
     currentSub: null,
-    defaultSub: null,
+    defaultSub: accountA.sub,
     missingScopes: [],
     needsReconnect: false,
     accounts: [accountA, accountB],
@@ -223,7 +237,10 @@ test('account list errors can be retried', async () => {
 test('stale account responses do not replace the active vault list or update an unmounted editor', async () => {
   const pending: ((value: unknown) => void)[] = []
   status.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
-  const { store, unmount } = setup({ ...SUMMARY, on: [{ source: 'mail', query: 'from:' }] })
+  const { store, unmount } = setup({
+    ...SUMMARY,
+    on: [{ source: 'mail', account: 'account-b', query: 'from:' }],
+  })
   await vi.waitFor(() => expect(pending).toHaveLength(1))
   await act(async () => {
     store.set(activeRemoteAtom, 'other/vault')
@@ -254,4 +271,35 @@ test('a run events started reads Event, with its cause', async () => {
   if (history === null) await user.click(screen.getByRole('tab', { name: /Run history|History/ }))
   const list = await screen.findByRole('list', { name: 'Run history' })
   expect(list).toHaveTextContent('Event · file "inbox/a.md" added')
+})
+
+test('legacy accountless mail stays editable without choosing the default', async () => {
+  const user = userEvent.setup()
+  setup({ ...SUMMARY, on: [{ source: 'mail', query: 'from:' }] })
+  expect(await screen.findByRole('combobox', { name: 'Watched Google account' })).toHaveTextContent(
+    'Choose account',
+  )
+  await user.type(screen.getByRole('textbox', { name: 'Gmail search' }), 'ada')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft().on).toEqual([{ source: 'mail', query: 'from:ada' }])
+})
+
+test('an empty account list retains the saved id and offers Connections', async () => {
+  status.mockResolvedValue({
+    account: null,
+    currentSub: null,
+    defaultSub: null,
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [],
+  })
+  setup({ ...SUMMARY, on: [{ source: 'calendar', before: 30, account: 'removed-account' }] })
+  expect(await screen.findByRole('combobox', { name: 'Watched Google account' })).toHaveTextContent(
+    'removed-account',
+  )
+  expect(screen.getByRole('button', { name: 'Open Connections' })).toBeEnabled()
+  expect(screen.getByText('No Google accounts connected.')).toBeInTheDocument()
 })

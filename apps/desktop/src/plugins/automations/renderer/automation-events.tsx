@@ -6,13 +6,7 @@ import { CalendarClock, FileText, ListTodo, Mail, X, type LucideIcon } from 'luc
 import { parseTriggers, triggerYaml, type Trigger } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import { Input } from '@/components/ui/input'
-import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/skeleton'
-import { activeRemoteAtom, openSettingsSectionAtom, useAtomValue, useSetAtom } from '@/plugin-api'
-import { useEffect, useState } from 'react'
-import { capClient, type UiCapability } from '@/plugin-api'
-const googleCap = capClient<{ 'google.status': UiCapability<void, { accounts: { sub: string; email: string }[] }> }>('google')
+import { AutomationAccount } from './automation-account'
 import { Pill } from './automation-triggers'
 
 /** The events an automation can start on, for Add trigger, with a first
@@ -64,20 +58,6 @@ export function EventRow({
   onRemove: () => void
 }): React.JSX.Element {
   const error = eventError(trigger)
-  const remote = useAtomValue(activeRemoteAtom)
-  const [accounts, setAccounts] = useState<{ sub: string; email: string }[] | null>(null)
-  const [loadError, setLoadError] = useState(false)
-  const [request, setRequest] = useState(0)
-  useEffect(() => {
-    let live = true
-    setAccounts(null)
-    setLoadError(false)
-    if (!remote) return () => { live = false }
-    void googleCap.status(remote).then((status) => {
-      if (live) setAccounts(status.accounts.map(({ sub, email }) => ({ sub, email })))
-    }).catch(() => { if (live) setLoadError(true) })
-    return () => { live = false }
-  }, [remote, request])
   const EventIcon = EVENT_ICON[trigger.source]
   const muted = (text: string) => <span className="text-muted-foreground">{text}</span>
   return (
@@ -133,7 +113,10 @@ export function EventRow({
       )}
       {trigger.source === 'calendar' && (
         <>
-          <AccountPicker value={trigger.account} accounts={accounts} error={loadError} retry={() => setRequest((n) => n + 1)} onChange={(account) => onChange({ ...trigger, account })} />
+          <AutomationAccount
+            value={trigger.account}
+            onChange={(account) => onChange({ ...trigger, account })}
+          />
           <Pill
             label="How long before"
             value={String(trigger.before)}
@@ -148,7 +131,10 @@ export function EventRow({
       {trigger.source === 'mail' && (
         <>
           {muted('When new mail matches')}
-          <AccountPicker value={trigger.account} accounts={accounts} error={loadError} retry={() => setRequest((n) => n + 1)} onChange={(account) => onChange({ ...trigger, account })} />
+          <AutomationAccount
+            value={trigger.account}
+            onChange={(account) => onChange({ ...trigger, account })}
+          />
           <Input
             aria-label="Gmail search"
             aria-invalid={error !== undefined}
@@ -166,16 +152,4 @@ export function EventRow({
       </span>
     </li>
   )
-}
-
-function EmptyAccounts(): React.JSX.Element {
-  const openSettings = useSetAtom(openSettingsSectionAtom)
-  return <span className="flex items-center gap-2">No Google accounts connected <Button variant="outline" size="xs" onClick={() => openSettings('connections')}>Open Connections</Button></span>
-}
-
-function AccountPicker({ value, accounts, error, retry, onChange }: { value?: string; accounts: { sub: string; email: string }[] | null; error: boolean; retry: () => void; onChange: (value?: string) => void }): React.JSX.Element {
-  if (error) return <span role="alert" className="flex items-center gap-2">Could not load Google accounts <Button variant="outline" size="xs" onClick={retry}>Retry</Button></span>
-  if (accounts === null) return <Skeleton role="status" className="h-8 w-40" />
-  if (!accounts.length) return <EmptyAccounts />
-  return <Select value={value ?? ''} onValueChange={(next) => onChange(next || undefined)}><SelectTrigger aria-label="Watched Google account"><SelectValue placeholder="Any account" /></SelectTrigger><SelectContent><SelectItem value="">Any account</SelectItem>{value && !accounts.some((a) => a.sub === value) && <SelectItem value={value}>Unavailable account ({value})</SelectItem>}{accounts.map((account) => <SelectItem key={account.sub} value={account.sub}>{account.email}</SelectItem>)}</SelectContent></Select>
 }
