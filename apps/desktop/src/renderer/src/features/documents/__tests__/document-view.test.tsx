@@ -3210,3 +3210,41 @@ test('matching body text cannot acknowledge metadata that was not installed', as
     ),
   )
 })
+
+test('a table installed through Markdown parsing acknowledges its original captured revision', async () => {
+  store.set(sessionAtom, { login: 'reader' })
+  const text = '| Name | Value |\n| --- | --- |\n| Ada | 42 |\n'
+  readForDisplay.mockResolvedValue({ text, receipt: 'table' })
+  open(text)
+  const box = await editorBox()
+  expect(within(box).getByRole('cell', { name: 'Ada' })).toBeVisible()
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith(expect.objectContaining({ receipt: 'table' })),
+  )
+})
+
+test('a hidden failed leave-save reconciles newer metadata before a later flush', async () => {
+  const taskPath = 'task.plan.md'
+  const initial = '---\nstatus: todo\n---\n\n# Plan\n\nOriginal\n'
+  const latest = '---\nstatus: in-progress\n---\n\n# Plan\n\nExternal body\n'
+  files.set(taskPath, initial)
+  store.set(snapshotAtom, taskSnapshot(initial))
+  const draw = (visible: boolean) => (
+    <Provider store={store}>
+      <DocumentView path={taskPath} visible={visible} onOpen={() => undefined} />
+    </Provider>
+  )
+  const view = render(draw(true))
+  const editor = ((await editorBox(taskPath)) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local draft'))
+  write.mockRejectedValue(new Error('disk full'))
+  view.rerender(draw(false))
+  await waitFor(() => expect(write).toHaveBeenCalled())
+  files.set(taskPath, latest)
+  await act(async () => store.set(snapshotAtom, taskSnapshot(latest)))
+  write.mockResolvedValue(undefined)
+  await act(() => flushAllBuffers())
+  expect(files.get(taskPath)).toContain('status: in-progress')
+  expect(files.get(taskPath)).toContain('local draft')
+  expect(files.get(taskPath)).not.toContain('External body')
+})

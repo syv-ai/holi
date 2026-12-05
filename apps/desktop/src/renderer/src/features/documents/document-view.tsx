@@ -558,8 +558,14 @@ function DocumentEditor({
         lockedRef.current
       )
         return false
-      // Compare the installed body and metadata, never the last fetched snapshot.
-      return !differsBeyondTidy(text, markdown(), path)
+      // The editor canonicalizes Markdown (notably tables) while parsing it.
+      // Compare through that same pipeline, and check metadata independently:
+      // a partially accepted reload is not proof of the complete document.
+      const captured = splitDocument(text)
+      const manager = editor.markdown
+      if (!manager || differsBeyondTidy(captured.head, head.current, path)) return false
+      const body = manager.serialize(manager.parse(captured.body))
+      return !differsBeyondTidy(body, editor.getMarkdown(), path)
     },
   })
 
@@ -988,7 +994,7 @@ function DocumentEditor({
 
   // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
-    if (!editor || mtime === undefined || !visible) return
+    if (!editor || mtime === undefined) return
     void requestReload((text) => {
       try {
         reconcileReload(text)
@@ -999,7 +1005,7 @@ function DocumentEditor({
     }).catch(() => undefined)
     // Reload when the observed file version changes, including body-only edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, editor, visible])
+  }, [refreshToken, editor])
 
   // A run that edits the document locks it; done, the lock lifts.
   useEffect(() => {
