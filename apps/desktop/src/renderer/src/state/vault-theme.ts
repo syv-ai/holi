@@ -1,6 +1,12 @@
 import { atom, useAtomValue } from 'jotai'
 import { useEffect, useRef } from 'react'
-import { THEME_FILE, THEME_LOCAL_FILE, themeBlockToVars, type ResolvedTheme } from '@holi/shared'
+import {
+  THEME_FILE,
+  THEME_LOCAL_FILE,
+  fileRefreshToken,
+  themeBlockToVars,
+  type ResolvedTheme,
+} from '@holi/shared'
 import { trpc } from '@/lib/trpc'
 import { activeModeAtom } from './color-scheme'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
@@ -9,7 +15,7 @@ const themeFilesAtom = atom((get) => {
   const paths = new Set([THEME_FILE, THEME_LOCAL_FILE])
   return get(snapshotAtom)
     .files.filter((file) => paths.has(file.path))
-    .map((file) => `${file.path}@${file.updatedAt}`)
+    .map((file) => `${file.path}@${fileRefreshToken(file)}`)
     .sort()
     .join('|')
 })

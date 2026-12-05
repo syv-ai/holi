@@ -69,6 +69,7 @@ export interface Pages {
 }
 
 export interface BrowserHintPages extends Pages {
+  hintRequestCurrent(scope: PageHintScope, origin: string): Promise<boolean>
   discoverHints(scope: PageHintScope): Promise<{
     owner: PageHintOwner
     targets: { id: string; label: string; x: number; y: number }[]
@@ -194,6 +195,17 @@ export function browserHintCapabilities(pages: BrowserHintPages) {
     return { owner, p }
   }
   return {
+    'browser.hints-current': cap({
+      doors: ['ui'],
+      params: (raw: unknown) => {
+        const parsed = scope(raw)
+        const origin = stringParam(paramsObject(raw), 'origin')
+        if (!origin || origin.length > 128)
+          throw new CapabilityError('BAD_REQUEST', 'invalid hint origin')
+        return { ...parsed, origin }
+      },
+      run: async (_ctx, { origin, ...scope }) => pages.hintRequestCurrent(scope, origin),
+    }),
     'browser.hints-discover': cap({
       doors: ['ui'],
       params: scope,

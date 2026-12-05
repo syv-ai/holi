@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef } from 'react'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
-import { differsBeyondTidy, type Normalizer } from '@holi/shared'
+import { differsBeyondTidy, fileRefreshToken, type Normalizer } from '@holi/shared'
 
 import { trpc } from '@/lib/trpc'
 
@@ -102,15 +102,15 @@ export function useDocChangeMarks(): void {
       const kept = [...marked].filter((p) => open.has(p) && !showing.has(p))
       return kept.length === marked.size ? marked : new Set(kept)
     })
-    const times = new Map<string, string>()
+    const tokens = new Map<string, string | undefined>()
     for (const file of [...snapshot.docs, ...snapshot.files]) {
-      times.set(file.path, file.updatedAt)
+      tokens.set(file.path, fileRefreshToken(file))
     }
     for (const path of open) {
-      const time = times.get(path)
+      const token = tokens.get(path)
       const key = keyOf(remote, path)
-      if (time === undefined || checked.current.get(key) === time) continue
-      checked.current.set(key, time)
+      if (token === undefined || checked.current.get(key) === token) continue
+      checked.current.set(key, token)
       if (showing.has(path)) continue
       void trpc.notes.read
         .query({ remote, path })

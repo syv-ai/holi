@@ -57,6 +57,7 @@
         "scripts/agent-inbox-542-smoke-main.ts",
         "scripts/agent-inbox-542-smoke-renderer.tsx",
         "scripts/agent-inbox-codex-native-main.ts",
+        "scripts/agent-inbox-claude-native-main.ts",
         // Native IPC smoke is selected by the Node runner's filesystem path.
         "scripts/ipc-sender-native-smoke.ts",
         // Native Electron smoke: the TS entry and isolated renderer are built by its MJS runner.

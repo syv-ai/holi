@@ -5,6 +5,8 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { JSDOM } from 'jsdom'
+import { sessionTerminalTextExpression } from './native-smoke-session-surface.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { rowSnapshotExpression } from './native-smoke-row-snapshot.mjs'
@@ -351,5 +353,25 @@ test('rejects empty or untimestamped recordings before invoking the encoder', as
     )
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('session terminal text ignores an earlier parked sign-in terminal', () => {
+  const dom = new JSDOM(
+    '<div data-session="signin" hidden><div class="xterm-rows">sign-in prompt</div></div><div data-session="background"><div class="xterm-rows">owned marker</div></div>',
+  )
+  try {
+    assert.equal(
+      runInNewContext(sessionTerminalTextExpression('background'), {
+        document: dom.window.document,
+      }),
+      'owned marker',
+    )
+    assert.equal(
+      runInNewContext(sessionTerminalTextExpression('signin'), { document: dom.window.document }),
+      undefined,
+    )
+  } finally {
+    dom.window.close()
   }
 })

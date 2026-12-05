@@ -1220,6 +1220,9 @@
     poll() {
       return hintEvents.splice(0)
     },
+    currentCapture(capture) {
+      return Number.isSafeInteger(capture) && hintPendingCapture === capture && document.hasFocus()
+    },
     cancelCapture(capture) {
       if (!Number.isSafeInteger(capture) || hintPendingCapture !== capture) return false
       hintPendingCapture = null

@@ -1,0 +1,598 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { basename, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { stripVTControlCharacters } from 'node:util'
+import type { BridgeServer } from '../../../../main/bridge/server'
+import { execProgram } from '../../../../main/launch'
+import { ensureSeeded } from '../../../../main/vault/seed/seed'
+import { coreSeed } from '../../../../main/vault/seed/core'
+import { claudeProvider } from '../../main/claude'
+import { createClaudeCli } from '../../main/claude/cli'
+import { ensureAgentConfigDir } from '../../main/claude/config-dir'
+import { parseListing } from '../../main/claude/listing'
+import { claudeSeed } from '../../main/claude/seed'
+import { createAgentSessions } from '../../main/host/sessions'
+import { createAgentTerminals } from '../../main/host/terminals'
+import { createPtySessions } from '../../main/host/pty-sessions'
+import { activationOwnership } from '../../main/host/ownership'
+import { withPtyOwnership } from '../../main/host/pty'
+import { inspectPosixOwnership } from '../../../../main/posix-ownership-journal'
+import { assertNoProfileProcesses, drainCommandWork, trackCommandWork } from './claude-command-work'
+
+export type ClaudeIdentityObservation = {
+  event: 'SessionStart' | 'UserPromptSubmit'
+  sessionId: string
+  cwd: string
+  observedAt: number
+  pid?: number
+  job?: string
+  holiSession?: string
+  prompt?: string
+}
+
+export function observeClaudeIdentity(
+  observation: ClaudeIdentityObservation,
+  expectedRoot: string,
+) {
+  if (
+    !observation ||
+    !['SessionStart', 'UserPromptSubmit'].includes(observation.event) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      observation.sessionId,
+    ) ||
+    typeof observation.cwd !== 'string' ||
+    resolve(observation.cwd) !== resolve(expectedRoot) ||
+    !Number.isFinite(observation.observedAt) ||
+    Date.now() - observation.observedAt > 30_000 ||
+    observation.observedAt > Date.now()
+  )
+    return null
+  return { ...observation, cwd: resolve(observation.cwd) }
+}
+
+type NativeHandle = {
+  output: Buffer
+  failure?: Error
+  nativeExit?: { code: number; signal: string | null }
+  write(bytes: string): Promise<void>
+  waitForExit(): Promise<{ code: number; signal: string | null }>
+  close(): Promise<{
+    drained: boolean
+    nativePid?: number
+    anchorPid?: number
+    supervisorPid?: number
+  }>
+}
+type NativeModel = {
+  port: number
+  server: import('node:http').Server
+  requests: Array<{ url: string; body?: unknown; status?: number }>
+  handlerError?: Error
+}
+type Helpers = {
+  startOwnedPty(options: Record<string, unknown>): Promise<NativeHandle>
+  startModelServer(): Promise<NativeModel>
+}
+
+type ProcessIdentity = { pid: number; started: string; command: string }
+function processIdentity(pid: number): ProcessIdentity | null {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return null
+  try {
+    const result = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'command='], {
+      encoding: 'utf8',
+      timeout: 1000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    return result ? { pid, started: result.slice(0, 24), command: result.slice(25) } : null
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return null
+    throw error
+  }
+}
+
+/** Real production hosts, with confinement at their executable seams only. */
+export async function createClaudeTuiContext({
+  root,
+  bin,
+  bridge,
+  remote,
+  onOwned,
+  emit = () => {},
+  nodeBin = process.execPath,
+  helpers,
+  signal,
+}: {
+  root: string
+  bin: string
+  bridge: BridgeServer
+  remote: string
+  onOwned(owner: { directory: string | null; removed: boolean; nativeDrained: boolean }): void
+  emit?: Parameters<typeof createAgentTerminals>[0]['emit']
+  nodeBin?: string
+  helpers?: Helpers
+  signal?: AbortSignal
+}) {
+  if (process.platform !== 'darwin' || !remote.startsWith('fixture/'))
+    throw new Error('Native Claude context requires macOS and a synthetic vault')
+  const throwIfAborted = () => {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+  }
+  throwIfAborted()
+  const require = createRequire(join(root, 'package.json'))
+  const nativeHelpers =
+    helpers ??
+    ({
+      ...require(
+        process.env.HOLI_928_NATIVE_HELPER ??
+          '../../../../../../../scripts/pi-native-tui-process.mjs',
+      ),
+      ...require(
+        process.env.HOLI_INBOX_CLAUDE_MODEL ??
+          '../../../../../../../scripts/claude-native-model.mjs',
+      ),
+    } as Helpers)
+  const owner: {
+    directory: string | null
+    removed: boolean
+    nativeDrained: boolean
+    diagnostics?: unknown
+  } = { directory: null, removed: false, nativeDrained: false }
+  onOwned(owner)
+  const directory = await realpath(await mkdtemp(join(root, 'claude-context-')))
+  owner.directory = directory
+  const vault = join(directory, 'vault')
+  const userData = join(directory, 'user-data')
+  const home = join(directory, 'home')
+  const policy = join(directory, 'policy.sb')
+  const identities: ClaudeIdentityObservation[] = []
+  const workers: ProcessIdentity[] = []
+  const terminalOwners: Array<{
+    sessionId: string | null
+    path: string
+    journal?: string
+    nativePid?: number
+    retired: boolean
+  }> = []
+  const activation = new AbortController()
+  const terminalIdentity = async (sessionId: string) => {
+    const record = [...terminalOwners]
+      .reverse()
+      .find((entry) => entry.sessionId === sessionId && !entry.retired)
+    if (!record) throw new Error('No production terminal ownership for ' + sessionId)
+    const journal = await readFile(join(record.path, 'journal'), 'utf8')
+    const lines = journal.trimEnd().split(String.fromCharCode(10))
+    if (lines[0] !== 'HOLI-POSIX-1 ' + basename(record.path) || !lines.includes('COMPLETE'))
+      throw new Error('Production terminal journal is incomplete')
+    const nativePid = Number(/^ROOT ([1-9][0-9]*)$/.exec(lines[1] ?? '')?.[1])
+    if (!Number.isSafeInteger(nativePid) || !processIdentity(nativePid))
+      throw new Error('Production native terminal identity is absent')
+    record.journal = journal
+    record.nativePid = nativePid
+    return { ...record, process: processIdentity(nativePid) }
+  }
+  const commands: Array<{ args: string[]; stdout?: string; error?: string }> = []
+  const commandWork = new Set<Promise<void>>()
+  const native: Array<{
+    kind: string
+    handle: NativeHandle
+    receipt?: Awaited<ReturnType<NativeHandle['close']>>
+  }> = []
+  let model: NativeModel | undefined
+  let detachIdentity = () => {}
+  let removed = false
+  let closing = false
+  let closeWork: Promise<void> | undefined
+  const revokeAdmission = () => activation.abort()
+  signal?.addEventListener('abort', revokeAdmission, { once: true })
+  let sessions: ReturnType<typeof createAgentSessions> | undefined
+  let ptySessions: ReturnType<typeof createPtySessions> | undefined
+  let terminals: ReturnType<typeof createAgentTerminals> | undefined
+  let configDir = ''
+  const ownWorker = (pid: number) => {
+    const identity = processIdentity(pid)
+    if (
+      identity &&
+      !workers.some((worker) => worker.pid === pid && worker.started === identity.started)
+    )
+      workers.push(identity)
+  }
+  const remainingWorkers = () =>
+    workers.filter((owned) => {
+      const current = processIdentity(owned.pid)
+      return current?.started === owned.started
+    })
+  const close = () =>
+    (closeWork ??= (async () => {
+      closing = true
+      activation.abort()
+      signal?.removeEventListener('abort', revokeAdmission)
+      const failures: unknown[] = []
+      for (const work of [
+        async () => {
+          await ptySessions?.leave()
+        },
+        async () => {
+          await sessions?.leave({ stopSessions: true })
+        },
+        async () => {
+          await terminals?.closeAll()
+          await terminals?.joinFailedStarts()
+        },
+        async () => {
+          // Teardown (especially sessions.leave) may enqueue stop/list commands.
+          // Keep the native supervisor alive until those commands have completed.
+          await drainCommandWork(commandWork)
+        },
+        ...[...native].reverse().map((entry) => async () => {
+          entry.receipt = await entry.handle.close()
+        }),
+        async () => {
+          // Isolated HOME/config paths are an ownership marker even for detached
+          // CLI supervisors that never appeared in a session listing. Never kill
+          // these processes: an uncertain census retains the profile instead.
+          const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
+            encoding: 'utf8',
+            timeout: 2000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+          })
+          const ownedPaths = [directory, home, configDir, vault]
+          assertNoProfileProcesses(result, ownedPaths)
+        },
+        async () => {
+          const deadline = Date.now() + 5000
+          while (remainingWorkers().length && Date.now() < deadline) await delay(50)
+          if (remainingWorkers().length)
+            throw new Error('Native detached worker absence is unconfirmed')
+        },
+        async () => {
+          detachIdentity()
+        },
+        async () => {
+          if (!model) return
+          await new Promise<void>((done, reject) => {
+            model!.server.close((error) => (error ? reject(error) : done()))
+            model!.server.closeAllConnections()
+          })
+          if (model.handlerError) throw model.handlerError
+        },
+      ]) {
+        try {
+          await work()
+        } catch (error) {
+          failures.push(error)
+        }
+      }
+      owner.diagnostics = {
+        identities: [...identities],
+        terminalOwners: [...terminalOwners],
+        workers: [...workers],
+        native: native.map((entry) => ({
+          kind: entry.kind,
+          output: stripVTControlCharacters(entry.handle.output.toString()).slice(-8192),
+          exit: entry.handle.nativeExit,
+          failure: entry.handle.failure?.message,
+          receipt: entry.receipt,
+        })),
+      }
+      owner.nativeDrained =
+        failures.length === 0 &&
+        native.every((entry) => entry.receipt?.drained) &&
+        !remainingWorkers().length
+      if (!owner.nativeDrained)
+        throw new AggregateError(failures, 'Native Claude cleanup is incomplete')
+      await rm(directory, { recursive: true, force: true })
+      removed = owner.removed = true
+    })())
+  try {
+    throwIfAborted()
+    for (const path of [vault, home, userData, join(directory, 'tmp')]) {
+      throwIfAborted()
+      await mkdir(path, { recursive: true, mode: 0o700 })
+      throwIfAborted()
+    }
+    configDir = await ensureAgentConfigDir(userData, remote, { theme: 'dark' })
+    throwIfAborted()
+    // Presentation preferences only: no API-key approval, trust or permission grants.
+    await writeFile(
+      join(configDir, '.claude.json'),
+      JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', autoUpdates: false }),
+      { mode: 0o600, flag: 'wx' },
+    )
+    await ensureSeeded(vault, [coreSeed([]), claudeSeed])
+    throwIfAborted()
+    model = await nativeHelpers.startModelServer()
+    throwIfAborted()
+    const port = bridge.port()
+    if (!port) throw new Error('Production bridge is not listening')
+    const environment = (extra: Record<string, string> = {}) => ({
+      HOME: home,
+      CLAUDE_CONFIG_DIR: configDir,
+      XDG_CONFIG_HOME: join(directory, 'xdg'),
+      XDG_CACHE_HOME: join(directory, 'cache'),
+      TMPDIR: join(directory, 'tmp'),
+      PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+      TERM: 'xterm-256color',
+      LANG: 'en_US.UTF-8',
+      LC_ALL: 'en_US.UTF-8',
+      ANTHROPIC_API_KEY: 'synthetic-only-key',
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + model!.port,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      DISABLE_AUTOUPDATER: '1',
+      ...extra,
+    })
+    await writeFile(
+      policy,
+      [
+        '(version 1)',
+        '(allow default)',
+        '(deny network*)',
+        '(allow network-outbound (remote tcp "localhost:' +
+          model.port +
+          '") (remote tcp "localhost:' +
+          port +
+          '"))',
+        '(allow network* (local unix-socket) (remote unix-socket))',
+        '(deny file-read* (subpath "/Users") (subpath "/Library/Keychains"))',
+        '(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc"))',
+      ].join(String.fromCharCode(10)),
+      { mode: 0o600 },
+    )
+    const launch = async (kind: string, args: string[], executable = bin) => {
+      if (closing) throw new Error('Native fixture is closing')
+      throwIfAborted()
+      const handle = await nativeHelpers.startOwnedPty({
+        command: '/usr/bin/sandbox-exec',
+        args: ['-f', policy, '--', executable, ...args],
+        cwd: vault,
+        env: environment(),
+        stateDirectory: join(directory, 'native', String(native.length)),
+        timeoutMs: 120_000,
+        maxOutputBytes: 524288,
+        terminalSize: { columns: 120, rows: 40 },
+      })
+      const entry = { kind, handle } as (typeof native)[number]
+      native.push(entry)
+      throwIfAborted()
+      return entry
+    }
+    const probe = await launch(
+      'containment',
+      [
+        '-e',
+        'const net=require("node:net");(async()=>{const r=await fetch("http://127.0.0.1:' +
+          model.port +
+          '/probe");const denied=await new Promise(resolve=>{const s=net.connect(9,"1.1.1.1");s.once("error",e=>resolve(e.code));s.setTimeout(3000,()=>{s.destroy();resolve("TIMEOUT")})});console.log(JSON.stringify({loopback:r.status,denied}));process.exit(r.status===404&&["EPERM","EACCES"].includes(denied)?0:2)})()',
+      ],
+      nodeBin,
+    )
+    const probeExit = await probe.handle.waitForExit()
+    probe.receipt = await probe.handle.close()
+    if (
+      probeExit.code !== 0 ||
+      !probe.receipt.drained ||
+      !model.requests.some((request) => request.url === '/probe' && request.status === 404)
+    )
+      throw new Error('Loopback-only containment was not physically established')
+    const hookFile = join(directory, 'identity-hook.mjs')
+    const endpoint =
+      'http://127.0.0.1:' + port + '/fixture/claude-identity?t=' + bridge.tokenForVault(remote)
+    await writeFile(
+      hookFile,
+      'import {basename} from "node:path";let raw="";for await(const chunk of process.stdin){raw+=chunk;if(raw.length>65536)process.exit(2)};const native=JSON.parse(raw);const body={event:native.hook_event_name,sessionId:native.session_id,cwd:native.cwd,observedAt:Date.now(),pid:Number(process.env.CLAUDE_PID),job:process.env.CLAUDE_JOB_DIR?basename(process.env.CLAUDE_JOB_DIR):undefined,holiSession:process.env.HOLI_942_SESSION,prompt:native.prompt};await fetch(' +
+        JSON.stringify(endpoint) +
+        ',{method:"POST",body:JSON.stringify(body),signal:AbortSignal.timeout(2000)});',
+      { mode: 0o600 },
+    )
+    const settingsPath = join(vault, '.claude/settings.json')
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
+    settings.hooks ??= {}
+    for (const event of ['SessionStart', 'UserPromptSubmit']) {
+      settings.hooks[event] ??= []
+      settings.hooks[event].push({
+        hooks: [
+          { type: 'command', command: JSON.stringify(nodeBin) + ' ' + JSON.stringify(hookFile) },
+        ],
+      })
+    }
+    await writeFile(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 })
+    detachIdentity = bridge.route(
+      '/fixture/claude-identity',
+      {
+        body: 'text',
+        handle(origin, _query, raw) {
+          if (closing || origin !== remote || identities.length >= 100) return { status: 409 }
+          let observation: ClaudeIdentityObservation
+          try {
+            observation = JSON.parse(raw)
+          } catch {
+            return { status: 400 }
+          }
+          const admitted = observeClaudeIdentity(observation, vault)
+          if (
+            !admitted ||
+            !Number.isSafeInteger(admitted.pid) ||
+            admitted.pid! <= 1 ||
+            !processIdentity(admitted.pid!)
+          )
+            return { status: 400 }
+          ownWorker(admitted.pid!)
+          identities.push(admitted)
+          return { status: 204 }
+        },
+      },
+      remote,
+    )
+    const provider = claudeProvider({
+      userData,
+      holiBin: () => nodeBin,
+      systemPrefersDark: () => true,
+      resolveBin: () => bin,
+    })
+    provider.configure = async () => ({ dir: configDir })
+    const originalTerminal = provider.terminal
+    provider.terminal = (target, options) => {
+      const command = originalTerminal(target, options)
+      if (!command) return null
+      return {
+        bin: '/usr/bin/sandbox-exec',
+        args: ['-f', policy, '--', command.bin, ...command.args],
+        env: environment(options?.session ? { HOLI_942_SESSION: options.session } : {}),
+      }
+    }
+    const cli = createClaudeCli({
+      resolveBin: () => bin,
+      execProgram(executable, args, options, done) {
+        const observation: (typeof commands)[number] = { args: [...args] }
+        commands.push(observation)
+        return trackCommandWork(
+          commandWork,
+          (complete: typeof done) =>
+            execProgram(
+              '/usr/bin/sandbox-exec',
+              ['-f', policy, '--', executable, ...args],
+              { ...options, env: environment() },
+              complete,
+            ),
+          (error, stdout, stderr, ownership) => {
+            observation.stdout = stdout.slice(0, 65536)
+            if (error) observation.error = String(error)
+            if (args[0] === 'agents' && !error) {
+              try {
+                for (const row of parseListing(stdout, vault)) if (row.pid) ownWorker(row.pid)
+              } catch {
+                /* The production listing reader reports malformed output. */
+              }
+            }
+            done(error, stdout, stderr, ownership)
+          },
+        )
+      },
+    })
+    provider.capabilities.background.cli = cli
+    terminals = createAgentTerminals({ emit, activationSignal: activation.signal })
+    const ownership = activationOwnership(userData, { root: vault, remote }, activation.signal)!
+    ownership.recover('pty')
+    const open = terminals.open
+    terminals.open = (args) =>
+      withPtyOwnership(
+        {
+          cwd: args.cwd,
+          allocate(proof) {
+            const owned = ownership.allocate('pty', args.attach ?? randomUUID(), proof)
+            if (!owned.ownershipRecordPath)
+              throw new Error('Native terminal has no physical ownership journal')
+            const record = {
+              sessionId: args.attach ?? null,
+              path: owned.ownershipRecordPath,
+              retired: false,
+            }
+            terminalOwners.push(record)
+            return {
+              ...owned,
+              retire() {
+                if (inspectPosixOwnership(record.path).state !== 'confirmed')
+                  throw new Error('Native terminal physical retirement is unconfirmed')
+                owned.retire()
+                record.retired = true
+              },
+            }
+          },
+        },
+        () => open(args),
+      )
+    sessions = createAgentSessions({
+      provider,
+      terminals,
+      binDir: () => null,
+      emit,
+      activationSignal: activation.signal,
+    })
+    ptySessions = createPtySessions({
+      vault: { root: vault, remote },
+      providers: () => [provider],
+      terminals,
+      binDir: () => null,
+      bracket: (id, edge) => sessions!.bracket(id, edge),
+      onChange: () =>
+        emit(remote, 'sessions', [...sessions!.sessions(), ...ptySessions!.sessions()]),
+    })
+    const daemon = await launch('foreground-supervisor', ['daemon', 'run'])
+    await nativeUntil(() => {
+      throwIfAborted()
+      return /control socket bound at \/tmp\/cc-daemon-[0-9]+\/[0-9a-f]{8}\/control\.sock/.test(
+        stripVTControlCharacters(daemon.handle.output.toString()),
+      )
+    }, 'foreground Claude supervisor')
+    const configObservation = await observedClaudeConfig(vault)
+    await sessions.ensure({
+      root: vault,
+      remote,
+      commitNow: async () => null,
+      head: async () => null,
+      pauseSync: () => () => {},
+    })
+    const target = { root: vault, configDir, binDir: null }
+    return {
+      sessions,
+      terminalIdentity,
+      ptySessions,
+      terminals,
+      model,
+      provider,
+      vault,
+      target,
+      identities,
+      cli,
+      close,
+      async listing() {
+        return parseListing(await cli.list(target), vault)
+      },
+      snapshot: () => ({
+        remote,
+        directory,
+        removed,
+        identities: [...identities],
+        commands: [...commands],
+        terminalOwners: terminalOwners.map((record) => ({ ...record })),
+        workers: workers.map((worker) => ({
+          ...worker,
+          present: remainingWorkers().some(
+            (live) => live.pid === worker.pid && live.started === worker.started,
+          ),
+        })),
+        configObservation,
+        containment: stripVTControlCharacters(probe.handle.output.toString()),
+        native: native.map((entry) => ({
+          kind: entry.kind,
+          receipt: entry.receipt,
+          output: stripVTControlCharacters(entry.handle.output.toString()),
+          failure: entry.handle.failure?.message,
+        })),
+        requestCount: model!.requests.length,
+      }),
+    }
+  } catch (error) {
+    try {
+      await close()
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], 'Native setup and cleanup failed')
+    }
+    throw error
+  }
+}
+
+async function nativeUntil(predicate: () => boolean, description: string, timeout = 20_000) {
+  const deadline = Date.now() + timeout
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error('Native Claude deadline: ' + description)
+    await delay(25)
+  }
+}
+
+async function observedClaudeConfig(root: string) {
+  const bytes = await readFile(join(root, '.claude/settings.json'))
+  return { path: '.claude/settings.json', sha256: createHash('sha256').update(bytes).digest('hex') }
+}
