@@ -118,7 +118,7 @@ export function EventRow({
             options={leadOptions(trigger.before, 'When').map((o) =>
               o.value === '0' ? { ...o, label: 'As' } : o,
             )}
-            onChange={(v) => onChange({ source: 'calendar', before: Number(v) })}
+            onChange={(v) => onChange({ ...trigger, before: Number(v) })}
           />
           {muted(trigger.before === 0 ? 'a calendar event starts' : 'each calendar event')}
         </>
@@ -131,7 +131,7 @@ export function EventRow({
             aria-invalid={error !== undefined}
             className="w-56 font-mono text-xs"
             value={trigger.query}
-            onChange={(e) => onChange({ source: 'mail', query: e.target.value })}
+            onChange={(e) => onChange({ ...trigger, query: e.target.value })}
           />
         </>
       )}
