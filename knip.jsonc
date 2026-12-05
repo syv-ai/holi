@@ -140,6 +140,8 @@
         "app/github-repositories.ts!",
         // NativeScript's runtime HTTP binding is the mobile production composition seam.
         "app/github-http.native.ts!",
+        // Native vault-picker persistence composition entry, like the auth/HTTP entries above.
+        "app/vault-selection-settings.ios.ts!",
         "test/*.test.mjs",
       ],
       "project": ["app/**/*.ts!", "scripts/*.{mjs,cjs}!", "test/*.test.mjs"],

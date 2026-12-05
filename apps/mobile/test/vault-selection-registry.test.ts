@@ -3,7 +3,7 @@ import {
   createVaultSelectionRegistry,
   type VaultSelectionStore,
 } from '../app/vault-selection-registry'
-let vaultSelectionSettings: VaultSelectionStore
+let createNativeVaultSelectionRegistry: typeof import('../app/vault-selection-settings.ios').createNativeVaultSelectionRegistry
 
 const native = vi.hoisted(() => ({
   cache: new Map<string, string>(),
@@ -46,8 +46,8 @@ class MemoryStore implements VaultSelectionStore {
 
 beforeEach(async () => {
   vi.resetModules()
-  vaultSelectionSettings = (await import('../app/vault-selection-settings.ios'))
-    .vaultSelectionSettings
+  createNativeVaultSelectionRegistry = (await import('../app/vault-selection-settings.ios'))
+    .createNativeVaultSelectionRegistry
   native.writes = 0
   native.failSetAt = 0
   native.failRemove = false
@@ -97,7 +97,7 @@ it('rejects invalid input, corrupt versions, unknown selections and failed stora
 it.each(['set', 'remove', 'flush'] as const)(
   'fails closed across handles when rollback fails: %s',
   (failure) => {
-    const first = createVaultSelectionRegistry(vaultSelectionSettings)
+    const first = createNativeVaultSelectionRegistry()
     if (failure !== 'remove') first.remember({ remote: 'owner/repo', branch: 'main' })
     native.flushResults = failure === 'flush' ? [false, false] : [false, true]
     if (failure === 'set') native.failSetAt = native.writes + 2
@@ -108,7 +108,7 @@ it.each(['set', 'remove', 'flush'] as const)(
     native.failSetAt = 0
     native.failRemove = false
     native.flushResults = []
-    const second = createVaultSelectionRegistry(vaultSelectionSettings)
+    const second = createNativeVaultSelectionRegistry()
     expect(() => first.list()).toThrow('Vault selections could not be read or saved')
     expect(() => second.selected()).toThrow('Vault selections could not be read or saved')
     expect(() => second.remember({ remote: 'owner/other', branch: 'main' })).toThrow(
@@ -118,8 +118,8 @@ it.each(['set', 'remove', 'flush'] as const)(
 )
 
 it('uses fresh synchronous settings reads and rolls back a failed flush', () => {
-  const first = createVaultSelectionRegistry(vaultSelectionSettings),
-    second = createVaultSelectionRegistry(vaultSelectionSettings)
+  const first = createNativeVaultSelectionRegistry(),
+    second = createNativeVaultSelectionRegistry()
   first.remember({ remote: 'owner/repo', branch: 'main' })
   expect(second.list()).toEqual([{ remote: 'owner/repo', branch: 'main' }])
   const before = new Map(native.cache)
@@ -129,7 +129,7 @@ it('uses fresh synchronous settings reads and rolls back a failed flush', () => 
   )
   expect(native.cache).toEqual(before)
   native.failFlush = false
-  expect(createVaultSelectionRegistry(vaultSelectionSettings).list()).toEqual([
+  expect(createNativeVaultSelectionRegistry().list()).toEqual([
     { remote: 'owner/repo', branch: 'main' },
   ])
 })
