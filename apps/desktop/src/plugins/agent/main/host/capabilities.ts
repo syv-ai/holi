@@ -332,7 +332,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           background: p.id === 'pi' || hasBackground(p),
           jobs: hasJobs(p),
           documentContext:
-            p.id === 'codex' &&
+            (p.id === 'codex' || p.id === 'claude' || p.id === 'pi') &&
             p.installed() &&
             p.capabilities.documentContext === true &&
             p.custom !== true,
@@ -434,13 +434,16 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           const selected = deps.providers().find((item) => item.id === selectedId)
           if (
             !selected ||
-            selected.id !== 'codex' ||
+            !['codex', 'claude', 'pi'].includes(selected.id) ||
             selected.custom === true ||
             selected.capabilities.documentContext !== true ||
-            !selected.installed() ||
-            hasBackground(selected)
+            !selected.installed()
           )
             return { ok: false, message: 'Document context is unavailable for this provider.' }
+          if (hasBackground(selected)) {
+            const startArgs = { ...args, ...(resume === undefined ? {} : { resume }), documentPath }
+            return deps.sessions.start(startArgs, lease)
+          }
           return deps.own.start(
             selected.id,
             { ...args, ...(resume === undefined ? {} : { resume }), documentPath },

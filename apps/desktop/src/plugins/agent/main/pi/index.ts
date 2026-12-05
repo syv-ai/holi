@@ -63,7 +63,10 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
               : conversation !== undefined && CONVERSATION_ID.test(conversation)
                 ? ['--session-id', conversation]
                 : []
-      args.push('--append-system-prompt', SCRATCHPAD_GUIDANCE)
+      const supplements = [SCRATCHPAD_GUIDANCE, opts.appendSystemPrompt]
+        .filter((text): text is string => text !== undefined && text.trim() !== '')
+        .join('\n\n')
+      args.push('--append-system-prompt', supplements)
       if (opts.prompt !== undefined && opts.prompt.trim() !== '') args.push('--', opts.prompt)
       return {
         bin: path,
@@ -74,6 +77,6 @@ export function piProvider(deps: PiProviderDeps = {}): AgentProvider {
     // Create vault app runs it in a scratch folder of Holi's, copied back
     // each turn, but nothing sandboxes it there: it keeps the person's own
     // permissions, as its background runs do.
-    capabilities: { fenced: 'folder' },
+    capabilities: { fenced: 'folder', documentContext: true },
   }
 }
