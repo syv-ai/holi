@@ -17,6 +17,7 @@ interface Pending {
   generation: number
   requestOrigin?: string
   owner?: PageHintOwner
+  stopChecking?: () => void
 }
 
 const listeners = new Map<string, Set<(event: PageHintEvent) => void>>()
@@ -84,6 +85,7 @@ export function createBrowserHintAdapter(
   const retire = (request: number, item: Pending, clear = true) => {
     if (retired.has(item)) return
     retired.add(item)
+    item.stopChecking?.()
     if (pending.get(request) === item) pending.delete(request)
     if (item.owner !== undefined && snapshot?.owner === item.owner) snapshot = null
     if (clear) clearWire(item.wire)
@@ -124,6 +126,9 @@ export function createBrowserHintAdapter(
     wireRequest = Math.max(wireRequest, event.request)
     requestHighWater.set(requestScopeKey, wireRequest)
     if (event.type === 'request') {
+      for (const [request, previous] of [...pending]) {
+        if (request < 0) retire(request, previous)
+      }
       const item: Pending = {
         wire: {
           tab: context.tab,
@@ -141,7 +146,29 @@ export function createBrowserHintAdapter(
         subscription.wire = item.wire
         subscription.origin = event.origin
       }
-      requestHostHints(context.ownerElement)
+      // Main validates the exact native capture; renderer gestures during that
+      // round trip supersede it even before native blur is observed in main.
+      const reject = () => retire(-event.request, item)
+      const stopChecking = () => {
+        window.removeEventListener('pointerdown', reject, true)
+        window.removeEventListener('focusin', reject, true)
+        window.removeEventListener('blur', reject)
+      }
+      item.stopChecking = stopChecking
+      window.addEventListener('pointerdown', reject, true)
+      window.addEventListener('focusin', reject, true)
+      window.addEventListener('blur', reject)
+      void browserHintCap['hints-current'](context.remote, { ...item.wire, origin: event.origin })
+        .catch(() => false)
+        .then((current) => {
+          stopChecking()
+          if (retired.has(item)) return
+          if (current !== true || !alive(item.generation) || pending.get(-event.request) !== item) {
+            reject()
+            return
+          }
+          requestHostHints(context.ownerElement)
+        })
       return
     }
     const match = [...pending.entries()].find(
@@ -194,7 +221,11 @@ export function createBrowserHintAdapter(
         request: (wireRequest = wireRequest + 1),
       }
       const requestOrigin = pagePending?.[1].requestOrigin
-      if (pagePending) pending.delete(pagePending[0])
+      if (pagePending) {
+        pagePending[1].stopChecking?.()
+        retired.add(pagePending[1])
+        pending.delete(pagePending[0])
+      }
       wireRequest = Math.max(wireRequest, wire.request)
       requestHighWater.set(requestScopeKey, wireRequest)
       const gen = generation
@@ -366,7 +397,7 @@ export function createBrowserHintAdapter(
         .sort((a, b) => b - a)[0]
       if (activeRequest !== undefined) invalidators.get(activeRequest)?.()
       for (const [request, item] of [...pending]) {
-        if (request > 0) retire(request, item)
+        retire(request, item)
       }
       for (const off of subscriptions) off()
       subscriptions.clear()

@@ -1,5 +1,6 @@
 import { presentation } from './hint-presentation'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { waitFor } from '@testing-library/react'
 
 const run = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/trpc', () => ({
@@ -20,16 +21,18 @@ beforeEach(() => {
   run.mockImplementation(({ name, paramsJson }: { name: string; paramsJson?: string }) => {
     const params = paramsJson ? JSON.parse(paramsJson) : undefined
     return Promise.resolve(
-      name === 'browser.hints-discover'
-        ? {
-            owner: { ...params, origin: `opaque-owner-${serial}`, snapshot: 2, geometry: 3 },
-            targets: [{ id: 'target-1', label: 'Continue', x: 20, y: 30 }],
-          }
-        : name === 'browser.hints-activate'
-          ? true
-          : name === 'browser.hints-present'
+      name === 'browser.hints-current'
+        ? true
+        : name === 'browser.hints-discover'
+          ? {
+              owner: { ...params, origin: `opaque-owner-${serial}`, snapshot: 2, geometry: 3 },
+              targets: [{ id: 'target-1', label: 'Continue', x: 20, y: 30 }],
+            }
+          : name === 'browser.hints-activate'
             ? true
-            : { cleared: true },
+            : name === 'browser.hints-present'
+              ? true
+              : { cleared: true },
     )
   })
 })
@@ -229,8 +232,8 @@ test('adapter disposal invalidates the owning active request before retiring it'
 test('late cancellation survives failed discovery and snapshot clear until unsubscribe', async () => {
   const fixture = setup()
   let reject!: (reason?: unknown) => void
-  run.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)))
   fixture.event(7, 'failed-origin', 'request')
+  run.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)))
   const invalidated = vi.fn()
   const unsubscribe = fixture.adapter.subscribe(1, invalidated, () => false)
   const discovery = fixture.adapter.discover(1, new AbortController().signal)
@@ -421,4 +424,63 @@ test('consumed Escape cancels the selected request during delayed activation and
   expect(await activation).toBe(false)
   expect(input('browser.hints-clear')).toHaveLength(1)
   fixture.adapter.dispose()
+})
+
+test.each(['lost-native-focus', 'gesture', 'cancel', 'dispose'])(
+  'does not hand off a request superseded by %s during validation',
+  async (reason) => {
+    const fixture = setup()
+    let resolve!: (current: boolean) => void
+    const validating = new Promise<boolean>((done) => {
+      resolve = done
+    })
+    const original = run.getMockImplementation()!
+    run.mockImplementation((args) =>
+      args.name === 'browser.hints-current' ? validating : original(args),
+    )
+    const handoff = vi.fn()
+    window.addEventListener('holi:vim-host-hints', handoff)
+    try {
+      fixture.event(7, 'request-origin', 'request')
+      if (reason === 'gesture') window.dispatchEvent(new Event('pointerdown'))
+      if (reason === 'cancel') fixture.event(7, 'request-origin', 'cancel')
+      if (reason === 'dispose') fixture.adapter.dispose()
+      resolve(reason !== 'lost-native-focus')
+      await waitFor(() =>
+        expect(input('browser.hints-clear')).toContainEqual({
+          tab: fixture.tab,
+          nonce: fixture.nonce,
+          attachment: fixture.attachment,
+          request: 7,
+        }),
+      )
+      expect(handoff).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('holi:vim-host-hints', handoff)
+      fixture.adapter.dispose()
+    }
+  },
+)
+
+test('a fresh native capture can hand off after an earlier renderer gesture', async () => {
+  const fixture = setup()
+  const handoff = vi.fn()
+  window.addEventListener('holi:vim-host-hints', handoff)
+  try {
+    window.dispatchEvent(new Event('pointerdown'))
+    fixture.event(7, 'request-origin', 'request')
+    await waitFor(() => expect(handoff).toHaveBeenCalledTimes(1))
+    expect(input('browser.hints-current')).toEqual([
+      {
+        tab: fixture.tab,
+        nonce: fixture.nonce,
+        attachment: fixture.attachment,
+        request: 7,
+        origin: 'request-origin',
+      },
+    ])
+  } finally {
+    window.removeEventListener('holi:vim-host-hints', handoff)
+    fixture.adapter.dispose()
+  }
 })

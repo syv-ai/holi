@@ -9,6 +9,7 @@ import type { PluginEvent } from '../../../main/plugin-host/events'
 import { browserMain } from '../main/index'
 import { presentation } from './hint-presentation'
 import type { FrameAddress } from '../main/frame-addressing'
+import type { PageHintEvent } from '../shared/page'
 
 const childWorldFixture = vi.hoisted(() => {
   let live = true
@@ -65,6 +66,7 @@ vi.mock('electron', () => {
   class WebContentsView {
     webContents = Object.assign(new EventTarget(), {
       isDestroyed: () => false,
+      isFocused: vi.fn(() => true),
       getZoomFactor: () => native.pageZoom,
       mainFrame: { frames: [] },
       focusedFrame: null,
@@ -166,6 +168,68 @@ describe('browser page activation', () => {
     native.menus.length = 0
     native.pageZoom = 1
     native.shellZoom = 1
+  })
+
+  it('requires an exact live native capture before handing focus to a split pane', async () => {
+    const { createPages } = await import('../main/pages')
+    const events: PageHintEvent[] = []
+    const modes: { nonce: string; attachment: string }[] = []
+    const pages = createPages({
+      window: () => window,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: (_id, mode) => modes.push(mode),
+      hints: (event) => events.push(event),
+    })
+    const window = win()
+    try {
+      await pages.open({ id: 'hints', reveal: false })
+      const wc = native.views[0].webContents
+      wc.emit('did-finish-load')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const original = wc.executeJavaScriptInIsolatedWorld.getMockImplementation()!
+      let queued = [{ type: 'request', capture: 1 }]
+      let current: () => Promise<boolean> = async () => true
+      wc.executeJavaScriptInIsolatedWorld.mockImplementation(
+        (world: number, scripts: { code: string }[]) => {
+          const code = scripts.at(-1)?.code ?? ''
+          if (code.includes('__holiPage.hints.poll(')) return Promise.resolve(queued.splice(0))
+          if (code.includes('__holiPage.hints.currentCapture(')) return current()
+          return original(world, scripts)
+        },
+      )
+      pages.place('hints', { x: 0, y: 0, width: 100, height: 100 })
+      await vi.waitFor(() => expect(events.some((event) => event.type === 'request')).toBe(true))
+      const request = events.find((event) => event.type === 'request')!
+      const { tab, nonce, attachment, request: number, origin } = request
+      const scope = { tab, nonce, attachment, request: number }
+      expect(await pages.hintRequestCurrent(scope, origin)).toBe(true)
+      expect(await pages.hintRequestCurrent(scope, 'old-origin')).toBe(false)
+      expect(await pages.hintRequestCurrent({ ...scope, attachment: 'old' }, origin)).toBe(false)
+      wc.isFocused.mockReturnValue(false)
+      expect(await pages.hintRequestCurrent(scope, origin)).toBe(false)
+      wc.isFocused.mockReturnValue(true)
+      current = async () => false
+      expect(await pages.hintRequestCurrent(scope, origin)).toBe(false)
+      let resolve!: (value: boolean) => void
+      current = () =>
+        new Promise<boolean>((done) => {
+          resolve = done
+        })
+      const delayed = pages.hintRequestCurrent(scope, origin)
+      wc.isFocused.mockReturnValue(false)
+      resolve(true)
+      expect(await delayed).toBe(false)
+      wc.isFocused.mockReturnValue(true)
+      current = async () => true
+      await pages.clearHints(scope)
+      expect(await pages.hintRequestCurrent(scope, origin)).toBe(false)
+    } finally {
+      pages.dispose()
+    }
   })
 
   it('projects page-CSS targets through page and shell zoom into renderer coordinates', async () => {

@@ -13,6 +13,7 @@ const owner = {
 }
 
 const pages = {
+  hintRequestCurrent: vi.fn(async () => true),
   discoverHints: vi.fn(async () => ({
     owner,
     targets: [{ id: '0', label: 'Next', x: 4, y: 5 }],
@@ -36,6 +37,8 @@ const call = async (name: keyof typeof capabilities, wire: unknown) => {
 
 test('routes parsed scope and nested owner operation arguments to actual handlers', async () => {
   const scope = { tab: owner.tab, nonce: owner.nonce, attachment: owner.attachment, request: 3 }
+  expect(await call('browser.hints-current', { ...scope, origin: owner.origin })).toBe(true)
+  expect(pages.hintRequestCurrent).toHaveBeenCalledWith(scope, owner.origin)
   expect(await call('browser.hints-discover', scope)).toMatchObject({ owner })
   expect(pages.discoverHints).toHaveBeenCalledWith(scope)
   expect(
