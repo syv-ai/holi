@@ -39,6 +39,8 @@ export interface ClaudeRow {
   /** Present only while its process is alive. */
   pid?: number
   status?: ClaudeStatus
+  /** Original validated document associated by Holi; never from native listing data. */
+  documentPath?: string
   /** Only when `status` is `waiting`: `permission prompt`, `input needed`… */
   waitingFor?: string
   /** `working | blocked | done | failed | stopped`. Kept as text: Holi reads
