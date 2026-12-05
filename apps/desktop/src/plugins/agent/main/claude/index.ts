@@ -72,6 +72,7 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     firstSpawn: { take: takeFirstSpawn, notice: SIGN_IN_NOTICE },
     seed: claudeSeed,
     capabilities: {
+      documentContext: true,
       background: {
         cli: createClaudeCli({ resolveBin }),
         parseListing,

@@ -33,6 +33,10 @@ import type { SessionChannel } from '../claude/messaging'
 import { firstSpawnNotice, type BackgroundProvider } from '../provider'
 import { documentContextFor, parseDocumentPath } from './document-context'
 import {
+  openDocumentAssociations,
+  type DocumentAssociations,
+} from '../claude/document-associations'
+import {
   createClaudeLaunchAdmission,
   unconfirmed,
   type CliCreation,
@@ -218,6 +222,7 @@ interface Current {
   root: string
   vault: AgentVault
   configDir: string
+  documentAssociations: DocumentAssociations
   /** Set once this run's first terminal has asked about the sign-in marker:
    *  the marker is the directory's, so no later terminal needs to. */
   spawnChecked: boolean
@@ -373,13 +378,24 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   const past = (): SessionSummary[] =>
     inventory.rows
       .filter((row) => !bg.isLive(row))
-      .map((row) => ({ provider: provider.id, ...bg.summarise(row, new Set()) }))
+      .map((row) => ({
+        provider: provider.id,
+        ...bg.summarise(row, new Set()),
+        ...(current?.documentAssociations.get(row.id) !== undefined &&
+        documentContextFor(current.root, current.documentAssociations.get(row.id)!) !== null
+          ? { documentPath: current.documentAssociations.get(row.id) }
+          : {}),
+      }))
   const summaries = (): SessionSummary[] =>
     live().map((row) => {
       const percent = contextPercent.get(row.id)
       const model = modelName.get(row.id)
       return {
         provider: provider.id,
+        ...(current?.documentAssociations.get(row.id) !== undefined &&
+        documentContextFor(current.root, current.documentAssociations.get(row.id)!) !== null
+          ? { documentPath: current.documentAssociations.get(row.id) }
+          : {}),
         ...bg.summarise(row, coordinator.working, {
           ...(percent === undefined ? {} : { contextPercent: percent }),
           ...(model === undefined ? {} : { model }),
@@ -454,6 +470,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     create: () => Promise<CliCreation>,
     terminal: Geometry & { lease: PresentationLease },
     blank?: boolean,
+    documentPath?: string,
   ): Promise<StartResult>
   function createBackground(
     c: Current,
@@ -466,6 +483,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     create: () => Promise<CliCreation>,
     terminal?: Geometry & { lease: PresentationLease },
     blank = false,
+    documentPath?: string,
   ): Promise<Failure | Unconfirmed | { ok: true; sessionId: string; terminalId?: string }> {
     const presented = () => terminal === undefined || terminal.lease()
     if (!presented()) return vaultClosed
@@ -592,6 +610,17 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         }
         if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
       }
+      if (documentPath !== undefined) {
+        try {
+          await c.documentAssociations.set(id, documentPath)
+        } catch (error) {
+          return await discard({
+            ok: false,
+            message: 'Could not save the document association.',
+            ...(error instanceof Error ? { error } : {}),
+          })
+        }
+      }
       // Never attach a terminal to a retained run that has not actually committed.
       if (terminal !== undefined) {
         try {
@@ -683,6 +712,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       configDir: config.dir,
       spawnChecked: false,
       unwatch: () => {},
+      documentAssociations: await openDocumentAssociations(config.dir),
       seeded: false,
     }
     next.unwatch = bg.watch(
@@ -924,7 +954,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       return openPrepared(c, args, lease, notice)
     },
 
-    async start({ name, prompt, model, allow, appendSystemPrompt, documentPath, cols, rows: r }, lease) {
+    async start(
+      { name, prompt, model, allow, appendSystemPrompt, documentPath, cols, rows: r },
+      lease,
+    ) {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner) || !lease())
@@ -948,7 +981,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         ...(prompt === undefined ? {} : { prompt }),
         ...(model === undefined ? {} : { model }),
         ...(allow === undefined ? {} : { allow: [...allow] }),
-        ...(effectiveSystemPrompt.length === 0 ? {} : { appendSystemPrompt: effectiveSystemPrompt }),
+        ...(effectiveSystemPrompt.length === 0
+          ? {}
+          : { appendSystemPrompt: effectiveSystemPrompt }),
         ...(parsedDocumentPath === undefined ? {} : { documentPath: parsedDocumentPath }),
       }
       return createBackground(
@@ -956,7 +991,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         target,
         () => bg.cli.startBg(target, options),
         { cols, rows: r, lease },
-        prompt === undefined,
+        prompt === undefined && parsedDocumentPath === undefined,
+        parsedDocumentPath ?? undefined,
       )
     },
 
