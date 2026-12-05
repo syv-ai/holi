@@ -31,6 +31,7 @@ import type { VaultCliTarget } from '../claude/cli'
 import type { ClaudeRow, SessionSummary } from '../claude/listing'
 import type { SessionChannel } from '../claude/messaging'
 import { firstSpawnNotice, type BackgroundProvider } from '../provider'
+import { documentContextFor, parseDocumentPath } from './document-context'
 import {
   createClaudeLaunchAdmission,
   unconfirmed,
@@ -929,13 +930,26 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!admittedFor(c, owner) || !lease())
         return { ok: false, message: 'The vault changed before the session started.' }
       const target = targetOf(c)
+      const parsedDocumentPath =
+        documentPath === undefined ? undefined : parseDocumentPath(documentPath)
+      if (documentPath !== undefined && parsedDocumentPath === null)
+        return { ok: false, message: 'That document path is not safe to use.' }
+      const documentContext =
+        parsedDocumentPath === undefined
+          ? null
+          : documentContextFor(c.vault.root, parsedDocumentPath)
+      if (parsedDocumentPath !== undefined && documentContext === null)
+        return { ok: false, message: 'That document is no longer available.' }
+      const effectiveSystemPrompt = [appendSystemPrompt, documentContext?.appendSystemPrompt]
+        .filter((part): part is string => part !== undefined)
+        .join('\n\n')
       const options = {
         ...(name === undefined ? {} : { name }),
         ...(prompt === undefined ? {} : { prompt }),
         ...(model === undefined ? {} : { model }),
         ...(allow === undefined ? {} : { allow: [...allow] }),
-        ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
-        ...(documentPath === undefined ? {} : { documentPath }),
+        ...(effectiveSystemPrompt.length === 0 ? {} : { appendSystemPrompt: effectiveSystemPrompt }),
+        ...(parsedDocumentPath === undefined ? {} : { documentPath: parsedDocumentPath }),
       }
       return createBackground(
         c,
