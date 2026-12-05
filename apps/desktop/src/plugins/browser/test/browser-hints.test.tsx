@@ -67,6 +67,21 @@ function setup(current = () => true) {
   }
 }
 
+test('clears only the rejected request capture for its exact page identity', () => {
+  const fixture = setup(() => false)
+  fixture.event(7, 'opaque-request-origin', 'request')
+  expect(input('browser.hints-clear')).toEqual([
+    {
+      tab: fixture.tab,
+      nonce: fixture.nonce,
+      attachment: fixture.attachment,
+      request: 7,
+    },
+  ])
+  fixture.event(8, 'opaque-request-origin', 'request', { nonce: 'new-document' })
+  expect(input('browser.hints-clear')).toHaveLength(1)
+})
+
 test('discovers with a page request token and presents/activates the exact opaque owner', async () => {
   const fixture = setup()
   fixture.event(7, 'opaque-request-origin', 'request')
