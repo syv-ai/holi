@@ -180,6 +180,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
         '--ignore-scripts',
         '--no-audit',
         '--no-fund',
+        ...(provider === 'claude' ? ['--registry', 'https://registry.npmjs.org/'] : []),
         releases[provider],
       ],
       { cwd: root, env, timeout: 60_000, maxOutput },
@@ -192,7 +193,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
     ensureNotCancelled()
     const provenance =
       provider === 'claude'
-        ? await claudeNativeTuiProvenance(installation)
+        ? await claudeNativeTuiProvenance(installation, { requireRegistryLock: true })
         : provider === 'pi'
           ? await verifyPiProvenance({
               bin: join(
@@ -392,7 +393,25 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
     if (provider === 'claude') {
       const job = identity.nativeJob
       const worker = identity.nativeWorker
-      if (identity.nativeConversation !== true || !job || !worker)
+      const requiredChecks = [
+        'native-claude-signin-identity',
+        'native-claude-background-identity',
+        'native-claude-inbox-pointer-route',
+        'native-claude-live-reopen',
+        'native-claude-input-owner',
+        'native-claude-unavailable-refused',
+        'native-claude-ended-signin-refused',
+        'native-claude-background-respawn',
+      ]
+      if (
+        identity.nativeConversation !== true ||
+        typeof job !== 'string' ||
+        worker?.job !== job ||
+        worker?.conversationId !== identity.conversationId ||
+        !Number.isSafeInteger(worker?.pid) ||
+        worker.pid <= 1 ||
+        !requiredChecks.every((name) => report.checks?.includes(name))
+      )
         throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
     }
     result.ok = true

@@ -319,9 +319,15 @@ async function run() {
       ),
     30_000,
   )
+  const signinOwner = await ctx.terminalIdentity(signin.sessionId)
   const signinIdentity = ctx.identities.find(
     (identity) => identity.holiSession === signin.sessionId && identity.event === 'SessionStart',
   )!
+  assert.equal(
+    signinIdentity.pid,
+    signinOwner.nativePid,
+    'Native SessionStart must identify the actual production-owned PTY process',
+  )
   checks.push('native-claude-signin-identity')
   const started = await ctx.sessions.start(
     {
@@ -379,7 +385,9 @@ async function run() {
   assert.equal(countBefore, 2)
   // Close the rendered production tab control, not a fixture state mutator.
   await click(
-    '[...document.querySelectorAll("[role=tab][aria-selected=true]")][0].closest("[data-slot=\\"tabs-entry\\"]")?.querySelector("button[aria-label^=\\"Close\\"]") ?? document.querySelector("button[aria-label^=\\"Close\\"]")',
+    'document.querySelector("[role=tab][aria-selected=true]").closest("[data-entry-id]").querySelector(' +
+      JSON.stringify('button[aria-label^="Close"]') +
+      ')',
   )
   await wait('view closed', async () => !(await evaluate(focused(started.sessionId))))
   await click(row('Claude background review'))
@@ -486,7 +494,9 @@ async function run() {
       sessionId: started.sessionId,
       terminalId: started.terminalId,
       conversationId: nativeRow.sessionId,
-      providerLaunches: 3,
+      providerLaunches:
+        newAgentCount() +
+        ctx.snapshot().terminalOwners.filter((owner) => owner.sessionId?.startsWith('p')).length,
       processOwners: ctx.snapshot().workers,
       nativeConversation: true,
       nativeJob: nativeRow.id,

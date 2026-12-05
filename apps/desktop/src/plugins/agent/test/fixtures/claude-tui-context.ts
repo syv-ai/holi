@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import type { BridgeServer } from '../../../../main/bridge/server'
@@ -17,6 +17,9 @@ import { claudeSeed } from '../../main/claude/seed'
 import { createAgentSessions } from '../../main/host/sessions'
 import { createAgentTerminals } from '../../main/host/terminals'
 import { createPtySessions } from '../../main/host/pty-sessions'
+import { activationOwnership } from '../../main/host/ownership'
+import { withPtyOwnership } from '../../main/host/pty'
+import { inspectPosixOwnership } from '../../../../main/posix-ownership-journal'
 
 export type ClaudeIdentityObservation = {
   event: 'SessionStart' | 'UserPromptSubmit'
@@ -134,6 +137,30 @@ export async function createClaudeTuiContext({
   const policy = join(directory, 'policy.sb')
   const identities: ClaudeIdentityObservation[] = []
   const workers: ProcessIdentity[] = []
+  const terminalOwners: Array<{
+    sessionId: string | null
+    path: string
+    journal?: string
+    nativePid?: number
+    retired: boolean
+  }> = []
+  const activation = new AbortController()
+  const terminalIdentity = async (sessionId: string) => {
+    const record = [...terminalOwners]
+      .reverse()
+      .find((entry) => entry.sessionId === sessionId && !entry.retired)
+    if (!record) throw new Error('No production terminal ownership for ' + sessionId)
+    const journal = await readFile(join(record.path, 'journal'), 'utf8')
+    const lines = journal.trimEnd().split(String.fromCharCode(10))
+    if (lines[0] !== 'HOLI-POSIX-1 ' + basename(record.path) || !lines.includes('COMPLETE'))
+      throw new Error('Production terminal journal is incomplete')
+    const nativePid = Number(/^ROOT ([1-9][0-9]*)$/.exec(lines[1] ?? '')?.[1])
+    if (!Number.isSafeInteger(nativePid) || !processIdentity(nativePid))
+      throw new Error('Production native terminal identity is absent')
+    record.journal = journal
+    record.nativePid = nativePid
+    return { ...record, process: processIdentity(nativePid) }
+  }
   const commands: Array<{ args: string[]; stdout?: string; error?: string }> = []
   const native: Array<{
     kind: string
@@ -165,6 +192,7 @@ export async function createClaudeTuiContext({
   const close = () =>
     (closeWork ??= (async () => {
       closing = true
+      activation.abort()
       const failures: unknown[] = []
       for (const work of [
         async () => {
@@ -217,6 +245,12 @@ export async function createClaudeTuiContext({
     for (const path of [vault, home, userData, join(directory, 'tmp')])
       await mkdir(path, { recursive: true, mode: 0o700 })
     configDir = await ensureAgentConfigDir(userData, remote, { theme: 'dark' })
+    // Presentation preferences only: no API-key approval, trust or permission grants.
+    await writeFile(
+      join(configDir, '.claude.json'),
+      JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', autoUpdates: false }),
+      { mode: 0o600, flag: 'wx' },
+    )
     await ensureSeeded(vault, [coreSeed([]), claudeSeed])
     model = await nativeHelpers.startModelServer()
     const port = bridge.port()
@@ -234,6 +268,7 @@ export async function createClaudeTuiContext({
       ANTHROPIC_API_KEY: 'synthetic-only-key',
       ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + model!.port,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      DISABLE_AUTOUPDATER: '1',
       ...extra,
     })
     await writeFile(
@@ -249,6 +284,7 @@ export async function createClaudeTuiContext({
           '"))',
         '(allow network* (local unix-socket) (remote unix-socket))',
         '(deny file-read* (subpath "/Users") (subpath "/Library/Keychains"))',
+        '(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc"))',
       ].join(String.fromCharCode(10)),
       { mode: 0o600 },
     )
@@ -377,8 +413,44 @@ export async function createClaudeTuiContext({
       },
     })
     provider.capabilities.background.cli = cli
-    terminals = createAgentTerminals({ emit })
-    sessions = createAgentSessions({ provider, terminals, binDir: () => null, emit })
+    terminals = createAgentTerminals({ emit, activationSignal: activation.signal })
+    const ownership = activationOwnership(userData, { root: vault, remote }, activation.signal)!
+    ownership.recover('pty')
+    const open = terminals.open
+    terminals.open = (args) =>
+      withPtyOwnership(
+        {
+          cwd: args.cwd,
+          allocate(proof) {
+            const owned = ownership.allocate('pty', args.attach ?? randomUUID(), proof)
+            if (!owned.ownershipRecordPath)
+              throw new Error('Native terminal has no physical ownership journal')
+            const record = {
+              sessionId: args.attach ?? null,
+              path: owned.ownershipRecordPath,
+              retired: false,
+            }
+            terminalOwners.push(record)
+            return {
+              ...owned,
+              retire() {
+                if (inspectPosixOwnership(record.path).state !== 'confirmed')
+                  throw new Error('Native terminal physical retirement is unconfirmed')
+                owned.retire()
+                record.retired = true
+              },
+            }
+          },
+        },
+        () => open(args),
+      )
+    sessions = createAgentSessions({
+      provider,
+      terminals,
+      binDir: () => null,
+      emit,
+      activationSignal: activation.signal,
+    })
     ptySessions = createPtySessions({
       vault: { root: vault, remote },
       providers: () => [provider],
@@ -396,6 +468,7 @@ export async function createClaudeTuiContext({
         ),
       'foreground Claude supervisor',
     )
+    const configObservation = await observedClaudeConfig(vault)
     await sessions.ensure({
       root: vault,
       remote,
@@ -406,6 +479,7 @@ export async function createClaudeTuiContext({
     const target = { root: vault, configDir, binDir: null }
     return {
       sessions,
+      terminalIdentity,
       ptySessions,
       terminals,
       model,
@@ -424,12 +498,14 @@ export async function createClaudeTuiContext({
         removed,
         identities: [...identities],
         commands: [...commands],
+        terminalOwners: terminalOwners.map((record) => ({ ...record })),
         workers: workers.map((worker) => ({
           ...worker,
           present: remainingWorkers().some(
             (live) => live.pid === worker.pid && live.started === worker.started,
           ),
         })),
+        configObservation,
         containment: stripVTControlCharacters(probe.handle.output.toString()),
         native: native.map((entry) => ({
           kind: entry.kind,
@@ -450,7 +526,7 @@ export async function createClaudeTuiContext({
   }
 }
 
-export async function nativeUntil(predicate: () => boolean, description: string, timeout = 20_000) {
+async function nativeUntil(predicate: () => boolean, description: string, timeout = 20_000) {
   const deadline = Date.now() + timeout
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error('Native Claude deadline: ' + description)
@@ -458,7 +534,7 @@ export async function nativeUntil(predicate: () => boolean, description: string,
   }
 }
 
-export async function observedClaudeConfig(root: string) {
+async function observedClaudeConfig(root: string) {
   const bytes = await readFile(join(root, '.claude/settings.json'))
   return { path: '.claude/settings.json', sha256: createHash('sha256').update(bytes).digest('hex') }
 }

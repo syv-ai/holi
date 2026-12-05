@@ -9,7 +9,7 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 /** Resolve and fingerprint the exact platform package within its supplied installation. */
 export async function claudeNativeTuiProvenance(
   install,
-  { os = process.platform, cpu = process.arch } = {},
+  { os = process.platform, cpu = process.arch, requireRegistryLock = false } = {},
 ) {
   const installation = await realpath(resolve(install))
   const base = join(installation, 'node_modules', '@anthropic-ai')
@@ -29,7 +29,40 @@ export async function claudeNativeTuiProvenance(
   if (!info.isFile() || info.size === 0) throw new Error('Claude executable payload is invalid')
   const wrapper = JSON.parse(wrapperBytes)
   const native = JSON.parse(nativeBytes)
+  let origin = { verified: false, method: 'installed manifests and hashes only' }
+  if (requireRegistryLock) {
+    const lockBytes = await readFile(join(installation, 'package-lock.json'))
+    const lock = JSON.parse(lockBytes)
+    const names = ['@anthropic-ai/claude-code', '@anthropic-ai/claude-code-' + os + '-' + cpu]
+    const packages = names.map((name) => {
+      const entry = lock.packages?.['node_modules/' + name]
+      if (
+        !entry ||
+        entry.version !== CLAUDE_NATIVE_VERSION ||
+        typeof entry.resolved !== 'string' ||
+        typeof entry.integrity !== 'string'
+      )
+        throw new Error('Claude registry lock is missing its exact pinned package')
+      const url = new URL(entry.resolved)
+      if (
+        url.protocol !== 'https:' ||
+        url.hostname !== 'registry.npmjs.org' ||
+        url.username ||
+        url.password ||
+        !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(entry.integrity)
+      )
+        throw new Error('Claude registry lock has untrusted origin or integrity')
+      return { name, version: entry.version, resolved: entry.resolved, integrity: entry.integrity }
+    })
+    origin = {
+      verified: true,
+      method: 'npm HTTPS registry installation with lockfile SRI',
+      lockfileSha256: digest(lockBytes),
+      packages,
+    }
+  }
   return {
+    origin,
     version: CLAUDE_NATIVE_VERSION,
     platform: `${os}-${cpu}`,
     installation,

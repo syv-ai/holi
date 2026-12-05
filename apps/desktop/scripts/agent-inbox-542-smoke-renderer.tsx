@@ -11,6 +11,7 @@ import { installFakeHoli } from '../src/renderer/src/test/fake-holi'
 import { openVaultAtom, openedRemoteAtom, subscribeToVault } from '../src/renderer/src/state/vaults'
 import { hostPluginVaults, installedPluginsAtom } from '../src/renderer/src/state/plugins'
 import { shellWorkspaceAtom } from '../src/renderer/src/state/shell-tabs'
+import { saveEntryClose } from '../src/renderer/src/state/shell-close'
 import { useVaultSettings } from '../src/renderer/src/features/settings/use-vault-settings'
 import { allTabs, closeTab, focusedTab } from '../src/renderer/src/state/shell-workspace'
 import { parseTabKey } from '../src/renderer/src/state/tab-descriptor'
@@ -144,20 +145,22 @@ function Demo() {
     },
   )
   return (
-    <>
+    <div className="flex h-screen min-h-0 flex-col">
       {retained.content}
       <div className="flex h-10 min-w-0 border-b border-divider">
         <TabStrip
           onNewTab={() => {}}
           onCloseRequest={(request) => {
-            if (request.kind !== 'member') return
-            const current = store.get(shellWorkspaceAtom)
-            store.set(shellWorkspaceAtom, closeTab(current, request.id))
+            void saveEntryClose(store, {
+              remote: store.get(activeRemoteAtom),
+              workspace: store.get(shellWorkspaceAtom),
+              request,
+            })
           }}
           draggable={false}
         />
       </div>
-      <main className="grid h-full grid-cols-[360px_1fr] gap-4 bg-background p-5 text-foreground">
+      <main className="grid min-h-0 flex-1 grid-cols-[360px_1fr] gap-4 bg-background p-5 text-foreground">
         <aside className="flex min-h-0 flex-col gap-4 overflow-auto border-r border-divider pr-4">
           <header className="flex flex-col gap-1">
             <h1 className="text-lg font-semibold tracking-tight">Agents</h1>
@@ -171,7 +174,7 @@ function Demo() {
           {selected !== null && retained.slot(selected)}
         </section>
       </main>
-    </>
+    </div>
   )
 }
 
