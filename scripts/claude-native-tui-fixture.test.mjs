@@ -3,6 +3,7 @@ import test from 'node:test'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
+import { runClaudeNativeDeliveryAcceptance } from './claude-native-delivery-acceptance.mjs'
 import { isolatedEnvironment, runClaudeNativeTuiFixture } from './claude-native-tui-fixture.mjs'
 
 test('Claude native fixture rejects unsupported versions and timeouts before launch', async () => {
@@ -214,4 +215,18 @@ test('fixture environment exposes only isolated config and does not inherit cred
   assert.equal(env.PATH, '/usr/bin:/bin')
   assert.equal('ANTHROPIC_API_KEY' in env, false)
   assert.equal('HTTPS_PROXY' in env, false)
+})
+
+test('native delivery rejects unknown document modes and unbounded runs before launch', async () => {
+  await assert.rejects(runClaudeNativeDeliveryAcceptance({ mode: 'unknown' }), TypeError)
+  for (const timeout of [0, NaN, Infinity, 90001]) {
+    await assert.rejects(
+      runClaudeNativeDeliveryAcceptance({
+        mode: 'document-session',
+        install: '/missing',
+        artifactDirectory: '/missing',
+        timeout,
+      }),
+    )
+  }
 })

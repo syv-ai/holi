@@ -36,10 +36,7 @@
  * NOTE: no `electron` import, so this loads under vitest.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { isSecretPath, vaultRelPath } from '@holi/shared'
-import { exactPath, exactPathSync } from '@holi/shared/path-safety-node'
+import { documentContextFor, parseDocumentPath } from './document-context'
 import type { SessionState, SessionSummary } from '../claude/listing'
 import {
   firstSpawnNotice,
@@ -87,28 +84,11 @@ export function parsePastFile(raw: unknown): Record<string, SessionSummary[]> {
         Number.isFinite(session.startedAt) &&
         typeof session.conversationId === 'string' &&
         CONVERSATION_ID.test(session.conversationId) &&
-        (session.documentPath === undefined || validDocumentPath(session.documentPath))
+        (session.documentPath === undefined || parseDocumentPath(session.documentPath) !== null)
       )
     })
   }
   return parsed
-}
-
-function validDocumentPath(path: unknown): path is string {
-  if (typeof path !== 'string') return false
-  try {
-    return (
-      vaultRelPath(path) === path &&
-      path.endsWith('.md') &&
-      !isSecretPath(path) &&
-      !path.split('/').some((part) => part.includes('.local.')) &&
-      !path
-        .split('/')
-        .some((part) => ['.holi', '.claude', '.codex', '.pi', '.agents', '.git'].includes(part))
-    )
-  } catch {
-    return false
-  }
 }
 
 const NEW_SESSION = 'New session'
@@ -534,24 +514,13 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     }
     if (documentPath !== undefined) {
       if (
-        provider.id !== 'codex' ||
         provider.custom === true ||
-        hasBackground(provider) ||
         fence !== undefined ||
         login === true ||
-        provider.capabilities.documentContext !== true ||
-        !validDocumentPath(documentPath)
+        provider.capabilities.documentContext !== true
       )
         return { ok: false, message: 'Document context is unavailable for this session.' }
-      const canonical = await exactPath(deps.vault.root, vaultRelPath(documentPath)).catch(
-        () => null,
-      )
-      if (
-        canonical === null ||
-        !(await stat(canonical)
-          .then((info) => info.isFile())
-          .catch(() => false))
-      )
+      if (documentContextFor(deps.vault.root, documentPath) === null)
         return { ok: false, message: 'That document is unavailable.' }
     }
     const refused =
@@ -680,6 +649,12 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         ...(resume === undefined ? {} : { resume }),
         ...(fork === undefined ? {} : { fork }),
         ...(conversationId === undefined ? {} : { conversation: conversationId }),
+        ...(documentPath === undefined
+          ? {}
+          : {
+              appendSystemPrompt: documentContextFor(deps.vault.root, documentPath)!
+                .appendSystemPrompt,
+            }),
       })
     } catch (err) {
       ownershipRecord.revoked = true
@@ -1030,6 +1005,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
           ...size,
           name: source === undefined ? NEW_SESSION : nameFor(source),
           fork: conversation,
+          ...(source.documentPath === undefined ? {} : { documentPath: source.documentPath }),
         },
         lease,
       )
@@ -1146,13 +1122,9 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       const s = liveOwnedSession(provider, id, generation)
       if (!s || s.documentPath === undefined || s.ownership.boundConversationId !== conversationId)
         return null
-      try {
-        const path = exactPathSync(deps.vault.root, s.documentPath)
-        if (path === null || !lstatSync(path).isFile()) return null
-      } catch {
-        return null
-      }
-      return `The user opened this Codex session from the document ${JSON.stringify(s.documentPath)}.`
+      return documentContextFor(deps.vault.root, s.documentPath) === null
+        ? null
+        : `The user opened this Codex session from the document ${JSON.stringify(s.documentPath)}.`
     },
 
     async leave() {

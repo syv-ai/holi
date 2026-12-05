@@ -289,6 +289,7 @@ export function createPages(deps: PagesDeps): Pages & {
     nonce: string,
     attachment: string,
   ): Promise<void>
+  hintRequestCurrent(scope: PageHintScope, origin: string): Promise<boolean>
   discoverHints(scope: PageHintScope): Promise<PageHintSnapshot | null>
   presentHints(
     owner: PageHintOwner,
@@ -769,6 +770,28 @@ export function createPages(deps: PagesDeps): Pages & {
       current.snapshot === owner.snapshot &&
       current.geometry === owner.geometry
     )
+  }
+
+  async function hintRequestCurrent(scope: PageHintScope, origin: string): Promise<boolean> {
+    const tab = tabs.get(scope.tab)
+    if (!tab) return false
+    const input = tab.hintInput
+    const owns = () =>
+      isPresented(tab) &&
+      scopeMatches(tab, scope) &&
+      tab.hintRequest === scope.request &&
+      tab.hintRequestOrigin === origin &&
+      !tab.hintClosed &&
+      input !== null &&
+      tab.hintInput === input &&
+      input.global === tab.hintRequestCapture &&
+      tab.view.webContents.isFocused()
+    if (!input || !owns()) return false
+    const call = `__holiPage.hints.currentCapture(${JSON.stringify(input.local)})`
+    const current = await (
+      input.world ? input.world.evaluate<boolean>(call) : inPage<boolean>(tab, call)
+    ).catch(() => false)
+    return current && owns()
   }
 
   async function discoverHints(scope: PageHintScope): Promise<PageHintSnapshot | null> {
@@ -1758,6 +1781,7 @@ export function createPages(deps: PagesDeps): Pages & {
     placementGuard,
 
     configureVim,
+    hintRequestCurrent,
     discoverHints,
     presentHints,
     clearHints,

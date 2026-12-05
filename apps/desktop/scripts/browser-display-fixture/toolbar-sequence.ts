@@ -113,7 +113,20 @@
   const field = async (code: string) => inPage(view, code)
   const text = () => field(`document.querySelector('#text').value`)
   const captureFrame = async (wc: any) => {
-    await wc.capturePage()
+    // A freshly attached native view may not have a Viz surface yet. Require
+    // a real capture, but allow the compositor a bounded startup interval.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await wc.capturePage()
+        break
+      } catch (error) {
+        const missingSurface =
+          error instanceof Error &&
+          (error.name === 'UnknownVizError' || error.message === 'UnknownVizError')
+        if (!missingSurface || wc.isDestroyed() || attempt >= 7) throw error
+        await pause(125)
+      }
+    }
     await wc.executeJavaScript(
       `if(!window.__qaKeyListener){globalThis.qaKeys=[];window.addEventListener('keydown',e=>qaKeys.push({key:e.key,trusted:e.isTrusted}),true);window.__qaKeyListener=true}`,
     )
@@ -215,6 +228,47 @@
     await sameView.webContents.executeJavaScript(`document.querySelector('#text').value`),
     'Ssame-pane',
   )
+  if (process.env.HOLI_524_HINTS === '1' || process.env.HOLI_758_CHILD_HINTS === '1') {
+    assert.equal(await ui('qa.state().focused'), 'same')
+    const nativePage = otherView.webContents
+    await nativePage.executeJavaScript(
+      `window.qaSplitClicks=[];document.querySelector('#trusted-button').addEventListener('click',e=>qaSplitClicks.push({trusted:e.isTrusted}));window.scrollTo(0,0)`,
+    )
+    await captureFrame(nativePage)
+    nativePage.focus()
+    const point = await nativePage.executeJavaScript(`(() => {
+      const rect=document.querySelector('#search').getBoundingClientRect();
+      return {x:Math.round(rect.x+rect.width/2),y:Math.round(rect.y+rect.height/2)}
+    })()`)
+    nativePage.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
+    nativePage.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
+    await until(
+      async () => await nativePage.executeJavaScript(`document.activeElement.id === 'search'`),
+      'native click focuses unfocused split page',
+    )
+    assert.equal(
+      await ui('qa.state().focused'),
+      'same',
+      'native input unexpectedly entered host DOM',
+    )
+    await trustedPress(otherView, 'Escape')
+    await trustedPress(otherView, 'f')
+    const labels = () =>
+      nativePage.executeJavaScriptInIsolatedWorld(1017, [{ code: '__holiPage.hints.inspect()' }])
+    await until(
+      async () => (await labels()).some((item: any) => item.label === 'Submit'),
+      'unfocused split page hints',
+    )
+    assert.equal(await ui('qa.state().focused'), 'other')
+    const target = (await labels()).find((item: any) => item.label === 'Submit')
+    for (const key of target.key) await trustedPress(otherView, key)
+    await until(
+      async () => await nativePage.executeJavaScript('qaSplitClicks.length === 1'),
+      'split hint trusted target activation',
+    )
+    assert.equal(await nativePage.executeJavaScript('qaSplitClicks[0].trusted'), true)
+    mark('native-unfocused-split-hints-survive-focus-and-activate-trusted-target')
+  }
   await ui('qa.setOtherPane(false)')
   await until(async () => win.contentView.children.length === 1, 'second pane detached')
   assert.equal(child(), sameView)

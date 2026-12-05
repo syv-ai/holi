@@ -17,7 +17,7 @@
  * frame), and the header's Source toggle shows the same editor instead.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { fileKind, readableDoc } from '@holi/shared'
+import { fileKind, fileRefreshToken, readableDoc } from '@holi/shared'
 import { Annotation, Compartment, EditorState, Prec } from '@codemirror/state'
 import { lintGutter } from '@codemirror/lint'
 import { findNext, findPrevious } from '@codemirror/search'
@@ -504,7 +504,9 @@ function TextFileView({
 }) {
   const remote = useAtomValue(activeRemoteAtom)
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
-  const mtime = useAtomValue(snapshotAtom).files.find((file) => file.path === path)?.updatedAt
+  const meta = useAtomValue(snapshotAtom).files.find((file) => file.path === path)
+  const mtime = meta?.updatedAt
+  const refreshToken = fileRefreshToken(meta)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [sourceRevision, setSourceRevision] = useState(0)
   const [attempt, setAttempt] = useState(0)
@@ -520,7 +522,7 @@ function TextFileView({
     setMdxTrust({ context, trusted })
   }, [])
   const writeGeneration = useRef(0)
-  const observedFile = useRef({ remote, path, mtime })
+  const observedFile = useRef({ remote, path, mtime, refreshToken })
 
   useEffect(() => {
     if (remote === null) return
@@ -551,12 +553,14 @@ function TextFileView({
   const ready = load.kind === 'ready'
   useEffect(() => {
     const previous = observedFile.current
-    observedFile.current = { remote, path, mtime }
+    observedFile.current = { remote, path, mtime, refreshToken }
     if (
       !ready ||
       remote === null ||
       mtime === undefined ||
-      (previous.remote === remote && previous.path === path && previous.mtime === mtime)
+      (previous.remote === remote &&
+        previous.path === path &&
+        previous.refreshToken === refreshToken)
     )
       return
     let live = true
@@ -578,9 +582,9 @@ function TextFileView({
     return () => {
       live = false
     }
-    // Read again when the file's time moves, not when the load lands.
+    // Read again when the file version moves, not when the load lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mtime, remote, path])
+  }, [refreshToken, remote, path])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -606,7 +610,7 @@ function TextFileView({
           />
         </div>
       ) : null}
-      {mode === 'rendered' ? <HtmlPage path={path} version={mtime} /> : null}
+      {mode === 'rendered' ? <HtmlPage path={path} version={refreshToken} /> : null}
       <div className="flex min-h-0 flex-1 flex-col" hidden={mode === 'rendered'}>
         {load.kind === 'error' ? (
           <ErrorState

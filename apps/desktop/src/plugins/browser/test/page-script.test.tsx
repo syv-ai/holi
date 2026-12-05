@@ -29,6 +29,7 @@ interface HoliPage {
       presentation?: HintPresentation,
     ): boolean
     clear(owner: HintOwner): boolean
+    currentCapture(capture: number): boolean
     cancelCapture(capture: number): boolean
     inspect(): { key: string; label: string }[]
     poll(): { type: string; capture?: number }[]
@@ -1461,6 +1462,26 @@ test('Escape retires the page snapshot synchronously while preserving its exact 
     { type: 'key', key: 'Escape', owner },
     { type: 'revoke', owner },
   ])
+})
+
+test('capture validation requires the exact pending capture and native document focus', () => {
+  const nonce = holi().vim.documentNonce()
+  holi().vim.configure(true, 100, nonce)
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  document.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }),
+  )
+  const capture = holi()
+    .hints.poll()
+    .find((event) => event.type === 'request')!.capture!
+  expect(holi().hints.currentCapture(capture)).toBe(true)
+  expect(holi().hints.currentCapture(capture + 1)).toBe(false)
+  focused.mockReturnValue(false)
+  expect(holi().hints.currentCapture(capture)).toBe(false)
+  focused.mockReturnValue(true)
+  holi().hints.cancelCapture(capture)
+  expect(holi().hints.currentCapture(capture)).toBe(false)
+  focused.mockRestore()
 })
 
 test('cancelling a hint capture releases keys without retiring a newer capture', () => {

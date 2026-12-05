@@ -25,6 +25,7 @@ import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   differsBeyondTidy,
+  fileRefreshToken,
   headYaml,
   holiWebLink,
   isHoliLinkable,
@@ -210,12 +211,18 @@ export function DocumentView({
   const snapshot = useAtomValue(snapshotAtom)
   const docs = snapshot.docs
   const mdxFiles = snapshot.files.filter((file) => file.path.toLowerCase().endsWith('.mdx'))
+  const docMeta = docs.find((doc) => doc.path === path)
+  const scratchMeta =
+    path === SCRATCHPAD_PATH
+      ? snapshot.files.find((file) => file.path === SCRATCHPAD_PATH)
+      : undefined
   const mtime =
-    docs.find((doc) => doc.path === path)?.updatedAt ??
-    (path === SCRATCHPAD_PATH
-      ? snapshot.files.find((file) => file.path === SCRATCHPAD_PATH)?.updatedAt
-      : undefined) ??
+    docMeta?.updatedAt ??
+    scratchMeta?.updatedAt ??
     JSON.stringify(snapshot.claimed[TASKS_CLAIM]?.items.find((item) => item.path === path) ?? null)
+  const refreshToken = docMeta
+    ? fileRefreshToken(docMeta)
+    : (fileRefreshToken(scratchMeta) ?? mtime)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
@@ -260,6 +267,7 @@ export function DocumentView({
         remote={remote}
         initial={load}
         mtime={mtime}
+        refreshToken={refreshToken}
         docs={docs}
         mdxFiles={mdxFiles}
         snapshot={snapshot}
@@ -277,6 +285,7 @@ function DocumentEditor({
   remote,
   initial,
   mtime,
+  refreshToken,
   docs,
   mdxFiles,
   snapshot,
@@ -289,6 +298,7 @@ function DocumentEditor({
   remote: string
   initial: { head: string; body: string; text: string }
   mtime: string | undefined
+  refreshToken: string | undefined
   docs: readonly { path: string }[]
   mdxFiles: readonly { path: string }[]
   snapshot: VaultSnapshot
@@ -956,9 +966,9 @@ function DocumentEditor({
         setSaveState('error')
       }
     }).catch(() => undefined)
-    // Only a new mtime means the file may have changed.
+    // Reload when the observed file version changes, including body-only edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mtime, editor])
+  }, [refreshToken, editor])
 
   // A run that edits the document locks it; done, the lock lifts.
   useEffect(() => {

@@ -5,9 +5,31 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { reconcileCodexSessionStart } from '../main/codex/hook-config'
 import { parsePastFile, createPtySessions } from '../main/host/pty-sessions'
+import { documentContextFor, parseDocumentPath } from '../main/host/document-context'
 import type { AgentProvider } from '../main/provider'
 import type { SessionSummary } from '../main/claude/listing'
 import type { OpenArgs } from '../main/host/terminals'
+
+describe('document context', () => {
+  it('accepts only canonical safe markdown paths and existing regular files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-document-context-path-'))
+    try {
+      await mkdir(join(root, 'notes'), { recursive: true })
+      await writeFile(join(root, 'notes', 'Plan.md'), '# Plan')
+      expect(parseDocumentPath('notes/Plan.md')).toBe('notes/Plan.md')
+      for (const unsafe of ['../Plan.md', 'notes/../Plan.md', '.pi/state.md', 'USER.local.md']) {
+        expect(parseDocumentPath(unsafe)).toBeNull()
+        expect(documentContextFor(root, unsafe)).toBeNull()
+      }
+      expect(documentContextFor(root, 'notes/missing.md')).toBeNull()
+      expect(documentContextFor(root, 'notes/Plan.md')?.appendSystemPrompt).toContain(
+        'notes/Plan.md',
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('Codex document context history', () => {
   it.each(['command', 'commandWindows'] as const)(

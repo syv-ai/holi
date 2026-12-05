@@ -230,6 +230,34 @@ test('a hidden tab never places its page', async () => {
   ).toEqual([])
 })
 
+test('a visible native pane can discover hints while another split member has shell focus', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 300, 200),
+  )
+  const { store, container } = show([page()])
+  const pane = container.querySelector('[data-pane]')!
+  pane.removeAttribute('data-pane-focused')
+  const sibling = document.createElement('section')
+  sibling.setAttribute('data-pane', 'note')
+  sibling.setAttribute('data-pane-focused', '')
+  container.append(sibling)
+  act(() => {
+    store.set(vimCodeEditingAtom, true)
+    store.set(vimModesAtom, {
+      t1: { nonce: 'doc-1', attachment: 'attach-1', revision: 1, mode: 'normal' },
+    })
+  })
+  await waitFor(() => expect(registration.adapter).not.toBeNull())
+  run.mockImplementation(async ({ paramsJson }: { paramsJson: string }) => ({
+    owner: { ...JSON.parse(paramsJson), origin: 'page', snapshot: 1, geometry: 0 },
+    targets: [{ id: 'continue', label: 'Continue', x: 20, y: 30 }],
+  }))
+  expect(await registration.adapter!.discover(55, new AbortController().signal)).toEqual([
+    { id: 'continue', label: 'Continue', x: 20, y: 30 },
+  ])
+  vi.restoreAllMocks()
+})
+
 test('a visibility transition expires an outstanding discovery across an A-B-A return', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     x: 0,

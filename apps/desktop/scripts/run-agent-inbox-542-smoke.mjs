@@ -12,9 +12,14 @@ import { build } from 'vite'
 if (
   process.argv[3] === 'native-codex' ||
   process.argv[3] === 'native-pi' ||
-  process.argv[3] === 'native-pi-fenced'
+  process.argv[3] === 'native-pi-fenced' ||
+  process.argv[3] === 'native-claude'
 ) {
-  const provider = process.argv[3].startsWith('native-pi') ? 'pi' : 'codex'
+  const provider = process.argv[3].startsWith('native-pi')
+    ? 'pi'
+    : process.argv[3] === 'native-claude'
+      ? 'claude'
+      : 'codex'
   const { runNativeAgentInbox } = await import('./run-agent-inbox-codex-native.mjs')
   const result = await runNativeAgentInbox(
     process.argv[2],

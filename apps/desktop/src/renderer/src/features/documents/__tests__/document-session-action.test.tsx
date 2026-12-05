@@ -83,7 +83,9 @@ beforeEach(() => {
     {
       info: { id: 'document-agent', label: 'Agent', default: true },
       documentSession: {
-        available: atom((get) => get(vaultSettingsAtom)?.settings.agentProvider === 'codex'),
+        available: atom((get) =>
+          ['claude', 'codex', 'pi'].includes(get(vaultSettingsAtom)?.settings.agentProvider ?? ''),
+        ),
         start: atom(null, (_get, _set, args: { path: string }) => start(args)),
         cleanup: atom(null, (_get, _set, args: { remote: string; id: string }) => cleanup(args)),
       },
@@ -136,56 +138,63 @@ function WorkspaceAgents() {
   return <AgentsView selection={selection} />
 }
 
-test('starting a document session selects its canonical session terminal in the workspace', async () => {
-  store.set(providersAtom, {
-    kind: 'ready',
-    providers: [
+test.each(['claude', 'codex', 'pi'])(
+  'starting a %s document session selects its canonical session terminal in the workspace',
+  async (provider) => {
+    store.set(vaultSettingsAtom, {
+      remote: 'syv/vault',
+      settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: provider, warnings: [] },
+    })
+    store.set(providersAtom, {
+      kind: 'ready',
+      providers: [
+        {
+          id: provider,
+          label: provider,
+          installed: true,
+          documentContext: true,
+          background: true,
+          jobs: true,
+          resumePicker: true,
+        },
+      ],
+    })
+    store.set(installedPluginsAtom, [
       {
-        id: 'codex',
-        label: 'Codex',
-        installed: true,
-        documentContext: true,
-        background: true,
-        jobs: true,
-        resumePicker: true,
+        info: { id: 'agent', label: 'Agent', builtIn: true, default: true },
+        documentSession: {
+          available: agentRenderer.documentSession!.available,
+          start: startDocumentSessionAtom,
+          cleanup: agentRenderer.documentSession!.cleanup,
+        },
       },
-    ],
-  })
-  store.set(installedPluginsAtom, [
-    {
-      info: { id: 'agent', label: 'Agent', builtIn: true, default: true },
-      documentSession: {
-        available: agentRenderer.documentSession!.available,
-        start: startDocumentSessionAtom,
-        cleanup: agentRenderer.documentSession!.cleanup,
-      },
-    },
-  ])
-  render(
-    <>
-      {header()}
-      <Provider store={store}>
-        <WorkspaceAgents />
-      </Provider>
-    </>,
-  )
-  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
-  act(() =>
-    agentRenderer.events!.sessions!(
-      {
-        remote: 'syv/vault',
-        payload: [{ id: 'p123456789abc', provider: 'codex', name: 'Plan', state: 'idle' }],
-      },
-      store,
-    ),
-  )
-  const terminal = await screen.findByTestId('session-terminal')
-  expect(terminal).toHaveAttribute('data-session-id', 'p123456789abc')
-  expect(terminal).toHaveAttribute('data-terminal-id', 'document-terminal')
-  expect(screen.queryByText(/start a session/i)).not.toBeInTheDocument()
-  const paired = activeEntry(store.get(shellWorkspaceAtom))
-  expect(paired && entryViews(paired)[0]).toBe(PATH)
-})
+    ])
+    render(
+      <>
+        {header()}
+        <Provider store={store}>
+          <WorkspaceAgents />
+        </Provider>
+      </>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+    act(() =>
+      agentRenderer.events!.sessions!(
+        {
+          remote: 'syv/vault',
+          payload: [{ id: 'p123456789abc', provider, name: 'Plan', state: 'idle' }],
+        },
+        store,
+      ),
+    )
+    const terminal = await screen.findByTestId('session-terminal')
+    expect(terminal).toHaveAttribute('data-session-id', 'p123456789abc')
+    expect(terminal).toHaveAttribute('data-terminal-id', 'document-terminal')
+    expect(screen.queryByText(/start a session/i)).not.toBeInTheDocument()
+    const paired = activeEntry(store.get(shellWorkspaceAtom))
+    expect(paired && entryViews(paired)[0]).toBe(PATH)
+  },
+)
 
 test('the compact accessible action starts the clicked document once and guards pending clicks', async () => {
   const pending = deferredResult()
@@ -316,21 +325,21 @@ test('cleanup retry keeps its origin vault when the active vault changes', async
   expect(start).toHaveBeenCalledOnce()
 })
 
-test('an unsupported default agent explains Codex on keyboard focus and never switches providers', async () => {
+test('an unsupported custom default explains availability on keyboard focus and never switches providers', async () => {
   store.set(vaultSettingsAtom, {
     remote: 'syv/vault',
-    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'claude', warnings: [] },
+    settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'custom', warnings: [] },
   })
   render(header())
   const action = screen.getByRole('button', { name: 'Start document session' })
   expect(action).toHaveAttribute('aria-disabled', 'true')
   act(() => action.focus())
   expect(action).toHaveFocus()
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(/require Codex/i)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(/default agent.*not support/i)
   await userEvent.keyboard('{Enter}')
   fireEvent.click(action)
   expect(start).not.toHaveBeenCalled()
-  expect(store.get(vaultSettingsAtom)?.settings.agentProvider).toBe('claude')
+  expect(store.get(vaultSettingsAtom)?.settings.agentProvider).toBe('custom')
 })
 
 test('locked and hidden documents cannot start a session', () => {
