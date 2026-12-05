@@ -105,12 +105,22 @@ export function createBrowserHintAdapter(
   }
   const onPageEvent = (event: PageHintEvent) => {
     if (
-      !alive() ||
       event.tab !== context.tab ||
       event.nonce !== context.nonce ||
       event.attachment !== context.attachment
     )
       return
+    if (!alive()) {
+      if (event.type === 'request') {
+        clearWire({
+          tab: context.tab,
+          nonce: context.nonce,
+          attachment: context.attachment,
+          request: event.request,
+        })
+      }
+      return
+    }
     wireRequest = Math.max(wireRequest, event.request)
     requestHighWater.set(requestScopeKey, wireRequest)
     if (event.type === 'request') {
