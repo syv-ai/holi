@@ -149,7 +149,9 @@ function SourceToggle({
 }
 
 type Load =
-  { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; text: string }
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; text: string; receipt?: string | null }
 
 /** True only when FileView will choose the core CodeMirror editor. */
 export function isCoreTextFilePath(path: string, claims: readonly PathClaim[]): boolean {
@@ -181,6 +183,7 @@ function FileLoading({ label }: { label: string }) {
 function TextEditor({
   path,
   text,
+  receipt,
   onSaved,
   onSaveState,
   vimEnabled,
@@ -193,6 +196,7 @@ function TextEditor({
 }: {
   path: string
   text: string
+  receipt?: string | null
   onSaved: (text: string) => void
   onSaveState: (state: SaveState) => void
   vimEnabled: boolean
@@ -221,6 +225,13 @@ function TextEditor({
   const [mdxOnly, setMdxOnly] = useState<MdxOnlySyntax | null>(() =>
     isMdxPath(path) ? mdxOnlySyntax(text) : null,
   )
+  useEffect(() => {
+    if (!visible || !receipt || !view || view.state.doc.toString() !== text) return
+    void trpc.subscriptions.acknowledgeDisplay
+      .mutate({ remote: remote!, path, receipt })
+      .catch(() => undefined)
+  }, [path, receipt, remote, text, view, visible])
+
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
@@ -528,11 +539,15 @@ function TextFileView({
     if (remote === null) return
     let live = true
     setLoad({ kind: 'loading' })
-    trpc.notes.read
+    trpc.subscriptions.readForDisplay
       .query({ remote, path })
-      .then((text) => {
+      .catch(() =>
+        trpc.notes.read.query({ remote, path }).then((text) => ({ text, receipt: null })),
+      )
+      .then((result) => {
         if (!live) return
-        setLoad({ kind: 'ready', text })
+        const { text, receipt } = result
+        setLoad({ kind: 'ready', text, receipt })
         setSourceRevision((revision) => revision + 1)
       })
       .catch(
@@ -624,6 +639,7 @@ function TextFileView({
           <TextEditor
             path={path}
             text={load.text}
+            receipt={load.receipt}
             onSaved={(text) => {
               // A read begun before this write cannot replace its durable result.
               writeGeneration.current++

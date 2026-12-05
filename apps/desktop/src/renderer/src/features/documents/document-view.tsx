@@ -186,7 +186,7 @@ const SIDEBAR_FITS = {
 
 type Load =
   | { kind: 'loading' }
-  | { kind: 'ready'; head: string; body: string; text: string }
+  | { kind: 'ready'; head: string; body: string; text: string; receipt?: string | null }
   | { kind: 'error'; message: string }
 
 export function DocumentView({
@@ -230,12 +230,15 @@ export function DocumentView({
     if (remote === null) return
     let live = true
     setLoad({ kind: 'loading' })
-    trpc.notes.read
+    trpc.subscriptions.readForDisplay
       .query({ remote, path })
-      .then((text) => {
+      .catch(() =>
+        trpc.notes.read.query({ remote, path }).then((text) => ({ text, receipt: null })),
+      )
+      .then((result) => {
         if (!live) return
-        const { head, body } = splitDocument(text)
-        setLoad({ kind: 'ready', head, body, text })
+        const { head, body } = splitDocument(result.text)
+        setLoad({ kind: 'ready', head, body, text: result.text, receipt: result.receipt })
       })
       .catch((err: unknown) => {
         if (live)
@@ -296,7 +299,7 @@ function DocumentEditor({
 }: {
   path: string
   remote: string
-  initial: { head: string; body: string; text: string }
+  initial: { head: string; body: string; text: string; receipt?: string | null }
   mtime: string | undefined
   refreshToken: string | undefined
   docs: readonly { path: string }[]
@@ -534,6 +537,14 @@ function DocumentEditor({
 
   editorRef.current = editor
   const editable = useRichTextSelector(editor, (current) => current?.isEditable ?? true)
+
+  useEffect(() => {
+    if (!visible || locked || !editor || !initial.receipt) return
+    if (editor.getMarkdown() !== initial.body) return
+    void trpc.subscriptions.acknowledgeDisplay
+      .mutate({ remote, path, receipt: initial.receipt })
+      .catch(() => undefined)
+  }, [editor, initial, locked, path, remote, visible])
 
   const {
     promptOpen,
