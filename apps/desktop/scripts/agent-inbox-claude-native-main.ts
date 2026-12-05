@@ -205,6 +205,7 @@ async function run() {
     try {
       assert.equal(event.sender, win!.webContents)
       assert.equal(event.senderFrame, win!.webContents.mainFrame)
+      if (!lease()) return
       const message = raw as {
         plugin: string
         remote: string
@@ -552,11 +553,31 @@ app.on('before-quit', (event) => {
 })
 runWork = run()
 void runWork
-  .catch((error: unknown) => {
+  .catch(async (error: unknown) => {
+    const terminalReplay: Array<{ id: string; output: string }> = []
+    if (context && lease()) {
+      for (const terminal of context.terminals.list()) {
+        const output = await context.terminals.attach(terminal.id, lease).catch(() => '')
+        terminalReplay.push({ id: terminal.id, output: output.slice(-32768) })
+      }
+    }
+    if (win && !win.isDestroyed()) {
+      try {
+        result.failureScreen = await win.webContents.executeJavaScript(
+          'document.body.innerText.slice(-32768)',
+        )
+        const capture = await win.webContents.capturePage()
+        if (!capture.isEmpty())
+          await writeFile(join(evidence, 'native-claude-failure.png'), capture.toPNG())
+      } catch (captureError) {
+        result.captureError = String(captureError)
+      }
+    }
     result = {
       ...result,
       ok: false,
       error: String(error).slice(0, 1000),
+      terminalReplay,
       context: context?.snapshot(),
     }
   })
