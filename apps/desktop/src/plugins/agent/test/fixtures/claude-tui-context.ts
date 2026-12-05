@@ -127,7 +127,12 @@ export async function createClaudeTuiContext({
           '../../../../../../../scripts/claude-native-model.mjs',
       ),
     } as Helpers)
-  const owner = { directory: null as string | null, removed: false, nativeDrained: false }
+  const owner: {
+    directory: string | null
+    removed: boolean
+    nativeDrained: boolean
+    diagnostics?: unknown
+  } = { directory: null, removed: false, nativeDrained: false }
   onOwned(owner)
   const directory = await realpath(await mkdtemp(join(root, 'claude-context-')))
   owner.directory = directory
@@ -231,6 +236,18 @@ export async function createClaudeTuiContext({
         } catch (error) {
           failures.push(error)
         }
+      }
+      owner.diagnostics = {
+        identities: [...identities],
+        terminalOwners: [...terminalOwners],
+        workers: [...workers],
+        native: native.map((entry) => ({
+          kind: entry.kind,
+          output: stripVTControlCharacters(entry.handle.output.toString()).slice(-8192),
+          exit: entry.handle.nativeExit,
+          failure: entry.handle.failure?.message,
+          receipt: entry.receipt,
+        })),
       }
       owner.nativeDrained =
         failures.length === 0 &&

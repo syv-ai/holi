@@ -55,8 +55,9 @@ export async function claudeNativeTuiProvenance(
       return { name, version: entry.version, resolved: entry.resolved, integrity: entry.integrity }
     })
     origin = {
-      verified: true,
-      method: 'npm HTTPS registry installation with lockfile SRI',
+      verified: false,
+      method:
+        'npm official HTTPS registry lock and SRI recorded; not independent registry attestation',
       lockfileSha256: digest(lockBytes),
       packages,
     }
