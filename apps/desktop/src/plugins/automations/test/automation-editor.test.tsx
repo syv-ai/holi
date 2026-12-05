@@ -4,7 +4,7 @@
  * outside the vault is refused before saving, and Save writes them with the
  * times. A run events started reads Event, with what started it.
  */
-import { render, screen, within } from '@/test/render'
+import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -14,6 +14,7 @@ import { draftOf } from '../renderer/automation-draft'
 import type { ScheduleSummary } from '../renderer/schedules-cap'
 
 const run = vi.hoisted(() => vi.fn())
+const status = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/trpc', () => ({
   trpc: { cap: { run: { mutate: (input: unknown) => run(input) } } },
 }))
@@ -39,21 +40,47 @@ const SUMMARY: ScheduleSummary = {
   ],
 }
 
+const accountA = { sub: 'account-a', email: 'ada@example.com', missingScopes: [] }
+const accountB = { sub: 'account-b', email: 'grace@example.com', missingScopes: [] }
+const foreignAccount = { sub: 'foreign', email: 'foreign@example.com', missingScopes: [] }
+
 beforeEach(() => {
   run.mockReset()
-  run.mockImplementation(async ({ name }: { name: string }) =>
-    name === 'holis.list' ? [] : name === 'schedules.save' ? SUMMARY : { ok: true },
-  )
+  status.mockReset().mockResolvedValue({
+    account: null,
+    currentSub: null,
+    defaultSub: null,
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [accountA, accountB],
+  })
+  run.mockImplementation(async ({ name, paramsJson }: { name: string; paramsJson?: string }) => {
+    if (name === 'holis.list') return []
+    if (name === 'google.status') return status()
+    if (name === 'schedules.save') return { ...SUMMARY, ...JSON.parse(paramsJson!).draft }
+    return { ok: true, fingerprint: 'saved-fingerprint' }
+  })
 })
 
-function setup() {
+function setup(summary = SUMMARY, active = false) {
   const store = createStore()
   store.set(activeRemoteAtom, 'syv/vault')
-  render(
+  const view = render(
     <Provider store={store}>
-      <AutomationEditor summary={SUMMARY} initial={{ ...draftOf(SUMMARY), active: false }} />
+      <AutomationEditor summary={summary} initial={{ ...draftOf(summary), active }} />
     </Provider>,
   )
+  return { store, ...view }
+}
+
+function savedDraft() {
+  return JSON.parse(run.mock.calls.find(([call]) => call.name === 'schedules.save')![0].paramsJson)
+    .draft
+}
+
+async function chooseAccount(user: ReturnType<typeof userEvent.setup>, email: string) {
+  await user.click(await screen.findByRole('combobox', { name: 'Watched Google account' }))
+  await user.click(await screen.findByRole('option', { name: email }))
 }
 
 test("a file's events show beside its times, and an added one saves with them", async () => {
@@ -89,6 +116,135 @@ test('a glob outside the vault is refused before saving', async () => {
   await user.type(field, '../out')
   expect(screen.getByText(/a glob inside the vault/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+test('choosing a nondefault mail account survives query edits and Save', async () => {
+  const user = userEvent.setup()
+  setup({ ...SUMMARY, on: [{ source: 'mail', account: undefined, query: 'from:' }] })
+  await chooseAccount(user, 'grace@example.com')
+  const query = screen.getByRole('textbox', { name: 'Gmail search' })
+  await user.clear(query)
+  await user.type(query, 'from:ada@example.com')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft().on).toEqual([
+    { source: 'mail', account: 'account-b', query: 'from:ada@example.com' },
+  ])
+})
+
+test('choosing a nondefault calendar account survives lead edits and Save', async () => {
+  const user = userEvent.setup()
+  setup({ ...SUMMARY, on: [{ source: 'calendar', account: undefined, before: 30 }] })
+  await chooseAccount(user, 'grace@example.com')
+  await user.click(screen.getByRole('combobox', { name: 'How long before' }))
+  await user.click(await screen.findByRole('option', { name: '1 h before' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft().on).toEqual([{ source: 'calendar', account: 'account-b', before: 60 }])
+})
+
+test('a saved account is shown on reopening the editor', async () => {
+  const user = userEvent.setup()
+  const summary = {
+    ...SUMMARY,
+    on: [{ source: 'mail' as const, account: 'account-b', query: 'is:unread' }],
+  }
+  setup(summary)
+  expect(await screen.findByRole('combobox', { name: 'Watched Google account' })).toHaveTextContent(
+    'grace@example.com',
+  )
+  expect(screen.getByRole('textbox', { name: 'Gmail search' })).toHaveValue('is:unread')
+})
+
+test('an account edit to an active automation approves its saved fingerprint', async () => {
+  const user = userEvent.setup()
+  setup(
+    { ...SUMMARY, status: 'on', on: [{ source: 'mail', account: 'account-a', query: 'from:' }] },
+    true,
+  )
+  await chooseAccount(user, 'grace@example.com')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' })),
+  )
+  const enable = run.mock.calls.find(([call]) => call.name === 'schedules.enable')![0]
+  expect(JSON.parse(enable.paramsJson)).toEqual({
+    schedule: SUMMARY.path,
+    fingerprint: 'saved-fingerprint',
+  })
+  expect(savedDraft().allow).toEqual([])
+})
+
+test('unavailable saved accounts stay editable and foreign accounts are not offered', async () => {
+  const user = userEvent.setup()
+  status.mockResolvedValue({
+    account: null,
+    currentSub: null,
+    defaultSub: null,
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [accountA, foreignAccount],
+  })
+  setup({ ...SUMMARY, on: [{ source: 'mail', account: 'legacy-account', query: 'from:' }] })
+  const picker = await screen.findByRole('combobox', { name: 'Watched Google account' })
+  expect(picker).toHaveTextContent('legacy-account')
+  await user.click(picker)
+  expect(screen.getByRole('option', { name: /legacy-account/ })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: 'foreign@example.com' })).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft().on[0].account).toBe('legacy-account')
+})
+
+test('account list errors can be retried', async () => {
+  const user = userEvent.setup()
+  status.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
+    account: null,
+    currentSub: null,
+    defaultSub: null,
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [accountA, accountB],
+  })
+  setup({ ...SUMMARY, on: [{ source: 'mail', query: 'from:' }] })
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(
+    await screen.findByRole('combobox', { name: 'Watched Google account' }),
+  ).toBeInTheDocument()
+})
+
+test('stale account responses do not replace the active vault list or update an unmounted editor', async () => {
+  const pending: ((value: unknown) => void)[] = []
+  status.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+  const { store, unmount } = setup({ ...SUMMARY, on: [{ source: 'mail', query: 'from:' }] })
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  await act(async () => {
+    store.set(activeRemoteAtom, 'other/vault')
+  })
+  await vi.waitFor(() => expect(pending).toHaveLength(2))
+  await act(async () => {
+    store.set(activeRemoteAtom, 'syv/vault')
+  })
+  await vi.waitFor(() => expect(pending).toHaveLength(3))
+  await act(async () => {
+    pending[0]!({ accounts: [{ sub: 'stale', email: 'stale@example.com', missingScopes: [] }] })
+    pending[1]!({ accounts: [{ sub: 'other', email: 'other@example.com', missingScopes: [] }] })
+    pending[2]!({ accounts: [accountB] })
+  })
+  expect(await screen.findByRole('combobox', { name: 'Watched Google account' })).toHaveTextContent(
+    'grace@example.com',
+  )
+  unmount()
+  await act(async () => {
+    pending[0]!({ accounts: [{ sub: 'late', email: 'late@example.com', missingScopes: [] }] })
+  })
 })
 
 test('a run events started reads Event, with its cause', async () => {
