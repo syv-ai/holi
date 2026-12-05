@@ -22,7 +22,7 @@ import { vimCodeEditingAtom } from '@/state/preferences'
 import { hostHintKeyAtom } from '@/state/shortcuts'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 
-const ASYNC_HINT_DEADLINE_MS = 120
+const ASYNC_HINT_DEADLINE_MS = 2_000
 const MAX_PENDING_HINT_KEYS = 8
 
 function withinDeadline<T>(promise: Promise<T>, fallback: T): Promise<T> {

@@ -15,7 +15,9 @@
         settled?(outcome: { ok: boolean; value?: unknown }): void
       }
     | undefined
+  let hintDiscoveryGate: typeof hintActivationGate
   const hintUiCalls: { name: string; params: any }[] = []
+  const hintUiFailures: { name: string; message: string }[] = []
   const hintSnapshots: any[] = []
   const hintPresentations: { params: any; result: unknown }[] = []
   ipcMain.handle('qa:trpc', async (event, op) => {
@@ -24,7 +26,12 @@
     const { remote, name, paramsJson } = op.input
     assert(name.startsWith('browser.'))
     assert(['A', 'B'].includes(remote))
-    const activationGate = name === 'browser.hints-activate' ? hintActivationGate : undefined
+    const activationGate =
+      name === 'browser.hints-activate'
+        ? hintActivationGate
+        : name === 'browser.hints-discover'
+          ? hintDiscoveryGate
+          : undefined
     try {
       if (name.startsWith('browser.hints-')) {
         hintUiCalls.push({ name, params: paramsJson ? JSON.parse(paramsJson) : undefined })
@@ -54,6 +61,7 @@
       activationGate?.settled?.({ ok: true, value: result.value })
       return { ok: true, data: result.value }
     } catch (error) {
+      if (name.startsWith('browser.hints-')) hintUiFailures.push({ name, message: String(error) })
       activationGate?.settled?.({ ok: false })
       return { ok: false, message: String(error) }
     }

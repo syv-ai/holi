@@ -1019,17 +1019,53 @@
             (item) =>
               item.result === true &&
               item.params.owner.request === snapshot.owner.request &&
-              item.params.owner.nonce === snapshot.owner.nonce,
+              item.params.owner.nonce === snapshot.owner.nonce &&
+              item.params.owner.tab === snapshot.owner.tab &&
+              item.params.owner.attachment === snapshot.owner.attachment &&
+              item.params.owner.origin === snapshot.owner.origin &&
+              item.params.owner.snapshot === snapshot.owner.snapshot &&
+              item.params.owner.geometry === snapshot.owner.geometry,
           )
         )
-      }, 'shared direct-child labels presented')
+      }, 'shared direct-child labels presented').catch((error) => {
+        try {
+          writeFileSync(
+            join(evidence, 'direct-child-hints-failure.json'),
+            JSON.stringify(
+              {
+                source: process.env.HOLI_553_SHA,
+                sourceHash: process.env.HOLI_553_SOURCE_HASH,
+                error: String(error),
+                previousSnapshot: previous,
+                snapshots: hintSnapshots.slice(-4),
+                presentations: hintPresentations.slice(-12),
+                calls: hintUiCalls.slice(-24),
+                failures: hintUiFailures.slice(-12),
+                events: sent.filter((event) => event.remote === 'A').slice(-24),
+                runtimeErrors,
+                checks: hintsChecks,
+              },
+              null,
+              2,
+            ),
+          )
+        } catch (diagnosticError) {
+          console.error('Could not save direct-child hint diagnostics', diagnosticError)
+        }
+        throw error
+      })
       const snapshot = hintSnapshots.at(-1)
       const shown = hintPresentations
         .filter(
           (item) =>
             item.result === true &&
             item.params.owner.request === snapshot.owner.request &&
-            item.params.owner.nonce === snapshot.owner.nonce,
+            item.params.owner.nonce === snapshot.owner.nonce &&
+            item.params.owner.tab === snapshot.owner.tab &&
+            item.params.owner.attachment === snapshot.owner.attachment &&
+            item.params.owner.origin === snapshot.owner.origin &&
+            item.params.owner.snapshot === snapshot.owner.snapshot &&
+            item.params.owner.geometry === snapshot.owner.geometry,
         )
         .at(-1)!
       return snapshot.targets
@@ -1352,6 +1388,68 @@
     await childPress('Escape')
     await until(async () => (await hostHintCount()) === 0, 'child Escape retires shared labels')
     hintMark('direct-oopif-origin-f-backspace-escape')
+    // Hold real UI discovery before it reaches any page world. The native
+    // originating child has captured f, but has no discovery owner yet.
+    let releaseDiscovery!: () => void
+    let discoveryEntered!: () => void
+    let discoverySettled!: (outcome: { ok: boolean; value?: unknown }) => void
+    const enteredDiscovery = new Promise<void>((resolve) => (discoveryEntered = resolve))
+    const settledDiscovery = new Promise<{ ok: boolean; value?: unknown }>(
+      (resolve) => (discoverySettled = resolve),
+    )
+    hintDiscoveryGate = {
+      wait: new Promise<void>((resolve) => (releaseDiscovery = resolve)),
+      entered: discoveryEntered,
+      settled: discoverySettled,
+    }
+    await crossA.executeJavaScript(
+      "window.qaOrdinaryKeys=[];document.addEventListener('keydown',e=>qaOrdinaryKeys.push({key:e.key,trusted:e.isTrusted}),true)",
+    )
+    try {
+      await childPress('f')
+      await enteredDiscovery
+      const scope = hintUiCalls.findLast((call) => call.name === 'browser.hints-discover')!.params
+      const clear = await ui(
+        'holi.trpc(' +
+          JSON.stringify({
+            path: 'cap.run',
+            input: { remote: 'A', name: 'browser.hints-clear', paramsJson: JSON.stringify(scope) },
+          }) +
+          ')',
+      )
+      assert.equal(clear.ok, true)
+      releaseDiscovery()
+      const stale = await settledDiscovery
+      assert.equal(stale.ok, true)
+      assert.equal(stale.value, null, 'cancelled discovery must not produce targets')
+      await until(
+        async () => (await hostHintCount()) === 0,
+        'cancelled child discovery has no host labels',
+      )
+      await childPress('x')
+      assert(
+        await crossA.executeJavaScript("qaOrdinaryKeys.some(e=>e.key==='x' && e.trusted)"),
+        'cancelled ownerless child capture must release ordinary native keys',
+      )
+    } finally {
+      hintDiscoveryGate = undefined
+      releaseDiscovery()
+    }
+    page.focus()
+    await crossA.executeJavaScript('document.body.focus()')
+    const recoveredRequest = hintSnapshots.at(-1)
+    await childPress('f')
+    labels = await labelsForChildren(recoveredRequest)
+    const recoveredTarget = labels.find((target: any) => target.label === 'Child cross-a')!
+    assert(recoveredTarget)
+    const recoveredClicks = await crossA.executeJavaScript('qaClicks.length')
+    for (const key of recoveredTarget.key) await childPress(key)
+    await until(
+      async () => (await crossA.executeJavaScript('qaClicks.length')) === recoveredClicks + 1,
+      'fresh child capture activates after early cancellation',
+    )
+    assert.equal(await crossA.executeJavaScript('qaClicks.at(-1).trusted'), true)
+    hintMark('direct-child-prediscovery-clear-releases-native-input-and-fresh-capture')
     for (const theme of ['light', 'dark'] as const) {
       await setActualTheme(theme)
       labels = await requestDirect()

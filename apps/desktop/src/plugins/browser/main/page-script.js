@@ -1220,6 +1220,14 @@
     poll() {
       return hintEvents.splice(0)
     },
+    cancelCapture(capture) {
+      if (!Number.isSafeInteger(capture) || hintPendingCapture !== capture) return false
+      hintPendingCapture = null
+      for (let index = hintEvents.length - 1; index >= 0; index--) {
+        if (hintEvents[index].capture === capture) hintEvents.splice(index, 1)
+      }
+      return true
+    },
     discover(owner, clip = null) {
       hintClip = null
       if (clip !== null) {

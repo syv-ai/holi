@@ -179,3 +179,25 @@ describe('owned process lifecycle', () => {
     )
   })
 })
+
+it.skipIf(process.platform !== 'win32')(
+  'cancellation stops the Windows descendant tree before its leader',
+  async () => {
+    const abort = new AbortController()
+    const processes = create(abort.signal)
+    const record = processes.start(process.execPath, [
+      '-e',
+      "const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' }); console.log('DESCENDANT_PID=' + child.pid); setInterval(() => {}, 1000)",
+    ])
+    const deadline = Date.now() + 5000
+    while (!record.output.includes('DESCENDANT_PID=') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    const pid = Number(record.output.match(/DESCENDANT_PID=(\d+)/)?.[1])
+    expect(pid).toBeGreaterThan(1)
+    abort.abort()
+    await processes.stopAll()
+    expect(() => process.kill(pid, 0)).toThrow()
+    expect(processes.remainingPids).toEqual([])
+  },
+  15000,
+)

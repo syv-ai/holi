@@ -396,7 +396,25 @@ async function run(): Promise<void> {
   await invoke('A', 'open', { tab: 'same', url: `${url}/a` })
   const initial = await invoke<PageRead>('A', 'read', { tab: 'same' })
   assert.match(initial.text, /Browser page owned by vault A/)
+  const geolocationPermission = await inPage<string>(
+    a,
+    `navigator.permissions.query({name:'geolocation'}).then(({state})=>state)`,
+  )
+  assert.equal(
+    geolocationPermission,
+    'denied',
+    'production browser session keeps permissions denied',
+  )
   mark('displayed-page-attached-with-loaded-content')
+  mark('production-browser-session-denies-geolocation-permission')
+  assert.deepEqual(
+    await inPage(
+      a,
+      '({ node: typeof process, require: typeof require, holi: typeof window.holi })',
+    ),
+    { node: 'undefined', require: 'undefined', holi: 'undefined' },
+  )
+  mark('production-browser-guest-has-no-node-preload-or-holi-bridge')
   const capture = async (
     view: WebContentsView['webContents'],
     name: string,
@@ -589,6 +607,49 @@ async function run(): Promise<void> {
       'one xtwo',
     )
     mark('native-child-vim-same-origin-frame-insert-report')
+    const childField =
+      "document.querySelector('iframe').contentDocument.querySelector('#child-field')"
+    a.webContents.undo()
+    await waitFor(
+      async () =>
+        (await inPage<string>(a, childField + '.value')) === 'one two' ? true : undefined,
+      'child native undo',
+    )
+    a.webContents.redo()
+    await waitFor(
+      async () =>
+        (await inPage<string>(a, childField + '.value')) === 'one xtwo' ? true : undefined,
+      'child native redo',
+    )
+    await a.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'ArrowLeft',
+      code: 'ArrowLeft',
+      windowsVirtualKeyCode: 37,
+      modifiers: 8,
+    })
+    await a.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'ArrowLeft',
+      code: 'ArrowLeft',
+      windowsVirtualKeyCode: 37,
+      modifiers: 8,
+    })
+    assert.deepEqual(
+      await inPage(
+        a,
+        '({ start: ' + childField + '.selectionStart, end: ' + childField + '.selectionEnd })',
+      ),
+      { start: 4, end: 5 },
+    )
+    await a.webContents.debugger.sendCommand('Input.imeSetComposition', {
+      text: '日本語',
+      selectionStart: 3,
+      selectionEnd: 3,
+    })
+    await a.webContents.debugger.sendCommand('Input.insertText', { text: '日本語' })
+    assert.equal(await inPage(a, childField + '.value'), 'one 日本語two')
+    mark('native-child-vim-selection-ime-and-undo-redo')
     await inPage(
       a,
       `document.querySelector('iframe').removeAttribute('srcdoc'); document.querySelector('iframe').src = ${JSON.stringify(`${url}/671-parent`)}`,

@@ -29,6 +29,7 @@ interface HoliPage {
       presentation?: HintPresentation,
     ): boolean
     clear(owner: HintOwner): boolean
+    cancelCapture(capture: number): boolean
     inspect(): { key: string; label: string }[]
     poll(): { type: string; capture?: number }[]
     activate(owner: HintOwner, id: string): { x: number; y: number; field: boolean } | null
@@ -1460,4 +1461,25 @@ test('Escape retires the page snapshot synchronously while preserving its exact 
     { type: 'key', key: 'Escape', owner },
     { type: 'revoke', owner },
   ])
+})
+
+test('cancelling a hint capture releases keys without retiring a newer capture', () => {
+  armHints()
+  document.body.tabIndex = 0
+  document.body.focus()
+  nativeKey('f')
+  const first = (holi().hints.poll() as { type: string; capture: number }[])[0]!.capture
+  expect(holi().hints.cancelCapture(first)).toBe(true)
+  expect(nativeKey('x').defaultPrevented).toBe(false)
+
+  nativeKey('f')
+  const second = (holi().hints.poll() as { type: string; capture: number }[])[0]!.capture
+  expect(second).toBeGreaterThan(first)
+  expect(holi().hints.cancelCapture(first)).toBe(false)
+  expect(nativeKey('a').defaultPrevented).toBe(true)
+  expect(holi().hints.poll()).toContainEqual(
+    expect.objectContaining({ type: 'key', capture: second }),
+  )
+  expect(holi().hints.cancelCapture(second)).toBe(true)
+  expect(nativeKey('x').defaultPrevented).toBe(false)
 })

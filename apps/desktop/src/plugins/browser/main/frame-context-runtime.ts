@@ -366,6 +366,11 @@ export function createFrameAddressingRuntime(
       } catch {
         // A malformed page-world payload has no effect.
       }
+    } else if (method === 'Page.frameResized') {
+      // A viewport can change and return before DOM geometry observers report it.
+      for (const binding of [...geometryBindings.values()])
+        if (binding.source.sessionId === session && isCurrentAddress(binding.state.address!))
+          binding.dirty()
     } else if (method === 'Page.frameDetached') {
       const frameId = params.frameId
       if (typeof frameId === 'string') {

@@ -513,6 +513,18 @@ jobs:
       - name: Run isolated native IPC sender smoke
         run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
 
+      - name: Install native acceptance media tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+
+      - name: Run strict native child-hint acceptance
+        run: |
+          command -v ffmpeg || { echo 'ffmpeg is required for strict native child-hint evidence' >&2; exit 1; }
+          command -v ffprobe || { echo 'ffprobe is required for strict native child-hint evidence' >&2; exit 1; }
+          HOLI_758_CHILD_HINTS=1 pnpm --filter @holi/desktop exec node scripts/run-browser-display-smoke.mjs "$RUNNER_TEMP/holi-525-evidence"
+
       - name: Upload native display evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -521,6 +533,7 @@ jobs:
           path: |
             ${{ runner.temp }}/holi-472-evidence/
             ${{ runner.temp }}/holi-506-evidence/
+            ${{ runner.temp }}/holi-525-evidence/
           if-no-files-found: error
 
   test:

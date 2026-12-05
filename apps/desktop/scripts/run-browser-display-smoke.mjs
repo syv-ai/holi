@@ -1,30 +1,14 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import { createOwnedProcesses } from './owned-processes.mjs'
 import { createRequire } from 'node:module'
-import { constants, readdirSync, rmSync } from 'node:fs'
+import { constants, readdirSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { build } from 'vite'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
+import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { externalizeDepsPlugin } from 'electron-vite'
-
-function killElectronTree(child, signal = 'SIGTERM') {
-  if (!child?.pid) return
-  try {
-    if (process.platform === 'win32') {
-      spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' })
-    } else {
-      process.kill(-child.pid, signal)
-    }
-  } catch (error) {
-    if (error?.code !== 'ESRCH') throw error
-  }
-}
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const evidence = resolve(
@@ -39,6 +23,28 @@ const childVimAcceptance = process.env.HOLI_671_CHILD_VIM === '1' || childHintsA
 const hintsAcceptance = process.env.HOLI_524_HINTS === '1' || childHintsAcceptance
 const toolbarAcceptance = !appHintsOnly && (process.env.HOLI_553_UI === '1' || hintsAcceptance)
 const recordingPath = join(evidence, 'interaction.mp4')
+const abortController = new AbortController()
+const ownedProcesses = createOwnedProcesses({
+  signal: abortController.signal,
+  onChange: (pids) => console.log('browser display owned processes:', JSON.stringify(pids)),
+})
+let cancellationSignal
+const onSignal = (signal) => {
+  cancellationSignal ??= signal
+  abortController.abort()
+}
+process.on('SIGINT', onSignal.bind(null, 'SIGINT'))
+process.on('SIGTERM', onSignal.bind(null, 'SIGTERM'))
+const ensureActive = () => {
+  if (abortController.signal.aborted) throw new Error(`received ${cancellationSignal}`)
+}
+const runExternal = (command, args, options = {}) =>
+  ownedProcesses.run(command, args, {
+    ...options,
+    signal: abortController.signal,
+    timeoutMs: options.timeoutMs ?? 60_000,
+    label: command,
+  })
 await mkdir(evidence, { recursive: true })
 assert.equal(
   readdirSync(evidence).length,
@@ -46,184 +52,26 @@ assert.equal(
   `native smoke evidence directory must be fresh: ${evidence}`,
 )
 const root = await mkdtemp(join(tmpdir(), 'holi-523-smoke-'))
-process.once('exit', () => rmSync(root, { recursive: true, force: true }))
 const ownedAppName = `HoliSmoke-app-hints-${process.pid}-${randomUUID()}.app`
 const ownedApp = join(root, ownedAppName)
 let child
 let closed
 let log = ''
+let failure
 try {
+  ensureActive()
   if (appHintVideo) {
     for (const executable of ['ffmpeg', 'ffprobe'])
-      execFileSync(executable, ['-version'], { timeout: 10_000, stdio: 'pipe' })
+      await runExternal(executable, ['-version'], { timeoutMs: 10_000 })
   }
   const fixtureRoot = join(root, 'app-frame-renderer')
-  await mkdir(fixtureRoot, { recursive: true })
-  const reactPlugin = react()
-  await build({
-    configFile: false,
-    root: desktop,
-    base: './',
-    resolve: {
-      alias: [
-        {
-          find: '@/plugin-api',
-          replacement: join(desktop, 'scripts/app-frame-renderer-fixture-api.ts'),
-        },
-        { find: '@', replacement: join(desktop, 'src/renderer/src') },
-        { find: 'react-dom', replacement: join(desktop, 'node_modules/react-dom') },
-        { find: 'react', replacement: join(desktop, 'node_modules/react') },
-      ],
-      dedupe: ['react', 'react-dom', 'jotai'],
-    },
-    plugins: [reactPlugin, tailwindcss()],
-    define: { process: JSON.stringify({ env: { NODE_ENV: 'development' } }) },
-    build: {
-      outDir: join(fixtureRoot, 'dist'),
-      emptyOutDir: true,
-      lib: {
-        entry: join(desktop, 'scripts/app-frame-renderer-fixture.tsx'),
-        name: 'HoliAppFrameFixture',
-        formats: ['iife'],
-        fileName: () => 'fixture.js',
-        cssFileName: 'fixture',
-      },
-    },
-  })
-  await writeFile(
-    join(fixtureRoot, 'index.html'),
-    '<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="dist/fixture.css"></head><body><div id="root"></div><script src="dist/fixture.js"></script></body></html>',
+  console.log('browser display build started')
+  await runExternal(
+    process.execPath,
+    [join(desktop, 'scripts/browser-display-smoke-build.mjs'), root, evidence],
+    { timeoutMs: 120_000 },
   )
-  await build({
-    configFile: false,
-    root: desktop,
-    build: {
-      ssr: true,
-      target: 'node24',
-      outDir: root,
-      emptyOutDir: false,
-      rollupOptions: {
-        input: join(desktop, 'src/preload/index.ts'),
-        external: ['electron'],
-        output: { format: 'cjs', entryFileNames: 'production-preload.cjs' },
-      },
-    },
-  })
-  await rm(join(evidence, 'frames'), { recursive: true, force: true })
-  await rm(join(evidence, 'hints-frames'), { recursive: true, force: true })
-  for (const name of [
-    'result.json',
-    'electron-smoke.log',
-    'browser-before.png',
-    'shell-before.png',
-    'browser-after.png',
-    'vault-app-a.png',
-    'vault-app-b.png',
-    'app-frame-read-a.png',
-    'app-frame-read-b.png',
-    'app-hints-light.png',
-    'app-hints-dark.png',
-    'browser-dark.png',
-    'recording.json',
-    'rich-affinity.json',
-    'multiline-native-interactions.json',
-    'multiline-light.png',
-    'multiline-dark.png',
-    'ui-light.png',
-    'ui-dark.png',
-    'interaction.mp4',
-    'app-hints-interaction.mp4',
-    'app-hints-recording.json',
-    'hints-result.json',
-    'hints-page-light.png',
-    'hints-page-dark.png',
-    'child-hints-light.png',
-    'child-hints-dark.png',
-    'child-hints.json',
-    'hints-shell-light.png',
-    'hints-shell-dark.png',
-    'hints-interaction.mp4',
-  ])
-    await rm(join(evidence, name), { force: true })
-  await build({
-    configFile: false,
-    base: './',
-    root: fixture,
-    resolve: {
-      alias: { '@': join(desktop, 'src/renderer/src') },
-      dedupe: ['react', 'react-dom', 'jotai'],
-    },
-    esbuild: { jsx: 'automatic' },
-    plugins: [
-      (
-        await import(
-          pathToFileURL(createRequire(join(desktop, 'package.json')).resolve('@tailwindcss/vite'))
-        )
-      ).default(),
-    ],
-    build: { outDir: join(root, 'renderer'), emptyOutDir: true, minify: false },
-  })
-  const source = join(desktop, 'scripts/browser-display-smoke.ts')
-  const toolbarSequence = readFileSync(join(fixture, 'toolbar-sequence.ts'), 'utf8')
-  const hintsSequence = readFileSync(join(fixture, 'hints-sequence.ts'), 'utf8')
-  const sequence = hintsAcceptance
-    ? toolbarSequence.replace(
-        "  await pref(true)\n  await badge('insert')\n",
-        `  await pref(true)\n  await badge('insert')\n${hintsSequence}\n`,
-      )
-    : toolbarSequence
-  if (hintsAcceptance)
-    assert.notEqual(sequence, toolbarSequence, 'hints must run before toolbar actions')
-  await build({
-    configFile: false,
-    root: desktop,
-    plugins: [
-      externalizeDepsPlugin({ exclude: ['@holi/shared'] }),
-      {
-        name: 'browser-display-toolbar-acceptance',
-        enforce: 'pre',
-        transform(code, id) {
-          if (id !== source) return null
-          const imports = code.replace(
-            "import { app, BrowserWindow, session, type WebContentsView } from 'electron'",
-            "import { app, BrowserWindow, session, ipcMain, nativeImage, type WebContentsView } from 'electron'",
-          )
-          const mutableWindow = imports.replace(
-            'webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }',
-            'webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: process.env.HOLI_553_PRELOAD }',
-          )
-          const forwarding = mutableWindow.replace(
-            'sent.push(event)\n      },',
-            "sent.push(event)\n        if (!win.webContents.isDestroyed()) win.webContents.send('qa:event', event)\n      },",
-          )
-          return forwarding.replace(
-            '  assert.equal(listeners.size, 0)',
-            () =>
-              `${toolbarAcceptance || hintsAcceptance ? sequence : ''}\n  assert.equal(listeners.size, 0)`,
-          )
-        },
-      },
-    ],
-    build: {
-      ssr: true,
-      target: 'node24',
-      outDir: root,
-      emptyOutDir: false,
-      rollupOptions: {
-        input: source,
-        external: ['electron'],
-        output: {
-          format: 'cjs',
-          entryFileNames: 'main.cjs',
-          banner: `module.paths.unshift(${JSON.stringify(join(desktop, 'node_modules'))});`,
-        },
-      },
-    },
-  })
-  await writeFile(
-    join(root, 'package.json'),
-    JSON.stringify({ name: 'holi-browser-display-qa-523', main: 'main.cjs' }),
-  )
+  ensureActive()
   const electron = createRequire(import.meta.url)('electron')
   let launchBinary = electron
   if (process.platform === 'darwin') {
@@ -245,13 +93,13 @@ try {
     })
     const infoPlist = join(ownedApp, 'Contents', 'Info.plist')
     const bundleIdentifier = `com.holi.smoke.app-hints.${process.pid}.${randomUUID()}`
-    execFileSync(
+    await runExternal(
       '/usr/libexec/PlistBuddy',
       ['-c', `Set :CFBundleIdentifier ${bundleIdentifier}`, infoPlist],
-      { timeout: 10_000 },
+      { timeoutMs: 10_000 },
     )
-    execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', ownedApp], {
-      timeout: 30_000,
+    await runExternal('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', ownedApp], {
+      timeoutMs: 30_000,
     })
     launchBinary = join(ownedApp, 'Contents', 'MacOS', 'Electron')
   }
@@ -322,6 +170,7 @@ try {
           'apps/desktop/scripts/browser-display-fixture/toolbar-sequence.ts',
           'apps/desktop/scripts/browser-display-fixture/hints-sequence.ts',
           'apps/desktop/scripts/run-browser-display-smoke.mjs',
+          'apps/desktop/scripts/browser-display-smoke-build.mjs',
         ]
           .map((path) => `${path}\0${readFileSync(join(desktop, '..', '..', path))}`)
           .join('\0'),
@@ -329,16 +178,13 @@ try {
       .digest('hex'),
   }
   delete env.ELECTRON_RUN_AS_NODE
-  const launch = spawn(
+  ensureActive()
+  const launch = ownedProcesses.start(
     launchBinary,
     [...(childVimAcceptance ? ['--site-per-process'] : []), root],
-    {
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
-    },
+    { env },
   )
-  child = launch
+  child = launch.child
   child.stdout.on('data', (chunk) => {
     log += chunk
     process.stdout.write(chunk)
@@ -349,20 +195,21 @@ try {
   })
   let timeout
   let code
-  closed = new Promise((resolve, reject) => {
-    child.once('error', reject)
-    child.once('close', resolve)
+  closed = launch.exited
+  const abortWait = new Promise((_, reject) => {
+    const abort = () => reject(new Error('Electron smoke cancelled'))
+    if (abortController.signal.aborted) abort()
+    else abortController.signal.addEventListener('abort', abort, { once: true })
   })
   try {
-    code = await Promise.race([
+    const exit = await Promise.race([
       closed,
+      abortWait,
       new Promise((_, reject) => {
-        timeout = setTimeout(() => {
-          killElectronTree(child)
-          reject(new Error('Electron smoke timed out'))
-        }, 150_000)
+        timeout = setTimeout(() => reject(new Error('Electron smoke timed out')), 150_000)
       }),
     ])
+    code = exit.code
   } finally {
     clearTimeout(timeout)
   }
@@ -596,7 +443,7 @@ try {
           `missing child hint screenshot: ${name}`,
         )
     }
-    const hintVideo = spawnSync(
+    const hintVideo = await runExternal(
       'ffmpeg',
       [
         '-y',
@@ -604,6 +451,8 @@ try {
         '8',
         '-i',
         join(evidence, 'hints-frames/%05d.png'),
+        '-vf',
+        'pad=ceil(iw/2)*2:ceil(ih/2)*2',
         '-c:v',
         'libx264',
         '-pix_fmt',
@@ -612,9 +461,9 @@ try {
         '+faststart',
         join(evidence, 'hints-interaction.mp4'),
       ],
-      { encoding: 'utf8', timeout: 60_000 },
+      { timeoutMs: 60_000 },
     )
-    assert.equal(hintVideo.status, 0, `hints video encoding failed: ${hintVideo.stderr}`)
+    assert.equal(hintVideo.code, 0, `hints video encoding failed: ${hintVideo.output}`)
     assert((await stat(join(evidence, 'hints-interaction.mp4'))).size > 0)
     for (const name of hints.evidence)
       assert((await stat(join(evidence, name))).size > 0, `missing hints evidence: ${name}`)
@@ -693,7 +542,7 @@ try {
     assert(recording.frames >= 80 && recording.frames <= 900, 'implausible owned frame count')
     assert(recording.elapsedMs >= 10_000 && recording.elapsedMs <= 90_000)
     const videoPath = join(evidence, 'app-hints-interaction.mp4')
-    const video = spawnSync(
+    const video = await runExternal(
       'ffmpeg',
       [
         '-y',
@@ -715,28 +564,30 @@ try {
         '+faststart',
         videoPath,
       ],
-      { encoding: 'utf8', timeout: 60_000 },
+      { timeoutMs: 60_000 },
     )
-    assert.equal(video.status, 0, `owned video encoding failed: ${video.error ?? video.stderr}`)
+    assert.equal(video.code, 0, `owned video encoding failed: ${video.error ?? video.output}`)
     const size = (await stat(videoPath)).size
     assert(size > 0 && size <= 10 * 1024 * 1024, 'owned video must fit the 10 MB attachment limit')
     const probe = JSON.parse(
-      execFileSync(
-        'ffprobe',
-        [
-          '-v',
-          'error',
-          '-select_streams',
-          'v:0',
-          '-count_frames',
-          '-show_entries',
-          'stream=width,height,nb_read_frames,duration:format=duration',
-          '-of',
-          'json',
-          videoPath,
-        ],
-        { encoding: 'utf8', timeout: 10_000 },
-      ),
+      (
+        await runExternal(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-select_streams',
+            'v:0',
+            '-count_frames',
+            '-show_entries',
+            'stream=width,height,nb_read_frames,duration:format=duration',
+            '-of',
+            'json',
+            videoPath,
+          ],
+          { timeoutMs: 10_000 },
+        )
+      ).output,
     )
     const stream = probe.streams[0]
     assert(stream && Number(stream.nb_read_frames) >= recording.frames)
@@ -768,7 +619,7 @@ try {
       'missing native input recording',
     )
     const fps = recording.frames / (recording.elapsedMs / 1000)
-    const video = spawnSync(
+    const video = await runExternal(
       'ffmpeg',
       [
         '-y',
@@ -786,43 +637,61 @@ try {
         '+faststart',
         recordingPath,
       ],
-      { encoding: 'utf8', timeout: 60_000 },
+      { timeoutMs: 60_000 },
     )
-    assert.equal(video.status, 0, `video encoding failed: ${video.stderr}`)
+    assert.equal(video.code, 0, `video encoding failed: ${video.output}`)
     assert((await stat(recordingPath)).size > 0, 'video artifact is empty')
   }
+} catch (error) {
+  failure = error
 } finally {
-  if (child && child.exitCode === null) {
-    killElectronTree(child, 'SIGTERM')
-    const exited = await Promise.race([
-      closed.then(
-        () => true,
-        () => true,
-      ),
-      new Promise((resolve) => setTimeout(() => resolve(false), 5_000)),
-    ])
-    if (!exited) {
-      killElectronTree(child, 'SIGKILL')
-      await closed.catch(() => {})
+  const cleanupFailures = []
+  const attempt = async (label, work) => {
+    try {
+      await work()
+    } catch (error) {
+      cleanupFailures.push(label + ': ' + error.message)
     }
   }
-  try {
-    await writeFile(join(evidence, 'electron-smoke.log'), log)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-    await writeFile(
-      join(evidence, 'cleanup.json'),
-      JSON.stringify(
-        {
-          runtimeRemoved: true,
-          ownedAppRemoved: true,
-          root,
-          ownedApp,
-          launcherPid: child?.pid ?? null,
+  await attempt('owned process shutdown', () => ownedProcesses.stopAll())
+  await attempt('log receipt', () => writeFile(join(evidence, 'electron-smoke.log'), log))
+  let runtimeRemoved = false
+  let ownedAppRemoved = false
+  if (ownedProcesses.size === 0) {
+    await attempt('runtime removal', async () => {
+      await rm(root, { recursive: true, force: true })
+      runtimeRemoved = true
+    })
+    await attempt('owned app check', async () => {
+      ownedAppRemoved = await stat(ownedApp).then(
+        () => false,
+        (error) => {
+          if (error.code === 'ENOENT') return true
+          throw error
         },
-        null,
-        2,
-      ),
-    )
+      )
+    })
+  }
+  await writeFile(
+    join(evidence, 'cleanup.json'),
+    JSON.stringify(
+      {
+        runtimeRemoved,
+        ownedAppRemoved,
+        root,
+        ownedApp,
+        launcherPid: child?.pid ?? null,
+        cancellationSignal: cancellationSignal ?? null,
+        failures: cleanupFailures,
+        remainingPids: ownedProcesses.remainingPids,
+      },
+      null,
+      2,
+    ),
+  )
+  if (cleanupFailures.length) {
+    const cleanupError = new Error('cleanup failed: ' + cleanupFailures.join('; '))
+    failure = failure ? new AggregateError([failure, cleanupError], failure.message) : cleanupError
   }
 }
+if (failure) throw failure
