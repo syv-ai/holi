@@ -28,7 +28,8 @@ import type { ConversationStart } from '@/state/plugin-types'
 import { pendingHeadingAtom } from '@/state/open-document'
 import { vaultSettingsAtom } from '@/state/settings'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
-import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
+import { activeRemoteAtom, snapshotAtom, historyEpochsAtom } from '@/state/vaults'
+import { sessionAtom } from '@/state/session'
 import { forgetAgentLabelsAtom } from '@/state/document-runs'
 import { duplicateBlock, selectionBlockTarget } from '../rich-text/rich-text-block-actions'
 import { addCodeCaption, addImageCaption, focusCodeCaption } from '../rich-text/document-figure'
@@ -51,6 +52,8 @@ document.elementFromPoint ??= () => null
 const files = new Map<string, string>()
 let readOverride: (() => Promise<string>) | null = null
 const write = vi.fn()
+const readForDisplay = vi.fn()
+const acknowledgeDisplay = vi.fn()
 const cap = vi.fn()
 const providers = vi.fn()
 
@@ -79,6 +82,10 @@ vi.mock('@/lib/mermaid-renderer', () => ({ renderMermaid }))
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    subscriptions: {
+      readForDisplay: { query: () => readForDisplay() },
+      acknowledgeDisplay: { mutate: (input: unknown) => acknowledgeDisplay(input) },
+    },
     notes: {
       read: {
         query: ({ path }: { path: string }) => {
@@ -192,6 +199,8 @@ let store: ReturnType<typeof createStore>
 
 beforeEach(() => {
   files.clear()
+  readForDisplay.mockReset().mockResolvedValue({ text: '', receipt: null })
+  acknowledgeDisplay.mockReset().mockResolvedValue({})
   readOverride = null
   renderMermaid.mockReset().mockImplementation(async (source: string) => renderedMermaid(source))
   write.mockReset()
@@ -3115,5 +3124,89 @@ test('a late stopped launch cannot clear or contaminate a retried batch', async 
   await act(async () => newLaunch.resolve({ ok: true, sessionId: 'newbatch123' }))
   await waitFor(() =>
     expect(screen.queryByRole('textbox', { name: 'Request for target 1' })).toBeNull(),
+  )
+})
+
+test('a displayed note acknowledges installed text, not a dirty skipped reload', async () => {
+  store.set(sessionAtom, { login: 'reader' })
+  readForDisplay.mockResolvedValue({ text: '# Plan\n', receipt: 'initial' })
+  open('# Plan\n')
+  const box = await editorBox()
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith({
+      remote: 'syv/vault',
+      path: PATH,
+      receipt: 'initial',
+    }),
+  )
+  const editor = (box as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, 'unsaved local draft'))
+  acknowledgeDisplay.mockClear()
+  files.set(PATH, '# Remote arrival\n')
+  readForDisplay.mockResolvedValue({ text: '# Remote arrival\n', receipt: 'uninstalled' })
+  act(() => {
+    store.set(historyEpochsAtom, { all: 1, byPath: {} })
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      docs: [{ path: PATH, kind: 'note', updatedAt: '2026-10-24T10:00:00Z' }],
+    } as never)
+  })
+  await act(async () => {})
+  expect(box).toHaveTextContent('unsaved local draft')
+  expect(box).not.toHaveTextContent('Remote arrival')
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+})
+
+test('hidden and frozen notes wait for a fresh visible unlocked display', async () => {
+  store.set(sessionAtom, { login: 'reader' })
+  readForDisplay.mockResolvedValue({ text: '# Plan\n', receipt: 'shown' })
+  files.set(PATH, '# Plan\n')
+  const draw = (visible: boolean) => (
+    <Provider store={store}>
+      <DocumentView path={PATH} visible={visible} onOpen={() => undefined} />
+    </Provider>
+  )
+  const view = render(draw(false))
+  const box = await editorBox()
+  await act(async () => {})
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+  view.rerender(draw(true))
+  await waitFor(() => expect(acknowledgeDisplay).toHaveBeenCalled())
+  acknowledgeDisplay.mockClear()
+  let release!: () => void
+  act(() => {
+    release = freezeBuffers()
+  })
+  act(() => store.set(historyEpochsAtom, { all: 1, byPath: {} }))
+  await act(async () => {})
+  expect(box).toHaveAttribute('contenteditable', 'false')
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+  act(() => release())
+  await waitFor(() => expect(acknowledgeDisplay).toHaveBeenCalled())
+})
+
+test('matching body text cannot acknowledge metadata that was not installed', async () => {
+  store.set(sessionAtom, { login: 'reader' })
+  const first = '---\nteam: first\n---\n\n# Plan\n'
+  const next = '---\nteam: second\n---\n\n# Plan\n'
+  readForDisplay.mockResolvedValue({ text: next, receipt: 'metadata-revision' })
+  open(first)
+  await editorBox()
+  await userEvent.click(screen.getByRole('button', { name: 'Properties' }))
+  expect(await screen.findByRole('button', { name: 'team: first' })).toBeVisible()
+  await act(async () => {})
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+  files.set(PATH, next)
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      docs: [{ path: PATH, kind: 'note', updatedAt: '2026-10-24T10:00:00Z' }],
+    } as never),
+  )
+  expect(await screen.findByRole('button', { name: 'team: second' })).toBeVisible()
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith(
+      expect.objectContaining({ receipt: 'metadata-revision' }),
+    ),
   )
 })

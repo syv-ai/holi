@@ -35,6 +35,7 @@ import { plainTextExtensions } from '@/editor/extensions'
 import { languageIdForPath, syntaxValid } from '@/editor/languages'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { trpc } from '@/lib/trpc'
+import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
 import { vaultAssetUrl } from '@/lib/vault-asset'
 import { sawText } from '@/state/doc-changes'
 import { editorSelectionAtom } from '@/state/ui-report'
@@ -221,6 +222,19 @@ function TextEditor({
   const [mdxOnly, setMdxOnly] = useState<MdxOnlySyntax | null>(() =>
     isMdxPath(path) ? mdxOnlySyntax(text) : null,
   )
+  const [displayVersion, setDisplayVersion] = useState(0)
+  const frozenRef = useRef(false)
+  useDisplayedRevision({
+    remote,
+    path,
+    displayed: visible && view !== null,
+    version: displayVersion,
+    matches: (captured) =>
+      !frozenRef.current &&
+      viewRef.current !== null &&
+      viewRef.current.state.doc.toString() === captured,
+  })
+
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
@@ -300,7 +314,7 @@ function TextEditor({
     leaveWriter.current = save
 
     const editable = new Compartment()
-    const frozen = { current: false }
+    const frozen = frozenRef
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
@@ -339,6 +353,7 @@ function TextEditor({
               if (focusState.current) publishCurrentSelection(update.view)
             }
             if (!update.docChanged) return
+            setDisplayVersion((version) => version + 1)
             const source = update.state.doc.toString()
             mdxSourceChanged(update.view, source)
             if (isMdxPath(path)) setMdxOnly(mdxOnlySyntax(source))
@@ -372,6 +387,7 @@ function TextEditor({
       () => save(view),
       (value) => {
         frozen.current = value
+        setDisplayVersion((version) => version + 1)
         view.dispatch({
           effects: editable.reconfigure([
             EditorState.readOnly.of(value),
@@ -523,6 +539,7 @@ function TextFileView({
   }, [])
   const writeGeneration = useRef(0)
   const observedFile = useRef({ remote, path, mtime, refreshToken })
+  const reloadOutstanding = useRef(false)
 
   useEffect(() => {
     if (remote === null) return
@@ -553,16 +570,19 @@ function TextFileView({
   const ready = load.kind === 'ready'
   useEffect(() => {
     const previous = observedFile.current
-    observedFile.current = { remote, path, mtime, refreshToken }
     if (
       !ready ||
+      !visible ||
       remote === null ||
       mtime === undefined ||
       (previous.remote === remote &&
         previous.path === path &&
-        previous.refreshToken === refreshToken)
+        previous.refreshToken === refreshToken &&
+        !reloadOutstanding.current)
     )
       return
+    observedFile.current = { remote, path, mtime, refreshToken }
+    reloadOutstanding.current = true
     let live = true
     const generation = writeGeneration.current
     trpc.notes.read
@@ -572,6 +592,7 @@ function TextFileView({
           live &&
           generation === writeGeneration.current &&
           (() => {
+            reloadOutstanding.current = false
             setLoad((current) =>
               current.kind === 'ready' && current.text === text ? current : { kind: 'ready', text },
             )
@@ -584,7 +605,7 @@ function TextFileView({
     }
     // Read again when the file version moves, not when the load lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, remote, path])
+  }, [refreshToken, remote, path, visible])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -693,6 +714,7 @@ export function FileView({
   focused?: boolean
 }) {
   const claims = useAtomValue(claimsAtom)
+  const remote = useAtomValue(activeRemoteAtom)
   const isMdxSource = isMdxPath(path)
   const Claimed = isMdxSource
     ? undefined
@@ -700,9 +722,11 @@ export function FileView({
   if (Claimed !== undefined) return <Claimed path={path} visible={visible} focused={focused} />
 
   if (isMdxSource)
-    return <TextFileView key={path} path={path} visible={visible} focused={focused} />
+    return (
+      <TextFileView key={remote + ':' + path} path={path} visible={visible} focused={focused} />
+    )
   const kind = fileKind(path)
   if (kind === 'image') return <ImageFileView key={path} path={path} />
   if (kind === 'doc' || kind === 'pdf') return <UnviewableFile path={path} />
-  return <TextFileView key={path} path={path} visible={visible} focused={focused} />
+  return <TextFileView key={remote + ':' + path} path={path} visible={visible} focused={focused} />
 }

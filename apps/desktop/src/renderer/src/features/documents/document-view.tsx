@@ -73,6 +73,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useVimField } from '@/hooks/use-vim-field'
+import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { cn } from '@/lib/cn'
@@ -185,9 +186,9 @@ const SIDEBAR_FITS = {
 } as const
 
 type Load =
-  | { kind: 'loading' }
-  | { kind: 'ready'; head: string; body: string; text: string }
-  | { kind: 'error'; message: string }
+  | { kind: 'loading'; identity: string }
+  | { kind: 'ready'; identity: string; head: string; body: string; text: string }
+  | { kind: 'error'; identity: string; message: string }
 
 export function DocumentView({
   path,
@@ -223,33 +224,37 @@ export function DocumentView({
   const refreshToken = docMeta
     ? fileRefreshToken(docMeta)
     : (fileRefreshToken(scratchMeta) ?? mtime)
-  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+  const identity = `${remote ?? ''}:${path}`
+  const [load, setLoad] = useState<Load>({ kind: 'loading', identity })
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (remote === null) return
     let live = true
-    setLoad({ kind: 'loading' })
+    setLoad({ kind: 'loading', identity })
     trpc.notes.read
       .query({ remote, path })
       .then((text) => {
         if (!live) return
         const { head, body } = splitDocument(text)
-        setLoad({ kind: 'ready', head, body, text })
+        setLoad({ kind: 'ready', identity, head, body, text })
       })
       .catch((err: unknown) => {
         if (live)
           setLoad({
             kind: 'error',
+            identity,
             message: err instanceof Error ? err.message : String(err),
           })
       })
     return () => {
       live = false
     }
-  }, [remote, path, attempt])
+  }, [remote, path, attempt, identity])
 
-  if (load.kind === 'loading') return <DocumentSkeleton />
+  // Effects run after paint. Do not briefly mount the previous path's ready
+  // buffer while the request for a newly selected document is starting.
+  if (load.identity !== identity || load.kind === 'loading') return <DocumentSkeleton />
   if (load.kind === 'error' || remote === null)
     return (
       <ErrorState
@@ -308,6 +313,7 @@ function DocumentEditor({
   focused: boolean
 }) {
   const activity = useEditorActivity()
+  const [displayVersion, setDisplayVersion] = useState(0)
   const agent = useDocumentAgent(path, focused)
   const agentLabel = useAgentLabel(useAtomValue(agentProviderSettingAtom)) ?? 'AI'
   const agentLabelRef = useRef(agentLabel)
@@ -510,6 +516,7 @@ function DocumentEditor({
         },
       },
       onTransaction: ({ transaction }) => {
+        if (transaction.docChanged) setDisplayVersion((version) => version + 1)
         if (transaction.docChanged)
           mapTargetsRef.current(
             transaction.mapping,
@@ -534,6 +541,27 @@ function DocumentEditor({
 
   editorRef.current = editor
   const editable = useRichTextSelector(editor, (current) => current?.isEditable ?? true)
+
+  useDisplayedRevision({
+    remote,
+    path,
+    displayed: visible && !locked && !upgradePending && editable && editor !== null,
+    version: `${displayVersion}:${headText}`,
+    matches: (text) => {
+      if (
+        !editor ||
+        editor.isDestroyed ||
+        frozen.current ||
+        doneFreeze.current ||
+        batchFreeze.current ||
+        discardFreeze.current ||
+        lockedRef.current
+      )
+        return false
+      // Compare the installed body and metadata, never the last fetched snapshot.
+      return !differsBeyondTidy(text, markdown(), path)
+    },
+  })
 
   const {
     promptOpen,
@@ -621,6 +649,7 @@ function DocumentEditor({
 
   function freezeBatch(value: boolean) {
     batchFreeze.current = value
+    setDisplayVersion((version) => version + 1)
     applyEditorEditability(
       !value &&
         !lockedRef.current &&
@@ -729,6 +758,7 @@ function DocumentEditor({
     setSaveState('saving')
     try {
       await trpc.notes.write.mutate({ remote, path, text, mustExist: true })
+      reloadGeneration.current++
       lastText.current = text
       setSaveFailure(null)
       dirty.current =
@@ -916,6 +946,7 @@ function DocumentEditor({
         undefined,
         (value) => {
           frozen.current = value
+          setDisplayVersion((version) => version + 1)
           applyEditorEditability(
             !value &&
               visibleRef.current &&
@@ -957,7 +988,7 @@ function DocumentEditor({
 
   // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
-    if (!editor || mtime === undefined) return
+    if (!editor || mtime === undefined || !visible) return
     void requestReload((text) => {
       try {
         reconcileReload(text)
@@ -968,7 +999,7 @@ function DocumentEditor({
     }).catch(() => undefined)
     // Reload when the observed file version changes, including body-only edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, editor])
+  }, [refreshToken, editor, visible])
 
   // A run that edits the document locks it; done, the lock lifts.
   useEffect(() => {
