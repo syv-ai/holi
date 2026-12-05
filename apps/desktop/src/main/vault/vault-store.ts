@@ -89,7 +89,7 @@ export async function scanVault(
 ): Promise<VaultSnapshot> {
   const started = snapshotProfileEnabled ? performance.now() : null
   let complete = true
-  const incomplete = snapshotCandidateEnabled
+  const incomplete = snapshotCandidateEnabled()
     ? () => {
         complete = false
       }
@@ -160,7 +160,7 @@ export async function scanVault(
         incomplete?.()
         return null
       })
-    const before = snapshotCandidateEnabled ? await observe() : null
+    const before = snapshotCandidateEnabled() ? await observe() : null
     const remember = async (digest: string, bytes: bigint) => {
       after = await observe()
       if (
@@ -179,9 +179,9 @@ export async function scanVault(
       } else incomplete?.()
     }
     const version = () =>
-      snapshotCandidateEnabled ? { contentVersion: digests.get(path) ?? randomUUID() } : {}
+      snapshotCandidateEnabled() ? { contentVersion: digests.get(path) ?? randomUUID() } : {}
     const mtime = () =>
-      (snapshotCandidateEnabled && after ? Promise.resolve(after) : stat(`${root}/${path}`))
+      (snapshotCandidateEnabled() && after ? Promise.resolve(after) : stat(`${root}/${path}`))
         .then((s) => s.mtime.toISOString())
         .catch(() => {
           incomplete?.()
@@ -197,7 +197,7 @@ export async function scanVault(
     // Markdown remains visible to the vault snapshot, but not CLI writes or the
     // link-aware note graph.
     if (claim === undefined && (!path.endsWith('.md') || isLocalOnlyPath(path))) {
-      if (snapshotCandidateEnabled) {
+      if (snapshotCandidateEnabled()) {
         try {
           const hash = createHash('sha256')
           let bytes = 0n
@@ -215,7 +215,7 @@ export async function scanVault(
     }
 
     let text: string | null
-    if (snapshotCandidateEnabled) {
+    if (snapshotCandidateEnabled()) {
       const raw = await readFile(`${root}/${path}`).catch(() => null)
       text = raw?.toString('utf8') ?? null
       if (raw !== null)
@@ -249,7 +249,7 @@ export async function scanVault(
     })
   }
 
-  if (snapshotCandidateEnabled) rememberSnapshotEvidence(snapshot, digests, complete)
+  if (snapshotCandidateEnabled()) rememberSnapshotEvidence(snapshot, digests, complete)
   if (started !== null) recordSnapshotMetric('scans', performance.now() - started)
   return snapshot
 }

@@ -3,8 +3,9 @@ import { serialize } from 'node:v8'
 import type { VaultSnapshot } from '@holi/shared'
 import { snapshotProfileEnabled } from '../snapshot-profile'
 
-export const snapshotCandidateEnabled =
-  process.env.HOLI_SNAPSHOT_CANDIDATE === '1' && snapshotProfileEnabled
+export function snapshotCandidateEnabled(): boolean {
+  return process.env.HOLI_SNAPSHOT_CANDIDATE === '1' && snapshotProfileEnabled
+}
 
 const evidence = new WeakMap<VaultSnapshot, { complete: boolean; fingerprint: string }>()
 

@@ -11,10 +11,20 @@ const fresh = (): Profile =>
     ]),
   ) as Profile
 
-export const snapshotProfileEnabled =
-  process.env.HOLI_SNAPSHOT_PROFILE === '1' &&
-  !!process.env.HOLI_DEMO_PROFILE &&
-  process.defaultApp === true
+export let snapshotProfileEnabled = false
+
+/** Enable diagnostics only after the actual demo profile has been accepted. */
+export function configureSnapshotProfile(isPackaged: boolean, demoActivated: boolean): void {
+  snapshotProfileEnabled =
+    !isPackaged &&
+    demoActivated &&
+    process.env.HOLI_SNAPSHOT_PROFILE === '1' &&
+    process.env.HOLI_DEMO_PROFILE !== undefined &&
+    process.env.HOLI_DEMO_PROFILE !== ''
+  if (snapshotProfileEnabled)
+    Object.assign(globalThis, { __HOLI_SNAPSHOT_PROFILE__: snapshotProfile })
+}
+
 let profile = fresh()
 
 export function recordSnapshotMetric(
@@ -37,5 +47,3 @@ export function snapshotProfile(action: 'read' | 'reset' = 'read'): Profile | nu
   if (action === 'reset') profile = fresh()
   return structuredClone(profile)
 }
-if (snapshotProfileEnabled)
-  Object.assign(globalThis, { __HOLI_SNAPSHOT_PROFILE__: snapshotProfile })

@@ -12,7 +12,11 @@ import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { recordSnapshotMetric, snapshotProfileEnabled } from './snapshot-profile'
+import {
+  configureSnapshotProfile,
+  recordSnapshotMetric,
+  snapshotProfileEnabled,
+} from './snapshot-profile'
 import { createSnapshotPublication, snapshotCandidateEnabled } from './vault/snapshot-candidate'
 import {
   app,
@@ -121,6 +125,7 @@ import { enterDemoMode } from './demo-mode'
 
 // First, before anything reads `userData` (docs/architecture.md, State outside the repo).
 const demo = enterDemoMode(app)
+configureSnapshotProfile(app.isPackaged, demo !== null)
 
 // The plugins this build has: the one place main imports them.
 install(MAIN_PLUGINS)
@@ -600,7 +605,7 @@ async function main(): Promise<void> {
         : 0
       const publishStarted = snapshotProfileEnabled ? performance.now() : null
       let published = true
-      if (snapshotCandidateEnabled) {
+      if (snapshotCandidateEnabled()) {
         const recipient =
           mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()
             ? mainWindow.webContents

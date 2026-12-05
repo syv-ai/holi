@@ -6,27 +6,29 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>).__HOLI_SNAPSHOT_PROFILE__
 })
 
-async function profile(enabled: boolean, demo = true, unpackaged = true) {
+async function profile(enabled: boolean, demo = true, defaultApp = true, packaged = false) {
   vi.stubGlobal('process', {
     ...process,
-    defaultApp: unpackaged,
+    defaultApp,
     env: {
       ...process.env,
       HOLI_SNAPSHOT_PROFILE: enabled ? '1' : '0',
       HOLI_DEMO_PROFILE: demo ? '/tmp/synthetic-profile' : '',
     },
   })
-  return import('../src/main/snapshot-profile')
+  const p = await import('../src/main/snapshot-profile')
+  p.configureSnapshotProfile(packaged, demo && !packaged)
+  return p
 }
 
 test.each([
   [false, true, true],
   [true, false, true],
-  [true, true, false],
+  [true, true, true, true],
 ])(
   'profiling requires explicit opt-in, a disposable demo, and an unpackaged launch (%s, %s, %s)',
-  async (enabled, demo, unpackaged) => {
-    const p = await profile(enabled, demo, unpackaged)
+  async (enabled, demo, defaultApp, packaged = false) => {
+    const p = await profile(enabled, demo, defaultApp, packaged)
     p.recordSnapshotMetric('scans', 12)
     expect(p.snapshotProfile()).toBeNull()
     expect((globalThis as Record<string, unknown>).__HOLI_SNAPSHOT_PROFILE__).toBeUndefined()

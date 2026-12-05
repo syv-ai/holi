@@ -25,10 +25,12 @@ afterEach(async () => {
   delete (globalThis as Record<string, unknown>).__HOLI_SNAPSHOT_PROFILE__
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
-async function fixture() {
+async function fixture(isPackaged = false, demoActivated = true) {
   const root = await mkdtemp(join(tmpdir(), 'holi-snapshot-candidate-'))
   roots.push(root)
   await exec('git', ['init', '-q', root])
+  const { configureSnapshotProfile } = await import('../src/main/snapshot-profile')
+  configureSnapshotProfile(isPackaged, demoActivated)
   const { scanVault } = await import('../src/main/vault/vault-store')
   const candidate = await import('../src/main/vault/snapshot-candidate')
   return { root, scanVault, ...candidate }
@@ -195,17 +197,24 @@ test('real vault refresh, selection and replacement lifetimes deliver their snap
   }
 })
 
-test('candidate opt-in alone cannot change a normal launch payload', async () => {
-  vi.stubGlobal('process', {
-    ...process,
-    defaultApp: true,
-    env: { ...process.env, HOLI_SNAPSHOT_PROFILE: '0' },
-  })
-  const { root, scanVault, snapshotCandidateEnabled } = await fixture()
-  await writeFile(join(root, 'note.md'), 'body')
-  await writeFile(join(root, 'code.txt'), 'body')
-  const snapshot = await scanVault(root, [])
-  expect(snapshotCandidateEnabled).toBe(false)
-  expect(snapshot.docs[0]).not.toHaveProperty('contentVersion')
-  expect(snapshot.files[0]).not.toHaveProperty('contentVersion')
-})
+test.each([
+  ['profiling opt-out', false, true, '0'],
+  ['packaged launch', true, true, '1'],
+  ['unaccepted demo', false, false, '1'],
+] as const)(
+  '%s cannot enable candidate payloads even with defaultApp true',
+  async (_, packaged, demoActivated, profileFlag) => {
+    vi.stubGlobal('process', {
+      ...process,
+      defaultApp: true,
+      env: { ...process.env, HOLI_SNAPSHOT_PROFILE: profileFlag },
+    })
+    const { root, scanVault, snapshotCandidateEnabled } = await fixture(packaged, demoActivated)
+    await writeFile(join(root, 'note.md'), 'body')
+    await writeFile(join(root, 'code.txt'), 'body')
+    const snapshot = await scanVault(root, [])
+    expect(snapshotCandidateEnabled()).toBe(false)
+    expect(snapshot.docs[0]).not.toHaveProperty('contentVersion')
+    expect(snapshot.files[0]).not.toHaveProperty('contentVersion')
+  },
+)
