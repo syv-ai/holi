@@ -139,6 +139,7 @@ export interface AgentSessions {
       model?: string
       allow?: readonly string[]
       appendSystemPrompt?: string
+      documentPath?: string
     },
     lease: PresentationLease,
   ): Promise<StartResult>
@@ -922,7 +923,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       return openPrepared(c, args, lease, notice)
     },
 
-    async start({ name, prompt, model, allow, appendSystemPrompt, cols, rows: r }, lease) {
+    async start({ name, prompt, model, allow, appendSystemPrompt, documentPath, cols, rows: r }, lease) {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner) || !lease())
@@ -934,6 +935,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         ...(model === undefined ? {} : { model }),
         ...(allow === undefined ? {} : { allow: [...allow] }),
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
+        ...(documentPath === undefined ? {} : { documentPath }),
       }
       return createBackground(
         c,
