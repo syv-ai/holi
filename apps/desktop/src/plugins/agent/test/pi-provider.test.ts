@@ -41,6 +41,20 @@ describe('the Pi provider', () => {
       'user prompt',
     ])
   })
+  it('combines document guidance with the scratchpad in one appended supplement', () => {
+    const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
+    const command = pi.terminal(TARGET, {
+      appendSystemPrompt: 'Focus on notes/Plan.md.',
+      prompt: 'Review it',
+    })
+    expect(command?.args).toEqual([
+      '--append-system-prompt',
+      `${SCRATCHPAD_GUIDANCE}\n\nFocus on notes/Plan.md.`,
+      '--',
+      'Review it',
+    ])
+  })
+
   it("launches stock Pi with the user's environment and no prompt by default", () => {
     const pi = piProvider({ resolveBin: () => '/usr/local/bin/pi' })
     const cmd = pi.terminal(TARGET)

@@ -55,6 +55,24 @@ function setup() {
         background: true,
         jobs: false,
         resumePicker: true,
+        documentContext: true,
+      },
+      {
+        id: 'pi',
+        label: 'Pi',
+        installed: true,
+        background: false,
+        jobs: false,
+        resumePicker: true,
+        documentContext: true,
+      },
+      {
+        id: 'custom',
+        label: 'Custom',
+        installed: true,
+        background: false,
+        jobs: false,
+        resumePicker: false,
         documentContext: false,
       },
     ],
@@ -72,24 +90,28 @@ beforeEach(() => {
 })
 
 describe('document sessions', () => {
-  it('starts the available default with native document context and no prompt', async () => {
-    const store = setup()
-    expect(store.get(documentSessionAvailableAtom)).toBe(true)
-    expect(await store.set(startDocumentSessionAtom, { path: 'note.md' })).toEqual({ ok: true })
-    expect(start).toHaveBeenCalledWith(
-      'owner/vault',
-      expect.objectContaining({
-        provider: 'codex',
-        documentPath: 'note.md',
-      }),
-    )
-    expect(start.mock.calls[0]?.[1]).not.toHaveProperty('prompt')
-    expect(store.get(viewTerminalsAtom)).toEqual({ 'session-1': 'terminal-1' })
-  })
+  it.each(['claude', 'codex', 'pi'])(
+    'starts %s with native document context and no prompt',
+    async (provider) => {
+      sessionState.provider = provider
+      const store = setup()
+      expect(store.get(documentSessionAvailableAtom)).toBe(true)
+      expect(await store.set(startDocumentSessionAtom, { path: 'note.md' })).toEqual({ ok: true })
+      expect(start).toHaveBeenCalledWith(
+        'owner/vault',
+        expect.objectContaining({
+          provider,
+          documentPath: 'note.md',
+        }),
+      )
+      expect(start.mock.calls[0]?.[1]).not.toHaveProperty('prompt')
+      expect(store.get(viewTerminalsAtom)).toEqual({ 'session-1': 'terminal-1' })
+    },
+  )
 
   it('does not fall back when the default lacks document context', async () => {
     const store = setup()
-    sessionState.provider = 'claude'
+    sessionState.provider = 'custom'
     expect(store.get(documentSessionAvailableAtom)).toBe(false)
     expect(await store.set(startDocumentSessionAtom, { path: 'note.md' })).toMatchObject({
       ok: false,
@@ -117,6 +139,20 @@ describe('document sessions', () => {
       sessionId: 'session-1',
     })
   })
+
+  it.each(['claude', 'codex', 'pi'])(
+    'reports %s start failures without opening or cleaning up a nonexistent session',
+    async (provider) => {
+      sessionState.provider = provider
+      const store = setup()
+      start.mockResolvedValueOnce({ ok: false, message: 'Provider unavailable' } as never)
+      expect(await store.set(startDocumentSessionAtom, { path: 'note.md' })).toMatchObject({
+        ok: false,
+      })
+      expect(store.get(viewTerminalsAtom)).toEqual({})
+      expect(stop).not.toHaveBeenCalled()
+    },
+  )
 
   it('deduplicates concurrent requests from one store', async () => {
     const store = setup()
