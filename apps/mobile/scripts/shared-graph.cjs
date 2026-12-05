@@ -6,6 +6,7 @@ const expected = [
   'markdown-move-links.ts',
   'mobile-git-path-policy.ts',
   'mobile-path-safety.ts',
+  'mobile-working-copy.ts',
   'path-safety.ts',
   'vault-format.ts',
   'vault-format.v1.json',
