@@ -584,6 +584,63 @@ describe('browser frame addressing ownership', () => {
     addressing.dispose()
   })
 
+  it('invalidates captured geometry on a trusted native viewport resize', async () => {
+    const { child, contents, events, debuggerClient } = fixture()
+    const addressing = createFrameAddressing(contents, () => true)
+    const address = await addressing.resolve(child, capture())
+    const original = debuggerClient.sendCommand.getMockImplementation()!
+    debuggerClient.sendCommand.mockImplementation(async (method, params, session) => {
+      if (
+        method === 'Runtime.evaluate' &&
+        params?.expression === '({width:innerWidth,height:innerHeight})'
+      )
+        return { result: { value: { width: 100, height: 100 } } }
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'owner-object' } }
+      if (method === 'Runtime.callFunctionOn') {
+        const observation = (
+          params?.arguments as { value: { observation?: { operation: string } } }[]
+        )[0]!.value.observation
+        if (observation?.operation === 'observe') return { result: { value: true } }
+        if (observation?.operation === 'release') return { result: { value: true } }
+        const input = (params?.arguments as { value: { points: { x: number; y: number }[] } }[])[0]!
+          .value
+        return {
+          result: {
+            value: {
+              points: input.points,
+              viewport: { width: 100, height: 100 },
+              content: { left: 0, top: 0, width: 100, height: 100 },
+              clip: { left: 0, top: 0, right: 100, bottom: 100 },
+              scale: { x: 1, y: 1 },
+            },
+          },
+        }
+      }
+      return original(method, params, session)
+    })
+    try {
+      events.emit('message', {}, 'Page.frameResized', {}, undefined)
+      const geometry = await addressing.captureGeometry(address)
+      expect(await geometry.projectDirectPoints([{ x: 5, y: 6 }])).toEqual([{ x: 5, y: 6 }])
+      events.emit('message', {}, 'Page.frameResized', {}, 'foreign-session')
+      expect(await geometry.projectDirectPoints([{ x: 5, y: 6 }])).toEqual([{ x: 5, y: 6 }])
+      events.emit('message', {}, 'Page.frameResized', {}, undefined)
+      expect(await geometry.projectDirectPoints([{ x: 5, y: 6 }])).toEqual([null])
+      expect(await geometry.clickDirect({ x: 5, y: 6 }, () => true)).toBe(false)
+      expect(
+        debuggerClient.sendCommand.mock.calls.some(
+          ([method]) => method === 'Input.dispatchMouseEvent',
+        ),
+      ).toBe(false)
+      const fresh = await addressing.captureGeometry(address)
+      expect(await fresh.projectDirectPoints([{ x: 5, y: 6 }])).toEqual([{ x: 5, y: 6 }])
+      fresh.dispose()
+      geometry.dispose()
+    } finally {
+      addressing.dispose()
+    }
+  })
+
   it('refuses native input when the selected target changes during final geometry measurement', async () => {
     const { child, contents, debuggerClient } = fixture()
     Object.assign(contents, { focus: vi.fn() })
