@@ -451,6 +451,8 @@ try {
         '8',
         '-i',
         join(evidence, 'hints-frames/%05d.png'),
+        '-vf',
+        'pad=ceil(iw/2)*2:ceil(ih/2)*2',
         '-c:v',
         'libx264',
         '-pix_fmt',
