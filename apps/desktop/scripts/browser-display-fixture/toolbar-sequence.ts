@@ -113,7 +113,20 @@
   const field = async (code: string) => inPage(view, code)
   const text = () => field(`document.querySelector('#text').value`)
   const captureFrame = async (wc: any) => {
-    await wc.capturePage()
+    // A freshly attached native view may not have a Viz surface yet. Require
+    // a real capture, but allow the compositor a bounded startup interval.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await wc.capturePage()
+        break
+      } catch (error) {
+        const missingSurface =
+          error instanceof Error &&
+          (error.name === 'UnknownVizError' || error.message === 'UnknownVizError')
+        if (!missingSurface || wc.isDestroyed() || attempt >= 7) throw error
+        await pause(125)
+      }
+    }
     await wc.executeJavaScript(
       `if(!window.__qaKeyListener){globalThis.qaKeys=[];window.addEventListener('keydown',e=>qaKeys.push({key:e.key,trusted:e.isTrusted}),true);window.__qaKeyListener=true}`,
     )
