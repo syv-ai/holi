@@ -1663,12 +1663,19 @@ function textPos(editor: import('@tiptap/react').Editor, needle: string, offset 
 }
 
 /** The file changes on disk, and the snapshot reports its new time. */
-function changeOnDisk(text: string, updatedAt: string) {
+function changeOnDisk(text: string, updatedAt: string, contentVersion?: string) {
   files.set(PATH, text)
   act(() =>
     store.set(snapshotAtom, {
       ...emptyVaultSnapshot(),
-      docs: [{ path: PATH, kind: 'note', updatedAt }],
+      docs: [
+        {
+          path: PATH,
+          kind: 'note',
+          updatedAt,
+          ...(contentVersion === undefined ? {} : { contentVersion }),
+        },
+      ],
     } as never),
   )
 }
@@ -2027,39 +2034,57 @@ test('a flush writes a pending edit at once, and a rename after it writes nothin
   expect(files.has(PATH)).toBe(false)
 })
 
-test('Vim-enabled clean external reload replaces the document without replacing its editor', async () => {
-  store.set(vimCodeEditingAtom, true)
-  open('# Plan\\n\\nOriginal\\n')
-  const box = await editorBox()
-  const editor = (box as WithEditor).editor
-  const external = '# Plan\\n\\nExternal clean body\\n'
-  changeOnDisk(external, '2026-10-23T10:00:05Z')
-  await waitFor(() => expect(editor.getMarkdown()).toContain('External clean body'))
-  expect(editor.getMarkdown()).not.toContain('Original')
-  expect((await editorBox()) as WithEditor).toBe(box)
-  expect(box).toHaveAttribute('data-vim-mode', 'normal')
-  expect(write).not.toHaveBeenCalled()
-})
+test.each(['mtime', 'content'])(
+  'Vim-enabled clean external reload replaces the document without replacing its editor (%s)',
+  async (evidence) => {
+    store.set(vimCodeEditingAtom, true)
+    open('# Plan\\n\\nOriginal\\n')
+    const box = await editorBox()
+    const editor = (box as WithEditor).editor
+    const external = '# Plan\\n\\nExternal clean body\\n'
+    changeOnDisk(
+      external,
+      evidence === 'content'
+        ? store.get(snapshotAtom).docs.find((doc) => doc.path === PATH)!.updatedAt
+        : '2026-10-23T10:00:05Z',
+      evidence === 'content' ? 'changed-content' : undefined,
+    )
+    await waitFor(() => expect(editor.getMarkdown()).toContain('External clean body'))
+    expect(editor.getMarkdown()).not.toContain('Original')
+    expect((await editorBox()) as WithEditor).toBe(box)
+    expect(box).toHaveAttribute('data-vim-mode', 'normal')
+    expect(write).not.toHaveBeenCalled()
+  },
+)
 
-test('Vim-enabled dirty text wins an external reload and remains undoable', async () => {
-  store.set(vimCodeEditingAtom, true)
-  open('# Plan\\n\\nOriginal\\n')
-  const box = await editorBox()
-  const editor = (box as WithEditor).editor
-  box.focus()
-  act(() => fireEvent.keyDown(box, { key: 'l' }))
-  act(() => fireEvent.keyDown(box, { key: 'i' }))
-  act(() => editor.commands.insertContent(' local'))
-  act(() => fireEvent.keyDown(box, { key: 'Escape' }))
-  const external = '# Plan\\n\\nExternal body\\n'
-  changeOnDisk(external, '2026-10-23T10:00:05Z')
-  await act(async () => Promise.resolve())
-  expect(editor.getMarkdown()).toContain('local')
-  expect(editor.getMarkdown()).not.toContain('External body')
-  expect((await editorBox()) as WithEditor).toBe(box)
-  act(() => editor.commands.undo())
-  expect(editor.getMarkdown()).not.toContain('local')
-})
+test.each(['mtime', 'content'])(
+  'Vim-enabled dirty text wins an external reload and remains undoable (%s)',
+  async (evidence) => {
+    store.set(vimCodeEditingAtom, true)
+    open('# Plan\\n\\nOriginal\\n')
+    const box = await editorBox()
+    const editor = (box as WithEditor).editor
+    box.focus()
+    act(() => fireEvent.keyDown(box, { key: 'l' }))
+    act(() => fireEvent.keyDown(box, { key: 'i' }))
+    act(() => editor.commands.insertContent(' local'))
+    act(() => fireEvent.keyDown(box, { key: 'Escape' }))
+    const external = '# Plan\\n\\nExternal body\\n'
+    changeOnDisk(
+      external,
+      evidence === 'content'
+        ? store.get(snapshotAtom).docs.find((doc) => doc.path === PATH)!.updatedAt
+        : '2026-10-23T10:00:05Z',
+      evidence === 'content' ? 'changed-content' : undefined,
+    )
+    await act(async () => Promise.resolve())
+    expect(editor.getMarkdown()).toContain('local')
+    expect(editor.getMarkdown()).not.toContain('External body')
+    expect((await editorBox()) as WithEditor).toBe(box)
+    act(() => editor.commands.undo())
+    expect(editor.getMarkdown()).not.toContain('local')
+  },
+)
 
 test('a change on disk keeps the caret in its place, and is not undoable', async () => {
   open('# Plan\n\nAlpha\n\nBeta\n')

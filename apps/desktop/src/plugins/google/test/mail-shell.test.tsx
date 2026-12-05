@@ -2206,10 +2206,13 @@ test('a failed Close keeps editing gated for the next navigation attempt', async
   const region = await screen.findByRole('region', { name: 'Compose mail' })
   const subject = within(region).getByRole('textbox', { name: 'Subject' })
   await user.type(subject, 'unsaved subject')
-  await user.click(within(region).getByRole('button', { name: 'Close' }))
+  const close = within(region).getByRole('button', { name: 'Close' })
+  // Let the failed blur save settle before Close retries it.
+  await user.pointer({ target: close, keys: '[MouseLeft>]' })
   await waitFor(() =>
     expect(within(region).getByTestId('save-state')).toHaveTextContent('Not saved'),
   )
+  await user.pointer({ keys: '[/MouseLeft]' })
   expect(screen.getByRole('region', { name: 'Compose mail' })).toBeInTheDocument()
   expect(within(region).getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved subject')
   expect(within(region).getByRole('textbox', { name: 'Message' })).toHaveAttribute(
@@ -2218,8 +2221,18 @@ test('a failed Close keeps editing gated for the next navigation attempt', async
   )
 
   await user.type(within(region).getByRole('textbox', { name: 'Subject' }), ' again')
+  saveDraftMock.mockClear()
   await user.click(screen.getByText('Q2 budget', { selector: 'p' }))
-  await waitFor(() => expect(saveDraftMock).toHaveBeenCalledTimes(2))
+  await waitFor(() =>
+    expect(saveDraftMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mail: expect.objectContaining({ subject: 'unsaved subject again' }),
+      }),
+    ),
+  )
+  await waitFor(() =>
+    expect(within(region).getByTestId('save-state')).toHaveTextContent('Not saved'),
+  )
   expect(screen.getByRole('region', { name: 'Compose mail' })).toBeInTheDocument()
   expect(within(region).getByRole('textbox', { name: 'Subject' })).toHaveValue(
     'unsaved subject again',

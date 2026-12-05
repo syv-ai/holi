@@ -48,6 +48,8 @@ export interface DocMeta {
   kind: DocKind
   /** File mtime, ISO. There is no createdAt: git history is the record of that. */
   updatedAt: string
+  /** Optional byte-content evidence for refresh, never file identity. */
+  contentVersion?: string
 }
 
 /** A non-markdown file the vault carries. Not a note: it has no `kind`, no
@@ -58,6 +60,17 @@ export interface FileMeta {
   path: string
   /** File mtime, ISO. */
   updatedAt: string
+  /** Optional byte-content evidence for refresh, never file identity. */
+  contentVersion?: string
+}
+
+/** Opaque reload key; preserves mtime-only behavior when no content evidence exists. */
+export function fileRefreshToken(
+  file: Pick<FileMeta, 'updatedAt' | 'contentVersion'> | undefined,
+): string | undefined {
+  if (!file) return undefined
+  if (file.contentVersion === undefined) return file.updatedAt
+  return JSON.stringify([file.updatedAt, file.contentVersion])
 }
 
 /** A repo collaborator, straight from the GitHub API. Holi defines no roles. */

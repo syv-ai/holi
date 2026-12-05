@@ -26,7 +26,11 @@ import { tryGit } from '../git'
  * binary, a vault mid-rebase — each means "nothing is known to be ignored", and
  * the tree renders undimmed rather than not at all.
  */
-export async function ignoredPaths(root: string, paths: string[]): Promise<string[]> {
+export async function ignoredPaths(
+  root: string,
+  paths: string[],
+  onIncomplete?: () => void,
+): Promise<string[]> {
   if (paths.length === 0) return []
 
   // `-z` in both directions: a vault has paths with spaces and non-ASCII in
@@ -44,9 +48,15 @@ export async function ignoredPaths(root: string, paths: string[]): Promise<strin
 
   // **Exit 1 means "none of them", not "it failed".** Only 0 and 1 are
   // answers; 128 is a real failure and falls through to the empty list.
-  if (outcome === null || (outcome.code !== 0 && outcome.code !== 1)) return []
+  if (outcome === null || (outcome.code !== 0 && outcome.code !== 1)) {
+    onIncomplete?.()
+    return []
+  }
 
-  if (tracked === null || !tracked.ok) return []
+  if (tracked === null || !tracked.ok) {
+    onIncomplete?.()
+    return []
+  }
   const indexedOrAncestor = new Set<string>()
   for (const path of tracked.stdout.split('\0').filter((p) => p !== '')) {
     indexedOrAncestor.add(path)
