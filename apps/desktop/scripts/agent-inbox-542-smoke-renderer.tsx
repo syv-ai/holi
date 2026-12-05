@@ -3,6 +3,7 @@ import '../src/renderer/src/index.css'
 import { createRoot } from 'react-dom/client'
 import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
 import { Toaster } from '../src/renderer/src/components/ui/sonner'
+import { TabStrip } from '../src/renderer/src/features/shell/tab-strip'
 import { InboxEntries } from '../src/plugins/agent/renderer/agents/inbox-entries'
 import { AgentsView } from '../src/plugins/agent/renderer/agents/agents-view'
 import { agentRenderer } from '../src/plugins/agent/renderer'
@@ -145,6 +146,17 @@ function Demo() {
   return (
     <>
       {retained.content}
+      <div className="flex h-10 min-w-0 border-b border-divider">
+        <TabStrip
+          onNewTab={() => {}}
+          onCloseRequest={(request) => {
+            if (request.kind !== 'member') return
+            const current = store.get(shellWorkspaceAtom)
+            store.set(shellWorkspaceAtom, closeTab(current, request.id))
+          }}
+          draggable={false}
+        />
+      </div>
       <main className="grid h-full grid-cols-[360px_1fr] gap-4 bg-background p-5 text-foreground">
         <aside className="flex min-h-0 flex-col gap-4 overflow-auto border-r border-divider pr-4">
           <header className="flex flex-col gap-1">

@@ -4,7 +4,7 @@ function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-function startModelServer() {
+export function startModelServer() {
   const requests = []
   let requestBytes = 0
   let requestCount = 0
@@ -89,4 +89,3 @@ function startModelServer() {
     )
   })
 }
-

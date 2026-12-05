@@ -23,13 +23,19 @@ import {
   verifyPiProvenance,
   reviewedPiRelease,
 } from '../../../scripts/pi-native-tui-provenance.mjs'
+import { claudeNativeTuiProvenance } from '../../../scripts/claude-native-tui-provenance.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
-const nativeMain = join(desktop, 'scripts/agent-inbox-codex-native-main.ts')
+const nativeMainFor = (provider) =>
+  join(desktop, `scripts/agent-inbox-${provider === 'claude' ? 'claude' : 'codex'}-native-main.ts`)
 const codexHelper = join(repository, 'scripts/pi-native-tui-process.mjs')
 const piHelper = join(repository, 'scripts/pi-native-tui-fixture.mjs')
-const releases = { codex: '@openai/codex@0.166.0', pi: '@earendil-works/pi-coding-agent@1.5.2' }
+const releases = {
+  codex: '@openai/codex@0.166.0',
+  pi: '@earendil-works/pi-coding-agent@1.5.2',
+  claude: '@anthropic-ai/claude-code@2.1.319',
+}
 const timeoutMs = 120_000
 const maxOutput = 1_048_576
 
@@ -95,7 +101,7 @@ export async function runNativeCodexInbox(evidenceArg) {
 }
 
 export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode = 'ordinary') {
-  if (!['codex', 'pi'].includes(provider))
+  if (!['codex', 'pi', 'claude'].includes(provider))
     return { failed: true, evidence: { ok: false, error: 'Unsupported native provider' } }
   if (!['ordinary', 'fenced'].includes(mode) || (provider !== 'pi' && mode !== 'ordinary'))
     return { failed: true, evidence: { ok: false, error: 'Unsupported native session mode' } }
@@ -104,7 +110,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
     typeof evidenceArg === 'string' && isAbsolute(evidenceArg) ? resolve(evidenceArg) : ''
   const result = {
     ok: false,
-    issue: provider === 'pi' ? 941 : 928,
+    issue: provider === 'pi' ? 941 : provider === 'claude' ? 942 : 928,
     checks: [],
     evidence: evidence || evidenceArg,
   }
@@ -132,7 +138,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
     }
   }
   const ensureNotCancelled = () => {
-    if (cancelled) throw new Error('Native Codex smoke cancelled')
+    if (cancelled) throw new Error('Native inbox smoke cancelled')
   }
   const onSignal = () => {
     cancelled = true
@@ -185,19 +191,24 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
       throw new Error(installFailure ?? installed.cleanupError)
     ensureNotCancelled()
     const provenance =
-      provider === 'pi'
-        ? await verifyPiProvenance({
-            bin: join(
-              installation,
-              'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
-            ),
-            expectedVersion: reviewedPiRelease.supportedVersion,
-          })
-        : verifyCodexTuiProvenance(installation)
+      provider === 'claude'
+        ? await claudeNativeTuiProvenance(installation)
+        : provider === 'pi'
+          ? await verifyPiProvenance({
+              bin: join(
+                installation,
+                'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
+              ),
+              expectedVersion: reviewedPiRelease.supportedVersion,
+            })
+          : verifyCodexTuiProvenance(installation)
     if (provider === 'pi' && provenance.packageDigest !== reviewedPiRelease.reviewedBundleDigest)
       throw new Error('Pinned Pi reviewed bundle digest mismatch')
-    const binary = provenance.executable ?? provenance.bin
-    if (!binary) throw new Error('Pinned Codex provenance has no verified executable path')
+    const binary =
+      provider === 'claude'
+        ? provenance.executable?.path
+        : (provenance.executable ?? provenance.bin)
+    if (!binary) throw new Error('Pinned native provenance has no verified executable path')
     const verified = await runProducerCommand(
       '/usr/bin/sandbox-exec',
       provider === 'pi'
@@ -207,7 +218,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
     )
     setupGroupsSettled &&= !verified.cleanupError
     ensureNotCancelled()
-    if (producerCommandFailure(verified, 'Pinned Codex version check') || verified.cleanupError)
+    if (producerCommandFailure(verified, 'Pinned native version check') || verified.cleanupError)
       throw new Error('Pinned Codex version verification failed')
     result.provenance = provenance
     result.providerVersion = verified.stdout.trim()
@@ -215,9 +226,11 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
       throw new Error(`Unexpected pinned Codex version: ${result.providerVersion || '(empty)'}`)
     if (provider === 'pi' && result.providerVersion !== reviewedPiRelease.supportedVersion)
       throw new Error(`Unexpected pinned Pi version: ${result.providerVersion || '(empty)'}`)
+    if (provider === 'claude' && result.providerVersion !== '2.1.319 (Claude Code)')
+      throw new Error(`Unexpected pinned Claude version: ${result.providerVersion || '(empty)'}`)
     result.checks.push(`pinned-${provider}-provenance`, 'sandboxed-version')
 
-    if (provider === 'pi') {
+    if (provider === 'pi' || provider === 'claude') {
       const built = await runProducerCommand(
         process.execPath,
         [join(desktop, 'scripts/build-posix-lease.mjs')],
@@ -258,7 +271,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
         outDir: root,
         emptyOutDir: false,
         rollupOptions: {
-          input: nativeMain,
+          input: nativeMainFor(provider),
           external: ['electron'],
           output: {
             format: 'cjs',
@@ -288,6 +301,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
       HOLI_928_BIN: binary,
       HOLI_928_NATIVE_HELPER: await realpath(helper),
       HOLI_INBOX_NATIVE_PROVIDER: provider,
+      HOLI_INBOX_CLAUDE_MODEL: await realpath(join(repository, 'scripts/claude-native-model.mjs')),
       HOLI_INBOX_PI_MODE: mode,
       HOLI_INBOX_PI_HELPERS: await realpath(piHelper),
       HOLI_INBOX_NATIVE_NODE: process.execPath,
@@ -358,7 +372,7 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
       typeof identity.sessionId === 'string' &&
       typeof identity.terminalId === 'string' &&
       typeof identity.conversationId === 'string' &&
-      identity.providerLaunches === 1 &&
+      identity.providerLaunches === (provider === 'claude' ? 3 : 1) &&
       Array.isArray(identity.processOwners) &&
       identity.processOwners.length > 0
     const owners = report.owners
@@ -370,11 +384,17 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
       closed.code !== 0 ||
       report.ok !== true ||
       report.nonce !== nonce ||
-      report.issue !== (provider === 'pi' ? 941 : 928)
+      report.issue !== (provider === 'pi' ? 941 : provider === 'claude' ? 942 : 928)
     )
       throw new Error(report.error || 'Native Codex inbox scenario did not pass')
     if (!identityVerified || !ownersDrained)
-      throw new Error('Native Codex inbox identity or owner cleanup proof is incomplete')
+      throw new Error('Native inbox identity or owner cleanup proof is incomplete')
+    if (provider === 'claude') {
+      const job = identity.nativeJob
+      const worker = identity.nativeWorker
+      if (identity.nativeConversation !== true || !job || !worker)
+        throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
+    }
     result.ok = true
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught)

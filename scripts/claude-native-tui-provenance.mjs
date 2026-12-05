@@ -7,7 +7,10 @@ export const CLAUDE_NATIVE_VERSION = '2.1.319'
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 /** Resolve and fingerprint the exact platform package within its supplied installation. */
-export async function claudeNativeTuiProvenance(install, { os = process.platform, cpu = process.arch } = {}) {
+export async function claudeNativeTuiProvenance(
+  install,
+  { os = process.platform, cpu = process.arch } = {},
+) {
   const installation = await realpath(resolve(install))
   const base = join(installation, 'node_modules', '@anthropic-ai')
   const wrapperPath = join(base, 'claude-code', 'package.json')
@@ -15,9 +18,13 @@ export async function claudeNativeTuiProvenance(install, { os = process.platform
   const binary = await resolveNativeBinary(installation, CLAUDE_NATIVE_VERSION, os, cpu)
   const canonicalBinary = await realpath(binary)
   const rel = relative(installation, canonicalBinary)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error('Claude executable escaped its owned installation')
+  if (!rel || rel.startsWith('..') || isAbsolute(rel))
+    throw new Error('Claude executable escaped its owned installation')
   const [wrapperBytes, nativeBytes, executableBytes, info] = await Promise.all([
-    readFile(wrapperPath), readFile(nativePath), readFile(canonicalBinary), stat(canonicalBinary),
+    readFile(wrapperPath),
+    readFile(nativePath),
+    readFile(canonicalBinary),
+    stat(canonicalBinary),
   ])
   if (!info.isFile() || info.size === 0) throw new Error('Claude executable payload is invalid')
   const wrapper = JSON.parse(wrapperBytes)
