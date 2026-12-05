@@ -539,7 +539,6 @@ function TextFileView({
   }, [])
   const writeGeneration = useRef(0)
   const observedFile = useRef({ remote, path, mtime, refreshToken })
-  const reloadOutstanding = useRef(false)
 
   useEffect(() => {
     if (remote === null) return
@@ -572,17 +571,14 @@ function TextFileView({
     const previous = observedFile.current
     if (
       !ready ||
-      !visible ||
       remote === null ||
       mtime === undefined ||
       (previous.remote === remote &&
         previous.path === path &&
-        previous.refreshToken === refreshToken &&
-        !reloadOutstanding.current)
+        previous.refreshToken === refreshToken)
     )
       return
     observedFile.current = { remote, path, mtime, refreshToken }
-    reloadOutstanding.current = true
     let live = true
     const generation = writeGeneration.current
     trpc.notes.read
@@ -592,7 +588,6 @@ function TextFileView({
           live &&
           generation === writeGeneration.current &&
           (() => {
-            reloadOutstanding.current = false
             setLoad((current) =>
               current.kind === 'ready' && current.text === text ? current : { kind: 'ready', text },
             )
@@ -605,7 +600,7 @@ function TextFileView({
     }
     // Read again when the file version moves, not when the load lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, remote, path, visible])
+  }, [refreshToken, remote, path])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
