@@ -21,7 +21,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 interface Account {
   sub: string
   email: string
-  missingScopes: string[]
 }
 const google = capClient<{ 'google.status': UiCapability<void, { accounts: Account[] }> }>('google')
 type Load = { status: 'loading' } | { status: 'error' } | { status: 'ready'; accounts: Account[] }
@@ -84,23 +83,15 @@ function VaultAccount({ remote, value, onChange }: Props & { remote: string }): 
     )
   const selected = load.accounts.find((account) => account.sub === value)
   const unavailable = value !== undefined && selected === undefined
-  const needsReconnect = selected !== undefined && selected.missingScopes.length > 0
   return (
     <span className="flex flex-wrap items-center gap-2">
       <Select
         value={value ?? ''}
         onValueChange={(account) => {
-          if (
-            load.accounts.some((entry) => entry.sub === account && entry.missingScopes.length === 0)
-          )
-            onChange(account)
+          if (load.accounts.some((entry) => entry.sub === account)) onChange(account)
         }}
       >
-        <SelectTrigger
-          size="sm"
-          aria-label="Watched Google account"
-          aria-invalid={unavailable || needsReconnect}
-        >
+        <SelectTrigger size="sm" aria-label="Watched Google account" aria-invalid={unavailable}>
           <SelectValue placeholder="Choose account" />
         </SelectTrigger>
         <SelectContent>
@@ -110,13 +101,8 @@ function VaultAccount({ remote, value, onChange }: Props & { remote: string }): 
             </SelectItem>
           )}
           {load.accounts.map((account) => (
-            <SelectItem
-              key={account.sub}
-              value={account.sub}
-              disabled={account.missingScopes.length > 0}
-            >
+            <SelectItem key={account.sub} value={account.sub}>
               {account.email}
-              {account.missingScopes.length > 0 ? ' (reconnect needed)' : ''}
             </SelectItem>
           ))}
         </SelectContent>
@@ -126,13 +112,8 @@ function VaultAccount({ remote, value, onChange }: Props & { remote: string }): 
           This saved connection is unavailable; choose a connection to watch.
         </span>
       )}
-      {needsReconnect && (
-        <span role="status" className="type-caption">
-          Reconnect this account in Connections.
-        </span>
-      )}
       {load.accounts.length === 0 && <span role="status">No Google accounts connected.</span>}
-      {(load.accounts.length === 0 || unavailable || needsReconnect) && (
+      {(load.accounts.length === 0 || unavailable) && (
         <Button variant="outline" size="xs" onClick={() => openSettings('connections')}>
           Open Connections
         </Button>

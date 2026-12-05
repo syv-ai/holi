@@ -303,3 +303,30 @@ test('an empty account list retains the saved id and offers Connections', async 
   expect(screen.getByRole('button', { name: 'Open Connections' })).toBeEnabled()
   expect(screen.getByText('No Google accounts connected.')).toBeInTheDocument()
 })
+
+test('watching an owned connection does not require missing outgoing scopes', async () => {
+  const user = userEvent.setup()
+  status.mockResolvedValue({
+    account: accountA,
+    currentSub: accountA.sub,
+    defaultSub: accountA.sub,
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [
+      accountA,
+      { ...accountB, missingScopes: ['https://www.googleapis.com/auth/gmail.send'] },
+    ],
+  })
+  setup({
+    ...SUMMARY,
+    allow: ['Bash(holi google read:*)'],
+    on: [{ source: 'mail', query: 'is:unread' }],
+  })
+  await chooseAccount(user, 'grace@example.com')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft().on[0].account).toBe('account-b')
+  expect(savedDraft().allow).toEqual(['Bash(holi google read:*)'])
+})
