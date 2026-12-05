@@ -20,6 +20,7 @@ import { createPtySessions } from '../../main/host/pty-sessions'
 import { activationOwnership } from '../../main/host/ownership'
 import { withPtyOwnership } from '../../main/host/pty'
 import { inspectPosixOwnership } from '../../../../main/posix-ownership-journal'
+import { assertNoProfileProcesses, drainCommandWork, trackCommandWork } from './claude-command-work'
 
 export type ClaudeIdentityObservation = {
   event: 'SessionStart' | 'UserPromptSubmit'
@@ -173,6 +174,7 @@ export async function createClaudeTuiContext({
     return { ...record, process: processIdentity(nativePid) }
   }
   const commands: Array<{ args: string[]; stdout?: string; error?: string }> = []
+  const commandWork = new Set<Promise<void>>()
   const native: Array<{
     kind: string
     handle: NativeHandle
@@ -219,9 +221,26 @@ export async function createClaudeTuiContext({
           await terminals?.closeAll()
           await terminals?.joinFailedStarts()
         },
+        async () => {
+          // Teardown (especially sessions.leave) may enqueue stop/list commands.
+          // Keep the native supervisor alive until those commands have completed.
+          await drainCommandWork(commandWork)
+        },
         ...[...native].reverse().map((entry) => async () => {
           entry.receipt = await entry.handle.close()
         }),
+        async () => {
+          // Isolated HOME/config paths are an ownership marker even for detached
+          // CLI supervisors that never appeared in a session listing. Never kill
+          // these processes: an uncertain census retains the profile instead.
+          const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
+            encoding: 'utf8',
+            timeout: 2000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+          })
+          const ownedPaths = [directory, home, configDir, vault]
+          assertNoProfileProcesses(result, ownedPaths)
+        },
         async () => {
           const deadline = Date.now() + 5000
           while (remainingWorkers().length && Date.now() < deadline) await delay(50)
@@ -428,10 +447,15 @@ export async function createClaudeTuiContext({
       execProgram(executable, args, options, done) {
         const observation: (typeof commands)[number] = { args: [...args] }
         commands.push(observation)
-        return execProgram(
-          '/usr/bin/sandbox-exec',
-          ['-f', policy, '--', executable, ...args],
-          { ...options, env: environment() },
+        return trackCommandWork(
+          commandWork,
+          (complete: typeof done) =>
+            execProgram(
+              '/usr/bin/sandbox-exec',
+              ['-f', policy, '--', executable, ...args],
+              { ...options, env: environment() },
+              complete,
+            ),
           (error, stdout, stderr, ownership) => {
             observation.stdout = stdout.slice(0, 65536)
             if (error) observation.error = String(error)

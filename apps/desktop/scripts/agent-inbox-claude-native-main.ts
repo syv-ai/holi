@@ -9,6 +9,7 @@ import { agentCapabilities } from '../src/plugins/agent/main/host/capabilities'
 import { createInbox } from '../src/plugins/agent/main/inbox/inbox'
 import { parseInbox } from '../src/plugins/agent/main/inbox/rules'
 import { sessionKey } from '../src/renderer/src/state/tab-descriptor'
+import { sessionTerminalTextExpression } from './native-smoke-session-surface.mjs'
 
 const root = process.env.HOLI_542_ROOT!
 const evidence = process.env.HOLI_542_EVIDENCE!
@@ -431,7 +432,7 @@ async function run() {
   })
   await wait('native marker visibly painted', () =>
     evaluate(
-      'document.querySelector(".xterm-rows")?.innerText.includes(' + JSON.stringify(marker) + ')',
+      sessionTerminalTextExpression(nativeRow.id) + '?.includes(' + JSON.stringify(marker) + ')',
     ),
   )
   await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
