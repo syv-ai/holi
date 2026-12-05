@@ -1,8 +1,14 @@
 import { flush, getString, remove, setString } from '@nativescript/core/application-settings'
 import type { VaultSelectionStore } from './vault-selection-registry'
 
+// A failed restoration leaves the native cache/disk outcome uncertain. Refuse all
+// subsequent access to that key, including from reconstructed registry handles.
+const uncertain = new Set<string>()
+const failure = () => new Error('Vault selections could not be read or saved')
+
 export const vaultSelectionSettings: VaultSelectionStore = {
   get(key) {
+    if (uncertain.has(key)) throw failure()
     try {
       return getString(key)
     } catch {
@@ -10,6 +16,7 @@ export const vaultSelectionSettings: VaultSelectionStore = {
     }
   },
   set(key, value) {
+    if (uncertain.has(key)) throw failure()
     let previous: string | undefined
     try {
       previous = getString(key)
@@ -23,9 +30,9 @@ export const vaultSelectionSettings: VaultSelectionStore = {
       try {
         if (previous === undefined) remove(key)
         else setString(key, previous)
-        flush()
+        if (!flush()) uncertain.add(key)
       } catch {
-        /* retain sanitized failure */
+        uncertain.add(key)
       }
       throw new Error('Vault selections could not be read or saved')
     }
