@@ -1,6 +1,6 @@
 import { isHintPresentation, type HintPresentation } from '@holi/shared'
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useAtomValue, useStore } from 'jotai'
 import { Kbd } from '@/components/ui/kbd'
 import {
@@ -19,6 +19,8 @@ import {
   type HostHintTarget,
 } from '@/lib/host-hints'
 import { vimCodeEditingAtom } from '@/state/preferences'
+import { focusMember, isSplit } from '@/state/shell-workspace'
+import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { hostHintKeyAtom } from '@/state/shortcuts'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 
@@ -394,6 +396,19 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
         }>
       ).detail
       cancel()
+      const pane = detail?.source?.closest<HTMLElement>('[data-pane]')
+      const workspace = store.get(shellWorkspaceAtom)
+      const split = workspace.entries.find(
+        (entry) => isSplit(entry) && entry.id === workspace.active,
+      )
+      const member = pane?.dataset.pane
+      if (member && split && isSplit(split) && split.views.includes(member)) {
+        // Commit the new scope before capturing hints: its layout-effect cleanup
+        // must retire the old session, not the one about to start. Native focus stays put.
+        flushSync(() => {
+          store.set(shellWorkspaceAtom, (current) => focusMember(current, split.id, member))
+        })
+      }
       start(detail?.source ?? null, detail?.adapter, detail?.scoped)
     }
     const onKey = (event: KeyboardEvent): boolean => {

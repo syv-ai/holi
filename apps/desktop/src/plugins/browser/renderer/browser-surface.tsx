@@ -270,7 +270,6 @@ export function BrowserSurface({ id, visible }: { id?: string; visible: boolean 
         const live = ownershipRef.current
         const livePane = owner.closest<HTMLElement>('[data-pane]')
         const bounds = owner.getBoundingClientRect()
-        const focusedPane = document.querySelector<HTMLElement>('[data-pane-focused]')
         return (
           active &&
           overlayEpoch.current === adapterOverlayEpoch &&
@@ -287,7 +286,6 @@ export function BrowserSurface({ id, visible }: { id?: string; visible: boolean 
           owner.isConnected &&
           livePane === paneRef.current &&
           livePane === pane &&
-          (focusedPane === null || focusedPane === pane) &&
           bounds.width > 0 &&
           bounds.height > 0 &&
           !overlaid({ x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height })
