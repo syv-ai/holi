@@ -295,7 +295,7 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
     const observedVersion = await command([provenance.executable, '--version'], 'version')
     if (observedVersion !== expectedVersion)
       throw new FixtureError(`Native version mismatch: ${observedVersion}`, 'mismatch')
-    if (!['baseline', 'production-guidance'].includes(mode))
+    if (!['baseline', 'production-guidance', 'document-session'].includes(mode))
       throw new FixtureError(`Unknown native fixture mode: ${mode}`, 'mismatch')
     const models = ['fixture-model', 'fixture-model-two'].map((id) => ({
       id,
@@ -333,7 +333,7 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       `import {writeFileSync} from 'node:fs'; export default function(){writeFileSync(${JSON.stringify(sentinel)},'unexpected')}`,
     )
     let productionArgs = []
-    if (mode === 'production-guidance') {
+    if (mode === 'production-guidance' || mode === 'document-session') {
       const loader = await createViteServer({
         configFile: false,
         root: join(repositoryRoot, 'apps/desktop'),
@@ -349,6 +349,14 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
         const { SCRATCHPAD_GUIDANCE } = await loader.ssrLoadModule(
           '/src/plugins/agent/shared/scratchpad-guidance.ts',
         )
+        const documentPath = 'notes/Native-session.md'
+        mkdirSync(join(vault, 'notes'), { recursive: true })
+        writeFileSync(join(vault, documentPath), 'Fixture document content; not a user note.')
+        const { documentContextFor } = await loader.ssrLoadModule(
+          '/src/plugins/agent/main/host/document-context.ts',
+        )
+        const documentContext = documentContextFor(vault, documentPath)
+        if (!documentContext) throw new FixtureError('Production document context unavailable')
         const presetFile = join(profile, 'fixture-preset.md')
         const presetBytes = Buffer.from('HOLI_PI_FILE_SUPPLEMENT')
         writeFileSync(presetFile, presetBytes)
@@ -364,6 +372,9 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
               presetFile,
               '--append-system-prompt',
               'HOLI_PI_LITERAL_SUPPLEMENT',
+              ...(mode === 'document-session'
+                ? ['--append-system-prompt', documentContext.appendSystemPrompt]
+                : []),
             ],
           },
           env: {},
@@ -460,14 +471,17 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       throw new FixtureError(
         `Native input or Ctrl+C draft clearing mismatch: ${JSON.stringify(fixture.requests.map(lastUser))}`,
       )
-    if (mode === 'production-guidance') {
+    if (mode === 'production-guidance' || mode === 'document-session') {
       const requestText = fixture.requests.map((request) => JSON.stringify(request))
       if (
         !requestText.every(
           (request) =>
             request.includes(canonicalGuidance) &&
             request.includes('HOLI_PI_FILE_SUPPLEMENT') &&
-            request.includes('HOLI_PI_LITERAL_SUPPLEMENT'),
+            request.includes('HOLI_PI_LITERAL_SUPPLEMENT') &&
+            (mode !== 'document-session' ||
+              (request.includes('notes/Native-session.md') &&
+                request.includes('Read that document before responding'))),
         )
       )
         throw new FixtureError('Captured model requests omitted production or preset guidance')
@@ -521,12 +535,15 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       },
       scenario: 'native-interactive-pi-tui',
       mode,
-      ...(mode === 'production-guidance'
+      ...(mode === 'production-guidance' || mode === 'document-session'
         ? {
             productionGuidance: {
               canonical: canonicalGuidance,
               presetFile: 'HOLI_PI_FILE_SUPPLEMENT',
               presetLiteral: 'HOLI_PI_LITERAL_SUPPLEMENT',
+              ...(mode === 'document-session'
+                ? { documentPath: 'notes/Native-session.md' }
+                : {}),
             },
           }
         : {}),
