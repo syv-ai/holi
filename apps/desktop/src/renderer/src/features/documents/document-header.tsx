@@ -150,7 +150,7 @@ export function DocumentHeader({
   const sessionBlocked =
     !sessionAvailable || locked || !visible || sessionPending || cleanup !== null
   const sessionExplanation = !sessionAvailable
-    ? 'Document-focused sessions require Codex as the default agent.'
+    ? 'The default agent does not support document-focused sessions.'
     : cleanup !== null
       ? 'Session cleanup is unconfirmed. Resolve the existing session before starting another.'
       : locked

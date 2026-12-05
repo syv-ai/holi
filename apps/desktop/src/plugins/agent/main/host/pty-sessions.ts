@@ -1005,6 +1005,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
           ...size,
           name: source === undefined ? NEW_SESSION : nameFor(source),
           fork: conversation,
+          ...(source.documentPath === undefined ? {} : { documentPath: source.documentPath }),
         },
         lease,
       )
