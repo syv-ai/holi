@@ -215,6 +215,47 @@
     await sameView.webContents.executeJavaScript(`document.querySelector('#text').value`),
     'Ssame-pane',
   )
+  if (process.env.HOLI_524_HINTS === '1' || process.env.HOLI_758_CHILD_HINTS === '1') {
+    assert.equal(await ui('qa.state().focused'), 'same')
+    const nativePage = otherView.webContents
+    await nativePage.executeJavaScript(
+      `window.qaSplitClicks=[];document.querySelector('#trusted-button').addEventListener('click',e=>qaSplitClicks.push({trusted:e.isTrusted}));window.scrollTo(0,0)`,
+    )
+    await captureFrame(nativePage)
+    nativePage.focus()
+    const point = await nativePage.executeJavaScript(`(() => {
+      const rect=document.querySelector('#search').getBoundingClientRect();
+      return {x:Math.round(rect.x+rect.width/2),y:Math.round(rect.y+rect.height/2)}
+    })()`)
+    nativePage.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
+    nativePage.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
+    await until(
+      async () => await nativePage.executeJavaScript(`document.activeElement.id === 'search'`),
+      'native click focuses unfocused split page',
+    )
+    assert.equal(
+      await ui('qa.state().focused'),
+      'same',
+      'native input unexpectedly entered host DOM',
+    )
+    await trustedPress(otherView, 'Escape')
+    await trustedPress(otherView, 'f')
+    const labels = () =>
+      nativePage.executeJavaScriptInIsolatedWorld(1017, [{ code: '__holiPage.hints.inspect()' }])
+    await until(
+      async () => (await labels()).some((item: any) => item.label === 'Submit'),
+      'unfocused split page hints',
+    )
+    assert.equal(await ui('qa.state().focused'), 'other')
+    const target = (await labels()).find((item: any) => item.label === 'Submit')
+    for (const key of target.key) await trustedPress(otherView, key)
+    await until(
+      async () => await nativePage.executeJavaScript('qaSplitClicks.length === 1'),
+      'split hint trusted target activation',
+    )
+    assert.equal(await nativePage.executeJavaScript('qaSplitClicks[0].trusted'), true)
+    mark('native-unfocused-split-hints-survive-focus-and-activate-trusted-target')
+  }
   await ui('qa.setOtherPane(false)')
   await until(async () => win.contentView.children.length === 1, 'second pane detached')
   assert.equal(child(), sameView)

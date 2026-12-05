@@ -12,6 +12,7 @@ import {
   type AsyncHostHintAdapter,
 } from '@/lib/host-hints'
 import { HostHintLayer } from '../host-hint-layer'
+import { useShortcutDispatcher } from '@/hooks/use-shortcuts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -19,6 +20,7 @@ afterEach(() => {
 })
 
 function Split() {
+  useShortcutDispatcher()
   const focused = focusedTab(useAtomValue(shellWorkspaceAtom))
   return (
     <>
