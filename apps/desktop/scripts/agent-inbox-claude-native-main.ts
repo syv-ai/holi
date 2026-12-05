@@ -8,6 +8,7 @@ import { createClaudeTuiContext } from '../src/plugins/agent/test/fixtures/claud
 import { agentCapabilities } from '../src/plugins/agent/main/host/capabilities'
 import { createInbox } from '../src/plugins/agent/main/inbox/inbox'
 import { parseInbox } from '../src/plugins/agent/main/inbox/rules'
+import { sessionKey } from '../src/renderer/src/state/tab-descriptor'
 
 const root = process.env.HOLI_542_ROOT!
 const evidence = process.env.HOLI_542_EVIDENCE!
@@ -19,6 +20,7 @@ const bridge = createBridgeServer()
 let context: Awaited<ReturnType<typeof createClaudeTuiContext>> | undefined
 let win: BrowserWindow | undefined
 let stopped = false
+const runAbort = new AbortController()
 let runWork: Promise<void> | undefined
 let cleanupWork: Promise<boolean> | undefined
 let result: Record<string, unknown> = {
@@ -95,6 +97,7 @@ async function run() {
   }
   context = await createClaudeTuiContext({
     root,
+    signal: runAbort.signal,
     bin: process.env.HOLI_928_BIN!,
     bridge,
     remote,
@@ -284,6 +287,21 @@ async function run() {
     await wait('visible canonical session and input focus', () => evaluate(focused(id)))
     assert.equal(
       await evaluate('document.querySelectorAll("[role=tab][aria-selected=true]").length'),
+      1,
+    )
+    const canonical = sessionKey({ owner: 'agent', id: 'session:' + id })
+    assert.equal(
+      await evaluate(
+        'document.querySelector("[role=tab][aria-selected=true]")?.closest("[data-entry-id]")?.getAttribute("data-entry-id")',
+      ),
+      canonical,
+    )
+    assert.equal(
+      await evaluate(
+        'document.querySelectorAll(' +
+          JSON.stringify('[data-entry-id="' + canonical + '"]') +
+          ').length',
+      ),
       1,
     )
     assert.equal(
@@ -514,6 +532,7 @@ const stop = () => {
   if (stopping) return
   stopping = true
   stopped = true
+  runAbort.abort(new Error('Native fixture interrupted'))
   void cleanup().catch(() => {})
 }
 process.on('SIGINT', stop)

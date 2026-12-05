@@ -498,7 +498,7 @@ export async function createClaudeTuiContext({
     const daemon = await launch('foreground-supervisor', ['daemon', 'run'])
     await nativeUntil(() => {
       throwIfAborted()
-      return /listening|running|started|ready/i.test(
+      return /control socket bound at \/tmp\/cc-daemon-[0-9]+\/[0-9a-f]{8}\/control\.sock/.test(
         stripVTControlCharacters(daemon.handle.output.toString()),
       )
     }, 'foreground Claude supervisor')

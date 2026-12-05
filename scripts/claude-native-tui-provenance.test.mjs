@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claudeNativeTuiProvenance } from './claude-native-tui-provenance.mjs'
@@ -9,7 +9,7 @@ const roots = []
 const version = '2.1.319'
 const options = { os: 'darwin', cpu: process.arch }
 async function installation() {
-  const root = await mkdtemp(join(tmpdir(), 'claude-provenance-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'claude-provenance-')))
   roots.push(root)
   const base = join(root, 'node_modules/@anthropic-ai')
   await mkdir(join(base, 'claude-code/bin'), { recursive: true })
