@@ -7,9 +7,9 @@
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && electron-vite dev",
-    "dev:debug": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && electron-vite dev -- --remote-debugging-port=9333",
-    "build": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && electron-vite build",
+    "dev": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && vite build --config vite.mdx-runtime.config.ts && electron-vite dev",
+    "dev:debug": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && vite build --config vite.mdx-runtime.config.ts && electron-vite dev -- --remote-debugging-port=9333",
+    "build": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vite build --config vite.mdx-compiler.config.ts && vite build --config vite.mdx-runtime.config.ts && electron-vite build",
     "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.browser-placement-bench.json && tsc --noEmit --project scripts/demo/tsconfig.json",
     "test": "node scripts/build-posix-lease.mjs && node scripts/build-windows-cli.mjs && vitest run",
     "rebuild:natives": "electron-rebuild -f -w node-pty",
