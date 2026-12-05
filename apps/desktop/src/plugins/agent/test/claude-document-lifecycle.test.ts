@@ -1,5 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { existsSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -30,8 +30,9 @@ async function fixture() {
     status: 'idle',
   })
   const cli: ClaudeCli = {
-    list: async () =>
+    list: vi.fn(async () =>
       JSON.stringify(rows.map((row) => ({ ...row, cwd: root, kind: 'background' }))),
+    ),
     startBg: vi.fn<ClaudeCli['startBg']>(async (_target, options) => {
       starts.push(options)
       const id = (++nextId).toString(16).padStart(8, '0')
@@ -65,7 +66,7 @@ async function fixture() {
       return { ok: true, id: `terminal-${opened.length}` }
     },
     claim: () => true,
-    discard: async () => true,
+    discard: vi.fn(async () => true),
     close: async () => {},
     closeAll: async () => {},
     list: () => [],
@@ -120,6 +121,7 @@ async function fixture() {
     cli,
     starts,
     opened,
+    terminals,
     makeHost,
     vault,
     lease,
@@ -272,6 +274,127 @@ describe('Claude document session lifecycle', () => {
       await f.cleanup()
     }
   })
+
+  it.each(['start', 'duplicate'] as const)(
+    'rejects a queued %s whose source disappears before admission',
+    async (action) => {
+      const f = await fixture()
+      let release!: () => void
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let entered!: () => void
+      const entering = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      try {
+        const source = await f.host.start({ documentPath: 'notes/A.md' }, f.lease)
+        success(source)
+        const nativeStart = vi.mocked(f.cli.startBg).getMockImplementation()!
+        vi.mocked(f.cli.startBg).mockImplementationOnce(async (...args) => {
+          entered()
+          await blocked
+          return nativeStart(...args)
+        })
+        const first = f.host.start({ documentPath: 'notes/B.md' }, f.lease)
+        await entering
+        let queued!: () => void
+        const waiting = new Promise<void>((resolve) => {
+          queued = resolve
+        })
+        let checks = 0
+        const lease = () => {
+          if (++checks === 2) queued()
+          return true
+        }
+        const second =
+          action === 'start'
+            ? f.host.start({ documentPath: 'notes/A.md' }, lease)
+            : f.host.duplicate(source.sessionId, {}, lease)
+        await waiting
+        await rm(join(f.root, 'notes/A.md'))
+        release()
+        success(await first)
+        expect((await second).ok).toBe(false)
+        expect(f.cli.startBg).toHaveBeenCalledTimes(2)
+        expect(f.cli.forkBg).not.toHaveBeenCalled()
+        expect(f.host.sessions()).toHaveLength(2)
+      } finally {
+        release()
+        await f.cleanup()
+      }
+    },
+  )
+
+  it.each([
+    'native launch',
+    'native commit',
+    'association persistence',
+    'listing publication',
+  ] as const)(
+    'discards the exact created run if the document is replaced during %s',
+    async (stage) => {
+      const f = await fixture()
+      const file = join(f.root, 'notes/A.md')
+      const replace = async () => {
+        // Rename retains the old inode so a regular replacement cannot reuse it.
+        await rename(file, `${file}.old`)
+        await writeFile(file, '# replacement')
+      }
+      try {
+        const nativeStart = vi.mocked(f.cli.startBg).getMockImplementation()!
+        const revoke = vi.fn(async () => {})
+        if (stage === 'native launch' || stage === 'native commit')
+          vi.mocked(f.cli.startBg).mockImplementationOnce(async (...args) => {
+            const receipt = await nativeStart(...args)
+            if (stage === 'native launch') await replace()
+            return {
+              ...receipt,
+              lease: {
+                commit: async () => {
+                  if (stage === 'native commit') await replace()
+                },
+                revoke,
+              },
+            }
+          })
+        if (stage === 'association persistence')
+          f.setLease(() => {
+            if (
+              existsSync(join(f.configDir, 'holi-document-associations.json')) &&
+              existsSync(file)
+            )
+              unlinkSync(file)
+            return true
+          })
+        if (stage === 'listing publication') {
+          const list = vi.mocked(f.cli.list).getMockImplementation()!
+          vi.mocked(f.cli.list).mockImplementationOnce(async (...args) => {
+            await replace()
+            return list(...args)
+          })
+        }
+        const published: string[] = []
+        f.host.onSessions((rows) => {
+          published.push(...rows.map((row) => row.id))
+        })
+        expect((await f.host.start({ documentPath: 'notes/A.md' }, f.lease)).ok).toBe(false)
+        expect(published).not.toContain('00000001')
+        expect(f.host.sessions()).toEqual([])
+        if (stage === 'native launch') expect(revoke).toHaveBeenCalledOnce()
+        else expect(f.cli.stop).toHaveBeenCalledWith(expect.anything(), '00000001')
+        if (stage === 'association persistence' || stage === 'listing publication')
+          expect(f.terminals.discard).toHaveBeenCalledOnce()
+        const stored = await readFile(
+          join(f.configDir, 'holi-document-associations.json'),
+          'utf8',
+        ).catch(() => '{}')
+        expect(JSON.parse(stored)).toEqual({})
+      } finally {
+        await f.cleanup()
+      }
+    },
+  )
 
   it('serializes concurrent launches and durably associates each exact receipt', async () => {
     const f = await fixture()

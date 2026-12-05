@@ -30,17 +30,36 @@ export function parseDocumentPath(raw: unknown): VaultRelPath | null {
 export function documentContextFor(
   root: string,
   raw: unknown,
-): { documentPath: VaultRelPath; appendSystemPrompt: string } | null {
+): { documentPath: VaultRelPath; appendSystemPrompt: string; isCurrent: () => boolean } | null {
   const documentPath = parseDocumentPath(raw)
   if (documentPath === null) return null
+  let identity: ReturnType<typeof lstatSync>
   try {
     const canonical = exactPathSync(root, documentPath)
-    if (canonical === null || !lstatSync(canonical).isFile()) return null
+    if (canonical === null) return null
+    identity = lstatSync(canonical)
+    if (!identity.isFile()) return null
   } catch {
     return null
   }
   return {
     documentPath,
+    // Re-check the exact file, not just another regular file at the same path.
+    isCurrent: () => {
+      try {
+        const canonical = exactPathSync(root, documentPath)
+        if (canonical === null) return false
+        const now = lstatSync(canonical)
+        return (
+          now.isFile() &&
+          now.dev === identity.dev &&
+          now.ino === identity.ino &&
+          now.birthtimeMs === identity.birthtimeMs
+        )
+      } catch {
+        return false
+      }
+    },
     appendSystemPrompt: `The user opened this session from the document ${JSON.stringify(documentPath)}. Read that document before responding, and keep the work focused on it.`,
   }
 }
