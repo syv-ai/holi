@@ -633,91 +633,126 @@ export async function runClaudeNativeDeliveryAcceptance({
   } catch (error) {
     result.detail = String(error?.message ?? error).slice(0, 1000)
   } finally {
-    if (mode === 'document-session') {
-      result.runtimeDiagnostics = []
-      let diagnosticBytes = 0
-      const collect = async (directory) => {
-        for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
-          const path = join(directory, entry.name)
-          if (entry.isDirectory()) await collect(path)
-          else if (
-            entry.isFile() &&
-            /\.(json|log|jsonl)$/.test(entry.name) &&
-            diagnosticBytes < 262144
-          ) {
-            const bytes = await readFile(path)
-            if (bytes.length > 65536) continue
-            diagnosticBytes += bytes.length
-            result.runtimeDiagnostics.push({
-              path: path.slice(runtime.length + 1),
-              content: bytes.toString().slice(-32768),
-            })
+    try {
+      if (mode === 'document-session') {
+        result.runtimeDiagnostics = []
+        let diagnosticBytes = 0
+        const collect = async (directory) => {
+          for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+            const path = join(directory, entry.name)
+            if (entry.isDirectory()) await collect(path)
+            else if (
+              entry.isFile() &&
+              /\.(json|log|jsonl)$/.test(entry.name) &&
+              diagnosticBytes < 262144
+            ) {
+              const bytes = await readFile(path).catch((error) => {
+                cleanupError ??= error
+                return null
+              })
+              if (bytes === null) continue
+              if (bytes.length > 65536) continue
+              diagnosticBytes += bytes.length
+              result.runtimeDiagnostics.push({
+                path: path.slice(runtime.length + 1),
+                content: bytes.toString().slice(-32768),
+              })
+            }
+          }
+        }
+        try {
+          await collect(runtime)
+        } catch (error) {
+          cleanupError ??= error
+        }
+        const daemon = result.nativeOutputs?.find(
+          (entry) => entry.label === 'document-daemon',
+        )?.handle
+        const endpoint =
+          /control socket bound at (\/tmp\/cc-daemon-\d+\/[0-9a-f]{8})\/control\.sock/.exec(
+            daemon?.output.toString() ?? '',
+          )?.[1]
+        const ownedProcesses = () =>
+          execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,lstart=,command='], {
+            encoding: 'utf8',
+            maxBuffer: 8 * 1024 * 1024,
+          })
+            .split('\n')
+            .filter(
+              (line) =>
+                endpoint &&
+                line.includes(`${endpoint}/`) &&
+                /claude (bg-pty-host|bg-spare)/.test(line),
+            )
+            .map((line) => line.trim())
+        nativeBackground = { endpoint }
+        try {
+          nativeBackground.before = ownedProcesses()
+        } catch (error) {
+          cleanupError ??= error
+        } finally {
+          try {
+            await stopDaemon?.()
+          } catch (error) {
+            cleanupError ??= error
+          }
+        }
+        try {
+          const stopDeadline = Date.now() + 15000
+          while (ownedProcesses().length && Date.now() < stopDeadline) await delay(50)
+          nativeBackground.after = ownedProcesses()
+          assert(
+            nativeBackground.after.length === 0,
+            'Native detached workers did not drain after daemon stop',
+          )
+          if (endpoint) {
+            await rm(endpoint, { recursive: true, force: true })
+            nativeBackground.endpointRemoved = !existsSync(endpoint)
+          }
+        } catch (error) {
+          cleanupError ??= error
+        }
+      }
+    } catch (error) {
+      cleanupError ??= error
+    } finally {
+      for (const process of processes.reverse()) {
+        try {
+          const receipt = await process.close()
+          if (!receipts.includes(receipt)) receipts.push(receipt)
+        } catch (error) {
+          cleanupError ??= error
+        }
+      }
+      try {
+        if (result.nativeOutputs)
+          result.nativeOutputs = result.nativeOutputs.map(({ label, handle }) => ({
+            label,
+            bytes: handle.output.length,
+            tailBase64: handle.output.subarray(-32768).toString('base64'),
+            sha256: digest(handle.output),
+            tail: stripVTControlCharacters(handle.output.toString()).slice(-8192),
+          }))
+      } catch (error) {
+        cleanupError ??= error
+      } finally {
+        try {
+          await loader?.close()
+        } catch (error) {
+          cleanupError ??= error
+        } finally {
+          try {
+            if (server?.listening)
+              await new Promise((resolve) => {
+                server.close(() => resolve())
+                server.closeAllConnections()
+              })
+          } catch (error) {
+            cleanupError ??= error
           }
         }
       }
-      await collect(runtime)
-      const daemon = result.nativeOutputs?.find(
-        (entry) => entry.label === 'document-daemon',
-      )?.handle
-      const endpoint =
-        /control socket bound at (\/tmp\/cc-daemon-\d+\/[0-9a-f]{8})\/control\.sock/.exec(
-          daemon?.output.toString() ?? '',
-        )?.[1]
-      const ownedProcesses = () =>
-        execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,lstart=,command='], {
-          encoding: 'utf8',
-          maxBuffer: 8 * 1024 * 1024,
-        })
-          .split('\n')
-          .filter(
-            (line) =>
-              endpoint &&
-              line.includes(`${endpoint}/`) &&
-              /claude (bg-pty-host|bg-spare)/.test(line),
-          )
-          .map((line) => line.trim())
-      nativeBackground = { endpoint, before: ownedProcesses() }
-      try {
-        await stopDaemon?.()
-        const stopDeadline = Date.now() + 15000
-        while (ownedProcesses().length && Date.now() < stopDeadline) await delay(50)
-        nativeBackground.after = ownedProcesses()
-        assert(
-          nativeBackground.after.length === 0,
-          'Native detached workers did not drain after daemon stop',
-        )
-        if (endpoint) {
-          await rm(endpoint, { recursive: true, force: true })
-          nativeBackground.endpointRemoved = !existsSync(endpoint)
-        }
-      } catch (error) {
-        cleanupError ??= error
-      }
     }
-    for (const process of processes.reverse()) {
-      try {
-        const receipt = await process.close()
-        if (!receipts.includes(receipt)) receipts.push(receipt)
-      } catch (error) {
-        cleanupError ??= error
-      }
-    }
-    if (result.nativeOutputs)
-      result.nativeOutputs = result.nativeOutputs.map(({ label, handle }) => ({
-        label,
-        bytes: handle.output.length,
-        tailBase64: handle.output.subarray(-32768).toString('base64'),
-        sha256: digest(handle.output),
-        tail: stripVTControlCharacters(handle.output.toString()).slice(-8192),
-      }))
-    await loader?.close().catch((error) => {
-      cleanupError ??= error
-    })
-    if (server?.listening)
-      await new Promise((resolve) => {
-        server.close(() => resolve())
-        server.closeAllConnections()
-      })
     result.cleanup ??= {}
     result.cleanup.processes = receipts
     if (nativeBackground) result.cleanup.nativeBackground = nativeBackground

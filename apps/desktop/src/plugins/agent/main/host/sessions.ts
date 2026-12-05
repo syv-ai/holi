@@ -256,6 +256,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ? AbortSignal.any([activationSignal, lifetime.signal])
     : lifetime.signal
   const lateCleanup = createLateSessionCleanup()
+  // A listing can yield after persistence too: do not publish an invalidated
+  // creation while its caller is still responsible for rolling it back.
+  const documentCreations = new Map<string, () => boolean>()
   let identifying = false
   let focusStop: Promise<void> | null = null
   let focusStopFailure: unknown | null = null
@@ -485,12 +488,21 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     blank = false,
     documentPath?: string,
   ): Promise<Failure | Unconfirmed | { ok: true; sessionId: string; terminalId?: string }> {
+    const originalDocument =
+      documentPath === undefined ? undefined : documentContextFor(c.root, documentPath)
+    const documentAvailable = () =>
+      originalDocument === undefined || originalDocument?.isCurrent() === true
+    const documentMissing: Failure = {
+      ok: false,
+      message: 'The original document is no longer available.',
+    }
     const presented = () => terminal === undefined || terminal.lease()
     if (!presented()) return vaultClosed
     const alreadyBlocked = admission.creationBlock()
     if (alreadyBlocked) return alreadyBlocked
     const unlock = await admission.acquire()
     if (unlock === null) return vaultClosed
+    let createdId: string | undefined
     let released = false
     const releaseAdmission = () => {
       if (released) return
@@ -503,6 +515,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     try {
       if (!admittedFor(c, c.vault) || !presented()) return vaultClosed
+      if (!documentAvailable()) return documentMissing
       const blocked = admission.creationBlock()
       if (blocked) return blocked
       // The listing cannot identify an in-flight launch. Delay applying reads
@@ -522,6 +535,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         c.documentAssociations.get(result.id) !== undefined,
       )
       if (occupied !== undefined) return await occupied
+      createdId = id
+      documentCreations.set(id, documentAvailable)
       let tracked = false
       let committed = false
       let associated = false
@@ -577,6 +592,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         return failure
       }
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       const openFailure = (error: unknown): Failure => ({
         ok: false,
         message: error instanceof Error ? error.message : 'Could not open session.',
@@ -601,6 +617,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       )
       if (refused !== undefined) return await refused
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       // Teardown owns the pending id, but listing cannot adopt it before commit.
       if (lease !== undefined || documentPath !== undefined) inventory.unpublished.add(id)
       trackPendingShutdown(id)
@@ -630,6 +647,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
           return admission.rejectCommit(id, lease, cause, revoked)
         }
         if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+        if (!documentAvailable()) return await discard(documentMissing)
       }
       // Never attach a terminal to a retained run that has not actually committed.
       if (terminal !== undefined) {
@@ -642,6 +660,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         }
       }
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       if (documentPath !== undefined) {
         try {
           await c.documentAssociations.set(id, documentPath)
@@ -655,14 +674,17 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         }
       }
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       inventory.unpublished.delete(id)
       // The next receipt can now check this id against the pending owner (or
       // the verified listing). Refresh is still this operation's to join.
       releaseAdmission()
       if (admittedFor(c, c.vault) && presented()) await refresh()
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       return { ok: true, sessionId: id, ...(terminalId === undefined ? {} : { terminalId }) }
     } finally {
+      if (createdId !== undefined) documentCreations.delete(createdId)
       releaseAdmission()
     }
   }
@@ -816,7 +838,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     // display, working state, or shutdown inventory until it succeeds.
     inventory.rows = bg
       .parseListing(stdout, c.root)
-      .filter((row) => !inventory.unpublished.has(row.id))
+      .filter(
+        (row) => !inventory.unpublished.has(row.id) && documentCreations.get(row.id)?.() !== false,
+      )
     const liveRows = live()
     const liveIds = new Set(liveRows.map((r) => r.id))
     // Transfer a pending id only when it actually appears live. Even a
