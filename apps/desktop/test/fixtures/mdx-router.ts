@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { WebContents } from 'electron'
 import { afterEach, vi } from 'vitest'
 import { createRouter } from '../../src/main/router'
+import type { MdxExecutionHost } from '../../src/main/mdx-execution-contract'
 import { GitHubSession } from '../../src/main/github/session'
 import {
   TokenStore,
@@ -52,6 +53,7 @@ async function fixture(
     inspect?: MdxResources['inspect']
     externalFetch?: typeof fetchMdxExternalData
     document?: WebContents
+    executionHost?: MdxExecutionHost
     onResourceChange?: () => void
   } = {},
 ) {
@@ -139,6 +141,7 @@ async function fixture(
       changed.push(remote)
       options.onResourceChange?.()
     },
+    mdxExecutionHost: options.executionHost,
     mdxCompiler: {
       createOwner: () => ({}),
       retireOwner: vi.fn(),
