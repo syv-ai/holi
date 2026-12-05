@@ -18,6 +18,8 @@ import {
   mdxStatus,
   move,
   read,
+  readForDisplay,
+  acknowledgeDisplay,
   setup,
   typeInto,
   write,
@@ -35,7 +37,7 @@ import {
 } from '@/lib/buffer-registry'
 import { editorSelectionAtom } from '@/state/ui-report'
 import { vimCodeEditingAtom } from '@/state/preferences'
-import { snapshotAtom } from '@/state/vaults'
+import { snapshotAtom, historyEpochsAtom } from '@/state/vaults'
 import { FileView, initialFileMode, isCoreTextFilePath } from '../file-view'
 import { Toaster } from '@/components/ui/sonner'
 import { installHintLayout } from '@/test/host-hint-layout'
@@ -1106,4 +1108,90 @@ test('MDX trust reports status failure with a retry action', async () => {
   expect(await screen.findByText(/MDX trust unavailable/)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('Not approved')).toBeInTheDocument()
+})
+
+test('code acknowledges clean installed reloads but never a dirty rejected revision', async () => {
+  read.mockResolvedValue('original\n')
+  readForDisplay.mockResolvedValue({ text: 'original\n', receipt: 'initial' })
+  historyList.mockResolvedValue([])
+  setup('src/receipt.txt')
+  await waitFor(() => expect(document.querySelector('.cm-content')).toHaveTextContent('original'))
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith({
+      remote: 'syv-ai/site',
+      path: 'src/receipt.txt',
+      receipt: 'initial',
+    }),
+  )
+  read.mockResolvedValue('remote revision\n')
+  readForDisplay.mockResolvedValue({ text: 'remote revision\n', receipt: 'reload' })
+  act(() =>
+    lastStore.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      files: [
+        { path: 'src/receipt.txt', contentVersion: 'next', updatedAt: '2026-10-23T10:00:00Z' },
+      ],
+    }),
+  )
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveTextContent('remote revision'),
+  )
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith(expect.objectContaining({ receipt: 'reload' })),
+  )
+  await typeInto('local unsaved\n')
+  acknowledgeDisplay.mockClear()
+  read.mockResolvedValue('not installed\n')
+  readForDisplay.mockResolvedValue({ text: 'not installed\n', receipt: 'rejected' })
+  act(() => {
+    lastStore.set(historyEpochsAtom, { all: 1, byPath: {} })
+    lastStore.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      files: [
+        { path: 'src/receipt.txt', contentVersion: 'third', updatedAt: '2026-10-23T10:00:00Z' },
+      ],
+    })
+  })
+  await act(async () => {})
+  expect(document.querySelector('.cm-content')).toHaveTextContent('local unsaved')
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+})
+
+test('an HTML source retained behind its rendered page is not acknowledged', async () => {
+  const text = '<h1>page</h1>'
+  read.mockResolvedValue(text)
+  readForDisplay.mockResolvedValue({ text, receipt: 'source' })
+  historyList.mockResolvedValue([])
+  setup('site/receipt.html')
+  await waitFor(() => expect(document.querySelector('.cm-content')).toHaveTextContent('page'))
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Source' }))
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith(expect.objectContaining({ receipt: 'source' })),
+  )
+})
+
+test('saving uncommitted source is not proof; a commit signal reconsiders the visible split member', async () => {
+  read.mockResolvedValue('before\n')
+  readForDisplay.mockResolvedValue({ text: 'before\n', receipt: null })
+  historyList.mockResolvedValue([])
+  const store = createFileViewStore('src/commit.txt')
+  render(
+    <Provider store={store}>
+      <FileView path="src/commit.txt" visible focused={false} />
+    </Provider>,
+  )
+  await waitFor(() => expect(document.querySelector('.cm-content')).toHaveTextContent('before'))
+  await typeInto('saved but uncommitted\n')
+  readForDisplay.mockResolvedValue({ text: 'saved but uncommitted\n', receipt: null })
+  await act(() => flushAllBuffers())
+  expect(document.querySelector('.cm-content')).toHaveTextContent('saved but uncommitted')
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+  readForDisplay.mockResolvedValue({ text: 'saved but uncommitted\n', receipt: 'committed' })
+  act(() => store.set(historyEpochsAtom, { all: 1, byPath: {} }))
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith(
+      expect.objectContaining({ receipt: 'committed' }),
+    ),
+  )
 })

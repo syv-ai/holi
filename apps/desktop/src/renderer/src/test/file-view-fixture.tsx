@@ -16,6 +16,8 @@ export let lastStore: ReturnType<typeof createStore>
 export const compiledGeneration = new Map<string, number>()
 export const read = vi.fn()
 export const write = vi.fn()
+export const readForDisplay = vi.fn(async () => ({ text: '', receipt: null as string | null }))
+export const acknowledgeDisplay = vi.fn(async (_input: unknown) => ({}))
 export const move = vi.fn()
 export const commitNow = vi.fn()
 export const historyList = vi.fn()
@@ -51,6 +53,10 @@ export const mdxRevokeResource =
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    subscriptions: {
+      readForDisplay: { query: () => readForDisplay() },
+      acknowledgeDisplay: { mutate: (input: unknown) => acknowledgeDisplay(input) },
+    },
     notes: {
       read: { query: (input: unknown) => read(input) },
       write: { mutate: (input: unknown) => write(input) },
@@ -100,6 +106,8 @@ vi.mock('@/lib/trpc', () => ({
 
 afterEach(() => {
   read.mockReset()
+  readForDisplay.mockReset().mockResolvedValue({ text: '', receipt: null })
+  acknowledgeDisplay.mockClear()
   write.mockReset()
   move.mockReset()
   commitNow.mockReset()
