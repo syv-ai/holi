@@ -70,6 +70,8 @@ export interface TerminalOpts {
   /** A conversation to pick up: its id, or `'pick'` for the provider's own
    *  picker. */
   resume?: string
+  /** Guidance appended to the provider's system prompt. */
+  appendSystemPrompt?: string
   /** The session's first message. */
   prompt?: string
   /** Holi's id for a session it runs itself, which its hooks name. */
