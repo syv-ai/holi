@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import { createServer } from 'vite'
-import { createServer as createHttpServer } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { isolatedEnvironment } from './claude-native-tui-fixture.mjs'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
+import { startModelServer } from './claude-native-model.mjs'
 
 const repository = fileURLToPath(new URL('..', import.meta.url))
 const desktop = join(repository, 'apps/desktop')
@@ -34,96 +34,6 @@ function findBinary(install) {
 
 function requireManifest(path) {
   return readFileSync(path, 'utf8')
-}
-
-function anthropicEvent(response, event, data) {
-  response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
-}
-
-function startModelServer() {
-  const requests = []
-  let requestBytes = 0
-  let requestCount = 0
-  let handlerError
-  const server = createHttpServer(async (request, response) => {
-    try {
-      requestCount += 1
-      if (requestCount > 8) throw new Error('Model request count exceeded')
-      const chunks = []
-      for await (const chunk of request) {
-        requestBytes += chunk.length
-        if (requestBytes > 2_000_000) throw new Error('Model request body bound exceeded')
-        chunks.push(chunk)
-      }
-      const raw = Buffer.concat(chunks).toString('utf8')
-      if (request.url === '/probe') {
-        requests.push({ method: request.method, url: request.url, status: 404 })
-        response.writeHead(404, { 'content-type': 'application/json' })
-        response.end('{}')
-        return
-      }
-      try {
-        requests.push({ method: request.method, url: request.url, body: JSON.parse(raw) })
-      } catch {
-        requests.push({ method: request.method, url: request.url, malformed: true })
-      }
-      response.writeHead(200, {
-        'content-type': 'text/event-stream',
-        'cache-control': 'no-cache',
-        connection: 'keep-alive',
-      })
-      anthropicEvent(response, 'message_start', {
-        type: 'message_start',
-        message: {
-          id: 'msg_fixture',
-          type: 'message',
-          role: 'assistant',
-          content: [],
-          model: 'fixture',
-          stop_reason: null,
-          stop_sequence: null,
-          usage: { input_tokens: 1, output_tokens: 0 },
-        },
-      })
-      anthropicEvent(response, 'content_block_start', {
-        type: 'content_block_start',
-        index: 0,
-        content_block: { type: 'text', text: '' },
-      })
-      anthropicEvent(response, 'content_block_delta', {
-        type: 'content_block_delta',
-        index: 0,
-        delta: { type: 'text_delta', text: 'Fixture response.' },
-      })
-      anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
-      anthropicEvent(response, 'message_delta', {
-        type: 'message_delta',
-        delta: { stop_reason: 'end_turn', stop_sequence: null },
-        usage: { output_tokens: 3 },
-      })
-      anthropicEvent(response, 'message_stop', { type: 'message_stop' })
-      response.end()
-    } catch (error) {
-      handlerError ??= error
-      if (!response.headersSent) response.writeHead(500)
-      response.end()
-    }
-  })
-  server.requestTimeout = 5_000
-  server.headersTimeout = 5_000
-  return new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () =>
-      resolve({
-        server,
-        port: server.address().port,
-        requests,
-        get handlerError() {
-          return handlerError
-        },
-      }),
-    )
-  })
 }
 
 /** Runs Claude Code itself against a synthetic loopback Anthropic endpoint. */
