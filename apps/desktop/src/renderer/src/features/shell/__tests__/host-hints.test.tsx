@@ -977,6 +977,38 @@ test('pending async discovery retains chrome targets and replays bounded typeahe
   expect(hints()).toHaveLength(0)
 })
 
+test('async discovery completing after 600ms still presents usable labels', async () => {
+  const activate = vi.fn(async () => true)
+  const present = vi.fn<AsyncHostHintAdapter['present']>(async () => true)
+  const adapter: AsyncHostHintAdapter = {
+    discover: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return [{ id: 'remote', label: 'Remote action', x: 200, y: 100 }]
+    },
+    present,
+    clear: vi.fn(),
+    activate,
+    subscribe: () => vi.fn(),
+  }
+  setup(
+    <section data-pane="one" data-pane-focused>
+      <Button>Local</Button>
+      <div data-testid="owner" />
+    </section>,
+  )
+  registerAsyncHostHintAdapter(screen.getByTestId('owner'), adapter)
+  screen.getByRole('button', { name: 'Local' }).focus()
+  await userEvent.keyboard('f')
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 600)))
+
+  expect(present).toHaveBeenCalledOnce()
+  const labels = present.mock.calls[0]![2]
+  expect(labels).toHaveLength(1)
+  expect(hints().map((hint) => hint.dataset.hintTarget)).toEqual(['Local'])
+  await userEvent.keyboard(labels[0]!.key)
+  expect(activate).toHaveBeenCalledExactlyOnceWith(1, 'remote')
+})
+
 test('a stalled initial presentation times out without hiding native hints', async () => {
   const adapter: AsyncHostHintAdapter = {
     discover: async () => [{ id: 'remote', label: 'Remote', x: 200, y: 100 }],
@@ -994,7 +1026,7 @@ test('a stalled initial presentation times out without hiding native hints', asy
   registerAsyncHostHintAdapter(screen.getByTestId('owner'), adapter)
   screen.getByRole('button', { name: 'Local' }).focus()
   await userEvent.keyboard('f')
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 140)))
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 2_020)))
   expect(hints().map((hint) => hint.dataset.hintTarget)).toEqual(['Local'])
   expect(adapter.clear).toHaveBeenCalledOnce()
 })

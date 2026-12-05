@@ -1019,7 +1019,12 @@
             (item) =>
               item.result === true &&
               item.params.owner.request === snapshot.owner.request &&
-              item.params.owner.nonce === snapshot.owner.nonce,
+              item.params.owner.nonce === snapshot.owner.nonce &&
+              item.params.owner.tab === snapshot.owner.tab &&
+              item.params.owner.attachment === snapshot.owner.attachment &&
+              item.params.owner.origin === snapshot.owner.origin &&
+              item.params.owner.snapshot === snapshot.owner.snapshot &&
+              item.params.owner.geometry === snapshot.owner.geometry,
           )
         )
       }, 'shared direct-child labels presented').catch((error) => {
@@ -1055,7 +1060,12 @@
           (item) =>
             item.result === true &&
             item.params.owner.request === snapshot.owner.request &&
-            item.params.owner.nonce === snapshot.owner.nonce,
+            item.params.owner.nonce === snapshot.owner.nonce &&
+            item.params.owner.tab === snapshot.owner.tab &&
+            item.params.owner.attachment === snapshot.owner.attachment &&
+            item.params.owner.origin === snapshot.owner.origin &&
+            item.params.owner.snapshot === snapshot.owner.snapshot &&
+            item.params.owner.geometry === snapshot.owner.geometry,
         )
         .at(-1)!
       return snapshot.targets
