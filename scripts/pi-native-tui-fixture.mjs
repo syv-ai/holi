@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
   existsSync,
@@ -213,6 +213,7 @@ export async function runPiNativeTuiFixture({
     cleanupError,
     scenarioPassed = false
   const source = {
+    fixtureSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
     commit: execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: repositoryRoot,
       encoding: 'utf8',
@@ -332,7 +333,11 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       join(extension, 'fixture.ts'),
       `import {writeFileSync} from 'node:fs'; export default function(){writeFileSync(${JSON.stringify(sentinel)},'unexpected')}`,
     )
-    let productionArgs = []
+    let productionArgs = [],
+      resumeArgs = []
+    const conversation = randomUUID()
+    const documentPrompt = 'HOLI_PI_DOCUMENT_USER_PROMPT'
+    const resumePrompt = 'HOLI_PI_DOCUMENT_RESUME_PROMPT'
     if (mode === 'production-guidance' || mode === 'document-session') {
       const loader = await createViteServer({
         configFile: false,
@@ -361,7 +366,7 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
         const presetBytes = Buffer.from('HOLI_PI_FILE_SUPPLEMENT')
         writeFileSync(presetFile, presetBytes)
         const pi = piProvider({ resolveBin: () => provenance.executable })
-        const terminal = withPreset(pi, () => ({
+        const provider = withPreset(pi, () => ({
           id: 'fixture-pi',
           label: 'Fixture Pi',
           integration: 'pi',
@@ -372,17 +377,26 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
               presetFile,
               '--append-system-prompt',
               'HOLI_PI_LITERAL_SUPPLEMENT',
-              ...(mode === 'document-session'
-                ? ['--append-system-prompt', documentContext.appendSystemPrompt]
-                : []),
             ],
           },
           env: {},
-        })).terminal({ root: vault, binDir: null }, {})
+        }))
+        const options =
+          mode === 'document-session'
+            ? { conversation, appendSystemPrompt: documentContext.appendSystemPrompt }
+            : {}
+        const terminal = provider.terminal({ root: vault, binDir: null }, options)
         if (!terminal) throw new FixtureError('Production Pi provider unavailable')
+        resumeArgs = provider.terminal(
+          { root: vault, binDir: null },
+          {
+            ...options,
+            resume: conversation,
+          },
+        ).args
         productionArgs = terminal.args
         canonicalGuidance = SCRATCHPAD_GUIDANCE
-        if (!productionArgs.includes(SCRATCHPAD_GUIDANCE))
+        if (!productionArgs.some((arg) => arg.includes(SCRATCHPAD_GUIDANCE)))
           throw new FixtureError('Production Pi terminal arguments omitted canonical guidance')
       } finally {
         await loader.close()
@@ -432,7 +446,10 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       nativeSelectorObserved: true,
       extensionExecuted: false,
     })
-    await send('plain-f-input', 'f held-open cancellation\r')
+    await send(
+      'plain-f-input',
+      `${mode === 'document-session' ? documentPrompt : 'f held-open cancellation'}\r`,
+    )
     await waitFor(
       tui,
       () =>
@@ -465,14 +482,20 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       throw new FixtureError('Unexpected non-text native prompt content')
     }
     if (
-      lastUser(fixture.requests[0]) !== 'f held-open cancellation' ||
+      lastUser(fixture.requests[0]) !==
+        (mode === 'document-session' ? documentPrompt : 'f held-open cancellation') ||
       lastUser(fixture.requests[1]) !== 'f native recovery'
     )
       throw new FixtureError(
         `Native input or Ctrl+C draft clearing mismatch: ${JSON.stringify(fixture.requests.map(lastUser))}`,
       )
     if (mode === 'production-guidance' || mode === 'document-session') {
-      const requestText = fixture.requests.map((request) => JSON.stringify(request))
+      const requestText = fixture.requests.map((request) =>
+        request.messages
+          .filter((message) => message.role === 'system')
+          .map((message) => message.content)
+          .join('\n'),
+      )
       if (
         !requestText.every(
           (request) =>
@@ -519,6 +542,88 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
     if (tui.failure) throw tui.failure
     if (exit.code !== 0 || exit.signal !== null)
       throw new FixtureError(`Unexpected native exit: ${JSON.stringify(exit)}`)
+    if (mode === 'document-session') {
+      const stopped = await tui.close()
+      const initialOutput = tui.output
+      tui = await launch(
+        [
+          provenance.executable,
+          ...resumeArgs,
+          '--model',
+          'openai/fixture-model',
+          '--session-dir',
+          join(profile, 'sessions'),
+          '--no-tools',
+          '--no-extensions',
+          '--no-skills',
+          '--no-prompt-templates',
+          '--no-context-files',
+          '--no-mcp',
+        ],
+        'document-resume',
+      )
+      await waitFor(
+        tui,
+        () => plain(tui.output).includes('Trust project folder?'),
+        'resume trust selector',
+      )
+      await send('deny-resume-project-trust', '\u001b')
+      await waitFor(
+        tui,
+        () => plain(tui.output).includes('Use /trust to save a trust decision'),
+        'resumed editor',
+      )
+      await send('document-resume-prompt', `${resumePrompt}\r`)
+      await waitFor(
+        tui,
+        () =>
+          fixture.requests.length === 3 && plain(tui.output).includes('Native fixture says hello.'),
+        'resumed document request',
+      )
+      const request = fixture.requests[2]
+      const system = request.messages
+        .filter((message) => message.role === 'system')
+        .map((message) => message.content)
+        .join('\n')
+      for (const required of [
+        canonicalGuidance,
+        'HOLI_PI_FILE_SUPPLEMENT',
+        'HOLI_PI_LITERAL_SUPPLEMENT',
+        'notes/Native-session.md',
+        'Read that document before responding',
+      ])
+        if (!system.includes(required))
+          throw new FixtureError(`Resumed SYSTEM omitted ${required.slice(0, 60)}`)
+      if (
+        lastUser(request) !== resumePrompt ||
+        !request.messages.some(
+          (message) =>
+            message.role === 'user' && lastUser({ messages: [message] }) === documentPrompt,
+        )
+      )
+        throw new FixtureError(
+          'Resumed native document conversation or unchanged user prompt missing',
+        )
+      await send('resumed-native-exit', '\u0004')
+      const resumedExit = await tui.waitForExit()
+      const resumed = await tui.close()
+      if (resumedExit.code !== 0 || !resumed.drained || !stopped.drained)
+        throw new FixtureError('Document stop/resume did not drain')
+      if (readFileSync(join(profile, 'fixture-preset.md'), 'utf8') !== 'HOLI_PI_FILE_SUPPLEMENT')
+        throw new FixtureError('Resumed native Pi modified the fixture-owned preset file')
+      actions.push({
+        action: 'document-stop-resume',
+        status: 'pass',
+        conversation,
+        initialArgs: productionArgs,
+        resumeArgs,
+        initialOutputSha256: sha256(initialOutput),
+        stopped,
+        resumed,
+        unchangedUserPrompt: documentPrompt,
+        resumePrompt,
+      })
+    }
     if (existsSync(sentinel))
       throw new FixtureError('Project extension ran after trust cancellation')
     const output = tui.output.toString()
@@ -541,9 +646,7 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
               canonical: canonicalGuidance,
               presetFile: 'HOLI_PI_FILE_SUPPLEMENT',
               presetLiteral: 'HOLI_PI_LITERAL_SUPPLEMENT',
-              ...(mode === 'document-session'
-                ? { documentPath: 'notes/Native-session.md' }
-                : {}),
+              ...(mode === 'document-session' ? { documentPath: 'notes/Native-session.md' } : {}),
             },
           }
         : {}),
@@ -625,6 +728,9 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
     ...(error || cleanupError ? { detail: (error ?? cleanupError).message } : {}),
     source,
     evidence,
+    ...(mode === 'document-session'
+      ? { captures: fixture?.requests ?? [], streams: fixture?.streams ?? [] }
+      : {}),
     cleanup,
   }
   publishFixtureArtifacts({ artifactDirectory: artifacts, result, terminalOutput: tui?.output })
