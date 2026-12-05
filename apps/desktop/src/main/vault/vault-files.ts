@@ -303,13 +303,20 @@ export async function moveDocFile(
  * descending into `.git` on a real vault means walking the entire object store
  * to throw every result away.
  */
-export async function listFiles(root: string, prefix = ''): Promise<string[]> {
+export async function listFiles(
+  root: string,
+  prefix = '',
+  onIncomplete?: () => void,
+): Promise<string[]> {
   const out: string[] = []
-  const entries = await readdir(join(root, prefix), { withFileTypes: true }).catch(() => [])
+  const entries = await readdir(join(root, prefix), { withFileTypes: true }).catch(() => {
+    onIncomplete?.()
+    return []
+  })
   for (const e of entries) {
     const rel = prefix ? `${prefix}/${e.name}` : e.name
     if (IGNORED_DIRS.has(e.name)) continue
-    if (e.isDirectory()) out.push(...(await listFiles(root, rel)))
+    if (e.isDirectory()) out.push(...(await listFiles(root, rel, onIncomplete)))
     else if (e.isFile()) out.push(rel)
   }
   return out

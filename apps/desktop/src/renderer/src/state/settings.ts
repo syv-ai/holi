@@ -22,6 +22,7 @@ import {
   SETTINGS_FILE,
   SETTINGS_LOCAL_FILE,
   VAULT_SETTING_DEFAULTS,
+  fileRefreshToken,
   pluginSettingValue,
   type PluginInfo,
   type ResolvedVaultSettings,
@@ -103,7 +104,7 @@ const SETTINGS_FILES = new Set([
 const settingsFilesAtom = atom((get): string =>
   get(snapshotAtom)
     .files.filter((f) => SETTINGS_FILES.has(f.path))
-    .map((f) => `${f.path}@${f.updatedAt}`)
+    .map((f) => `${f.path}@${fileRefreshToken(f)}`)
     .join('|'),
 )
 

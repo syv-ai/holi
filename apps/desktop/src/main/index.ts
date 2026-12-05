@@ -12,6 +12,8 @@ import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { recordSnapshotMetric, snapshotProfileEnabled } from './snapshot-profile'
+import { createSnapshotPublication, snapshotCandidateEnabled } from './vault/snapshot-candidate'
 import {
   app,
   BrowserWindow,
@@ -402,6 +404,7 @@ async function main(): Promise<void> {
   const registry = new VaultRegistry(join(app.getPath('userData'), 'vaults.json'))
 
   const send = (channel: string, payload: unknown) => mainWindow?.webContents.send(channel, payload)
+  const publishSnapshot = createSnapshotPublication()
 
   // What Holi does in the background, for the bottom panel's Output
   // (docs/features/status-bar.md). Kept from launch, so it holds what
@@ -588,10 +591,26 @@ async function main(): Promise<void> {
         subscribedNow: () => subscriptions.hasExplicitNow(remote),
       }),
     claims: (root) => plugins.scanClaimsFor(root),
-    onSnapshot: (remote, snapshot) => {
+    onSnapshot: (remote, snapshot, force) => {
       const runtime = gate.capture(remote)
       if (runtime === null) return
-      send('vault:snapshot', { remote, snapshot })
+      // Estimate on every attempt so suppressed sends do not remove diagnostic serialization work.
+      const estimatedBytes = snapshotProfileEnabled
+        ? Buffer.byteLength(JSON.stringify({ remote, snapshot }))
+        : 0
+      const publishStarted = snapshotProfileEnabled ? performance.now() : null
+      let published = true
+      if (snapshotCandidateEnabled) {
+        const recipient =
+          mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()
+            ? mainWindow.webContents
+            : null
+        published = publishSnapshot(runtime, recipient, snapshot, force === true, () => {
+          recipient!.send('vault:snapshot', { remote, snapshot })
+        })
+      } else send('vault:snapshot', { remote, snapshot })
+      if (published && publishStarted !== null)
+        recordSnapshotMetric('publications', performance.now() - publishStarted, estimatedBytes)
       // Host startup snapshots arrive before the router has seeded and
       // reconciled plugins. The router's `opened` callback supplies the initial
       // snapshot after that sequence; later snapshots handle hand edits.
@@ -600,16 +619,27 @@ async function main(): Promise<void> {
       // follows it now, not at the next open. When it changed which plugins
       // claim files, that scan used the old claims: scan again with the new
       // ones.
+      const invalidateStarted = snapshotProfileEnabled ? performance.now() : null
       plugins.invalidate(remote)
+      if (invalidateStarted !== null)
+        recordSnapshotMetric('invalidations', performance.now() - invalidateStarted)
+      const reconcileStarted = snapshotProfileEnabled ? performance.now() : null
       const active = runtime
       void plugins
         .reconcile(active, 'snapshot')
+        .finally(() => {
+          if (reconcileStarted !== null)
+            recordSnapshotMetric('reconciliations', performance.now() - reconcileStarted)
+        })
         .then(async () => {
           if (!gate.isCurrent(remote, active)) return
           // What the started plugins read off the files: file triggers, tasks'
           // due moments. A delayed reconcile from the former selection must not
           // feed its snapshot into whichever vault became selected meanwhile.
+          const callbackStarted = snapshotProfileEnabled ? performance.now() : null
           plugins.snapshot(remote, snapshot)
+          if (callbackStarted !== null)
+            recordSnapshotMetric('pluginSnapshots', performance.now() - callbackStarted)
           const claims = await plugins.scanClaimsFor(active.root)
           if (!gate.isCurrent(remote, active)) return
           const now = new Set(claims.map((c) => c.plugin))

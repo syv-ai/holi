@@ -12,7 +12,7 @@
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
-import { isTaskFilePath, MEMORY_DIR } from '@holi/shared'
+import { fileRefreshToken, isTaskFilePath, MEMORY_DIR } from '@holi/shared'
 import { WaypointsIcon } from 'lucide-react'
 
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
@@ -85,7 +85,7 @@ function useGraph(displayed: boolean): { scan: Scan; retry: () => void; attempt:
   // What the notes are and when each last changed: a new link is one of
   // those changes, so the graph is asked again only then.
   const fingerprint = useMemo(
-    () => docs.map((doc) => `${doc.path}\n${doc.updatedAt}`).join('\n'),
+    () => docs.map((doc) => `${doc.path}\n${fileRefreshToken(doc)}`).join('\n'),
     [docs],
   )
   const [scan, setScan] = useState<Scan>(null)
