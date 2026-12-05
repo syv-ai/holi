@@ -29,6 +29,8 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'holi-snapshot-candidate-'))
   roots.push(root)
   await exec('git', ['init', '-q', root])
+  const { configureSnapshotProfile } = await import('../src/main/snapshot-profile')
+  configureSnapshotProfile(false, true)
   const { scanVault } = await import('../src/main/vault/vault-store')
   const candidate = await import('../src/main/vault/snapshot-candidate')
   return { root, scanVault, ...candidate }
@@ -205,7 +207,7 @@ test('candidate opt-in alone cannot change a normal launch payload', async () =>
   await writeFile(join(root, 'note.md'), 'body')
   await writeFile(join(root, 'code.txt'), 'body')
   const snapshot = await scanVault(root, [])
-  expect(snapshotCandidateEnabled).toBe(false)
+  expect(snapshotCandidateEnabled()).toBe(false)
   expect(snapshot.docs[0]).not.toHaveProperty('contentVersion')
   expect(snapshot.files[0]).not.toHaveProperty('contentVersion')
 })
