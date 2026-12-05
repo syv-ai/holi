@@ -102,6 +102,7 @@ export async function createClaudeTuiContext({
   emit = () => {},
   nodeBin = process.execPath,
   helpers,
+  signal,
 }: {
   root: string
   bin: string
@@ -111,9 +112,14 @@ export async function createClaudeTuiContext({
   emit?: Parameters<typeof createAgentTerminals>[0]['emit']
   nodeBin?: string
   helpers?: Helpers
+  signal?: AbortSignal
 }) {
   if (process.platform !== 'darwin' || !remote.startsWith('fixture/'))
     throw new Error('Native Claude context requires macOS and a synthetic vault')
+  const throwIfAborted = () => {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+  }
+  throwIfAborted()
   const require = createRequire(join(root, 'package.json'))
   const nativeHelpers =
     helpers ??
@@ -177,6 +183,8 @@ export async function createClaudeTuiContext({
   let removed = false
   let closing = false
   let closeWork: Promise<void> | undefined
+  const revokeAdmission = () => activation.abort()
+  signal?.addEventListener('abort', revokeAdmission, { once: true })
   let sessions: ReturnType<typeof createAgentSessions> | undefined
   let ptySessions: ReturnType<typeof createPtySessions> | undefined
   let terminals: ReturnType<typeof createAgentTerminals> | undefined
@@ -192,12 +200,13 @@ export async function createClaudeTuiContext({
   const remainingWorkers = () =>
     workers.filter((owned) => {
       const current = processIdentity(owned.pid)
-      return current?.started === owned.started && current.command === owned.command
+      return current?.started === owned.started
     })
   const close = () =>
     (closeWork ??= (async () => {
       closing = true
       activation.abort()
+      signal?.removeEventListener('abort', revokeAdmission)
       const failures: unknown[] = []
       for (const work of [
         async () => {
@@ -259,9 +268,14 @@ export async function createClaudeTuiContext({
       removed = owner.removed = true
     })())
   try {
-    for (const path of [vault, home, userData, join(directory, 'tmp')])
+    throwIfAborted()
+    for (const path of [vault, home, userData, join(directory, 'tmp')]) {
+      throwIfAborted()
       await mkdir(path, { recursive: true, mode: 0o700 })
+      throwIfAborted()
+    }
     configDir = await ensureAgentConfigDir(userData, remote, { theme: 'dark' })
+    throwIfAborted()
     // Presentation preferences only: no API-key approval, trust or permission grants.
     await writeFile(
       join(configDir, '.claude.json'),
@@ -269,7 +283,9 @@ export async function createClaudeTuiContext({
       { mode: 0o600, flag: 'wx' },
     )
     await ensureSeeded(vault, [coreSeed([]), claudeSeed])
+    throwIfAborted()
     model = await nativeHelpers.startModelServer()
+    throwIfAborted()
     const port = bridge.port()
     if (!port) throw new Error('Production bridge is not listening')
     const environment = (extra: Record<string, string> = {}) => ({
@@ -307,6 +323,7 @@ export async function createClaudeTuiContext({
     )
     const launch = async (kind: string, args: string[], executable = bin) => {
       if (closing) throw new Error('Native fixture is closing')
+      throwIfAborted()
       const handle = await nativeHelpers.startOwnedPty({
         command: '/usr/bin/sandbox-exec',
         args: ['-f', policy, '--', executable, ...args],
@@ -319,6 +336,7 @@ export async function createClaudeTuiContext({
       })
       const entry = { kind, handle } as (typeof native)[number]
       native.push(entry)
+      throwIfAborted()
       return entry
     }
     const probe = await launch(
@@ -478,13 +496,12 @@ export async function createClaudeTuiContext({
         emit(remote, 'sessions', [...sessions!.sessions(), ...ptySessions!.sessions()]),
     })
     const daemon = await launch('foreground-supervisor', ['daemon', 'run'])
-    await nativeUntil(
-      () =>
-        /listening|running|started|ready/i.test(
-          stripVTControlCharacters(daemon.handle.output.toString()),
-        ),
-      'foreground Claude supervisor',
-    )
+    await nativeUntil(() => {
+      throwIfAborted()
+      return /listening|running|started|ready/i.test(
+        stripVTControlCharacters(daemon.handle.output.toString()),
+      )
+    }, 'foreground Claude supervisor')
     const configObservation = await observedClaudeConfig(vault)
     await sessions.ensure({
       root: vault,
