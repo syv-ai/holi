@@ -1022,7 +1022,33 @@
               item.params.owner.nonce === snapshot.owner.nonce,
           )
         )
-      }, 'shared direct-child labels presented')
+      }, 'shared direct-child labels presented').catch((error) => {
+        try {
+          writeFileSync(
+            join(evidence, 'direct-child-hints-failure.json'),
+            JSON.stringify(
+              {
+                source: process.env.HOLI_553_SHA,
+                sourceHash: process.env.HOLI_553_SOURCE_HASH,
+                error: String(error),
+                previousSnapshot: previous,
+                snapshots: hintSnapshots.slice(-4),
+                presentations: hintPresentations.slice(-12),
+                calls: hintUiCalls.slice(-24),
+                failures: hintUiFailures.slice(-12),
+                events: sent.filter((event) => event.remote === 'A').slice(-24),
+                runtimeErrors,
+                checks: hintsChecks,
+              },
+              null,
+              2,
+            ),
+          )
+        } catch (diagnosticError) {
+          console.error('Could not save direct-child hint diagnostics', diagnosticError)
+        }
+        throw error
+      })
       const snapshot = hintSnapshots.at(-1)
       const shown = hintPresentations
         .filter(

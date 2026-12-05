@@ -17,6 +17,7 @@
     | undefined
   let hintDiscoveryGate: typeof hintActivationGate
   const hintUiCalls: { name: string; params: any }[] = []
+  const hintUiFailures: { name: string; message: string }[] = []
   const hintSnapshots: any[] = []
   const hintPresentations: { params: any; result: unknown }[] = []
   ipcMain.handle('qa:trpc', async (event, op) => {
@@ -60,6 +61,7 @@
       activationGate?.settled?.({ ok: true, value: result.value })
       return { ok: true, data: result.value }
     } catch (error) {
+      if (name.startsWith('browser.hints-')) hintUiFailures.push({ name, message: String(error) })
       activationGate?.settled?.({ ok: false })
       return { ok: false, message: String(error) }
     }
