@@ -46,7 +46,7 @@ import { buildLinkGraph, scanBackrefs, scanBackrefsMany, scanLinks } from './vau
 import { fileHistory, type FileHistory } from './vault/file-facts'
 import { existingFiles, feedEntries, readActivityLog, type FeedEntry } from './vault/activity-feed'
 import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
-import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
+import { createSubscriptions, createSeenRevisions, isSeenRevisionPath } from './vault/subscriptions'
 import { createUnreadReceipts } from './vault/unread-receipts'
 import { repositoryPublicationSnapshot } from './managed-commit-provenance'
 import { subscriptionChanges } from './vault/subscription-changes'
@@ -1287,6 +1287,7 @@ export function createRouter(deps: RouterDeps) {
       const revisions = new Map<string, string>()
       for (const { result } of captured) {
         for (const change of result.changes) {
+          if (!isSeenRevisionPath(change.path)) continue
           const prior = revisions.get(change.path)
           const tip = result.tip
           if (tip && (!prior || (await repo.isAncestor(prior, tip))))

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { isInIgnoredDir, isLocalOnlyPath, isRemote, isSecretPath, vaultRelPath } from '@holi/shared'
+import { isRemote, vaultRelPath } from '@holi/shared'
 import { canonicalGitHubRemote } from '../mdx-trust'
-import { isNonContentPath } from './vault-files'
+import { isSeenRevisionPath } from './subscriptions'
 
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 const MAX_RECEIPTS = 512
@@ -12,22 +12,6 @@ type Receipt = {
   entries: readonly Entry[]
   valid: () => boolean
   acknowledge: (path: string, revision: string, valid: () => boolean) => Promise<unknown>
-}
-
-function validPath(path: string): boolean {
-  try {
-    return (
-      vaultRelPath(path) === path &&
-      !isInIgnoredDir(path) &&
-      !isLocalOnlyPath(path) &&
-      !isSecretPath(path) &&
-      !isNonContentPath(path) &&
-      path !== '.holi' &&
-      !path.startsWith('.holi/')
-    )
-  } catch {
-    return false
-  }
 }
 
 function live(receipt: Receipt): boolean {
@@ -61,7 +45,7 @@ export function createUnreadReceipts() {
           (entry) =>
             !entry ||
             typeof entry.path !== 'string' ||
-            !validPath(entry.path) ||
+            !isSeenRevisionPath(entry.path) ||
             typeof entry.revision !== 'string' ||
             !SHA.test(entry.revision),
         )

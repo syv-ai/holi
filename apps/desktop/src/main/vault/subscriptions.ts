@@ -137,7 +137,7 @@ export function createSubscriptions(file: string) {
       scope: SubscriptionScope | null
       isCurrent: () => boolean
     } | null {
-      if (!isRemote(remote) || !validPath(path)) return null
+      if (!isRemote(remote) || !isSeenRevisionPath(path)) return null
       try {
         const text = readFileSync(file, 'utf8')
         const scopes = parseSubscription(JSON.parse(text), text).remotes[remote] ?? []
@@ -243,7 +243,7 @@ function emptySeenState(): State {
   return { version: 1, remotes: {} }
 }
 
-function validPath(path: string): boolean {
+export function isSeenRevisionPath(path: string): boolean {
   try {
     return (
       vaultRelPath(path) === path &&
@@ -285,7 +285,8 @@ function parseSeenState(raw: unknown, text: string | null): State {
         (item.previous !== null && (typeof item.previous !== 'string' || !SHA.test(item.previous)))
       )
         throw new Error('Seen-revision state is invalid; it was not changed.')
-      if (!validPath(path)) throw new Error('Seen-revision state is invalid; it was not changed.')
+      if (!isSeenRevisionPath(path))
+        throw new Error('Seen-revision state is invalid; it was not changed.')
       entries[path] = {
         seen: item.seen.toLowerCase(),
         previous: item.previous?.toLowerCase() ?? null,
@@ -309,7 +310,7 @@ export function createSeenRevisions(file: string) {
   return {
     read,
     async get(remote: string, path: string): Promise<SeenRevision | null> {
-      if (!validPath(path)) throw new Error('This path cannot have a seen revision.')
+      if (!isSeenRevisionPath(path)) throw new Error('This path cannot have a seen revision.')
       return (await read(remote)).get(path) ?? null
     },
     async acknowledge(
@@ -324,7 +325,7 @@ export function createSeenRevisions(file: string) {
     ): Promise<SeenRevision> {
       if (
         !isRemote(remote) ||
-        !validPath(path) ||
+        !isSeenRevisionPath(path) ||
         typeof revision !== 'string' ||
         !SHA.test(revision)
       )
