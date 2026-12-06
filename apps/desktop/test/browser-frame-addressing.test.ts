@@ -518,7 +518,8 @@ describe('browser frame addressing ownership', () => {
   })
 
   it('keeps addressing usable when an in-flight resolve fails after its capture is revoked', async () => {
-    const f = fixture({ delayedWorld: true })
+    const options = { delayedWorld: true, focusWorlds: true }
+    const f = fixture(options)
     let active = capture()
     const addressing = createFrameAddressing(f.contents, (candidate) => candidate === active)
     try {
@@ -532,6 +533,7 @@ describe('browser frame addressing ownership', () => {
       )
       addressing.revoke(oldCapture)
       active = capture()
+      options.delayedWorld = false
       f.releaseWorld()
       await expect(oldResolve).rejects.toThrow()
 
