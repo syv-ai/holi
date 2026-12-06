@@ -39,7 +39,7 @@ export function ProgressStats({
   onSelectBucket,
 }: StatsProps) {
   return (
-    <Frame className="w-full">
+    <Frame variant="ghost" className="w-full">
       {/* Content */}
       <FramePanel>
         <div className="flex flex-col gap-5">
@@ -58,25 +58,29 @@ export function ProgressStats({
               {meta}
             </div>
 
-            {/* One bar, split by status: the done share and the rest at once. */}
+            {/* One vertical bar per configured status, including empty states. */}
             <div
               role="img"
-              aria-label={`${percent}% done`}
-              className="bg-muted flex h-2 w-full overflow-hidden rounded-full"
+              aria-label={`${percent}% done. ${buckets.map((bucket) => `${bucket.label}: ${bucket.value}`).join(', ')}`}
+              className="flex h-28 w-full items-end gap-2"
             >
-              {buckets.map((bucket) =>
-                bucket.value > 0 ? (
+              {buckets.map((bucket) => (
+                <div
+                  key={bucket.id}
+                  aria-hidden="true"
+                  className="flex h-full min-w-0 flex-1 items-end"
+                >
                   <div
-                    key={bucket.id}
-                    className={cn('h-full w-(--share)', bucket.dotClassName)}
+                    aria-hidden="true"
                     style={
                       {
-                        '--share': `${(bucket.value / Math.max(total, 1)) * 100}%`,
+                        '--bar-height': `${(bucket.value / Math.max(total, 1)) * 100}%`,
                       } as CSSProperties
                     }
+                    className={cn('w-full h-(--bar-height)', bucket.dotClassName)}
                   />
-                ) : null,
-              )}
+                </div>
+              ))}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

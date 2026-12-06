@@ -134,9 +134,10 @@ function TaskItem({
   return (
     <Item
       size="sm"
+      variant="interactive"
       data-task={task.path}
       data-done={isDone || undefined}
-      className={cn('bg-card hover:bg-accent items-stretch', isOverlay && 'bg-accent')}
+      className={cn('items-stretch', isOverlay && 'bg-accent')}
     >
       <ItemHeader className="min-w-0 flex-col items-stretch">
         <ItemContent className="min-w-0">

@@ -3,7 +3,13 @@
  * vault's statuses as columns, shows a task whose status the vault does not
  * list, and every layout reaches the same tasks.
  */
-import { DEFAULT_STATUSES, emptyVaultSnapshot, type Task, type VaultSnapshot } from '@holi/shared'
+import {
+  DEFAULT_STATUSES,
+  emptyVaultSnapshot,
+  type StatusDef,
+  type Task,
+  type VaultSnapshot,
+} from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -286,6 +292,54 @@ test('the list groups by status, and a status menu moves a task', async () => {
       patch: { status: 'review' },
     }),
   )
+})
+
+test('stats describe every configured status and navigate to the task list', async () => {
+  activity.mockResolvedValue([])
+  const statuses: StatusDef[] = [
+    ...DEFAULT_STATUSES,
+    { id: 'archived', name: 'Archived', category: 'completed' },
+    { id: 'paused', name: 'Paused', category: 'unstarted' },
+  ]
+  setup('stats', {}, statuses)
+
+  const chart = screen.getByRole('img')
+  for (const [label, count] of [
+    ['Backlog', 0],
+    ['To do', 1],
+    ['In progress', 1],
+    ['Review', 0],
+    ['Done', 1],
+    ['Archived', 0],
+    ['Paused', 0],
+  ] as const) {
+    expect(chart).toHaveAccessibleName(expect.stringContaining(`${label}: ${count}`))
+  }
+
+  await userEvent.click(screen.getByRole('button', { name: 'In progress 1' }))
+  expect(await screen.findByText('Write the brief')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Layout: List' })).toBeInTheDocument()
+})
+
+test('empty stats report zero tasks and keep status navigation usable', async () => {
+  activity.mockResolvedValue([])
+  setup('stats', { tasks: [] }, [
+    ...DEFAULT_STATUSES,
+    { id: 'paused', name: 'Paused', category: 'unstarted' },
+  ])
+
+  expect(screen.getByText('0%')).toBeInTheDocument()
+  const chart = screen.getByRole('img')
+  expect(chart).toHaveAccessibleName(expect.stringContaining('0% done'))
+  for (const { name } of [
+    ...DEFAULT_STATUSES,
+    { id: 'paused', name: 'Paused', category: 'unstarted' },
+  ]) {
+    expect(chart).toHaveAccessibleName(expect.stringContaining(`${name}: 0`))
+  }
+
+  await userEvent.click(screen.getByRole('button', { name: 'Paused 0' }))
+  expect(await screen.findByRole('button', { name: 'Layout: List' })).toBeInTheDocument()
 })
 
 test('stats count progress by status and list recent activity', async () => {
