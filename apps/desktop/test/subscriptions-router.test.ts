@@ -792,7 +792,12 @@ describe('subscriptions IPC', () => {
       remote: REMOTE,
       path: 'notes/display.md',
     })
-    expect(display).toMatchObject({ text: 'displayed text\n', receipt: expect.any(String) })
+    expect(display).toMatchObject({
+      text: 'displayed text\n',
+      receipt: expect.any(String),
+      revision,
+      priorSeen: null,
+    })
     await expect(
       caller.subscriptions.acknowledgeDisplay({
         remote: REMOTE,
@@ -843,6 +848,7 @@ describe('subscriptions IPC', () => {
       remote: REMOTE,
       path: 'notes/display.md',
     })
+    expect(displayB).toMatchObject({ revision: revisionB, priorSeen: revisionA })
     await expect(
       caller.subscriptions.acknowledgeDisplay({
         remote: REMOTE,
@@ -875,6 +881,11 @@ describe('subscriptions IPC', () => {
       path: 'notes/display.md',
       receipt: display.receipt!,
     })
+    const reopened = await caller.subscriptions.readForDisplay({
+      remote: REMOTE,
+      path: 'notes/display.md',
+    })
+    expect(reopened).toMatchObject({ priorSeen: revisionA })
     const expected = [
       { sha: revisionB, path: 'notes/display.md', ownership: 'unknown', reviewed: false },
     ]

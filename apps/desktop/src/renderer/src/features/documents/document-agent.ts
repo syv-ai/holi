@@ -54,11 +54,6 @@ import { AGENT_MARKER } from './markdown'
  *  `app.yaml` to show in the vault: a rescan behind the write. */
 const APP_SETTLE_MS = 10_000
 
-/** Whether a run is editing the document, so it is locked. */
-export function locksDocument(run: AgentRun | undefined): boolean {
-  return isRunLive(run) && run?.kind !== 'vault-app'
-}
-
 const SYSTEM = [
   "You are Holi's document agent, running in the background on one markdown document in this vault.",
   'Nobody is watching this session: do not ask questions, do the work and finish.',

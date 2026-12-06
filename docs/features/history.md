@@ -12,6 +12,17 @@ A vault's history is its git history, and the autosave commits give it fine reso
 
 **The vault tab.** A singleton tab, opened from the sync item's panel in the nav menu or from the command palette. The left side is the app's one tree (`components/ui/tree.tsx`): days are its top level (Today, Yesterday, then dates), every day open to start, each holding its commits (newest first, 200) with their times. Picking a commit is expansion: it opens to its changed files, the row the right side shows wears the current-row fill, and the right side shows the commit's message, author, date, churn and short sha (which opens it on GitHub), then one collapsible per changed file, expanded, each with that file's diff. Picking one of its files narrows the right side to that diff; the commit's row widens it again. Each file fetches its own diff when first opened, so a large commit loads in parallel and reopening a file costs nothing. A search field in its header searches messages and authors, opening every day that matches.
 
+## Exact revision comparisons
+
+File History offers Compare revisions with an explicit From commit and the opened
+commit as To. The same text-diff presentation powers Catch up, whose endpoints are
+the retained seen revision and a revision captured with display proof. Comparisons
+read immutable local Git objects and do not mark changes read or change files.
+Empty content and trailing newlines are preserved. Missing objects or paths,
+unsupported entries and resource limits return unavailable outcomes, never a
+substituted HEAD, parent or empty side. Catch up acknowledges its display proof
+separately, only after the matching result is shown.
+
 ## Rules
 
 - History is append-only. Restore is a new commit, never a reset or rewrite.

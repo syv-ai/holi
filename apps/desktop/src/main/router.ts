@@ -2780,7 +2780,9 @@ export function createRouter(deps: RouterDeps) {
           const openRevision = vaultOpenRevision
           const scopeSnapshot = subscriptions.coveringScopeNow(active.remote, input.path)
           const scope = scopeSnapshot?.scope ?? null
-          return subscriptionReceipts.capture({
+          const checkpoint = await seenRevisions?.get(active.remote, input.path)
+          const priorSeen = checkpoint?.seen ?? null
+          const captured = await subscriptionReceipts.capture({
             repo: active.repo,
             root: active.root,
             remote: active.remote,
@@ -2795,6 +2797,19 @@ export function createRouter(deps: RouterDeps) {
               deps.session.generation === accountGeneration &&
               scopeSnapshot?.isCurrent() === true,
           })
+          const currentSeen = await seenRevisions?.get(active.remote, input.path)
+          if (
+            (currentSeen?.seen ?? null) !== priorSeen ||
+            !scopeSnapshot?.isCurrent() ||
+            deps.host.active() !== active ||
+            vaultOpenRevision !== openRevision ||
+            completedVaultOpenRevision !== openRevision ||
+            accountId === null ||
+            (deps.session.viewer?.accountId ?? null) !== accountId ||
+            deps.session.generation !== accountGeneration
+          )
+            return { text: captured.text, receipt: null, revision: null, priorSeen: null }
+          return { ...captured, priorSeen: captured.revision === null ? null : priorSeen }
         }),
       acknowledgeDisplay: t.procedure
         .input(fields({ remote: 'string', path: 'string', receipt: 'string' }))

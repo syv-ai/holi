@@ -75,7 +75,7 @@ import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { closeTabsWhere } from '@/state/shell-workspace'
-import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
+import { parseTabKey, tabKey, tabPath, CATCH_UP_KEY } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
@@ -1124,6 +1124,7 @@ export function FilesSection({
                   ...newActionsOf(focused?.getId() ?? null),
                   { kind: 'separator' },
                   ...viewMenu,
+                  { kind: 'item', label: 'Catch up', run: () => onOpen(CATCH_UP_KEY) },
                   {
                     kind: 'item',
                     label: 'Mark all as read',

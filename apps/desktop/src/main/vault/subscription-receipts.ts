@@ -28,7 +28,7 @@ export function createSubscriptionReceipts() {
       path: string
       scope: SubscriptionScope | null
       valid: () => boolean
-    }): Promise<{ text: string; receipt: string | null }> {
+    }): Promise<{ text: string; receipt: string | null; revision: string | null }> {
       const { path, scope } = args
       let remote: string
       try {
@@ -64,19 +64,20 @@ export function createSubscriptionReceipts() {
       const resolved = await exactPath(args.root, path)
       if (resolved === null) throw new Error('The subscribed file does not exist.')
       const text = await readFile(resolved, 'utf8')
-      if (!valid()) return { text, receipt: null }
-      if (!scope || scope.baseline === null) return { text, receipt: null }
+      if (!valid()) return { text, receipt: null, revision: null }
+      if (!scope || scope.baseline === null) return { text, receipt: null, revision: null }
       let head
       try {
         head = await args.repo.historicalHead()
       } catch {
-        return { text, receipt: null }
+        return { text, receipt: null, revision: null }
       }
-      if (!valid() || head.kind !== 'commit') return { text, receipt: null }
+      if (!valid() || head.kind !== 'commit') return { text, receipt: null, revision: null }
       try {
-        if (!(await args.repo.isAncestor(scope.baseline, head.sha))) return { text, receipt: null }
+        if (!(await args.repo.isAncestor(scope.baseline, head.sha)))
+          return { text, receipt: null, revision: null }
         const committed = await args.repo.readReceiptText(head.sha, path)
-        if (committed !== text || !valid()) return { text, receipt: null }
+        if (committed !== text || !valid()) return { text, receipt: null, revision: null }
         const token = randomBytes(24).toString('base64url')
         if (receipts.size >= 512) receipts.delete(receipts.keys().next().value!)
         receipts.set(token, {
@@ -87,9 +88,9 @@ export function createSubscriptionReceipts() {
           scope: JSON.stringify(scope),
           valid,
         })
-        return { text, receipt: token }
+        return { text, receipt: token, revision: head.sha }
       } catch {
-        return { text, receipt: null }
+        return { text, receipt: null, revision: null }
       }
     },
     consume(
