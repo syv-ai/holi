@@ -73,6 +73,7 @@ import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
 import { createMdxDiagnostics } from './mdx-diagnostics'
+import type { MdxExecutionBounds, MdxExecutionHost } from './mdx-execution-contract'
 import type { MdxConsentStore } from './mdx-consent'
 import type { fetchMdxExternalData } from './mdx-external-data'
 import type { MdxResources } from './mdx-resources'
@@ -195,6 +196,7 @@ export interface RouterDeps {
   /** Main permanently closes view leases when the app quits. */
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
+  mdxExecutionHost?: MdxExecutionHost
   /** Which vault is open, and everything running behind it. */
   host: VaultHost
   /**
@@ -1427,6 +1429,7 @@ export function createRouter(deps: RouterDeps) {
     retireResourceOwner: (owner) => deps.mdxCompiler!.retireOwner(owner),
     inspect: (owner, source, signal, format, settings) =>
       deps.mdxCompiler!.inspect(owner, source, signal, format, settings),
+    executionHost: deps.mdxExecutionHost,
   })
   function beginMdxTrustTransition(): () => void {
     mdxTrustTransition += 1
@@ -1450,6 +1453,23 @@ export function createRouter(deps: RouterDeps) {
     deps.mdxCompiler?.invalidate()
   })
   deps.onMdxDiagnosticsClose?.(() => mdxDiagnostics.close())
+
+  const executionBounds = (raw: unknown): MdxExecutionBounds => {
+    if (!raw || typeof raw !== 'object') throw new Error('invalid MDX execution bounds')
+    const value = raw as Record<string, unknown>
+    const { x, y, width, height } = value
+    if (
+      [x, y, width, height].some((n) => typeof n !== 'number' || !Number.isFinite(n)) ||
+      (width as number) <= 0 ||
+      (height as number) <= 0 ||
+      Math.abs(x as number) > 100_000 ||
+      Math.abs(y as number) > 100_000 ||
+      (width as number) > 10_000 ||
+      (height as number) > 10_000
+    )
+      throw new Error('invalid MDX execution bounds')
+    return { x: x as number, y: y as number, width: width as number, height: height as number }
+  }
 
   const mdxTrust = t.router({
     status: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
@@ -1580,6 +1600,57 @@ export function createRouter(deps: RouterDeps) {
         return { lease: value.lease, generation: value.generation as number, id: value.id }
       })
       .query(({ input }) => mdxDiagnostics.acquireArtifact(input)),
+    createExecution: t.procedure
+      .input((raw: unknown) => {
+        const value = raw as Record<string, unknown>
+        const bounds = executionBounds(value.bounds)
+        if (
+          typeof value.lease !== 'string' ||
+          typeof value.id !== 'string' ||
+          !Number.isSafeInteger(value.generation)
+        )
+          throw new Error('invalid MDX execution')
+        return { lease: value.lease, generation: value.generation as number, id: value.id, bounds }
+      })
+      .mutation(({ input }) => mdxDiagnostics.createExecution(input)),
+    placeExecution: t.procedure
+      .input((raw: unknown) => {
+        const value = raw as Record<string, unknown>
+        const bounds = executionBounds(value.bounds)
+        if (
+          typeof value.lease !== 'string' ||
+          typeof value.id !== 'string' ||
+          typeof value.execution !== 'string' ||
+          !Number.isSafeInteger(value.generation)
+        )
+          throw new Error('invalid MDX execution')
+        return {
+          lease: value.lease,
+          generation: value.generation as number,
+          id: value.id,
+          execution: value.execution,
+          bounds,
+        }
+      })
+      .mutation(({ input }) => mdxDiagnostics.placeExecution(input)),
+    releaseExecution: t.procedure
+      .input((raw: unknown) => {
+        const value = raw as Record<string, unknown>
+        if (
+          typeof value.lease !== 'string' ||
+          typeof value.id !== 'string' ||
+          typeof value.execution !== 'string' ||
+          !Number.isSafeInteger(value.generation)
+        )
+          throw new Error('invalid MDX execution')
+        return {
+          lease: value.lease,
+          id: value.id,
+          execution: value.execution,
+          generation: value.generation as number,
+        }
+      })
+      .mutation(({ input }) => mdxDiagnostics.releaseExecution(input)),
     releaseDiagnosticsLease: t.procedure
       .input(fields({ lease: 'string' }))
       .mutation(({ input }) => mdxDiagnostics.release(input)),
