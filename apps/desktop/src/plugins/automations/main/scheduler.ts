@@ -1261,6 +1261,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const newApproval = fingerprint(ok)
       if (previousApproval !== newApproval) {
         generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
+        routed = routed.filter((route) => route.path !== entry.path)
+        router.keep(new Set(routed.map((route) => route.path)))
         router.reset(entry.path)
       }
       const approvalGeneration = generations.get(entry.path) ?? 0
