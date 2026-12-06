@@ -72,6 +72,7 @@ async function setup() {
         if (expression.includes('hints.enableChild(true)')) childEnableCalls++
         const paused = evaluation
         if (paused) {
+          evaluation = null
           paused.entered.resolve()
           await paused.promise
         }
@@ -212,6 +213,7 @@ describe('child-frame editing ownership', () => {
 
   it('samples a newly focused child without waiting for the previous child evaluation', async () => {
     const h = await setup()
+    h.dom.window.document.querySelector('input')!.focus()
     const previousFrame = h.contents.focusedFrame
     const gate = h.pauseEvaluation()
     const previous = h.vim.mode()

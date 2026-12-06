@@ -100,25 +100,7 @@ jobs:
       - name: Install only mobile and shared dependencies
         run: pnpm --filter @holi/mobile... install --frozen-lockfile
       - name: Build pinned native host and run its integration contract
-        run: |
-          diagnostic_loop() {
-            while sleep 30; do
-              echo "[native-host-diag] $(date -u +%FT%TZ) processes"
-              ps -axo pid=,ppid=,pgid=,state=,etime=,comm= | awk '$6 ~ /(node|pnpm|ns|system_profiler|git|contract|xcodebuild)/'
-              for name in system_profiler native-contract; do
-                pid=$(pgrep -x "$name" | head -n 1 || true)
-                if [ -n "$pid" ]; then
-                  echo "[native-host-diag] sample pid=$pid name=$name"
-                  sample "$pid" 1 1 2>&1 || true
-                fi
-              done
-            done
-          }
-          diagnostic_loop &
-          watchdog=$!
-          cleanup_diagnostics() { kill "$watchdog" 2>/dev/null || true; wait "$watchdog" 2>/dev/null || true; }
-          trap cleanup_diagnostics EXIT
-          pnpm --filter @holi/mobile test:native-host
+        run: pnpm --filter @holi/mobile test:native-host
 
   native:
     name: Native iOS simulator
@@ -198,25 +180,7 @@ jobs:
           path: apps/mobile/.native-deps/libgit2-1.9.7-iphonesimulator/install
           key: ${{ steps.libgit2-key.outputs.key }}
       - name: Build, install, launch and verify the actual native runtime
-        run: |
-          diagnostic_loop() {
-            while sleep 30; do
-              echo "[native-ios-diag] $(date -u +%FT%TZ) processes"
-              ps -axo pid=,ppid=,pgid=,state=,etime=,comm= | awk '$6 ~ /(node|pnpm|ns|system_profiler|git|contract|xcodebuild)/'
-              for name in system_profiler native-contract; do
-                pid=$(pgrep -x "$name" | head -n 1 || true)
-                if [ -n "$pid" ]; then
-                  echo "[native-ios-diag] sample pid=$pid name=$name"
-                  sample "$pid" 1 1 2>&1 || true
-                fi
-              done
-            done
-          }
-          diagnostic_loop &
-          watchdog=$!
-          cleanup_diagnostics() { kill "$watchdog" 2>/dev/null || true; wait "$watchdog" 2>/dev/null || true; }
-          trap cleanup_diagnostics EXIT
-          pnpm --filter @holi/mobile test:ios
+        run: pnpm --filter @holi/mobile test:ios
       - uses: actions/upload-artifact@v5
         if: always()
         with:

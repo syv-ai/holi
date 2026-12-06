@@ -560,6 +560,8 @@ test.skipIf(!enabled)(
       previous = await nextIntegration(root, previous, `distinct incoming ${i}\n`)
     }
   },
+  // Eight integrations and their independent Git checks share this aggregate budget.
+  60_000,
 )
 
 test.skipIf(!enabled).each(coldRecoveries)(
