@@ -528,7 +528,6 @@ describe('browser frame addressing ownership', () => {
         expect(f.debuggerClient.sendCommand).toHaveBeenCalledWith(
           'Page.createIsolatedWorld',
           expect.anything(),
-          undefined,
         ),
       )
       addressing.revoke(oldCapture)
