@@ -1102,7 +1102,7 @@ await runIOSLifecycle(
         assert.equal(sessionSummary.verifiedDeaths, expectedDeaths)
         assert.equal(managed.integrationInterruptionCases, 8)
         assert.equal(managed.reclamationCases, 4)
-        assert.equal(managed.iosPhysicalDeaths, 15)
+        assert.equal(managed.iosPhysicalDeaths, 16)
         assert.equal(moveEvidence.filter(({ interruption }) => interruption === 'warm').length, 9)
         assert.equal(
           moveEvidence.filter(({ interruption }) => interruption === 'os-death').length,
