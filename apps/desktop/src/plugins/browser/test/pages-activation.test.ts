@@ -987,6 +987,37 @@ describe('production browser activation and host event queues', () => {
     },
   )
 
+  it('does not steal focus for a bare command modifier and preserves shortcut routing', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const view = native.views[0]
+    const focus = h.window.webContents.focus
+    const editing = ['a', 'c', 'v', 'x', 'z', 'y']
+    for (const key of ['Meta', 'Control', 'Shift', 'Alt', ...editing])
+      view.webContents.emit('before-input-event', {
+        ...command,
+        key,
+        meta: true,
+        control: true,
+      })
+    await h.tick()
+    expect(focus).not.toHaveBeenCalled()
+    expect(h.sent.filter((event) => ['key', 'address'].includes(event.name))).toEqual([])
+
+    view.webContents.emit('before-input-event', command)
+    await h.tick()
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(h.sent.filter((event) => event.name === 'key')).toHaveLength(1)
+
+    view.webContents.emit('before-input-event', { ...command, key: 'l' })
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'address')).toHaveLength(1)
+    expect(focus).toHaveBeenCalledTimes(2)
+  })
+
   it('drops queued key and address actions on hide, preserves bound hidden data, and requires fresh placement', async () => {
     const h = await hostRig()
     await h.call('A', 'open', { reopen: 'same', shown: true })
@@ -1007,7 +1038,7 @@ describe('production browser activation and host event queues', () => {
     expect(h.sent.filter((e) => ['key', 'address'].includes(e.name))).toEqual([])
     expect(h.window.children).toEqual([])
     view.webContents.emit('before-input-event', command)
-    expect(h.window.webContents.focus).toHaveBeenCalledTimes(1)
+    expect(h.window.webContents.focus).toHaveBeenCalledTimes(2)
     h.host.setDisplayed('B')
     await h.call('A', 'open', { reopen: 'hidden', shown: true })
     await h.tick()
