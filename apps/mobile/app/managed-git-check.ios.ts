@@ -3,6 +3,9 @@ import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createVaultStorage } from './vault-storage'
 import { nativeFiles } from './native-files.ios'
 import { withVaultOperation } from './operation-gate'
+import { createNativeWorkingCopyCommit } from './native-recovery.ios'
+import { nativeWorkingCopy } from './native-working-copy.ios'
+import { commitWorkingCopy } from './working-copy'
 
 /** Executes a run-correlated request from the disposable Simulator controller. */
 export async function runManagedGitCheck(
@@ -30,9 +33,16 @@ export async function runManagedGitCheck(
       | 'publish'
       | 'readonly-status'
       | 'offline-storage-recovery'
+      | 'abort-merge'
+      | 'storage-read'
+      | 'storage-save'
+      | 'commit'
     target: { remote: string; root: string; branch: string }
     endpoint: string
     username: string
+    mergeId?: string
+    path?: string
+    bytes?: number[]
     holdAt?: string
     holdPath?: string
     holdOccurrence?: number
@@ -49,6 +59,10 @@ export async function runManagedGitCheck(
       'publish',
       'readonly-status',
       'offline-storage-recovery',
+      'abort-merge',
+      'storage-read',
+      'storage-save',
+      'commit',
     ].includes(request.action) ||
     !request.target.root.startsWith(`${documents}/`) ||
     request.target.root.split('/').some((part) => part === '..') ||
@@ -112,6 +126,34 @@ export async function runManagedGitCheck(
       const paths = await createVaultStorage(nativeFiles, request.target).list()
       return { ...context, ok: true, paths }
     }
+    if (request.action === 'storage-read' || request.action === 'storage-save') {
+      if (typeof request.path !== 'string') throw new Error('Missing storage path')
+      const storage = createVaultStorage(nativeFiles, request.target)
+      const document = await storage.read(request.path)
+      if (request.action === 'storage-read')
+        return { ...context, ok: true, document: { ...document, bytes: [...document.bytes] } }
+      if (
+        !Array.isArray(request.bytes) ||
+        request.bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)
+      )
+        throw new Error('Invalid storage bytes')
+      const saved = await storage.save(
+        request.path,
+        new Uint8Array(request.bytes),
+        document.revision,
+      )
+      return { ...context, ok: true, document: { ...saved, bytes: [...saved.bytes] } }
+    }
+    if (request.action === 'commit') {
+      if (!request.metadata) throw new Error('Missing commit metadata')
+      const result = await commitWorkingCopy(
+        nativeFiles,
+        { ...nativeWorkingCopy, ...createNativeWorkingCopyCommit() },
+        request.target,
+        request.metadata,
+      )
+      return { ...context, ok: true, result }
+    }
     const copy = createManagedWorkingCopyIOS(request.target, credential, {
       endpoint: request.endpoint,
       username: request.username,
@@ -125,7 +167,10 @@ export async function runManagedGitCheck(
       },
     })
     if (request.action === 'integrate') await copy.fetchAndIntegrate(request.metadata)
-    else {
+    else if (request.action === 'abort-merge') {
+      if (typeof request.mergeId !== 'string') throw new Error('Missing merge identity')
+      await copy.abortMerge(request.mergeId)
+    } else {
       const binding = await copy[request.action]()
       return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }
     }
