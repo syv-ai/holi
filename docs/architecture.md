@@ -41,13 +41,28 @@ recovery through the existing journal and integration file modules. The mobile
 authorizer checks each commit tree independently before content access; a union
 of tree paths is not a tree when one side replaces a directory with a file.
 
-Preparation can return a version-2 retained-conflict plan with commit identities,
-base/ours/theirs path/blob/mode stages, a serialized conflicted index, clean merge
-entries and an ours-based unresolved layout. It does not publish that layout or
-advance HEAD. The production coordinator explicitly refuses this plan until a
-pending-merge lifecycle owns retention and safe abort; version-1 completed
-publication recovery cannot accept it. See
-[the retained preparation decision](adr/0001-retained-mobile-merge-preparation.md).
+Version-2 retained-conflict transactions persist commit identities,
+base/ours/theirs path/blob/mode stages, the real conflicted index, clean merge
+entries, premerge index bytes and witnessed preimages. The coordinator publishes
+an ours-based unresolved layout and the conflicted index without advancing HEAD,
+then releases its Git locks. A settled retained merge is semantic state, not
+pending crash recovery: storage remains usable and cold recovery never republishes
+its working files. Native tree preparation and ordinary commits remain held even
+if an external writer clears the conflict stages.
+
+Working-copy status includes nullable merge metadata (`id`, `headOID`,
+`incomingOID`, `baseOID`). Managed `abortMerge(id)` is offline, serialized and
+identity-checked, including its no-active idempotent result. Before inverse
+publication it checks working images, inode ownership, structural overlap,
+guarded metadata and foreign locks. It restores exact premerge index bytes when
+unchanged, or inverses only merge-owned entries while preserving unrelated newer
+staging. Overlapping newer working or staged changes refuse without turning a
+settled merge into pending recovery. Inverse files use the same witnessed
+publisher with separate progress, and interrupted destructive aborts replay from
+the existing journal. Only owned artifacts, locks and empty created directories
+are retired. Version-1 completed integration recovery remains separate. Completion
+and resolution acknowledgment are not implemented. See
+[the retained lifecycle decision](adr/0002-retained-mobile-merge-lifecycle.md).
 
 ## 2. Build only what Claude Code does not do
 

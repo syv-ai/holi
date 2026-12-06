@@ -43,6 +43,7 @@ function native(
     identity: async () => ({ remotes: ['holi/vault'], branch: 'main', attached: true }),
     candidates: async () => [],
     authorize: async () => true,
+    mergeStatus: async () => null,
     recoveryPending: async () => false,
     status: async () => [],
     ...overrides,

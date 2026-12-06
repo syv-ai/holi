@@ -1,6 +1,6 @@
 # 0001: Retained mobile merge preparation
 
-- Status: Accepted
+- Status: Superseded by [0002](0002-retained-mobile-merge-lifecycle.md)
 - Date: 2026-12-06
 
 ## Context
