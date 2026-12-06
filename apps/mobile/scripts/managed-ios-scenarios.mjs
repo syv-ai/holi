@@ -1248,10 +1248,11 @@ export async function runManagedIOSScenarios({
         })),
       )
       await fixture.git(
-        fixture.seed,
-        'push',
         fixture.bare,
-        `${retainedHistory.incoming}:${retainedRef}`,
+        'update-ref',
+        retainedRef,
+        retainedHistory.incoming,
+        retainedHistory.ours,
       )
       return { target, originalIndex, guarded, nativeId: acquired.identity.nativeId }
     }

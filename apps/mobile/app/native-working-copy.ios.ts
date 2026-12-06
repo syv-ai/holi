@@ -88,8 +88,10 @@ export const nativeWorkingCopy: NativeWorkingCopy &
       HoliNativeGit.alloc().init().retainedMergeStatusError(root, error),
     )
     if (!value) throw new Error('Native Git returned no merge status')
+    if (Number(value.count) !== 1 || String(value.allKeys.objectAtIndex(0)) !== 'merge')
+      throw new Error('Invalid native merge status')
     const merge = value.objectForKey('merge')
-    if (merge === NSNull.null()) return null
+    if (merge === null || merge === undefined || merge === NSNull.null()) return null
     if (!(merge instanceof NSDictionary)) throw new Error('Invalid native merge status')
     const result = dictionary(merge as NSDictionary<string, NSObject>)
     const id = text(result.id)

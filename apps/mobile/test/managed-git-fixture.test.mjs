@@ -177,10 +177,11 @@ it('authors divergent retained conflict objects with an ours-based receiver and 
     )
     await assert.rejects(readFile(join(receiver, 'absent.md')), { code: 'ENOENT' })
     await fixture.git(
-      fixture.seed,
-      'push',
       fixture.bare,
-      `${history.incoming}:refs/heads/${history.branch}`,
+      'update-ref',
+      `refs/heads/${history.branch}`,
+      history.incoming,
+      history.ours,
     )
     assert.equal(await fixture.git(receiver, 'rev-parse', 'HEAD'), history.ours)
     assert.equal(
