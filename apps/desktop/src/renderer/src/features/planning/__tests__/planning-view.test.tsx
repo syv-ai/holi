@@ -12,12 +12,7 @@ import type { KanbanCommitMeta } from '@/components/ui/kanban'
 import { nowAtom } from '@/state/clock'
 import { useShortcutDispatcher } from '@/hooks/use-shortcuts'
 import { shortDate } from '@/lib/planning'
-import {
-  planningFilterAtom,
-  planningLayoutAtom,
-  statusesFileAtom,
-  type PlanningLayout,
-} from '@/state/planning'
+import { planningLayoutAtom, statusesFileAtom, type PlanningLayout } from '@/state/planning'
 import { activeRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 import { PlanningView } from '../planning-view'
 import { PlanningVisibilityContext } from '../planning-visibility'
@@ -163,21 +158,21 @@ test('project filters match exact folders, root and OR selections alongside othe
     ],
   })
   await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
-  await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'alpha', exact: true }))
+  await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'alpha' }))
   expect(screen.getByText('Alpha task')).toBeInTheDocument()
   expect(screen.queryByText('Nested task')).not.toBeInTheDocument()
   expect(screen.queryByText('Root task')).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'beta', exact: true }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'beta' }))
   expect(screen.getByText('Alpha task')).toBeInTheDocument()
   expect(screen.getByText('Beta task')).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Urgent', exact: true }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Urgent' }))
   expect(screen.queryByText('Alpha task')).not.toBeInTheDocument()
   expect(screen.getByText('Alpha urgent task')).toBeInTheDocument()
   expect(screen.getByText('Beta task')).toBeInTheDocument()
   expect(screen.queryByText('Nested task')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('menuitem', { name: 'Reset filters' }))
   await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'No project', exact: true }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'No project' }))
   expect(screen.getByText('Root task')).toBeInTheDocument()
   expect(screen.queryByText('Alpha task')).not.toBeInTheDocument()
   expect(screen.queryByText('Beta task')).not.toBeInTheDocument()
@@ -213,15 +208,15 @@ test('clearing a filtered completed column deletes only matching tasks after con
     ],
   )
   await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'alpha', exact: true }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'alpha' }))
   await userEvent.keyboard('{Escape}')
   await userEvent.click(screen.getByRole('button', { name: 'Clear Shipped' }))
   expect(screen.getByRole('alertdialog')).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }))
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(deletedInputs).toEqual([])
   await userEvent.click(screen.getByRole('button', { name: 'Clear Shipped' }))
   await userEvent.click(
-    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete', exact: true }),
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
   )
   await waitFor(() =>
     expect(deletedInputs).toEqual([{ remote: 'syv-ai/site', path: 'alpha/task.shipped.md' }]),
@@ -232,7 +227,7 @@ test('inline creation inherits the single selected project', async () => {
   activity.mockResolvedValue([])
   setup('board', { tasks: [task('alpha/task.one.md', { title: 'Alpha task' })] })
   await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'alpha', exact: true }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'alpha' }))
   await userEvent.keyboard('{Escape}')
   await userEvent.click(screen.getByRole('button', { name: 'Add task to To do' }))
   await userEvent.type(
