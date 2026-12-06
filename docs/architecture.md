@@ -348,6 +348,10 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   renderer and an app frame share the `null` origin and the header's absence is what keeps apps out.
 - **An html file's page** runs its scripts in the same opaque sandbox, on core's `holi-page://`,
   which sends no CORS header either; see [editor](features/editor.md).
+- **MDX artifacts** run as modules in a dedicated opaque HTTPS presentation. Core publishes only
+  the validated graph modules and one bundled React runtime, with importer-scoped module mappings;
+  the import map and mount bootstrap are authorized by CSP hashes. The frame has no network,
+  storage, preload or access to the vault.
 - **The renderer's CSP is not an XSS defence.** It omits `script-src` because Vite's dev preamble
   is inline, and a policy with `'unsafe-inline'` would look like protection while stopping nothing.
 

@@ -11,6 +11,6 @@ export default defineConfig({
       formats: ['es'],
       fileName: () => 'runtime.js',
     },
-    rollupOptions: { external: ['react', 'react-dom/client'] },
+    rollupOptions: { external: [] },
   },
 })
