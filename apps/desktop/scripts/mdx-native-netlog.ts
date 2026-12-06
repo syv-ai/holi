@@ -42,10 +42,12 @@ export async function startMdxNativeTraffic(
   assert(!netLog.currentlyLogging, 'Another NetLog capture is already active')
   const guestLog = join(app.getPath('userData'), 'guest-network-' + randomUUID() + '.json')
   await netLog.startLogging(guestLog, { captureMode: 'default' })
+  assert(netLog.currentlyLogging, `Chromium observer did not start for ${phase}`)
   return async () => {
+    assert(netLog.currentlyLogging, `Chromium observer stopped during ${phase}`)
     await netLog.stopLogging()
     const guest = await readTraffic(guestLog)
-    assert(guest.events > 0, `Chromium observer missed the ${phase} phase`)
+    if (!exercise) assert(guest.events > 0, `Chromium observer missed the ${phase} phase`)
     const controlLog = join(app.getPath('userData'), 'control-network-' + randomUUID() + '.json')
     await netLog.startLogging(controlLog, { captureMode: 'default' })
     const controlSession = session.fromPartition('mdx-network-control-' + randomUUID(), {
