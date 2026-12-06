@@ -774,6 +774,48 @@ static BOOL HGIReserved(NSString *name) {
 - (NSDictionary *)readState:(NSError **)error {
   return [self validateFence:error] && [self loadManifest:error] ? _manifest : nil;
 }
+- (BOOL)validateOwnedEntries:(NSDictionary<NSString *, NSDictionary *> *)entries error:(NSError **)error {
+  NSDictionary *state = [self readState:error]; if (!state) return NO;
+  NSMutableDictionary *owned = [entries mutableCopy];
+  NSDictionary *owners = state[@"owners"];
+  struct stat active, generation, final;
+  if (fstatat(_directoryFD,"manifest.json",&active,AT_SYMLINK_NOFOLLOW) || fstat(_directoryFD,&generation)) return NO;
+  owned[@"manifest.json"] = HGIMatches(active,owners[@"manifestA"]) ? owners[@"manifestA"] : owners[@"manifestB"];
+  owned[@"manifest.tmp"] = HGIMatches(active,owners[@"manifestA"]) ? owners[@"manifestB"] : owners[@"manifestA"];
+  owned[@"lease"] = owners[@"lease"];
+  for (NSDictionary *artifact in state[@"artifacts"]) {
+    owned[artifact[@"name"]] = @{@"dev":@([artifact[@"dev"] unsignedLongLongValue]),@"ino":@([artifact[@"ino"] unsignedLongLongValue]),@"type":@(S_IFREG)};
+  }
+  int scan = openat(_directoryFD,".",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  DIR *dir = scan >= 0 ? fdopendir(scan) : NULL;
+  if (!dir) { if (scan >= 0) close(scan); return HGIFail(error,EPERM,@"Cannot inventory transaction ownership"); }
+  BOOL ok = YES;
+  while (ok) {
+    errno = 0; struct dirent *entry = readdir(dir);
+    if (!entry) { if (errno) ok = NO; break; }
+    NSString *name = [NSString stringWithUTF8String:entry->d_name];
+    if ([name isEqual:@"."] || [name isEqual:@".."]) continue;
+    struct stat st;
+    ok = name && owned[name] && !fstatat(_directoryFD,entry->d_name,&st,AT_SYMLINK_NOFOLLOW) && HGIMatches(st,owned[name]) &&
+      ((S_ISREG(st.st_mode) && st.st_nlink == 1) || S_ISDIR(st.st_mode));
+    if (ok && S_ISDIR(st.st_mode)) {
+      int child = openat(_directoryFD,entry->d_name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      struct stat held;
+      DIR *contents = child >= 0 && !fstat(child,&held) && HGISame(st,held) ? fdopendir(child) : NULL;
+      if (!contents) { if (child >= 0) close(child); ok = NO; }
+      while (ok) {
+        errno = 0; struct dirent *leaf = readdir(contents);
+        if (!leaf) { if (errno) ok = NO; break; }
+        if (strcmp(leaf->d_name,".") && strcmp(leaf->d_name,"..")) ok = NO;
+      }
+      if (contents) closedir(contents);
+    }
+  }
+  closedir(dir);
+  ok = ok && !fstat(_directoryFD,&final) && HGIDirectoryGeneration(generation,final) &&
+    [self validateFence:error] && [[self readState:error] isEqual:state];
+  return ok ? YES : HGIFail(error,EPERM,@"Unknown or replaced transaction children retained");
+}
 - (BOOL)publish:(NSDictionary *)manifest error:(NSError **)error {
   if (![self validateFence:error] || ![self loadManifest:error] ||
       ![self validManifest:manifest error:error])

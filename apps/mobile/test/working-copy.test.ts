@@ -39,6 +39,7 @@ describe('managed working copy transport', () => {
       ...base,
       recover: async () => {},
       prepare: async () => ({ remote: vault.remote, branch: vault.branch, nativeId: 'checkout-1' }),
+      binding: async () => ({ remote: vault.remote, branch: vault.branch, nativeId: 'checkout-1' }),
       reopen: async () => ({ remote: vault.remote, branch: vault.branch, nativeId: 'checkout-1' }),
       fetch: async (_root, _identity, credential) => {
         calls.push({ method: 'fetch', credential })
@@ -64,6 +65,24 @@ describe('managed working copy transport', () => {
       { method: 'fetch', credential: 'short-lived-token' },
       { method: 'publish', credential: 'short-lived-token' },
     ])
+  })
+
+  it('binds offline abort to its acquired checkout and refuses a replacement', async () => {
+    let nativeId = 'checkout-1'
+    const aborted: string[] = []
+    const { native } = transport({
+      binding: async () => ({ remote: vault.remote, branch: vault.branch, nativeId }),
+      abortMerge: async (_root, binding) => {
+        aborted.push(binding.nativeId)
+      },
+    })
+    const copy = createManagedWorkingCopy(native, vault, 'token')
+    await copy.acquire()
+    const mergeId = '00000000-0000-4000-8000-000000000000'
+    await copy.abortMerge(mergeId)
+    nativeId = 'replacement-checkout'
+    await expect(copy.abortMerge(mergeId)).rejects.toBeInstanceOf(Error)
+    expect(aborted).toEqual(['checkout-1'])
   })
 
   it('captures explicit merge metadata before asynchronous work', async () => {

@@ -929,8 +929,28 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
 - (BOOL)authorizeWorkingCopyPath:(NSString *)path root:(NSString *)root error:(NSError **)error {
   NSArray<NSString *> *parts = nil;
   if (!HNGPathParts(path, &parts)) { if(error)*error=HNGPathError(EINVAL,@"Invalid working-tree path"); return NO; }
-  NSString *full=[root stringByAppendingPathComponent:path]; char resolved[PATH_MAX]; if(!realpath(full.fileSystemRepresentation,resolved)) { if(errno==ENOENT)return YES; if(error)*error=[NSError errorWithDomain:HoliNativeGitErrorDomain code:errno userInfo:nil]; return NO; }
-  NSString *canonicalRoot=[self canonicalRoot:root error:error]; return canonicalRoot && [[NSString stringWithUTF8String:resolved] hasPrefix:[canonicalRoot stringByAppendingString:@"/"]];
+  NSString *canonicalRoot = [self canonicalRoot:root error:error];
+  int fd = canonicalRoot ? open(canonicalRoot.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+  if (fd < 0) return NO;
+  BOOL authorized = YES;
+  for (NSUInteger i = 0; i < parts.count; i++) {
+    struct stat named, opened;
+    if (fstatat(fd, parts[i].fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW)) {
+      authorized = errno == ENOENT;
+      break;
+    }
+    if (S_ISREG(named.st_mode)) break;
+    if (!S_ISDIR(named.st_mode)) { authorized = NO; break; }
+    if (i + 1 == parts.count) break;
+    int next = openat(fd, parts[i].fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 || fstat(next, &opened) || opened.st_dev != named.st_dev || opened.st_ino != named.st_ino) {
+      if (next >= 0) close(next);
+      authorized = NO; break;
+    }
+    close(fd); fd = next;
+  }
+  close(fd);
+  return authorized;
 }
 NSError *HNGPathError(int code, NSString *message) {
   return [NSError errorWithDomain:HoliNativeGitErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey:message}];

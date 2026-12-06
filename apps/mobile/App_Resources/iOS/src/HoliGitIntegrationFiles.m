@@ -1128,6 +1128,41 @@ BOOL HGIApplyAbortIntegrationFiles(HoliGitIntegrationJournal *journal, HoliGitIn
   NSDictionary *state = [journal readState:error];
   return state && HGIApplyIntegrationFiles(journal,state[@"progress"][@"inverseChanges"],observer,error);
 }
+NSDictionary *HGIIntegrationFileOwners(NSDictionary *state, NSError **error) {
+  NSMutableDictionary *owners = [NSMutableDictionary dictionary];
+  for (NSString *prefix in @[@"",@"inverse-"]) {
+    NSArray *changes = prefix.length ? state[@"progress"][@"inverseChanges"] : state[@"plan"][@"changes"];
+    id files = state[@"progress"][[prefix stringByAppendingString:@"files"]];
+    if (files && ![files isKindOfClass:NSDictionary.class]) { HGIFail(error,EINVAL,@"Invalid file ownership"); return nil; }
+    for (NSDictionary *change in changes) {
+      id w = files[change[@"path"]];
+      if (w && ![w isKindOfClass:NSDictionary.class]) { HGIFail(error,EINVAL,@"Invalid file witness"); return nil; }
+      for (NSString *key in @[@"oldIdentity",@"scratchIdentity"]) {
+        id identity = w[key];
+        if (!identity) continue;
+        if (!HGIValidIdentity(identity)) { HGIFail(error,EINVAL,@"Invalid file inode"); return nil; }
+        NSString *name = [key isEqual:@"oldIdentity"] ? change[@"oldSlot"] : [change[@"newArtifact"] stringByAppendingString:@".publish"];
+        owners[name] = identity;
+      }
+    }
+  }
+  NSDictionary *dirs = state[@"progress"][@"fileDirectories"];
+  if (dirs && ![dirs isKindOfClass:NSDictionary.class]) { HGIFail(error,EINVAL,@"Invalid directory ownership"); return nil; }
+  for (id path in dirs) {
+    id w = dirs[path];
+    if (!HGIPath(path) || ![w isKindOfClass:NSDictionary.class] || (w[@"identity"] && !HGIValidIdentity(w[@"identity"]))) {
+      HGIFail(error,EINVAL,@"Invalid directory witness"); return nil;
+    }
+  }
+  NSArray *ordered = [dirs.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+    return a.length > b.length ? NSOrderedAscending : (a.length < b.length ? NSOrderedDescending : [a compare:b]);
+  }];
+  for (NSUInteger i = 0; i < ordered.count; i++) {
+    id w = dirs[ordered[i]];
+    if ([w[@"abortCleanupIntent"] boolValue] && HGIValidIdentity(w[@"identity"])) owners[[NSString stringWithFormat:@"abort-directory-%lu",(unsigned long)i]] = w[@"identity"];
+  }
+  return owners;
+}
 BOOL HGICleanupAbortedIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **error) {
   if (!HGICleanupIntegrationFiles(journal,error)) return NO;
   NSMutableDictionary *progress = [[journal readState:error][@"progress"] mutableCopy];

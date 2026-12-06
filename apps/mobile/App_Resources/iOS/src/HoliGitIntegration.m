@@ -254,8 +254,9 @@ static BOOL HGICoordinatorShape(id progress) {
   for (NSString *key in @[@"directories",@"metadata",@"locks",@"publications"]) if (![c[key] isKindOfClass:NSDictionary.class]) return NO;
   for (id path in c[@"directories"]) if (!HGIPath(path) || !HGIInode(c[@"directories"][path],S_IFDIR)) return NO;
   for (id path in c[@"metadata"]) if (!HGIPath(path) || (c[@"metadata"][path] != NSNull.null && !HGIInode(c[@"metadata"][path],S_IFREG))) return NO;
-  for (id path in c[@"locks"]) {
-    id w = c[@"locks"][path];
+  if (c[@"abortLocks"] && ![c[@"abortLocks"] isKindOfClass:NSDictionary.class]) return NO;
+  for (NSString *group in @[@"locks",@"abortLocks"]) for (id path in c[group]) {
+    id w = c[group][path];
     if (!HGIPath(path) || ![w isKindOfClass:NSDictionary.class] || !HGIName(w[@"scratch"]) || !HGIInode(w[@"identity"],S_IFREG)) return NO;
     for (NSString *key in @[@"acquired",@"cleanup"]) if (w[key] && ![w[key] isKindOfClass:NSNumber.class]) return NO;
   }
@@ -297,6 +298,16 @@ static BOOL HGIProgressForPlan(NSDictionary *manifest) {
   }
   if (!preparing && (![metadata isEqual:[NSSet setWithArray:[c[@"metadata"] allKeys]]] ||
       ![[NSSet setWithArray:plan[@"lockPaths"]] isEqual:[NSSet setWithArray:[c[@"locks"] allKeys]]])) return NO;
+  if (c[@"abortLocks"]) {
+    if (!retained || !c[@"abortAttempt"] || ![[NSSet setWithArray:[c[@"abortLocks"] allKeys]] isSubsetOfSet:[NSSet setWithArray:plan[@"lockPaths"]]]) return NO;
+    NSUInteger number = 0;
+    for (NSString *path in plan[@"lockPaths"]) {
+      NSDictionary *w = c[@"abortLocks"][path];
+      NSString *name = [path isEqual:@"index.lock"] ? c[@"abortLockName"] : [NSString stringWithFormat:@"abort-guard-%@-%lu",c[@"abortAttempt"],(unsigned long)number];
+      if (w && (![w[@"scratch"] isEqual:name] || ([path isEqual:@"index.lock"] && ![w[@"identity"] isEqual:c[@"abortLockIdentity"]]))) return NO;
+      number++;
+    }
+  }
   NSUInteger i = 0;
   for (NSString *path in plan[@"lockPaths"]) {
     NSDictionary *w = c[@"locks"][path];
@@ -563,6 +574,7 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
 - (BOOL)resume:(NSError **)error;
 - (BOOL)releaseLocks:(NSError **)error;
 - (BOOL)resumeAbort:(NSError **)error;
+- (BOOL)validateOwnership:(NSError **)error;
 - (BOOL)prepareAbort:(HoliNativeGit *)native root:(NSString *)root error:(NSError **)error;
 @end
 
@@ -717,8 +729,9 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
 - (BOOL)locks:(BOOL)acquire cleaning:(BOOL)cleaning error:(NSError **)error {
   NSDictionary *c = [self coordinator:error]; if (!c) return NO;
   NSDictionary *state = [_journal readState:error]; if (!state) return NO;
+  NSString *key = c[@"abortLocks"] && [@[@"aborting",@"aborted"] containsObject:c[@"phase"]] ? @"abortLocks" : @"locks";
   for (NSString *path in state[@"plan"][@"lockPaths"]) {
-    NSDictionary *w = c[@"locks"][path]; if (![w isKindOfClass:NSDictionary.class]) return HGIFailure(error,@"Missing durable lock ownership");
+    NSDictionary *w = c[key][path]; if (![w isKindOfClass:NSDictionary.class]) return HGIFailure(error,@"Missing durable lock ownership");
     int parent = [self parent:path error:error]; if (parent < 0) return NO;
     struct stat s; BOOL exists = fstatat(parent,path.lastPathComponent.fileSystemRepresentation,&s,AT_SYMLINK_NOFOLLOW) == 0;
     int saved = errno;
@@ -739,7 +752,7 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
     close(parent);
     if (![w[@"acquired"] boolValue] && !cleaning) {
       NSMutableDictionary *next = [[self coordinator:error] mutableCopy]; if (!next) return NO;
-      NSMutableDictionary *all = [next[@"locks"] mutableCopy], *owned = [w mutableCopy]; owned[@"acquired"] = @YES; all[path] = owned; next[@"locks"] = all;
+      NSMutableDictionary *all = [next[key] mutableCopy], *owned = [w mutableCopy]; owned[@"acquired"] = @YES; all[path] = owned; next[key] = all;
       if (![self store:next error:error]) return NO;
       c = next; if (_checkpoint) _checkpoint(@"lock-acquired",path);
     }
@@ -871,12 +884,14 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
 }
 - (BOOL)releaseLocks:(NSError **)error {
   NSDictionary *state = [_journal readState:error]; if (!state) return NO;
+  NSDictionary *coordinator = [self coordinator:error]; if (!coordinator) return NO;
+  NSString *key = coordinator[@"abortLocks"] && [coordinator[@"phase"] isEqual:@"aborted"] ? @"abortLocks" : @"locks";
   // Record each unlink intent before removing only the inode we acquired.
   // A later operation's lock at the same name is never adopted or removed.
   for (NSString *path in state[@"plan"][@"lockPaths"]) {
     NSMutableDictionary *c = [[self coordinator:error] mutableCopy]; if (!c) return NO;
-    NSMutableDictionary *all = [c[@"locks"] mutableCopy], *w = [all[path] mutableCopy];
-    w[@"cleanup"] = @YES; all[path] = w; c[@"locks"] = all;
+    NSMutableDictionary *all = [c[key] mutableCopy], *w = [all[path] mutableCopy];
+    w[@"cleanup"] = @YES; all[path] = w; c[key] = all;
     if (![self store:c error:error]) return NO;
     int parent = [self parent:path error:error]; if (parent < 0) return NO;
     struct stat live; BOOL exists = fstatat(parent,path.lastPathComponent.fileSystemRepresentation,&live,AT_SYMLINK_NOFOLLOW) == 0; int saved = errno;
@@ -937,13 +952,61 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
   }
   return YES;
 }
+- (BOOL)validateOwnership:(NSError **)error {
+  NSDictionary *state = [_journal readState:error], *c = state[@"progress"][@"coordinator"];
+  NSMutableDictionary *owners = [HGIIntegrationFileOwners(state,error) mutableCopy];
+  if (!state || !owners) return NO;
+  for (NSString *key in @[@"locks",@"abortLocks"]) for (NSDictionary *w in [c[key] allValues]) {
+    owners[w[@"scratch"]] = w[@"identity"];
+    owners[[w[@"scratch"] stringByAppendingString:@".retired"]] = w[@"identity"];
+  }
+  for (NSDictionary *p in state[@"plan"][@"publications"]) {
+    id source = c[@"publications"][p[@"path"]][@"sourceIdentity"], old = c[@"metadata"][p[@"path"]];
+    if (source) owners[p[@"scratch"]] = source;
+    if (old && old != NSNull.null) owners[p[@"oldSlot"]] = old;
+  }
+  for (NSString *kind in @[@"Source",@"Lock"]) {
+    id name = c[[@"abort" stringByAppendingFormat:@"%@Name",kind]], identity = c[[@"abort" stringByAppendingFormat:@"%@Identity",kind]];
+    if (name && identity) owners[name] = identity;
+  }
+  if (c[@"abortIndexIdentity"]) owners[@"abort-displaced-index"] = c[@"abortIndexIdentity"];
+  if (c[@"abortLockIdentity"]) owners[@"abort-lock-retired"] = c[@"abortLockIdentity"];
+  return [_journal validateOwnedEntries:owners error:error];
+}
+- (BOOL)prepareAbortLocks:(NSError **)error {
+  NSDictionary *state = [_journal readState:error];
+  NSMutableDictionary *c = [[self coordinator:error] mutableCopy];
+  if (!state || !c) return NO;
+  NSString *attempt = c[@"abortAttempt"];
+  __block NSError *recordError = nil;
+  NSMutableDictionary *locks = [c[@"abortLocks"] mutableCopy] ?: [NSMutableDictionary dictionary];
+  NSUInteger number = 0;
+  for (NSString *path in state[@"plan"][@"lockPaths"]) {
+    NSString *scratch = [path isEqual:@"index.lock"] ? c[@"abortLockName"] : [NSString stringWithFormat:@"abort-guard-%@-%lu",attempt,(unsigned long)number];
+    number++;
+    if (locks[path]) continue;
+    if ([path isEqual:@"index.lock"]) {
+      locks[path] = @{@"scratch":scratch,@"identity":c[@"abortLockIdentity"]};
+      c[@"abortLocks"] = [locks copy];
+      if (![self store:c error:error]) return NO;
+    } else if (![_journal stageOwned:scratch parent:_journal.transactionFD mode:0600 bytes:NSData.data record:^BOOL(struct stat st) {
+      locks[path] = @{@"scratch":scratch,@"identity":HGIIdentity(st)};
+      c[@"abortLocks"] = [locks copy];
+      return [self store:c error:&recordError];
+    } error:error]) { if (error && recordError) *error = recordError; return NO; }
+  }
+  return YES;
+}
 - (BOOL)prepareAbort:(HoliNativeGit *)native root:(NSString *)root error:(NSError **)error {
+  if (![self validateOwnership:error]) return NO;
   NSMutableDictionary *progress = [[_journal readState:error][@"progress"] mutableCopy];
   if (!progress) return NO;
   progress[@"fileDirection"] = @"forward";
   for (NSString *key in @[@"inverseChanges",@"inverse-files",@"inverse-fileDirectories",@"inverse-filesPrepared"]) [progress removeObjectForKey:key];
   if (![_journal replaceProgress:progress error:error]) return NO;
   NSDictionary *previous = [self coordinator:error];
+  for (NSDictionary *w in [previous[@"abortLocks"] allValues])
+    if (![self removePrivate:w[@"scratch"] identity:w[@"identity"] error:error]) return NO;
   for (NSString *kind in @[@"Source",@"Lock"]) {
     NSString *name = previous[[@"abort" stringByAppendingFormat:@"%@Name",kind]], *identityKey = [@"abort" stringByAppendingFormat:@"%@Identity",kind];
     if (name && ![self removePrivate:name identity:previous[identityKey] error:error]) return NO;
@@ -978,6 +1041,7 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
   NSMutableDictionary *c = [[self coordinator:error] mutableCopy]; if (!c) return NO;
   NSString *attempt = NSUUID.UUID.UUIDString;
   c[@"abortAttempt"] = attempt;
+  [c removeObjectForKey:@"abortLocks"];
   c[@"abortIndexAbsent"] = @(inverseAbsent);
   c[@"abortBeforeArtifact"] = [@"abort-before-" stringByAppendingString:attempt];
   c[@"abortAfterArtifact"] = [@"abort-after-" stringByAppendingString:attempt];
@@ -995,20 +1059,23 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
       c[key] = HGIIdentity(st); return [self store:c error:&recordError];
     } error:error]) { if (error && recordError) *error = recordError; return NO; }
   }
+  if (![self prepareAbortLocks:error]) return NO;
   return [self phase:@"aborting" error:error];
 }
 - (BOOL)resumeAbort:(NSError **)error {
+  if (![self validateOwnership:error]) return NO;
   NSDictionary *state = [_journal readState:error], *c = [self coordinator:error]; if (!state || !c) return NO;
   if (![self abortGuards:error]) return NO;
   if (![c[@"phase"] isEqual:@"aborted"]) {
-    struct stat lock;
-    BOOL exists = !fstatat(_journal.gitFD,"index.lock",&lock,AT_SYMLINK_NOFOLLOW);
-    if (exists ? (!HGIMatches(lock,c[@"abortLockIdentity"]) || lock.st_nlink != 1) : errno != ENOENT) return HGIFailure(error,@"Foreign index lock prevents abort replay");
-    if (!exists) {
-      if (![self checkPrivate:c[@"abortLockName"] identity:c[@"abortLockIdentity"] allowAbsent:NO error:error] ||
-          ![_journal validateFence:error] || renameatx_np(_journal.transactionFD,[c[@"abortLockName"] fileSystemRepresentation],_journal.gitFD,"index.lock",RENAME_EXCL) ||
-          fsync(_journal.gitFD) || fsync(_journal.transactionFD)) return HGIFailure(error,@"Abort lock acquisition failed");
+    for (NSString *path in state[@"plan"][@"lockPaths"]) {
+      int parent = [self parent:path error:error]; if (parent < 0) return NO;
+      struct stat lock;
+      BOOL exists = !fstatat(parent,path.lastPathComponent.fileSystemRepresentation,&lock,AT_SYMLINK_NOFOLLOW);
+      int saved = errno; close(parent);
+      if (exists ? (!HGIMatches(lock,c[@"abortLocks"][path][@"identity"] ?: ([path isEqual:@"index.lock"] ? c[@"abortLockIdentity"] : nil)) || !S_ISREG(lock.st_mode) || lock.st_nlink != 1) : saved != ENOENT)
+        return HGIFailure(error,@"Foreign Git lock prevents abort replay");
     }
+    if (![self prepareAbortLocks:error] || ![self locks:YES cleaning:NO error:error] || ![self abortGuards:error]) return NO;
     NSDictionary *currentIdentity = nil; id bytes = [self metadata:@"index" identity:&currentIdentity error:error];
     NSData *before = [_journal readArtifactNamed:c[@"abortBeforeArtifact"] error:error], *after = [_journal readArtifactNamed:c[@"abortAfterArtifact"] error:error];
     BOOL installed = ![c[@"abortIndexAbsent"] boolValue] && [currentIdentity isEqual:c[@"abortSourceIdentity"]] && [bytes isEqual:after];
@@ -1022,9 +1089,9 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
       if (![displacedBytes isEqual:before]) return HGIFailure(error,@"Abort displaced index content changed");
     }
     if (!installed && !original && !(bytes == NSNull.null && hasDisplaced)) return HGIFailure(error,@"Newer index prevents abort replay");
-    if (!HGIApplyAbortIntegrationFiles(_journal,_checkpoint,error)) return NO;
+    if (![self locks:NO cleaning:NO error:error] || !HGIApplyAbortIntegrationFiles(_journal,_checkpoint,error)) return NO;
     NSDictionary *checkedIdentity = nil; id checkedBytes = [self metadata:@"index" identity:&checkedIdentity error:error];
-    if (!checkedBytes || ![checkedIdentity isEqual:currentIdentity] || ![checkedBytes isEqual:bytes] || ![self abortGuards:error]) return HGIFailure(error,@"Index changed during inverse file publication");
+    if (!checkedBytes || ![checkedIdentity isEqual:currentIdentity] || ![checkedBytes isEqual:bytes] || ![self locks:NO cleaning:NO error:error] || ![self abortGuards:error]) return HGIFailure(error,@"Index changed during inverse file publication");
     if (original) {
       if (![_journal validateFence:error] || renameatx_np(_journal.gitFD,"index",_journal.transactionFD,"abort-displaced-index",RENAME_EXCL) || fsync(_journal.gitFD) || fsync(_journal.transactionFD)) return HGIFailure(error,@"Abort index displacement failed");
       if (_checkpoint) _checkpoint(@"abort-index-displaced",@"index");
@@ -1033,8 +1100,7 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
       NSDictionary *displacedIdentity = nil;
       id displacedBytes = HGIRead(_journal.transactionFD,@"abort-displaced-index",&displacedIdentity,error);
       if (![displacedIdentity isEqual:c[@"abortIndexIdentity"]] || ![displacedBytes isEqual:before]) return HGIFailure(error,@"Abort displacement captured a different index");
-      struct stat ownedLock;
-      if (fstatat(_journal.gitFD,"index.lock",&ownedLock,AT_SYMLINK_NOFOLLOW) || !HGIMatches(ownedLock,c[@"abortLockIdentity"]) || ownedLock.st_nlink != 1) return HGIFailure(error,@"Abort index lock changed");
+      if (![self locks:NO cleaning:NO error:error]) return NO;
       if (![c[@"abortIndexAbsent"] boolValue] &&
           (![self checkPrivate:c[@"abortSourceName"] identity:c[@"abortSourceIdentity"] allowAbsent:NO error:error] || ![_journal validateFence:error] ||
           renameatx_np(_journal.transactionFD,[c[@"abortSourceName"] fileSystemRepresentation],_journal.gitFD,"index",RENAME_EXCL) || fsync(_journal.gitFD) || fsync(_journal.transactionFD))) return HGIFailure(error,@"Abort index publication failed");
@@ -1047,12 +1113,16 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
   if (!HGICleanupAbortedIntegrationFiles(_journal,error)) return NO;
   if ([c[@"abortIndexAbsent"] boolValue] && ![self removePrivate:c[@"abortSourceName"] identity:c[@"abortSourceIdentity"] error:error]) return NO;
   if (![self removePrivate:@"abort-displaced-index" identity:c[@"abortIndexIdentity"] error:error]) return NO;
-  struct stat lock;
-  if (!fstatat(_journal.gitFD,"index.lock",&lock,AT_SYMLINK_NOFOLLOW)) {
-    if (!HGIMatches(lock,c[@"abortLockIdentity"]) || ![_journal validateFence:error] ||
-        renameatx_np(_journal.gitFD,"index.lock",_journal.transactionFD,"abort-lock-retired",RENAME_EXCL) || fsync(_journal.gitFD) || fsync(_journal.transactionFD)) return HGIFailure(error,@"Abort lock retirement failed");
-  } else if (errno != ENOENT) return HGIFailure(error,@"Cannot inspect abort lock");
-  if (![self removePrivate:@"abort-lock-retired" identity:c[@"abortLockIdentity"] error:error]) return NO;
+  if ([self coordinator:error][@"abortLocks"]) {
+    if (![self releaseLocks:error]) return NO;
+  } else {
+    struct stat lock;
+    if (!fstatat(_journal.gitFD,"index.lock",&lock,AT_SYMLINK_NOFOLLOW)) {
+      if (!HGIMatches(lock,c[@"abortLockIdentity"]) || !S_ISREG(lock.st_mode) || lock.st_nlink != 1 || ![_journal validateFence:error] ||
+          renameatx_np(_journal.gitFD,"index.lock",_journal.transactionFD,"abort-lock-retired",RENAME_EXCL) || fsync(_journal.gitFD) || fsync(_journal.transactionFD)) return HGIFailure(error,@"Abort lock retirement failed");
+    } else if (errno != ENOENT) return HGIFailure(error,@"Cannot inspect abort lock");
+    if (![self removePrivate:@"abort-lock-retired" identity:c[@"abortLockIdentity"] error:error]) return NO;
+  }
   for (NSDictionary *p in state[@"plan"][@"publications"]) {
     id old = c[@"metadata"][p[@"path"]];
     if (old != NSNull.null && ![self removePrivate:p[@"oldSlot"] identity:old error:error]) return NO;
@@ -1069,6 +1139,7 @@ static NSData *HGIInverseIndex(HoliNativeGit *native, NSString *root, HoliGitInt
   if (!HGIDurablePlan(plan,state) || !HGIProgressForPlan(state) || !HGIArtifactRecords(state)) return HGIFailure(error,@"Malformed durable integration plan or ownership progress");
   if (!phase || [phase isEqual:@"preparing"]) return [self abandonPreparation:error];
   if ([phase isEqual:@"settled"]) return YES;
+  if ([@[@"aborting",@"aborted"] containsObject:phase] && ![self validateOwnership:error]) return NO;
   if ([plan[@"version"] isEqual:@2] && phase && ![phase isEqual:@"preparing"] && ![phase isEqual:@"complete"] && ![phase isEqual:@"aborted"] && !HGIVerifyRetainedIndex(_journal,plan[@"authorization"],error)) return NO;
   if ([phase isEqual:@"settling"]) return [self settle:error];
   if ([phase isEqual:@"aborting"] || [phase isEqual:@"aborted"]) return [self resumeAbort:error];
@@ -1197,9 +1268,12 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
     NSDictionary *plan = record[@"manifest"][@"plan"];
     if ([record[@"manifest"][@"progress"][@"coordinator"][@"phase"] isEqual:@"settled"]) continue;
     if ((![plan[@"version"] isEqual:@1] && ![plan[@"version"] isEqual:@2]) || !HGIAuthorize(plan[@"authorization"],authorize,error)) return HGIWrapFailure(error,record[@"path"]);
-    if (!HGISafeRecoveryRepository(native,root,error) || !HGIVerifyMergedPublication(native,root,plan[@"authorization"],error)) return HGIWrapFailure(error,record[@"path"]);
     HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
     if (!journal) return HGIWrapFailure(error,record[@"path"]);
+    HGITransaction *ownership = [HGITransaction new]; ownership.journal = journal;
+    if (![ownership validateOwnership:error] || !HGISafeRecoveryRepository(native,root,error) || !HGIVerifyMergedPublication(native,root,plan[@"authorization"],error)) {
+      [journal close]; return HGIWrapFailure(error,record[@"path"]);
+    }
     NSDictionary *state = [journal readState:error];
     if (!state || ![state[@"plan"] isEqual:plan]) { [journal close]; HGIFailure(error,@"Transaction changed during authorization"); return HGIWrapFailure(error,record[@"path"]); }
     HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
