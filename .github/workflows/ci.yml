@@ -12,9 +12,10 @@ on:
   push:
     branches: [main, feat/fresh-frontend, 'refac/**']
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-mdx-native' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +27,7 @@ env:
 
 jobs:
   release-build:
+    if: github.event_name != 'workflow_dispatch'
     name: macOS release build
     runs-on: macos-latest
     steps:
@@ -34,6 +36,7 @@ jobs:
       - uses: ./.github/actions/setup
 
   checks:
+    if: github.event_name != 'workflow_dispatch'
     name: Typecheck, lint, structure
     runs-on: ubuntu-24.04
     steps:
@@ -103,6 +106,7 @@ jobs:
         run: node scripts/check-commit-msg.mjs --message "$TITLE"
 
   native-codex-exec-producer:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Codex exec producer proof
     runs-on: ubuntu-24.04
     permissions:
@@ -131,6 +135,7 @@ jobs:
           if-no-files-found: error
 
   native-codex-tui-producer:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Codex TUI production consumers
     runs-on: macos-26-intel
     timeout-minutes: 10
@@ -158,6 +163,7 @@ jobs:
           if-no-files-found: error
 
   native-codex-sandbox:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Codex sandbox enforcement
     runs-on: macos-26-intel
     timeout-minutes: 15
@@ -183,6 +189,7 @@ jobs:
           if-no-files-found: error
 
   pi-native-producer:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Pi RPC producer
     runs-on: ubuntu-24.04
     env:
@@ -218,6 +225,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/pi-install" "$RUNNER_TEMP/pi-npm-cache"
 
   windows-askpass:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows askpass
     runs-on: windows-2025
     steps:
@@ -240,6 +248,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/git-auth-integration.test.ts --project node
 
   windows-agent-launch:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows agent launch and cleanup
     runs-on: windows-2025
     env:
@@ -445,6 +454,7 @@ jobs:
           if-no-files-found: error
 
   windows-helpers:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows helper portability
     runs-on: windows-2025
     steps:
@@ -467,6 +477,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/windows-helper-portability.test.ts test/windows-agent-hooks.test.ts test/windows-cli.test.ts --project node
 
   windows-clone-preparation:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows clone preparation
     runs-on: windows-2025
     steps:
@@ -486,6 +497,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/prepare-clone.test.ts --project node
 
   browser-display-smoke:
+    if: github.event_name != 'workflow_dispatch'
     name: Native browser display isolation
     runs-on: macos-26-intel
     env:
@@ -567,6 +579,7 @@ jobs:
           if-no-files-found: error
 
   test:
+    if: github.event_name != 'workflow_dispatch'
     name: Test
     # macOS on purpose: the tests encode the filesystem Holi ships on (macOS and
     # Windows are case-insensitive; path-safety's exact-case check needs that), and
