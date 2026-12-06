@@ -5,16 +5,8 @@ import { createServer as createSocketServer } from 'node:net'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  app,
-  BrowserWindow,
-  nativeTheme,
-  netLog,
-  session,
-  WebContentsView,
-  webContents,
-} from 'electron'
-import type { Rectangle, WebContents } from 'electron'
+import { app, nativeTheme, netLog, session, WebContentsView, webContents } from 'electron'
+import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
 
 const origin = 'https://mdx-execution.invalid'
@@ -67,24 +59,19 @@ async function click(contents: WebContents, selector = '#counter') {
     const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
   })()`)
-  app.focus({ steal: true })
-  await until(
-    () => {
-      contents.focus()
-      return contents.isFocused()
-    },
-    'native guest input focus: ' +
-      JSON.stringify(
-        BrowserWindow.getAllWindows().map((window) => ({
-          focused: window.isFocused(),
-          visible: window.isVisible(),
-          focusable: window.isFocusable(),
-        })),
-      ),
-  )
-  contents.sendInputEvent({ ...point, type: 'mouseMove' })
-  contents.sendInputEvent({ ...point, type: 'mouseDown', button: 'left', clickCount: 1 })
-  contents.sendInputEvent({ ...point, type: 'mouseUp', button: 'left', clickCount: 1 })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    ...point,
+    type: 'mousePressed',
+    button: 'left',
+    clickCount: 1,
+  })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    ...point,
+    type: 'mouseReleased',
+    button: 'left',
+    clickCount: 1,
+  })
 }
 
 async function dropFile(contents: WebContents, canary: string) {
