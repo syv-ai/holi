@@ -120,6 +120,11 @@ export async function runExecutionNativeAcceptance(
         `Foreign ${operation} was admitted`,
         unauthorized,
       )
+      assert.deepEqual(
+        await probe('current'),
+        { id: first.guest.id, bounds },
+        `${channel} ${operation} retired the authorized presentation`,
+      )
     }
   }
   assert.deepEqual(await probe('current'), { id: first.guest.id, bounds })

@@ -30,6 +30,7 @@
         "src/plugins/renderer.ts!",
         // Loaded with `new Worker(new URL(...))`, which the import graph cannot see.
         "src/**/*.worker.ts!",
+        "src/mdx-runtime/runtime.ts!",
         "scripts/*.{mjs,cjs,mts}",
         // Vite's disposable Electron smoke entry is selected by a filesystem path.
         "scripts/windows-agent-smoke.ts",

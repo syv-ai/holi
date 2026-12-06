@@ -161,9 +161,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         contents.once('render-process-gone', retire)
         contents.once('destroyed', retire)
         debug.on('detach', retire)
-        debug.on('message', (_event, method) => {
-          if (method === 'Runtime.exceptionThrown') retire()
-        })
         guestSession.webRequest.onBeforeRequest((details, callback) => {
           let allow = false
           try {
@@ -231,7 +228,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         debug.attach('1.3')
         await bounded('guest restrictions', () =>
           Promise.all([
-            debug.sendCommand('Runtime.enable'),
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
               enabled: true,
               cancel: true,
