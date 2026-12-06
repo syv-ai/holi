@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import {
   assertCommitFixtureImage,
   createWorkingCopyCommitFixture,
+  prepareCommitFixtureRefusal,
   snapshotCommitFixture,
   workingCopyFixtureGit,
 } from '../test/working-copy-commit-fixture.mjs'
@@ -58,11 +59,11 @@ export async function runWorkingCopyCommitIOSScenarios({
       join(artifacts, 'working-copy-commit-evidence.json'),
       JSON.stringify(evidence, null, 2),
     )
-  const next = async () => {
-    current = await createWorkingCopyCommitFixture(documents, runId, { full: true })
+  const next = async ({ managed = false } = {}) => {
+    current = await createWorkingCopyCommitFixture(documents, runId, { full: true, managed })
     return current
   }
-  const request = async (name, action, fixture, { hold, otherRoot } = {}) => {
+  const request = async (name, action, fixture, { hold, otherRoot, revision } = {}) => {
     signal.throwIfAborted()
     const caseId = `commit-${name}`
     const { root } = fixture
@@ -75,6 +76,7 @@ export async function runWorkingCopyCommitIOSScenarios({
         authorName: metadata.author.name,
         authorEmail: metadata.author.email,
         ...(otherRoot ? { otherRoot } : {}),
+        ...(revision ? { revision } : {}),
         ...(hold
           ? {
               holdAt: hold.phase,
@@ -201,18 +203,18 @@ export async function runWorkingCopyCommitIOSScenarios({
   const image = async (name, fixture, options) => {
     const result = await assertCommitFixtureImage(fixture, metadata, options)
     evidence.images.push({ name, root: fixture.root, ...result })
-    await clear(fixture)
+    if (!options?.pending) await clear(fixture)
     return result
   }
-  const receipt = (result, fixture, expected) =>
+  const receipt = (result, fixture, expected, parentOID = fixture.base) =>
     assert.deepEqual(result, {
       outcome: 'committed',
       branch: fixture.branch,
-      parentOID: fixture.base,
+      parentOID,
       ...expected,
     })
   try {
-    const pilot = await next()
+    const pilot = await next({ managed: true })
     const pilotWorking = await snapshotCommitFixture(pilot.root, working)
     const discovery = await request('success', 'commit', pilot)
     const committed = await image('success', pilot)
@@ -232,8 +234,16 @@ export async function runWorkingCopyCommitIOSScenarios({
     assert.match(reclaim[1].path, /^holi-commit\/txn-[a-f0-9-]{36}\/lease$/i)
     assert.match(reclaim[2].path, /^holi-commit\/txn-[a-f0-9-]{36}$/i)
     for (const { name, observed } of scenarios) {
-      const fixture = await next()
+      const moveFirst = name === 'commit-ref-published'
+      const saveFirst = name === 'commit-index-published'
+      const independent = saveFirst ? await next() : undefined
+      const fixture = await next({ managed: moveFirst || saveFirst })
       const original = await snapshotCommitFixture(fixture.root, working)
+      const revision =
+        moveFirst || saveFirst
+          ? passed(await request(`revision-${name}`, 'revision', fixture))
+          : undefined
+      const indexBefore = await workingCopyFixtureGit(fixture.root, 'ls-files', '--stage', '-z')
       await request(`kill-${name}`, 'commit', fixture, { hold: observed })
       const published = [
         'commit-ref-published',
@@ -243,6 +253,74 @@ export async function runWorkingCopyCommitIOSScenarios({
       const atDeath = await head(fixture)
       assert.equal(atDeath !== fixture.base, published)
       await read(`pending-${name}`, fixture, name !== 'commit-prepared')
+      if (moveFirst || (saveFirst && independent)) {
+        if (moveFirst) {
+          assert.deepEqual(
+            await workingCopyFixtureGit(fixture.root, 'ls-files', '--stage', '-z'),
+            indexBefore,
+            'The interrupted move fixture must still have its pre-commit index',
+          )
+          assert.deepEqual(passed(await request('ordinary-move', 'move', fixture, { revision })), {
+            path: 'moved.md',
+            revision,
+          })
+          assert.equal((await image('ordinary-move-recovered', fixture)).commitOID, atDeath)
+          const result = passed(await request('publish-ordinary-move', 'commit', fixture))
+          receipt(
+            result,
+            fixture,
+            await image('ordinary-move-published', fixture, {
+              parent: atDeath,
+              notePath: 'moved.md',
+            }),
+            atDeath,
+          )
+        } else {
+          assert.equal(
+            (await image('interrupted-save-parent', fixture, { pending: true })).commitOID,
+            atDeath,
+          )
+          const result = passed(
+            await request('contention', 'contend', fixture, {
+              otherRoot: independent.root,
+              revision,
+            }),
+          )
+          assert.equal(result.saved.path, 'note.md')
+          assert.notEqual(result.saved.revision, revision)
+          assert.deepEqual(result.moved, { path: 'moved.md', revision: result.saved.revision })
+          receipt(
+            result.committed,
+            fixture,
+            await image('alias-contention', fixture, {
+              parent: atDeath,
+              notePath: 'moved.md',
+              noteBytes: 'retained bytes\n',
+            }),
+            atDeath,
+          )
+          receipt(result.independent, independent, await image('independent-progress', independent))
+        }
+        await read(`read-after-${name}`, fixture, false)
+        const moved = join(fixture.root, 'moved.md')
+        assert.ok(await absent(join(fixture.root, 'note.md')))
+        assert.equal(await readFile(moved, 'utf8'), moveFirst ? 'after\n' : 'retained bytes\n')
+        const unaffected = ({ path }) => path !== 'note.md' && path !== 'moved.md'
+        assert.deepEqual(
+          (await snapshotCommitFixture(fixture.root, working)).filter(unaffected),
+          original.filter(unaffected),
+        )
+        await assertRetry(
+          `no-op-${name}`,
+          fixture,
+          await image(`final-${name}`, fixture, {
+            parent: atDeath,
+            notePath: 'moved.md',
+            ...(saveFirst ? { noteBytes: 'retained bytes\n' } : {}),
+          }),
+        )
+        continue
+      }
       if (name === 'commit-cleanup') {
         const git = join(fixture.root, '.git')
         let independent
@@ -282,13 +360,19 @@ export async function runWorkingCopyCommitIOSScenarios({
       await assertRetry(`no-op-${name}`, fixture, recovered)
       assert.deepEqual(await snapshotCommitFixture(fixture.root, working), original)
     }
-    const primary = await next()
-    const independent = await next()
-    const result = passed(
-      await request('contention', 'contend', primary, { otherRoot: independent.root }),
-    )
-    receipt(result.committed, primary, await image('alias-contention', primary, { moved: true }))
-    receipt(result.independent, independent, await image('independent-progress', independent))
+    for (const [kind, label] of [
+      ['unmerged index', 'conflict'],
+      ['unsafe symlink', 'unsupported'],
+    ]) {
+      const fixture = await next({ managed: true })
+      await prepareCommitFixtureRefusal(fixture, kind)
+      const before = await snapshotCommitFixture(fixture.root)
+      const result = await request(`refuse-${label}`, 'commit', fixture)
+      assert.equal(result.ok, false)
+      assert.equal(result.refusal?.code, 'rejected', result.error)
+      assert.ok(result.refusal.nativeError, 'Expected a native publication refusal')
+      assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
+    }
     assert.equal(evidence.deaths.length, IOS_COMMIT_DEATHS)
     assert.ok(evidence.deaths.every(({ relaunched }) => relaunched))
     await persist()

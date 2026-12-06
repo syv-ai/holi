@@ -20,8 +20,8 @@ static BOOL Same(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino && (a->st_mode & S_IFMT) == (b->st_mode & S_IFMT) && a->st_size == b->st_size && a->st_nlink == b->st_nlink;
 }
 
-static BOOL DirectoryGeneration(const struct stat *a, const struct stat *b) {
-    return Same(a,b) && a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec &&
+static BOOL Generation(const struct stat *a, const struct stat *b) {
+    return Same(a,b) && a->st_mode == b->st_mode && a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec &&
         a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
         a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec && a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
 }
@@ -72,15 +72,15 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
             int in = openat(source, entry->d_name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
             int out = openat(target, entry->d_name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
             struct stat opened;
-            if (in < 0 || out < 0 || fstat(in, &opened) || !DirectoryGeneration(&before, &opened)) ok = Fail(error, @"Metadata directory changed during snapshot");
+            if (in < 0 || out < 0 || fstat(in, &opened) || !Generation(&before, &opened)) ok = Fail(error, @"Metadata directory changed during snapshot");
             else ok = CopyDirectory(in, out, error, totalBytes, prefix.length ? [prefix stringByAppendingFormat:@"/%@", name] : name, entries, depth + 1);
             if (in >= 0) close(in); if (out >= 0) close(out);
-            if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !DirectoryGeneration(&before, &after))) ok = Fail(error, @"Metadata directory changed during snapshot");
+            if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !Generation(&before, &after))) ok = Fail(error, @"Metadata directory changed during snapshot");
         } else {
             if (before.st_size < 0 || before.st_size > MaxFileSize || (*totalBytes += before.st_size) > MaxTotalSize) { ok = Fail(error, @"Git metadata snapshot exceeds size limits"); break; }
             int in = openat(source, entry->d_name, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
             struct stat opened;
-            if (in < 0 || fstat(in, &opened) || !Same(&before, &opened) || !S_ISREG(opened.st_mode)) { if(in>=0)close(in); ok=Fail(error,@"Metadata file changed during snapshot"); break; }
+            if (in < 0 || fstat(in, &opened) || !Generation(&before, &opened) || !S_ISREG(opened.st_mode)) { if(in>=0)close(in); ok=Fail(error,@"Metadata file changed during snapshot"); break; }
             int out = openat(target, entry->d_name, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
             char buffer[32768]; ssize_t n = 0; off_t copied = 0;
             if(out < 0) ok=Fail(error,@"Cannot create snapshot file");
@@ -88,14 +88,14 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
             if(ok && n<0) ok=Fail(error,@"Cannot read metadata file");
             if(out>=0)close(out);
             if (fstat(in,&after) || !Same(&before,&after)) ok=Fail(error,@"Metadata file changed during snapshot");
-            if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !Same(&before, &after))) ok = Fail(error, @"Metadata file replaced during snapshot");
+            if (ok && (fstatat(source, entry->d_name, &after, AT_SYMLINK_NOFOLLOW) || !Generation(&before, &after))) ok = Fail(error, @"Metadata file replaced during snapshot");
             close(in);
         }
         errno = 0;
     }
     if (ok && errno) ok = Fail(error, @"Cannot enumerate Git metadata");
     closedir(dir);
-    if (ok && (fstat(source, &finalGeneration) || !DirectoryGeneration(&generation, &finalGeneration)))
+    if (ok && (fstat(source, &finalGeneration) || !Generation(&generation, &finalGeneration)))
         ok = Fail(error, @"Metadata directory changed during enumeration");
     return ok;
 }
@@ -122,7 +122,7 @@ static BOOL CopyDirectory(int source, int target, NSError **error, off_t *totalB
     off_t totalBytes=0;
     NSUInteger entries=0;
     BOOL ok=gitFenced && dest>=0 && CopyDirectory(git,dest,error,&totalBytes,@"",&entries,0);
-    if (ok && (fstatat(base,".git",&gitAfter,AT_SYMLINK_NOFOLLOW) || !DirectoryGeneration(&gitBefore,&gitAfter)))
+    if (ok && (fstatat(base,".git",&gitAfter,AT_SYMLINK_NOFOLLOW) || !Generation(&gitBefore,&gitAfter)))
         ok = Fail(error,@"Git namespace changed during snapshot");
     close(base); close(git); if(dest>=0)close(dest);
     if(ok){

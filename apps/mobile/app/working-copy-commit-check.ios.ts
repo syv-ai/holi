@@ -1,7 +1,7 @@
 import { File, knownFolders } from '@nativescript/core'
 import type { IOSAcceptanceRequest } from './ios-acceptance-protocol'
 import { createNativeFiles, nativeFiles } from './native-files.ios'
-import { createNativeWorkingCopyCommit } from './native-recovery.ios'
+import { createNativeWorkingCopyCommit, gitRecoveryPending } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
 import { withVaultOperation } from './operation-gate'
 import { createVaultStorage } from './vault-storage'
@@ -77,8 +77,15 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
       await withVaultOperation(files, vault.root, async () => undefined)
       result = await store.list()
     } else if (action === 'read') result = await store.list()
-    else if (action === 'contend') {
+    else if (action === 'revision') result = (await store.read('note.md')).revision
+    else if (action === 'move') {
+      if (!parameters.revision) throw new Error('Missing pre-interruption note revision')
+      const { path, revision } = await store.move('note.md', 'moved.md', parameters.revision)
+      result = { path, revision }
+    } else if (action === 'contend') {
+      if (!parameters.revision) throw new Error('Missing pre-interruption note revision')
       const other = { ...vault, root: owned(parameters.otherRoot) }
+      const replacement = await createVaultStorage(nativeFiles, other).read('keep.md')
       let entered!: () => void
       let release!: () => void
       const staged = new Promise<void>((resolve) => {
@@ -89,16 +96,15 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
       })
       const paused = createVaultStorage(
         createNativeFiles({
-          async staged() {
+          async staged({ root }) {
+            if (gitRecoveryPending(root)) throw new Error('Save staged before Git recovered')
             entered()
             await held
           },
         }),
         vault,
       )
-      const original = await store.read('note.md')
-      const replacement = await store.read('keep.md')
-      const saving = paused.save('note.md', replacement.bytes, original.revision)
+      const saving = paused.save('note.md', replacement.bytes, parameters.revision)
       await Promise.race([
         staged,
         saving.then(() => {
@@ -127,7 +133,13 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
         release()
         await Promise.allSettled([saving, move, commit])
       }
-      result = { independent, committed: (await queued)[2] }
+      const [saved, moved, committed] = await queued
+      result = {
+        independent,
+        committed,
+        saved: { path: saved.path, revision: saved.revision },
+        moved: { path: moved.path, revision: moved.revision },
+      }
     } else throw new Error('Unknown working-copy commit acceptance action')
     if (checkpointFailure) throw checkpointFailure
     return { ...identity, ok: true, result, checkpoints }

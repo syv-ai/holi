@@ -97,6 +97,8 @@ let outcome: 'noop' | 'already-contained' | 'fast-forward'
 let recoveryFailure: boolean
 let probeFailure: boolean
 let nativeCommitBranch: string | number
+let commitPending: boolean
+let retainCommitOnRecovery: boolean
 let published: string[]
 
 function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
@@ -120,6 +122,8 @@ beforeEach(async () => {
   recoveryFailure = false
   probeFailure = false
   nativeCommitBranch = 'main'
+  commitPending = false
+  retainCommitOnRecovery = false
   published = []
   vi.stubGlobal('NSDictionary', NativeDictionary)
   vi.stubGlobal('NSArray', NativeArray)
@@ -145,6 +149,27 @@ beforeEach(async () => {
     integrationRecoveryPendingError(_root: string, error: ErrorReference) {
       if (probeFailure) error.value = nativeError('Unsafe integration namespace')
       return probeFailure ? false : Boolean(pending)
+    },
+    commitRecoveryPendingError() {
+      return commitPending
+    },
+    recoverCommitPolicyCheckpointError(
+      root: string,
+      _policy: (path: string) => number,
+      checkpoint: Checkpoint,
+      error: ErrorReference,
+    ) {
+      if (!commitPending) return true
+      if (recoveryFailure) {
+        error.value = nativeError('Commit recovery requires inspection', true)
+        return false
+      }
+      if (!retainCommitOnRecovery) {
+        checkpoint?.('commit-recovery', '')
+        writeFileSync(join(root, 'note.md'), 'commit recovered')
+        commitPending = false
+      }
+      return true
     },
     commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError() {
       return dict({
@@ -344,4 +369,44 @@ it('decodes a Foundation commit receipt without coercing a numeric branch', asyn
   await expect(commit('main')).resolves.toMatchObject({ outcome: 'committed', branch: 'main' })
   nativeCommitBranch = 7
   await expect(commit('7')).rejects.toThrow()
+})
+
+it('recovers a pending commit before publishing through the managed interface', async () => {
+  commitPending = true
+  await copy().publish()
+  expect(published).toEqual(['commit recovered'])
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('commit recovered')
+})
+
+it('refuses status while a native commit needs recovery', async () => {
+  commitPending = true
+  const status = createWorkingCopy(nativeWorkingCopy, { ...identity(), root: base })
+  await expect(status.status()).rejects.toThrow()
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})
+
+it('refuses competing native transactions without changing the checkout', async () => {
+  commitPending = true
+  pending = plan()
+  await expect(copy().publish()).rejects.toThrow('Competing native Git transactions')
+  expect(published).toEqual([])
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})
+
+it('preserves native commit recovery refusal evidence', async () => {
+  commitPending = true
+  recoveryFailure = true
+  await expect(copy().publish()).rejects.toMatchObject({
+    refusal: { code: 'recovery-needed', recoveryNeeded: true },
+  })
+  expect(published).toEqual([])
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})
+
+it('does not publish after recovery reports success but leaves a pending commit', async () => {
+  commitPending = true
+  retainCommitOnRecovery = true
+  await expect(copy().publish()).rejects.toThrow('Native Git recovery did not finish')
+  expect(published).toEqual([])
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
 })

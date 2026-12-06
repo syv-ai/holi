@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
 import {
+  assertCommitFixtureImage,
   createWorkingCopyCommitFixture,
   inspectWorkingCopyCommit,
+  prepareCommitFixtureRefusal,
   snapshotCommitFixture,
   workingCopyFixtureGit,
 } from './working-copy-commit-fixture.mjs'
@@ -20,78 +23,43 @@ const available = process.platform === 'darwin' && Boolean(binary)
 const required = process.env.HOLI_NATIVE_CONTRACT_REQUIRED === '1'
 
 test.skipIf(!available && !required)(
-  'native commit publishes the selected branch and complete authorized working tree',
+  'native commit strips tracked protected paths from the managed checkout tree and index',
   async () => {
     assert.ok(available, 'Required native commit host is unavailable')
     const parent = await mkdtemp(join(tmpdir(), 'holi-native-commit-'))
     try {
-      const fixture = await createWorkingCopyCommitFixture(parent, 'contract')
-      const { root, branch, hookMarker } = fixture
-      const git = (...args) => workingCopyFixtureGit(root, ...args)
+      const fixture = await createWorkingCopyCommitFixture(parent, 'contract', {
+        full: true,
+        managed: true,
+      })
+      const { root, base, branch } = fixture
       const before = await inspectWorkingCopyCommit(root)
+      assert.equal(before.commitOID, base)
       const metadata = {
         message: 'Save the complete tree\n\nNative host contract.\n',
         author: { name: 'Acceptance Actor', email: 'acceptance@example.invalid' },
       }
-      const protectedPaths = ['folder/.ENV', 'private.local.md']
-      const readProtected = () =>
-        Promise.all(
-          protectedPaths.map(async (relative) => {
-            const path = join(root, relative)
-            return { bytes: await readFile(path), mode: (await stat(path)).mode & 0o777 }
-          }),
-        )
-      const protectedBefore = await readProtected()
-
+      const workingBefore = await snapshotCommitFixture(root, workOnly)
       const invocation = await runNativeCommit(binary, fixture, metadata)
       assert.equal(invocation.code, 0, invocation.stderr)
-      const result = invocation.stdout.at(-1)
-      const committed = await inspectWorkingCopyCommit(root)
-      assert.equal(result.outcome, 'committed')
-      assert.equal(result.branch, branch)
-      assert.equal(result.commitOID, committed.commitOID)
-      assert.equal(result.treeOID, committed.treeOID)
-      assert.equal(result.parentOID, before.commitOID)
-      assert.equal((await git('symbolic-ref', 'HEAD')).toString().trim(), `refs/heads/${branch}`)
-      assert.equal(
-        (await git('rev-parse', `refs/heads/${branch}`)).toString().trim(),
-        committed.commitOID,
-      )
-      assert.equal((await git('write-tree')).toString().trim(), committed.treeOID)
-      const { name, email } = metadata.author
-      assert.equal(
-        committed.details,
-        [before.commitOID, name, email, name, email, metadata.message].join('\n'),
-      )
-      const entries = committed.entries
-        .split('\0')
-        .filter(Boolean)
-        .map((entry) => {
-          const [descriptor, path] = entry.split('\t')
-          return [path, descriptor.split(' ')[0]]
-        })
-      assert.deepEqual(Object.fromEntries(entries), {
-        'folder/nested.md': '100644',
-        'image.bin': '100755',
-        'keep.md': '100644',
-        'note.md': '100644',
+      const committed = await assertCommitFixtureImage(fixture, metadata)
+      assert.deepEqual(invocation.stdout.at(-1), {
+        outcome: 'committed',
+        branch,
+        parentOID: base,
+        ...committed,
       })
-      assert.equal((await git('show', 'HEAD:note.md')).toString(), 'after\n')
-      assert.equal((await git('show', 'HEAD:folder/nested.md')).toString(), 'nested\n')
-      assert.deepEqual(await git('show', 'HEAD:image.bin'), Buffer.from([0, 255, 17, 128]))
-      assert.deepEqual(
-        await git('show', 'HEAD:keep.md'),
-        await git('show', `${before.commitOID}:keep.md`),
-      )
-      assert.deepEqual(await readProtected(), protectedBefore)
-      await assert.rejects(stat(hookMarker), { code: 'ENOENT' })
-
-      const unchangedInvocation = await runNativeCommit(binary, fixture, metadata)
-      assert.equal(unchangedInvocation.code, 0, unchangedInvocation.stderr)
-      const unchanged = unchangedInvocation.stdout.at(-1)
-      assert.equal(unchanged.outcome, 'unchanged')
-      assert.equal(unchanged.treeOID, committed.treeOID)
-      assert.equal((await git('rev-parse', 'HEAD')).toString().trim(), committed.commitOID)
+      assert.deepEqual(await snapshotCommitFixture(root, workOnly), workingBefore)
+      const checkout = await snapshotCommitFixture(root)
+      const unchanged = await runNativeCommit(binary, fixture, metadata)
+      assert.equal(unchanged.code, 0, unchanged.stderr)
+      assert.deepEqual(unchanged.stdout.at(-1), {
+        outcome: 'unchanged',
+        branch,
+        parentOID: committed.commitOID,
+        treeOID: committed.treeOID,
+      })
+      assert.deepEqual(await snapshotCommitFixture(root), checkout)
     } finally {
       await rm(parent, { recursive: true, force: true })
     }
@@ -172,18 +140,8 @@ regression.each(['unmerged index', 'unsafe symlink'])(
     const parent = await mkdtemp(join(tmpdir(), 'holi-commit-refusal-'))
     try {
       const fixture = await createWorkingCopyCommitFixture(parent, 'refusal')
-      const { root, base } = fixture
-      const git = (...args) => workingCopyFixtureGit(root, ...args)
-      if (kind === 'unmerged index') {
-        await git('add', 'note.md')
-        const left = (await git('write-tree')).toString().trim()
-        await writeFile(join(root, 'note.md'), 'another version\n')
-        await git('add', 'note.md')
-        const right = (await git('write-tree')).toString().trim()
-        await git('read-tree', '--empty')
-        await git('read-tree', '-i', '-m', base, left, right)
-        assert.equal((await git('ls-files', '-u')).toString().trim().split('\n').length, 3)
-      } else await symlink('note.md', join(root, 'unsafe.md'))
+      const { root } = fixture
+      await prepareCommitFixtureRefusal(fixture, kind)
       const before = await snapshotCommitFixture(root)
       const refusal = await runNativeCommit(binary, fixture, hostMetadata)
       assert.equal(refusal.code, 1, refusal.stderr)
@@ -298,6 +256,30 @@ regression('recovery inspects immutable fixture ancestry even if HEAD is displac
     assert.equal(again.code, 1, again.stderr)
     assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
     assert.equal(await readFile(retained, 'utf8'), `ref: refs/heads/${fixture.branch}\n`)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+regression('refuses cold commit recovery under a different managed identity', async () => {
+  assert.ok(available, 'Required native commit host is unavailable')
+  const parent = await mkdtemp(join(tmpdir(), 'holi-commit-rebound-'))
+  try {
+    const fixture = await createWorkingCopyCommitFixture(parent, 'rebound', { managed: true })
+    const interrupted = await runNativeCommit(binary, fixture, hostMetadata, {
+      checkpoint: { mode: 'interrupt', phase: 'commit-ref-published' },
+    })
+    assert.equal(interrupted.code, 86, interrupted.stderr)
+    assert.equal(interrupted.stdout.at(-1)?.checkpoint, 'commit-ref-published')
+    const { commitOID } = await inspectWorkingCopyCommit(fixture.root)
+    assert.notEqual(commitOID, fixture.base)
+    const record = join(fixture.root, '.git/holi-managed.json')
+    const identity = JSON.parse(await readFile(record, 'utf8'))
+    await writeFile(record, JSON.stringify({ ...identity, nativeId: randomUUID() }))
+    const before = await snapshotCommitFixture(fixture.root)
+    const refused = await runNativeRecovery(binary, fixture)
+    assert.equal(refused.code, 1, refused.stderr)
+    assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
   } finally {
     await rm(parent, { recursive: true, force: true })
   }

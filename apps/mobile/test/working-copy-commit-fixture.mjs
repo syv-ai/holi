@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
@@ -12,11 +12,20 @@ import {
   lstat,
   readdir,
   readlink,
+  symlink,
   rm,
 } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const exec = promisify(execFile)
+const protectedHistory = new Map([
+  ['.env', 'historical secret\n'],
+  ['folder/.ENV', 'historical secret case variant\n'],
+  ['private.local.md', 'historical local note\n'],
+  // Use an asset: a move scans Markdown for backlinks, independently of Git's folded policy.
+  ['case.LOCAL.bin', 'historical case-folded local asset\n'],
+])
+const managedRecordPath = '.git/holi-managed.json'
 
 /** Read or set up a disposable Git fixture without ambient Git configuration. */
 export async function workingCopyFixtureGit(root, ...args) {
@@ -42,14 +51,22 @@ export async function workingCopyFixtureGit(root, ...args) {
 }
 
 /** Create an isolated real-Git working copy for the native host contract. */
-export async function createWorkingCopyCommitFixture(parent, runId, { full = false } = {}) {
+export async function createWorkingCopyCommitFixture(
+  parent,
+  runId,
+  { full = false, managed = false } = {},
+) {
   const root = await mkdtemp(join(await realpath(parent), `holi-${runId}-commit-`))
   const git = (...args) => workingCopyFixtureGit(root, ...args)
   const branch = 'fixture-start'
   await git('init', '--template=', '-b', branch)
   await git('config', 'user.name', 'Fixture Author')
   await git('config', 'user.email', 'fixture@example.invalid')
-  await git('remote', 'add', 'origin', 'https://github.com/fixture/vault.git')
+  const remote = 'fixture/vault'
+  const endpoint = `https://github.com/${remote}.git`
+  await git('remote', 'add', 'origin', endpoint)
+  await mkdir(join(root, 'folder'))
+  for (const [path, bytes] of protectedHistory) await writeFile(join(root, path), bytes)
   await writeFile(join(root, 'note.md'), 'before\n')
   await writeFile(join(root, 'keep.md'), 'retained bytes\n')
   if (full) {
@@ -76,15 +93,43 @@ export async function createWorkingCopyCommitFixture(parent, runId, { full = fal
   await chmod(hook, 0o755)
 
   await writeFile(join(root, 'note.md'), 'after\n')
-  await mkdir(join(root, 'folder'))
   await writeFile(join(root, 'folder', 'nested.md'), 'nested\n')
   await writeFile(join(root, 'image.bin'), Buffer.from([0, 255, 17, 128]))
   await chmod(join(root, 'image.bin'), 0o755)
-  await writeFile(join(root, 'folder', '.ENV'), 'must not publish\n')
-  await chmod(join(root, 'folder', '.ENV'), 0o600)
-  await writeFile(join(root, 'private.local.md'), 'machine-local\n')
-  await chmod(join(root, 'private.local.md'), 0o700)
-  return { root, base, remote: 'fixture/vault', branch, hookMarker }
+  for (const path of protectedHistory.keys()) {
+    const file = join(root, path)
+    await writeFile(file, `Unpublished fixture bytes for ${path}\n`)
+    await chmod(file, 0o000)
+  }
+  if (managed) {
+    await writeFile(
+      join(root, managedRecordPath),
+      JSON.stringify({ version: 1, nativeId: randomUUID(), remote, branch, endpoint }),
+      { mode: 0o600, flag: 'wx' },
+    )
+  }
+  const protectedWorking = (await snapshotCommitFixture(root)).filter(
+    ({ path }) => protectedHistory.has(path) || path === managedRecordPath,
+  )
+  return { root, base, remote, branch, hookMarker, full, protectedWorking }
+}
+
+/** Put an actual merge conflict or unsupported filesystem entry in a disposable checkout. */
+export async function prepareCommitFixtureRefusal({ root, base }, kind) {
+  if (kind === 'unsafe symlink') {
+    await symlink('note.md', join(root, 'unsafe.md'))
+    return
+  }
+  assert.equal(kind, 'unmerged index')
+  const git = (...args) => workingCopyFixtureGit(root, ...args)
+  await git('add', 'note.md')
+  const left = (await git('write-tree')).toString().trim()
+  await writeFile(join(root, 'note.md'), 'another version\n')
+  await git('add', 'note.md')
+  const right = (await git('write-tree')).toString().trim()
+  await git('read-tree', '--empty')
+  await git('read-tree', '-i', '-m', base, left, right)
+  assert.equal((await git('ls-files', '-u')).toString().trim().split('\n').length, 3)
 }
 
 /** Independent Git view used by the host contract to inspect committed objects. */
@@ -105,7 +150,11 @@ export async function snapshotCommitFixture(root, exclude = () => false) {
     const file = join(root, relative)
     const info = await lstat(file, { bigint: true })
     const image = { path: relative, mode: Number(info.mode), inode: String(info.ino) }
-    if (info.isFile())
+    if (protectedHistory.has(relative)) {
+      // Protected fixtures are deliberately unreadable. Check identity and
+      // change metadata without opening their working-tree contents.
+      image.protected = [info.size, info.atimeNs, info.mtimeNs, info.ctimeNs].map(String)
+    } else if (info.isFile())
       image.sha256 = createHash('sha256')
         .update(await readFile(file))
         .digest('hex')
@@ -120,8 +169,12 @@ export async function snapshotCommitFixture(root, exclude = () => false) {
 }
 
 /** Git itself checks the entire committed image, not just the native result OIDs. */
-export async function assertCommitFixtureImage(fixture, metadata, { moved = false } = {}) {
-  const { root, base, branch, hookMarker } = fixture
+export async function assertCommitFixtureImage(
+  fixture,
+  metadata,
+  { parent = fixture.base, notePath = 'note.md', noteBytes = 'after\n', pending = false } = {},
+) {
+  const { root, base, branch, hookMarker, full, protectedWorking } = fixture
   const git = (...args) => workingCopyFixtureGit(root, ...args)
   const text = async (...args) => (await git(...args)).toString('utf8').trimEnd()
   const { commitOID, treeOID, entries } = await inspectWorkingCopyCommit(root)
@@ -134,7 +187,7 @@ export async function assertCommitFixtureImage(fixture, metadata, { moved = fals
     ['tree', 'parent', 'author', 'committer'],
   )
   assert.equal(headers[0], `tree ${treeOID}`)
-  assert.equal(headers[1], `parent ${base}`)
+  assert.equal(headers[1], `parent ${parent}`)
   assert.deepEqual(
     headers.slice(2).map((header) => header.replace(/ \d+ [+-]\d{4}$/, '')),
     [`author ${actor}`, `committer ${actor}`],
@@ -146,17 +199,19 @@ export async function assertCommitFixtureImage(fixture, metadata, { moved = fals
     `refs/heads/unrelated ${base}`,
     `refs/remotes/origin/${branch} ${base}`,
   ])
-  const parent = await text('rev-parse', `refs/heads/unrelated`)
-  assert.equal(parent, base)
-  assert.equal(await text('rev-list', '--count', `${base}..HEAD`), '1')
+  assert.equal(await text('rev-list', '--count', `${parent}..HEAD`), '1')
+  for (const [path, bytes] of protectedHistory)
+    assert.deepEqual(await git('show', `${base}:${path}`), Buffer.from(bytes), path)
   const expected = new Map([
-    ['.gitignore', ['100644', 'ignored.bin\n']],
     ['folder/nested.md', ['100644', 'nested\n']],
     ['image.bin', ['100755', Buffer.from([0, 255, 17, 128])]],
     ['keep.md', ['100644', 'retained bytes\n']],
-    [moved ? 'moved.md' : 'note.md', ['100644', moved ? 'retained bytes\n' : 'after\n']],
-    ['settings.json', ['100644', '{"offline":true}\n']],
+    [notePath, ['100644', noteBytes]],
   ])
+  if (full) {
+    expected.set('.gitignore', ['100644', 'ignored.bin\n'])
+    expected.set('settings.json', ['100644', '{"offline":true}\n'])
+  }
   const index = []
   const actual = entries.split('\0').filter(Boolean)
   assert.equal(actual.length, expected.size)
@@ -174,7 +229,14 @@ export async function assertCommitFixtureImage(fixture, metadata, { moved = fals
     (await git('ls-files', '--stage', '-z')).toString().split('\0').filter(Boolean),
     index,
   )
-  assert.equal(await text('write-tree'), treeOID)
+  // While publication is interrupted, only use Git commands that cannot refresh the index.
+  if (!pending) assert.equal(await text('write-tree'), treeOID)
+  assert.deepEqual(
+    (await snapshotCommitFixture(root)).filter(
+      ({ path }) => protectedHistory.has(path) || path === managedRecordPath,
+    ),
+    protectedWorking,
+  )
   await assert.rejects(lstat(hookMarker), { code: 'ENOENT' })
   return { commitOID, treeOID }
 }
