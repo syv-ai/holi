@@ -285,6 +285,9 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
 - (NSDictionary *)integrateManaged:(NSString *)root identity:(NSString *)identity authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIIntegrateManaged(self, root, identity, authorize, checkpoint, error);
 }
+- (NSDictionary *)integrateManaged:(NSString *)root identity:(NSString *)identity metadata:(NSString *)metadata authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
+  return HGIIntegrateManagedWithMetadata(self, root, identity, metadata, authorize, checkpoint, error);
+}
 - (BOOL)recoverIntegration:(NSString *)root authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIRecoverIntegration(self, root, authorize, checkpoint, error);
 }
@@ -1000,12 +1003,15 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if(rc==0) rc=git_commit_tree(&newTree,targetCommit);
   git_oid mergeBaseOid;
   if (rc == 0 && [outcome isEqual:@"needs-merge"]) {
-    rc = git_merge_base(&mergeBaseOid, repo, git_commit_id(headCommit), git_commit_id(targetCommit));
-    if (rc == 0) rc = git_commit_lookup(&headCommit, repo, &mergeBaseOid);
-    if (rc == 0) rc = git_commit_tree(&baseTree, headCommit);
-    git_commit_free(headCommit);
-    headCommit = NULL;
-    if (rc == 0) rc = git_commit_lookup(&headCommit, repo, git_reference_target(headRef));
+    git_oidarray bases = {0};
+    rc = git_merge_bases(&bases, repo, git_commit_id(headCommit), git_commit_id(targetCommit));
+    if (rc == 0 && bases.count != 1) rc = GIT_EINVALIDSPEC;
+    if (rc == 0) git_oid_cpy(&mergeBaseOid, &bases.ids[0]);
+    git_oidarray_dispose(&bases);
+    git_commit *baseCommit = NULL;
+    if (rc == 0) rc = git_commit_lookup(&baseCommit, repo, &mergeBaseOid);
+    if (rc == 0) rc = git_commit_tree(&baseTree, baseCommit);
+    git_commit_free(baseCommit);
   }
   HNGIntegrationEntries oldPlan = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
   HNGIntegrationEntries newPlan = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
@@ -1032,13 +1038,85 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if (result && (!closed || ![rootGuard isEqual:[self integrationRootGuard:root error:error]])) return nil;
   return result;
 }
+- (NSDictionary *)prepareMergedPlan:(NSString *)root plan:(NSDictionary *)plan metadata:(NSDictionary *)metadata error:(NSError **)error {
+  HoliGitSnapshot *snapshot = nil;
+  git_repository *repo = [self openSafeRepository:root snapshot:&snapshot error:error];
+  if (!repo) return nil;
+  NSSet *before = HNGLooseObjects(snapshot.path);
+  git_commit *ours = NULL, *incoming = NULL, *base = NULL;
+  git_tree *oursTree = NULL, *incomingTree = NULL, *baseTree = NULL, *mergedTree = NULL;
+  git_index *merged = NULL;
+  git_signature *signature = NULL;
+  git_oid oursOid, incomingOid, baseOid, treeOid, commitOid;
+  int rc = git_oid_fromstr(&oursOid, [plan[@"headOid"] UTF8String]);
+  if (rc == 0) rc = git_oid_fromstr(&incomingOid, [plan[@"targetOid"] UTF8String]);
+  if (rc == 0) rc = git_oid_fromstr(&baseOid, [plan[@"baseOid"] UTF8String]);
+  if (rc == 0) rc = git_commit_lookup(&ours, repo, &oursOid);
+  if (rc == 0) rc = git_commit_lookup(&incoming, repo, &incomingOid);
+  if (rc == 0) rc = git_commit_lookup(&base, repo, &baseOid);
+  if (rc == 0) rc = git_commit_tree(&oursTree, ours);
+  if (rc == 0) rc = git_commit_tree(&incomingTree, incoming);
+  if (rc == 0) rc = git_commit_tree(&baseTree, base);
+  if (rc == 0 && (!HNGVerifyCommitTree(repo, plan[@"headOid"], plan[@"oldEntries"], error) ||
+      !HNGVerifyCommitTree(repo, plan[@"targetOid"], plan[@"incomingEntries"], error) ||
+      !HNGVerifyCommitTree(repo, plan[@"baseOid"], plan[@"baseEntries"], error))) rc = GIT_EINVALIDSPEC;
+  git_merge_options options = GIT_MERGE_OPTIONS_INIT;
+  options.flags = GIT_MERGE_FAIL_ON_CONFLICT | GIT_MERGE_NO_RECURSIVE;
+  options.default_driver = "text";
+  if (rc == 0) rc = git_merge_trees(&merged, repo, baseTree, oursTree, incomingTree, &options);
+  if (rc == 0 && git_index_has_conflicts(merged)) rc = GIT_ECONFLICT;
+  if (rc == 0) rc = git_index_write_tree_to(&treeOid, merged, repo);
+  if (rc == 0) rc = git_tree_lookup(&mergedTree, repo, &treeOid);
+  HNGIntegrationEntries entries = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
+  if (rc == 0) rc = git_tree_walk(mergedTree, GIT_TREEWALK_PRE, HNGIntegrationEntry, &entries);
+  if (rc == 0) rc = git_signature_now(&signature, [metadata[@"author"][@"name"] UTF8String], [metadata[@"author"][@"email"] UTF8String]);
+  const git_commit *parents[] = { ours, incoming };
+  if (rc == 0) rc = git_commit_create(&commitOid, repo, NULL, signature, signature, "UTF-8", [metadata[@"message"] UTF8String], mergedTree, 2, parents);
+  NSMutableDictionary *result = nil;
+  int rootFD = -1, gitFD = -1;
+  if (rc == 0) {
+    rootFD = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    gitFD = rootFD >= 0 ? openat(rootFD, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    struct stat rs, gs;
+    BOOL same = rootFD >= 0 && gitFD >= 0 && !fstat(rootFD, &rs) && !fstat(gitFD, &gs) &&
+      HNGUnsignedMatches(plan[@"rootGuard"][@"rootDev"], rs.st_dev) && HNGUnsignedMatches(plan[@"rootGuard"][@"rootIno"], rs.st_ino) &&
+      HNGUnsignedMatches(plan[@"rootGuard"][@"gitDev"], gs.st_dev) && HNGUnsignedMatches(plan[@"rootGuard"][@"gitIno"], gs.st_ino);
+    if (!same || !HNGInstallTreeObjects(snapshot.path, before, rootFD, gitFD, repo, error)) rc = GIT_EMODIFIED;
+  }
+  if (rc == 0) {
+    result = [plan mutableCopy];
+    result[@"outcome"] = @"merged";
+    result[@"incomingOid"] = plan[@"targetOid"];
+    result[@"targetOid"] = [NSString stringWithUTF8String:git_oid_tostr_s(&commitOid)];
+    result[@"newEntries"] = entries.entries;
+    NSMutableSet *paths = [NSMutableSet setWithArray:plan[@"requiredPaths"]];
+    [paths addObjectsFromArray:entries.entries.allKeys];
+    result[@"requiredPaths"] = [paths.allObjects sortedArrayUsingSelector:@selector(compare:)];
+  } else if (error && !*error) HNGError(error, rc);
+  if (gitFD >= 0) close(gitFD);
+  if (rootFD >= 0) close(rootFD);
+  git_signature_free(signature); git_index_free(merged);
+  git_tree_free(oursTree); git_tree_free(incomingTree); git_tree_free(baseTree); git_tree_free(mergedTree);
+  git_commit_free(ours); git_commit_free(incoming); git_commit_free(base); git_repository_free(repo);
+  if (![snapshot closeWithError:result ? error : nil]) return nil;
+  return result;
+}
 - (NSDictionary *)prepareIntegration:(NSString *)root plan:(NSDictionary *)plan authorizedPaths:(NSArray<NSString *> *)authorizedPaths error:(NSError **)error {
+  return [self prepareIntegration:root plan:plan authorizedPaths:authorizedPaths metadata:nil error:error];
+}
+- (NSDictionary *)prepareIntegration:(NSString *)root plan:(NSDictionary *)plan authorizedPaths:(NSArray<NSString *> *)authorizedPaths metadata:(NSString *)metadata error:(NSError **)error {
   NSString *remote = [plan[@"identity"] isKindOfClass:NSDictionary.class] ? plan[@"identity"][@"remote"] : nil;
   if (![remote isKindOfClass:NSString.class] || ![authorizedPaths isKindOfClass:NSArray.class]) { if (error) *error = HNGPathError(EINVAL, @"Invalid integration authorization"); return nil; }
   NSDictionary *fresh = [self integrationPlan:root identity:remote error:error];
   if (!fresh) return nil;
   NSSet *authorized = [NSSet setWithArray:authorizedPaths];
   if (![fresh isEqual:plan] || authorized.count != authorizedPaths.count || ![authorized isEqual:[NSSet setWithArray:fresh[@"requiredPaths"]]]) { if (error) *error = HNGPathError(EINVAL, @"Integration plan or authorization changed"); return nil; }
+  if ([fresh[@"outcome"] isEqual:@"needs-merge"]) {
+    NSDictionary *actor = HNGCommitMetadata(metadata);
+    if (!actor) { if (error) *error = HNGPathError(EINVAL, @"Divergent integration requires valid commit metadata"); return nil; }
+    fresh = [self prepareMergedPlan:root plan:fresh metadata:actor error:error];
+    if (!fresh) return nil;
+  }
   NSDictionary *record = nil;
   HoliGitSnapshot *snapshot = nil;
   git_repository *repo = [self openManagedRepository:root identity:&record snapshot:&snapshot error:error];
@@ -1050,7 +1128,7 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   git_oid expectedHead, expectedTarget, currentHead, currentTarget;
   NSString *localRef = [@"refs/heads/" stringByAppendingString:record[@"branch"]];
   NSString *trackingRef = [@"refs/remotes/origin/" stringByAppendingString:record[@"branch"]];
-  if (![record isEqual:fresh[@"identity"]] || git_oid_fromstr(&expectedHead, [fresh[@"headOid"] UTF8String]) || git_oid_fromstr(&expectedTarget, [fresh[@"targetOid"] UTF8String])) rc = GIT_EMODIFIED;
+  if (![record isEqual:fresh[@"identity"]] || git_oid_fromstr(&expectedHead, [fresh[@"headOid"] UTF8String]) || git_oid_fromstr(&expectedTarget, [(fresh[@"incomingOid"] ?: fresh[@"targetOid"]) UTF8String])) rc = GIT_EMODIFIED;
   if (rc == 0) rc = git_reference_name_to_id(&currentHead, repo, localRef.UTF8String);
   if (rc == 0) rc = git_reference_name_to_id(&currentTarget, repo, trackingRef.UTF8String);
   if (rc == 0 && (!git_oid_equal(&currentHead, &expectedHead) || !git_oid_equal(&currentTarget, &expectedTarget))) rc = GIT_EMODIFIED;
@@ -1096,7 +1174,7 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSMutableArray *changes = [NSMutableArray array];
   NSMutableDictionary *images = [NSMutableDictionary dictionary];
   NSUInteger totalBytes = 0;
-  BOOL advances = [fresh[@"outcome"] isEqual:@"fast-forward"];
+  BOOL advances = [fresh[@"outcome"] isEqual:@"fast-forward"] || [fresh[@"outcome"] isEqual:@"merged"];
   if (advances) for (NSString *path in fresh[@"requiredPaths"]) {
     if (rc != 0) break;
     id old = oldEntries[path] ?: NSNull.null, new = newEntries[path] ?: NSNull.null;
@@ -1117,7 +1195,9 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
     if (rc == 0) [changes addObject:@{@"path":path,@"old":old,@"new":new,@"oldSlot":slot,@"newArtifact":image}];
   }
   NSData *newIndex = guards[@"index"] == NSNull.null ? nil : guards[@"index"];
-  if (rc == 0 && advances) rc = git_commit_lookup(&target, repo, &expectedTarget);
+  git_oid publicationTarget;
+  if (rc == 0 && advances) rc = git_oid_fromstr(&publicationTarget, [fresh[@"targetOid"] UTF8String]);
+  if (rc == 0 && advances) rc = git_commit_lookup(&target, repo, &publicationTarget);
   if (rc == 0 && advances) rc = git_commit_tree(&tree, target);
   // Build the target index entirely in an owned private stage. libgit2 accepts
   // an absent index, not a pre-created zero-byte file. Never open the live index

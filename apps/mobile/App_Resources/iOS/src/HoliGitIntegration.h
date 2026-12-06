@@ -6,6 +6,9 @@ NS_ASSUME_NONNULL_BEGIN
 NSDictionary * _Nullable HGIIntegrateManaged(HoliNativeGit *native, NSString *root,
     NSString *identity, HoliGitIntegrationAuthorizer authorize,
     HoliGitIntegrationCheckpoint _Nullable checkpoint, NSError **error);
+NSDictionary * _Nullable HGIIntegrateManagedWithMetadata(HoliNativeGit *native, NSString *root,
+    NSString *identity, NSString * _Nullable metadata, HoliGitIntegrationAuthorizer authorize,
+    HoliGitIntegrationCheckpoint _Nullable checkpoint, NSError **error);
 BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root,
     HoliGitIntegrationAuthorizer authorize,
     HoliGitIntegrationCheckpoint _Nullable checkpoint, NSError **error);

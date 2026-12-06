@@ -93,7 +93,7 @@ let base: string
 let binding: ReturnType<typeof identity>
 let incoming: NativeDictionary
 let pending: NativeDictionary | undefined
-let outcome: 'noop' | 'already-contained' | 'fast-forward'
+let outcome: 'noop' | 'already-contained' | 'fast-forward' | 'merged'
 let recoveryFailure: boolean
 let probeFailure: boolean
 let nativeCommitBranch: string | number
@@ -203,9 +203,10 @@ beforeEach(async () => {
     runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError() {
       return dict({ success: true })
     },
-    integrateManagedIdentityAuthorizeCheckpointError(
+    integrateManagedIdentityMetadataAuthorizeCheckpointError(
       root: string,
       expectedJSON: string,
+      _metadata: string | null,
       authorize: Authorize,
       checkpoint: Checkpoint,
       error: ErrorReference,
@@ -266,7 +267,7 @@ const copy = (checkpoint?: (phase: string, path: string) => void) =>
     onNativeIntegrationCheckpoint: checkpoint,
   })
 
-it.each(['noop', 'already-contained', 'fast-forward'] as const)(
+it.each(['noop', 'already-contained', 'fast-forward', 'merged'] as const)(
   'accepts the native %s receipt through fetch-and-integrate',
   async (selected) => {
     outcome = selected
@@ -414,3 +415,17 @@ it('does not publish after recovery reports success but leaves a pending commit'
   expect(published).toEqual([])
   expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
 })
+
+it.each(['baseEntries', 'incomingEntries'])(
+  'refuses a protected merge input in %s before applying content',
+  async (key) => {
+    incoming.values.baseEntries = tree(['note.md'])
+    incoming.values.incomingEntries = tree(['note.md'])
+    incoming.values[key] = tree(['secret.local.md'])
+    incoming.values.requiredPaths = new NativeArray(['note.md', 'secret.local.md'])
+    await expect(copy().fetchAndIntegrate()).rejects.toMatchObject({
+      refusal: { code: 'protected-content' },
+    })
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+  },
+)

@@ -220,8 +220,14 @@ export function createManagedWorkingCopyIOS(
       if (binding.remote !== remote) throw new TransportFailure('rejected', 'Fetch remote mismatch')
       run('fetch', path, binding.branch, token)
     },
-    async integrate(path, binding) {
-      integrateNativeWorkingCopy(client, path, binding, options.onNativeIntegrationCheckpoint)
+    async integrate(path, binding, metadata) {
+      integrateNativeWorkingCopy(
+        client,
+        path,
+        binding,
+        options.onNativeIntegrationCheckpoint,
+        metadata,
+      )
     },
     async publish(path, binding, token) {
       if (binding.remote !== remote)

@@ -46,7 +46,7 @@ static BOOL HGCActor(id value) {
   }
   return YES;
 }
-static NSDictionary *HGCMetadata(id json) {
+NSDictionary *HNGCommitMetadata(id json) {
   if (!HGCString(json, 256 * 1024))
     return nil;
   id metadata = [NSJSONSerialization JSONObjectWithData:HGCBytes(json) options:0 error:nil];
@@ -1212,7 +1212,7 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
                            metadata:(NSString *)metadataJSON
                          checkpoint:(HoliGitIntegrationCheckpoint)checkpoint
                               error:(NSError **)error {
-  NSDictionary *metadata = HGCMetadata(metadataJSON);
+  NSDictionary *metadata = HNGCommitMetadata(metadataJSON);
   if (!metadata || !HGCRemote(remote) || !HGCBranch(branch) || !HGCString(root, PATH_MAX - 1) || !policy) {
     HGCFail(error, @"Invalid native commit identity, actor, or message");
     return nil;

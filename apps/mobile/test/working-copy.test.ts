@@ -64,6 +64,39 @@ describe('managed working copy transport', () => {
     ])
   })
 
+  it('captures explicit merge metadata before asynchronous work', async () => {
+    const metadata = {
+      message: 'Integrate work',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    }
+    let received: unknown
+    const { native } = transport({
+      fetch: async () => {
+        metadata.message = 'changed'
+        metadata.author.name = 'Changed'
+      },
+      integrate: async (_root, _identity, request) => {
+        received = request
+      },
+    })
+    await createManagedWorkingCopy(native, vault, 'token').fetchAndIntegrate(metadata)
+    expect(received).toEqual({
+      message: 'Integrate work',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    })
+  })
+
+  it('refuses invalid merge metadata before contacting the remote', async () => {
+    const { native, calls } = transport()
+    await expect(
+      createManagedWorkingCopy(native, vault, 'token').fetchAndIntegrate({
+        message: '',
+        author: { name: 'Author', email: 'author@example.invalid' },
+      }),
+    ).rejects.toThrow()
+    expect(calls).toEqual([])
+  })
+
   it('surfaces a native integration refusal after a successful fetch', async () => {
     const { native, calls } = transport({
       integrate: async () => ({ code: 'non-fast-forward', message: 'The histories have diverged' }),

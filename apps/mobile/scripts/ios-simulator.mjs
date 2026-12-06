@@ -73,7 +73,7 @@ const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
 const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
-const expectedDeaths = 20 + IOS_COMMIT_DEATHS
+const expectedDeaths = 21 + IOS_COMMIT_DEATHS
 const expectedLaunches = expectedDeaths + 1
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
 const controller = new AbortController()

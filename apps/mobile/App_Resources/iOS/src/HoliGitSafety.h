@@ -48,3 +48,9 @@ BOOL HNGVerifyTrackedIntegrationFiles(NSString *root, NSDictionary *entries, NSE
 @interface HoliNativeGit (WorkingCopySnapshot)
 - (git_repository *)openSafeRepository:(NSString *)root snapshot:(HoliGitSnapshot **)snapshot error:(NSError **)error;
 @end
+
+NSSet<NSString *> *HNGLooseObjects(NSString *snapshot);
+BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gitFD, git_repository *repo, NSError **error);
+NSDictionary *HNGCommitMetadata(id json);
+
+BOOL HNGVerifyCommitTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error);
