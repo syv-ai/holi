@@ -1,11 +1,62 @@
-import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, session, WebContentsView, type BrowserWindow } from 'electron'
+import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import { createMdxExecutionProgram } from './mdx-execution-program'
 import type { MdxExecutionHost, MdxExecutionPresentation } from './mdx-execution-contract'
 
-type Cleanup = () => void | Promise<void>
+const partitions = Array.from({ length: 2 }, (_, index) => ({
+  name: `mdx-execution-${index}`,
+  state: 'free' as 'free' | 'leased' | 'quarantined',
+}))
+const nativeDeadline = 2_000
+const launchDeadline = 5_000
+const denyRequest: Parameters<Electron.WebRequest['onBeforeRequest']>[0] = (_details, reply) =>
+  reply({ cancel: true })
+const denyNavigation = (event: Electron.Event) => event.preventDefault()
+const lockPeerConnections = `Object.defineProperties(globalThis, {
+  RTCPeerConnection: { value: undefined, configurable: false, writable: false },
+  webkitRTCPeerConnection: { value: undefined, configurable: false, writable: false },
+});`
+const denyFileTransfer = `(() => {
+  const block = (event) => {
+    if (!event.isTrusted) return;
+    if (event.type === 'paste' && !Array.from(event.clipboardData?.items ?? []).some(item => item.kind === 'file')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of ['dragenter', 'dragover', 'dragleave', 'dragexit', 'drop', 'paste']) {
+    window.addEventListener(type, block, { capture: true });
+  }
+})();`
+
+async function bounded<T>(stage: string, operation: () => T | Promise<T>, ms = nativeDeadline) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`MDX execution timed out: ${stage}`)), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function destroy(contents: WebContents) {
+  if (contents.isDestroyed()) return
+  let acknowledge!: () => void
+  const destroyed = new Promise<void>((resolve) => (acknowledge = resolve))
+  contents.once('destroyed', acknowledge)
+  try {
+    await bounded('guest destruction', () => {
+      contents.close({ waitForBeforeUnload: false })
+      return destroyed
+    })
+  } finally {
+    contents.removeListener('destroyed', acknowledge)
+  }
+}
 
 export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): MdxExecutionHost {
   const active = new Set<MdxExecutionPresentation>()
@@ -14,21 +65,28 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
   let closing = false
   return {
     async create(input) {
-      if (closing || input.signal.aborted || !input.current())
-        throw new Error('MDX execution is no longer current')
+      const expired = () => new Error('MDX execution is no longer current')
+      if (closing || input.signal.aborted || !input.current()) throw expired()
       let owner = getWindow()
       if (!owner || owner.isDestroyed()) throw new Error('MDX execution owner is unavailable')
+      const partition = partitions.find(({ state }) => state === 'free')
+      if (!partition) throw new Error('MDX execution capacity is exhausted')
+      partition.state = 'leased'
 
+      let ses: Electron.Session | undefined
+      let protocolInstalled = false
       let request: typeof input | undefined = input
       let view: WebContentsView | undefined
+      let added = false
+      let program: ReturnType<typeof createMdxExecutionProgram> | undefined
+      let documentState: 'blocked' | 'pending' | 'admitted' | 'served' = 'blocked'
       let live = true
       let beginCleanup!: () => void
-      const stopGuest: Cleanup[] = []
-      const clearSession: Cleanup[] = []
       const retired = new Promise<void>((resolve) => (beginCleanup = resolve))
       const retire = () => {
         if (!live) return
         live = false
+        program = undefined
         beginCleanup()
       }
       const valid = () =>
@@ -36,96 +94,77 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         !closing &&
         !!owner &&
         !owner.isDestroyed() &&
+        owner === getWindow() &&
         request !== undefined &&
         !request.signal.aborted &&
         request.current()
       const assertCurrent = () => {
-        if (!valid()) throw new Error('MDX execution is no longer current')
+        if (!valid()) throw expired()
       }
 
       const setup = Promise.resolve().then(async () => {
         assertCurrent()
         const window = owner!
         const { graph, bounds, signal } = request!
-        stopGuest.push(() => signal.removeEventListener('abort', retire))
         signal.addEventListener('abort', retire, { once: true })
-        stopGuest.push(() => {
-          window.removeListener('closed', retire)
-        })
         window.once('closed', retire)
-
-        const ses = session.fromPartition(`mdx-execution-${randomUUID()}`, { cache: false })
-        clearSession.push(
-          () => ses.closeAllConnections(),
-          () => ses.clearStorageData(),
-          () => ses.clearCache(),
+        const runtime = await bounded('runtime read', () =>
+          readFile(join(app.getAppPath(), 'out', 'mdx-runtime', 'runtime.js'), { signal }),
         )
+        assertCurrent()
+        program = createMdxExecutionProgram(graph, runtime)
+
+        const guestSession = session.fromPartition(partition.name, { cache: false })
+        ses = guestSession
+        guestSession.webRequest.onBeforeRequest(denyRequest)
+        guestSession.enableNetworkEmulation({ offline: true })
+        guestSession.setPermissionRequestHandler((_contents, _permission, callback) =>
+          callback(false),
+        )
+        guestSession.setPermissionCheckHandler(() => false)
+        guestSession.setDevicePermissionHandler(() => false)
+        guestSession.setDisplayMediaRequestHandler((_details, callback) => callback({}))
+        guestSession.off('file-system-access-restricted', denyRestrictedPath)
+        guestSession.on('file-system-access-restricted', denyRestrictedPath)
+        guestSession.off('will-download', denyNavigation)
+        guestSession.on('will-download', denyNavigation)
+        await bounded('guest proxy configuration', () => guestSession.setProxy({ mode: 'direct' }))
+        assertCurrent()
+
         const guest = new WebContentsView({
           webPreferences: {
-            session: ses,
+            session: guestSession,
             sandbox: true,
             contextIsolation: true,
             nodeIntegration: false,
             webSecurity: true,
-            javascript: true,
+            devTools: false,
+            disableDialogs: true,
+            navigateOnDragDrop: false,
+            spellcheck: false,
+            disableBlinkFeatures: 'FileSystemAccessLocal',
+            additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
           },
         })
         view = guest
         const contents = guest.webContents
-        let added = false
-        stopGuest.push(
-          () => {
-            if (added && !window.isDestroyed()) window.contentView.removeChildView(guest)
-          },
-          async () => {
-            if (contents.isDestroyed()) return
-            let destroyed!: () => void
-            const destruction = new Promise<void>((resolve) => (destroyed = resolve))
-            contents.once('destroyed', destroyed)
-            try {
-              contents.close({ waitForBeforeUnload: false })
-              await destruction
-            } finally {
-              contents.removeListener('destroyed', destroyed)
-            }
-          },
-        )
-        const denyNavigation = (event: Electron.Event) => event.preventDefault()
-        stopGuest.push(() => {
-          contents.removeListener('will-navigate', denyNavigation)
-          contents.removeListener('will-redirect', denyNavigation)
-          contents.removeListener('will-frame-navigate', denyNavigation)
-          contents.removeListener('will-attach-webview', denyNavigation)
-          contents.removeListener('render-process-gone', retire)
-          contents.removeListener('destroyed', retire)
-        })
+        const debug = contents.debugger
         contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
         contents.setWindowOpenHandler(() => ({ action: 'deny' }))
         contents.on('will-navigate', denyNavigation)
         contents.on('will-redirect', denyNavigation)
         contents.on('will-frame-navigate', denyNavigation)
         contents.on('will-attach-webview', denyNavigation)
-        contents.on('render-process-gone', retire)
+        contents.on('did-navigate', (_event, url) => {
+          if (url !== program?.documentUrl) retire()
+        })
+        contents.once('render-process-gone', retire)
         contents.once('destroyed', retire)
-
-        const denyDownload = (event: Electron.Event) => event.preventDefault()
-        clearSession.push(
-          () => ses.setPermissionRequestHandler(null),
-          () => ses.setPermissionCheckHandler(null),
-          () => ses.setDisplayMediaRequestHandler(null),
-          () => {
-            ses.removeListener('will-download', denyDownload)
-          },
-          () => ses.webRequest.onBeforeRequest(null),
-        )
-        ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-        ses.setPermissionCheckHandler(() => false)
-        ses.setDisplayMediaRequestHandler((_details, callback) => callback({}))
-        ses.on('will-download', denyDownload)
-
-        let program: ReturnType<typeof createMdxExecutionProgram> | undefined
-        let documentState: 'blocked' | 'pending' | 'admitted' | 'served' = 'blocked'
-        ses.webRequest.onBeforeRequest((details, callback) => {
+        debug.on('detach', retire)
+        debug.on('message', (_event, method) => {
+          if (method === 'Runtime.exceptionThrown') retire()
+        })
+        guestSession.webRequest.onBeforeRequest((details, callback) => {
           let allow = false
           try {
             if (
@@ -135,13 +174,12 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               details.webContentsId === contents.id &&
               details.method === 'GET' &&
               !details.uploadData?.length &&
-              details.frame
+              details.frame?.frameTreeNodeId === contents.mainFrame.frameTreeNodeId
             ) {
               if (
                 documentState === 'pending' &&
                 details.url === program.documentUrl &&
-                details.resourceType === 'mainFrame' &&
-                details.frame.frameTreeNodeId === contents.mainFrame.frameTreeNodeId
+                details.resourceType === 'mainFrame'
               ) {
                 documentState = 'admitted'
                 allow = true
@@ -149,7 +187,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 allow =
                   documentState === 'served' &&
                   details.resourceType === 'script' &&
-                  details.frame === contents.mainFrame &&
                   program.resources.has(details.url)
               }
             }
@@ -158,7 +195,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           }
           callback({ cancel: !allow })
         })
-        ses.protocol.handle('https', (incoming) => {
+        guestSession.protocol.handle('https', (incoming) => {
           if (!valid() || !program || incoming.method !== 'GET')
             return new Response(null, { status: 404 })
           if (documentState === 'admitted' && incoming.url === program.documentUrl) {
@@ -169,6 +206,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 'content-security-policy': program.csp,
                 'cache-control': 'no-store',
                 'x-content-type-options': 'nosniff',
+                'x-dns-prefetch-control': 'off',
               },
             })
           }
@@ -184,47 +222,88 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               })
             : new Response(null, { status: 404 })
         })
-        clearSession.push(() => {
-          program = undefined
-          ses.protocol.unhandle('https')
-        })
+        protocolInstalled = true
 
-        await ses.setProxy({ mode: 'direct' })
+        const { documentUrl, launchExpression } = program!
+        documentState = 'pending'
+        await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
-        const runtime = await readFile(join(app.getAppPath(), 'out', 'mdx-runtime', 'runtime.js'))
+        debug.attach('1.3')
+        await bounded('guest restrictions', () =>
+          Promise.all([
+            debug.sendCommand('Runtime.enable'),
+            debug.sendCommand('Page.setInterceptFileChooserDialog', {
+              enabled: true,
+              cancel: true,
+            }),
+            debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+              source: lockPeerConnections,
+              runImmediately: true,
+            }),
+            debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+              source: denyFileTransfer,
+              worldName: 'holi-mdx-file-transfer-guard',
+              runImmediately: true,
+            }),
+          ]),
+        )
         assertCurrent()
-        program = createMdxExecutionProgram(graph, runtime)
+        const ready = await bounded(
+          'module linking and first render',
+          () =>
+            debug.sendCommand('Runtime.evaluate', {
+              expression: launchExpression,
+              awaitPromise: true,
+              returnByValue: true,
+            }),
+          launchDeadline,
+        )
+        assertCurrent()
+        if (ready?.exceptionDetails || ready?.result?.value !== true)
+          throw new Error('MDX execution did not complete its first render')
+        guest.setBounds(bounds)
         added = true
         window.contentView.addChildView(guest)
-        guest.setBounds(bounds)
-        assertCurrent()
-        documentState = 'pending'
-        await contents.loadURL(program.documentUrl)
-        assertCurrent()
       })
 
       const closed = retired.then(async () => {
         const errors: unknown[] = []
-        const clean = async (actions: Cleanup[]) => {
-          for (const action of actions.splice(0)) {
-            try {
-              await action()
-            } catch (error) {
-              errors.push(error)
-            }
+        const clean = async (action: () => void | Promise<void>) => {
+          try {
+            await action()
+          } catch (error) {
+            errors.push(error)
           }
         }
-        await clean(stopGuest)
+        await clean(() => request?.signal.removeEventListener('abort', retire))
+        await clean(() => {
+          owner?.removeListener('closed', retire)
+          if (added && view && owner && !owner.isDestroyed())
+            owner.contentView.removeChildView(view)
+        })
+        await clean(() => (view ? destroy(view.webContents) : undefined))
         await setup.catch(() => {})
-        await clean(clearSession)
+        if (ses) {
+          const used = ses
+          await clean(() => used.webRequest.onBeforeRequest(denyRequest))
+          await clean(() => {
+            if (protocolInstalled) used.protocol.unhandle('https')
+          })
+          await clean(() => bounded('connection drain', () => used.closeAllConnections()))
+          await clean(() => bounded('session data drain', () => used.clearData()))
+          await clean(() => bounded('resolver cache drain', () => used.clearHostResolverCache()))
+        }
         owner = null
         request = undefined
         view = undefined
+        ses = undefined
+        partition.state = errors.length ? 'quarantined' : 'free'
         if (errors.length) throw new AggregateError(errors, 'MDX execution cleanup failed')
       })
       const presentation = {
         place(next) {
           if (valid()) view?.setBounds(next)
+          else retire()
         },
         retire,
         closed,
@@ -240,7 +319,12 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         },
       )
       try {
-        await setup
+        await Promise.race([
+          setup,
+          retired.then(() => {
+            throw expired()
+          }),
+        ])
         assertCurrent()
         return presentation
       } catch (error) {
@@ -268,4 +352,12 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
       return shutdown
     },
   }
+}
+
+function denyRestrictedPath(
+  _event: Electron.Event,
+  _details: Electron.FileSystemAccessRestrictedDetails,
+  answer: (action: 'allow' | 'deny' | 'tryAgain') => void,
+) {
+  answer('deny')
 }

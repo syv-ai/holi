@@ -348,10 +348,24 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   renderer and an app frame share the `null` origin and the header's absence is what keeps apps out.
 - **An html file's page** runs its scripts in the same opaque sandbox, on core's `holi-page://`,
   which sends no CORS header either; see [editor](features/editor.md).
-- **MDX artifacts** run as modules in a dedicated opaque HTTPS presentation. Core publishes only
-  the validated graph modules and one bundled React runtime, with importer-scoped module mappings;
-  the import map and mount bootstrap are authorized by CSP hashes. The frame has no network,
-  storage, preload or access to the vault.
+- **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a sandbox
+  and takes its diagnostics and generated module text as data. `mdx-execution` alone runs a
+  current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
+  preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher
+  from memory, uses a hashed import map with importer-scoped mappings, and attaches the view only
+  after module linking and the first React commit. Readiness is the result of the host's launch
+  call, not a document marker or message from the vault code.
+- **The MDX execution policy is local to the guest.** CSP and session request filtering deny
+  external loads; navigation, popups, downloads and permissions are denied. The guest renderer
+  disables Blink DNS prefetch, with the document opting out as well. Electron 43 surfaces a
+  renderer preconnect hint as a session event; the host never turns that event into a request.
+  Offline emulation and the non-proxied UDP policy are additional restrictions, not a WebRTC
+  block: the host removes the peer connection constructors before any vault module evaluates,
+  with frames and workers barred by CSP. The guest's debugger cancels HTML file choosers before
+  a dialog is shown, and an isolated capture guard stops native drops from passing files to the
+  page. File System Access is also denied. The host leases at most two memory-only partitions
+  across startup, display and retirement. It reuses a partition only after guest destruction and
+  session drain complete; a failed drain quarantines that partition until process exit.
 - **The renderer's CSP is not an XSS defence.** It omits `script-src` because Vite's dev preamble
   is inline, and a policy with `'unsafe-inline'` would look like protection while stopping nothing.
 
