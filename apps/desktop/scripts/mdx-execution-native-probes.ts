@@ -59,6 +59,7 @@ async function click(contents: WebContents, selector = '#counter') {
     const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
   })()`)
+  app.focus({ steal: true })
   contents.focus()
   await until(() => contents.isFocused(), 'native guest input focus')
   contents.sendInputEvent({ ...point, type: 'mouseMove' })
