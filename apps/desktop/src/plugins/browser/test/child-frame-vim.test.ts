@@ -210,6 +210,24 @@ describe('child-frame editing ownership', () => {
     h.vim.dispose()
   })
 
+  it('samples a newly focused child without waiting for the previous child evaluation', async () => {
+    const h = await setup()
+    const previousFrame = h.contents.focusedFrame
+    const gate = h.pauseEvaluation()
+    const previous = h.vim.mode()
+    await gate.entered.promise
+
+    const nextFrame = { detached: false, url: 'https://other.example/', frames: [] }
+    h.contents.focusedFrame = nextFrame
+    const next = h.vim.mode()
+    expect(await next).toMatchObject({ mode: 'insert', enabled: true })
+
+    gate.resolve()
+    expect(await previous).toBeNull()
+    h.contents.focusedFrame = previousFrame
+    h.vim.dispose()
+  })
+
   it('rejects a native result when presentation and focus depart after dispatch', async () => {
     const h = await setup()
     const gate = h.pauseEvaluation()
