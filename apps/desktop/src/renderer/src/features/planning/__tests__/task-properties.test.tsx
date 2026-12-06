@@ -138,7 +138,7 @@ test('a set priority keeps its picker accessible and can be cleared', async () =
     expect(update).toHaveBeenCalledWith({
       remote: 'syv-ai/site',
       path: TASK.path,
-      patch: { priority: undefined },
+      patch: { priority: null },
     }),
   )
 })
