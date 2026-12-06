@@ -128,6 +128,21 @@ test("a priority picked is written, after the editor's pending save", async () =
   expect(beforeWrite).toHaveBeenCalled()
 })
 
+test('a set priority keeps its picker accessible and can be cleared', async () => {
+  update.mockResolvedValue({})
+  setup({ ...TASK, priority: 'medium' })
+  await userEvent.click(screen.getByRole('button', { name: 'Priority: Medium' }))
+  expect(screen.getByRole('menuitemradio', { name: 'Medium' })).toBeChecked()
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'No priority' }))
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      remote: 'syv-ai/site',
+      path: TASK.path,
+      patch: { priority: undefined },
+    }),
+  )
+})
+
 test('a project moves the file into its folder and reports the new path', async () => {
   move.mockResolvedValue({ ...TASK, path: 'web/task.write-brief.md' })
   const { onMoved } = setup()

@@ -65,7 +65,7 @@ import { taskTagsAtom, tasksAtom } from '@/state/tasks'
 import { snapshotAtom } from '@/state/vaults'
 import { PeopleStack } from '@/composites/person-avatar'
 import { PropertyValue } from '@/composites/properties-section'
-import { StatusIcon } from './task-bits'
+import { PriorityBadge, StatusIcon } from './task-bits'
 import { PlanningDropdownMenu, PlanningPopover } from './planning-visibility'
 
 /** What the row edits. `folder` is vault-relative, `""` the vault root. */
@@ -319,10 +319,11 @@ function PriorityField({
         <FieldTrigger
           layout={layout}
           field="priority"
+          chipIcon={value !== undefined ? null : undefined}
           set={value !== undefined}
           aria-label={name !== undefined ? `Priority: ${name}` : 'Priority'}
         >
-          {name}
+          {value !== undefined ? <PriorityBadge priority={value} /> : name}
         </FieldTrigger>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-40">
