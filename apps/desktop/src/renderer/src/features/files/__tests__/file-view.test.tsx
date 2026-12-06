@@ -68,6 +68,26 @@ test('an html file opens rendered and every other text file as its source', () =
   expect(initialFileMode('extensionless')).toBe('source')
 })
 
+test('a file version that changes during its initial read is loaded after that read', async () => {
+  let resolveInitial!: (text: string) => void
+  read.mockImplementationOnce(() => new Promise<string>((resolve) => (resolveInitial = resolve)))
+  read.mockResolvedValue('latest disk text')
+  historyList.mockResolvedValue([])
+  setup('notes/delayed.txt')
+
+  await act(() => {
+    lastStore.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      files: [{ path: 'notes/delayed.txt', updatedAt: '2026-10-24T10:00:00Z' }],
+    })
+  })
+  await act(() => resolveInitial('old disk text'))
+
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveTextContent('latest disk text'),
+  )
+})
+
 test('an image opens as an image', () => {
   setup('assets/logo.png')
   expect(screen.getByRole('img', { name: 'logo.png' })).toHaveAttribute(
