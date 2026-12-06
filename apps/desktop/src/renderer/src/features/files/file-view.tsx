@@ -598,9 +598,8 @@ function TextFileView({
     return () => {
       live = false
     }
-    // Read again when the file version moves, not when the load lands.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, remote, path, ready])
+    // Reconsider a file version skipped while the initial read was pending.
+  }, [refreshToken, remote, path, ready, mtime])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

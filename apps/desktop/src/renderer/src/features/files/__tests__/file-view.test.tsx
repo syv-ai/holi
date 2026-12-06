@@ -70,8 +70,11 @@ test('an html file opens rendered and every other text file as its source', () =
 
 test('a file version that changes during its initial read is loaded after that read', async () => {
   let resolveInitial!: (text: string) => void
-  read.mockImplementationOnce(() => new Promise<string>((resolve) => (resolveInitial = resolve)))
-  read.mockResolvedValue('latest disk text')
+  let resolveReload!: (text: string) => void
+  const initial = new Promise<string>((resolve) => (resolveInitial = resolve))
+  const reload = new Promise<string>((resolve) => (resolveReload = resolve))
+  read.mockReturnValueOnce(initial).mockReturnValueOnce(reload)
+  readForDisplay.mockResolvedValue({ text: 'latest disk text', receipt: 'latest-display' })
   historyList.mockResolvedValue([])
   setup('notes/delayed.txt')
 
@@ -82,9 +85,21 @@ test('a file version that changes during its initial read is loaded after that r
     })
   })
   await act(() => resolveInitial('old disk text'))
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveTextContent('old disk text'),
+  )
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
 
+  await act(() => resolveReload('latest disk text'))
   await waitFor(() =>
     expect(document.querySelector('.cm-content')).toHaveTextContent('latest disk text'),
+  )
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith({
+      remote: 'syv-ai/site',
+      path: 'notes/delayed.txt',
+      receipt: 'latest-display',
+    }),
   )
 })
 
