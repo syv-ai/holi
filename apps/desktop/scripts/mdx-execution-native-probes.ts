@@ -280,7 +280,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
       downloadCancelled ||= event.defaultPrevented
     }
     const guestSession = contents.session
-    contents.on('will-navigate', navigate)
+    contents.on('will-frame-navigate', navigate)
     guestSession.on('will-download', onDownload)
     guestSession.webRequest.onErrorOccurred(errors)
     try {
@@ -371,7 +371,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
       }
     } finally {
       if (netLog.currentlyLogging) await netLog.stopLogging()
-      if (!contents.isDestroyed()) contents.off('will-navigate', navigate)
+      if (!contents.isDestroyed()) contents.off('will-frame-navigate', navigate)
       guestSession.off('will-download', onDownload)
       guestSession.webRequest.onErrorOccurred(null)
     }
