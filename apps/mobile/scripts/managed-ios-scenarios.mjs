@@ -21,7 +21,11 @@ import {
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
-import { selectIOSIntegrationCases, selectIOSReclamationCases } from './ios-acceptance-plan.mjs'
+import {
+  selectIOSIntegrationCases,
+  selectIOSReclamationCases,
+  selectIOSRetainedCases,
+} from './ios-acceptance-plan.mjs'
 
 /** Preserve the primary failure even when evidence or cleanup is unavailable. */
 async function preserveManagedIOSFailure({
@@ -269,6 +273,7 @@ export async function runManagedIOSScenarios({
   const outcomes = []
   const interruptions = []
   const reclamations = []
+  const retainedMerges = []
   const metadataOnlyPaths = new Set()
   const deaths = []
   const ownedRoots = new Set()
@@ -1207,6 +1212,460 @@ export async function runManagedIOSScenarios({
       for (let i = 0; i < preservedPaths.length; i++)
         assert.deepEqual(await readFile(join(target.root, '.git', preservedPaths[i])), preserved[i])
     }
+    const retainedIndependent = (entries) =>
+      entries.filter(
+        ({ path }) =>
+          path !== '.git/holi-integration' &&
+          !path.startsWith('.git/holi-integration/') &&
+          path !== '.git/holi-integration-reclaim.json',
+      )
+    const retainedHistory = await fixture.retainedHistory()
+    const mergeMetadata = {
+      message: 'Retain independent conflicts',
+      author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
+    }
+    const retainedRef = `refs/heads/${retainedHistory.branch}`
+    const freshRetained = async (name) => {
+      await fixture.git(fixture.bare, 'update-ref', retainedRef, retainedHistory.ours)
+      const target = targetFor(`retained-${name}`, retainedHistory.branch)
+      const acquired = await request(`retained-${name}-clone`, 'acquire', target)
+      passed(acquired)
+      const originalIndex = await readFile(join(target.root, '.git/index'))
+      const guarded = await Promise.all(
+        [
+          'HEAD',
+          'config',
+          'holi-managed.json',
+          retainedRef,
+          'logs/HEAD',
+          `logs/${retainedRef}`,
+        ].map(async (path) => ({
+          path,
+          bytes: await readFile(join(target.root, '.git', path)).catch((error) => {
+            if (error.code === 'ENOENT') return null
+            throw error
+          }),
+        })),
+      )
+      await fixture.git(
+        fixture.seed,
+        'push',
+        fixture.bare,
+        `${retainedHistory.incoming}:${retainedRef}`,
+      )
+      return { target, originalIndex, guarded, nativeId: acquired.identity.nativeId }
+    }
+    const assertRetainedGuards = async ({ target, guarded }) => {
+      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), retainedHistory.ours)
+      for (const { path, bytes } of guarded) {
+        if (bytes === null)
+          await assert.rejects(lstat(join(target.root, '.git', path)), { code: 'ENOENT' })
+        else assert.deepEqual(await readFile(join(target.root, '.git', path)), bytes)
+      }
+    }
+    const assertRetained = async (receiver, expectedId) => {
+      const { target } = receiver
+      const status = await request('retained-semantic-status', 'readonly-status', target)
+      passed(status)
+      const merge = status.status.merge
+      assert.ok(merge && /^[0-9a-f-]{36}$/i.test(merge.id))
+      assert.deepEqual(
+        { ...merge, id: null },
+        {
+          id: null,
+          headOID: retainedHistory.ours,
+          incomingOID: retainedHistory.incoming,
+          baseOID: retainedHistory.base,
+        },
+      )
+      if (expectedId) assert.equal(merge.id, expectedId)
+      for (const path of ['note.md', 'conflict.bin', 'added.md'])
+        assert.ok(status.status.changes.some((change) => change.path === path && change.conflict))
+      const index = (await fixture.gitBytes(target.root, 'ls-files', '--stage', '-z'))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+        .sort()
+      assert.deepEqual(index, retainedHistory.index)
+      for (const { blob, path, mode, stage } of retainedHistory.stages) {
+        assert.deepEqual(
+          await fixture.gitBytes(target.root, 'cat-file', 'blob', blob),
+          await fixture.gitBytes(fixture.bare, 'cat-file', 'blob', blob),
+        )
+        assert.ok(index.includes(`${mode} ${blob} ${stage}\t${path}`))
+      }
+      for (const { path, blob, mode } of retainedHistory.oursEntries) {
+        assert.deepEqual(
+          await readFile(join(target.root, path)),
+          await fixture.gitBytes(fixture.bare, 'cat-file', 'blob', blob),
+        )
+        assert.equal(
+          (await stat(join(target.root, path))).mode & 0o111,
+          mode === '100755' ? 0o111 : 0,
+        )
+      }
+      await assert.rejects(lstat(join(target.root, 'absent.md')), { code: 'ENOENT' })
+      assert.equal(await readFile(join(target.root, 'clean.md'), 'utf8'), 'incoming clean\n')
+      for (const path of ['index.lock', 'HEAD.lock', `${retainedRef}.lock`])
+        await assert.rejects(lstat(join(target.root, '.git', path)), { code: 'ENOENT' })
+      await assertRetainedGuards(receiver)
+      return merge.id
+    }
+    const assertAborted = async (receiver, exact = true) => {
+      if (exact)
+        assert.deepEqual(
+          await readFile(join(receiver.target.root, '.git/index')),
+          receiver.originalIndex,
+        )
+      const status = await request('retained-aborted-status', 'readonly-status', receiver.target)
+      passed(status)
+      assert.equal(status.status.merge, null)
+      assert.equal(await fixture.git(receiver.target.root, 'ls-files', '--unmerged'), '')
+      await assert.rejects(lstat(join(receiver.target.root, 'clean.md')), { code: 'ENOENT' })
+      for (const { path, blob } of retainedHistory.oursEntries.filter(
+        ({ path }) => exact || path !== 'selected.md',
+      ))
+        assert.deepEqual(
+          await readFile(join(receiver.target.root, path)),
+          await fixture.gitBytes(fixture.bare, 'cat-file', 'blob', blob),
+        )
+      await assertRetainedGuards(receiver)
+    }
+    const recordRetained = async (result) => {
+      retainedMerges.push(result)
+      await writeFile(
+        join(artifacts, 'managed-retained-merges.json'),
+        JSON.stringify({ runId, history: retainedHistory, retainedMerges }, null, 2),
+      )
+    }
+    const retainedPilot = await freshRetained('discovery')
+    const retainedPublication = await request(
+      'retained-discovery',
+      'integrate',
+      retainedPilot.target,
+      { metadata: mergeMetadata },
+    )
+    passed(retainedPublication)
+    const pilotMergeId = await assertRetained(retainedPilot)
+    let retainedAbortCheckpoints
+    await fixture.offline()
+    const retainedTraffic = fixture.requests.length
+    try {
+      const reopened = await request('retained-offline-reopen', 'reopen', retainedPilot.target)
+      passed(reopened)
+      assert.equal(reopened.identity.nativeId, retainedPilot.nativeId)
+      await assertRetained(retainedPilot, pilotMergeId)
+      const read = await request('retained-storage-read', 'storage-read', retainedPilot.target, {
+        path: 'note.md',
+      })
+      passed(read)
+      assert.deepEqual(read.document.bytes, [...Buffer.from('ours text\n')])
+      const binaryRead = await request(
+        'retained-binary-read',
+        'storage-read',
+        retainedPilot.target,
+        { path: 'conflict.bin' },
+      )
+      passed(binaryRead)
+      assert.deepEqual(binaryRead.document.bytes, [0, 3, 2, 255])
+      for (const path of ['.git/index', '.env', 'USER.local.md']) {
+        refused(
+          await request('retained-protected-read', 'storage-read', retainedPilot.target, { path }),
+        )
+        refused(
+          await request('retained-protected-save', 'storage-save', retainedPilot.target, {
+            path,
+            bytes: [65],
+          }),
+        )
+      }
+      const saved = await request('retained-storage-save', 'storage-save', retainedPilot.target, {
+        path: 'selected.md',
+        bytes: [...Buffer.from('authorized newer save\n')],
+      })
+      passed(saved)
+      assert.deepEqual(saved.document.bytes, [...Buffer.from('authorized newer save\n')])
+      passed(await request('retained-reopen-after-save', 'reopen', retainedPilot.target))
+      assert.equal(
+        await readFile(join(retainedPilot.target.root, 'selected.md'), 'utf8'),
+        'authorized newer save\n',
+      )
+      const savedStatus = await request(
+        'retained-status-after-save',
+        'readonly-status',
+        retainedPilot.target,
+      )
+      passed(savedStatus)
+      assert.equal(savedStatus.status.merge.id, pilotMergeId)
+      await fixture.git(retainedPilot.target.root, 'add', 'selected.md')
+      await writeFile(join(retainedPilot.target.root, 'selected.md'), 'newer unstaged save\n')
+      refused(
+        await request('retained-ordinary-commit', 'commit', retainedPilot.target, {
+          metadata: mergeMetadata,
+        }),
+      )
+      const inverse = await request(
+        'retained-abort-discovery',
+        'abort-merge',
+        retainedPilot.target,
+        { mergeId: pilotMergeId },
+      )
+      passed(inverse)
+      await assertAborted(retainedPilot, false)
+      assert.equal(
+        await fixture.git(retainedPilot.target.root, 'show', ':selected.md'),
+        'authorized newer save',
+      )
+      assert.equal(
+        await readFile(join(retainedPilot.target.root, 'selected.md'), 'utf8'),
+        'newer unstaged save\n',
+      )
+      passed(
+        await request('retained-abort-again', 'abort-merge', retainedPilot.target, {
+          mergeId: pilotMergeId,
+        }),
+      )
+      assert.equal(fixture.requests.length, retainedTraffic)
+      await recordRetained({
+        name: 'offline-storage-and-unrelated-edits',
+        mergeId: pilotMergeId,
+        offline: true,
+      })
+      retainedAbortCheckpoints = inverse.nativeCheckpoints
+    } finally {
+      await fixture.online()
+    }
+    const refusalCases = [
+      'working-overlap',
+      'conflict-save',
+      'index-overlap',
+      'working-inode',
+      'index-inode',
+      'foreign-lock',
+      'wrong-merge',
+      'external-staging',
+      'protected-child',
+      'transaction-replaced',
+      'git-replaced',
+      'root-replaced',
+      'path-alias',
+    ]
+    for (const mutation of refusalCases) {
+      const receiver = await freshRetained(mutation)
+      const { target } = receiver
+      passed(await request(`retain-${mutation}`, 'integrate', target, { metadata: mergeMetadata }))
+      const mergeId = await assertRetained(receiver)
+      const clean = join(target.root, 'clean.md')
+      if (mutation === 'working-overlap') await writeFile(clean, 'newer overlapping edit\n')
+      if (mutation === 'conflict-save') {
+        passed(
+          await request('retained-save-conflict', 'storage-save', target, {
+            path: 'note.md',
+            bytes: [...Buffer.from('newer conflict edit\n')],
+          }),
+        )
+        assert.deepEqual(
+          (await fixture.gitBytes(target.root, 'ls-files', '--stage', '-z'))
+            .toString()
+            .split('\0')
+            .filter(Boolean)
+            .sort(),
+          retainedHistory.index,
+        )
+      }
+      if (mutation === 'index-overlap') {
+        await writeFile(clean, 'newer staged overlap\n')
+        await fixture.git(target.root, 'add', 'clean.md')
+        await writeFile(clean, 'incoming clean\n')
+      }
+      if (mutation === 'working-inode' || mutation === 'index-inode') {
+        const path = mutation === 'working-inode' ? clean : join(target.root, '.git/index')
+        const bytes = await readFile(path)
+        await rename(path, `${path}.retained`)
+        await writeFile(path, bytes)
+      }
+      if (mutation === 'foreign-lock')
+        await writeFile(join(target.root, '.git/index.lock'), 'foreign lock\n')
+      if (mutation === 'external-staging') {
+        await fixture.git(target.root, 'add', '-A')
+        assert.equal(await fixture.git(target.root, 'ls-files', '--unmerged'), '')
+      }
+      let extra
+      if (['protected-child', 'transaction-replaced'].includes(mutation)) {
+        const base = join(target.root, '.git/holi-integration')
+        const names = (await readdir(base)).filter((name) => /^txn-/.test(name))
+        assert.equal(names.length, 1)
+        const transaction = join(base, names[0])
+        if (mutation === 'protected-child') {
+          extra = join(transaction, 'private.local.md')
+          metadataOnlyPaths.add(extra)
+          await writeFile(extra, 'protected fixture ownership sentinel\n')
+        } else {
+          extra = `${transaction}.retained`
+          await rename(transaction, extra)
+          await cp(extra, transaction, { recursive: true })
+        }
+      }
+      if (['git-replaced', 'root-replaced'].includes(mutation)) {
+        const path = mutation === 'git-replaced' ? join(target.root, '.git') : target.root
+        extra = `${path}.retained`
+        ownedRoots.add(extra)
+        metadataOnlyPaths.add(extra)
+        await rename(path, extra)
+        await cp(extra, path, { recursive: true })
+      }
+      if (mutation === 'path-alias') {
+        extra = `${clean}.retained`
+        await rename(clean, extra)
+        await symlink(extra, clean)
+      }
+      const before = retainedIndependent(await snapshot(target.root))
+      const extraBefore = extra ? await snapshot(extra) : undefined
+      await fixture.offline()
+      const traffic = fixture.requests.length
+      try {
+        if (mutation === 'external-staging')
+          refused(
+            await request('retained-staged-commit', 'commit', target, { metadata: mergeMetadata }),
+          )
+        else
+          for (let repeat = 0; repeat < 2; repeat++)
+            refused(
+              await request(`retained-refuse-${repeat}`, 'abort-merge', target, {
+                mergeId:
+                  mutation === 'wrong-merge' ? '00000000-0000-4000-8000-000000000000' : mergeId,
+              }),
+            )
+        assert.deepEqual(retainedIndependent(await snapshot(target.root)), before)
+        if (extra) assert.deepEqual(await snapshot(extra), extraBefore)
+        if (
+          !['protected-child', 'transaction-replaced', 'git-replaced', 'root-replaced'].includes(
+            mutation,
+          )
+        ) {
+          const status = await request('retained-refusal-semantic', 'readonly-status', target)
+          passed(status)
+          assert.equal(status.status.merge.id, mergeId)
+          passed(
+            await request('retained-refusal-readable', 'storage-read', target, {
+              path: 'selected.md',
+            }),
+          )
+          passed(await request('retained-refusal-reopen', 'reopen', target))
+          assert.deepEqual(retainedIndependent(await snapshot(target.root)), before)
+        }
+        assert.equal(fixture.requests.length, traffic)
+        await recordRetained({
+          name: mutation,
+          expected: 'preserved-refusal',
+          mergeId,
+          offline: true,
+        })
+      } finally {
+        await fixture.online()
+      }
+    }
+    const retainedCases = selectIOSRetainedCases(
+      retainedPublication.nativeCheckpoints,
+      retainedAbortCheckpoints,
+    )
+    await writeFile(
+      join(artifacts, 'managed-retained-plan.json'),
+      JSON.stringify(
+        { runId, history: retainedHistory, iosPhysicalDeaths: retainedCases },
+        null,
+        2,
+      ),
+    )
+    for (const scenario of retainedCases) {
+      const receiver = await freshRetained(`death-${scenario.name}`)
+      const { target } = receiver
+      let mergeId
+      if (scenario.action === 'abort-merge') {
+        passed(
+          await request('retained-before-abort-death', 'integrate', target, {
+            metadata: mergeMetadata,
+          }),
+        )
+        mergeId = await assertRetained(receiver)
+      }
+      const interruptRetained = async (action, window) => {
+        const marker = await request(`retained-kill-${scenario.name}`, action, target, {
+          metadata: mergeMetadata,
+          mergeId,
+          holdAt: window.phase,
+          holdPath: window.path,
+        })
+        const death = await killOwned(marker)
+        assert.ok(death.deathObservedAt < marker.holdDeadline)
+        deaths.push({ name: `retained-${scenario.name}`, marker, death })
+        await writeFile(
+          join(artifacts, 'managed-retained-deaths.json'),
+          JSON.stringify(
+            { runId, deaths: deaths.filter(({ name }) => name.startsWith('retained-')) },
+            null,
+            2,
+          ),
+        )
+        return { marker, death }
+      }
+      const initial = await interruptRetained(
+        scenario.initial ? 'integrate' : scenario.action,
+        scenario.initial ?? scenario,
+      )
+      await fixture.offline()
+      const traffic = fixture.requests.length
+      try {
+        let interruption = initial
+        if (scenario.initial) {
+          refused(await request('retained-cold-pending', 'readonly-status', target))
+          interruption = await interruptRetained('reopen', scenario)
+          assert.notEqual(interruption.death.pid, initial.death.pid)
+        }
+        const statusBefore = await snapshot(target.root)
+        const status = await request('retained-death-readonly', 'readonly-status', target)
+        if (scenario.phase === 'settled') passed(status)
+        else {
+          refused(status)
+          assert.equal(status.refusal.code, 'recovery-needed')
+        }
+        assert.deepEqual(await snapshot(target.root), statusBefore)
+        const recovered = await request('retained-cold-recover', 'reopen', target)
+        passed(recovered)
+        assert.equal(recovered.identity.nativeId, receiver.nativeId)
+        if (scenario.action === 'abort-merge') {
+          await assertAborted(receiver)
+          passed(
+            await request('retained-recovered-abort-again', 'abort-merge', target, { mergeId }),
+          )
+        } else {
+          mergeId = await assertRetained(receiver)
+          passed(
+            await request('retained-recovered-read', 'storage-read', target, { path: 'note.md' }),
+          )
+          passed(await request('retained-cold-repeat', 'reopen', target))
+          await assertRetained(receiver, mergeId)
+          passed(await request('retained-recovered-abort', 'abort-merge', target, { mergeId }))
+          await assertAborted(receiver)
+          const abortedImage = retainedIndependent(await snapshot(target.root))
+          passed(
+            await request('retained-recovered-repeat-abort', 'abort-merge', target, { mergeId }),
+          )
+          assert.deepEqual(retainedIndependent(await snapshot(target.root)), abortedImage)
+        }
+        assert.equal(fixture.requests.length, traffic)
+        await recordRetained({
+          name: scenario.name,
+          expected: scenario.action === 'abort-merge' ? 'aborted' : 'retained-then-aborted',
+          mergeId,
+          offline: true,
+          interruption,
+          ...(scenario.initial ? { initial } : {}),
+        })
+      } finally {
+        await fixture.online()
+      }
+    }
     const pilot = await freshReceiver('cleanup-discovery')
     const pilotResult = await request('cleanup-discovery', 'integrate', pilot.target)
     passed(pilotResult)
@@ -1941,6 +2400,8 @@ export async function runManagedIOSScenarios({
       cases: outcomes.length,
       integrationInterruptionCases: interruptions.length,
       reclamationCases: reclamations.length,
+      retainedMergeCases: retainedMerges.length,
+      retainedMergeDeaths: deaths.filter(({ name }) => name.startsWith('retained-')).length,
       iosPhysicalDeaths: deaths.length + 2,
       reclamationWindows: reclamationWindows.length,
       reclamationRecoveryInterruptions: reclamations.filter(({ initial }) => initial).length,
