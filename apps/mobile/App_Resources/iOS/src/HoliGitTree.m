@@ -1,3 +1,4 @@
+#import "HoliGitIntegration.h"
 #import "HoliGitSafety.h"
 #import "HoliGitTree.h"
 #import <sys/stat.h>
@@ -400,6 +401,9 @@ BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gi
 
 @implementation HoliNativeGit (TreePreparation)
 - (HoliPreparedGitTree *)captureWorkingCopyTree:(NSString *)root remote:(NSString *)remote branch:(NSString *)branch policy:(NSInteger (^)(NSString *))policy error:(NSError **)error {
+  NSDictionary *merge = HGIRetainedMergeStatus(root,error);
+  if (!merge || merge[@"merge"] != NSNull.null) { if (error && !*error) *error = HNGPathError(EBUSY,@"Abort the retained merge before preparing a tree"); return nil; }
+
   HoliGitSnapshot *snapshot = nil;
   git_repository *repo = [self openSafeRepository:root snapshot:&snapshot error:error];
   if (!repo) return nil;

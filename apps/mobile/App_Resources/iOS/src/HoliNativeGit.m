@@ -434,6 +434,12 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
 - (BOOL)recoverIntegration:(NSString *)root authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIRecoverIntegration(self, root, authorize, checkpoint, error);
 }
+- (NSDictionary *)retainedMergeStatus:(NSString *)root error:(NSError **)error {
+  return HGIRetainedMergeStatus(root,error);
+}
+- (BOOL)abortRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
+  return HGIAbortRetainedMerge(self,root,identity,mergeId,authorize,checkpoint,error);
+}
 - (BOOL)integrationRecoveryPending:(NSString *)root error:(NSError **)error {
   return HGIIntegrationRecoveryPending(root, error);
 }

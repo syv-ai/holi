@@ -74,6 +74,8 @@ int main(int argc, char **argv) {
       id result = nil;
       if ([action isEqual:@"pending"]) {
         result = @([native integrationRecoveryPending:root error:&error]);
+      } else if ([action isEqual:@"merge-status"]) {
+        result = [native retainedMergeStatus:root error:&error];
       } else if ([action isEqual:@"recover"]) {
         result = @([native recoverIntegration:root authorize:authorize checkpoint:checkpoint error:&error]);
       } else {
@@ -95,7 +97,14 @@ int main(int argc, char **argv) {
         NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
         // Do not open a Snapshot before integrateManaged: it owns recovery/GC
         // before Snapshot acquisition, including on dirty or rebound roots.
-        if ([action isEqual:@"identity"]) {
+        if ([action isEqual:@"abort"]) {
+          result = @([native abortRetainedMerge:root identity:json mergeId:options[@"mergeId"] authorize:authorize checkpoint:checkpoint error:&error]);
+        } else if ([action isEqual:@"tree"]) {
+          result = [native prepareWorkingCopyTree:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } error:&error];
+        } else if ([action isEqual:@"commit"]) {
+          NSString *metadata = @"{\"message\":\"ordinary commit\",\"author\":{\"name\":\"Fixture\",\"email\":\"fixture@example.invalid\"}}";
+          result = [native commitWorkingCopy:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } metadata:metadata checkpoint:checkpoint error:&error];
+        } else if ([action isEqual:@"identity"]) {
           result = [native managedIdentity:root error:&error];
         } else if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {
           result = [native committedEntries:root history:[action isEqual:@"committed-history"] error:&error];

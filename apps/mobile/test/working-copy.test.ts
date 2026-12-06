@@ -18,6 +18,7 @@ function adapter(overrides: Partial<NativeWorkingCopy> = {}) {
       calls.push(`authorize:${path}`)
       return true
     },
+    mergeStatus: async () => null,
     recoveryPending: async () => false,
     status: async (_root, paths) => {
       calls.push(`status:${paths.join(',')}`)
@@ -43,6 +44,7 @@ describe('managed working copy transport', () => {
         calls.push({ method: 'fetch', credential })
       },
       integrate: async () => {},
+      abortMerge: async () => {},
       publish: async (_root, _identity, credential) => {
         calls.push({ method: 'publish', credential })
       },
@@ -261,7 +263,7 @@ describe('working copy status', () => {
     expect(entered).toBe(2)
     release()
     await expect(first).rejects.toThrow('temporary failure')
-    await expect(second).resolves.toEqual({ changes: [] })
+    await expect(second).resolves.toEqual({ changes: [], merge: null })
   })
 
   it('shares the storage lock across canonical root aliases and releases it after storage failure', async () => {
@@ -300,7 +302,7 @@ describe('working copy status', () => {
       const status = createWorkingCopy(native, { ...vault, root: alias }).status()
       await expect(
         createWorkingCopy(native, { ...vault, root: '/independent-root' }).status(),
-      ).resolves.toEqual({ changes: [] })
+      ).resolves.toEqual({ changes: [], merge: null })
       let statusFinished = false
       const waitingStatus = status.finally(() => (statusFinished = true))
       await Promise.resolve()
@@ -308,7 +310,7 @@ describe('working copy status', () => {
       release()
       await expect(saving).rejects.toThrow('injected save failure')
       failPublish = false
-      await expect(waitingStatus).resolves.toEqual({ changes: [] })
+      await expect(waitingStatus).resolves.toEqual({ changes: [], merge: null })
       expect((await storage.read('note.md')).bytes).toEqual(new TextEncoder().encode('before'))
     } finally {
       await rm(root, { recursive: true, force: true })

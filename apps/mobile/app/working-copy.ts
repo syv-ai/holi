@@ -18,8 +18,16 @@ export type WorkingCopyChange = {
   /** Opaque native status bits, normalized into the three flags above. */
 }
 
+export type WorkingCopyMerge = {
+  id: string
+  headOID: string
+  incomingOID: string
+  baseOID: string
+}
+
 export type WorkingCopyStatus = {
   changes: WorkingCopyChange[]
+  merge: WorkingCopyMerge | null
 }
 
 export type ManagedWorkingCopyIdentity = {
@@ -68,6 +76,11 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     identity: ManagedWorkingCopyIdentity,
     metadata?: WorkingCopyCommitMetadata,
   ): Promise<void | WorkingCopyRefusal>
+  abortMerge(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+  ): Promise<void | WorkingCopyRefusal>
   publish(
     root: string,
     identity: ManagedWorkingCopyIdentity,
@@ -112,6 +125,7 @@ export interface NativeTreePreparation {
 }
 
 export interface NativeWorkingCopy {
+  mergeStatus(root: string): Promise<WorkingCopyMerge | null>
   recoveryPending(root: string): Promise<boolean>
   canonicalRoot(root: string): Promise<string>
   identity(root: string): Promise<{ remotes: string[]; branch: string | null; attached: boolean }>
@@ -334,6 +348,17 @@ export function createManagedWorkingCopy(
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
       })
     },
+    async abortMerge(mergeId: string) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mergeId))
+        throw new Error('Invalid merge identity')
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.reopen(root)
+        assertIdentity(identity)
+        const result = await native.abortMerge(root, identity, mergeId)
+        if (result) throw Object.assign(new Error(result.message), { refusal: result })
+      })
+    },
     publish: () => operate('publish'),
   }
 }
@@ -378,6 +403,7 @@ export function createWorkingCopy(
         }
         const changes = await native.status(root, authorized)
         return {
+          merge: await native.mergeStatus(root),
           changes: changes
             .map((change) => ({ ...change, path: safePath(change.path) }))
             .filter((change) => authorized.includes(change.path as VaultRelPath))

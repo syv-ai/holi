@@ -83,6 +83,26 @@ export const nativeWorkingCopy: NativeWorkingCopy &
   NativeTreePreparation &
   typeof nativeWorkingCopyCommit = {
   ...nativeWorkingCopyCommit,
+  async mergeStatus(root) {
+    const value = checked((error) =>
+      HoliNativeGit.alloc().init().retainedMergeStatusError(root, error),
+    )
+    if (!value) throw new Error('Native Git returned no merge status')
+    const merge = value.objectForKey('merge')
+    if (merge === NSNull.null()) return null
+    if (!(merge instanceof NSDictionary)) throw new Error('Invalid native merge status')
+    const result = dictionary(merge as NSDictionary<string, NSObject>)
+    const id = text(result.id)
+    const headOID = text(result.headOID)
+    const incomingOID = text(result.incomingOID)
+    const baseOID = text(result.baseOID)
+    if (
+      !/^[0-9a-f-]{36}$/i.test(id) ||
+      [headOID, incomingOID, baseOID].some((oid) => !/^[0-9a-f]{40}$/i.test(oid))
+    )
+      throw new Error('Invalid native merge status')
+    return { id, headOID, incomingOID, baseOID }
+  },
   async canonicalRoot(root) {
     const value = checked((error) => HoliNativeGit.alloc().init().canonicalRootError(root, error))
     if (!value) throw new Error('Native Git returned no canonical root')
