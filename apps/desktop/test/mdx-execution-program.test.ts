@@ -26,22 +26,23 @@ const graph: MdxArtifactGraph = {
 
 const root = 'https://mdx-execution.invalid/opaque/4/'
 
-function inlineScript(bootstrap: string, type: 'importmap' | 'module') {
-  const script = bootstrap.match(new RegExp(`<script type="${type}">([\\s\\S]*?)</script>`))?.[1]
-  if (!script) throw new Error(`Missing ${type} script`)
+function importMapSource(bootstrap: string) {
+  const script = bootstrap.match(/<script type="importmap">([\s\S]*?)<\/script>/)?.[1]
+  if (!script) throw new Error('Missing import map')
   return script
 }
 
 describe('MDX execution program', () => {
-  it('serves exact resource bytes and authorizes only the generated inline scripts by hash', () => {
+  it('publishes the graph without running it during the document load', () => {
     const runtime = Buffer.from('export default 1')
     const result = createMdxExecutionProgram(graph, runtime)
     const entryUrl = `${root}module/folder/main's.mjs`
     const folderValue = `${root}module/folder/value.js`
     const otherValue = `${root}module/other/value.js`
     const runtimeUrl = `${root}runtime.js`
-    const importMap = inlineScript(result.bootstrap, 'importmap')
-    const mountScript = inlineScript(result.bootstrap, 'module')
+    const importMap = importMapSource(result.bootstrap)
+    const launcherUrl = `${root}launch.js`
+    const launcher = result.resources.get(launcherUrl)!
 
     expect(result.documentUrl).toBe(`${root}index.html`)
     expect(JSON.parse(importMap)).toEqual({
@@ -53,13 +54,14 @@ describe('MDX execution program', () => {
         [otherValue]: {},
       },
     })
-    const imports = parse(mountScript, {
+    const imports = parse(launcher.bytes.toString(), {
       ecmaVersion: 'latest',
       sourceType: 'module',
     }).body.flatMap((statement) =>
       statement.type === 'ImportDeclaration' ? [statement.source.value] : [],
     )
     expect(imports).toEqual(expect.arrayContaining([entryUrl, 'holi:runtime']))
+    expect(launcher.mime).toBe('text/javascript; charset=utf-8')
     expect(result.resources).toEqual(
       new Map([
         [
@@ -82,17 +84,15 @@ describe('MDX execution program', () => {
           { bytes: Buffer.from('export default 2'), mime: 'text/javascript; charset=utf-8' },
         ],
         [runtimeUrl, { bytes: runtime, mime: 'text/javascript; charset=utf-8' }],
+        [launcherUrl, launcher],
       ]),
     )
+    expect(result.bootstrap.match(/<script\b/g)).toHaveLength(1)
     expect(result.bootstrap).not.toContain('export default')
-    const hashes = [importMap, mountScript].map(
-      (script) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`,
-    )
+    const hash = `'sha256-${createHash('sha256').update(importMap).digest('base64')}'`
     const directives = result.csp.split(';').map((directive) => directive.trim().split(/\s+/))
-    expect(directives.find(([name]) => name === 'script-src')?.slice(1)).toEqual(
-      expect.arrayContaining(hashes),
-    )
-    expect(result.csp.match(/'sha256-[^']+'/g)).toHaveLength(2)
+    expect(directives).toContainEqual(['script-src', hash, 'https://mdx-execution.invalid'])
+    expect(result.csp.match(/'sha256-[^']+'/g)).toHaveLength(1)
     expect(result.csp).not.toContain('unsafe-inline')
     expect(directives).toContainEqual(['sandbox', 'allow-scripts'])
     expect(directives).toContainEqual(['connect-src', "'none'"])
@@ -121,7 +121,7 @@ describe('MDX execution program', () => {
       },
       Buffer.alloc(0),
     )
-    const map = JSON.parse(inlineScript(result.bootstrap, 'importmap'))
+    const map = JSON.parse(importMapSource(result.bootstrap))
     expect(map.scopes[`${root}module/main.mjs`]).toEqual({
       react: `${root}runtime.js`,
       'react/jsx-runtime': `${root}runtime.js`,

@@ -4,6 +4,7 @@ import type { MdxArtifactGraph } from '@holi/shared'
 export interface MdxExecutionProgram {
   bootstrap: string
   documentUrl: string
+  launchExpression: string
   resources: Map<string, { bytes: Buffer; mime: string }>
   csp: string
 }
@@ -18,6 +19,7 @@ export function createMdxExecutionProgram(
   const root = `${origin}/${encodeURIComponent(graph.id)}/${graph.generation}/`
   const documentUrl = `${root}index.html`
   const runtimeUrl = `${root}runtime.js`
+  const launcherUrl = `${root}launch.js`
   const moduleUrl = (path: string) =>
     `${root}module/${path.split('/').map(encodeURIComponent).join('/')}`
   const resources = new Map<string, { bytes: Buffer; mime: string }>()
@@ -36,11 +38,23 @@ export function createMdxExecutionProgram(
     scopes[url] = Object.fromEntries(mappings)
   }
   resources.set(runtimeUrl, { bytes: Buffer.from(runtime), mime: 'text/javascript; charset=utf-8' })
+  resources.set(launcherUrl, {
+    bytes: Buffer.from(`import { mount } from 'holi:runtime';
+import Graph from ${scriptJson(moduleUrl(graph.entry))};
+export const launch = (root) => mount(Graph, root);`),
+    mime: 'text/javascript; charset=utf-8',
+  })
   const importMap = scriptJson({ imports: { 'holi:runtime': runtimeUrl }, scopes })
   const importMapHash = createHash('sha256').update(importMap).digest('base64')
-  const moduleScript = `import Graph from ${scriptJson(moduleUrl(graph.entry))}; import { mount } from 'holi:runtime'; mount(Graph, document.getElementById('root'));`
-  const moduleScriptHash = createHash('sha256').update(moduleScript).digest('base64')
-  const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' 'sha256-${moduleScriptHash}' ${origin}; style-src 'none'; img-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
-  const bootstrap = `<!doctype html><html><head><meta charset="utf-8"><script type="importmap">${importMap}</script></head><body><div id="root"></div><script type="module">${moduleScript}</script></body></html>`
-  return { bootstrap, documentUrl, resources, csp }
+  const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' ${origin}; style-src 'none'; img-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
+  const bootstrap = `<!doctype html><html><head><meta charset="utf-8"><script type="importmap">${importMap}</script></head><body><div id="root"></div></body></html>`
+  const launchExpression = `(async () => {
+    if (location.href !== ${scriptJson(documentUrl)} || self.origin !== 'null' ||
+        typeof RTCPeerConnection !== 'undefined' || typeof webkitRTCPeerConnection !== 'undefined') return false;
+    const root = document.getElementById('root');
+    if (!root) return false;
+    const { launch } = await import(${scriptJson(launcherUrl)});
+    return launch(root);
+  })()`
+  return { bootstrap, documentUrl, launchExpression, resources, csp }
 }
