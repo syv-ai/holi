@@ -105,8 +105,16 @@ int main(int argc, char **argv) {
             NSData *metadataBytes = [NSJSONSerialization dataWithJSONObject:options[@"metadata"] options:0 error:&error];
             metadata = [[NSString alloc] initWithData:metadataBytes encoding:NSUTF8StringEncoding];
           }
-          result = [native integrateManaged:root identity:json metadata:metadata authorize:authorize
-            checkpoint:checkpoint error:&error];
+          if ([action isEqual:@"prepare"]) {
+            NSDictionary *plan = [native integrationPlan:root identity:expected[@"remote"] error:&error];
+            NSArray *paths = plan ? authorize(plan) : nil;
+            NSDictionary *prepared = paths ? [native prepareIntegration:root plan:plan authorizedPaths:paths metadata:metadata error:&error] : nil;
+            if (prepared) result = @{ @"plan":prepared[@"plan"], @"changes":prepared[@"changes"],
+              @"newIndex":[prepared[@"newIndex"] base64EncodedStringWithOptions:0] };
+          } else {
+            result = [native integrateManaged:root identity:json metadata:metadata authorize:authorize
+              checkpoint:checkpoint error:&error];
+          }
         }
       }
       NSDictionary *output = @{

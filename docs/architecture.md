@@ -33,6 +33,22 @@ disagree.
 separate package because its contents are pure and browser-safe, which keeps them testable without
 Electron. `@holi/shared/path-safety-node` is the one Node-only entrypoint.
 
+### Mobile native Git preparation
+
+`apps/mobile/App_Resources/iOS/src/HoliNativeGit.m` prepares integrations with
+libgit2 in an owned `HoliGitSnapshot`. `HoliGitIntegration` owns publication and
+recovery through the existing journal and integration file modules. The mobile
+authorizer checks each commit tree independently before content access; a union
+of tree paths is not a tree when one side replaces a directory with a file.
+
+Preparation can return a version-2 retained-conflict plan with commit identities,
+base/ours/theirs path/blob/mode stages, a serialized conflicted index, clean merge
+entries and an ours-based unresolved layout. It does not publish that layout or
+advance HEAD. The production coordinator explicitly refuses this plan until a
+pending-merge lifecycle owns retention and safe abort; version-1 completed
+publication recovery cannot accept it. See
+[the retained preparation decision](adr/0001-retained-mobile-merge-preparation.md).
+
 ## 2. Build only what Claude Code does not do
 
 The agent is a coding agent's own CLI, unmodified: Claude Code or Codex, one **provider** each
