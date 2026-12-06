@@ -52,7 +52,7 @@ export async function startMdxNativeTraffic(
       cache: false,
     })
     const control = new BrowserWindow({
-      show: false,
+      show: !!exercise,
       webPreferences: {
         session: controlSession,
         sandbox: true,

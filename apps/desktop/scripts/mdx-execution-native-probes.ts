@@ -143,7 +143,16 @@ async function exerciseFileInputs(contents: WebContents, canary: string) {
     const cancelled = await until(async () => {
       const report = await contents.executeJavaScript('window.nativeFileInputs')
       return report.cancelled && choosers.length ? report : null
-    }, 'production debugger interception and trusted input cancellation')
+    }, 'production debugger interception and trusted input cancellation').catch(async (error) => {
+      throw new Error(
+        error.message +
+          ': ' +
+          JSON.stringify({
+            choosers,
+            input: await contents.executeJavaScript('window.nativeFileInputs'),
+          }),
+      )
+    })
     assert.deepEqual(cancelled, {
       changes: 0,
       input: { trusted: true, active: true },

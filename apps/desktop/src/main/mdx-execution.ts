@@ -227,6 +227,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
         debug.attach('1.3')
+        await bounded('guest page instrumentation', () => debug.sendCommand('Page.enable'))
         await bounded('guest restrictions', () =>
           Promise.all([
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
