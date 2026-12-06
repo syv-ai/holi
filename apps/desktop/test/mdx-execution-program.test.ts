@@ -3,21 +3,27 @@ import { createMdxExecutionProgram } from '../src/main/mdx-execution-program'
 
 const graph = {
   id: 'opaque', generation: 4, entry: 'folder/main.mjs',
-  modules: [{
-    path: 'folder/main.mjs', code: 'import React from "react"; export default 1',
-    imports: { react: { runtime: 'react' as const } },
-  }],
+  modules: [
+    { path: 'folder/main.mjs', code: 'import value from "./value.js"; export default value', imports: { './value.js': { path: 'folder/value.js' } } },
+    { path: 'other/main.mjs', code: 'import value from "./value.js"; export default value', imports: { './value.js': { path: 'other/value.js' } } },
+    { path: 'folder/value.js', code: 'export default "</script>"', imports: {} },
+    { path: 'other/value.js', code: 'export default 2', imports: {} },
+  ],
 }
 
 describe('MDX execution program', () => {
-  it('serves exact graph bytes only at mapped opaque URLs and escapes HTML delimiters', () => {
-    const code = 'const marker = "</script>"'
-    const result = createMdxExecutionProgram({ ...graph, modules: [{ ...graph.modules[0], code }] }, {
-      react: Buffer.from('react'), reactDom: Buffer.from('jsx'),
-    })
-    expect([...result.resources.values()].find((resource) => resource.bytes.toString() === code)?.bytes.toString()).toBe(code)
+  it('publishes exact module/runtime bytes with scoped resolution and a hash-authorized bootstrap', () => {
+    const runtime = Buffer.from('export default 1')
+    const result = createMdxExecutionProgram(graph, runtime)
+    const folderModule = 'https://mdx-execution.invalid/opaque/4/module/folder/main.mjs'
+    const otherModule = 'https://mdx-execution.invalid/opaque/4/module/other/main.mjs'
+    expect(result.resources.get(folderModule)?.bytes.toString()).toBe(graph.modules[0].code)
+    expect(result.resources.get(otherModule)?.bytes.toString()).toBe(graph.modules[1].code)
+    expect([...result.resources.values()].some((resource) => resource.bytes.equals(runtime))).toBe(true)
+    expect(result.bootstrap).toContain(folderModule)
     expect(result.bootstrap).toContain('\\u003c/script>')
-    expect(result.bootstrap).toContain('default-src \'none\'')
-    expect([...result.resources.keys()]).toContain('https://mdx-execution.invalid/opaque/4/module/folder%2Fmain.mjs')
+    expect(result.csp).toContain("'sha256-")
+    expect(result.csp).not.toContain('unsafe-inline')
+    expect(result.documentUrl).toContain('/opaque/4/index.html')
   })
 })
