@@ -160,6 +160,8 @@ static BOOL HGIDurablePlan(id plan, NSDictionary *manifest) {
       ![plan[@"metadata"] isKindOfClass:NSArray.class] || ![plan[@"lockPaths"] isKindOfClass:NSArray.class] ||
       ![plan[@"publications"] isKindOfClass:NSArray.class]) return NO;
   NSDictionary *a = plan[@"authorization"], *identity = a[@"identity"];
+  for (NSString *key in @[@"version", @"kind", @"conflicts", @"cleanEntries", @"stagedIndex"])
+    if (a[key]) return NO;
   if (![identity isKindOfClass:NSDictionary.class] || (![a[@"outcome"] isEqual:@"fast-forward"] && ![a[@"outcome"] isEqual:@"merged"]) ||
       !HGIOid(a[@"headOid"]) || !HGIOid(a[@"targetOid"]) || [a[@"headOid"] isEqual:a[@"targetOid"]] ||
       ![a[@"requiredPaths"] isKindOfClass:NSArray.class] || ![a[@"oldEntries"] isKindOfClass:NSDictionary.class] ||
@@ -922,6 +924,10 @@ NSDictionary *HGIIntegrateManagedWithMetadata(HoliNativeGit *native, NSString *r
   // authorization, and builds blobs/index in the isolated snapshot only.
   NSDictionary *prepared = [native prepareIntegration:root plan:plan authorizedPaths:paths metadata:metadata error:error]; if (!prepared) return nil;
   plan = prepared[@"plan"];
+  if ([plan[@"outcome"] isEqual:@"retained-conflict"] || plan[@"kind"] || plan[@"version"]) {
+    HGIFailure(error,@"Retained conflicts require the pending merge lifecycle before publication");
+    return nil;
+  }
   authorization = HGIAuthorizationPlan(plan);
   if (!HGIAuthorize(authorization,authorize,error) || !HGIVerifyMergedPublication(native,root,authorization,error)) return nil;
   NSMutableDictionary *receipt = [@{@"outcome":plan[@"outcome"],@"headOid":plan[@"headOid"],@"targetOid":plan[@"targetOid"],@"identity":identity} mutableCopy];

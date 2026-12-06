@@ -509,6 +509,169 @@ test.skipIf(!enabled)(
   },
 )
 
+async function retainedFixture(name, variant) {
+  const { root } = await fixture(name)
+  const initial = git(root, 'rev-parse', 'HEAD')
+  const commit = async (parent, files, message) => {
+    git(root, 'reset', '--hard', parent)
+    for (const path of ['note.md', 'added.md', 'shape', 'clean.md', 'local.md', 'merged.md'])
+      await rm(join(root, path), { recursive: true, force: true })
+    for (const [path, bytes] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true })
+      await writeFile(join(root, path), bytes)
+    }
+    if (variant === 'text' && message === 'ours') await chmod(join(root, 'note.md'), 0o755)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', message)
+    return git(root, 'rev-parse', 'HEAD')
+  }
+  const binary = variant === 'binary'
+  const baseFiles = {
+    'note.md': binary ? Buffer.from([0, 1, 2]) : 'base\n',
+    ...(variant.startsWith('directory-file') ? { 'shape/base.md': 'base shape\n' } : {}),
+    ...(variant === 'text' ? { 'merged.md': 'first\nsecond\nthird\n' } : {}),
+  }
+  const baseOid = await commit(initial, baseFiles, 'base')
+  const oursFiles = {
+    ...baseFiles,
+    'note.md': binary ? Buffer.from([0, 3, 2]) : 'ours\n',
+    'local.md': 'local\n',
+  }
+  const theirsFiles = {
+    ...baseFiles,
+    'note.md': binary ? Buffer.from([0, 4, 2]) : 'theirs\n',
+    'clean.md': 'incoming clean\n',
+  }
+  if (variant === 'text') {
+    oursFiles['merged.md'] = 'first\nsecond\nlocal\n'
+    theirsFiles['merged.md'] = 'incoming\nsecond\nthird\n'
+  }
+  if (variant === 'add-add') {
+    oursFiles['note.md'] = theirsFiles['note.md'] = baseFiles['note.md']
+    oursFiles['added.md'] = 'ours addition\n'
+    theirsFiles['added.md'] = 'theirs addition\n'
+  }
+  if (variant === 'modify-delete') delete theirsFiles['note.md']
+  if (variant === 'delete-modify') delete oursFiles['note.md']
+  if (variant.startsWith('directory-file')) {
+    oursFiles['note.md'] = theirsFiles['note.md'] = baseFiles['note.md']
+    const fileSide = variant === 'directory-file-ours' ? oursFiles : theirsFiles
+    const directorySide = fileSide === oursFiles ? theirsFiles : oursFiles
+    delete fileSide['shape/base.md']
+    fileSide.shape = 'file replaces directory\n'
+    directorySide['shape/base.md'] = 'directory edit\n'
+    directorySide['shape/added.md'] = 'directory addition\n'
+  }
+  const ours = await commit(baseOid, oursFiles, 'ours')
+  const theirs = await commit(baseOid, theirsFiles, 'theirs')
+  git(root, 'reset', '--hard', ours)
+  git(root, 'update-ref', 'refs/remotes/origin/main', theirs)
+  return { root, baseOid, ours, theirs, oursFiles }
+}
+
+test
+  .skipIf(!enabled)
+  .each([
+    'text',
+    'binary',
+    'add-add',
+    'modify-delete',
+    'delete-modify',
+    'directory-file-ours',
+    'directory-file-theirs',
+  ])('prepares %s conflicts without publishing or changing the checkout', async (variant) => {
+  const { root, baseOid, ours, theirs, oursFiles } = await retainedFixture(
+    `retained-${variant}`,
+    variant,
+  )
+  const indexBefore = await readFile(join(root, '.git/index'))
+  const statusBefore = git(root, 'status', '--porcelain=v1')
+  const prepared = invoke(root, 'prepare', 0, { metadata: mergeMetadata })
+  assert.equal(prepared.error, null)
+  const { plan, newIndex, changes } = prepared.result
+  assert.equal(plan.version, 2)
+  assert.equal(plan.kind, 'retained-conflict')
+  assert.equal(plan.outcome, 'retained-conflict')
+  assert.equal(plan.baseOid, baseOid)
+  assert.equal(plan.headOid, ours)
+  assert.equal(plan.targetOid, ours)
+  assert.equal(plan.incomingOid, theirs)
+  assert.equal(plan.stagedIndex, newIndex)
+  assert.ok(plan.conflicts.length > 0)
+  const stageTrees = { base: baseOid, ours, theirs }
+  const expectedStages = []
+  for (const conflict of plan.conflicts) {
+    assert.deepEqual(Object.keys(conflict).sort(), ['base', 'ours', 'theirs'])
+    for (const [side, entry] of Object.entries(conflict)) {
+      if (entry === null) continue
+      assert.equal(git(root, 'rev-parse', `${stageTrees[side]}:${entry.path}`), entry.oid)
+      expectedStages.push(
+        `${entry.mode.toString(8)} ${entry.oid} ${['base', 'ours', 'theirs'].indexOf(side) + 1}\t${entry.path}`,
+      )
+    }
+  }
+  const indexPath = join(base, `retained-${variant}.index`)
+  await writeFile(indexPath, Buffer.from(newIndex, 'base64'))
+  const staged = execFileSync('git', ['-C', root, 'ls-files', '--stage'], {
+    env: { ...env, GIT_INDEX_FILE: indexPath },
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+  const stageZero = Object.entries(plan.cleanEntries).map(
+    ([path, entry]) => `${entry.mode.toString(8)} ${entry.oid} 0\t${path}`,
+  )
+  assert.deepEqual(staged.sort(), [...stageZero, ...expectedStages].sort())
+  const oracleIndex = join(base, `oracle-${variant}.index`)
+  const oracleEnv = { ...env, GIT_INDEX_FILE: oracleIndex }
+  execFileSync('git', ['-C', root, 'read-tree', '-i', '-m', baseOid, ours, theirs], {
+    env: oracleEnv,
+  })
+  const oracleStages = execFileSync('git', ['-C', root, 'ls-files', '--stage'], {
+    env: oracleEnv,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+  const entries = (lines) =>
+    [
+      ...new Set(
+        lines
+          .filter((line) => !line.endsWith('\tmerged.md'))
+          .map((line) => line.replace(/ [0-3]\t/, '\t')),
+      ),
+    ].sort()
+  assert.deepEqual(entries(staged), entries(oracleStages))
+  assert.equal(plan.newEntries['clean.md'].oid, git(root, 'rev-parse', `${theirs}:clean.md`))
+  assert.equal(plan.newEntries['local.md'].oid, git(root, 'rev-parse', `${ours}:local.md`))
+  for (const [path, bytes] of Object.entries(oursFiles)) {
+    if (path !== 'merged.md')
+      assert.equal(plan.newEntries[path].oid, git(root, 'rev-parse', `${ours}:${path}`))
+    assert.deepEqual(await readFile(join(root, path)), Buffer.from(bytes))
+  }
+  if (variant === 'text') {
+    assert.equal(plan.newEntries['merged.md'].oid, plan.cleanEntries['merged.md'].oid)
+    assert.equal(
+      git(root, 'cat-file', 'blob', plan.newEntries['merged.md'].oid),
+      'incoming\nsecond\nlocal',
+    )
+  }
+  if (variant === 'delete-modify') assert.equal(plan.newEntries['note.md'], undefined)
+  if (variant === 'directory-file-ours') assert.equal(plan.newEntries['shape/added.md'], undefined)
+  assert.ok(changes.some((change) => change.path === 'clean.md'))
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  assert.equal(git(root, 'rev-parse', 'refs/remotes/origin/main'), theirs)
+  assert.equal(git(root, 'status', '--porcelain=v1'), statusBefore)
+  assert.deepEqual(await readFile(join(root, '.git/index')), indexBefore)
+  assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+  const refused = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+  assert.equal(refused.result, null)
+  assert.notEqual(refused.error, null)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  assert.deepEqual(await readFile(join(root, '.git/index')), indexBefore)
+  assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+})
+
 test.skipIf(!enabled).each(['missing', 'invalid', 'conflict', 'dirty', 'staged', 'protected'])(
   'divergent %s refusal preserves the checkout',
   async (kind) => {
