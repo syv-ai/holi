@@ -96,7 +96,9 @@ floor (176px, 240px). The widths are CSS (each entry's width and min-width in a 
 row), not measured. An ordinary split's pill holds each member's mark and title side by side, a hairline between them, truncating evenly; with the split active the focused
 member's title has the full weight and the others are muted. Clicking the pill selects the split;
 clicking a member inside it selects the split focused on that member. + opens a New tab (⌘T), or
-while the sidebar is on Agents starts a session in the default agent, in a tab of its own.
+while the sidebar is on Agents starts a session in the default agent, in a tab of its own. ⌘T
+opens New task instead when Planning is the focused, visible view; hidden or unfocused retained
+Planning views do not claim it ([keyboard shortcuts](keyboard-shortcuts.md)).
 
 **An ordinary tab says its state** in a badge at its end, which gives way to × on hover: a session's
 Working (a spinner, still under reduced motion), Needs you, or Done (unread), and a

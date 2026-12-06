@@ -200,7 +200,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: 'tab.new',
-    label: 'New tab',
+    label: 'New tab or task',
     group: 'Tabs',
     keys: ['⌘T'],
     whileTyping: true,

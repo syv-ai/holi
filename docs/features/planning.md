@@ -1,9 +1,8 @@
 # Planning
 
-The vault is one ongoing project. The sidebar's **Board** opens it: one toolbar over the tasks,
-drawn in the layout picked from the toolbar's layout menu, **Board** (the default), **List**,
-**Table** or **Stats**. There is no project list and no second project per vault: a vault that
-needs two projects is two vaults.
+The sidebar's **Board** opens one shared planning board over the vault's tasks, drawn in the layout
+picked from its menu: **Board** (the default), **List**, **Table** or **Stats**. Folder-backed
+projects filter that shared board; they do not have separate overviews or boards.
 
 ## How it works
 
@@ -47,12 +46,14 @@ needs two projects is two vaults.
   task file, newest first. Autosave commits say only `Update <path>`, so every entry reads
   "changed"; it reads more once commits say more. Stats counts every task, so the toolbar drops
   its search, filter and sort there.
-- **One toolbar**: Search, Filter (priority, assignee, labels) and Sort (Manual, Due date,
+- **One toolbar**: Search, Filter (project, priority, assignee, labels) and Sort (Manual, Due date,
   Priority, Start date, Title) on the left, as icons until they are used. Search opens a field that
   takes focus; Filter and Sort open their menus, and once either is set its icon is followed by
   its value (`Due date`, `ada +1`). On the right are the people tasks are assigned to, the layout
   menu and **New task**: a title, a description and the task's fields as a row of chips; the new
-  task opens beside the board. The description is written as a note is: a small note editor
+  task opens beside the board. With Planning focused and visible, ⌘T (Ctrl+T off macOS) opens
+  this same New task dialog; hidden and unfocused retained views do not claim the shortcut. The
+  description is written as a note is: a small note editor
   (`NoteField`) with the note's formatting, its markdown and `[[wiki-links]]`, and `@` to name a
   vault member, without the slash menu or block handles. It grows with its text up to a cap,
   then scrolls. Enter is a new line and ⌘Enter creates. Its markdown is the task file's body,
@@ -74,7 +75,7 @@ needs two projects is two vaults.
 
 ## Rules
 
-- The project is the vault; it has no file of its own.
+- Projects are exact containing folders, not separate project records; nested folders are distinct.
 - The app never writes a status a person did not choose. A status the vault does not list is
   shown, not corrected.
 - Avatars are GitHub's (`github.com/<login>.png`), falling back to initials offline; the git
@@ -82,16 +83,13 @@ needs two projects is two vaults.
 
 ## Rejected
 
-- Several projects per vault: a vault is already the unit people share, sync and clone.
-- A project file (`.holi/project.md`: name, status, lead, dates, milestones, About) and the
-  Overview and Edit project that showed it: a vault holds one project, so its facts were a page
-  nobody returned to. A vault that still has the file keeps it as an ordinary note.
+- A project file or project overview: folders and task paths already supply project membership,
+  without a second source of truth or a lead, milestones or project-level metadata.
 - Statuses in `.holi/settings/app.yaml`: that file is rewritten whole on every write, so the
   comments a team writes beside its columns would not survive.
 - Seeding `.holi/statuses.yaml`: a seeded file is frozen at seeding, and the defaults in code reach
   every vault, old ones included.
-- Folder lanes on the planning board: the project is one list of work; folders are where a task
-  is filed, not how far along it is.
+- Folder lanes on the planning board: workflow columns are statuses; project folders are filters.
 - Subtasks, label colours a person picks and task ids.
 
 ## Code

@@ -10,8 +10,14 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@/test/render'
 import type { KanbanCommitMeta } from '@/components/ui/kanban'
 import { nowAtom } from '@/state/clock'
+import { useShortcutDispatcher } from '@/hooks/use-shortcuts'
 import { shortDate } from '@/lib/planning'
-import { planningLayoutAtom, statusesFileAtom, type PlanningLayout } from '@/state/planning'
+import {
+  planningFilterAtom,
+  planningLayoutAtom,
+  statusesFileAtom,
+  type PlanningLayout,
+} from '@/state/planning'
 import { activeRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 import { PlanningView } from '../planning-view'
 import { PlanningVisibilityContext } from '../planning-visibility'
@@ -23,12 +29,15 @@ Element.prototype.getAnimations ??= () => []
 
 const activity = vi.fn()
 const update = vi.fn()
+const deletedInputs: unknown[] = []
 let createRequest = () => Promise.resolve({ path: 'task.new.md' })
+const createdInputs: unknown[] = []
 let snapshotTasks: Task[] = []
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     history: { activity: { query: () => activity() } },
+    sync: { commitNow: { mutate: () => Promise.resolve() } },
     // The tasks plugin's verbs, as `capClient` sends them.
     cap: {
       run: {
@@ -42,8 +51,15 @@ vi.mock('@/lib/trpc', () => ({
           paramsJson?: string
         }) => {
           const params = paramsJson === undefined ? {} : JSON.parse(paramsJson)
+          if (name === 'tasks.delete') {
+            deletedInputs.push({ remote, ...params })
+            return Promise.resolve(null)
+          }
           if (name === 'tasks.update') return update({ remote, ...params })
-          if (name === 'tasks.create') return createRequest()
+          if (name === 'tasks.create') {
+            createdInputs.push(params)
+            return createRequest()
+          }
           return Promise.resolve(null)
         },
       },
@@ -86,6 +102,11 @@ function snapshotOf(tasks: Task[]): VaultSnapshot {
   }
 }
 
+function ShortcutDispatcher() {
+  useShortcutDispatcher()
+  return null
+}
+
 function setup(
   layout: PlanningLayout = 'board',
   options: { visible?: boolean; focused?: boolean; tasks?: Task[] } = {},
@@ -113,6 +134,7 @@ function setup(
   const onOpenTask = vi.fn()
   const view = render(
     <Provider store={store}>
+      <ShortcutDispatcher />
       <input aria-label="Foreground input" />
       <PlanningView onOpenTask={onOpenTask} visible={options.visible} focused={options.focused} />
     </Provider>,
@@ -121,9 +143,108 @@ function setup(
 }
 
 afterEach(() => {
+  delete document.documentElement.dataset.platform
   activity.mockReset()
   update.mockReset()
+  createdInputs.length = 0
+  deletedInputs.length = 0
   createRequest = () => Promise.resolve({ path: 'task.new.md' })
+})
+
+test('project filters match exact folders, root and OR selections alongside other filters', async () => {
+  activity.mockResolvedValue([])
+  setup('board', {
+    tasks: [
+      task('task.root.md', { title: 'Root task' }),
+      task('alpha/task.one.md', { title: 'Alpha task' }),
+      task('alpha/task.urgent.md', { title: 'Alpha urgent task', priority: 'urgent' }),
+      task('alpha/nested/task.two.md', { title: 'Nested task' }),
+      task('beta/task.three.md', { title: 'Beta task', priority: 'urgent' }),
+    ],
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'alpha', exact: true }))
+  expect(screen.getByText('Alpha task')).toBeInTheDocument()
+  expect(screen.queryByText('Nested task')).not.toBeInTheDocument()
+  expect(screen.queryByText('Root task')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'beta', exact: true }))
+  expect(screen.getByText('Alpha task')).toBeInTheDocument()
+  expect(screen.getByText('Beta task')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Urgent', exact: true }))
+  expect(screen.queryByText('Alpha task')).not.toBeInTheDocument()
+  expect(screen.getByText('Alpha urgent task')).toBeInTheDocument()
+  expect(screen.getByText('Beta task')).toBeInTheDocument()
+  expect(screen.queryByText('Nested task')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Reset filters' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'No project', exact: true }))
+  expect(screen.getByText('Root task')).toBeInTheDocument()
+  expect(screen.queryByText('Alpha task')).not.toBeInTheDocument()
+  expect(screen.queryByText('Beta task')).not.toBeInTheDocument()
+})
+
+test('a task created with one selected project defaults to that project folder', async () => {
+  activity.mockResolvedValue([])
+  setup('board', {
+    tasks: [task('alpha/task.one.md', { title: 'Alpha task' })],
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'alpha' }))
+  await userEvent.click(screen.getByRole('button', { name: 'New task' }))
+  await userEvent.type(screen.getByPlaceholderText('Task title'), 'New alpha task')
+  await userEvent.click(screen.getByRole('button', { name: 'Create task' }))
+  await waitFor(() => expect(createdInputs).toHaveLength(1))
+  expect(createdInputs[0]).toMatchObject({ title: 'New alpha task', folder: 'alpha' })
+})
+
+test('clearing a filtered completed column deletes only matching tasks after confirmation', async () => {
+  activity.mockResolvedValue([])
+  setup(
+    'board',
+    {
+      tasks: [
+        task('alpha/task.shipped.md', { title: 'Shipped alpha', status: 'shipped' }),
+        task('beta/task.shipped.md', { title: 'Shipped beta', status: 'shipped' }),
+      ],
+    },
+    [
+      { id: 'todo', name: 'To do', category: 'unstarted' },
+      { id: 'shipped', name: 'Shipped', category: 'completed' },
+    ],
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'alpha', exact: true }))
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: 'Clear Shipped' }))
+  expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }))
+  expect(deletedInputs).toEqual([])
+  await userEvent.click(screen.getByRole('button', { name: 'Clear Shipped' }))
+  await userEvent.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete', exact: true }),
+  )
+  await waitFor(() =>
+    expect(deletedInputs).toEqual([{ remote: 'syv-ai/site', path: 'alpha/task.shipped.md' }]),
+  )
+})
+
+test('inline creation inherits the single selected project', async () => {
+  activity.mockResolvedValue([])
+  setup('board', { tasks: [task('alpha/task.one.md', { title: 'Alpha task' })] })
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'alpha', exact: true }))
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: 'Add task to To do' }))
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Add task to To do' }),
+    'Another alpha task{Enter}',
+  )
+  await waitFor(() => expect(createdInputs).toHaveLength(1))
+  expect(createdInputs[0]).toMatchObject({
+    title: 'Another alpha task',
+    folder: 'alpha',
+    status: 'todo',
+  })
 })
 
 test('the board has a column per status, and a card in each task’s column', () => {
@@ -311,6 +432,36 @@ test('stats count progress by status and list recent activity', async () => {
   expect(screen.getByRole('button', { name: 'Ship it' })).toBeInTheDocument()
 })
 
+test.each([
+  { platform: 'mac', modifier: { metaKey: true } },
+  { platform: 'linux', modifier: { ctrlKey: true } },
+])(
+  '$platform shortcut opens the task dialog only in focused visible Planning',
+  ({ platform, modifier }) => {
+    document.documentElement.dataset.platform = platform
+    activity.mockResolvedValue([])
+    setup('board', { visible: true, focused: true })
+    fireEvent.keyDown(window, { key: 't', ...modifier })
+    expect(screen.getByRole('dialog', { name: 'New task' })).toBeInTheDocument()
+    delete document.documentElement.dataset.platform
+  },
+)
+
+test.each([
+  { platform: 'mac', modifier: { metaKey: true } },
+  { platform: 'linux', modifier: { ctrlKey: true } },
+])(
+  '$platform shortcut does not open outside focused visible Planning',
+  ({ platform, modifier }) => {
+    document.documentElement.dataset.platform = platform
+    activity.mockResolvedValue([])
+    setup('board', { visible: false, focused: false })
+    fireEvent.keyDown(window, { key: 't', ...modifier })
+    expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument()
+    delete document.documentElement.dataset.platform
+  },
+)
+
 test('an unfocused displayed split opens the task dialog without taking focus', async () => {
   activity.mockResolvedValue([])
   setup('board', { visible: true, focused: false })
@@ -329,6 +480,7 @@ test('an inline board draft survives sensor disposal and does not steal focus on
   await userEvent.type(draft, 'Unfinished draft')
   view.rerender(
     <Provider store={store}>
+      <ShortcutDispatcher />
       <input aria-label="Foreground input" />
       <PlanningView onOpenTask={() => {}} visible={false} focused={false} />
     </Provider>,
@@ -338,6 +490,7 @@ test('an inline board draft survives sensor disposal and does not steal focus on
   foreground.focus()
   view.rerender(
     <Provider store={store}>
+      <ShortcutDispatcher />
       <input aria-label="Foreground input" />
       <PlanningView onOpenTask={() => {}} visible focused={false} />
     </Provider>,
@@ -521,6 +674,7 @@ test('the board restores its scroll position when its retained tab returns', asy
 
   view.rerender(
     <Provider store={store}>
+      <ShortcutDispatcher />
       <input aria-label="Foreground input" />
       <PlanningView onOpenTask={() => {}} visible={false} focused={false} />
     </Provider>,
@@ -529,6 +683,7 @@ test('the board restores its scroll position when its retained tab returns', asy
 
   view.rerender(
     <Provider store={store}>
+      <ShortcutDispatcher />
       <input aria-label="Foreground input" />
       <PlanningView onOpenTask={() => {}} visible focused />
     </Provider>,

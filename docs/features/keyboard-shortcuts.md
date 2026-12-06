@@ -52,34 +52,34 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 
 ## Bindings
 
-| Group      | Action                        | Mac          | Windows / Linux           |
-| ---------- | ----------------------------- | ------------ | ------------------------- |
-| Navigation | Search                        | ⌘K           | Ctrl K                    |
-| Navigation | Toggle sidebar                | ⌘B           | Ctrl B                    |
-| Navigation | Show vault                    | ⇧⌘E          | Ctrl Shift E              |
-| Navigation | Show agents                   | ⇧⌘A          | Ctrl Shift A              |
-| Navigation | Agent sessions                | ⌘J           | Ctrl J                    |
-| Navigation | Open board                    | ⇧⌘B          | Ctrl Shift B              |
-| Tabs       | Next tab / previous tab       | ⌃Tab / ⌃⇧Tab | Ctrl Tab / Ctrl Shift Tab |
-| Tabs       | Go to tab 1 to 8, or the last | ⌘1 to ⌘9     | Ctrl 1 to Ctrl 9          |
-| Tabs       | Close tab                     | ⌘W (menu)    | Ctrl W (menu)             |
-| Tabs       | New tab                       | ⌘T           | Ctrl T                    |
-| Tabs       | Close all tabs                | ⌥⌘W          | Ctrl Alt W                |
-| Tabs       | Reopen closed tab             | ⇧⌘T          | Ctrl Shift T              |
-| Split view | Split view                    | ⌘\           | Ctrl \                    |
-| Split view | Separate split view           | ⇧⌘\          | Ctrl Shift \              |
-| Split view | Focus next / previous view    | ⌃⌥→ / ⌃⌥←    | Ctrl Alt → / ←            |
-| Panel      | Toggle terminal               | ⌃\`          | Ctrl \`                   |
-| Panel      | Show output                   | ⇧⌘U          | Ctrl Shift U              |
-| Files      | New document                  | ⌘N           | Ctrl N                    |
-| Files      | Open today’s note             | ⇧⌘D          | Ctrl Shift D              |
-| Files      | New agent session             | ⇧⌘N          | Ctrl Shift N              |
-| Files      | Rename selected file          | F2           | F2                        |
-| Files      | Collapse all folders          | ⌥⌘←          | Ctrl Alt ←                |
-| Files      | Copy absolute path            | ⌥⌘C          | Ctrl Alt C                |
-| Files      | Copy relative path            | ⌥⇧⌘C         | Ctrl Alt Shift C          |
-| Apps       | Open Mail / Open Calendar     | ⇧⌘M / ⇧⌘C    | Ctrl Shift M / C          |
-| Help       | Show keyboard shortcuts       | ? or ⌘/      | ? or Ctrl /               |
+| Group      | Action                                | Mac          | Windows / Linux           |
+| ---------- | ------------------------------------- | ------------ | ------------------------- |
+| Navigation | Search                                | ⌘K           | Ctrl K                    |
+| Navigation | Toggle sidebar                        | ⌘B           | Ctrl B                    |
+| Navigation | Show vault                            | ⇧⌘E          | Ctrl Shift E              |
+| Navigation | Show agents                           | ⇧⌘A          | Ctrl Shift A              |
+| Navigation | Agent sessions                        | ⌘J           | Ctrl J                    |
+| Navigation | Open board                            | ⇧⌘B          | Ctrl Shift B              |
+| Tabs       | Next tab / previous tab               | ⌃Tab / ⌃⇧Tab | Ctrl Tab / Ctrl Shift Tab |
+| Tabs       | Go to tab 1 to 8, or the last         | ⌘1 to ⌘9     | Ctrl 1 to Ctrl 9          |
+| Tabs       | Close tab                             | ⌘W (menu)    | Ctrl W (menu)             |
+| Tabs       | New tab; new task in focused Planning | ⌘T           | Ctrl T                    |
+| Tabs       | Close all tabs                        | ⌥⌘W          | Ctrl Alt W                |
+| Tabs       | Reopen closed tab                     | ⇧⌘T          | Ctrl Shift T              |
+| Split view | Split view                            | ⌘\           | Ctrl \                    |
+| Split view | Separate split view                   | ⇧⌘\          | Ctrl Shift \              |
+| Split view | Focus next / previous view            | ⌃⌥→ / ⌃⌥←    | Ctrl Alt → / ←            |
+| Panel      | Toggle terminal                       | ⌃\`          | Ctrl \`                   |
+| Panel      | Show output                           | ⇧⌘U          | Ctrl Shift U              |
+| Files      | New document                          | ⌘N           | Ctrl N                    |
+| Files      | Open today’s note                     | ⇧⌘D          | Ctrl Shift D              |
+| Files      | New agent session                     | ⇧⌘N          | Ctrl Shift N              |
+| Files      | Rename selected file                  | F2           | F2                        |
+| Files      | Collapse all folders                  | ⌥⌘←          | Ctrl Alt ←                |
+| Files      | Copy absolute path                    | ⌥⌘C          | Ctrl Alt C                |
+| Files      | Copy relative path                    | ⌥⇧⌘C         | Ctrl Alt Shift C          |
+| Apps       | Open Mail / Open Calendar             | ⇧⌘M / ⇧⌘C    | Ctrl Shift M / C          |
+| Help       | Show keyboard shortcuts               | ? or ⌘/      | ? or Ctrl /               |
 
 The document editor's own keys are not in the table: they need focus in a document and are the
 editor's to handle ([editor](editor.md)). ⌘F (Ctrl F) finds in the focused document, ⌘G / ⇧⌘G
@@ -116,11 +116,16 @@ screen.
   the terminal too (`inTerminal`) and before it (`capture`), so the agent never gets the Tab or the
   Escape. The list is most recently used first, so a quick ⌃Tab goes back to the tab you were
   just in. Run from the dialog it goes there at once.
+- **⌘T is contextual.** It creates a task when Planning is the focused visible view, and a New
+  tab otherwise (or a session on the Agents side). A retained, hidden or unfocused Planning view
+  does not take the key. It uses the same shortcut row and dispatcher, so modal and focused-widget
+  guards still apply.
 - **The tab keys act on the one strip** ([tabs and split view](tabs-panes.md)): the switcher
   and ⌘1–9 go over its entries (the switcher most recently used first, ⌘1–9 in strip order), a split counting as one; ⌥⌘W closes them all. **⌘W closes the
   view in front:** the focused member inside a split (a 2-split turns back into a tab), the tab
   otherwise. ⌘T opens a New tab at the strip's end, or while the sidebar is on Agents starts a
-  session in the default agent, as + does.
+  session in the default agent, as + does. Focused visible Planning handles it to open New task
+  instead.
 - **⌥-click opens beside.** ⌥-click (or ⌥↩) a document, a session, a search result or a link and
   it opens in split view beside what is in front, up to four views; the dialog lists it as a
   gesture under Split view.

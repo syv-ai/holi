@@ -83,6 +83,7 @@ function filterSummary(filter: PlanningFilter): string | null {
   const picked = [
     ...filter.priorities.map((p) => (p === 'none' ? 'No priority' : priorityName(p))),
     ...filter.people,
+    ...filter.projects.map((project) => project || 'No project'),
     ...filter.tags,
   ]
   if (picked.length === 0) return null
@@ -98,6 +99,7 @@ export function PlanningToolbar({
   onSortChange,
   people,
   tags,
+  projects,
   onNewTask,
   extra,
   columns,
@@ -111,6 +113,7 @@ export function PlanningToolbar({
   /** Everyone a task can be filtered by. */
   people: readonly string[]
   tags: readonly string[]
+  projects: readonly string[]
   onNewTask: () => void
   extra?: ReactNode
   /** The Board's columns to pick from: every status, and the ones shown. */
@@ -129,6 +132,7 @@ export function PlanningToolbar({
             onFilterChange={onFilterChange}
             people={people}
             tags={tags}
+            projects={projects}
           />
           <SortControl sort={sort} onSortChange={onSortChange} />
           {extra}
@@ -268,11 +272,13 @@ function FilterControl({
   onFilterChange,
   people,
   tags,
+  projects,
 }: {
   filter: PlanningFilter
   onFilterChange: (filter: PlanningFilter) => void
   people: readonly string[]
   tags: readonly string[]
+  projects: readonly string[]
 }) {
   const summary = filterSummary(filter)
   const priorities: { id: Priority | 'none'; name: string }[] = [
@@ -336,6 +342,29 @@ function FilterControl({
             </DropdownMenuGroup>
           </>
         ) : null}
+        {projects.length > 0 || filter.projects.includes('') ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Project</DropdownMenuLabel>
+              {[...new Set(['', ...projects, ...filter.projects])].map((project) => (
+                <DropdownMenuCheckboxItem
+                  key={project}
+                  checked={filter.projects.includes(project)}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={(checked) =>
+                    onFilterChange({
+                      ...filter,
+                      projects: toggled(filter.projects, project, checked === true),
+                    })
+                  }
+                >
+                  {project || 'No project'}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuGroup>
+          </>
+        ) : null}
         {tags.length > 0 ? (
           <>
             <DropdownMenuSeparator />
@@ -363,7 +392,9 @@ function FilterControl({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => onFilterChange({ ...filter, people: [], tags: [], priorities: [] })}
+              onClick={() =>
+                onFilterChange({ ...filter, people: [], projects: [], tags: [], priorities: [] })
+              }
             >
               Reset filters
             </DropdownMenuItem>
