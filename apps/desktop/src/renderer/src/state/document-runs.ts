@@ -72,6 +72,10 @@ export const documentRunsAtom = atom<Readonly<Record<string, AgentRun>>>({})
 /** Documents whose paths are being upgraded; new agent runs must wait. */
 export const documentUpgradesAtom = atom<ReadonlySet<string>>(new Set<string>())
 
+export function locksDocument(run: AgentRun | undefined): boolean {
+  return isRunLive(run) && run?.kind !== 'vault-app'
+}
+
 export function isRunLive(run: AgentRun | undefined): boolean {
   return (
     run !== undefined &&

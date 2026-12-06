@@ -7,6 +7,7 @@ import { runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { parseTabKey } from '@/state/tab-descriptor'
 import { snapshotAtom } from '@/state/vaults'
 
+import { CatchUpView } from '@/features/catch-up/catch-up-view'
 import { AppsView } from '@/features/apps/apps-view'
 import { VaultAppTab } from '@/features/apps/vault-app-tab'
 import { DocumentView } from '@/features/documents/document-view'
@@ -97,14 +98,7 @@ export function TabView({
     case 'settings':
       return <SettingsView navHidden={!settingsNavInSidebar} visible={visible} />
     case 'catch-up':
-      return (
-        <IconStackEmpty
-          icon={FileTextIcon}
-          title="Catch up"
-          description="Review changes to subscribed files."
-          action={{ label: 'Search', icon: SearchIcon, onClick: onOpenSearch }}
-        />
-      )
+      return <CatchUpView visible={visible} focused={focused} />
     case 'app': {
       const AppView = apps.find((app) => app.id === descriptor.id)?.render
       if (AppView === undefined) {

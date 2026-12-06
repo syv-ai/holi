@@ -16,9 +16,10 @@ const unreadByVaultAtom = atom<ReadonlyMap<string, UnreadSnapshot>>(new Map())
 const generationsAtom = atom<ReadonlyMap<string, number>>(new Map())
 const refreshSignalAtom = atom(0)
 export const unreadErrorAtom = atom<string | null>(null)
+const unreadLoadingAtom = atom(true)
 export const unreadReadyAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
-  return remote !== null && get(unreadByVaultAtom).has(remote)
+  return remote !== null && !get(unreadLoadingAtom) && get(unreadByVaultAtom).has(remote)
 })
 
 function invalidate(store: ReturnType<typeof createStore>, remote: string) {
@@ -75,6 +76,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
     const remote = store.get(activeRemoteAtom)
     if (remote !== null) invalidate(store, remote)
     requestToken += 1
+    store.set(unreadLoadingAtom, true)
     requested = true
     if (running) return
     running = true
@@ -95,6 +97,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             (store.get(generationsAtom).get(remoteAtStart) ?? 0) === token
           ) {
             store.set(putAtom, remoteAtStart, value)
+            store.set(unreadLoadingAtom, false)
             if (value.histories.some((entry) => !entry.complete))
               store.set(unreadErrorAtom, 'Some change history is unavailable.')
           }
@@ -106,6 +109,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             )
         }
       }
+      if (!stopped) store.set(unreadLoadingAtom, false)
       running = false
     })()
   }

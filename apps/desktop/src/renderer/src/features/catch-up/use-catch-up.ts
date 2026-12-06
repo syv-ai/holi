@@ -1,102 +1,122 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAtomValue, useStore } from 'jotai'
 import { trpc } from '@/lib/trpc'
-import { activeRemoteAtom, activeRemoteRevisionValueAtom, historyEpochsAtom } from '@/state/vaults'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 import { sessionAtom } from '@/state/session'
 import { subscriptionEpochAtom } from '@/state/subscriptions'
-import { documentRunsAtom, isRunLive } from '@/state/document-runs'
+import { documentRunsAtom, locksDocument } from '@/state/document-runs'
 import { invalidateUnread, unreadAtom, unreadErrorAtom, unreadReadyAtom } from '@/state/unread'
 
 type Review = {
   path: string
   priorSeen: string | null
-  revision: string | null
-  before: string | null
+  revision: string
+  before: string
   after: string
-  source: 'known' | 'unknown'
   receipt: string
 }
-
-type ReviewResult =
+type Result =
   | { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'unavailable'; message: string }
+  | { kind: 'error' | 'unavailable'; message: string }
   | { kind: 'ready'; review: Review }
-  | { kind: 'locked' }
 
-type QueueItem = { path: string; result: ReviewResult }
+type Journey = { context: object; paths: string[]; selected: number; results: Map<string, Result> }
 
-export type CatchUp = {
-  queue: readonly QueueItem[]
-  current: QueueItem | null
-  index: number
-  total: number
-  remaining: number
-  previous(): void
-  next(): void
-  reviewRemaining(): void
-  retry(): void
-  displayed(): void
-  unreadError: string | null
-}
-
-export function useCatchUp({ visible, focused }: { visible: boolean; focused: boolean }): CatchUp {
+export function useCatchUp({ visible, focused }: { visible: boolean; focused: boolean }) {
   const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
-  const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
-  const subscriptionEpoch = useAtomValue(subscriptionEpochAtom)
-  const historyEpochs = useAtomValue(historyEpochsAtom)
+  const revision = useAtomValue(activeRemoteRevisionValueAtom)
+  const subscription = useAtomValue(subscriptionEpochAtom)
   const session = useAtomValue(sessionAtom)
   const unread = useAtomValue(unreadAtom)
   const ready = useAtomValue(unreadReadyAtom)
   const unreadError = useAtomValue(unreadErrorAtom)
   const runs = useAtomValue(documentRunsAtom)
-  const [paths, setPaths] = useState<string[]>([])
-  const [selected, setSelected] = useState(0)
-  const [results, setResults] = useState<ReadonlyMap<string, ReviewResult>>(new Map())
-  const [attempt, setAttempt] = useState(0)
-  const generation = useRef(0)
-  const frozen = useRef(new Map<string, Review>())
-  const initializedRemote = useRef<string | null>(null)
-  const orderedUnread = useMemo(() => [...unread].sort(), [unread])
+  const contextRef = useRef({ remote, revision, subscription, session, token: {} })
+  const saved = contextRef.current
+  if (
+    saved.remote !== remote ||
+    saved.revision !== revision ||
+    saved.subscription !== subscription ||
+    saved.session !== session
+  )
+    contextRef.current = { remote, revision, subscription, session, token: {} }
+  const context = contextRef.current.token
+  const [journey, setJourney] = useState<Journey | null>(null)
+  const currentJourney = journey?.context === context ? journey : null
+  const path = currentJourney?.paths[currentJourney.selected] ?? null
+  const result = path === null ? null : (currentJourney?.results.get(path) ?? null)
+  const locked = path !== null && locksDocument(runs[path])
+  const active = visible && focused && remote !== null && session != null && !locked
+  const epoch = useRef(0)
+  const live = useRef(false)
+  const attempted = useRef(new Set<string>())
+  const [retry, setRetry] = useState(0)
+
+  useLayoutEffect(() => {
+    live.current = active
+    epoch.current += 1
+    return () => {
+      live.current = false
+      epoch.current += 1
+    }
+  }, [active, path, context])
+
+  const reset = useCallback(() => {
+    if (!ready || unreadError !== null) {
+      if (remote !== null) invalidateUnread(store, remote)
+      return
+    }
+    epoch.current += 1
+    setJourney({ context, paths: [...unread].sort(), selected: 0, results: new Map() })
+    setRetry((value) => value + 1)
+  }, [context, ready, unreadError, unread, remote, store])
 
   useEffect(() => {
-    if (!ready || remote === null || initializedRemote.current === remote) return
-    initializedRemote.current = remote
-    setPaths(orderedUnread)
-    setSelected(0)
-    setResults(new Map())
-    frozen.current = new Map()
-  }, [ready, remote, orderedUnread])
+    if (currentJourney === null && ready && unreadError === null && remote !== null)
+      setJourney({ context, paths: [...unread].sort(), selected: 0, results: new Map() })
+  }, [context, currentJourney, ready, unreadError, unread, remote])
 
-  const path = paths[selected] ?? null
-  const active = visible && focused && remote !== null && session != null
-  const locked = path !== null && isRunLive(runs[path]) && runs[path]?.kind !== 'vault-app'
-
-  useEffect(() => {
-    const request = ++generation.current
-    if (!active || path === null || locked || frozen.current.has(path)) return
-    const historyEpoch = historyEpochs.all + (historyEpochs.byPath[path] ?? 0)
-    const valid = () =>
-      generation.current === request &&
+  const current = useCallback(
+    (capturedEpoch: number, capturedPath: string) =>
+      live.current &&
+      epoch.current === capturedEpoch &&
+      contextRef.current.token === context &&
       store.get(activeRemoteAtom) === remote &&
-      store.get(activeRemoteRevisionValueAtom) === remoteRevision &&
-      store.get(subscriptionEpochAtom) === subscriptionEpoch &&
+      store.get(activeRemoteRevisionValueAtom) === revision &&
+      store.get(subscriptionEpochAtom) === subscription &&
       store.get(sessionAtom) === session &&
-      store.get(historyEpochsAtom).all + (store.get(historyEpochsAtom).byPath[path] ?? 0) ===
-        historyEpoch
-    setResults((current) => new Map(current).set(path, { kind: 'loading' }))
+      !locksDocument(store.get(documentRunsAtom)[capturedPath]),
+    [context, remote, revision, subscription, session, store],
+  )
+
+  const put = useCallback(
+    (target: string, value: Result) => {
+      setJourney((previous) =>
+        previous?.context === context
+          ? { ...previous, results: new Map(previous.results).set(target, value) }
+          : previous,
+      )
+    },
+    [context],
+  )
+
+  const loaded = result?.kind === 'ready'
+  useEffect(() => {
+    if (!active || path === null || loaded) return
+    let cancelled = false
+    const capturedEpoch = epoch.current
+    const valid = () => !cancelled && current(capturedEpoch, path)
+    put(path, { kind: 'loading' })
     void (async () => {
       try {
         const captured = await trpc.subscriptions.readForDisplay.query({ remote: remote!, path })
         if (!valid()) return
         if (!captured.receipt || !captured.revision) {
-          setResults((current) =>
-            new Map(current).set(path, {
-              kind: 'unavailable',
-              message: 'A confirmed revision and display receipt are unavailable.',
-            }),
-          )
+          put(path, {
+            kind: 'unavailable',
+            message: 'This file has no confirmed committed display revision. Save it and retry.',
+          })
           return
         }
         const comparison = await trpc.history.compareRevisions.query({
@@ -106,118 +126,92 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
           after: captured.revision,
         })
         if (!valid()) return
-        if (comparison.kind !== 'text') {
-          setResults((current) =>
-            new Map(current).set(path, {
-              kind: 'unavailable',
-              message:
-                comparison.reason === 'missing'
-                  ? 'This note was deleted or renamed and cannot be reviewed here.'
-                  : 'The revision history is unavailable for this note.',
-            }),
-          )
-          return
+        if (comparison.kind === 'unavailable') {
+          put(path, {
+            kind: 'unavailable',
+            message:
+              comparison.reason === 'missing'
+                ? 'The file or one of its historical revisions is unavailable. It may have been deleted or renamed.'
+                : 'This history cannot be compared as text. No changes were marked read.',
+          })
+        } else if (comparison.after !== captured.text) {
+          put(path, {
+            kind: 'unavailable',
+            message:
+              'The displayed file does not match the captured revision. Retry to read it again.',
+          })
+        } else {
+          put(path, {
+            kind: 'ready',
+            review: {
+              path,
+              priorSeen: captured.priorSeen,
+              revision: captured.revision,
+              before: comparison.before,
+              after: comparison.after,
+              receipt: captured.receipt,
+            },
+          })
         }
-        if (comparison.after !== captured.text) {
-          setResults((current) =>
-            new Map(current).set(path, {
-              kind: 'unavailable',
-              message: 'The captured note does not match the confirmed revision.',
-            }),
-          )
-          return
-        }
-        const review: Review = {
-          path,
-          priorSeen: captured.priorSeen,
-          revision: captured.revision,
-          before: captured.priorSeen === null ? null : comparison.before,
-          after: comparison.after,
-          source: captured.priorSeen === null ? 'unknown' : 'known',
-          receipt: captured.receipt,
-        }
-        frozen.current.set(path, review)
-        setResults((current) => new Map(current).set(path, { kind: 'ready', review }))
       } catch (error) {
         if (valid())
-          setResults((current) =>
-            new Map(current).set(path, {
-              kind: 'error',
-              message: error instanceof Error ? error.message : 'Could not load this review.',
-            }),
-          )
+          put(path, {
+            kind: 'error',
+            message: error instanceof Error ? error.message : 'Could not load this review.',
+          })
       }
     })()
     return () => {
-      generation.current += 1
+      cancelled = true
     }
-  }, [
-    active,
-    path,
-    locked,
-    remote,
-    remoteRevision,
-    subscriptionEpoch,
-    session,
-    historyEpochs,
-    attempt,
-    store,
-  ])
+  }, [active, path, context, retry, current, put, remote, loaded])
 
-  const move = useCallback(
-    (amount: number) => {
-      setSelected((value) => Math.max(0, Math.min(paths.length - 1, value + amount)))
-    },
-    [paths.length],
-  )
-  const reviewRemaining = useCallback(() => {
-    setPaths(orderedUnread)
-    setSelected(0)
-    setResults(new Map())
-    frozen.current = new Map()
-    setAttempt((value) => value + 1)
-  }, [orderedUnread])
   const displayed = useCallback(() => {
-    if (!active || path === null) return
-    const current = results.get(path)
-    if (current?.kind !== 'ready' || locked) return
-    const review = current.review
+    if (!active || path === null || result?.kind !== 'ready') return
+    const capturedEpoch = epoch.current
+    const review = result.review
+    if (!current(capturedEpoch, path) || attempted.current.has(review.receipt)) return
+    attempted.current.add(review.receipt)
     void trpc.subscriptions.acknowledgeDisplay
       .mutate({ remote: remote!, path, receipt: review.receipt })
       .then(() => {
-        if (store.get(activeRemoteAtom) === remote) invalidateUnread(store, remote!)
+        if (current(capturedEpoch, path)) invalidateUnread(store, remote!)
       })
-      .catch(() => {
-        setResults((currentResults) =>
-          new Map(currentResults).set(path, {
+      .catch((error: unknown) => {
+        if (current(capturedEpoch, path))
+          put(path, {
             kind: 'error',
-            message: 'Could not mark this review as seen. Retry to reacquire proof.',
-          }),
-        )
+            message: error instanceof Error ? error.message : 'Could not mark this review as seen.',
+          })
       })
-  }, [active, path, results, locked, remote, store])
+  }, [active, path, result, current, remote, store, put])
 
-  const queue = paths.map((item) => ({
-    path: item,
-    result:
-      locked && item === path
-        ? { kind: 'locked' as const }
-        : (results.get(item) ?? { kind: 'loading' as const }),
-  }))
   return {
-    queue,
-    current: queue[selected] ?? null,
-    index: queue.length ? selected + 1 : 0,
-    total: queue.length,
-    remaining: queue.length - selected,
-    previous: () => move(-1),
-    next: () => move(1),
-    reviewRemaining,
+    path,
+    result,
+    locked,
+    loading: currentJourney === null && !ready && unreadError === null,
+    unreadError,
+    index: currentJourney === null ? 0 : currentJourney.selected + 1,
+    total: currentJourney?.paths.length ?? 0,
+    remaining: unread.size,
+    previous: () =>
+      setJourney((value) =>
+        value?.context === context
+          ? { ...value, selected: Math.max(0, value.selected - 1) }
+          : value,
+      ),
+    next: () =>
+      setJourney((value) =>
+        value?.context === context
+          ? { ...value, selected: Math.min(value.paths.length - 1, value.selected + 1) }
+          : value,
+      ),
+    reviewRemaining: reset,
     retry: () => {
-      if (path !== null) frozen.current.delete(path)
-      setAttempt((value) => value + 1)
+      if (path !== null) put(path, { kind: 'loading' })
+      setRetry((value) => value + 1)
     },
     displayed,
-    unreadError,
   }
 }
