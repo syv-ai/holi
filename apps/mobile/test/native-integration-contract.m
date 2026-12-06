@@ -7,26 +7,6 @@
 #import <dlfcn.h>
 #import <sys/stat.h>
 
-static dev_t protectedDevice;
-static ino_t protectedInode;
-static NSUInteger protectedReads;
-static void observeRead(int fd) {
-  struct stat st;
-  if (protectedInode && !fstat(fd,&st) && st.st_dev == protectedDevice && st.st_ino == protectedInode) protectedReads++;
-}
-static ssize_t observedRead(int fd, void *bytes, size_t count) {
-  observeRead(fd);
-  return ((ssize_t (*)(int,void *,size_t))dlsym(RTLD_NEXT,"read"))(fd,bytes,count);
-}
-static ssize_t observedPread(int fd, void *bytes, size_t count, off_t offset) {
-  observeRead(fd);
-  return ((ssize_t (*)(int,void *,size_t,off_t))dlsym(RTLD_NEXT,"pread"))(fd,bytes,count,offset);
-}
-__attribute__((used,section("__DATA,__interpose"))) static const struct { const void *replacement; const void *original; } readObservers[] = {
-  {(const void *)observedRead,(const void *)read},
-  {(const void *)observedPread,(const void *)pread}
-};
-
 static volatile sig_atomic_t released = 0;
 static void releaseCheckpoint(int signalNumber) { (void)signalNumber; released = 1; }
 
@@ -55,10 +35,14 @@ int main(int argc, char **argv) {
             ![@[@"interrupt", @"hold"] containsObject:observer[@"mode"]]) return 2;
       }
     }
+    size_t (*observedReads)(void) = NULL;
     if (options[@"protectedPath"]) {
+      void (*observeReads)(dev_t, ino_t) = dlsym(RTLD_DEFAULT, "holiObserveReads");
+      observedReads = dlsym(RTLD_DEFAULT, "holiObservedReads");
+      if (!observeReads || !observedReads) return 2;
       struct stat st;
       if (lstat([options[@"protectedPath"] fileSystemRepresentation],&st)) return 2;
-      protectedDevice = st.st_dev; protectedInode = st.st_ino;
+      observeReads(st.st_dev, st.st_ino);
     }
     struct sigaction releaseAction = {0};
     releaseAction.sa_handler = releaseCheckpoint;
@@ -172,7 +156,7 @@ int main(int argc, char **argv) {
           @"recoveryNeeded":error.userInfo[@"recoveryNeeded"] ?: @NO
         } : NSNull.null
       } mutableCopy];
-      if (options[@"protectedPath"]) output[@"protectedReads"] = @(protectedReads);
+      if (options[@"protectedPath"]) output[@"protectedReads"] = @(observedReads());
       NSData *bytes = [NSJSONSerialization dataWithJSONObject:output options:NSJSONWritingSortedKeys error:nil];
       puts([[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding].UTF8String);
       return 0;
