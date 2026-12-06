@@ -243,3 +243,63 @@ test('acknowledgement failure Retry reacquires rather than replaying proof', asy
     }),
   )
 })
+
+test('a delayed acknowledgement failure survives navigation until explicit Retry', async () => {
+  paths = ['a.md', 'b.md']
+  let reject!: (error: Error) => void
+  api.acknowledge.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, fail) => {
+        reject = fail
+      }),
+  )
+  const { user, store } = setup()
+  await displayedText('a.md')
+  await user.click(screen.getByRole('button', { name: 'Next file' }))
+  await displayedText('b.md')
+  await act(async () => reject(new Error('Delayed receipt failure')))
+  await user.click(screen.getByRole('button', { name: 'Previous file' }))
+  expect(await screen.findByText('Delayed receipt failure')).toBeVisible()
+  expect(store.get(unreadAtom).has('a.md')).toBe(true)
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await displayedText('a.md')
+  await waitFor(() => expect(store.get(unreadAtom).has('a.md')).toBe(false))
+})
+
+test('a successful delayed acknowledgement refreshes unread while its file is hidden', async () => {
+  paths = ['a.md']
+  let finish!: () => void
+  api.acknowledge.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => {
+          paths = []
+          resolve({ seen: B, previous: A })
+        }
+      }),
+  )
+  const { view, show, store } = setup()
+  await displayedText('a.md')
+  view.rerender(show(false))
+  await act(async () => finish())
+  await waitFor(() => expect(store.get(unreadAtom).size).toBe(0))
+  view.rerender(show())
+  await displayedText('a.md')
+})
+
+test('unavailable results survive focus and navigation until explicit Retry', async () => {
+  paths = ['a.md', 'b.md']
+  api.compare.mockResolvedValueOnce({ kind: 'unavailable', reason: 'missing' })
+  const { view, show, user } = setup()
+  expect(await screen.findByText('Comparison unavailable')).toBeVisible()
+  view.rerender(show(true, false))
+  view.rerender(show())
+  expect(screen.getByText('Comparison unavailable')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Next file' }))
+  await displayedText('b.md')
+  await user.click(screen.getByRole('button', { name: 'Previous file' }))
+  expect(screen.getByText('Comparison unavailable')).toBeVisible()
+  expect(api.acknowledge).not.toHaveBeenCalledWith(expect.objectContaining({ path: 'a.md' }))
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await displayedText('a.md')
+})

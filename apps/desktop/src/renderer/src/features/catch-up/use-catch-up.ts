@@ -49,6 +49,13 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
   const result = path === null ? null : (currentJourney?.results.get(path) ?? null)
   const locked = path !== null && locksDocument(runs[path])
   const active = visible && focused && remote !== null && session != null && !locked
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const epoch = useRef(0)
   const live = useRef(false)
   const attempted = useRef(new Set<string>())
@@ -74,6 +81,17 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
     if (currentJourney === null && ready && unreadError === null && remote !== null)
       setJourney({ context, paths: [...unread].sort(), selected: 0, results: new Map() })
   }, [context, currentJourney, ready, unreadError, unread, remote])
+
+  const ownsJourney = useCallback(
+    () =>
+      mounted.current &&
+      contextRef.current.token === context &&
+      store.get(activeRemoteAtom) === remote &&
+      store.get(activeRemoteRevisionValueAtom) === revision &&
+      store.get(subscriptionEpochAtom) === subscription &&
+      store.get(sessionAtom) === session,
+    [context, remote, revision, subscription, session, store],
+  )
 
   const current = useCallback(
     (capturedEpoch: number, capturedPath: string) =>
@@ -102,7 +120,9 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
   const resultsRef = useRef(currentJourney?.results)
   resultsRef.current = currentJourney?.results
   useEffect(() => {
-    if (!active || path === null || resultsRef.current?.get(path)?.kind === 'ready') return
+    if (!active || path === null) return
+    const existing = resultsRef.current?.get(path)
+    if (existing !== undefined && existing.kind !== 'loading') return
     let cancelled = false
     const capturedEpoch = epoch.current
     const valid = () => !cancelled && current(capturedEpoch, path)
@@ -174,16 +194,29 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
     void trpc.subscriptions.acknowledgeDisplay
       .mutate({ remote: remote!, path, receipt: review.receipt })
       .then(() => {
-        if (current(capturedEpoch, path)) invalidateUnread(store, remote!)
+        if (ownsJourney()) invalidateUnread(store, remote!)
       })
       .catch((error: unknown) => {
-        if (current(capturedEpoch, path))
-          put(path, {
-            kind: 'error',
-            message: error instanceof Error ? error.message : 'Could not mark this review as seen.',
-          })
+        if (!ownsJourney()) return
+        setJourney((previous) => {
+          const captured = previous?.results.get(path)
+          if (
+            previous?.context !== context ||
+            captured?.kind !== 'ready' ||
+            captured.review.receipt !== review.receipt
+          )
+            return previous
+          return {
+            ...previous,
+            results: new Map(previous.results).set(path, {
+              kind: 'error',
+              message:
+                error instanceof Error ? error.message : 'Could not mark this review as seen.',
+            }),
+          }
+        })
       })
-  }, [active, path, result, current, remote, store, put])
+  }, [active, path, result, current, remote, store, ownsJourney, context])
 
   return {
     path,
