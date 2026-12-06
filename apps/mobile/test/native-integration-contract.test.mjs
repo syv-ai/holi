@@ -600,6 +600,52 @@ test.skipIf(!enabled)('divergent recovery refuses to replace newer edits', async
   assert.equal(await readFile(join(root, 'incoming.md'), 'utf8'), 'newer work\n')
 })
 
+test.skipIf(!enabled)(
+  'rename/rename divergence refuses instead of duplicating a document',
+  async () => {
+    const { root, local } = await divergedFixture('merge-rename-conflict', {}, {})
+    const ancestor = git(root, 'rev-parse', local + '^')
+    const ours = treeCommit(
+      root,
+      ancestor,
+      { 'ours.md': { bytes: Buffer.from('first\nsecond\nthird\n') } },
+      'local rename',
+    )
+    const theirs = treeCommit(
+      root,
+      ancestor,
+      { 'theirs.md': { bytes: Buffer.from('first\nsecond\nthird\n') } },
+      'incoming rename',
+    )
+    git(root, 'update-ref', '-m', 'local rename', 'refs/heads/main', ours)
+    git(root, 'reset', '--hard', ours)
+    git(root, 'update-ref', 'refs/remotes/origin/main', theirs)
+    const result = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(result.result, null)
+    assert.notEqual(result.error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.equal(git(root, 'status', '--porcelain'), '')
+    assert.equal(await readFile(join(root, 'ours.md'), 'utf8'), 'first\nsecond\nthird\n')
+    await assert.rejects(lstat(join(root, 'theirs.md')), { code: 'ENOENT' })
+  },
+)
+
+test.skipIf(!enabled)('text integration never opens configured external attributes', async () => {
+  const { root } = await divergedFixture(
+    'merge-external-attributes',
+    { 'note.md': { bytes: Buffer.from('incoming\nsecond\nthird\n') } },
+    { 'note.md': { bytes: Buffer.from('first\nsecond\nlocal\n') } },
+  )
+  const external = join(base, 'attributes-pipe')
+  execFileSync('mkfifo', [external])
+  git(root, 'config', 'core.attributesfile', external)
+  const result = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+  assert.equal(result.error, null)
+  assert.equal(result.result.outcome, 'merged')
+  assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'incoming\nsecond\nlocal\n')
+  await rm(external)
+})
+
 test.skipIf(!enabled)('real coordinator integrates and reports no pending recovery', async () => {
   const { root, tip } = await fixture('complete')
   const result = invoke(root, 'integrate')

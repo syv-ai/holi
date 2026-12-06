@@ -4,7 +4,7 @@ import { constants, mkdir, open, rename, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const IOS_ACCEPTANCE_LAUNCH_LIMIT = 31
+const IOS_ACCEPTANCE_LAUNCH_LIMIT = 32
 const MAX_MESSAGE_BYTES = 256 * 1024
 const MAX_CREDENTIAL_BYTES = 16 * 1024
 const CASE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/

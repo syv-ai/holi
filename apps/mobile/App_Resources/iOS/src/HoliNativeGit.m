@@ -1061,8 +1061,8 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
       !HNGVerifyCommitTree(repo, plan[@"targetOid"], plan[@"incomingEntries"], error) ||
       !HNGVerifyCommitTree(repo, plan[@"baseOid"], plan[@"baseEntries"], error))) rc = GIT_EINVALIDSPEC;
   git_merge_options options = GIT_MERGE_OPTIONS_INIT;
-  options.flags = GIT_MERGE_FAIL_ON_CONFLICT | GIT_MERGE_NO_RECURSIVE;
-  options.default_driver = "text";
+  options.flags |= GIT_MERGE_FAIL_ON_CONFLICT | GIT_MERGE_NO_RECURSIVE;
+  options.default_driver = "holi-isolated-text";
   if (rc == 0) rc = git_merge_trees(&merged, repo, baseTree, oursTree, incomingTree, &options);
   if (rc == 0 && git_index_has_conflicts(merged)) rc = GIT_ECONFLICT;
   if (rc == 0) rc = git_index_write_tree_to(&treeOid, merged, repo);

@@ -756,7 +756,7 @@ export async function runManagedIOSScenarios({
       ['Alias.md', 'case alias\n'],
       ['alias.md', 'case alias\n'],
       ['Café.md', 'unicode alias\n'],
-      ['Cafe\\u0301.md', 'unicode alias\n'],
+      ['Cafe\u0301.md', 'unicode alias\n'],
     ])
 
     await fixture.git(refusalTarget.root, 'config', 'user.name', 'Holi fixture')
