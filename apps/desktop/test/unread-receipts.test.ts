@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { createSeenRevisions } from '../src/main/vault/subscriptions'
-import { createUnreadReceipts } from '../src/main/vault/unread-receipts'
+import { createUnreadReceipts } from '../src/main/vault/unread'
 import {
   cleanupFixtures,
   commitFile,
