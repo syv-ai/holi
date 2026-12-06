@@ -40,7 +40,11 @@ export function EditorPage() {
         <SettingsRowsLoading rows={5} label="Reading the settings" />
       ) : (
         <>
-          <SettingsFieldRow title={FONTS.title} description={FONTS.description}>
+          <SettingsFieldRow
+            settingKey="editorFont"
+            title={FONTS.title}
+            description={FONTS.description}
+          >
             <Segmented
               label={FONTS.title}
               value={resolved.editorFont}
@@ -48,7 +52,11 @@ export function EditorPage() {
               onChange={(font) => void write('editorFont', font)}
             />
           </SettingsFieldRow>
-          <SettingsFieldRow title={PROPERTIES.title} description={PROPERTIES.description}>
+          <SettingsFieldRow
+            settingKey="propertiesLayout"
+            title={PROPERTIES.title}
+            description={PROPERTIES.description}
+          >
             <Segmented
               label={PROPERTIES.title}
               value={resolved.propertiesLayout}
@@ -56,7 +64,11 @@ export function EditorPage() {
               onChange={(layout) => void write('propertiesLayout', layout)}
             />
           </SettingsFieldRow>
-          <SettingsFieldRow title={TABLES.title} description={TABLES.description}>
+          <SettingsFieldRow
+            settingKey="tableStyle"
+            title={TABLES.title}
+            description={TABLES.description}
+          >
             <Segmented
               label={TABLES.title}
               value={resolved.tableStyle}
@@ -65,6 +77,7 @@ export function EditorPage() {
             />
           </SettingsFieldRow>
           <SettingsFieldRow
+            settingKey="dailyNotes"
             title="Keep a daily note"
             description="A fresh note each morning, with yesterday's filed away. In a shared vault everyone writes the same one."
             htmlFor="settings-daily-notes"
@@ -76,8 +89,9 @@ export function EditorPage() {
             />
           </SettingsFieldRow>
           <SettingsFieldRow
+            settingKey="spaceAsksAgent"
             title="Space asks the agent"
-            description="Space on an empty line starts an ask for the agent, with the note as context. On this machine only."
+            description="Space on an empty line starts an ask for the agent, with the note as context."
             htmlFor="settings-space-asks"
           >
             <Switch

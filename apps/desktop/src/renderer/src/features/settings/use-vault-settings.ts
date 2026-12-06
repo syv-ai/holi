@@ -1,31 +1,18 @@
-/**
- * The settings pages' read and write of the open vault's settings files.
- *
- * **On the cache, not on local state** (`vaultSettingsAtom`): only one page
- * is mounted at a time, and a local copy would be re-read on every nav click.
- * The write is `settings.write`, the onboarding ritual's writer too, so a
- * value the page sends meets the same validator a teammate's committed file
- * does. Optimistic, because a control that lags its click reads as broken;
- * the forced re-read after it is what makes it true.
- *
- * **Which file is the setting's own answer** (`target` in `VAULT_SETTINGS`),
- * never the caller's: an override of how Holi looks or behaves for you goes
- * to the local file, the vault's content and sync settings to the committed
- * one (docs/features/settings.md).
- */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useContext, useEffect } from 'react'
 import { toast } from 'sonner'
 import {
   VAULT_SETTING_DESCRIPTORS,
+  resolveAppSettings,
   type ResolvedVaultSettings,
   type SettingTarget,
   type VaultSettingKey,
 } from '@holi/shared'
 
 import { trpc } from '@/lib/trpc'
-import { activeVaultSettingsAtom, loadVaultSettingsAtom, vaultSettingsAtom } from '@/state/settings'
+import { activeVaultSettingsAtom, loadVaultSettingsAtom } from '@/state/settings'
 import { activeRemoteAtom } from '@/state/vaults'
+import { SettingsLayerContext } from './settings-layer-context'
 
 /** Write one setting to its own file, or to `target` for a setting either
  *  file answers apart (a front page: yours, or the vault's). */
@@ -48,7 +35,28 @@ export function useVaultSettings(): {
     load().catch((error: unknown) => console.warn('[settings] read failed:', error))
   }, [load, remote])
 
-  return { resolved, write: useSettingsWrite() }
+  const target = useContext(SettingsLayerContext)
+  const write = useSettingsWrite()
+  const layers = resolved?.appSettingsLayers
+  const selected =
+    resolved === null || target === null || layers === undefined
+      ? resolved
+      : {
+          ...resolved,
+          ...(target === 'local'
+            ? resolved
+            : resolveAppSettings(JSON.stringify(layers.committed), null)),
+          frontPage: resolved.frontPage,
+          warnings: resolved.warnings,
+        }
+  return {
+    resolved: selected,
+    write: useCallback<SettingsWrite>(
+      (key, value, to) =>
+        write(key, value, to ?? (key === 'plugins' ? undefined : (target ?? undefined))),
+      [write, target],
+    ),
+  }
 }
 
 /** The write alone, for a control outside the settings pages (the document
@@ -57,7 +65,6 @@ export function useVaultSettings(): {
 export function useSettingsWrite(): SettingsWrite {
   const remote = useAtomValue(activeRemoteAtom)
   const resolved = useAtomValue(activeVaultSettingsAtom)
-  const setCached = useSetAtom(vaultSettingsAtom)
   const load = useSetAtom(loadVaultSettingsAtom)
 
   return useCallback<SettingsWrite>(
@@ -65,18 +72,6 @@ export function useSettingsWrite(): SettingsWrite {
       if (remote === null || resolved === null) return
       const descriptor = VAULT_SETTING_DESCRIPTORS.find((d) => d.key === key)
       const target = to ?? descriptor?.target ?? 'committed'
-      // The plugins row answers for the vault's half of its resolved value,
-      // a view's write for its own file's half.
-      const optimistic =
-        key === 'plugins'
-          ? { ...resolved.plugins, vault: value as Record<string, boolean> }
-          : descriptor?.control.kind === 'view'
-            ? {
-                ...(resolved[key as keyof ResolvedVaultSettings] as object),
-                [target === 'local' ? 'user' : 'vault']: value,
-              }
-            : value
-      setCached({ remote, settings: { ...resolved, [key]: optimistic } })
       const patch = JSON.stringify({ [key]: value })
       try {
         const result = await trpc.settings.write.mutate({
@@ -96,6 +91,6 @@ export function useSettingsWrite(): SettingsWrite {
       }
       await load({ force: true }).catch(() => undefined)
     },
-    [remote, resolved, setCached, load],
+    [remote, resolved, load],
   )
 }

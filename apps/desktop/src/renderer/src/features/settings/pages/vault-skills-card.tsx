@@ -87,8 +87,9 @@ export function VaultSkillsCard() {
         </SettingsFieldRow>
       ) : null}
       <SettingsFieldRow
+        settingKey="autoUpdateSkills"
         title="Update skills automatically"
-        description="Bring a new release's skills in when the vault opens, after it has synced. Saved in the vault, so it is the whole team's answer."
+        description="Bring a new release's skills in when the vault opens, after it has synced. Choose the vault default or override it on this machine."
         htmlFor="settings-auto-skills"
       >
         <Switch

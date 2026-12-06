@@ -8,6 +8,7 @@
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { VAULT_SETTINGS, type VaultSettingKey } from '@holi/shared'
+import { SettingOrigin } from './setting-origin'
 
 import { cn } from '@/lib/cn'
 import { IconTile } from '@/components/ui/icon-tile'
@@ -72,7 +73,11 @@ export function SettingsFieldRow({
   titleAddon,
   mark,
   align = 'center',
+  settingKey,
+  flag,
 }: {
+  settingKey?: VaultSettingKey
+  flag?: string
   title: ReactNode
   description?: ReactNode
   /** The control's id, when it is one control a label can name. */
@@ -113,7 +118,10 @@ export function SettingsFieldRow({
         ) : (
           text
         )}
-        <FieldContent className="w-full min-w-0 md:items-end">{children}</FieldContent>
+        <FieldContent className="w-full min-w-0 md:items-end">
+          {children}
+          {settingKey === undefined ? null : <SettingOrigin settingKey={settingKey} flag={flag} />}
+        </FieldContent>
       </div>
     </Field>
   )

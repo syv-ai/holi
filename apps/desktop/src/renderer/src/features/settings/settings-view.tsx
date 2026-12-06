@@ -6,6 +6,9 @@
  */
 import { useAtom, useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
+import type { SettingTarget } from '@holi/shared'
+import { SettingsLayerContext } from './settings-layer-context'
+import { Segmented } from './settings-kit'
 
 import {
   Select,
@@ -30,6 +33,7 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
   const Page = page.Component
   const scroller = useRef<HTMLDivElement>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [target, setTarget] = useState<SettingTarget>('local')
 
   useEffect(() => {
     if (!visible) setPickerOpen(false)
@@ -80,10 +84,36 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
               </Select>
             ) : null}
           </div>
+          {['general', 'editor', 'appearance', 'commits', 'updates'].includes(page.id) ? (
+            <div className="flex flex-col items-start gap-2">
+              <Segmented
+                label="Settings layer"
+                value={target}
+                onChange={setTarget}
+                choices={[
+                  { value: 'committed', label: 'Vault' },
+                  { value: 'local', label: 'Your overrides' },
+                ]}
+              />
+              <p className="type-label">
+                {target === 'committed'
+                  ? 'Editing app.yaml, shared with the vault. Your overrides still take precedence.'
+                  : 'Editing app.local.yaml on this machine. Reset an override to follow the vault again.'}
+              </p>
+            </div>
+          ) : null}
           {remote === null ? null : (
             // Keyed by page and vault: a page's local state never outlives either.
             <div key={`${page.id}:${remote}`} className="flex flex-col gap-8">
-              <Page remote={remote} visible={visible} plugin={page.plugin} nested={page.nested} />
+              <SettingsLayerContext.Provider
+                value={
+                  ['general', 'editor', 'appearance', 'commits', 'updates'].includes(page.id)
+                    ? target
+                    : null
+                }
+              >
+                <Page remote={remote} visible={visible} plugin={page.plugin} nested={page.nested} />
+              </SettingsLayerContext.Provider>
             </div>
           )}
         </div>

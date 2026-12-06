@@ -11,6 +11,7 @@ import {
   parseSettingsPatch,
   resolveColorMode,
   resolveAppSettings,
+  resolveVaultSettings,
   seedSettings,
   splitAnswersByTarget,
 } from '../src/vault-settings'
@@ -52,6 +53,52 @@ describe('VAULT_SETTING_DEFAULTS', () => {
       'relink',
       'shrink-images',
     ])
+  })
+})
+
+describe('resolved setting answers', () => {
+  it('accepts reset patches without accepting invalid replacements', () => {
+    expect(
+      parseSettingsPatch(
+        '{"dailyNotes":null,"hooks":{"relink":null},"editorFont":"bad"}',
+        CORE_TRANSFORMS,
+      ),
+    ).toEqual({
+      patch: { dailyNotes: null, hooks: { relink: null } },
+      warnings: ['refused "editorFont": "bad"'],
+    })
+  })
+  it('reports the default when an invalid local answer masks a valid vault value', () => {
+    const settings = resolveVaultSettings(
+      {
+        app: 'dailyNotes: false',
+        appLocal: 'dailyNotes: invalid',
+        plugins: null,
+        pluginsLocal: null,
+      },
+      [],
+    )
+    expect(settings.dailyNotes).toBe(true)
+    expect(settings.appSettingsLayers?.sources.dailyNotes).toBe('default')
+    expect(settings.appSettingsLayers?.local.dailyNotes).toBeUndefined()
+    expect(settings.appSettingsLayers?.present.local.dailyNotes).toBe(true)
+  })
+  it('exposes validated answers from both layers and effective sources', () => {
+    const result = resolveVaultSettings(
+      {
+        app: committed({ dailyNotes: false, editorFont: 'invalid' }),
+        appLocal: committed({ dailyNotes: true }),
+        plugins: null,
+        pluginsLocal: null,
+      },
+      [],
+    )
+    expect(result.dailyNotes).toBe(true)
+    expect(result.appSettingsLayers?.committed).toEqual({ dailyNotes: false })
+    expect(result.appSettingsLayers?.local).toEqual({ dailyNotes: true })
+    expect(result.appSettingsLayers?.sources.dailyNotes).toBe('local')
+    expect(result.appSettingsLayers?.sources.editorFont).toBe('default')
+    expect(result.appSettingsLayers?.committed.editorFont).toBeUndefined()
   })
 })
 
@@ -588,7 +635,9 @@ describe('the schema is the only declaration', () => {
         const file = committed({ [setting.key]: bad })
         const dropped = resolveAppSettings(file, null).warnings.length > 0
         const refused = parseSettingsPatch(file, CORE_TRANSFORMS).warnings.length > 0
-        expect(refused, `${setting.key} = ${JSON.stringify(bad)}`).toBe(dropped)
+        expect(refused, `${setting.key} = ${JSON.stringify(bad)}`).toBe(
+          bad === null ? false : dropped,
+        )
       }
     }
   })

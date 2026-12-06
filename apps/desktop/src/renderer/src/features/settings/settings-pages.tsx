@@ -120,7 +120,7 @@ const APP: SettingsGroup = {
       id: 'appearance',
       label: 'Appearance',
       icon: PaletteIcon,
-      description: 'Theme and transparency, on this machine only.',
+      description: 'Theme and transparency defaults, and your overrides.',
       Component: AppearancePage,
     },
     {

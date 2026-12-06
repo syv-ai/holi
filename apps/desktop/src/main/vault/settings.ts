@@ -99,15 +99,15 @@ async function mergeIntoNow(
   }
 
   // Per transform, so a patch answering one does not silently disable the rest.
-  if (patch.hooks !== undefined) {
+  if (patch.hooks !== undefined && patch.hooks !== null) {
     const before = existing.hooks
     const merged: Record<string, boolean> = {}
     for (const source of [before, patch.hooks]) {
       if (typeof source !== 'object' || source === null || Array.isArray(source)) continue
       for (const [name, value] of Object.entries(source as Record<string, unknown>)) {
-        if (isTransformName(name) && typeof value === 'boolean') {
-          merged[name] = value
-        }
+        if (!isTransformName(name)) continue
+        if (typeof value === 'boolean') merged[name] = value
+        else if (value === null) delete merged[name]
       }
     }
     next.hooks = merged
