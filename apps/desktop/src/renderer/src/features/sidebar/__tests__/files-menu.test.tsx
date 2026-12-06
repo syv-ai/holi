@@ -39,7 +39,12 @@ import { revealInFilesAtom } from '@/state/reveal-in-files'
 import { activateHostHint, discoverHostHintTargets } from '@/lib/host-hints'
 import { installHintLayout } from '@/test/host-hint-layout'
 import type { ConversationStart } from '@/state/plugin-types'
+import type { trpc } from '@/lib/trpc'
 
+type UnreadResponse = Awaited<ReturnType<typeof trpc.files.unread.query>>
+const unreadQuery = vi.hoisted(() =>
+  vi.fn(async (): Promise<UnreadResponse> => ({ paths: [], receipt: null, histories: [] })),
+)
 const deleteMany = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
 const createNote = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
 const createTask = vi.hoisted(() =>
@@ -102,7 +107,7 @@ const capRun = vi.hoisted(() =>
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     sync: { commitNow: { mutate: async () => undefined } },
-    files: { unread: { query: async () => [] } },
+    files: { unread: { query: unreadQuery } },
     notes: {
       deleteMany: { mutate: deleteMany },
       create: { mutate: createNote },
@@ -249,10 +254,15 @@ function mount({
 }
 
 test('unread files and closed folders expose their status to assistive technology', async () => {
+  unreadQuery.mockResolvedValue({
+    paths: ['kunder/brief.md'],
+    receipt: 'captured',
+    histories: [{ path: 'kunder/brief.md', complete: true, history: 'ok' }],
+  })
   const { store } = mount()
   const fake = installFakeHoli()
   const stop = subscribeToUnread(store)
-  fake.pushUnread('mara/notes', ['kunder/brief.md'])
+  await screen.findByRole('treeitem', { name: 'kunder, contains unread changes' })
 
   expect(
     await screen.findByRole('treeitem', {
@@ -268,6 +278,7 @@ test('unread files and closed folders expose their status to assistive technolog
 
   stop()
   fake.restore()
+  unreadQuery.mockReset().mockResolvedValue({ paths: [], receipt: null, histories: [] })
 })
 
 function installAgent(store: ReturnType<typeof createStore>, started: ConversationStart[]) {
