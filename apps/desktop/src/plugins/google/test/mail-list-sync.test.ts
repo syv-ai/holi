@@ -45,7 +45,7 @@ function rawThread(id: string, labels: string[][] = [INBOX]) {
 /** Wire-level adapter: list pages contain IDs only, metadata has message labels,
  * history is mailbox-wide, expired cursors and missing metadata are HTTP 404s.
  * Unexpected requests fail rather than quietly returning an empty mailbox. */
-function gmail(query = 'in:inbox') {
+function gmail(query = '') {
   const calls: URL[] = []
   const pages = new Map<string, { ids: string[]; next?: string }>()
   const threads = new Map<string, ReturnType<typeof rawThread>>()
@@ -89,6 +89,9 @@ function gmail(query = 'in:inbox') {
         return json({ threads: [] })
       }
       expect(q).toBe(query)
+      if (query === '' || query.startsWith('category:') || query === 'is:unread') {
+        expect(url.searchParams.getAll('labelIds')).toContain('INBOX')
+      }
       const token = url.searchParams.get('pageToken') ?? ''
       const page = pages.get(token)
       if (page === undefined) throw new Error(`unexpected mailbox page: ${token}`)
@@ -169,7 +172,7 @@ describe('loaded mail list synchronization with SQLite', () => {
 
   it('reconciles later-page archive, read and category changes without hydrating unchanged rows or scanning the mailbox', async () => {
     const options = { unread: true, category: 'primary' as const }
-    const server = gmail('in:inbox category:primary is:unread')
+    const server = gmail('category:primary is:unread')
     const later = ['archived', 'read', 'moved', 'split', 'surviving']
     server.pages.set('', { ids: ['head'], next: 'later' })
     server.pages.set('later', { ids: later })

@@ -65,7 +65,11 @@ static BOOL HGIWorkingPath(id path) {
   return YES;
 }
 static int HGIRoot(NSString *root, NSError **error) {
-  if (![root isKindOfClass:NSString.class] || !root.isAbsolutePath || ![root isEqual:root.stringByStandardizingPath]) { errno = EINVAL; HGIFailure(error,@"Invalid canonical root"); return -1; }
+  // Foundation abbreviates physical /private/var paths to /var; realpath and
+  // the retained journal use the physical spelling. Validate lexically here,
+  // then prove the root with the same component-by-component no-follow opens.
+  if (!HGIString(root) || !root.isAbsolutePath ||
+      ![root isEqual:[NSString pathWithComponents:root.pathComponents]]) { errno = EINVAL; HGIFailure(error,@"Invalid canonical root"); return -1; }
   int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   for (NSString *part in root.pathComponents) {
     if ([part isEqual:@"/"]) continue;
@@ -108,11 +112,6 @@ static id HGIRead(int parent, NSString *name, NSDictionary **identity, NSError *
   if (identity) *identity = HGIIdentity(after);
   return data;
 }
-static BOOL HGIWrite(int fd, NSData *data) {
-  const uint8_t *p = data.bytes; NSUInteger left = data.length;
-  while (left) { ssize_t n = write(fd,p,left); if (n < 0 && errno == EINTR) continue; if (n <= 0) return NO; p += n; left -= (NSUInteger)n; }
-  return fsync(fd) == 0;
-}
 static NSData *HGIJSON(id object, NSError **error) {
   return [NSJSONSerialization dataWithJSONObject:object options:NSJSONWritingSortedKeys error:error];
 }
@@ -123,8 +122,10 @@ static BOOL HGIExpectedIdentity(NSDictionary *expected, NSDictionary *actual) {
   return YES;
 }
 static NSDictionary *HGIAuthorizationPlan(NSDictionary *plan) {
-  return @{@"identity":plan[@"identity"], @"outcome":plan[@"outcome"], @"headOid":plan[@"headOid"], @"targetOid":plan[@"targetOid"],
-    @"oldEntries":plan[@"oldEntries"], @"newEntries":plan[@"newEntries"], @"requiredPaths":plan[@"requiredPaths"]};
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  for (NSString *key in @[@"identity",@"outcome",@"headOid",@"targetOid",@"oldEntries",@"newEntries",@"requiredPaths",@"incomingOid",@"baseOid",@"baseEntries",@"incomingEntries"])
+    if (plan[key]) result[key] = plan[key];
+  return result;
 }
 static NSArray *HGIAuthorize(NSDictionary *plan, HoliGitIntegrationAuthorizer authorize, NSError **error) {
   if (!authorize || ![plan isKindOfClass:NSDictionary.class] || ![plan[@"requiredPaths"] isKindOfClass:NSArray.class] ||
@@ -159,13 +160,17 @@ static BOOL HGIDurablePlan(id plan, NSDictionary *manifest) {
       ![plan[@"metadata"] isKindOfClass:NSArray.class] || ![plan[@"lockPaths"] isKindOfClass:NSArray.class] ||
       ![plan[@"publications"] isKindOfClass:NSArray.class]) return NO;
   NSDictionary *a = plan[@"authorization"], *identity = a[@"identity"];
-  if (![identity isKindOfClass:NSDictionary.class] || ![a[@"outcome"] isEqual:@"fast-forward"] ||
+  if (![identity isKindOfClass:NSDictionary.class] || (![a[@"outcome"] isEqual:@"fast-forward"] && ![a[@"outcome"] isEqual:@"merged"]) ||
       !HGIOid(a[@"headOid"]) || !HGIOid(a[@"targetOid"]) || [a[@"headOid"] isEqual:a[@"targetOid"]] ||
       ![a[@"requiredPaths"] isKindOfClass:NSArray.class] || ![a[@"oldEntries"] isKindOfClass:NSDictionary.class] ||
       ![a[@"newEntries"] isKindOfClass:NSDictionary.class]) return NO;
   for (NSString *key in @[@"remote",@"branch",@"nativeId"]) if (![identity[key] isEqual:manifest[key]]) return NO;
   NSMutableSet *required = [NSMutableSet set];
-  for (NSDictionary *inventory in @[a[@"oldEntries"],a[@"newEntries"]]) {
+  BOOL merged = [a[@"outcome"] isEqual:@"merged"];
+  if (merged && (!HGIOid(a[@"incomingOid"]) || !HGIOid(a[@"baseOid"]) ||
+      ![a[@"incomingEntries"] isKindOfClass:NSDictionary.class] || ![a[@"baseEntries"] isKindOfClass:NSDictionary.class])) return NO;
+  NSArray *inventories = merged ? @[a[@"oldEntries"],a[@"newEntries"],a[@"baseEntries"],a[@"incomingEntries"]] : @[a[@"oldEntries"],a[@"newEntries"]];
+  for (NSDictionary *inventory in inventories) {
     for (id path in inventory) {
       if (!HGIWorkingPath(path) || !HGIEntry(inventory[path]) || inventory[path] == NSNull.null) return NO;
       [required addObject:path];
@@ -282,7 +287,8 @@ static BOOL HGIArtifactRecords(NSDictionary *manifest) {
         ![record[@"dev"] isKindOfClass:NSString.class] || !HNGParseUnsigned(record[@"dev"], ULLONG_MAX, NULL) ||
         ![record[@"ino"] isKindOfClass:NSString.class] || !HNGParseUnsigned(record[@"ino"], ULLONG_MAX, NULL) ||
         ![record[@"size"] isKindOfClass:NSNumber.class] || !HNGParseUnsigned(record[@"size"], HGIMetadataLimit, &size) ||
-        ![record[@"sha256"] isKindOfClass:NSString.class] || [record[@"sha256"] length] != 64) return NO;
+        ![record[@"sha256"] isKindOfClass:NSString.class] || [record[@"sha256"] length] != 64 ||
+        (record[@"preclaimed"] && record[@"preclaimed"] != (__bridge id)kCFBooleanTrue)) return NO;
     [names addObject:[record[@"name"] lowercaseString]]; total += (NSUInteger)size;
   }
   return total <= 128 * 1024 * 1024;
@@ -442,14 +448,23 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
     NSString *part = parts[i]; prefix = prefix.length ? [prefix stringByAppendingFormat:@"/%@",part] : part;
     int child = openat(fd,part.fileSystemRepresentation,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (child < 0 && create && errno == ENOENT && !directories[prefix]) {
-      if (![self fenceParent:fd path:prefix directories:directories error:error] || mkdirat(fd,part.fileSystemRepresentation,0755) || fsync(fd)) { close(fd); HGIFailure(error,@"Cannot durably create metadata parent"); return -1; }
+      if (![self fenceParent:fd path:prefix directories:directories error:error]) { close(fd); return -1; }
+      NSString *directoryPath = prefix;
+      __block NSError *recordError = nil;
+      BOOL installed = [_journal stageOwned:part parent:fd mode:0755 bytes:nil record:^BOOL(struct stat st) {
+        NSMutableDictionary *c = [[self coordinator:&recordError] mutableCopy];
+        if (!c) return NO;
+        directories[directoryPath] = HGIIdentity(st);
+        c[@"directories"] = [directories copy];
+        return [self store:c error:&recordError];
+      } error:error];
+      if (!installed) { if (error && recordError) *error = recordError; close(fd); return -1; }
       child = openat(fd,part.fileSystemRepresentation,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     }
     struct stat st;
-    if (child < 0 || fstat(child,&st) || (directories[prefix] && !HGIMatches(st,directories[prefix])) || (!create && !directories[prefix])) {
+    if (child < 0 || fstat(child,&st) || !HGIMatches(st,directories[prefix])) {
       if (child >= 0) close(child); close(fd); HGIFailure(error,@"Metadata parent namespace changed"); return -1;
     }
-    if (create && !directories[prefix]) directories[prefix] = HGIIdentity(st);
     close(fd); fd = child;
   }
   if (fd < 0) HGIFailure(error,@"Cannot retain metadata parent");
@@ -495,11 +510,12 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
   // Refuse untracked obstructions before even creating ref/reflog directories.
   if (!HGIPreflightIntegrationFiles(_journal,plan[@"changes"],error)) return NO;
   NSMutableDictionary *directories = [prepared[@"capturedDirectories"] mutableCopy];
+  NSMutableDictionary *c = [@{@"directories":[directories copy],@"metadata":@{},@"locks":@{},@"publications":@{},@"phase":@"preparing"} mutableCopy];
+  if (![self store:c error:error]) return NO;
   for (NSString *path in plan[@"lockPaths"]) {
     int fd = [self parent:path create:YES directories:directories error:error]; if (fd < 0) return NO; close(fd);
   }
-  NSMutableDictionary *c = [@{@"directories":directories,@"metadata":@{},@"locks":@{},@"publications":@{},@"phase":@"preparing"} mutableCopy];
-  if (![self store:c error:error]) return NO;
+  c[@"directories"] = [directories copy];
   NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
   for (NSDictionary *guard in plan[@"metadata"]) {
     NSString *path = guard[@"path"]; NSDictionary *identity = nil;
@@ -516,24 +532,26 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
   NSUInteger number = 0;
   for (NSString *path in plan[@"lockPaths"]) {
     NSString *scratch = [NSString stringWithFormat:@"lock-%lu",(unsigned long)number++];
-    int fd = openat(_journal.transactionFD,scratch.fileSystemRepresentation,O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,0600);
-    struct stat s; BOOL ok = fd >= 0 && fstat(fd,&s) == 0 && fsync(fd) == 0;
-    if (fd >= 0) close(fd);
-    if (!ok || fsync(_journal.transactionFD)) return HGIFailure(error,@"Cannot durably reserve lock source");
-    locks[path] = @{@"scratch":scratch,@"identity":HGIIdentity(s)}; c[@"locks"] = [locks copy];
-    if (![self store:c error:error]) return NO;
+    __block NSError *recordError = nil;
+    BOOL installed = [_journal stageOwned:scratch parent:_journal.transactionFD mode:0600 bytes:NSData.data
+                                    record:^BOOL(struct stat st) {
+      locks[path] = @{@"scratch":scratch,@"identity":HGIIdentity(st)};
+      c[@"locks"] = [locks copy];
+      return [self store:c error:&recordError];
+    } error:error];
+    if (!installed) { if (error && recordError) *error = recordError; return NO; }
   }
   NSMutableDictionary *publications = [NSMutableDictionary dictionary];
   for (NSDictionary *publication in plan[@"publications"]) {
     NSData *bytes = [_journal readArtifactNamed:publication[@"newArtifact"] error:error]; if (!bytes) return NO;
-    int fd = openat(_journal.transactionFD,[publication[@"scratch"] fileSystemRepresentation],O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,0600);
-    struct stat s; BOOL ok = fd >= 0 && fstat(fd,&s) == 0;
-    if (ok) {
-      publications[publication[@"path"]] = @{@"sourceIdentity":HGIIdentity(s)}; c[@"publications"] = [publications copy];
-      ok = [self store:c error:error] && HGIWrite(fd,bytes);
-    }
-    if (fd >= 0) close(fd);
-    if (!ok || fsync(_journal.transactionFD)) return HGIFailure(error,@"Cannot durably prepare metadata publication source");
+    __block NSError *recordError = nil;
+    BOOL installed = [_journal stageOwned:publication[@"scratch"] parent:_journal.transactionFD mode:0600 bytes:bytes
+                                    record:^BOOL(struct stat st) {
+      publications[publication[@"path"]] = @{@"sourceIdentity":HGIIdentity(st)};
+      c[@"publications"] = [publications copy];
+      return [self store:c error:&recordError];
+    } error:error];
+    if (!installed) { if (error && recordError) *error = recordError; return NO; }
   }
   if (!HGIPreflightIntegrationFiles(_journal,plan[@"changes"],error)) return NO;
   // Reserve enough manifest space for file witnesses and all later coordinator
@@ -773,6 +791,29 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
 }
 @end
 
+static BOOL HGIVerifyMergedPublication(HoliNativeGit *native, NSString *root, NSDictionary *plan, NSError **error) {
+  if (![plan[@"outcome"] isEqual:@"merged"]) return YES;
+  HoliGitSnapshot *snapshot = nil;
+  git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error];
+  if (!repo) return NO;
+  git_oid target, head, incoming, base;
+  git_commit *commit = NULL;
+  int rc = git_oid_fromstr(&target, [plan[@"targetOid"] UTF8String]);
+  if (rc == 0) rc = git_oid_fromstr(&head, [plan[@"headOid"] UTF8String]);
+  if (rc == 0) rc = git_oid_fromstr(&incoming, [plan[@"incomingOid"] UTF8String]);
+  if (rc == 0) rc = git_merge_base(&base, repo, &head, &incoming);
+  if (rc == 0 && ![plan[@"baseOid"] isEqual:[NSString stringWithUTF8String:git_oid_tostr_s(&base)]]) rc = GIT_EINVALIDSPEC;
+  if (rc == 0) rc = git_commit_lookup(&commit, repo, &target);
+  BOOL ok = rc == 0 && git_commit_parentcount(commit) == 2 &&
+    git_oid_equal(git_commit_parent_id(commit, 0), &head) && git_oid_equal(git_commit_parent_id(commit, 1), &incoming) &&
+    HNGVerifyCommitTree(repo, plan[@"headOid"], plan[@"oldEntries"], error) &&
+    HNGVerifyCommitTree(repo, plan[@"incomingOid"], plan[@"incomingEntries"], error) &&
+    HNGVerifyCommitTree(repo, plan[@"baseOid"], plan[@"baseEntries"], error) &&
+    HNGVerifyCommitTree(repo, plan[@"targetOid"], plan[@"newEntries"], error);
+  git_commit_free(commit); git_repository_free(repo);
+  BOOL closed = [snapshot closeWithError:error];
+  return ok && closed ? YES : HGIFailure(error,@"Merged publication objects changed");
+}
 static BOOL HGISafeRecoveryRepository(HoliNativeGit *native, NSString *root, NSError **error) {
   HoliGitSnapshot *snapshot = nil;
   git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error]; if (!repo) return NO;
@@ -793,13 +834,13 @@ static NSArray *HGIUnfinished(NSArray *inventory) {
     if (![record[@"finalized"] boolValue] && ![record[@"reclamation"] boolValue]) [unfinished addObject:record];
   return unfinished;
 }
-static BOOL HGICompactCompleted(NSString *root, NSArray *inventory, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+static BOOL HGICompactCompleted(NSString *root, HoliGitMutationLease *lease, NSArray *inventory, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
   // Validate the whole namespace before any mutation, and serialize the fixed
   // slot's existing intent before transferring any legacy completed directory.
-  if (![HoliGitIntegrationJournal resumeReclamationAtRoot:root checkpoint:checkpoint error:error]) return NO;
+  if (![HoliGitIntegrationJournal resumeReclamationAtRoot:root lease:lease checkpoint:checkpoint error:error]) return NO;
   for (NSDictionary *record in inventory) {
     if (![record[@"finalized"] boolValue]) continue;
-    HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] error:error];
+    HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
     if (!journal) return NO;
     journal.checkpoint = checkpoint;
     NSDictionary *state = [journal readState:error];
@@ -814,13 +855,22 @@ static BOOL HGICompactCompleted(NSString *root, NSArray *inventory, HoliGitInteg
       return HGIFailure(error,@"New completed evidence appeared during reclamation");
   return YES;
 }
+static BOOL HGINoPendingCommit(NSString *root, NSError **error) {
+  NSDictionary *commit = [HoliGitIntegrationJournal commitInventoryAtRoot:root error:error];
+  return (commit && !commit.count) || HGIFailure(error,@"Recover the pending commit before integrating");
+}
 BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  BOOL absent = NO;
+  __attribute__((objc_precise_lifetime)) HoliGitMutationLease *lease =
+    [HoliGitMutationLease acquireAtRoot:root absent:&absent error:error];
+  if (absent) return YES;
+  if (!lease || !HGINoPendingCommit(root,error)) return HGIWrapFailure(error,nil);
   NSArray *inventory = HGITransactions(root,error); if (!inventory) return HGIWrapFailure(error,nil);
   NSArray *transactions = HGIUnfinished(inventory);
   // More than one unfinished transaction is not ordered by a timestamp/UUID.
   // Refuse competing histories rather than guess which one owns this checkout.
   if (transactions.count > 1) { HGIFailure(error,@"Multiple unfinished transactions need inspection"); return HGIWrapFailure(error,nil); }
-  if (!HGICompactCompleted(root,inventory,checkpoint,error)) return HGIWrapFailure(error,nil);
+  if (!HGICompactCompleted(root,lease,inventory,checkpoint,error)) return HGIWrapFailure(error,nil);
   // Re-inventory after compaction; no stale unfinished plan is adopted.
   NSArray *fresh = HGITransactions(root,error);
   if (!fresh || ![HGIUnfinished(fresh) isEqual:transactions]) {
@@ -829,8 +879,8 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
   for (NSDictionary *record in transactions) {
     NSDictionary *plan = record[@"manifest"][@"plan"];
     if (![plan[@"version"] isEqual:@1] || !HGIAuthorize(plan[@"authorization"],authorize,error)) return HGIWrapFailure(error,record[@"path"]);
-    if (!HGISafeRecoveryRepository(native,root,error)) return HGIWrapFailure(error,record[@"path"]);
-    HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] error:error];
+    if (!HGISafeRecoveryRepository(native,root,error) || !HGIVerifyMergedPublication(native,root,plan[@"authorization"],error)) return HGIWrapFailure(error,record[@"path"]);
+    HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
     if (!journal) return HGIWrapFailure(error,record[@"path"]);
     NSDictionary *state = [journal readState:error];
     if (!state || ![state[@"plan"] isEqual:plan]) { [journal close]; HGIFailure(error,@"Transaction changed during authorization"); return HGIWrapFailure(error,record[@"path"]); }
@@ -845,8 +895,15 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
 }
 
 NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSString *identityJSON, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  return HGIIntegrateManagedWithMetadata(native, root, identityJSON, nil, authorize, checkpoint, error);
+}
+NSDictionary *HGIIntegrateManagedWithMetadata(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *metadata, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  if (metadata && !HNGCommitMetadata(metadata)) { HGIFailure(error,@"Invalid integration commit metadata"); return nil; }
   NSData *json = [identityJSON isKindOfClass:NSString.class] ? [identityJSON dataUsingEncoding:NSUTF8StringEncoding] : nil;
   NSDictionary *expected = json && json.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:json options:0 error:error] : nil;
+  __attribute__((objc_precise_lifetime)) HoliGitMutationLease *lease =
+    [HoliGitMutationLease acquireAtRoot:root absent:NULL error:error];
+  if (!lease || !HGINoPendingCommit(root,error)) { HGIWrapFailure(error,nil); return nil; }
   // Read the managed identity without a snapshot: obsolete journal evidence
   // must not exhaust snapshot budgets before it can be reclaimed.
   NSDictionary *identity = [[HoliManagedIdentity new] readIdentityAtRoot:root error:error];
@@ -854,7 +911,7 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   NSArray *pending = HGITransactions(root,error); if (!pending) { HGIWrapFailure(error,nil); return nil; }
   NSArray *unfinished = HGIUnfinished(pending);
   if (unfinished.count) { HGIFailure(error,@"Recover the unfinished integration before planning another"); HGIWrapFailure(error,unfinished[0][@"path"]); return nil; }
-  if (!HGICompactCompleted(root,pending,checkpoint,error)) { HGIWrapFailure(error,nil); return nil; }
+  if (!HGICompactCompleted(root,lease,pending,checkpoint,error)) { HGIWrapFailure(error,nil); return nil; }
   identity = [native managedIdentity:root error:error];
   if (!identity || !HGIExpectedIdentity(expected,identity)) { HGIFailure(error,@"Expected managed identity changed"); return nil; }
   NSDictionary *plan = [native integrationPlan:root identity:identity[@"remote"] error:error]; if (!plan) return nil;
@@ -863,9 +920,13 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   NSArray *paths = HGIAuthorize(authorization,authorize,error); if (!paths) return nil;
   // Preparation re-plans metadata, verifies all tracked content *after* this
   // authorization, and builds blobs/index in the isolated snapshot only.
-  NSDictionary *prepared = [native prepareIntegration:root plan:plan authorizedPaths:paths error:error]; if (!prepared) return nil;
-  NSDictionary *receipt = @{@"outcome":plan[@"outcome"],@"headOid":plan[@"headOid"],@"targetOid":plan[@"targetOid"],@"identity":identity};
-  if (![plan[@"outcome"] isEqual:@"fast-forward"]) return receipt;
+  NSDictionary *prepared = [native prepareIntegration:root plan:plan authorizedPaths:paths metadata:metadata error:error]; if (!prepared) return nil;
+  plan = prepared[@"plan"];
+  authorization = HGIAuthorizationPlan(plan);
+  if (!HGIAuthorize(authorization,authorize,error) || !HGIVerifyMergedPublication(native,root,authorization,error)) return nil;
+  NSMutableDictionary *receipt = [@{@"outcome":plan[@"outcome"],@"headOid":plan[@"headOid"],@"targetOid":plan[@"targetOid"],@"identity":identity} mutableCopy];
+  if (plan[@"incomingOid"]) receipt[@"incomingOid"] = plan[@"incomingOid"];
+  if (![plan[@"outcome"] isEqual:@"fast-forward"] && ![plan[@"outcome"] isEqual:@"merged"]) return receipt;
   NSString *branch = identity[@"branch"], *local = [@"refs/heads/" stringByAppendingString:branch];
   NSString *tracking = [@"refs/remotes/origin/" stringByAppendingString:branch];
   NSString *branchLog = [@"logs/" stringByAppendingString:local];
@@ -878,6 +939,7 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   int rootFD = HGIRoot(root,error), gitFD = rootFD >= 0 ? openat(rootFD,".git",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
   if (rootFD >= 0) close(rootFD);
   if (gitFD < 0) { HGIFailure(error,@"Git namespace unavailable"); return nil; }
+  if (![lease validateGitFD:gitFD error:error]) { close(gitFD); return nil; }
   NSMutableDictionary *images = [NSMutableDictionary dictionary], *identities = [NSMutableDictionary dictionary], *oldImages = [NSMutableDictionary dictionary];
   NSMutableArray *guards = [NSMutableArray array]; BOOL valid = YES; NSUInteger total = 0;
   NSMutableDictionary *capturedDirectories = [NSMutableDictionary dictionary];
@@ -909,7 +971,7 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   if (!valid) { HGIFailure(error,@"Original metadata is unsafe or changed"); return nil; }
   // Reflogs are complete append images, with an explicit stable native actor;
   // neither user config nor helpers are consulted or modified.
-  NSString *line = [NSString stringWithFormat:@"%@ %@ Holi <holi@localhost> %lld +0000\tholi: fast-forward\n",plan[@"headOid"],plan[@"targetOid"],(long long)[NSDate.date timeIntervalSince1970]];
+  NSString *line = [NSString stringWithFormat:@"%@ %@ Holi <holi@localhost> %lld +0000\tholi: %@\n",plan[@"headOid"],plan[@"targetOid"],(long long)[NSDate.date timeIntervalSince1970],plan[@"outcome"]];
   for (NSString *path in @[branchLog,@"logs/HEAD"]) {
     id old = oldImages[path]; NSData *bytes = old == NSNull.null ? NSData.data : old;
     if (bytes.length) {
@@ -952,7 +1014,7 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   for (NSDictionary *change in prepared[@"changes"]) witnessBudget += 2048 + 6 * [change[@"path"] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
   if (!planBytes || planBytes.length > 32768 || planBytes.length + witnessBudget > 65536 || total > 128 * 1024 * 1024 ||
       ![prepared[@"newIndex"] isKindOfClass:NSData.class] || [prepared[@"newIndex"] length] > HGIMetadataLimit) { HGIFailure(error,@"Integration exceeds manifest or artifact bounds"); return nil; }
-  HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] createAtRoot:root remote:identity[@"remote"] branch:branch nativeId:identity[@"nativeId"] plan:planBytes error:error];
+  HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] createAtRoot:root lease:lease remote:identity[@"remote"] branch:branch nativeId:identity[@"nativeId"] plan:planBytes error:error];
   if (!journal) { HGIWrapFailure(error,nil); return nil; }
   NSDictionary *created = [journal readState:error], *guard = plan[@"rootGuard"];
   BOOL sameRoot = created && [guard[@"root"] isEqual:created[@"root"]];

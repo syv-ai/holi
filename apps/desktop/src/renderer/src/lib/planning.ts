@@ -262,8 +262,8 @@ export function initials(name: string): string {
  *  palette only where a token has no meaning to borrow. */
 export const CATEGORY_DOT: Record<StatusCategory, string> = {
   backlog: 'bg-muted-foreground/70',
-  unstarted: 'bg-yellow-500 dark:bg-yellow-400',
-  started: 'bg-sky-500 dark:bg-sky-400',
+  unstarted: 'bg-muted-foreground',
+  started: 'bg-warning',
   review: 'bg-info',
   completed: 'bg-success',
 }

@@ -309,7 +309,8 @@ describe('createGoogleData', () => {
       }
       if (pathname.endsWith('/threads')) {
         if (searchParams.get('q')?.includes('filename:ics')) return Response.json({})
-        if (searchParams.get('q') === 'in:inbox') return Response.json({ threads: [{ id: 't1' }] })
+        if (searchParams.get('q') === '' && searchParams.get('labelIds') === 'INBOX')
+          return Response.json({ threads: [{ id: 't1' }] })
       }
       if (pathname.endsWith('/threads/t1') && searchParams.get('format') === 'metadata') {
         threadFetches++

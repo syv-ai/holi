@@ -1,7 +1,14 @@
 const IOS_ACCEPTANCE_PROTOCOL_VERSION = 1 as const
 
 type IOSAcceptancePhase =
-  'normal' | 'working-copy' | 'stage' | 'recovery' | 'move-stage' | 'move-recovery' | 'managed-git'
+  | 'working-copy-commit'
+  | 'normal'
+  | 'working-copy'
+  | 'stage'
+  | 'recovery'
+  | 'move-stage'
+  | 'move-recovery'
+  | 'managed-git'
 
 export interface IOSAcceptanceCommand {
   phase: IOSAcceptancePhase
@@ -43,6 +50,7 @@ const runIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{
 const phases: IOSAcceptancePhase[] = [
   'normal',
   'working-copy',
+  'working-copy-commit',
   'stage',
   'recovery',
   'move-stage',

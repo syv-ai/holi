@@ -113,6 +113,8 @@ export function useTabLook(): (key: string) => HeaderTab {
           return { id: key, title: 'New session', icon: SquarePenIcon }
         case 'settings':
           return { id: key, title: 'Settings', icon: SettingsIcon }
+        case 'catch-up':
+          return { id: key, title: 'Catch up', icon: FileTextIcon }
         case 'app': {
           const app = apps.find((candidate) => candidate.id === tab.id)
           return { id: key, title: app?.label ?? tab.id, icon: app?.icon }

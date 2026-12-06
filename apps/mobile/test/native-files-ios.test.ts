@@ -39,6 +39,7 @@ beforeEach(() => {
       init: () => ({
         recoverIntegrationAuthorizeCheckpointError: () => true,
         integrationRecoveryPendingError: () => false,
+        commitRecoveryPendingError: () => false,
       }),
     }),
   })

@@ -72,20 +72,29 @@ kept order never conflicts with a teammate's. Placed children come first in thei
 never placed (new, or pulled in) follows in name order. A placed path that has gone is ignored rather
 than removed, so an undone rename finds its place again.
 
-**Unread.** A file someone else changed since you last looked at it is unread, as a channel is in
-a chat app: its name is bold, and so is each closed folder above it. A pulled commit by anyone but
-you marks the files it touched (`git log --name-status -M` over the pull's range, merges left out);
-"you" is the email git commits with in this clone and the signed-in account's GitHub noreply
-addresses, so your own edits, Holi's autosaves and what you pushed from another machine never mark
-anything. Showing the file in a tab or pane reads it, and a file already in view as the pull lands
-stays read. A rename carries the mark to the new path and a delete drops it. Mark all as read, in ⋯,
-clears the vault. The set is per person and machine-local, kept by main in `userData`
-(`unread.json`, keyed by remote) rather than in the vault or the renderer's storage: what one person
-has read is not a fact about the vault, and a pull lands in main whether or not a window is
-listening. The renderer gets the set on a vault switch and every change after (`vault:unread`); the
-paths in view reach main on the UI report (`shownPaths`). The rules are `unreadAfterPull`,
-`markRead` and `unreadFolders` in `packages/shared/src/unread.ts`. It is separate from the bell: a
-subscription records changes for later, unread only says what changed since you looked.
+**Unread.** Explicit subscriptions are off by default. Enabling one captures a
+baseline rather than flooding the tree with old changes. The subscribed change query
+excludes verified own work; otherwise eligible unknown-source changes remain unread,
+without inferring ownership from author strings. Unread file names and their closed
+ancestor folders are bold. File, folder and vault mark-read actions use a captured
+query receipt, so later arrivals remain unread. Ordinary file viewing acknowledges
+only a proved committed revision actually displayed in a visible, unlocked view.
+Subscriptions and retained seen revisions are machine-local main-process state,
+keyed by vault remote; the shell-mounted unread projection follows the active vault.
+
+**Catch up.** Files → More file actions → Catch up opens a guided tab, also available
+in the command menu. Previous file and Next file traverse a captured queue of
+subscribed unread paths. Eligible changes are labelled Source unknown, not attributed
+to another person. Each visited comparison remains fixed even when a new commit
+arrives or its tree marker clears. Review remaining changes starts a fresh queue.
+The comparison uses the retained seen commit and the exact displayed commit through
+History; without a retained seen revision it shows the confirmed committed snapshot
+and explains the missing comparison. Missing or unsupported history remains visibly
+unavailable and unread, never a fabricated addition or deletion. Loading and errors
+are distinct from an empty queue, with Retry. Hidden, unfocused and agent-locked
+views cannot acknowledge new display proof; vault, account and subscription changes
+retire outstanding work. Only the matching displayed revision is acknowledged, so
+later changes remain unread across restart. See [History](history.md).
 
 **Folder documents.** A claim's `folder` (`{surface, entry, ready?}`) makes a matched directory that holds its entry file one document, and its `decorate` (`{icon, name, suffix}`) names and marks the row; a rename keeps the suffix. Vault apps are the one such claim, from the apps plugin. A vault app's bundle (a `<name>.app` folder) is a folder that behaves as a file. It shows as one row with an app glyph and its name without `.app`, sorts with the files, and opens the app with a note's gestures. →, Show App Files, or its chevron expands it so its files can be edited; the chevron sits where a folder's does, shown on hover or focus and while the files are open. ←, Hide App Files or that chevron closes it. A drop on it lands beside it, and New File or Paste on it land beside it too. It moves, renames, copies and deletes as a folder. It needs its `index.html` to be an app; before that, or for a macOS app copied in, it is a folder. Without its `app.yaml` it is dimmed, a click shows its files instead of opening it, and its menu offers Finish this app instead of Open. See [vault apps](vault-apps.md). A plugin's folder document (a community plugin's deck, `<name>.deck`) opens as its surface from a press on its row, and its chevron alone expands it to show the files inside, which open as files; its icon is the presentation one. A folder document's row shows its kind's icon, and its tab shows the same one (`FolderDocumentMark`).
 

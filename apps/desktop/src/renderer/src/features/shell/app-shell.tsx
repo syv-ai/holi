@@ -573,7 +573,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           return true
         }
       }
-      if (descriptor?.kind === 'board' || descriptor?.kind === 'settings') return true
+      if (
+        descriptor?.kind === 'board' ||
+        descriptor?.kind === 'settings' ||
+        descriptor?.kind === 'catch-up'
+      )
+        return true
       return (
         descriptor?.kind === 'session' &&
         (running

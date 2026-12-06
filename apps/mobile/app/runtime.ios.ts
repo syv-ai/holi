@@ -15,6 +15,7 @@ import {
   runWorkingCopyTreeCheck,
   type TreeFixtureMutation,
 } from './working-copy-check.ios'
+import { runWorkingCopyCommitCheck } from './working-copy-commit-check.ios'
 import { runManagedGitCheck } from './managed-git-check.ios'
 import { runCredentialCheck } from './credential-check.ios'
 import { foundationModelsAvailability } from './foundation-models.ios'
@@ -49,6 +50,8 @@ export async function checkCompatibility(context?: {
       if (path.normalize(acceptanceRoot) !== path.normalize(mailbox.root))
         throw new Error('Acceptance root does not match the app-private mailbox')
       void mailbox.run(async (request: IOSAcceptanceRequest, credential?: string) => {
+        if (request.command.phase === 'working-copy-commit')
+          return runWorkingCopyCommitCheck(request)
         const status = await checkCompatibility({
           runId: request.runId,
           command: request.command,

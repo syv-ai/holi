@@ -99,12 +99,13 @@ describe('subscription display receipts', () => {
     const args = { repo, root, remote, path: 'notes/a.md', valid: () => true }
     expect(
       await receipts.capture({ ...args, scope: { path: 'notes', baseline: 'a'.repeat(40) } }),
-    ).toEqual({ text: 'first\n', receipt: null })
+    ).toEqual({ text: 'first\n', receipt: null, revision: null })
     const baseline = await repo.head()
     await rm(join(root, '.git'), { recursive: true, force: true })
     expect(await receipts.capture({ ...args, scope: { path: 'notes', baseline } })).toEqual({
       text: 'first\n',
       receipt: null,
+      revision: null,
     })
     await rm(join(root, 'notes/a.md'))
     await expect(receipts.capture({ ...args, scope: null })).rejects.toThrow()

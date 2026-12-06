@@ -171,6 +171,10 @@ async function createSourceArchive(directory) {
     ],
     ['include/git2/repository.h', 'GIT_EXTERN(int) git_repository_open_ext('],
     [
+      'src/libgit2/merge_driver.c',
+      'if ((error = git_attr_get(&value, repo, 0, path, "merge")) < 0)',
+    ],
+    [
       'src/libgit2/transports/http.c',
       'if (allow_replay && git_http_response_is_redirect(response)) {',
     ],
