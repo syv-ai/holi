@@ -183,6 +183,74 @@ describe('approval', () => {
     await expect(scheduler.enable(vault(), 'inbox')).rejects.toThrow(/unavailable/)
     expect(launched).toHaveLength(0)
   })
+  it('does not admit old-account events while a changed approval is being persisted', async () => {
+    await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+
+    let delayApproval = false
+    let release!: () => void
+    let entered!: () => void
+    const persistenceStarted = new Promise<void>((resolve) => (entered = resolve))
+    const persistence = new Promise<void>((resolve) => (release = resolve))
+    const store = jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile)
+    const delayedStore: SchedulerDeps['store'] = {
+      read: () => store.read(),
+      async update(change, stillOwned, publishOwned) {
+        const before = await store.read()
+        const after = await change(before)
+        if (
+          delayApproval &&
+          after[REMOTE]?.['.holi/schedules/inbox.local.md']?.approved !==
+            before[REMOTE]?.['.holi/schedules/inbox.local.md']?.approved
+        ) {
+          entered()
+          await persistence
+        }
+        return store.update(() => after, stillOwned, publishOwned)
+      },
+    }
+    await scheduler.dispose()
+    scheduler = make(undefined, { store: delayedStore })
+    scheduler.attach(vault())
+    await scheduler.enable(vault(), 'inbox')
+    await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: b")
+    delayApproval = true
+    const approval = scheduler.enable(vault(), 'inbox')
+    await persistenceStarted
+    clock = at(10, 2)
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'a',
+      id: 'old-account-message',
+      version: '1',
+      query: 'from:@example.com',
+      from: 'sender@example.com',
+    })
+    release()
+    await approval
+    clock = at(10, 8)
+    await scheduler.tick()
+    expect(launched).toHaveLength(0)
+
+    clock = at(10, 9)
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'b',
+      id: 'new-account-message',
+      version: '1',
+      query: 'from:@example.com',
+      from: 'new-sender@example.com',
+    })
+    clock = at(10, 15)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+    expect(launched[0]?.provider).toBe('claude')
+    expect(launched[0]?.prompt).toContain('new-sender@example.com')
+  })
+
   it('runs only once turned on, at its next moment, with the file as its first turn', async () => {
     await writeSchedule(
       'inbox.local.md',
