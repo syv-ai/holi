@@ -14,6 +14,16 @@ const INTEGRATION_CHECKPOINTS = [
   { name: 'lock-retired', phase: 'lock-retired', path: 'index.lock' },
 ]
 
+const COMMIT_CHECKPOINTS = [
+  'commit-prepared',
+  'commit-journal',
+  'commit-index-locked',
+  'commit-ref-locked',
+  'commit-ref-published',
+  'commit-index-published',
+  'commit-cleanup',
+].map((phase) => ({ name: phase, phase }))
+
 const RECLAMATION_CHECKPOINTS = [
   { phase: 'journal-proof-moved' },
   { phase: 'journal-leaf-unlinked', occurrence: 2 },
@@ -55,6 +65,21 @@ export function selectIOSIntegrationCases(
       observed: observed[(wanted.occurrence ?? 1) - 1],
       name: wanted.name,
     }
+  })
+}
+
+/** Select commit publication deaths only from observed native checkpoints. */
+export function selectIOSCommitCases(commitCases, observedCheckpoints = commitCases) {
+  return COMMIT_CHECKPOINTS.map((wanted) => {
+    const candidates = commitCases.filter(
+      (candidate) => candidate.phase === wanted.phase && !candidate.mutation && !candidate.refusal,
+    )
+    if (candidates.length !== 1)
+      throw new Error(`Expected one iOS commit checkpoint for ${wanted.phase}`)
+    const observed = observedCheckpoints.filter((checkpoint) => checkpoint.phase === wanted.phase)
+    if (observed.length !== 1)
+      throw new Error(`Expected one observed native commit barrier for ${wanted.phase}`)
+    return { ...candidates[0], observed: observed[0], name: wanted.name }
   })
 }
 

@@ -1,4 +1,4 @@
-import { nativeIntegrationRecoveryPending } from './native-integration.ios'
+import { gitRecoveryPending } from './native-recovery.ios'
 import { nativeWorkingCopyCommit } from './native-working-copy-commit.ios'
 import type { NativeTreePreparation, NativeWorkingCopy } from './working-copy'
 import { recoveryArtifactNames, recoveryDirectories } from './working-copy-recovery'
@@ -118,7 +118,7 @@ export const nativeWorkingCopy: NativeWorkingCopy &
     )
   },
   async recoveryPending(root) {
-    return nativeIntegrationRecoveryPending(root) || (await hasPendingRecovery(root))
+    return gitRecoveryPending(root) || (await hasPendingRecovery(root))
   },
   async prepareWorkingCopyTree(root, remote, branch, policy) {
     const value = checked((error) =>

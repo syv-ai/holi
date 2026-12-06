@@ -110,8 +110,8 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # Keep runtime verification on ARM: measured Intel cold starts were several times slower.
     runs-on: macos-15
-    # Six minutes for runtime work, two for owned-resource cleanup, and two for setup/artifact upload.
-    timeout-minutes: 10
+    # Fifteen minutes for native work, two for cleanup, and three for setup/artifact upload.
+    timeout-minutes: 20
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
@@ -123,7 +123,7 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - name: Start native work deadline
-        run: echo "HOLI_IOS_WORK_DEADLINE_MS=$(node -p 'Date.now() + 6 * 60 * 1000')" >> "$GITHUB_ENV"
+        run: echo "HOLI_IOS_WORK_DEADLINE_MS=$(node -p 'Date.now() + 15 * 60 * 1000')" >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0

@@ -9,7 +9,7 @@ const policyByteLimit = 4 * 1024 * 1024
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const processTimeoutMs = 15000
 
-async function inventoryPolicy(root) {
+async function inventoryPolicy(root, ancestry, gitRoot = root) {
   const decisions = new Map()
   let visited = 0
   function record(path) {
@@ -31,11 +31,13 @@ async function inventoryPolicy(root) {
       if (record(path) === 1 && entry.isDirectory()) await visit(`${path}/`, depth + 1)
     }
   }
+  if (ancestry !== undefined && !/^[a-f0-9]{40}$/.test(ancestry))
+    throw new Error('Invalid immutable fixture ancestry')
   for (const args of [
     ['ls-files', '-z', '--cached'],
-    ['ls-tree', '-r', '-t', '--name-only', '-z', 'HEAD'],
+    ['ls-tree', '-r', '-t', '--name-only', '-z', ancestry ?? 'HEAD'],
   ]) {
-    const paths = utf8.decode(await workingCopyFixtureGit(root, ...args)).split('\0')
+    const paths = utf8.decode(await workingCopyFixtureGit(gitRoot, ...args)).split('\0')
     if (paths.length > 10001) throw new Error('Native contract Git inventory exceeds entry limit')
     for (const path of paths) if (path) record(path)
   }
@@ -47,7 +49,7 @@ async function inventoryPolicy(root) {
 }
 
 async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
-  const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] })
   let stdout = '',
     stderr = '',
     settled = false,
@@ -62,6 +64,9 @@ async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
     return false
   }
   const lines = []
+  let observer
+  let observerFailure
+  child.stdin.on('error', () => {})
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
   child.stdout.on('data', (chunk) => {
@@ -72,18 +77,31 @@ async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
       if (end < 0) break
       const line = stdout.slice(0, end)
       stdout = stdout.slice(end + 1)
+      let value
       try {
-        const value = JSON.parse(line)
-        lines.push(value)
-        onLine?.(value)
+        value = JSON.parse(line)
       } catch {
         stderr += `Invalid native host output: ${line}\n`
+        continue
+      }
+      lines.push(value)
+      if (value.checkpoint && onLine) {
+        observer = Promise.resolve()
+          .then(() => onLine(value))
+          .then(
+            () => child.stdin.end('\n'),
+            (error) => {
+              observerFailure = { error }
+              child.kill('SIGKILL')
+            },
+          )
       }
     }
   })
   child.stderr.on('data', (chunk) => {
     if (countOutput(chunk)) stderr += chunk
   })
+  if (!onLine) child.stdin.end()
   const timer = setTimeout(() => {
     timedOut = true
     child.kill('SIGKILL')
@@ -94,6 +112,8 @@ async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
       child.once('close', (code, signal) => resolve({ code, signal }))
     })
     settled = true
+    if (!timedOut && !outputExceeded) await observer
+    if (observerFailure) throw observerFailure.error
     if (timedOut) throw new Error(`Native host exceeded ${timeout}ms: ${stderr}`)
     if (outputExceeded) throw new Error('Native host exceeded the output limit')
     return { code, signal, stdout: lines, stderr: stderr + stdout }
@@ -104,8 +124,13 @@ async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
 }
 
 /** Execute the native public interface and supply production path-policy decisions. */
-export async function runNativeCommit(binary, { root, remote, branch }, metadata, options = {}) {
-  const policy = await inventoryPolicy(root)
+export async function runNativeCommit(
+  binary,
+  { root, remote, branch, base },
+  metadata,
+  options = {},
+) {
+  const policy = await inventoryPolicy(root, base)
   const directory = await mkdtemp(join(tmpdir(), 'holi-native-commit-policy-'))
   try {
     const policyFile = join(directory, 'policy.json')
@@ -118,10 +143,15 @@ export async function runNativeCommit(binary, { root, remote, branch }, metadata
   }
 }
 
-export async function runNativeRecovery(binary, root, options = {}) {
-  const policy = await inventoryPolicy(root)
+export async function runNativeRecovery(binary, { root, base }, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'holi-native-commit-recovery-'))
   try {
+    await workingCopyFixtureGit(directory, 'init', '--template=', '-b', 'policy')
+    const policy = await inventoryPolicy(root, base, {
+      directory,
+      index: join(root, '.git/index'),
+      objects: join(root, '.git/objects'),
+    })
     const policyFile = join(directory, 'policy.json')
     await writeFile(policyFile, policy, { mode: 0o600 })
     const args = ['recover', root, policyFile]

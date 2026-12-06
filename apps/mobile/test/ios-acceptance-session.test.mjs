@@ -159,14 +159,14 @@ describe('iOS acceptance session', () => {
       // A malformed command is rejected before process launch.
       await expect(session.request('normal', { caseId: 'invalid' })).rejects.toThrow()
       expect(session.summary().launchAttempts).toBe(0)
-      // The public budget cannot exceed the hard 21-process ceiling.
+      // The public budget cannot exceed the hard whole-run process ceiling.
       expect(() =>
         createIOSAcceptanceSession({
           root,
           runId: randomUUID(),
           launch: async () => 1,
           terminate: async () => {},
-          maxLaunches: 22,
+          maxLaunches: 32,
         }),
       ).toThrow()
       await writeFile(pidFile, String(process.pid))

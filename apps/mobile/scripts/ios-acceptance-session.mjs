@@ -4,7 +4,7 @@ import { constants, mkdir, open, rename, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const MAX_LAUNCHES = 21
+const IOS_ACCEPTANCE_LAUNCH_LIMIT = 31
 const MAX_MESSAGE_BYTES = 256 * 1024
 const MAX_CREDENTIAL_BYTES = 16 * 1024
 const CASE_ID = /^[a-z0-9][a-z0-9-]{0,79}$/
@@ -12,6 +12,7 @@ const RUN_ID = /^[a-f0-9-]{36}$/
 const PHASES = new Set([
   'normal',
   'working-copy',
+  'working-copy-commit',
   'stage',
   'recovery',
   'move-stage',
@@ -57,7 +58,7 @@ async function writeAtomic(file, value) {
   }
 }
 
-async function readOwnedFile(file, maxBytes) {
+export async function readOwnedFile(file, maxBytes) {
   let before
   try {
     before = await lstat(file)
@@ -96,7 +97,7 @@ export function createIOSAcceptanceSession({
       return error?.code === 'EPERM'
     }
   },
-  maxLaunches = MAX_LAUNCHES,
+  maxLaunches = IOS_ACCEPTANCE_LAUNCH_LIMIT,
   requestTimeoutMs = 45_000,
   readyTimeoutMs = 15_000,
 } = {}) {
@@ -108,7 +109,11 @@ export function createIOSAcceptanceSession({
     typeof terminate !== 'function'
   )
     throw new Error('Invalid iOS acceptance session configuration')
-  if (!Number.isInteger(maxLaunches) || maxLaunches < 1 || maxLaunches > MAX_LAUNCHES)
+  if (
+    !Number.isInteger(maxLaunches) ||
+    maxLaunches < 1 ||
+    maxLaunches > IOS_ACCEPTANCE_LAUNCH_LIMIT
+  )
     throw new Error('Invalid iOS acceptance launch budget')
   let generation = 0
   let sequence = 0
@@ -291,6 +296,7 @@ export function createIOSAcceptanceSession({
           generation: requestGeneration,
           runId,
           caseId,
+          sequence: seq,
           signal: controller.signal,
         }
         observerPromise = Promise.resolve().then(() => observer(active))
@@ -301,7 +307,11 @@ export function createIOSAcceptanceSession({
         if (first.kind === 'response')
           throw new Error('Interrupt response arrived before checkpoint observation')
         if (!first.checkpoint) throw new Error('Interrupt checkpoint was not observed')
-        await terminate({ pid: requestPid, reason: 'acceptance-interrupt' })
+        await terminate({
+          pid: requestPid,
+          reason: 'acceptance-interrupt',
+          checkpoint: first.checkpoint,
+        })
         pid = undefined
         verifiedDeaths++
         interruptedRequests++
