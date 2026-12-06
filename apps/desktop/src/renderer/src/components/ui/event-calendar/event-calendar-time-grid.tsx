@@ -311,7 +311,9 @@ function EventCalendarTimeGrid({
         >
           <div className="text-muted-foreground w-(--ec-gutter-width,4.5rem) shrink-0 border-e border-(--ec-grid-line) px-2 py-1.5 text-end font-medium">
             {view === "week" && effective.weekNumbers
-              ? `W${String(getISOWeek(toZoned(days[0]!, settings.timeZone))).padStart(2, "0")}`
+              ? settings.i18n.labels.week(
+                  getISOWeek(toZoned(days[0]!, settings.timeZone))
+                )
               : null}
           </div>
           <div className="grid min-w-0 flex-1" style={{ gridTemplateColumns }}>
