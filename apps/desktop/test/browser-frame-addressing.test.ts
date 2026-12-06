@@ -524,11 +524,13 @@ describe('browser frame addressing ownership', () => {
     try {
       const oldCapture = active
       const oldResolve = addressing.resolve(f.child, oldCapture)
-      await vi.waitFor(() => expect(f.debuggerClient.sendCommand).toHaveBeenCalledWith(
-        'Page.createIsolatedWorld',
-        expect.anything(),
-        undefined,
-      ))
+      await vi.waitFor(() =>
+        expect(f.debuggerClient.sendCommand).toHaveBeenCalledWith(
+          'Page.createIsolatedWorld',
+          expect.anything(),
+          undefined,
+        ),
+      )
       addressing.revoke(oldCapture)
       active = capture()
       f.releaseWorld()
