@@ -23,6 +23,21 @@ NS_ASSUME_NONNULL_BEGIN
                                  plan:(NSData *)plan
                                 error:(NSError **)error;
 - (nullable instancetype)openAtPath:(NSString *)path error:(NSError **)error;
+/// Commit has its own fixed namespace and may have no acquisition record.
+- (nullable instancetype)createCommitAtRoot:(NSString *)root
+                                      rootFD:(int)rootFD
+                                       gitFD:(int)gitFD
+                                      remote:(NSString *)remote
+                                      branch:(NSString *)branch
+                                    nativeId:(nullable NSString *)nativeId
+                                        plan:(NSData *)plan
+                                       error:(NSError **)error;
+- (nullable instancetype)openCommitAtPath:(NSString *)path readOnly:(BOOL)readOnly error:(NSError **)error;
+/// Empty inventory means absent; transfers are represented by a proof, not a path.
++ (nullable NSDictionary *)commitInventoryAtRoot:(NSString *)root error:(NSError **)error;
++ (BOOL)resumeCommitReclamationAtRoot:(NSString *)root
+                    checkpoint:(nullable void (^)(NSString *phase, NSString *path))checkpoint
+                         error:(NSError **)error;
 /// The immutable artifacts list retains ownership records after cleanup;
 /// artifactProgress maps each name to writing, ready, cleanup or cleaned.
 /// Unowned or incomplete bootstrap metadata is retained and refused on open.

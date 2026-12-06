@@ -164,7 +164,7 @@ describe('public working-copy commit', () => {
     const { root, files } = await fixture()
     const failing = {
       ...files,
-      async recoverIntegration() {
+      async recoverGit() {
         throw new Error('recovery failed')
       },
     }

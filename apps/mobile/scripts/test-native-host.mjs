@@ -32,6 +32,7 @@ const compile = spawnSync(
       'HoliManagedIdentity',
       'HoliGitSnapshot',
       'HoliGitTree',
+      'HoliGitCommit',
       'HoliGitIntegration',
       'HoliGitIntegrationJournal',
       'HoliGitIntegrationFiles',

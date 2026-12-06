@@ -65,7 +65,11 @@ static BOOL HGIWorkingPath(id path) {
   return YES;
 }
 static int HGIRoot(NSString *root, NSError **error) {
-  if (![root isKindOfClass:NSString.class] || !root.isAbsolutePath || ![root isEqual:root.stringByStandardizingPath]) { errno = EINVAL; HGIFailure(error,@"Invalid canonical root"); return -1; }
+  // Foundation abbreviates physical /private/var paths to /var; realpath and
+  // the retained journal use the physical spelling. Validate lexically here,
+  // then prove the root with the same component-by-component no-follow opens.
+  if (!HGIString(root) || !root.isAbsolutePath ||
+      ![root isEqual:[NSString pathWithComponents:root.pathComponents]]) { errno = EINVAL; HGIFailure(error,@"Invalid canonical root"); return -1; }
   int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   for (NSString *part in root.pathComponents) {
     if ([part isEqual:@"/"]) continue;
