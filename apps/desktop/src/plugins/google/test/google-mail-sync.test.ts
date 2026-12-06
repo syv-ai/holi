@@ -552,7 +552,7 @@ describe('syncThreads', () => {
         expect(page.threads.some(({ id }) => id === target.id)).toBe(false)
       }
       const mailboxReads = delta.seen.filter(
-        (request) => new URL(request).searchParams.get('q') === 'in:inbox',
+        (request) => new URL(request).searchParams.get('labelIds') === 'INBOX',
       )
       expect(mailboxReads.length).toBeLessThanOrEqual(mixed ? 2 : 0)
       expect(threadGets(delta.seen).length).toBeLessThanOrEqual(1)
@@ -606,9 +606,9 @@ describe('syncThreads', () => {
     expect(page.unreadableThreadIds).toEqual([sent.id])
     expect(page).not.toHaveProperty('historyRecoveryRequired')
     expect(page).not.toHaveProperty('notFoundThreadIds')
-    expect(delta.seen.some((request) => new URL(request).searchParams.get('q') === query)).toBe(
-      false,
-    )
+    expect(
+      delta.seen.some((request) => new URL(request).searchParams.get('labelIds') === 'INBOX'),
+    ).toBe(false)
 
     const retry = { ...options, refresh: true, expectedAccountSub: 'account' }
     const stillPending = pagedMailbox(query, mailbox, {
