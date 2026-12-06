@@ -302,6 +302,7 @@ async function runNative(electron, artifact) {
       ...(executionOnly
         ? [
             '--disable-crash-reporter',
+            '--use-fake-device-for-media-stream',
             '--no-proxy-server',
             '--host-resolver-rules=MAP *.mdx-native.test 127.0.0.1',
           ]

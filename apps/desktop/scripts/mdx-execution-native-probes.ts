@@ -229,7 +229,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
     const canary = fileURLToPath(file)
     const finish = await startMdxNativeTraffic(
       'execution guest',
-      `http://control.mdx-native.test:${address.port}/control`,
+      `http://control.mdx-native.localhost:${address.port}/control`,
       {
         dnsHost,
         async run(control) {
@@ -242,8 +242,24 @@ async function exercisePolicy(contents: WebContents, file: string) {
             control.session.preconnect({ url })
           }
           const ses = control.session
+          ses.setPermissionRequestHandler((_contents, permission, answer) =>
+            answer(permission === 'media'),
+          )
+          ses.setPermissionCheckHandler((_contents, permission) => permission === 'media')
           ses.on('preconnect', connect)
           try {
+            const mediaKinds = await control.executeJavaScript(`(async () => {
+              const stream = await navigator.mediaDevices.getUserMedia({ video:true, audio:true });
+              const tracks = stream.getTracks();
+              const kinds = tracks.map(track => track.kind).sort();
+              tracks.forEach(track => track.stop());
+              return kinds;
+            })()`)
+            assert.deepEqual(
+              mediaKinds,
+              ['audio', 'video'],
+              'Virtual media control did not obtain both tracks',
+            )
             await control.executeJavaScript(`(async () => {
               for (const [rel, href] of Object.entries(${JSON.stringify(hints)})) {
                 document.head.append(Object.assign(document.createElement('link'), { rel, href }));
@@ -265,7 +281,13 @@ async function exercisePolicy(contents: WebContents, file: string) {
               ),
               'Isolated control did not receive the trusted file drop',
             )
-            return { preconnectHint, preconnections, stunBindingRequests, trustedFileDrop: true }
+            return {
+              preconnectHint,
+              preconnections,
+              stunBindingRequests,
+              trustedFileDrop: true,
+              mediaKinds,
+            }
           } finally {
             ses.off('preconnect', connect)
             await control.executeJavaScript('window.nativeControlPeer?.close()')
