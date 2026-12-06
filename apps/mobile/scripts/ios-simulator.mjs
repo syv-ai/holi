@@ -356,7 +356,7 @@ await runIOSLifecycle(
       const simulatorReady = phaseReceipts.measure('simulator-boot', startOwnedSimulator)
       const fixtureReady = phaseReceipts.measure('install-fixture-setup', startGitFixture)
       const startupTasks = [
-        phaseReceipts.measure('native-build', startNativeBuild),
+        simulatorReady.then(() => phaseReceipts.measure('native-build', startNativeBuild)),
         simulatorReady,
         fixtureReady,
         Promise.all([simulatorReady, fixtureReady]).then(() =>
