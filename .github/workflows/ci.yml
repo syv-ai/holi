@@ -536,6 +536,36 @@ jobs:
             ${{ runner.temp }}/holi-525-evidence/
           if-no-files-found: error
 
+  mdx-execution-smoke:
+    name: Native offline mdx execution
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    env:
+      LANG: en_US.UTF-8
+      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node apps/desktop/node_modules/electron/install.js
+      - name: Install native acceptance media tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+      - name: Execute the packaged local mdx graph
+        run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mdx-execution-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/holi-970-evidence/
+          if-no-files-found: error
+
   test:
     name: Test
     # macOS on purpose: the tests encode the filesystem Holi ships on (macOS and
