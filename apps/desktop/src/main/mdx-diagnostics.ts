@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
-import type {
-  MdxExecutionBounds,
-  MdxExecutionHost,
-  MdxExecutionPresentation,
+import {
+  validateMdxExecutionBounds,
+  type MdxExecutionBounds,
+  type MdxExecutionHost,
+  type MdxExecutionPresentation,
 } from './mdx-execution-contract'
 import type { MdxResourceOwner } from './mdx-resources'
 import {
@@ -384,21 +385,8 @@ export function createMdxDiagnostics(options: {
     }
   }
 
-  const checkedBounds = (bounds: MdxExecutionBounds): MdxExecutionBounds => {
-    if (!bounds || typeof bounds !== 'object') fail('Invalid MDX execution bounds')
-    const values = [bounds.x, bounds.y, bounds.width, bounds.height]
-    if (
-      values.some((value) => typeof value !== 'number' || !Number.isFinite(value)) ||
-      bounds.width <= 0 ||
-      bounds.height <= 0 ||
-      Math.abs(bounds.x) > 100_000 ||
-      Math.abs(bounds.y) > 100_000 ||
-      bounds.width > 10_000 ||
-      bounds.height > 10_000
-    )
-      fail('Invalid MDX execution bounds')
-    return { ...bounds }
-  }
+  const checkedBounds = (bounds: MdxExecutionBounds): MdxExecutionBounds =>
+    validateMdxExecutionBounds(bounds)
   return {
     async acquire(input) {
       const path = vaultRelPath(input.path)
@@ -595,7 +583,10 @@ export function createMdxDiagnostics(options: {
           !fileCurrent(lease!) ||
           !published!.current()
         ) {
-          if (lease!.publication === published) lease!.publication = null
+          if (lease!.publication === published) {
+            lease!.publication = null
+            retireExecution(lease!)
+          }
           throw new Error('MDX artifact unavailable')
         }
         return structuredClone(published!.graph)
@@ -616,7 +607,18 @@ export function createMdxDiagnostics(options: {
         published.graph.id === input.id &&
         published.current() &&
         fileCurrent(lease)
-      if (!valid() || !options.executionHost) throw new Error('MDX execution unavailable')
+      const exactPublication =
+        !!lease &&
+        !!published &&
+        lease.publication === published &&
+        published.graph.generation === input.generation &&
+        published.graph.id === input.id
+      if (!exactPublication || !options.executionHost) throw new Error('MDX execution unavailable')
+      if (!valid()) {
+        retireExecution(lease!)
+        if (lease!.publication === published) lease!.publication = null
+        throw new Error('MDX execution unavailable')
+      }
       const bounds = checkedBounds(input.bounds)
       retireExecution(lease!)
       const controller = new AbortController()
@@ -628,6 +630,25 @@ export function createMdxDiagnostics(options: {
         presentation: undefined as MdxExecutionPresentation | undefined,
       }
       lease!.execution = record
+      record.watchdog = setInterval(() => {
+        if (record.checking) return
+        record.checking = true
+        void Promise.resolve(options.trusted(lease!.identity))
+          .then((trusted) => {
+            if (
+              lease!.execution === record &&
+              (!trusted || !valid() || lease!.graphCurrent?.() === false)
+            )
+              retireExecution(lease!)
+          })
+          .catch(() => {
+            if (lease!.execution === record) retireExecution(lease!)
+          })
+          .finally(() => {
+            record.checking = false
+          })
+      }, 500)
+      record.watchdog.unref?.()
       try {
         const graph = await this.acquireArtifact(input)
         if (!valid() || lease!.execution !== record) throw new Error('MDX execution unavailable')
@@ -642,21 +663,6 @@ export function createMdxDiagnostics(options: {
           throw new Error('MDX execution unavailable')
         }
         record.presentation = presentation
-        record.watchdog = setInterval(() => {
-          if (record.checking) return
-          record.checking = true
-          void Promise.resolve(options.trusted(lease!.identity))
-            .then((trusted) => {
-              if (lease!.execution === record && (!trusted || !valid())) retireExecution(lease!)
-            })
-            .catch(() => {
-              if (lease!.execution === record) retireExecution(lease!)
-            })
-            .finally(() => {
-              record.checking = false
-            })
-        }, 500)
-        record.watchdog.unref?.()
         void presentation.closed.then(() => {
           if (lease!.execution === record) retireExecution(lease!)
         })
@@ -677,15 +683,20 @@ export function createMdxDiagnostics(options: {
         !record ||
         record.token !== input.execution ||
         record.id !== input.id ||
-        record.generation !== input.generation ||
+        record.generation !== input.generation
+      )
+        throw new Error('MDX execution unavailable')
+      if (
         !current(lease) ||
         !lease.publication ||
         lease.publication.graph.id !== input.id ||
         lease.highGeneration !== input.generation ||
         !lease.publication.current() ||
         !fileCurrent(lease)
-      )
+      ) {
+        retireExecution(lease)
         throw new Error('MDX execution unavailable')
+      }
       record.presentation?.place(checkedBounds(input.bounds))
       return { ok: true }
     },

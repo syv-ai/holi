@@ -73,7 +73,11 @@ import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
 import { createMdxDiagnostics } from './mdx-diagnostics'
-import type { MdxExecutionBounds, MdxExecutionHost } from './mdx-execution-contract'
+import {
+  validateMdxExecutionBounds,
+  type MdxExecutionBounds,
+  type MdxExecutionHost,
+} from './mdx-execution-contract'
 import type { MdxConsentStore } from './mdx-consent'
 import type { fetchMdxExternalData } from './mdx-external-data'
 import type { MdxResources } from './mdx-resources'
@@ -1454,22 +1458,7 @@ export function createRouter(deps: RouterDeps) {
   })
   deps.onMdxDiagnosticsClose?.(() => mdxDiagnostics.close())
 
-  const executionBounds = (raw: unknown): MdxExecutionBounds => {
-    if (!raw || typeof raw !== 'object') throw new Error('invalid MDX execution bounds')
-    const value = raw as Record<string, unknown>
-    const { x, y, width, height } = value
-    if (
-      [x, y, width, height].some((n) => typeof n !== 'number' || !Number.isFinite(n)) ||
-      (width as number) <= 0 ||
-      (height as number) <= 0 ||
-      Math.abs(x as number) > 100_000 ||
-      Math.abs(y as number) > 100_000 ||
-      (width as number) > 10_000 ||
-      (height as number) > 10_000
-    )
-      throw new Error('invalid MDX execution bounds')
-    return { x: x as number, y: y as number, width: width as number, height: height as number }
-  }
+  const executionBounds = (raw: unknown): MdxExecutionBounds => validateMdxExecutionBounds(raw)
 
   const mdxTrust = t.router({
     status: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
