@@ -228,6 +228,11 @@ export interface ResolvedAppSettings {
 /** A vault's whole settings: core's from `app.yaml`, and the plugins'
  *  from `plugins.yaml` (`plugin-settings.ts`), with both files' warnings. */
 export interface ResolvedVaultSettings extends ResolvedAppSettings {
+  appSettingsLayers?: {
+    committed: Partial<Omit<ResolvedAppSettings, 'warnings'>>
+    local: Partial<Omit<ResolvedAppSettings, 'warnings'>>
+    sources: Partial<Record<VaultSettingKey, SettingTarget | 'default'>>
+  }
   /** Which plugins the vault declares, and which this machine turned off:
    *  `resolvePlugins` turns it into the set that runs. */
   plugins: PluginSettings
@@ -253,10 +258,68 @@ export function resolveVaultSettings(
   const plugins = resolvePluginSettings(texts.plugins, texts.pluginsLocal, known)
   return {
     ...app,
+    appSettingsLayers: resolveAppSettingsLayers(texts.app, texts.appLocal),
     plugins: plugins.plugins,
     pluginValues: plugins.values,
     warnings: [...app.warnings, ...plugins.warnings],
   }
+}
+
+export function resolveAppSettingsLayers(
+  committedJson: string | null,
+  localJson: string | null,
+): NonNullable<ResolvedVaultSettings['appSettingsLayers']> {
+  const files = [parseFile(committedJson), parseFile(localJson)]
+  const answers: [Record<string, unknown>, Record<string, unknown>] = [{}, {}]
+  const sources: Record<string, SettingTarget | 'default'> = {}
+
+  for (const setting of VAULT_SETTINGS) {
+    if (setting.type.kind === 'view') {
+      for (let index = 0; index < files.length; index += 1) {
+        const value = readLayer(setting.key, files[index], [])
+        if (value !== null) answers[index][setting.key] = value
+      }
+      sources[setting.key] =
+        files[1][setting.key] !== undefined
+          ? 'local'
+          : files[0][setting.key] !== undefined
+            ? 'committed'
+            : 'default'
+      continue
+    }
+    if (setting.type.kind === 'flags') {
+      for (let index = 0; index < files.length; index += 1) {
+        const value = files[index][setting.key]
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+        const valid = Object.fromEntries(
+          Object.entries(value).filter(
+            ([name, answer]) => isTransformName(name) && typeof answer === 'boolean',
+          ),
+        )
+        if (Object.keys(valid).length) answers[index][setting.key] = valid
+      }
+      sources[setting.key] =
+        files[1][setting.key] !== undefined
+          ? 'local'
+          : files[0][setting.key] !== undefined
+            ? 'committed'
+            : 'default'
+      continue
+    }
+    for (let index = 0; index < files.length; index += 1) {
+      const raw = files[index][setting.key]
+      if (raw === undefined) continue
+      const result = readValue(setting, raw)
+      if (result.ok) answers[index][setting.key] = result.value
+    }
+    sources[setting.key] =
+      files[1][setting.key] !== undefined
+        ? 'local'
+        : files[0][setting.key] !== undefined
+          ? 'committed'
+          : 'default'
+  }
+  return { committed: answers[0], local: answers[1], sources }
 }
 
 /**
