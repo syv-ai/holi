@@ -283,8 +283,20 @@ describe('writeVaultSettings', () => {
   it('resets the hooks block instead of recreating an empty block', async () => {
     const root = await vault('{"hooks":{"relink":false}}')
     await writeVaultSettings(root, { committed: { hooks: null } })
-    expect(await settingsAt(root, SETTINGS_FILE)).toEqual({})
+    expect((await readVaultSettings(root)).appSettingsLayers?.committed.hooks).toBeUndefined()
     expect((await readVaultSettings(root)).hooks).toEqual(VAULT_SETTING_DEFAULTS.hooks)
+  })
+
+  it('resets one local hook while preserving other overrides and the vault value', async () => {
+    const root = await vault(
+      '{"hooks":{"relink":false}}',
+      '{"hooks":{"relink":true,"normalize-md":false}}',
+    )
+    await writeVaultSettings(root, { local: { hooks: { relink: null } } })
+    const settings = await readVaultSettings(root)
+    expect(settings.hooks.relink).toBe(false)
+    expect(settings.hooks['normalize-md']).toBe(false)
+    expect(settings.appSettingsLayers?.local.hooks).toEqual({ 'normalize-md': false })
   })
 
   it('merges the hooks block per transform', async () => {

@@ -1,10 +1,8 @@
 /** Appearance: how this machine's window looks (theme, glass). */
-import { useAtomValue, useSetAtom } from 'jotai'
 import { VAULT_SETTING_DEFAULTS, type ColorScheme, type WindowGlass } from '@holi/shared'
 import { Switch } from '@/components/ui/switch'
-import { COLOR_SCHEMES, colorSchemeAtom, writeColorSchemeAtom } from '@/state/color-scheme'
+import { COLOR_SCHEMES } from '@/state/color-scheme'
 import { isMac } from '@/lib/platform'
-import { windowGlassAtom, writeWindowGlassAtom } from '@/state/window-glass'
 import { BlendIcon, SquareDashedIcon, SquareIcon } from 'lucide-react'
 import { Segmented, SettingsGroup, SettingsFieldRow, type Choice } from '../settings-kit'
 import { useVaultSettings } from '../use-vault-settings'
@@ -32,30 +30,31 @@ const GLASSES: readonly Choice<WindowGlass>[] = [
 ]
 
 export function AppearancePage() {
-  // The same atoms the profile menu's toggles write: one setting, two doors.
-  const scheme = useAtomValue(colorSchemeAtom)
-  const setScheme = useSetAtom(writeColorSchemeAtom)
-  const glass = useAtomValue(windowGlassAtom)
-  const setGlass = useSetAtom(writeWindowGlassAtom)
-  // The arcade is the open vault's machine-local file, like Space-to-ask.
   const { resolved, write } = useVaultSettings()
+  const scheme = resolved?.colorScheme ?? VAULT_SETTING_DEFAULTS.colorScheme
+  const glass = resolved?.windowGlass ?? VAULT_SETTING_DEFAULTS.windowGlass
 
   return (
     <SettingsGroup
       title="Window"
-      description="How Holi looks on this machine. Your teammates keep their own."
+      description="The vault’s appearance defaults and your choices on this machine."
     >
-      <SettingsFieldRow title="Theme" description="Light, dark, or whatever your system is set to.">
+      <SettingsFieldRow
+        settingKey="colorScheme"
+        title="Theme"
+        description="Light, dark, or whatever your system is set to."
+      >
         <Segmented
           label="Theme"
           value={scheme}
           choices={THEMES}
-          onChange={(next) => void setScheme(next)}
+          onChange={(next) => void write('colorScheme', next)}
         />
       </SettingsFieldRow>
       {/* The window is glass only on a Mac. */}
       {isMac() ? (
         <SettingsFieldRow
+          settingKey="windowGlass"
           title="Transparency"
           description="How much of the desktop shows through the window."
         >
@@ -63,11 +62,12 @@ export function AppearancePage() {
             label="Transparency"
             value={glass}
             choices={GLASSES}
-            onChange={(next) => void setGlass(next)}
+            onChange={(next) => void write('windowGlass', next)}
           />
         </SettingsFieldRow>
       ) : null}
       <SettingsFieldRow
+        settingKey="gridArcade"
         title="Arcade on the New tab"
         description="Your Holis play a small game behind an empty tab: they file papers in the outbox, and you can take over with the arrow keys."
         htmlFor="settings-grid-arcade"
@@ -80,6 +80,7 @@ export function AppearancePage() {
         />
       </SettingsFieldRow>
       <SettingsFieldRow
+        settingKey="confirmCloseSplitTabs"
         title="Confirm before closing split tabs"
         description="Ask before closing a tab entry that contains multiple views, including when closing other tabs or all tabs."
         htmlFor="settings-confirm-close-split-tabs"
@@ -92,6 +93,7 @@ export function AppearancePage() {
         />
       </SettingsFieldRow>
       <SettingsFieldRow
+        settingKey="foldSidebarForApps"
         title="Fold the sidebar when an app opens"
         description="An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way."
         htmlFor="settings-fold-sidebar"

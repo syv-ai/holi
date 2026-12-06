@@ -229,8 +229,8 @@ export interface ResolvedAppSettings {
  *  from `plugins.yaml` (`plugin-settings.ts`), with both files' warnings. */
 export interface ResolvedVaultSettings extends ResolvedAppSettings {
   appSettingsLayers?: {
-    committed: Partial<Omit<ResolvedAppSettings, 'warnings'>>
-    local: Partial<Omit<ResolvedAppSettings, 'warnings'>>
+    committed: Partial<Record<VaultSettingKey, unknown>>
+    local: Partial<Record<VaultSettingKey, unknown>>
     sources: Partial<Record<VaultSettingKey, SettingTarget | 'default'>>
   }
   /** Which plugins the vault declares, and which this machine turned off:
@@ -265,30 +265,30 @@ export function resolveVaultSettings(
   }
 }
 
-export function resolveAppSettingsLayers(
+function resolveAppSettingsLayers(
   committedJson: string | null,
   localJson: string | null,
 ): NonNullable<ResolvedVaultSettings['appSettingsLayers']> {
-  const files = [parseFile(committedJson), parseFile(localJson)]
+  const files = [parseFile(committedJson), parseFile(localJson)] as const
   const answers: [Record<string, unknown>, Record<string, unknown>] = [{}, {}]
   const sources: Record<string, SettingTarget | 'default'> = {}
 
   for (const setting of VAULT_SETTINGS) {
     if (setting.type.kind === 'view') {
-      for (let index = 0; index < files.length; index += 1) {
+      for (const index of [0, 1] as const) {
         const value = readLayer(setting.key, files[index], [])
         if (value !== null) answers[index][setting.key] = value
       }
       sources[setting.key] =
-        files[1][setting.key] !== undefined
+        answers[1][setting.key] !== undefined
           ? 'local'
-          : files[0][setting.key] !== undefined
+          : answers[0][setting.key] !== undefined
             ? 'committed'
             : 'default'
       continue
     }
     if (setting.type.kind === 'flags') {
-      for (let index = 0; index < files.length; index += 1) {
+      for (const index of [0, 1] as const) {
         const value = files[index][setting.key]
         if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
         const valid = Object.fromEntries(
@@ -299,25 +299,26 @@ export function resolveAppSettingsLayers(
         if (Object.keys(valid).length) answers[index][setting.key] = valid
       }
       sources[setting.key] =
-        files[1][setting.key] !== undefined
+        answers[1][setting.key] !== undefined
           ? 'local'
-          : files[0][setting.key] !== undefined
+          : answers[0][setting.key] !== undefined
             ? 'committed'
             : 'default'
       continue
     }
-    for (let index = 0; index < files.length; index += 1) {
+    for (const index of [0, 1] as const) {
       const raw = files[index][setting.key]
       if (raw === undefined) continue
       const result = readValue(setting, raw)
       if (result.ok) answers[index][setting.key] = result.value
     }
+    const selected = files[1][setting.key] !== undefined ? 1 : 0
     sources[setting.key] =
-      files[1][setting.key] !== undefined
-        ? 'local'
-        : files[0][setting.key] !== undefined
-          ? 'committed'
-          : 'default'
+      answers[selected][setting.key] !== undefined
+        ? selected === 1
+          ? 'local'
+          : 'committed'
+        : 'default'
   }
   return { committed: answers[0], local: answers[1], sources }
 }
@@ -1143,6 +1144,10 @@ export function parseSettingsPatch(
   for (const setting of VAULT_SETTINGS) {
     if (!(setting.key in raw)) continue
     const value = raw[setting.key]
+    if (value === null) {
+      patch[setting.key] = null
+      continue
+    }
 
     if (setting.type.kind === 'flags') {
       // Validated flag by flag, like the read, but NOT merged with anything: a
@@ -1152,11 +1157,11 @@ export function parseSettingsPatch(
         warnings.push(`refused "${setting.key}": ${JSON.stringify(value)}`)
         continue
       }
-      const block: Record<string, boolean> = {}
+      const block: Record<string, boolean | null> = {}
       for (const [name, flag] of Object.entries(value as Record<string, unknown>)) {
         if (!known.some((t) => t.name === name))
           warnings.push(`refused unknown transform "${name}"`)
-        else if (typeof flag !== 'boolean')
+        else if (typeof flag !== 'boolean' && flag !== null)
           warnings.push(`refused "${setting.key}.${name}": ${JSON.stringify(flag)}`)
         else block[name] = flag
       }

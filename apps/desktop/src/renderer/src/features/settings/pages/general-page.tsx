@@ -172,6 +172,7 @@ export function GeneralPage() {
             return (
               <SettingsFieldRow
                 key={key}
+                settingKey={key}
                 title={descriptor.label}
                 description={descriptor.explanation}
                 htmlFor={`settings-${key}`}

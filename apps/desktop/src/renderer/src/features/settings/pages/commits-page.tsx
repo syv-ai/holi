@@ -53,9 +53,10 @@ export function CommitsPage() {
     <>
       <SettingsGroup
         title="Saving"
-        description="Your work is committed and pushed as you go. These apply to everyone in the vault."
+        description="Your work is committed and pushed as you go. Choose vault defaults or override them on this machine."
       >
         <SettingsFieldRow
+          settingKey="maxCommittedFileBytes"
           title="Largest file to commit"
           description="Anything bigger is left out and reported, rather than pushed to everyone. GitHub refuses files over 100 MB."
           htmlFor="settings-max-file"
@@ -80,6 +81,8 @@ export function CommitsPage() {
           return (
             <SettingsFieldRow
               key={toggle.key}
+              settingKey="hooks"
+              flag={toggle.key}
               title={toggle.label}
               description={toggle.explanation}
               htmlFor={id}
@@ -89,7 +92,7 @@ export function CommitsPage() {
                 checked={block[toggle.key] === true}
                 // The whole block: a patch naming one transform must not read
                 // as an answer about the others.
-                onCheckedChange={(on) => void write('hooks', { ...block, [toggle.key]: on })}
+                onCheckedChange={(on) => void write('hooks', { [toggle.key]: on })}
               />
             </SettingsFieldRow>
           )

@@ -325,7 +325,7 @@ test("Open Connections lands on the plugin's own page", async () => {
   )
 })
 
-test('a setting writes through settings.write, to the file it lives in', async () => {
+test('settings controls write to the selected personal layer', async () => {
   const store = mount()
   act(() => store.set(openSettingsSectionAtom, 'editor'))
   const daily = await screen.findByRole('switch', {
@@ -335,7 +335,7 @@ test('a setting writes through settings.write, to the file it lives in', async (
   await waitFor(() => expect(write).toHaveBeenCalled())
   expect(write.mock.calls[0]![0]).toEqual({
     remote: 'mara/notes',
-    committedJson: JSON.stringify({ dailyNotes: false }),
+    localJson: JSON.stringify({ dailyNotes: false }),
   })
 
   write.mockClear()

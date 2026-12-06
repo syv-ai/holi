@@ -105,9 +105,9 @@ async function mergeIntoNow(
     for (const source of [before, patch.hooks]) {
       if (typeof source !== 'object' || source === null || Array.isArray(source)) continue
       for (const [name, value] of Object.entries(source as Record<string, unknown>)) {
-        if (isTransformName(name) && typeof value === 'boolean') {
-          merged[name] = value
-        }
+        if (!isTransformName(name)) continue
+        if (typeof value === 'boolean') merged[name] = value
+        else if (value === null) delete merged[name]
       }
     }
     next.hooks = merged

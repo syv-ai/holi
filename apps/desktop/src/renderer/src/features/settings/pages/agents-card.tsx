@@ -269,6 +269,13 @@ export function AgentsCard() {
         </Button>
       }
     >
+      <SettingsFieldRow
+        title="Default agent"
+        settingKey="agentProvider"
+        description="New sessions use your override, then the vault default. Agent commands and sign-in stay on this machine."
+      >
+        <span className="type-label">{current}</span>
+      </SettingsFieldRow>
       {missing ? (
         <Alert variant="warning" className="my-3">
           <AlertTitle>The default agent is gone</AlertTitle>
