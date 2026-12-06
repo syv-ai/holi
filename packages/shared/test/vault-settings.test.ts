@@ -81,6 +81,7 @@ describe('resolved setting answers', () => {
     expect(settings.dailyNotes).toBe(true)
     expect(settings.appSettingsLayers?.sources.dailyNotes).toBe('default')
     expect(settings.appSettingsLayers?.local.dailyNotes).toBeUndefined()
+    expect(settings.appSettingsLayers?.present.local.dailyNotes).toBe(true)
   })
   it('exposes validated answers from both layers and effective sources', () => {
     const result = resolveVaultSettings(

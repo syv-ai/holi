@@ -84,7 +84,7 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
               </Select>
             ) : null}
           </div>
-          {['general', 'editor', 'appearance', 'commits'].includes(page.id) ? (
+          {['general', 'editor', 'appearance', 'commits', 'updates'].includes(page.id) ? (
             <div className="flex flex-col items-start gap-2">
               <Segmented
                 label="Settings layer"
@@ -107,7 +107,9 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
             <div key={`${page.id}:${remote}`} className="flex flex-col gap-8">
               <SettingsLayerContext.Provider
                 value={
-                  ['general', 'editor', 'appearance', 'commits'].includes(page.id) ? target : null
+                  ['general', 'editor', 'appearance', 'commits', 'updates'].includes(page.id)
+                    ? target
+                    : null
                 }
               >
                 <Page remote={remote} visible={visible} plugin={page.plugin} nested={page.nested} />

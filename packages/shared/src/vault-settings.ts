@@ -232,6 +232,7 @@ export interface ResolvedVaultSettings extends ResolvedAppSettings {
     committed: Partial<Record<VaultSettingKey, unknown>>
     local: Partial<Record<VaultSettingKey, unknown>>
     sources: Partial<Record<VaultSettingKey, SettingTarget | 'default'>>
+    present: Record<SettingTarget, Partial<Record<VaultSettingKey, true | string[]>>>
   }
   /** Which plugins the vault declares, and which this machine turned off:
    *  `resolvePlugins` turns it into the set that runs. */
@@ -320,7 +321,28 @@ function resolveAppSettingsLayers(
           : 'committed'
         : 'default'
   }
-  return { committed: answers[0], local: answers[1], sources }
+  const presence = files.map((file) =>
+    Object.fromEntries(
+      VAULT_SETTINGS.filter((setting) => Object.hasOwn(file, setting.key)).map((setting) => {
+        const value = file[setting.key]
+        return [
+          setting.key,
+          setting.type.kind === 'flags' &&
+          typeof value === 'object' &&
+          value !== null &&
+          !Array.isArray(value)
+            ? Object.keys(value).filter(isTransformName)
+            : true,
+        ]
+      }),
+    ),
+  )
+  return {
+    committed: answers[0],
+    local: answers[1],
+    sources,
+    present: { committed: presence[0]!, local: presence[1]! },
+  }
 }
 
 /**

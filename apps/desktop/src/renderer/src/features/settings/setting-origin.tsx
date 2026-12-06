@@ -42,6 +42,18 @@ export function SettingOrigin({
         : vault !== undefined
           ? 'committed'
           : 'default'
+  const presence = layers.present[target][settingKey]
+  const present =
+    flag === undefined
+      ? presence !== undefined
+      : presence === true || presence?.includes(flag) === true
+  const invalidBlock = flag !== undefined && presence === true
+  const hasSaved = (to: 'committed' | 'local') => {
+    const saved = layers.present[to][settingKey]
+    return flag === undefined
+      ? saved !== undefined
+      : saved === true || saved?.includes(flag) === true
+  }
   const answer = part(target === 'local' ? layers.local[settingKey] : layers.committed[settingKey])
   return (
     <div
@@ -49,7 +61,8 @@ export function SettingOrigin({
       aria-label={target === 'local' ? 'Your setting source' : 'Vault setting source'}
     >
       <span className="type-caption">
-        Vault: {format(vault)} · Yours: {format(local)}
+        Vault: {vault === undefined && hasSaved('committed') ? 'Invalid' : format(vault)} · Yours:{' '}
+        {local === undefined && hasSaved('local') ? 'Invalid' : format(local)}
       </span>
       <span className="type-caption">
         Applies: {format(current)} ·{' '}
@@ -58,12 +71,27 @@ export function SettingOrigin({
       <Button
         variant="ghost"
         size="sm"
-        disabled={answer === undefined}
+        disabled={!present}
         type="button"
-        onClick={() => void write(settingKey, flag === undefined ? null : { [flag]: null }, target)}
+        onClick={() =>
+          void write(
+            settingKey,
+            flag === undefined || invalidBlock ? null : { [flag]: null },
+            target,
+          )
+        }
       >
-        {target === 'local' ? 'Reset override' : 'Reset vault value'}
+        {invalidBlock
+          ? 'Reset invalid commit settings'
+          : target === 'local'
+            ? 'Reset override'
+            : 'Reset vault value'}
       </Button>
+      {present && answer === undefined ? (
+        <span className="type-caption" role="status">
+          The saved answer is invalid. Reset it to inherit.
+        </span>
+      ) : null}
       {flag === undefined && vault === undefined ? (
         <span className="sr-only">Holi default: {format(VAULT_SETTING_DEFAULTS[settingKey])}</span>
       ) : null}

@@ -1,13 +1,11 @@
 import { Provider, createStore } from 'jotai'
-import { useState } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
-import { parseSettingsPatch, resolveVaultSettings, type SettingTarget } from '@holi/shared'
-import { fireEvent, render, screen, waitFor } from '@/test/render'
+import { parseSettingsPatch, resolveVaultSettings } from '@holi/shared'
+import { fireEvent, render, screen, waitFor, within } from '@/test/render'
 import { vaultSettingsAtom } from '@/state/settings'
 import { activeRemoteAtom } from '@/state/vaults'
-import { EditorPage } from '../pages/editor-page'
-import { Segmented } from '../settings-kit'
-import { SettingsLayerContext } from '../settings-layer-context'
+import { SettingsView } from '../settings-view'
+import { settingsSectionAtom } from '@/state/settings-section'
 
 let committed: Record<string, unknown>
 let local: Record<string, unknown>
@@ -32,6 +30,7 @@ const mutate = vi.fn(async (input: { committedJson?: string; localJson?: string 
 })
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    app: { loginItem: { query: async () => ({ openAtLogin: false }) } },
     settings: {
       read: { query: async () => resolve() },
       write: { mutate: (input: never) => mutate(input) },
@@ -39,32 +38,17 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-function Settings() {
-  const [target, setTarget] = useState<SettingTarget>('local')
-  return (
-    <SettingsLayerContext.Provider value={target}>
-      <Segmented
-        label="Settings layer"
-        value={target}
-        onChange={setTarget}
-        choices={[
-          { value: 'committed', label: 'Vault' },
-          { value: 'local', label: 'Your overrides' },
-        ]}
-      />
-      <EditorPage />
-    </SettingsLayerContext.Provider>
-  )
-}
-function mount() {
+function mount(section = 'editor') {
   const store = createStore()
   store.set(activeRemoteAtom, 'test/vault')
+  store.set(settingsSectionAtom, section)
   store.set(vaultSettingsAtom, { remote: 'test/vault', settings: resolve() })
   render(
     <Provider store={store}>
-      <Settings />
+      <SettingsView navHidden={false} visible />
     </Provider>,
   )
+  return store
 }
 beforeEach(() => {
   committed = { dailyNotes: true }
@@ -102,4 +86,34 @@ test('creates a personal override when the local file has no answer', async () =
   await waitFor(() => expect(daily).not.toBeChecked())
   expect(committed.dailyNotes).toBe(true)
   expect(local.dailyNotes).toBe(false)
+})
+
+test('removes a malformed personal override to restore the vault answer', async () => {
+  committed = { dailyNotes: false }
+  local = { dailyNotes: 'invalid' }
+  mount()
+  const daily = screen.getByRole('switch', { name: 'Keep a daily note' })
+  expect(daily).toBeChecked()
+  expect(screen.getByText('Vault: Off · Yours: Invalid')).toBeVisible()
+  const row = daily.closest('[data-slot=field]')!
+  fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Reset override' }))
+  await waitFor(() => expect(daily).not.toBeChecked())
+  expect(local.dailyNotes).toBeUndefined()
+})
+
+test('the Updates page edits and resets skills defaults without redirecting machine controls', async () => {
+  committed = { autoUpdateSkills: false }
+  local = { autoUpdateSkills: true }
+  mount('updates')
+  const skills = screen.getByRole('switch', { name: 'Update skills automatically' })
+  expect(skills).toBeChecked()
+  fireEvent.click(screen.getByRole('radio', { name: 'Vault' }))
+  expect(skills).not.toBeChecked()
+  fireEvent.click(skills)
+  await waitFor(() => expect(committed.autoUpdateSkills).toBe(true))
+  fireEvent.click(screen.getByRole('radio', { name: 'Your overrides' }))
+  const row = skills.closest('[data-slot=field]')!
+  fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Reset override' }))
+  await waitFor(() => expect(local.autoUpdateSkills).toBeUndefined())
+  expect(screen.getByRole('switch', { name: 'Open at login' })).toBeVisible()
 })
