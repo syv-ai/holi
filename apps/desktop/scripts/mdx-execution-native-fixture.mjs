@@ -68,9 +68,12 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
   }
   let activated = false
   let permissionWork
+  let permissionStarted
+  const activatedInput = new Promise(resolve => { permissionStarted = resolve })
   window.runNativePermissionProbe = () => {
     delete window.runNativePermissionProbe
     activated = navigator.userActivation.isActive
+    permissionStarted()
     permissionWork = Promise.all([
       permission('display', () => navigator.mediaDevices.getDisplayMedia({video:true})),
       permission('notification', () => Notification.requestPermission()),
@@ -80,6 +83,7 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
       })),
     ])
   }
+  await activatedInput
   const exact = new URL('./module/right/value.js', location.href).href
   const script = src => load('script', {type:'module', src})
   const checks = {

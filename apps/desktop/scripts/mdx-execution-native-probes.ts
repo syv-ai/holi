@@ -60,6 +60,7 @@ async function click(contents: WebContents, selector = '#counter') {
     return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
   })()`)
   contents.focus()
+  await until(() => contents.isFocused(), 'native guest input focus')
   contents.sendInputEvent({ ...point, type: 'mouseMove' })
   contents.sendInputEvent({ ...point, type: 'mouseDown', button: 'left', clickCount: 1 })
   contents.sendInputEvent({ ...point, type: 'mouseUp', button: 'left', clickCount: 1 })
@@ -291,6 +292,10 @@ async function exercisePolicy(contents: WebContents, file: string) {
         'permission click readiness',
       )
       await click(contents)
+      await until(
+        () => contents.executeJavaScript('typeof window.runNativePermissionProbe === "undefined"'),
+        'trusted counter click starts permission probes',
+      )
       const deadline = new AbortController()
       const policy = await Promise.race([
         work,
@@ -340,7 +345,11 @@ async function exercisePolicy(contents: WebContents, file: string) {
         'worker-src',
       ])
         assert(policy.violations.includes(directive), `No enforced ${directive} violation`)
-      assert(policy.activated, 'Display capture was not attempted with a real user gesture')
+      assert(
+        policy.activated,
+        'Display capture was not attempted with a real user gesture: ' +
+          JSON.stringify(policy.permissions),
+      )
       assert.equal(policy.permissions.notification, 'denied')
       assert.equal(policy.permissions.cameraMicrophone, 'NotAllowedError')
       assert.equal(policy.permissions.geolocation, 'Geolocation:1')
