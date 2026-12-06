@@ -10,6 +10,7 @@
  * a task: a drag keeps its arrangement only until its write lands.
  */
 import { useMemo, useRef, useState } from 'react'
+import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { columnFor, isOverdue, openingStatus, type Task } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ListTodoIcon, PlusIcon } from 'lucide-react'
@@ -26,7 +27,13 @@ import {
   statusesAtom,
   toggleBoardColumnAtom,
 } from '@/state/planning'
-import { createTaskAtom, setTaskStatusAtom, taskTagsAtom, tasksAtom } from '@/state/tasks'
+import {
+  createTaskAtom,
+  setTaskStatusAtom,
+  taskProjectsAtom,
+  taskTagsAtom,
+  tasksAtom,
+} from '@/state/tasks'
 import { snapshotLoadedAtom } from '@/state/vaults'
 import { TaskGridView } from './grid/task-grid-view'
 import { KanbanBoard } from './board/kanban-board'
@@ -61,6 +68,7 @@ function PlanningViewContent({
   const toggleColumn = useSetAtom(toggleBoardColumnAtom)
   const people = useAtomValue(memberLoginsAtom)
   const tags = useAtomValue(taskTagsAtom)
+  const projects = useAtomValue(taskProjectsAtom)
   const now = useAtomValue(nowAtom)
   const today = useAtomValue(todayAtom)
   const [layout, setLayout] = useAtom(planningLayoutAtom)
@@ -85,9 +93,10 @@ function PlanningViewContent({
     columnFor(statuses, task.status).category !== 'completed' &&
     isOverdue(task.due, now)
 
+  const selectedFolder = filter.projects.length === 1 ? filter.projects[0]! : ''
   const addTask = async (status: string, title: string) => {
     try {
-      await createTask({ title, status, folder: '' })
+      await createTask({ title, status, folder: selectedFolder })
     } catch (err) {
       reportError('The task could not be created')(err)
       throw err
@@ -104,6 +113,7 @@ function PlanningViewContent({
   }
 
   const openNewTask = (status = openingStatus(statuses).id) => setNewTask({ status })
+  useShortcutHandlers({ 'tab.new': visible && focused ? () => openNewTask() : undefined })
   const menu = useTaskMenu({ statuses, people, today, onOpenTask, onMove: moveTo })
 
   const noTasks = loaded && tasks.length === 0
@@ -119,6 +129,7 @@ function PlanningViewContent({
       onSortChange={setSort}
       people={people}
       tags={tags}
+      projects={projects}
       onNewTask={() => openNewTask()}
       extra={extra}
       columns={{
@@ -228,6 +239,7 @@ function PlanningViewContent({
 
       <NewTaskDialog
         open={newTask !== null}
+        defaultFolder={selectedFolder}
         visible={visible}
         focused={focused}
         onOpenChange={(open) => !open && setNewTask(null)}

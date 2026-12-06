@@ -316,7 +316,7 @@ describe('the dialog', () => {
       </Provider>,
     )
     expect(await screen.findByRole('group', { name: 'Split view' })).toBeInTheDocument()
-    expect(screen.getByText('New tab')).toBeInTheDocument()
+    expect(screen.getByText('New tab or task')).toBeInTheDocument()
     expect(screen.getByText('Separate split view')).toBeInTheDocument()
     expect(screen.getByText('Focus next view in split')).toBeInTheDocument()
     expect(screen.getByText('Drag it to an edge or between two views')).toBeInTheDocument()
@@ -368,7 +368,7 @@ describe('the dialog runs a row', () => {
     const field = await screen.findByRole('combobox', { name: 'Search keyboard shortcuts' })
     expect(field).toHaveFocus()
     // The first runnable row is selected on open, and its keys are in its name.
-    await waitFor(() => expect(selected()).toHaveAccessibleName('New tab, ⌘ T'))
+    await waitFor(() => expect(selected()).toHaveAccessibleName('New tab or task, ⌘ T'))
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Toggle terminal, ⌃ `'))
     fireEvent.keyDown(field, { key: 'Enter' })
@@ -444,7 +444,7 @@ describe('the dialog runs a row', () => {
     const gesture = screen.getByRole('option', { name: /^Split with a tab/ })
     expect(gesture).toHaveAttribute('aria-disabled', 'true')
     // ⌘1–9 comes first in the table, but the first row to run is New tab.
-    await waitFor(() => expect(selected()).toHaveAccessibleName('New tab, ⌘ T'))
+    await waitFor(() => expect(selected()).toHaveAccessibleName('New tab or task, ⌘ T'))
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Split view, ⌘ \\'))
     // Past the five drags straight to the panel.

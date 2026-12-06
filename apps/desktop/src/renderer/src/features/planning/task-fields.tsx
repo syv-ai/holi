@@ -58,11 +58,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/cn'
-import { parentOf } from '@/lib/tree-paths'
 import { PRIORITIES, shortDate, stampDay } from '@/lib/planning'
 import { memberLoginsAtom } from '@/state/members'
-import { taskTagsAtom, tasksAtom } from '@/state/tasks'
-import { snapshotAtom } from '@/state/vaults'
+import { taskProjectsAtom, taskTagsAtom } from '@/state/tasks'
 import { PeopleStack } from '@/composites/person-avatar'
 import { PropertyValue } from '@/composites/properties-section'
 import { PriorityBadge, StatusIcon } from './task-bits'
@@ -86,24 +84,6 @@ export interface TaskFieldValues {
 export type TaskFieldChange = {
   [K in keyof TaskFieldValues]-?: { field: K; value: TaskFieldValues[K] }
 }[keyof TaskFieldValues]
-
-/** The folders a task can go in: every real folder outside the dot-folders
- *  Holi and git keep, and every folder some task is already in. */
-function useProjects(): string[] {
-  const dirs = useAtomValue(snapshotAtom).dirs
-  const tasks = useAtomValue(tasksAtom)
-  const all = new Set<string>()
-  for (const dir of dirs) {
-    if (dir !== '' && !dir.split('/').some((part) => part.startsWith('.'))) {
-      all.add(dir)
-    }
-  }
-  for (const path of tasks.keys()) {
-    const folder = parentOf(path)
-    if (folder !== '') all.add(folder)
-  }
-  return [...all].sort((a, b) => a.localeCompare(b))
-}
 
 /** A picked day as a stamp, keeping the time an existing stamp had. */
 function dayStamp(day: Date, previous: string | undefined): string {
@@ -548,7 +528,7 @@ function ProjectField({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const projects = useProjects()
+  const projects = useAtomValue(taskProjectsAtom)
   const options = value !== '' && !projects.includes(value) ? [...projects, value] : projects
   return (
     <PlanningPopover open={open} onOpenChange={setOpen}>

@@ -19,6 +19,7 @@ function Toolbar() {
       onSortChange={() => {}}
       people={[]}
       tags={[]}
+      projects={[]}
       onNewTask={() => {}}
     />
   )

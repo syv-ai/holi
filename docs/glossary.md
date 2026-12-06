@@ -48,8 +48,7 @@ task file inside a `.local.` folder is a plain local file. See [tasks](features/
 
 ### Lane
 
-A task's containing folder, derived and never stored. The board groups by it; moving a task between
-lanes moves the file.
+A task's workflow position on the board: its status column.
 
 ### Status
 
@@ -60,8 +59,9 @@ A task's state: one of the vault's statuses in `.holi/statuses.yaml`, by default
 
 ### Project
 
-The vault itself, seen as one ongoing piece of work: its tasks, on the board. There is one per
-vault, and it has no file of its own. See [planning](features/planning.md).
+A folder-backed grouping of tasks, selected by a task's exact containing folder. The vault root is
+also selectable as **No project**; nested folders are distinct projects. Projects are discovered
+from folders and task paths, not stored as separate records. See [planning](features/planning.md).
 
 ### Autosave commit
 

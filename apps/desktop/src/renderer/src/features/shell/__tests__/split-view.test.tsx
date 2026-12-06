@@ -12,7 +12,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { Input } from '@/components/ui/input'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import type { AgentsMode, RendererPlugin } from '@/state/plugin-types'
-import { tabKey } from '@/state/tab-descriptor'
+import { BOARD_KEY, tabKey } from '@/state/tab-descriptor'
 import {
   closeTab,
   selectEntry,
@@ -468,6 +468,13 @@ test("a member moves out of its split from the pill's menu", async () => {
   const ws = store.get(shellWorkspaceAtom)
   expect(ws.entries).toEqual(['A.md', 'B.md'])
   expect(ws.active).toBe('B.md')
+})
+
+test('⌘T opens New task in Planning without adding a tab', async () => {
+  const store = mount([BOARD_KEY])
+  fireEvent.keyDown(window, { key: 't', ctrlKey: true })
+  expect(await screen.findByRole('dialog', { name: 'New task' })).toBeInTheDocument()
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([BOARD_KEY])
 })
 
 test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next member', async () => {
