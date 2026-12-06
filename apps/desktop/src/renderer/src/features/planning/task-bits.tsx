@@ -50,7 +50,7 @@ export function StatusBadge({ status }: { status: StatusDef }) {
   }[status.category] as ComponentProps<typeof Badge>['variant']
   return (
     <Badge variant={variant}>
-      <StatusIcon status={status} />
+      <StatusIcon status={status} className="text-current" />
       {status.name}
     </Badge>
   )

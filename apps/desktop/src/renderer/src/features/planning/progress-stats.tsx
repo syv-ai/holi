@@ -1,5 +1,5 @@
 // ReUI block: @reui/stats-9 (`npx shadcn@latest view @reui/stats-9` shows the published source)
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Frame, FramePanel } from '@/components/ui/frame'
 
 import { Button } from '@/components/ui/button'
@@ -39,7 +39,7 @@ export function ProgressStats({
   onSelectBucket,
 }: StatsProps) {
   return (
-    <Frame className="w-full">
+    <Frame variant="ghost" className="w-full">
       {/* Content */}
       <FramePanel>
         <div className="flex flex-col gap-5">
@@ -61,26 +61,24 @@ export function ProgressStats({
             {/* One vertical bar per configured status, including empty states. */}
             <div
               role="img"
-              aria-label={`${percent}% done`}
+              aria-label={`${percent}% done. ${buckets.map((bucket) => `${bucket.label}: ${bucket.value}`).join(', ')}`}
               className="flex h-28 w-full items-end gap-2"
             >
               {buckets.map((bucket) => (
                 <div
                   key={bucket.id}
-                  className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                  aria-hidden="true"
+                  className="flex h-full min-w-0 flex-1 items-end"
                 >
-                  <span className="type-caption tabular-nums">{bucket.value}</span>
                   <div
                     aria-hidden="true"
-                    className={cn('w-full rounded-t-sm', bucket.dotClassName)}
                     style={
                       {
-                        '--bar-height': `${Math.max((bucket.value / Math.max(total, 1)) * 80, 2)}%`,
-                      } as React.CSSProperties
+                        '--bar-height': `${(bucket.value / Math.max(total, 1)) * 100}%`,
+                      } as CSSProperties
                     }
-                    className={cn('w-full rounded-t-sm h-(--bar-height)', bucket.dotClassName)}
+                    className={cn('w-full h-(--bar-height)', bucket.dotClassName)}
                   />
-                  <span className="type-caption max-w-full truncate">{bucket.label}</span>
                 </div>
               ))}
             </div>
