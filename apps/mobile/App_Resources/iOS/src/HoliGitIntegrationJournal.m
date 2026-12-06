@@ -784,7 +784,11 @@ static BOOL HGIReserved(NSString *name) {
   owned[@"manifest.tmp"] = HGIMatches(active,owners[@"manifestA"]) ? owners[@"manifestB"] : owners[@"manifestA"];
   owned[@"lease"] = owners[@"lease"];
   for (NSDictionary *artifact in state[@"artifacts"]) {
-    owned[artifact[@"name"]] = @{@"dev":@([artifact[@"dev"] unsignedLongLongValue]),@"ino":@([artifact[@"ino"] unsignedLongLongValue]),@"type":@(S_IFREG)};
+    unsigned long long device, inode;
+    if (!HNGParseUnsigned(artifact[@"dev"], ULLONG_MAX, &device) ||
+        !HNGParseUnsigned(artifact[@"ino"], ULLONG_MAX, &inode))
+      return HGIFail(error, EINVAL, @"Invalid artifact ownership");
+    owned[artifact[@"name"]] = @{@"dev":@(device),@"ino":@(inode),@"type":@(S_IFREG)};
   }
   int scan = openat(_directoryFD,".",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   DIR *dir = scan >= 0 ? fdopendir(scan) : NULL;

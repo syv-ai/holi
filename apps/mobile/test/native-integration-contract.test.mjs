@@ -59,7 +59,7 @@ const archive = process.env.HOLI_NATIVE_CONTRACT_LIBGIT2
 const headers = process.env.HOLI_NATIVE_CONTRACT_HEADERS
 const enabled = process.platform === 'darwin' && archive && headers
 const mobile = fileURLToPath(new URL('..', import.meta.url))
-let base, binary
+let base, binary, readObserver
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
   GIT_CONFIG_NOSYSTEM: '1',
@@ -75,7 +75,11 @@ const gitInput = (root, input, ...args) =>
 const git = (root, ...args) => gitInput(root, undefined, ...args)
 const invoke = (root, action, expectedExit = 0, observer) => {
   const args = [root, action, ...(observer ? [JSON.stringify(observer)] : [])]
-  const result = spawnSync(binary, args, { env, encoding: 'utf8', timeout: 15000 })
+  const result = spawnSync(binary, args, {
+    env: { ...env, DYLD_INSERT_LIBRARIES: readObserver },
+    encoding: 'utf8',
+    timeout: 15000,
+  })
   assert.equal(result.status, expectedExit, `${result.stdout}\n${result.stderr}`)
   const lines = result.stdout.trim().split('\n').filter(Boolean)
   return lines.length ? JSON.parse(lines.at(-1)) : undefined
@@ -126,7 +130,7 @@ async function hold(root, action, checkpoint) {
   const child = spawn(
     binary,
     [root, action, JSON.stringify({ mode: 'hold', occurrence: 1, ...checkpoint })],
-    { env, stdio: ['ignore', 'pipe', 'pipe'] },
+    { env: { ...env, DYLD_INSERT_LIBRARIES: readObserver }, stdio: ['ignore', 'pipe', 'pipe'] },
   )
   let stdout = '',
     stderr = ''
@@ -365,6 +369,17 @@ beforeAll(async () => {
   // /Users/Shared directory satisfies the coordinator's canonical no-follow root.
   base = await mkdtemp('/Users/Shared/holi-native-contract-')
   binary = join(base, 'contract')
+  readObserver = join(base, 'read-observer.dylib')
+  execFileSync('xcrun', [
+    'clang',
+    '-dynamiclib',
+    '-Wall',
+    '-Wextra',
+    '-Werror',
+    join(mobile, 'test/native-read-observer.c'),
+    '-o',
+    readObserver,
+  ])
   const native = join(mobile, 'App_Resources/iOS/src')
   const sources = [
     'HoliNativeGit',
