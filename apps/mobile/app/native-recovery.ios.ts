@@ -23,9 +23,9 @@ export function recoverGit(root: string, checkpoint?: (phase: string, path: stri
   )
   if (integrationPending && commitPending)
     throw new Error('Competing native Git transactions need recovery')
-  // Finalized integration records are deliberately not pending for readers,
-  // but a writer still has to reclaim them, including on a cold reopen.
-  recoverNativeIntegration(root, checkpoint)
+  // Replay the pending owner first: native integration refuses any commit
+  // evidence. Its own finalized records are not pending for readers, but
+  // writers must still reclaim them, including on a cold reopen.
   if (commitPending) {
     const recovered = checkedNativeGit((error) =>
       HoliNativeGit.alloc()
@@ -34,6 +34,7 @@ export function recoverGit(root: string, checkpoint?: (phase: string, path: stri
     )
     if (!recovered) throw new Error('Native Git recovery refused')
   }
+  recoverNativeIntegration(root, checkpoint)
   if (gitRecoveryPending(root)) throw new Error('Native Git recovery did not finish')
 }
 

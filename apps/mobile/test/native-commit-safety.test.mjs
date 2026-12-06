@@ -246,6 +246,9 @@ native('an eligible native fast-forward waits for a commit before any journal ex
     const loopback = 'https://127.0.0.1:1/fixture/vault.git'
     await git('branch', '-m', 'main')
     await git('config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
+    // This case exercises native exclusion, not dirty-checkout refusal. Other
+    // cases keep historically protected content unreadable and untouched.
+    await git('restore', '--', '.')
     const selected = { ...fixture, branch: 'main' }
     const target = (
       await git('commit-tree', `${fixture.base}^{tree}`, '-p', fixture.base, '-m', 'Remote advance')

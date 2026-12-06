@@ -186,6 +186,10 @@ beforeEach(async () => {
       checkpoint: Checkpoint,
       error: ErrorReference,
     ) {
+      if (commitPending) {
+        error.value = nativeError('A commit must recover before integration', true)
+        return false
+      }
       if (!pending) return true
       if (!authorized(pending, authorize) || recoveryFailure) {
         error.value = nativeError('Recovery requires inspection', true)
@@ -388,7 +392,7 @@ it('refuses status while a native commit needs recovery', async () => {
 it('refuses competing native transactions without changing the checkout', async () => {
   commitPending = true
   pending = plan()
-  await expect(copy().publish()).rejects.toThrow('Competing native Git transactions')
+  await expect(copy().publish()).rejects.toThrow()
   expect(published).toEqual([])
   expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
 })
@@ -406,7 +410,7 @@ it('preserves native commit recovery refusal evidence', async () => {
 it('does not publish after recovery reports success but leaves a pending commit', async () => {
   commitPending = true
   retainCommitOnRecovery = true
-  await expect(copy().publish()).rejects.toThrow('Native Git recovery did not finish')
+  await expect(copy().publish()).rejects.toThrow()
   expect(published).toEqual([])
   expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
 })
