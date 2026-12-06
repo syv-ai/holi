@@ -56,7 +56,9 @@ const guestState = `(() => ({
 
 async function click(contents: WebContents, selector = '#counter') {
   const point: { x: number; y: number } = await contents.executeJavaScript(`(() => {
-    const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    const target = document.querySelector(${JSON.stringify(selector)});
+    target.scrollIntoView({block:'center'});
+    const box = target.getBoundingClientRect();
     return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
   })()`)
   await contents.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' })

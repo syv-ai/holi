@@ -134,6 +134,10 @@ export async function runExecutionNativeAcceptance(
   checks.push(
     'production IPC mounts and places the packaged MDX/JSX/JS graph with importer-scoped dependencies',
   )
+  await saveImage(
+    'execution-before-input.png',
+    Buffer.from((await probe('capture', { ...first.guest, rect: bounds })).png, 'base64'),
+  )
   report.network = await probe('policy', first.guest)
   checks.push(
     'native resource, navigation, download, permission, file transfer and egress denials with matched controls',
