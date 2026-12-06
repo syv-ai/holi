@@ -47,6 +47,7 @@ export type TabDescriptor =
   /** Settings: one tab, ever. Its section is the nav's own state
    *  (`settingsSectionAtom`), not the tab's. */
   | { kind: 'settings' }
+  | { kind: 'catch-up' }
 
 const SCHEME = 'holi:'
 const APP_SUFFIX = '.app'
@@ -88,6 +89,8 @@ export function tabKey(tab: TabDescriptor): string {
       return view('app', tab.id)
     case 'settings':
       return view('settings')
+    case 'catch-up':
+      return view('catch-up')
   }
 }
 
@@ -121,6 +124,8 @@ export function parseTabKey(key: string): TabDescriptor | null {
       return tail === null ? { kind: 'agents-home' } : null
     case 'settings':
       return tail === null ? { kind: 'settings' } : null
+    case 'catch-up':
+      return tail === null ? { kind: 'catch-up' } : null
     case 'doc':
       return tail ? { kind: 'doc', path: tail } : null
     case 'new': {
@@ -179,6 +184,7 @@ export const APPS_KEY = tabKey({ kind: 'apps' })
 export const GRAPH_KEY = tabKey({ kind: 'graph' })
 export const SETTINGS_KEY = tabKey({ kind: 'settings' })
 export const AGENTS_HOME_KEY = tabKey({ kind: 'agents-home' })
+export const CATCH_UP_KEY = tabKey({ kind: 'catch-up' })
 
 /** The key of a session tab, from the selection it makes. */
 export function sessionKey(selection: { owner: string; id: string }): string {

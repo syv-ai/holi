@@ -96,6 +96,15 @@ export function TabView({
     }
     case 'settings':
       return <SettingsView navHidden={!settingsNavInSidebar} visible={visible} />
+    case 'catch-up':
+      return (
+        <IconStackEmpty
+          icon={FileTextIcon}
+          title="Catch up"
+          description="Review changes to subscribed files."
+          action={{ label: 'Search', icon: SearchIcon, onClick: onOpenSearch }}
+        />
+      )
     case 'app': {
       const AppView = apps.find((app) => app.id === descriptor.id)?.render
       if (AppView === undefined) {
