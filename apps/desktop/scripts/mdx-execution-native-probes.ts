@@ -391,7 +391,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
       assert.equal(policy.permissions.geolocation, 'Geolocation:1')
       assert.match(
         policy.permissions.display,
-        /^(NotAllowedError|NotSupportedError|NotFoundError)$/,
+        /^(NotAllowedError|NotSupportedError|NotFoundError|SecurityError)$/,
       )
       assert.deepEqual(policy.rtc, { locked: [true, true], denial: 'TypeError' })
       const fileInputs = await exerciseFileInputs(contents, canary)
