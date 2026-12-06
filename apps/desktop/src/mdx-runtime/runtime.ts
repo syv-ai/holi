@@ -1,9 +1,14 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
+import * as jsxRuntime from 'react/jsx-runtime'
 
-export { React, Fragment, jsx, jsxs, createRoot }
+export * from 'react'
+export { React, createRoot }
+export const Fragment = jsxRuntime.Fragment
+export const jsx = jsxRuntime.jsx
+export const jsxs = jsxRuntime.jsxs
 export default React
-export function mount(element: React.ReactNode, container: Element) {
-  createRoot(container).render(element)
+
+export function mount(Graph: React.ComponentType, container: Element) {
+  createRoot(container).render(React.createElement(Graph))
 }
