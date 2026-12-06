@@ -17,6 +17,7 @@ import {
 } from '@/state/vaults'
 import { sessionAtom } from '@/state/session'
 import { subscriptionEpochAtom } from '@/state/subscriptions'
+import { invalidateUnread } from '@/state/unread'
 
 interface DisplayedRevisionOptions {
   remote: string | null
@@ -78,6 +79,8 @@ export function useDisplayedRevision({
             path,
             receipt: result.receipt,
           })
+          if (live && generation.current === request && store.get(activeRemoteAtom) === remote)
+            invalidateUnread(store, remote)
         } catch {
           // Proof is best-effort; ordinary editing is independent of it.
         }

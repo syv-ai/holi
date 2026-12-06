@@ -79,7 +79,7 @@ import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
-import { markAllReadAtom, unreadAtom } from '@/state/unread'
+import { markReadAtom, unreadAtom, unreadErrorAtom, invalidateUnread } from '@/state/unread'
 import {
   createFolderAtom,
   createNoteAtom,
@@ -179,7 +179,8 @@ export function FilesSection({
     return under
   }, [heldBack])
   const unread = useAtomValue(unreadAtom)
-  const markAllRead = useSetAtom(markAllReadAtom)
+  const unreadError = useAtomValue(unreadErrorAtom)
+  const markRead = useSetAtom(markReadAtom)
   /** Every folder above an unread file the tree shows: a closed one is bold
    *  too, and never for a file it hides (a dotfile, a task file). */
   const unreadUnder = useMemo(
@@ -908,6 +909,9 @@ export function FilesSection({
           if (remote !== null)
             void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
         },
+        ...(Array.from(unread).some((path) => path === id || path.startsWith(`${id}/`))
+          ? { markRead: (path: string) => void markRead(path) }
+          : {}),
       },
     })
   }
@@ -1037,12 +1041,12 @@ export function FilesSection({
         title: 'Subscribed to this vault',
         body:
           vaultScope.baseline === null
-            ? 'Holi starts tracking what others change here once it has recorded where you are.'
-            : 'Holi is tracking what others change here since you subscribed.',
+            ? 'Tracking starts once Holi has recorded the current revision.'
+            : 'Changes from unknown sources may appear here since you subscribed.',
       }
     : {
         title: 'Subscribe to this vault',
-        body: 'Track what others change here from now on.',
+        body: 'Track changes from unknown sources from now on.',
       }
 
   return (
@@ -1124,15 +1128,26 @@ export function FilesSection({
                     kind: 'item',
                     label: 'Mark all as read',
                     disabled: unread.size === 0,
-                    run: () => void markAllRead(),
+                    run: () => void markRead(''),
                   },
                 ]}
               />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </div>
-
+      </div>{' '}
+      {unreadError !== null ? (
+        <div className="flex items-center gap-2 px-2 py-1 text-xs text-destructive" role="status">
+          <span className="min-w-0 flex-1">{unreadError}</span>
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={() => files.remote !== null && invalidateUnread(store, files.remote)}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
       {subscriptionData?.remote === files.remote &&
       subscriptionData.loading &&
       subscriptionData.scopes.length === 0 ? (
@@ -1396,7 +1411,6 @@ export function FilesSection({
           </ContextMenuContent>
         </ContextMenu>
       </div>
-
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
@@ -1414,7 +1428,6 @@ export function FilesSection({
           if (deleting !== null) remove(deleting)
         }}
       />
-
       <AskNameDialog
         asking={asking}
         onClose={() => setAsking(null)}
