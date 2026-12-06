@@ -768,7 +768,7 @@ export async function runManagedIOSScenarios({
         treePath,
         Buffer.concat(
           entries.flatMap(({ mode, oid, path }) => [
-            Buffer.from(mode + ' ' + path + String.fromCharCode(0)),
+            Buffer.from(Number.parseInt(mode, 8).toString(8) + ' ' + path + String.fromCharCode(0)),
             Buffer.from(oid, 'hex'),
           ]),
         ),
