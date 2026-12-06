@@ -257,7 +257,7 @@ test('unread files and closed folders expose their status to assistive technolog
   unreadQuery.mockResolvedValue({
     paths: ['kunder/brief.md'],
     receipt: 'captured',
-    histories: [{ path: 'kunder/brief.md', complete: true, history: 'revision' }],
+    histories: [{ path: 'kunder/brief.md', complete: true, history: 'ok' }],
   })
   const { store } = mount()
   const fake = installFakeHoli()
