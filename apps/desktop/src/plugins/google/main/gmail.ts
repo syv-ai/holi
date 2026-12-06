@@ -290,29 +290,11 @@ export interface ListThreadsOptions {
   limit?: number
   /** From a previous page's `nextPageToken`. */
   pageToken?: string
-  /**
-   * Composed into the Gmail query as `category:<name>`.
-   *
-   * A **query**, not a client-side filter, so there is one way to narrow a
-   * list instead of two that can disagree.
-   */
+  /** Category filter composed into `q`; mailbox membership uses `labelIds`. */
   category?: MailCategory
-  /**
-   * Only threads with something unread in them, as `is:unread`.
-   *
-   * Composed the same way `category` is. At the UI a category is a *place*, so
-   * a search leaves it; unread is a *state*, so a search keeps it. That choice
-   * belongs to the caller; this just ANDs what it is given.
-   */
+  /** Only threads with something unread in them, composed as `is:unread`. */
   unread?: boolean
-  /**
-   * Which mailbox this list is of. `inbox` when absent.
-   *
-   * A **query term**, like `category` and `unread`, rather than a second
-   * listing path. It is the base term, so an explicit query replaces it
-   * entirely: a search escapes the mailbox exactly as it escapes the tabs.
-   * Mail sync also uses the mailbox label to identify possible departures.
-   */
+  /** Which mailbox this list is of (`inbox` when absent); explicit queries replace it. */
   mailbox?: MailboxName
   /** Filter each fetched page to incoming threads without a later real reply. */
   needsReply?: boolean
@@ -403,7 +385,8 @@ export async function fetchCategoryUnread(
 ): Promise<CategoryCount | null> {
   try {
     const page = await api.get<{ threads?: unknown[]; nextPageToken?: string }>(`${BASE}/threads`, {
-      q: `in:inbox ${categoryQuery(category)} is:unread`,
+      q: `${categoryQuery(category)} is:unread`,
+      labelIds: ['INBOX'],
       maxResults: COUNT_PAGE_SIZE,
     })
     return { count: (page.threads ?? []).length, more: page.nextPageToken !== undefined }
@@ -436,10 +419,12 @@ export async function listThreadIds(
   api: GoogleApi,
   options: ListThreadsOptions = {},
 ): Promise<{ ids: string[]; nextPageToken: string | null }> {
+  const description = describeThreadList(options)
   const page = await api.get<{ threads?: { id?: string }[]; nextPageToken?: string }>(
     `${BASE}/threads`,
     {
-      q: describeThreadList(options).q,
+      q: description.listQuery,
+      labelIds: description.mailboxLabel ? [description.mailboxLabel] : undefined,
       maxResults: String(options.limit ?? 25),
       pageToken: options.pageToken,
     },
@@ -765,6 +750,10 @@ export function describeThreadList(options: ListThreadsOptions) {
   }
   return {
     q: parts.join(' '),
+    // Gmail's q search can miss a newly-arrived message on an older thread.
+    // Use the structural label filter for mailbox membership instead; keep q
+    // for explicit searches and for the remaining category/unread terms.
+    listQuery: explicit ? parts.join(' ') : parts.slice(1).join(' '),
     mailboxLabel: explicit ? null : home,
     excludes({ messages }: ReadableThreadMetadata): boolean {
       if (explicit || messages.some(({ labelIds }) => labelIds === undefined)) return false
