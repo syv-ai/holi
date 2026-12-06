@@ -18,7 +18,7 @@ export type WorkingCopyChange = {
   /** Opaque native status bits, normalized into the three flags above. */
 }
 
-export type WorkingCopyMerge = {
+type WorkingCopyMerge = {
   id: string
   headOID: string
   incomingOID: string
@@ -65,6 +65,7 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     branch: string,
     credential: string,
   ): Promise<ManagedWorkingCopyIdentity>
+  binding(root: string): Promise<ManagedWorkingCopyIdentity>
   reopen(root: string): Promise<ManagedWorkingCopyIdentity>
   fetch(
     root: string,
@@ -353,7 +354,7 @@ export function createManagedWorkingCopy(
         throw new Error('Invalid merge identity')
       const root = await rootPath()
       return withVaultLock(root, async () => {
-        const identity = await native.reopen(root)
+        const identity = await native.binding(root)
         assertIdentity(identity)
         const result = await native.abortMerge(root, identity, mergeId)
         if (result) throw Object.assign(new Error(result.message), { refusal: result })

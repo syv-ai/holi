@@ -20,6 +20,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, test, vi } from 'vitest'
 import { authorizeCommittedTree } from '../app/native-integration.ios'
+import { createManagedWorkingCopy, createWorkingCopy } from '../app/working-copy'
+import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 
 // Model only Foundation's metadata collections; Git metadata itself comes from
 // the real native interface. The authorizer must explicitly convert collections.
@@ -80,6 +82,44 @@ const invoke = (root, action, expectedExit = 0, observer) => {
 }
 const interrupt = (root, action, checkpoint) =>
   invoke(root, action, 86, { mode: 'interrupt', occurrence: 1, ...checkpoint })
+
+function workingCopy(root, protectedPath) {
+  const request = (action, options = {}) => {
+    const response = invoke(root, action, 0, {
+      ...options,
+      ...(protectedPath ? { protectedPath } : {}),
+    })
+    if (protectedPath) assert.equal(response.protectedReads, 0)
+    if (response.error)
+      throw Object.assign(new Error(response.error.message), { refusal: response.error })
+    return response.result
+  }
+  const native = {
+    canonicalRoot: async () => request('canonical'),
+    identity: async () => {
+      const binding = request('identity')
+      return { remotes: [binding.remote], branch: binding.branch, attached: true }
+    },
+    binding: async () => {
+      const { remote, branch, nativeId } = request('binding')
+      return { remote, branch, nativeId }
+    },
+    reopen: async () => request('identity'),
+    recoveryPending: async () => request('pending'),
+    candidates: async () => request('candidates'),
+    authorize: async (_root, path) => request('authorize', { path }),
+    status: async (_root, paths) => request('status', { paths }),
+    mergeStatus: async () => request('merge-status').merge,
+    abortMerge: async (_root, identity, mergeId) => {
+      request('abort', { identity, mergeId })
+    },
+  }
+  const vault = { root, remote: 'fixture/vault', branch: 'main' }
+  return {
+    ...createManagedWorkingCopy(native, vault, 'offline-unused-token'),
+    ...createWorkingCopy(native, vault),
+  }
+}
 
 // A second executable process owns the actual flock leases, not a test double.
 async function hold(root, action, checkpoint) {
@@ -1577,6 +1617,139 @@ test.skipIf(!enabled).each([false, true])(
     else await absent(join(root, '.git/index'))
     await absent(join(root, 'clean.md'))
     assert.equal(invoke(root, 'merge-status').result.merge, null)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'managed abort refuses an unknown protected transaction child without reading it or changing settled state',
+  async () => {
+    const { root } = await retainedFixture('retained-unknown-child', 'text')
+    const beforeIndex = await readFile(join(root, '.git/index'))
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const observed = invoke(root, 'binding', 0, {
+      protectedPath: join(root, '.git/holi-managed.json'),
+    })
+    assert.equal(observed.error, null)
+    assert.ok(observed.protectedReads > 0)
+    const transactions = (await readdir(join(root, '.git/holi-integration'))).filter((name) =>
+      name.startsWith('txn-'),
+    )
+    assert.equal(transactions.length, 1)
+    const protectedPath = join(root, '.git/holi-integration', transactions[0], 'secret.local.md')
+    await writeFile(protectedPath, 'private bytes must not enter a snapshot\n')
+    const before = await userState(root)
+    const retainedEvidence = await evidence(root)
+    const copy = workingCopy(root, protectedPath)
+    await assert.rejects(
+      copy.abortMerge(retained.result.mergeId),
+      (error) => error.refusal?.recoveryNeeded === false,
+    )
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), retainedEvidence)
+    assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+    await rm(protectedPath)
+    await workingCopy(root).abortMerge(retained.result.mergeId)
+    assert.deepEqual(await readFile(join(root, '.git/index')), beforeIndex)
+    await absent(join(root, 'clean.md'))
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['directory-file-ours', 'directory-file-theirs'])(
+  'working-copy status reports real %s conflict stages and rejects unsafe ancestor aliases',
+  async (variant) => {
+    const { root } = await retainedFixture('retained-public-status-' + variant, variant)
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const copy = workingCopy(root)
+    const status = await copy.status()
+    assert.equal(status.merge.id, retained.result.mergeId)
+    const conflicts = [
+      ...new Set(
+        git(root, 'ls-files', '--unmerged')
+          .split('\n')
+          .map((line) => line.split('\t')[1]),
+      ),
+    ]
+    for (const path of conflicts) {
+      if (mobileGitPathPolicy(path) !== 1) continue
+      assert.ok(
+        status.changes.some((change) => change.path === path && change.conflict && change.staged),
+        path,
+      )
+    }
+    if (variant === 'directory-file-ours') {
+      assert.ok(status.changes.some((change) => change.path === 'shape/added.md' && change.staged))
+      const outside = join(base, 'status-outside')
+      await mkdir(outside, { recursive: true })
+      await writeFile(join(outside, 'added.md'), 'outside private bytes\n')
+      await rename(join(root, 'shape'), join(root, 'original-shape'))
+      await symlink(outside, join(root, 'shape'))
+      const aliased = await copy.status()
+      assert.ok(!aliased.changes.some((change) => change.path.startsWith('shape/')))
+      await rm(join(root, 'shape'))
+      await rename(join(root, 'original-shape'), join(root, 'shape'))
+    }
+    await copy.abortMerge(retained.result.mergeId)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['HEAD.lock', 'refs/heads/main.lock'])(
+  'cold abort replay preserves foreign %s and all recovery evidence until safe retry',
+  async (path) => {
+    const { root, ours } = await retainedFixture('retained-cold-lock-' + basename(path), 'text')
+    const index = await readFile(join(root, '.git/index'))
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    invoke(root, 'abort', 86, {
+      mergeId: retained.result.mergeId,
+      mode: 'interrupt',
+      occurrence: 1,
+      phase: 'aborting',
+    })
+    const lock = join(root, '.git', path)
+    await writeFile(lock, 'foreign writer lock\n')
+    const before = await userState(root)
+    const retainedEvidence = await evidence(root)
+    const refused = invoke(root, 'recover')
+    assert.notEqual(refused.error, null)
+    assert.equal(refused.result, false)
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), retainedEvidence)
+    assert.equal(await readFile(lock, 'utf8'), 'foreign writer lock\n')
+    await rm(lock)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.deepEqual(await readFile(join(root, '.git/index')), index)
+    await absent(join(root, 'clean.md'))
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'abort holds witnessed head and branch locks across inverse working and index publication',
+  async () => {
+    const { root } = await retainedFixture('retained-abort-exclusion', 'text')
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const owner = await hold(root, 'abort', {
+      mergeId: retained.result.mergeId,
+      phase: 'abort-index-displaced',
+    })
+    try {
+      for (const path of ['HEAD.lock', 'refs/heads/main.lock', 'index.lock']) {
+        await assert.rejects(
+          writeFile(join(root, '.git', path), 'competing lock\n', { flag: 'wx' }),
+          { code: 'EEXIST' },
+        )
+      }
+    } finally {
+      await owner.stop()
+    }
+    assert.equal(invoke(root, 'recover').error, null)
     await reclaimed(root)
   },
 )

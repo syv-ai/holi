@@ -21,6 +21,7 @@ FOUNDATION_EXPORT BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journ
 FOUNDATION_EXPORT BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal,
                                                   NSError **error);
 
+FOUNDATION_EXPORT NSDictionary * _Nullable HGIIntegrationFileOwners(NSDictionary *state, NSError **error);
 FOUNDATION_EXPORT BOOL HGIVerifyRetainedIntegrationFiles(HoliGitIntegrationJournal *journal, BOOL capture, NSError **error);
 FOUNDATION_EXPORT BOOL HGIPreflightAbortIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **error);
 FOUNDATION_EXPORT BOOL HGIPrepareAbortIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **error);

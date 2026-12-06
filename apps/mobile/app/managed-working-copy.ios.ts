@@ -214,6 +214,9 @@ export function createManagedWorkingCopyIOS(
       await checkpoint('after-publication', receipt)
       return reopen(path)
     },
+    async binding(path) {
+      return identity(checked((error) => records.readIdentityAtRootError(path, error)))
+    },
     async reopen(path) {
       return reopen(path)
     },
