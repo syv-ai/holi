@@ -145,6 +145,7 @@
         "test/*.test.mjs",
       ],
       "project": ["app/**/*.ts!", "scripts/*.{mjs,cjs}!", "test/*.test.mjs"],
+      "ignoreBinaries": ["mkfifo"],
       // NativeScript discovers the pinned platform runtime, not a JS import.
       "ignoreDependencies": ["@nativescript/ios"],
     },
