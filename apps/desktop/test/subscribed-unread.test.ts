@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
+import { createSeenRevisions } from '../src/main/vault/subscriptions'
 
 const exec = promisify(execFile)
 
@@ -63,7 +64,7 @@ describe('subscribed unread IPC', () => {
   }
 
   it('is empty by default, then captures a subscribed revision and keeps later work unread', async () => {
-    const { caller, active } = await realRepo()
+    const { caller, active, userData } = await realRepo()
     await expect(caller.files.unread({ remote: REMOTE })).resolves.toMatchObject({
       paths: [],
       receipt: null,
@@ -93,6 +94,15 @@ describe('subscribed unread IPC', () => {
       complete: true,
     })
     expect(capturedSha).not.toBe(laterSha)
+    expect(
+      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
+        REMOTE,
+        'notes/one.md',
+      ),
+    ).toMatchObject({
+      seen: capturedSha,
+    })
+    expect((await caller.files.unread({ remote: REMOTE })).paths).toContain('notes/one.md')
   })
 
   it('uses the captured scope tip for overlapping scopes with different baselines', async () => {
@@ -108,7 +118,76 @@ describe('subscribed unread IPC', () => {
     expect(result.histories).toHaveLength(2)
   })
 
-  it('records a displayed revision as seen and persists it across router restart state', async () => {
+  it('acknowledges only a folder selection and invalidates receipts across unsubscribe and resubscribe', async () => {
+    const { caller, active, userData } = await realRepo()
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    await add(active.root, 'notes/a.md')
+    await add(active.root, 'other/b.md')
+    await commit(active.root, ['notes/a.md', 'other/b.md'], 'initial files')
+    const captured = await caller.files.unread({ remote: REMOTE })
+    expect(new Set(captured.paths)).toEqual(new Set(['notes/a.md', 'other/b.md']))
+
+    const folderReceipt = await caller.files.unread({ remote: REMOTE })
+    await caller.files.markRead({ remote: REMOTE, path: 'notes', receipt: folderReceipt.receipt! })
+    const afterFolderAck = await caller.files.unread({ remote: REMOTE })
+    expect(afterFolderAck.paths).toEqual(['other/b.md'])
+
+    await add(active.root, 'notes/a.md', 'changed\n')
+    const freshSha = await commit(active.root, ['notes/a.md'], 'change acknowledged file')
+    await expect(
+      caller.files.markRead({
+        remote: REMOTE,
+        path: 'notes/a.md',
+        receipt: folderReceipt.receipt!,
+      }),
+    ).resolves.toBeFalsy()
+    expect((await caller.files.unread({ remote: REMOTE })).paths).toContain('notes/a.md')
+
+    const fresh = await caller.files.unread({ remote: REMOTE })
+    await caller.files.markRead({ remote: REMOTE, path: '', receipt: fresh.receipt! })
+    expect((await caller.files.unread({ remote: REMOTE })).paths).toEqual([])
+    expect(
+      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(REMOTE, 'notes/a.md'),
+    ).toMatchObject({
+      seen: freshSha,
+    })
+
+    await add(active.root, 'notes/a.md', 'after bulk acknowledgment\n')
+    await commit(active.root, ['notes/a.md'], 'new unread change')
+    const beforeResubscribe = await caller.files.unread({ remote: REMOTE })
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: false })
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    await expect(
+      caller.files.markRead({ remote: REMOTE, path: '', receipt: beforeResubscribe.receipt! }),
+    ).resolves.toBe(false)
+    expect(
+      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(REMOTE, 'notes/a.md'),
+    ).toMatchObject({ seen: freshSha })
+  })
+
+  it('rejects unread queries when subscription storage becomes unreadable', async () => {
+    const { caller, userData } = await realRepo()
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    const file = join(userData, 'subscriptions.json')
+    await writeFile(file, '{invalid json')
+    await expect(caller.files.unread({ remote: REMOTE })).rejects.toThrow()
+  })
+
+  it('reports rewritten history without fabricating a complete unread result', async () => {
+    const { caller, active } = await realRepo()
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    await exec('git', ['-C', active.root, 'checkout', '--orphan', 'rewritten'])
+    await exec('git', ['-C', active.root, 'rm', '-rf', '.'])
+    await add(active.root, 'replacement.md')
+    await commit(active.root, ['replacement.md'], 'unrelated history')
+    await expect(caller.files.unread({ remote: REMOTE })).resolves.toMatchObject({
+      paths: [],
+      receipt: null,
+      histories: [{ path: '', complete: false, history: 'history-unavailable' }],
+    })
+  })
+
+  it('records an explicitly acknowledged revision as seen durably', async () => {
     const { caller, active, userData } = await realRepo()
     await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
     await add(active.root, 'notes/display.md')
@@ -124,7 +203,13 @@ describe('subscribed unread IPC', () => {
     ).toBeTruthy()
     const durable = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
     expect(durable.changes).toEqual([])
-    expect(sha).toMatch(/^[a-f0-9]{40}$/)
-    expect(userData).toBeTruthy()
+    expect(
+      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
+        REMOTE,
+        'notes/display.md',
+      ),
+    ).toMatchObject({
+      seen: sha,
+    })
   })
 })

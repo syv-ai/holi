@@ -56,6 +56,7 @@ test('loads the active vault and ignores answers made stale by switching away an
   store.set(activeRemoteAtom, 'team/a')
   answers[0]?.(view(['stale.md']))
   await vi.waitFor(() => expect(answers).toHaveLength(2))
+  expect([...store.get(unreadAtom)]).toEqual([])
   answers[1]?.(view(['fresh.md']))
   await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['fresh.md']))
   expect([...store.get(unreadAtom)]).toEqual(['fresh.md'])
