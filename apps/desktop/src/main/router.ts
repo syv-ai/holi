@@ -33,7 +33,6 @@ import {
   MEMORY_INDEX,
   isHiddenPath,
   isSecretPath,
-  reconcileUnread,
   SCRATCHPAD_PATH,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
@@ -50,7 +49,6 @@ import { compareRevisions, type RevisionComparison } from './vault/compare-revis
 import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
 import { createUnreadReceipts } from './vault/unread-receipts'
 import { repositoryPublicationSnapshot } from './managed-commit-provenance'
-import type { Unread } from './vault/unread'
 import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
 import { fileCards, type FileCard } from './vault/file-cards'
@@ -296,11 +294,6 @@ export interface RouterDeps {
    *  agent's focus file, the bridge's recents). Optional like the rest:
    *  absent, a report is dropped. */
   reportUi?: (remote: string, report: UiReport) => void
-  /** The file tree's unread marks (`vault/unread.ts`). Optional: absent, as in
-   *  tests, every file reads as read. */
-  unread?: Unread
-  /** Publish changed unread paths to the renderer after local file operations. */
-  onUnreadChanged?: (remote: string, paths: string[]) => void
   /** Updating Holi itself (`updates/updater.ts`). Optional: absent, as in
    *  tests, the app reads as a build that cannot update. */
   updates?: Omit<Updater, 'dispose'>
@@ -477,13 +470,6 @@ const FEED_COMMITS = 100
 export function createRouter(deps: RouterDeps) {
   const now = deps.now ?? (() => new Date().toISOString())
   const today = deps.today ?? (() => localDate(new Date()))
-  const reconcileUnreadFor = async (
-    remote: string,
-    changes: Parameters<typeof reconcileUnread>[1],
-  ): Promise<void> => {
-    const paths = await deps.unread?.update(remote, (unread) => reconcileUnread(unread, changes))
-    if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(remote, paths)
-  }
   let vaultOpenRevision = 0
   let completedVaultOpenRevision = 0
   // One token per live ownership context, shared by split source views. Never
@@ -1227,17 +1213,26 @@ export function createRouter(deps: RouterDeps) {
     /** Capture unread changes against every explicitly saved subscription scope. */
     unread: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
       if (subscriptions === null || seenRevisions === null)
-        return { paths: [], receipt: null, histories: [] }
+        throw new TRPCError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: 'Subscription unread state is unavailable.',
+        })
       const active = activeOrThrow()
       if (active.remote !== input.remote)
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'The vault changed.' })
       const { remote, root, repo } = active
+      if (!(await subscriptions.hasExplicit(remote)))
+        return { paths: [], receipt: null, histories: [] }
       const saved = subscriptions.snapshotNow(remote)
-      if (!saved || saved.scopes.length === 0) return { paths: [], receipt: null, histories: [] }
+      if (saved === null)
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'Subscription state changed or could not be read; retry.',
+        })
+      if (saved.scopes.length === 0) return { paths: [], receipt: null, histories: [] }
       const accountId = deps.session.viewer?.accountId ?? null
       const accountGeneration = deps.session.generation
       const openRevision = vaultOpenRevision
-      const seen = await seenRevisions.read(remote)
       const initialPublication = repositoryPublicationSnapshot(root)
       const current = () => {
         const publication = repositoryPublicationSnapshot(root)
@@ -1255,7 +1250,13 @@ export function createRouter(deps: RouterDeps) {
           JSON.stringify(publication) === JSON.stringify(initialPublication)
         )
       }
-      const histories = await Promise.all(
+      const seen = await seenRevisions.read(remote)
+      if (!current())
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'The unread view changed; retry.',
+        })
+      const captured = await Promise.all(
         saved.scopes.map(async (scope) => {
           const result = await subscriptionChanges({
             repo,
@@ -1269,29 +1270,34 @@ export function createRouter(deps: RouterDeps) {
             currentScope: async () => (await subscriptions.scope(remote, scope.path)) ?? null,
             seen,
           })
-          return { path: scope.path, complete: result.complete, history: result.history }
+          return {
+            path: scope.path,
+            complete: result.complete,
+            history: result.history,
+            result,
+          }
         }),
       )
-      const revisions = new Map<string, string>()
-      for (const scope of saved.scopes) {
-        const result = await subscriptionChanges({
-          repo,
-          root,
-          remote,
-          baseline: scope.baseline,
-          path: scope.path,
-          provenanceFile: join(deps.userData ?? '', 'managed-commit-provenance.json'),
-          accountId,
-          current,
-          currentScope: async () => (await subscriptions.scope(remote, scope.path)) ?? null,
-          seen,
+      const histories = captured.map(({ path, complete, history }) => ({ path, complete, history }))
+      if (!current())
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'The unread view changed; retry.',
         })
+      const revisions = new Map<string, string>()
+      for (const { result } of captured) {
         for (const change of result.changes) {
           const prior = revisions.get(change.path)
-          if (!prior || (await repo.isAncestor(prior, change.sha)))
-            revisions.set(change.path, change.sha)
+          const tip = result.tip
+          if (tip && (!prior || (await repo.isAncestor(prior, tip))))
+            revisions.set(change.path, tip)
         }
       }
+      if (!current())
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'The unread view changed; retry.',
+        })
       const entries = [...revisions].map(([path, revision]) => ({ path, revision }))
       const receipt =
         entries.length === 0
@@ -1841,7 +1847,6 @@ export function createRouter(deps: RouterDeps) {
         const result = await renameNote(root, from, to, {
           localLinksOnly: input.localLinksOnly === true,
         })
-        await reconcileUnreadFor(input.remote, [{ kind: 'renamed', from, path: to }])
         return result
       }),
 
@@ -1879,10 +1884,6 @@ export function createRouter(deps: RouterDeps) {
         }
         const { rewritten } = await moveNotes(root, input.moves)
         for (const f of input.folders) await carryFolder(root, safe(f.from), safe(f.to))
-        await reconcileUnreadFor(
-          input.remote,
-          movedSources.map(({ from, to }) => ({ kind: 'renamed' as const, from, path: to })),
-        )
         return { rewritten }
       }),
 
@@ -1923,10 +1924,6 @@ export function createRouter(deps: RouterDeps) {
         for (const rel of rels) await removeDocFile(root, rel)
       })
       for (const f of input.folders) await pruneEmptiedFolder(root, safe(f))
-      await reconcileUnreadFor(
-        input.remote,
-        rels.map((path) => ({ kind: 'deleted' as const, path })),
-      )
       return { ok: true as const }
     }),
 

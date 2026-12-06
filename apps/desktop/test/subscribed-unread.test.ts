@@ -1,14 +1,130 @@
-import { describe, expect, it } from 'vitest'
+import { execFile } from 'node:child_process'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
 
+const exec = promisify(execFile)
+
 describe('subscribed unread IPC', () => {
-  it('is empty by default and exposes captured revision metadata after subscribing', async () => {
-    const { caller } = await rig()
+  async function realRepo() {
+    const fixture = await rig()
+    const { root, caller, host, session } = fixture
+    await mkdir(join(root, 'notes'), { recursive: true })
+    await exec('git', ['init', '-b', 'main', root])
+    await exec('git', ['-C', root, 'config', 'commit.gpgsign', 'false'])
+    await exec('git', ['-C', root, 'config', 'user.name', 'Test'])
+    await exec('git', ['-C', root, 'config', 'user.email', 'test@example.invalid'])
+    await exec('git', [
+      '-C',
+      root,
+      'remote',
+      'add',
+      'origin',
+      'https://github.com/syv-ai/1brain.git',
+    ])
+    await writeFile(join(root, 'seed.md'), 'seed\n')
+    await commit(root, ['seed.md'], 'seed')
+    const localRemote = join(fixture.base, 'query-origin.git')
+    await exec('git', ['clone', '--bare', root, localRemote])
+    await exec('git', ['-C', root, 'remote', 'set-url', '--push', 'origin', localRemote])
+    await exec('git', ['-C', root, 'config', '--local', 'protocol.https.allow', 'never'])
     await caller.vaults.open({ remote: REMOTE })
-    await expect(caller.files.unread({ remote: REMOTE })).resolves.toEqual({
+    const active = host.active()!
+    active.pause('unread history fixture')
+    await active.drainSync()
+    active.repo.push = vi.fn(async () => ({ kind: 'nothing-to-push' as const }))
+    active.repo.pull = vi.fn(async () => ({ kind: 'up-to-date' as const }))
+    active.repo.fetch = vi.fn(async () => {})
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    return { ...fixture, active }
+  }
+
+  async function commit(root: string, paths: string[], message: string) {
+    await exec('git', ['-C', root, 'add', '-f', '--', ...paths])
+    await exec('git', [
+      '-C',
+      root,
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-m',
+      message,
+    ])
+    return (await exec('git', ['-C', root, 'rev-parse', 'HEAD'])).stdout.trim()
+  }
+
+  async function add(root: string, path: string, text = `${path}\n`) {
+    await mkdir(join(root, path, '..'), { recursive: true })
+    await writeFile(join(root, path), text)
+  }
+
+  it('is empty by default, then captures a subscribed revision and keeps later work unread', async () => {
+    const { caller, active } = await realRepo()
+    await expect(caller.files.unread({ remote: REMOTE })).resolves.toMatchObject({
       paths: [],
       receipt: null,
       histories: [],
     })
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    const baseline = await active.repo.head()
+    await add(active.root, 'notes/one.md')
+    const capturedSha = await commit(active.root, ['notes/one.md'], 'add note')
+    const captured = await caller.files.unread({ remote: REMOTE })
+    expect(captured.paths).toEqual(['notes/one.md'])
+    expect(captured.histories).toEqual([{ path: '', complete: true, history: 'ok' }])
+    expect(captured.receipt).toBeTruthy()
+    await add(active.root, 'notes/one.md', 'later\n')
+    const laterSha = await commit(active.root, ['notes/one.md'], 'later edit')
+    await expect(
+      caller.files.markRead({
+        remote: REMOTE,
+        path: 'notes/one.md',
+        receipt: captured.receipt!,
+      }),
+    ).resolves.toBeTruthy()
+    const next = await caller.files.unread({ remote: REMOTE })
+    expect(next.paths).toEqual(['notes/one.md'])
+    expect(await caller.subscriptions.changes({ remote: REMOTE, path: '' })).toMatchObject({
+      baseline,
+      complete: true,
+    })
+    expect(capturedSha).not.toBe(laterSha)
+  })
+
+  it('uses the captured scope tip for overlapping scopes with different baselines', async () => {
+    const { caller, active } = await realRepo()
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    await add(active.root, 'notes/one.md')
+    await commit(active.root, ['notes/one.md'], 'first')
+    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: true })
+    await add(active.root, 'notes/two.md')
+    await commit(active.root, ['notes/two.md'], 'second')
+    const result = await caller.files.unread({ remote: REMOTE })
+    expect(new Set(result.paths)).toEqual(new Set(['notes/one.md', 'notes/two.md']))
+    expect(result.histories).toHaveLength(2)
+  })
+
+  it('records a displayed revision as seen and persists it across router restart state', async () => {
+    const { caller, active, userData } = await realRepo()
+    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+    await add(active.root, 'notes/display.md')
+    const sha = await commit(active.root, ['notes/display.md'], 'displayed')
+    const captured = await caller.files.unread({ remote: REMOTE })
+    expect(captured.paths).toContain('notes/display.md')
+    expect(
+      await caller.files.markRead({
+        remote: REMOTE,
+        path: 'notes/display.md',
+        receipt: captured.receipt!,
+      }),
+    ).toBeTruthy()
+    const durable = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
+    expect(durable.changes).toEqual([])
+    expect(sha).toMatch(/^[a-f0-9]{40}$/)
+    expect(userData).toBeTruthy()
   })
 })

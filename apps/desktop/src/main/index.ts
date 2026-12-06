@@ -33,13 +33,7 @@ import {
   shell,
   type Tray,
 } from 'electron'
-import {
-  HOLI_LINK_SCHEME,
-  MDX_RESOURCE_EVENTS,
-  holiLinkInArgv,
-  markRead,
-  unreadAfterPull,
-} from '@holi/shared'
+import { HOLI_LINK_SCHEME, MDX_RESOURCE_EVENTS, holiLinkInArgv } from '@holi/shared'
 import { openHoliLink as openCheckedHoliLink } from './holi-link-opener'
 import { requestFlush } from './flush'
 import { captureTab } from './tab-capture'
@@ -100,7 +94,6 @@ import { createCoreServices, createUiReports } from './capabilities/services'
 import { createVaultHost } from './vault/active-vault'
 import { startRegisteredVaults } from './vault/startup'
 import { createSubscriptions } from './vault/subscriptions'
-import { createUnread, myEmails, pulledCommits } from './vault/unread'
 import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
@@ -566,7 +559,6 @@ async function main(): Promise<void> {
   })
 
   const subscriptions = createSubscriptions(join(app.getPath('userData'), 'subscriptions.json'))
-  const unread = createUnread(join(userDataDir, 'unread.json'))
   const host = createVaultHost({
     registry,
     // Do not initialise vault tools or agent sessions until the login shell's
@@ -693,26 +685,6 @@ async function main(): Promise<void> {
     onPulled: ({ remote, root }, { from, to }) => {
       const runtime = gate.capture(remote)
       if (!runtime) return
-      // What someone else changed is unread until it is shown; a file in view
-      // as the pull lands is read already.
-      void Promise.all([pulledCommits(root, from, to), myEmails(root, session.viewer ?? null)])
-        .then(([commits, mine]) =>
-          unread.update(remote, (paths) =>
-            unreadAfterPull(
-              paths,
-              commits,
-              mine,
-              mainWindow !== null &&
-                !mainWindow.isDestroyed() &&
-                mainWindow.isVisible() &&
-                plugins.displayed() === remote
-                ? uiReports.get(remote).shownPaths
-                : [],
-            ),
-          ),
-        )
-        .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
-        .catch((err) => console.error('[unread] after pull:', err))
       const viewer = session.viewer
       const generation = session.generation
       const login = viewer?.login
@@ -1150,13 +1122,7 @@ async function main(): Promise<void> {
     reportUi: (remote, report) => {
       uiReports.set(remote, report)
       plugins.report(remote, report)
-      void unread
-        .update(remote, (paths) => markRead(paths, report.shownPaths))
-        .then((paths) => paths !== null && send('vault:unread', { remote, paths }))
-        .catch((err) => console.error('[unread] mark read:', err))
     },
-    unread,
-    onUnreadChanged: (remote, paths) => send('vault:unread', { remote, paths }),
     registry,
     session,
     mdxTrust,

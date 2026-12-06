@@ -79,7 +79,7 @@ import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
-import { markReadAtom, unreadAtom } from '@/state/unread'
+import { markReadAtom, unreadAtom, unreadErrorAtom, invalidateUnread } from '@/state/unread'
 import {
   createFolderAtom,
   createNoteAtom,
@@ -179,6 +179,7 @@ export function FilesSection({
     return under
   }, [heldBack])
   const unread = useAtomValue(unreadAtom)
+  const unreadError = useAtomValue(unreadErrorAtom)
   const markRead = useSetAtom(markReadAtom)
   /** Every folder above an unread file the tree shows: a closed one is bold
    *  too, and never for a file it hides (a dotfile, a task file). */
@@ -908,7 +909,9 @@ export function FilesSection({
           if (remote !== null)
             void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
         },
-        markRead: (path) => void markRead(path),
+        ...(Array.from(unread).some((path) => path === id || path.startsWith(`${id}/`))
+          ? { markRead: (path: string) => void markRead(path) }
+          : {}),
       },
     })
   }
@@ -1123,7 +1126,7 @@ export function FilesSection({
                   ...viewMenu,
                   {
                     kind: 'item',
-                    label: 'Mark captured changes as read',
+                    label: 'Mark all as read',
                     disabled: unread.size === 0,
                     run: () => void markRead(''),
                   },
@@ -1132,8 +1135,19 @@ export function FilesSection({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </div>
-
+      </div>{' '}
+      {unreadError !== null ? (
+        <div className="flex items-center gap-2 px-2 py-1 text-xs text-destructive" role="status">
+          <span className="min-w-0 flex-1">{unreadError}</span>
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={() => files.remote !== null && invalidateUnread(store, files.remote)}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
       {subscriptionData?.remote === files.remote &&
       subscriptionData.loading &&
       subscriptionData.scopes.length === 0 ? (
@@ -1397,7 +1411,6 @@ export function FilesSection({
           </ContextMenuContent>
         </ContextMenu>
       </div>
-
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
@@ -1415,7 +1428,6 @@ export function FilesSection({
           if (deleting !== null) remove(deleting)
         }}
       />
-
       <AskNameDialog
         asking={asking}
         onClose={() => setAsking(null)}

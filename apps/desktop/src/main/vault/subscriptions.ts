@@ -89,10 +89,13 @@ export function createSubscriptions(file: string) {
     snapshotNow(remote: string): { scopes: SubscriptionScope[]; isCurrent: () => boolean } | null {
       if (!isRemote(remote)) return null
       try {
+        const before = statSync(file, { bigint: true })
         const text = readFileSync(file, 'utf8')
         const scopes = parseSubscription(JSON.parse(text), text).remotes[remote] ?? []
         const identity = statSync(file, { bigint: true })
         const fingerprint = `${identity.dev}:${identity.ino}:${identity.mtimeNs}:${identity.size}`
+        if (`${before.dev}:${before.ino}:${before.mtimeNs}:${before.size}` !== fingerprint)
+          return null
         return {
           scopes: scopes.map((scope) => ({ ...scope })),
           isCurrent: () => {

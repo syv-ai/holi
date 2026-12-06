@@ -3,7 +3,7 @@ import { isInIgnoredDir, isLocalOnlyPath, isRemote, isSecretPath, vaultRelPath }
 import { canonicalGitHubRemote } from '../mdx-trust'
 import { isNonContentPath } from './vault-files'
 
-const SHA = /^[a-f0-9]{40}$/i
+const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
 const MAX_RECEIPTS = 512
 
 type Entry = { path: string; revision: string }
