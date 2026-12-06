@@ -46,7 +46,7 @@ const load = (tag, properties) => new Promise(resolve => {
   document.head.append(element)
 })
 
-window.runExecutionPolicy = async ({ endpoint, hint, stun, file }) => {
+window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
   const attempted = []
   const violations = new Set()
   const permissions = {}
@@ -130,31 +130,31 @@ window.runExecutionPolicy = async ({ endpoint, hint, stun, file }) => {
     const link = document.createElement('a'); link.href = endpoint + '/download'; link.download = 'synthetic.txt'
     document.body.append(link); link.click(); link.remove()
   })
-  for (const rel of ['dns-prefetch', 'preconnect']) attempt(rel, () => {
-    const link = Object.assign(document.createElement('link'), {rel, href:'http://' + rel + '.' + hint})
-    document.head.append(link)
+  for (const [rel, href] of Object.entries(hints)) attempt(rel, () => {
+    document.head.append(Object.assign(document.createElement('link'), {rel, href}))
   })
-  const candidates = []
-  let peer
-  const rtc = attempt('WebRTC STUN', async () => {
-    peer = new RTCPeerConnection({iceServers:[{urls:[stun, 'stun:stun.' + hint]}]})
-    peer.onicecandidate = event => { if (event.candidate) candidates.push(event.candidate.type) }
-    peer.createDataChannel('native-check')
-    await peer.setLocalDescription(await peer.createOffer())
-    return true
+  const rtc = attempt('WebRTC STUN', () => {
+    const names = ['RTCPeerConnection', 'webkitRTCPeerConnection']
+    const locked = names.map(name => {
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
+      return descriptor?.value === undefined && descriptor?.writable === false && descriptor?.configurable === false
+    })
+    let denial
+    try {
+      const peer = new globalThis.RTCPeerConnection({iceServers:[{urls:stun}]})
+      peer.close()
+    } catch (error) { denial = error.name }
+    return {locked, denial}
   })
   const before = location.href
   attempt('navigation', () => { location.href = endpoint + '/navigation' })
   const routeResults = await Promise.all(Object.entries(checks).map(async ([name, result]) => [name, await result]))
-  const rtcStarted = await rtc
   await pause(1500)
   for (const close of cleanup) close()
-  peer?.close()
   await permissionWork
   document.removeEventListener('securitypolicyviolation', report)
   return { attempted, violations:[...violations].sort(), permissions, activated,
-    resources:Object.fromEntries(routeResults), rtcStarted,
-    publicIce:candidates.some(type => type === 'srflx' || type === 'relay'),
+    resources:Object.fromEntries(routeResults), rtc,
     navigationDenied:location.href === before,
   }
 }

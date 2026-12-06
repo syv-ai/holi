@@ -10,7 +10,15 @@ const bounds = { x: 360, y: 120, width: 640, height: 360 }
 const moved = { ...bounds, x: 386, width: 600 }
 const stale = /unavailable|cancel|supersed|current/i
 const unauthorized = /only to the current Holi application document/i
-const empty = { local: 0, session: 0, cookie: 0, databases: 0, caches: 0, marker: false }
+const empty = {
+  origin: 'null',
+  cookies: 0,
+  denials: Object.fromEntries(
+    ['local', 'session', 'cookie', 'database', 'cache'].flatMap((storage) =>
+      ['Read', 'Write'].map((operation) => [storage + operation, 'SecurityError']),
+    ),
+  ),
+}
 
 export async function runExecutionNativeAcceptance(
   page,
@@ -123,22 +131,20 @@ export async function runExecutionNativeAcceptance(
   )
   report.network = await probe('policy', first.guest)
   checks.push(
-    'resource, navigation, download, permission and Chromium egress policy enforced with native positive control',
+    'native resource, navigation, download, permission, file transfer and egress denials with matched controls',
   )
   assert.equal((await probe('state', first.guest)).counter, 'Count: 1')
-  const storage = await probe('seed-storage', first.guest)
-  assert.deepEqual(
-    { ...storage, cookie: Number(storage.cookie > 0) },
-    { local: 1, session: 1, cookie: 1, databases: 1, caches: 1, marker: false },
-  )
+  assert.deepEqual(await probe('storage', first.guest), empty)
+  assert.equal(await probe('seed-storage', first.guest), 1)
 
   const replaced = await mounted(artifact)
+  assert(await probe('reused-session', { ...replaced.guest, priorId: first.guest.id }))
   await dead(first, 'replacement presentation')
   await call('releaseExecution', first.reference)
   assert.deepEqual(await probe('current'), replaced.guest, 'Stale release affected the replacement')
   first = replaced
   checks.push(
-    'a new execution of the same artifact has fresh cookies, Web Storage, IndexedDB and Cache Storage',
+    'opaque origin denies storage access; the reused memory-only partition has no default or retired cookies',
   )
 
   const frames = []
@@ -185,6 +191,7 @@ export async function runExecutionNativeAcceptance(
   await frame('execution-dark.png', first.guest, [23, 35, 57])
   await ui.delay(500)
   await call('releaseExecution', first.reference)
+  assert(await probe('closed', first.guest), 'Execution release acknowledged before destruction')
   await dead(first, 'explicit execution release')
   await frame('execution-retired.png')
   await ui.delay(800)
@@ -207,10 +214,28 @@ export async function runExecutionNativeAcceptance(
   await denyCreation(artifact)
   live = await mounted(republished)
   await call('cancelCompile', { ...lease, generation: 1 })
+  assert(await probe('closed', live.guest), 'Cancellation acknowledged before destruction')
   await dead(live, 'compile cancellation')
   await denyCreation(republished)
   live = await mounted(await publish(lease, 2))
+  const failed = await call('compileModules', {
+    ...lease,
+    generation: 3,
+    source: '# Invalid {1 + }',
+  })
+  assert(
+    failed.diagnostics.length > 0 && !failed.artifact,
+    'Broken MDX published an executable graph',
+  )
+  assert(
+    await probe('closed', live.guest),
+    'Failed compilation returned before prior guest destruction',
+  )
+  await dead(live, 'failed replacement compilation')
+  await denyCreation(live.artifact)
+  live = await mounted(await publish(lease, 4))
   await call('releaseDiagnosticsLease', lease)
+  assert(await probe('closed', live.guest), 'Lease release acknowledged before destruction')
   await dead(live, 'diagnostics lease release')
   await denyCreation(live.artifact)
 
@@ -271,12 +296,25 @@ export async function runExecutionNativeAcceptance(
 
   live = await install()
   lease = await acquire()
-  const pending = await publish(lease, 1)
+  const pending = await publish(
+    lease,
+    1,
+    source +
+      '\n\nexport const shutdownProbe = console.info("HOLI_NATIVE_SHUTDOWN_SOURCE_EXECUTED")\n',
+  )
   await probe('arm-shutdown')
-  const refused = await client.rpc(client.wire('createExecution', { ...pending, bounds: moved }))
-  assert.equal(refused.ok, false, 'Pending native presentation survived shutdown')
+  await client.refuse(
+    client.rpc(client.wire('createExecution', { ...pending, bounds: moved })),
+    'Pending native presentation survived shutdown',
+    stale,
+  )
   report.shutdown = await probe('shutdown-state')
-  assert.deepEqual(report.shutdown, { pendingObserved: true, allDestroyed: true, attachedViews: 0 })
+  assert.deepEqual(report.shutdown, {
+    pendingObserved: true,
+    allDestroyed: true,
+    attachedViews: 0,
+    pendingSourceExecuted: false,
+  })
   await dead(live, 'shutdown with live and pending native guests')
   await denyCreation(pending)
   assert.deepEqual(await page.evaluate('window.__mdxSmoke.errors'), [])

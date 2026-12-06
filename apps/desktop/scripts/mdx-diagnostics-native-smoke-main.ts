@@ -217,22 +217,22 @@ invoke('smoke:scenarios', () => {
 
 app.on('web-contents-created', (_event, contents: WebContents) => {
   if (contents.session !== session.defaultSession) {
-    contents.once('did-start-navigation', ({ url }) => {
-      if (url !== 'https://mdx-compiler.invalid/guest.html') return
+    const compilerDocument = 'https://mdx-compiler.invalid/guest.html'
+    contents.once('did-start-navigation', ({ url, isMainFrame }) => {
+      if (!isMainFrame || url !== compilerDocument) return
       guestCreations += 1
-    })
-    contents.on('console-message', ({ message }) => {
-      if (
-        contents.getURL() === 'https://mdx-compiler.invalid/guest.html' &&
-        message === 'HOLI_NATIVE_ARTIFACT_RESULT_INERT'
-      )
-        artifactGuestProbes += 1
-    })
-    contents.once('did-finish-load', () => {
-      if (contents.getURL() !== 'https://mdx-compiler.invalid/guest.html') return
-      void contents
-        .executeJavaScript(
-          `(() => {
+      contents.on('console-message', ({ message }) => {
+        if (
+          contents.getURL() === compilerDocument &&
+          message === 'HOLI_NATIVE_ARTIFACT_RESULT_INERT'
+        )
+          artifactGuestProbes += 1
+      })
+      contents.once('did-finish-load', () => {
+        if (contents.getURL() !== compilerDocument) return
+        void contents
+          .executeJavaScript(
+            `(() => {
         const take = window.__holiMdxTakeResult;
         window.__holiMdxTakeResult = () => {
           const result = take();
@@ -246,14 +246,15 @@ app.on('web-contents-created', (_event, contents: WebContents) => {
         storage: { hasCookies: document.cookie !== '', local: localStorage.length, session: sessionStorage.length },
         hasCredentialMarker: localStorage.getItem('holi-native-default-credential-507') !== null,
       })})()`,
-        )
-        .then((result) => {
-          guestProbes.push({
-            url: contents.isDestroyed() ? 'destroyed' : contents.getURL(),
-            result,
+          )
+          .then((result) => {
+            guestProbes.push({
+              url: contents.isDestroyed() ? 'destroyed' : contents.getURL(),
+              result,
+            })
           })
-        })
-        .catch(() => undefined)
+          .catch(() => undefined)
+      })
     })
     return
   }
@@ -488,6 +489,7 @@ app
         name: 'holi-native-default-credential-507',
         value: 'synthetic-only',
         secure: true,
+        httpOnly: true,
       })
       assert.equal(
         (await defaultSession.cookies.get({ name: 'holi-native-default-credential-507' })).length,
@@ -715,10 +717,24 @@ app
     console.error('Packaged MDX fixture startup failed', error)
     try {
       await cleanupFixture()
+    } catch (cleanupError) {
+      console.error('Packaged MDX fixture cleanup failed', cleanupError)
     } finally {
       app.exit(1)
     }
   })
-app.on('before-quit', () => {
-  void cleanupFixture()
+let quitReady = false
+app.on('before-quit', (event) => {
+  if (quitReady) return
+  event.preventDefault()
+  void cleanupFixture().then(
+    () => {
+      quitReady = true
+      app.quit()
+    },
+    (error: unknown) => {
+      console.error('Packaged MDX fixture cleanup failed', error)
+      app.exit(1)
+    },
+  )
 })

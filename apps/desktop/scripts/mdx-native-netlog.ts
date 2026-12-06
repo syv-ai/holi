@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
-import { app, BrowserWindow, session, netLog } from 'electron'
+import { app, BrowserWindow, session, netLog, type WebContents } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 const transportNames =
   /^(HOST_RESOLVER|DNS_TRANSACTION|TCP_CONNECT|SSL_CONNECT|HTTP_TRANSACTION_(?:HTTP2_)?SEND_REQUEST|HTTP2_SESSION_SEND_HEADERS|SOCKET_BYTES_SENT|UDP_(?:CONNECT|BYTES_SENT|SEND)|P2P_.*(?:CONNECT|SEND|STUN)|QUIC_SESSION)/
-const readTraffic = async (file: string) => {
+const readTraffic = async (file: string, dnsHost?: string) => {
   const log = JSON.parse(await readFile(file, 'utf8')) as {
     constants: { logEventTypes: Record<string, number> }
-    events: Array<{ type: number; source: { id: number } }>
+    events: Array<{
+      type: number
+      source: { id: number }
+      params?: { host?: string; is_speculative?: boolean }
+    }>
   }
   const names = new Map(Object.entries(log.constants.logEventTypes).map(([name, id]) => [id, name]))
   const transport = log.events.flatMap((event) => {
@@ -18,11 +22,23 @@ const readTraffic = async (file: string) => {
   })
   return {
     events: log.events.length,
+    ...(dnsHost && {
+      speculativeDnsObserved: log.events.some(
+        ({ type, params }) =>
+          names.get(type) === 'HOST_RESOLVER_MANAGER_REQUEST' &&
+          params?.is_speculative === true &&
+          params.host?.replace(/^https?:\/\//, '').split(':')[0] === dnsHost,
+      ),
+    }),
     transport,
     eventTypes: [...new Set(log.events.map((event) => names.get(event.type)))],
   }
 }
-export async function startMdxNativeTraffic(phase: string, url: string) {
+export async function startMdxNativeTraffic(
+  phase: string,
+  url: string,
+  exercise?: { dnsHost: string; run(contents: WebContents): Promise<object> },
+) {
   assert(!netLog.currentlyLogging, 'Another NetLog capture is already active')
   const guestLog = join(app.getPath('userData'), 'guest-network-' + randomUUID() + '.json')
   await netLog.startLogging(guestLog, { captureMode: 'default' })
@@ -43,9 +59,14 @@ export async function startMdxNativeTraffic(phase: string, url: string) {
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
+        ...(exercise && {
+          backgroundThrottling: false,
+          additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=true'],
+        }),
       },
     })
     let timer: ReturnType<typeof setTimeout> | undefined
+    let controlEvidence: object | undefined
     try {
       await Promise.race([
         control.loadURL(url),
@@ -56,6 +77,7 @@ export async function startMdxNativeTraffic(phase: string, url: string) {
           )
         }),
       ])
+      controlEvidence = await exercise?.run(control.webContents)
     } finally {
       if (timer) clearTimeout(timer)
       control.destroy()
@@ -64,7 +86,9 @@ export async function startMdxNativeTraffic(phase: string, url: string) {
       await controlSession.clearCache()
       await controlSession.closeAllConnections()
     }
-    const positive = await readTraffic(controlLog)
+    const positive = await readTraffic(controlLog, exercise?.dnsHost)
+    if (exercise)
+      assert(positive.speculativeDnsObserved, 'Chromium observer missed the DNS-prefetch control')
     assert(
       positive.transport.some((event) =>
         /^HTTP_TRANSACTION_(?:HTTP2_)?SEND_REQUEST_HEADERS$/.test(event.name),
@@ -77,7 +101,11 @@ export async function startMdxNativeTraffic(phase: string, url: string) {
       source: 'Chromium NetLog, default capture mode',
       coverage: `Chromium network-stack events during ${phase} phase; not packet-level or all-OS evidence`,
       guest,
-      positiveControl: { transportProtocol: new URL(url).protocol, ...positive },
+      positiveControl: {
+        transportProtocol: new URL(url).protocol,
+        ...positive,
+        ...controlEvidence,
+      },
       positiveControlObserved: true,
       deniedTransportEvents: guest.transport,
     }
