@@ -1471,7 +1471,7 @@ export function createPages(deps: PagesDeps): Pages & {
         tab.attachment === attachment &&
         deps.window() === win
       const key = input.key.toLowerCase()
-      if (key === 'meta' || key === 'control') return
+      if (['meta', 'control', 'shift', 'alt'].includes(key)) return
       if (PAGE_KEYS.has(key) && !input.alt) return
       event.preventDefault()
       if (key === 'l') {

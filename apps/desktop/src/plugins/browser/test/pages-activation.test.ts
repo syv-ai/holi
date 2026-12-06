@@ -996,19 +996,25 @@ describe('production browser activation and host event queues', () => {
     const view = native.views[0]
     const focus = h.window.webContents.focus
     const editing = ['a', 'c', 'v', 'x', 'z', 'y']
-    for (const key of ['Meta', ...editing])
+    for (const key of ['Meta', 'Control', 'Shift', 'Alt', ...editing])
       view.webContents.emit('before-input-event', {
         ...command,
         key,
         meta: true,
         control: true,
       })
+    await h.tick()
     expect(focus).not.toHaveBeenCalled()
-    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(h.sent.filter((event) => ['key', 'address'].includes(event.name))).toEqual([])
 
     view.webContents.emit('before-input-event', command)
+    await h.tick()
     expect(focus).toHaveBeenCalledTimes(1)
     expect(h.sent.filter((event) => event.name === 'key')).toHaveLength(1)
+
+    view.webContents.emit('before-input-event', { ...command, key: 'l' })
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'address')).toHaveLength(1)
   })
 
   it('drops queued key and address actions on hide, preserves bound hidden data, and requires fresh placement', async () => {
