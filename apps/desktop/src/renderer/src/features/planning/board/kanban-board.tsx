@@ -59,7 +59,7 @@ function StatusColumn({
     <KanbanColumn
       value={status.id}
       data-column={status.id}
-      className="min-w-40 flex-1 basis-0"
+      className="min-w-0 flex-1 basis-56"
       {...props}
     >
       <Frame spacing="sm" role="region" aria-label={`${status.name} tasks`}>
@@ -184,7 +184,7 @@ export function KanbanBoard({
     >
       <div ref={scrollAreaRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
-          <KanbanBoardPrimitive variant="row">
+          <KanbanBoardPrimitive variant="row" className="flex-wrap">
             {statuses.map((status) => (
               <StatusColumn
                 key={status.id}
