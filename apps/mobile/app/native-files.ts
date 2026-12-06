@@ -17,9 +17,9 @@ export type StorageCheckpointCallback = (event: {
 /** Native filesystem operations required by the portable vault store. */
 export interface NativeFiles {
   /** Offline recovery, called under the canonical-root lock before storage work. */
-  recoverIntegration(root: string): Promise<void>
+  recoverGit(root: string): Promise<void>
   /** Read-only metadata probe; unsafe or unreadable recovery state must throw. */
-  integrationRecoveryPending(root: string): Promise<boolean>
+  gitRecoveryPending(root: string): Promise<boolean>
   operationId(): string
   canonicalRoot(root: string): Promise<string>
   list(root: string): Promise<Entry[]>

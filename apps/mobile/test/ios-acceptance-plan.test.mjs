@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import {
   selectIOSIntegrationCases,
+  selectIOSCommitCases,
   selectIOSReclamationCases,
 } from '../scripts/ios-acceptance-plan.mjs'
 
@@ -50,6 +51,29 @@ test('physical iOS plan contains the approved checkpoint and death budget', () =
       ['journal-directory-removed', 1, false],
       ['journal-proof-moved', 1, true],
     ],
+  )
+})
+
+test('commit interruption plan requires every observed native publication checkpoint', () => {
+  const phases = [
+    'commit-prepared',
+    'commit-journal',
+    'commit-index-locked',
+    'commit-ref-locked',
+    'commit-ref-published',
+    'commit-index-published',
+    'commit-cleanup',
+  ]
+  const cases = phases.map((phase) => ({ phase }))
+  assert.deepEqual(
+    selectIOSCommitCases(cases).map(({ name }) => name),
+    phases,
+  )
+  assert.throws(() => selectIOSCommitCases(cases.slice(1)), /Expected one iOS commit checkpoint/)
+  assert.throws(() => selectIOSCommitCases(cases, cases.slice(1)), /observed native commit barrier/)
+  assert.throws(
+    () => selectIOSCommitCases([...cases, cases[0]]),
+    /Expected one iOS commit checkpoint/,
   )
 })
 
