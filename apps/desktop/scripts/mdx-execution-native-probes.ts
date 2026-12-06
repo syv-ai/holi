@@ -1,18 +1,37 @@
 import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
 import { createServer } from 'node:http'
+import { createServer as createSocketServer } from 'node:net'
+import { basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { app, nativeTheme, netLog, WebContentsView, webContents } from 'electron'
+import { app, nativeTheme, netLog, session, WebContentsView, webContents } from 'electron'
 import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
 
 const origin = 'https://mdx-execution.invalid'
 const marker = 'holi-native-default-credential-507'
-const readStorage = `async () => ({
-  local:localStorage.length, session:sessionStorage.length, cookie:document.cookie.length,
-  marker:localStorage.getItem('${marker}') !== null || document.cookie.includes('${marker}'),
-  databases:(await indexedDB.databases()).length, caches:(await caches.keys()).length,
-})`
+const priorExecution = 'holi-native-prior-execution'
+const probeStorage = `(async () => {
+  const operations = {
+    localRead: () => localStorage.getItem('${marker}'),
+    localWrite: () => localStorage.setItem('${priorExecution}', 'synthetic-only'),
+    sessionRead: () => sessionStorage.length,
+    sessionWrite: () => sessionStorage.setItem('${priorExecution}', 'synthetic-only'),
+    cookieRead: () => document.cookie,
+    cookieWrite: () => { document.cookie = '${priorExecution}=synthetic-only; Secure' },
+    databaseRead: () => indexedDB.databases(),
+    databaseWrite: () => indexedDB.open('${priorExecution}'),
+    cacheRead: () => caches.keys(),
+    cacheWrite: () => caches.open('${priorExecution}'),
+  };
+  const denials = {};
+  for (const [name, run] of Object.entries(operations)) {
+    try { await run(); denials[name] = 'allowed'; }
+    catch (error) { denials[name] = error.name; }
+  }
+  return { origin: self.origin, denials };
+})()`
 
 async function until<T>(probe: () => T | Promise<T>, name: string) {
   const deadline = Date.now() + 5000
@@ -35,9 +54,9 @@ const guestState = `(() => ({
     typeof ipcRenderer,typeof module,typeof Buffer],
 }))()`
 
-async function click(contents: WebContents) {
+async function click(contents: WebContents, selector = '#counter') {
   const point: { x: number; y: number } = await contents.executeJavaScript(`(() => {
-    const box = document.querySelector('#counter').getBoundingClientRect();
+    const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
   })()`)
   contents.focus()
@@ -46,11 +65,110 @@ async function click(contents: WebContents) {
   contents.sendInputEvent({ ...point, type: 'mouseUp', button: 'left', clickCount: 1 })
 }
 
+async function dropFile(contents: WebContents, canary: string) {
+  await contents.executeJavaScript(`(() => {
+    window.nativeDragEvents = [];
+    for (const type of ['dragenter', 'dragover', 'drop']) document.addEventListener(type, event => {
+      event.preventDefault();
+      window.nativeDragEvents.push({ type, trusted: event.isTrusted,
+        files: Array.from(event.dataTransfer.files, file => file.name) });
+    });
+  })()`)
+  const data = {
+    items: [{ mimeType: 'text/plain', data: 'synthetic drag control' }],
+    files: [canary],
+    dragOperationsMask: 1,
+  }
+  for (const type of ['dragEnter', 'dragOver', 'drop']) {
+    await contents.debugger.sendCommand('Input.dispatchDragEvent', { type, x: 24, y: 24, data })
+  }
+  return contents.executeJavaScript('window.nativeDragEvents')
+}
+
+async function exerciseFileInputs(contents: WebContents, canary: string) {
+  const debug = contents.debugger
+  assert(debug.isAttached(), 'Production debugger is not running')
+  const choosers: Array<{ mode?: string; backendNodeId?: number }> = []
+  const observeChooser = (_event: Electron.Event, method: string, params: object) => {
+    if (method === 'Page.fileChooserOpened') choosers.push(params)
+  }
+  debug.on('message', observeChooser)
+  try {
+    const pickers = ['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker']
+    assert.deepEqual(
+      await contents.executeJavaScript(`
+      ${JSON.stringify(pickers)}.map(name => typeof window[name])
+    `),
+      pickers.map(() => 'undefined'),
+      'FileSystemAccessLocal was not disabled',
+    )
+    await contents.executeJavaScript(`(() => {
+      const container = document.createElement('div');
+      Object.assign(container.style, { position:'fixed', zIndex:'100', bottom:'8px', left:'8px' });
+      const input = document.createElement('input');
+      input.type = 'file'; input.id = 'native-file-input'; input.style.width = '124px';
+      const button = document.createElement('button');
+      button.id = 'native-modern-picker'; button.textContent = 'File picker denial';
+      const result = window.nativeFileInputs = { changes:0 };
+      const activation = event => ({ trusted:event.isTrusted, active:navigator.userActivation.isActive });
+      input.addEventListener('click', event => { result.input = activation(event); });
+      input.addEventListener('change', () => result.changes++);
+      input.addEventListener('cancel', event => {
+        result.cancelled = { trusted:event.isTrusted, files:input.files.length };
+      });
+      button.addEventListener('click', async event => {
+        const gesture = activation(event);
+        const denials = {};
+        for (const name of ${JSON.stringify(pickers)}) {
+          try { await window[name](); denials[name] = 'allowed'; }
+          catch (error) { denials[name] = error.name; }
+        }
+        result.modern = { ...gesture, denials };
+      });
+      container.append(input, button);
+      document.body.append(container);
+    })()`)
+    await click(contents, '#native-file-input')
+    const cancelled = await until(async () => {
+      const report = await contents.executeJavaScript('window.nativeFileInputs')
+      return report.cancelled && choosers.length ? report : null
+    }, 'production debugger interception and trusted input cancellation')
+    assert.deepEqual(cancelled, {
+      changes: 0,
+      input: { trusted: true, active: true },
+      cancelled: { trusted: true, files: 0 },
+    })
+    assert.equal(choosers.length, 1)
+    assert.equal(choosers[0]?.mode, 'selectSingle')
+    assert(choosers[0]?.backendNodeId, 'Chromium did not identify an HTML input chooser')
+    await click(contents, '#native-modern-picker')
+    const modern = await until(
+      () => contents.executeJavaScript('window.nativeFileInputs.modern'),
+      'activated modern picker attempts',
+    )
+    assert.deepEqual(modern, {
+      trusted: true,
+      active: true,
+      denials: Object.fromEntries(pickers.map((name) => [name, 'TypeError'])),
+    })
+    assert.equal(choosers.length, 1, 'Modern pickers reached the file chooser')
+    assert.deepEqual(await dropFile(contents, canary), [], 'Page received a trusted file transfer')
+    return { htmlChooserCancelled: true, modernPickersDenied: true, trustedDropSuppressed: true }
+  } finally {
+    debug.off('message', observeChooser)
+    if (!contents.isDestroyed())
+      await contents.executeJavaScript(
+        "document.querySelector('#native-file-input')?.parentElement.remove()",
+      )
+  }
+}
+
 async function exercisePolicy(contents: WebContents, file: string) {
   let requests = 0
   let controlRequests = 0
   let datagrams = 0
-  const hint = 'mdx-native.test'
+  let preconnections = 0
+  const dnsHost = 'dns-prefetch.mdx-native.localhost'
   const server = createServer((request, response) => {
     if (request.url === '/control') controlRequests++
     else requests++
@@ -62,8 +180,21 @@ async function exercisePolicy(contents: WebContents, file: string) {
     requests++
     socket.destroy()
   })
+  const speculative = createSocketServer((socket) => {
+    preconnections++
+    socket.destroy()
+  })
   const udp = createSocket('udp4')
   udp.on('message', () => datagrams++)
+  let stunBindingRequests = 0
+  udp.on('message', (message) => {
+    if (
+      message.length >= 20 &&
+      message.readUInt16BE(0) === 0x0001 &&
+      message.readUInt32BE(4) === 0x2112a442
+    )
+      stunBindingRequests++
+  })
   try {
     await new Promise<void>((resolve, reject) =>
       server.once('error', reject).listen(0, '127.0.0.1', resolve),
@@ -71,13 +202,65 @@ async function exercisePolicy(contents: WebContents, file: string) {
     await new Promise<void>((resolve, reject) =>
       udp.once('error', reject).bind(0, '127.0.0.1', resolve),
     )
+    await new Promise<void>((resolve, reject) =>
+      speculative.once('error', reject).listen(0, '127.0.0.1', resolve),
+    )
+    const speculativeAddress = speculative.address()
+    assert(speculativeAddress && typeof speculativeAddress !== 'string')
     const address = server.address()
     assert(address && typeof address !== 'string')
     const endpoint = `http://127.0.0.1:${address.port}`
-    const args = { endpoint, hint, stun: `stun:127.0.0.1:${udp.address().port}`, file }
+    const hints = {
+      'dns-prefetch': `http://${dnsHost}`,
+      preconnect: `http://127.0.0.1:${speculativeAddress.port}/`,
+    }
+    const args = { endpoint, hints, stun: `stun:127.0.0.1:${udp.address().port}`, file }
+    const canary = fileURLToPath(file)
     const finish = await startMdxNativeTraffic(
       'execution guest',
-      `http://control.${hint}:${address.port}/control`,
+      `http://control.mdx-native.test:${address.port}/control`,
+      {
+        dnsHost,
+        async run(control) {
+          assert.notEqual(control.session, contents.session)
+          assert.notEqual(control.session, session.defaultSession)
+          let preconnectHint = false
+          const connect = (_event: Electron.Event, url: string) => {
+            if (url !== hints.preconnect) return
+            preconnectHint = true
+            control.session.preconnect({ url })
+          }
+          const ses = control.session
+          ses.on('preconnect', connect)
+          try {
+            await control.executeJavaScript(`(async () => {
+              for (const [rel, href] of Object.entries(${JSON.stringify(hints)})) {
+                document.head.append(Object.assign(document.createElement('link'), { rel, href }));
+              }
+              const peer = window.nativeControlPeer = new RTCPeerConnection({
+                iceServers:[{urls:${JSON.stringify(args.stun)}}],
+              });
+              peer.createDataChannel('native-check');
+              await peer.setLocalDescription(await peer.createOffer());
+            })()`)
+            await until(() => preconnectHint && preconnections > 0, 'matched preconnect TCP accept')
+            await until(() => stunBindingRequests > 0, 'matched WebRTC STUN binding request')
+            control.debugger.attach('1.3')
+            const dropped = await dropFile(control, canary)
+            assert(
+              dropped.some(
+                (event: { type: string; trusted: boolean; files: string[] }) =>
+                  event.type === 'drop' && event.trusted && event.files.includes(basename(canary)),
+              ),
+              'Isolated control did not receive the trusted file drop',
+            )
+            return { preconnectHint, preconnections, stunBindingRequests, trustedFileDrop: true }
+          } finally {
+            ses.off('preconnect', connect)
+            await control.executeJavaScript('window.nativeControlPeer?.close()')
+          }
+        },
+      },
     )
     const navigation = { prevented: false }
     const navigate = (event: Electron.Event<Electron.WebContentsWillNavigateEventParams>) => {
@@ -165,19 +348,23 @@ async function exercisePolicy(contents: WebContents, file: string) {
         policy.permissions.display,
         /^(NotAllowedError|NotSupportedError|NotFoundError)$/,
       )
-      assert(
-        policy.rtcStarted && !policy.publicIce,
-        'WebRTC did not attempt ICE without public candidates',
-      )
-      const transport = await finish()
+      assert.deepEqual(policy.rtc, { locked: [true, true], denial: 'TypeError' })
+      const fileInputs = await exerciseFileInputs(contents, canary)
       assert.equal(requests, 0, 'Guest reached the loopback HTTP or upgrade endpoint')
-      assert.equal(datagrams, 0, 'Guest reached the loopback STUN endpoint')
+      const guestStunDatagrams = datagrams
+      const guestPreconnections = preconnections
+      assert.equal(guestStunDatagrams, 0, 'Guest reached the loopback STUN endpoint')
+      assert.equal(guestPreconnections, 0, 'Guest opened a speculative connection')
+      const transport = await finish()
+      assert.equal(requests, 0, 'Unexpected HTTP requests during the matched controls')
       assert.equal(controlRequests, 1, 'Chromium did not reach the positive control')
       return {
         policy,
         transport,
         requests,
-        datagrams,
+        fileInputs,
+        guestStunDatagrams,
+        guestPreconnections,
         navigationPrevented: true,
         downloadBlocked: true,
         exactRequestRejections: [...denied].sort(),
@@ -196,6 +383,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
         resolve()
       }
     })
+    await new Promise<void>((resolve) => speculative.close(() => resolve()))
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
@@ -212,15 +400,45 @@ export function createMdxExecutionProbes({
   replaceOwner: () => Promise<void>
   file: string
 }) {
-  const guests = new Map<number, { contents: WebContents; destroyed: boolean; crashed: boolean }>()
+  const guests = new Map<
+    number,
+    {
+      contents: WebContents
+      session: Electron.Session
+      destroyed: boolean
+      crashed: boolean
+      chooserCancellationInstalled: boolean
+    }
+  >()
   let shutdownArmed = false
   let shutdownStarted: Promise<void> | null = null
+  let pendingSourceExecuted = false
   const nativeViews = () =>
     getWindow()?.contentView.children.filter((view) => view instanceof WebContentsView) ?? []
   const observe = (_event: Electron.Event, contents: WebContents) => {
     contents.once('did-start-navigation', ({ url }) => {
       if (!url.startsWith(origin + '/')) return
-      const record = { contents, destroyed: false, crashed: false }
+      const record = {
+        contents,
+        session: contents.session,
+        destroyed: false,
+        crashed: false,
+        chooserCancellationInstalled: false,
+      }
+      const debug = contents.debugger
+      const send = debug.sendCommand.bind(debug)
+      debug.sendCommand = (method, params, sessionId) => {
+        const result = send(method, params, sessionId)
+        if (method === 'Page.setInterceptFileChooserDialog') {
+          record.chooserCancellationInstalled = false
+          return result.then((response) => {
+            record.chooserCancellationInstalled =
+              params?.enabled === true && params?.cancel === true
+            return response
+          })
+        }
+        return result
+      }
       guests.set(contents.id, record)
       contents.once('destroyed', () => {
         record.destroyed = true
@@ -230,6 +448,9 @@ export function createMdxExecutionProbes({
       })
       if (shutdownArmed) {
         shutdownArmed = false
+        contents.on('console-message', ({ message }) => {
+          if (message === 'HOLI_NATIVE_SHUTDOWN_SOURCE_EXECUTED') pendingSourceExecuted = true
+        })
         shutdownStarted = Promise.resolve().then(shutdown)
         void shutdownStarted.catch(() => {})
       }
@@ -238,9 +459,10 @@ export function createMdxExecutionProbes({
   app.on('web-contents-created', observe)
   app.once('will-quit', () => app.off('web-contents-created', observe))
   return async (input: unknown) => {
-    const { action, id, rect, theme } = input as {
+    const { action, id, priorId, rect, theme } = input as {
       action: string
       id: number
+      priorId: number
       rect: Rectangle
       theme: 'light' | 'dark'
     }
@@ -290,6 +512,7 @@ export function createMdxExecutionProbes({
       const records = [...guests.values()]
       return {
         pendingObserved: true,
+        pendingSourceExecuted,
         allDestroyed: records.every((record) => record.destroyed),
         attachedViews: nativeViews().length,
       }
@@ -326,26 +549,37 @@ export function createMdxExecutionProbes({
     switch (action) {
       case 'state':
         return contents.executeJavaScript(guestState)
-      case 'storage':
-        return contents.executeJavaScript(`(${readStorage})()`)
-      case 'seed-storage':
-        return contents.executeJavaScript(`(async () => {
-        localStorage.setItem('prior-execution', 'disposable');
-        sessionStorage.setItem('prior-execution', 'disposable');
-        document.cookie = 'prior-execution=disposable; Secure';
-        await caches.open('prior-execution');
-        await new Promise((resolve, reject) => {
-          const request = indexedDB.open('prior-execution');
-          request.onsuccess = () => { request.result.close(); resolve(); };
-          request.onerror = () => reject(request.error);
-        });
-        return (${readStorage})();
-      })()`)
+      case 'storage': {
+        assert.notEqual(record.session, session.defaultSession)
+        assert.equal(record.session.isPersistent(), false)
+        const defaults = await session.defaultSession.cookies.get({ name: marker })
+        assert.equal(defaults.length, 1, 'Synthetic default-session credential is missing')
+        return {
+          ...(await contents.executeJavaScript(probeStorage)),
+          cookies: (await record.session.cookies.get({})).length,
+        }
+      }
+      case 'seed-storage': {
+        await record.session.cookies.set({
+          url: origin,
+          name: priorExecution,
+          value: 'synthetic-only',
+          secure: true,
+        })
+        return (await record.session.cookies.get({ name: priorExecution })).length
+      }
+      case 'reused-session':
+        assert(guests.get(priorId)?.destroyed, 'Prior guest is still alive')
+        return record.session === guests.get(priorId)?.session
       case 'click':
         owner.focus()
         await click(contents)
         return true
       case 'policy':
+        assert(
+          record.chooserCancellationInstalled,
+          'Refusing to click without the production chooser interception',
+        )
         owner.focus()
         return exercisePolicy(contents, file)
       case 'crash':

@@ -299,7 +299,8 @@ function executionHostAdapter() {
   const drains = new Set<() => Promise<void>>()
   const holds = new Set<() => void>()
   let closing = false
-  let nextCreate: ReturnType<typeof holdCreate> | undefined
+  let nextCreate:
+    { started: ReturnType<typeof gate<View>>; pause: ReturnType<typeof hold> } | undefined
 
   function hold() {
     const paused = gate()
@@ -311,51 +312,51 @@ function executionHostAdapter() {
     return { resume, ready: paused.promise }
   }
 
-  function holdCreate() {
-    const started = gate<View>()
-    const { resume, ready } = hold()
-    return { started, resume, ready }
-  }
-
   function openView(
     { graph, bounds, signal, current }: Parameters<MdxExecutionHost['create']>[0],
     detach: () => void,
   ) {
-    const closed = gate()
-    let live = true
+    const retiring = gate()
     let closeDelay: ReturnType<typeof hold> | undefined
-    const drain = () => {
-      if (live) {
-        live = false
-        detach()
-        signal.removeEventListener('abort', drain)
-        if (closeDelay) void closeDelay.ready.then(() => closed.resolve())
-        else closed.resolve()
-      }
-      return closed.promise
+    let cleanupError: Error | undefined
+    const closed = retiring.promise.then(async () => {
+      await closeDelay?.ready
+      if (cleanupError) throw cleanupError
+    })
+    let live = true
+    const retire = () => {
+      if (!live) return
+      live = false
+      detach()
+      signal.removeEventListener('abort', retire)
+      retiring.resolve()
     }
-    signal.addEventListener('abort', drain, { once: true })
-    const retire = vi.fn(() => void drain())
+    signal.addEventListener('abort', retire, { once: true })
     return {
       view: {
         graph,
         get bounds() {
           return bounds
         },
-        closed: closed.promise,
-        closeGuest: drain,
-        holdClose() {
+        retiring: retiring.promise,
+        closed,
+        closeGuest() {
+          retire()
+          return closed
+        },
+        holdClose(error?: Error) {
+          cleanupError = error
           closeDelay = hold()
           return closeDelay.resume
         },
-        retire,
       },
       presentation: {
         place(next: MdxExecutionBounds) {
           if (live && !closing && !signal.aborted && current()) bounds = next
+          else retire()
         },
         retire,
-        closed: closed.promise,
+        closed,
       },
     }
   }
@@ -364,15 +365,17 @@ function executionHostAdapter() {
     async create(input) {
       if (closing || input.signal.aborted || !input.current())
         throw new Error('MDX execution is no longer current')
+      if (drains.size >= 2) throw new Error('MDX execution capacity is exhausted')
       const { view, presentation } = openView(input, () => attached.delete(view))
       attached.add(view)
       drains.add(view.closeGuest)
-      void view.closed.then(() => drains.delete(view.closeGuest))
+      const free = () => drains.delete(view.closeGuest)
+      void view.closed.then(free, free)
       const paused = nextCreate
       nextCreate = undefined
       if (paused) {
         paused.started.resolve(view)
-        await paused.ready
+        await paused.pause.ready
       }
       return presentation
     },
@@ -386,8 +389,10 @@ function executionHostAdapter() {
     host,
     attached: attached as ReadonlySet<View>,
     holdNextCreateResult() {
-      const { started, resume } = (nextCreate = holdCreate())
-      return { attached: started.promise, deliver: resume }
+      const started = gate<View>()
+      const pause = hold()
+      nextCreate = { started, pause }
+      return { attached: started.promise, deliver: pause.resume }
     },
   }
 }

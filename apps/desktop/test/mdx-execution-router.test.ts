@@ -30,6 +30,21 @@ function attachedView(app: Rig) {
   return [...app.native.attached][0]!
 }
 
+function observe<T>(result: Promise<T>) {
+  let settled = false
+  const mark = () => {
+    settled = true
+  }
+  void result.then(mark, mark)
+  return {
+    result,
+    async stillPending() {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(settled).toBe(false)
+    },
+  }
+}
+
 describe('MDX execution router ownership', () => {
   test('presents the published module graph, moves it, and releases only the presentation', async () => {
     const app = await executionRig()
@@ -199,65 +214,95 @@ describe('MDX execution router ownership', () => {
     await expect(app.mdx.createExecution({ ...execution, bounds: initial })).rejects.toThrow()
   })
 
-  test.each(['cancel', 'replace'])(
-    'retires a late host result after %s during create',
-    async (change) => {
+  const retire = {
+    'execution release': (app: Rig, ticket: Awaited<ReturnType<typeof present>>) =>
+      app.mdx.releaseExecution(ticket),
+    'lease release': (app: Rig, ticket: Published) => app.mdx.releaseDiagnosticsLease(ticket),
+    cancel: (app: Rig, ticket: Published) => app.mdx.cancelCompile(ticket),
+  }
+
+  test.each(Object.entries(retire))(
+    '%s does not acknowledge until native drain',
+    async (_, act) => {
       const app = await executionRig()
-      const owner = await app.acquire()
-      const first = await publish(app, owner)
-      const held = app.native.holdNextCreateResult()
-      const pending = app.mdx.createExecution({ ...first, bounds: initial })
-      const refused = pending.then(
-        () => false,
-        () => true,
-      )
+      const ticket = await present(app, await publish(app, await app.acquire()))
+      const view = attachedView(app)
+      const finish = view.holdClose()
+      const acknowledgement = observe(act(app, ticket))
       try {
-        const late = await within(held.attached, 3_000, 'host attaches the first presentation')
-        expect(attachedView(app)).toBe(late)
-        if (change === 'cancel') await app.mdx.cancelCompile(first)
-        const replacement = change === 'replace' ? await publish(app, owner, '# Replacement') : null
-        expect(app.native.attached.size).toBe(0)
-        const current = replacement ? await present(app, replacement) : null
-        held.deliver()
-        await expect(refused).resolves.toBe(true)
-        expect(late.retire).toHaveBeenCalled()
-        if (current) {
-          const view = attachedView(app)
-          expect(view).not.toBe(late)
-          await expect(app.mdx.placeExecution({ ...current, bounds: moved })).resolves.toEqual(ok)
-          expect(view.bounds).toEqual(moved)
-        } else {
-          expect(app.native.attached.size).toBe(0)
-          await expect(app.mdx.createExecution({ ...first, bounds: initial })).rejects.toThrow()
-        }
+        await within(view.retiring, 3_000, 'native retirement begins')
+        await expect(app.mdx.placeExecution({ ...ticket, bounds: moved })).rejects.toThrow()
+        await acknowledgement.stillPending()
       } finally {
-        held.deliver()
+        finish()
       }
+      await expect(acknowledgement.result).resolves.toEqual(ok)
     },
   )
 
-  test('ignores a late release and closed notification for the prior execution of the same artifact', async () => {
+  test('reports native cleanup failure instead of acknowledging a release', async () => {
+    const app = await executionRig()
+    const ticket = await present(app, await publish(app, await app.acquire()))
+    const view = attachedView(app)
+    const finish = view.holdClose(new Error('native drain failed'))
+    const acknowledgement = observe(app.mdx.releaseExecution(ticket))
+    try {
+      await within(view.retiring, 3_000, 'native retirement begins')
+      await acknowledgement.stillPending()
+    } finally {
+      finish()
+    }
+    await expect(acknowledgement.result).rejects.toThrow('native drain failed')
+  })
+
+  test('cancellation and stale creation both wait for a late native result to drain', async () => {
+    const app = await executionRig()
+    const first = await publish(app, await app.acquire())
+    const held = app.native.holdNextCreateResult()
+    const pending = observe(present(app, first))
+    const late = await within(held.attached, 3_000, 'host attaches the first presentation')
+    const finish = late.holdClose()
+    const cancellation = observe(app.mdx.cancelCompile(first))
+    try {
+      await within(late.retiring, 3_000, 'late native result begins retirement')
+      await cancellation.stillPending()
+      held.deliver()
+      await pending.stillPending()
+      await cancellation.stillPending()
+    } finally {
+      held.deliver()
+      finish()
+    }
+    await expect(pending.result).rejects.toThrow(/unavailable|current/i)
+    await expect(cancellation.result).resolves.toEqual(ok)
+    expect(app.native.attached.size).toBe(0)
+    await expect(present(app, first)).rejects.toThrow()
+  })
+
+  test('replacement waits for its prior presentation to drain when both partitions are occupied', async () => {
     const app = await executionRig()
     const published = await publish(app, await app.acquire())
     const first = await present(app, published)
     const old = attachedView(app)
-    const finishClosing = old.holdClose()
+    const other = await present(app, await publish(app, await app.acquire()))
+    const finish = old.holdClose()
+    const replacement = observe(present(app, published))
+    const staleRelease = observe(app.mdx.releaseExecution(first))
     try {
-      const replacement = await present(app, published)
-      expect(replacement.execution).not.toBe(first.execution)
-      const current = attachedView(app)
-      expect(current).not.toBe(old)
-      await expect(app.mdx.releaseExecution(first)).resolves.toEqual(ok)
-      expect(attachedView(app)).toBe(current)
-      finishClosing()
-      await within(old.closed, 3_000, 'prior presentation reports it has closed')
-      await expect(app.mdx.placeExecution({ ...first, bounds: moved })).rejects.toThrow()
-      await expect(app.mdx.placeExecution({ ...replacement, bounds: moved })).resolves.toEqual(ok)
-      expect(attachedView(app)).toBe(current)
-      expect(current.bounds).toEqual(moved)
+      await within(old.retiring, 3_000, 'prior presentation begins retirement')
+      await replacement.stillPending()
+      await staleRelease.stillPending()
     } finally {
-      finishClosing()
+      finish()
     }
+    const current = await replacement.result
+    expect(current.execution).not.toBe(first.execution)
+    await expect(staleRelease.result).resolves.toEqual(ok)
+    await expect(app.mdx.releaseExecution(first)).resolves.toEqual(ok)
+    await expect(app.mdx.placeExecution({ ...first, bounds: moved })).rejects.toThrow()
+    await expect(app.mdx.placeExecution({ ...current, bounds: moved })).resolves.toEqual(ok)
+    await expect(app.mdx.placeExecution({ ...other, bounds: moved })).resolves.toEqual(ok)
+    expect(app.native.attached.size).toBe(2)
   })
 
   test('recreates a presentation from the same publication after the guest closes', async () => {
