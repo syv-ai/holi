@@ -979,7 +979,7 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSString *branch = record[@"branch"];
   git_reference *headRef=NULL, *targetRef=NULL;
   git_commit *headCommit=NULL, *targetCommit=NULL;
-  git_tree *oldTree=NULL, *newTree=NULL;
+  git_tree *oldTree=NULL, *newTree=NULL, *baseTree=NULL;
   int rc = git_repository_state(repo) == GIT_REPOSITORY_STATE_NONE ? 0 : GIT_EINVALIDSPEC;
   if (rc == 0) rc = git_repository_head(&headRef, repo);
   NSString *expectedHead=[@"refs/heads/" stringByAppendingString:branch];
@@ -994,22 +994,40 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
     if(git_oid_equal(h,t)) outcome=@"noop";
     else if(git_graph_descendant_of(repo,h,t)==1) outcome=@"already-contained";
     else if(git_graph_descendant_of(repo,t,h)==1) outcome=@"fast-forward";
-    else rc=GIT_EINVALIDSPEC;
+    else outcome=@"needs-merge";
   }
   if(rc==0) rc=git_commit_tree(&oldTree,headCommit);
   if(rc==0) rc=git_commit_tree(&newTree,targetCommit);
+  git_oid mergeBaseOid;
+  if (rc == 0 && [outcome isEqual:@"needs-merge"]) {
+    rc = git_merge_base(&mergeBaseOid, repo, git_commit_id(headCommit), git_commit_id(targetCommit));
+    if (rc == 0) rc = git_commit_lookup(&headCommit, repo, &mergeBaseOid);
+    if (rc == 0) rc = git_commit_tree(&baseTree, headCommit);
+    git_commit_free(headCommit);
+    headCommit = NULL;
+    if (rc == 0) rc = git_commit_lookup(&headCommit, repo, git_reference_target(headRef));
+  }
   HNGIntegrationEntries oldPlan = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
   HNGIntegrationEntries newPlan = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
+  HNGIntegrationEntries basePlan = { [NSMutableDictionary dictionary], 0, CFAbsoluteTimeGetCurrent() + 5.0 };
   if(rc==0) rc=git_tree_walk(oldTree,GIT_TREEWALK_PRE,HNGIntegrationEntry,&oldPlan);
   if(rc==0) rc=git_tree_walk(newTree,GIT_TREEWALK_PRE,HNGIntegrationEntry,&newPlan);
+  if (rc == 0 && baseTree) rc = git_tree_walk(baseTree, GIT_TREEWALK_PRE, HNGIntegrationEntry, &basePlan);
   NSDictionary *oldEntries = oldPlan.entries, *newEntries = newPlan.entries;
   if (rc == 0) rc = HNGValidateIntegrationIndex(repo, branch, oldEntries);
   NSDictionary *metadataImages = rc == 0 ? HNGIntegrationMetadataImages(repo, branch, error) : nil;
   if (rc == 0 && !metadataImages) rc = GIT_EINVALIDSPEC;
   NSDictionary *result=nil;
-  if(rc==0) result=@{@"metadataImages":metadataImages,@"rootGuard":rootGuard,@"identity":record,@"outcome":outcome,@"headOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(headCommit))],@"targetOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(targetCommit))],@"oldEntries":oldEntries, @"newEntries":newEntries,@"requiredPaths":({ NSMutableSet *paths=[NSMutableSet setWithArray:oldEntries.allKeys]; [paths addObjectsFromArray:newEntries.allKeys]; [paths.allObjects sortedArrayUsingSelector:@selector(compare:)]; })};
+  if(rc==0) {
+    NSMutableSet *paths = [NSMutableSet setWithArray:oldEntries.allKeys];
+    [paths addObjectsFromArray:newEntries.allKeys];
+    [paths addObjectsFromArray:basePlan.entries.allKeys];
+    NSMutableDictionary *payload = [@{@"metadataImages":metadataImages,@"rootGuard":rootGuard,@"identity":record,@"outcome":outcome,@"headOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(headCommit))],@"targetOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(targetCommit))],@"oldEntries":oldEntries,@"newEntries":newEntries,@"requiredPaths":[paths.allObjects sortedArrayUsingSelector:@selector(compare:)]} mutableCopy];
+    if (baseTree) { payload[@"baseOid"] = [NSString stringWithUTF8String:git_oid_tostr_s(&mergeBaseOid)]; payload[@"baseEntries"] = basePlan.entries; payload[@"incomingEntries"] = newEntries; }
+    result = payload;
+  }
   else if(error) HNGError(error,rc);
-  git_tree_free(oldTree); git_tree_free(newTree); git_commit_free(headCommit); git_commit_free(targetCommit); git_reference_free(headRef); git_reference_free(targetRef); git_repository_free(repo);
+  git_tree_free(oldTree); git_tree_free(newTree); git_tree_free(baseTree); git_commit_free(headCommit); git_commit_free(targetCommit); git_reference_free(headRef); git_reference_free(targetRef); git_repository_free(repo);
   BOOL closed = [snapshot closeWithError:result ? error : nil];
   if (result && (!closed || ![rootGuard isEqual:[self integrationRootGuard:root error:error]])) return nil;
   return result;
