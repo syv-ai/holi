@@ -122,8 +122,10 @@ static BOOL HGIExpectedIdentity(NSDictionary *expected, NSDictionary *actual) {
   return YES;
 }
 static NSDictionary *HGIAuthorizationPlan(NSDictionary *plan) {
-  return @{@"identity":plan[@"identity"], @"outcome":plan[@"outcome"], @"headOid":plan[@"headOid"], @"targetOid":plan[@"targetOid"],
-    @"oldEntries":plan[@"oldEntries"], @"newEntries":plan[@"newEntries"], @"requiredPaths":plan[@"requiredPaths"]};
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  for (NSString *key in @[@"identity",@"outcome",@"headOid",@"targetOid",@"oldEntries",@"newEntries",@"requiredPaths",@"incomingOid",@"baseOid",@"baseEntries",@"incomingEntries"])
+    if (plan[key]) result[key] = plan[key];
+  return result;
 }
 static NSArray *HGIAuthorize(NSDictionary *plan, HoliGitIntegrationAuthorizer authorize, NSError **error) {
   if (!authorize || ![plan isKindOfClass:NSDictionary.class] || ![plan[@"requiredPaths"] isKindOfClass:NSArray.class] ||
@@ -158,13 +160,17 @@ static BOOL HGIDurablePlan(id plan, NSDictionary *manifest) {
       ![plan[@"metadata"] isKindOfClass:NSArray.class] || ![plan[@"lockPaths"] isKindOfClass:NSArray.class] ||
       ![plan[@"publications"] isKindOfClass:NSArray.class]) return NO;
   NSDictionary *a = plan[@"authorization"], *identity = a[@"identity"];
-  if (![identity isKindOfClass:NSDictionary.class] || ![a[@"outcome"] isEqual:@"fast-forward"] ||
+  if (![identity isKindOfClass:NSDictionary.class] || (![a[@"outcome"] isEqual:@"fast-forward"] && ![a[@"outcome"] isEqual:@"merged"]) ||
       !HGIOid(a[@"headOid"]) || !HGIOid(a[@"targetOid"]) || [a[@"headOid"] isEqual:a[@"targetOid"]] ||
       ![a[@"requiredPaths"] isKindOfClass:NSArray.class] || ![a[@"oldEntries"] isKindOfClass:NSDictionary.class] ||
       ![a[@"newEntries"] isKindOfClass:NSDictionary.class]) return NO;
   for (NSString *key in @[@"remote",@"branch",@"nativeId"]) if (![identity[key] isEqual:manifest[key]]) return NO;
   NSMutableSet *required = [NSMutableSet set];
-  for (NSDictionary *inventory in @[a[@"oldEntries"],a[@"newEntries"]]) {
+  BOOL merged = [a[@"outcome"] isEqual:@"merged"];
+  if (merged && (!HGIOid(a[@"incomingOid"]) || !HGIOid(a[@"baseOid"]) ||
+      ![a[@"incomingEntries"] isKindOfClass:NSDictionary.class] || ![a[@"baseEntries"] isKindOfClass:NSDictionary.class])) return NO;
+  NSArray *inventories = merged ? @[a[@"oldEntries"],a[@"newEntries"],a[@"baseEntries"],a[@"incomingEntries"]] : @[a[@"oldEntries"],a[@"newEntries"]];
+  for (NSDictionary *inventory in inventories) {
     for (id path in inventory) {
       if (!HGIWorkingPath(path) || !HGIEntry(inventory[path]) || inventory[path] == NSNull.null) return NO;
       [required addObject:path];
@@ -785,6 +791,29 @@ BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error) {
 }
 @end
 
+static BOOL HGIVerifyMergedPublication(HoliNativeGit *native, NSString *root, NSDictionary *plan, NSError **error) {
+  if (![plan[@"outcome"] isEqual:@"merged"]) return YES;
+  HoliGitSnapshot *snapshot = nil;
+  git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error];
+  if (!repo) return NO;
+  git_oid target, head, incoming, base;
+  git_commit *commit = NULL;
+  int rc = git_oid_fromstr(&target, [plan[@"targetOid"] UTF8String]);
+  if (rc == 0) rc = git_oid_fromstr(&head, [plan[@"headOid"] UTF8String]);
+  if (rc == 0) rc = git_oid_fromstr(&incoming, [plan[@"incomingOid"] UTF8String]);
+  if (rc == 0) rc = git_merge_base(&base, repo, &head, &incoming);
+  if (rc == 0 && ![plan[@"baseOid"] isEqual:[NSString stringWithUTF8String:git_oid_tostr_s(&base)]]) rc = GIT_EINVALIDSPEC;
+  if (rc == 0) rc = git_commit_lookup(&commit, repo, &target);
+  BOOL ok = rc == 0 && git_commit_parentcount(commit) == 2 &&
+    git_oid_equal(git_commit_parent_id(commit, 0), &head) && git_oid_equal(git_commit_parent_id(commit, 1), &incoming) &&
+    HNGVerifyCommitTree(repo, plan[@"headOid"], plan[@"oldEntries"], error) &&
+    HNGVerifyCommitTree(repo, plan[@"incomingOid"], plan[@"incomingEntries"], error) &&
+    HNGVerifyCommitTree(repo, plan[@"baseOid"], plan[@"baseEntries"], error) &&
+    HNGVerifyCommitTree(repo, plan[@"targetOid"], plan[@"newEntries"], error);
+  git_commit_free(commit); git_repository_free(repo);
+  BOOL closed = [snapshot closeWithError:error];
+  return ok && closed ? YES : HGIFailure(error,@"Merged publication objects changed");
+}
 static BOOL HGISafeRecoveryRepository(HoliNativeGit *native, NSString *root, NSError **error) {
   HoliGitSnapshot *snapshot = nil;
   git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error]; if (!repo) return NO;
@@ -850,7 +879,7 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
   for (NSDictionary *record in transactions) {
     NSDictionary *plan = record[@"manifest"][@"plan"];
     if (![plan[@"version"] isEqual:@1] || !HGIAuthorize(plan[@"authorization"],authorize,error)) return HGIWrapFailure(error,record[@"path"]);
-    if (!HGISafeRecoveryRepository(native,root,error)) return HGIWrapFailure(error,record[@"path"]);
+    if (!HGISafeRecoveryRepository(native,root,error) || !HGIVerifyMergedPublication(native,root,plan[@"authorization"],error)) return HGIWrapFailure(error,record[@"path"]);
     HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
     if (!journal) return HGIWrapFailure(error,record[@"path"]);
     NSDictionary *state = [journal readState:error];
@@ -866,6 +895,10 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
 }
 
 NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSString *identityJSON, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  return HGIIntegrateManagedWithMetadata(native, root, identityJSON, nil, authorize, checkpoint, error);
+}
+NSDictionary *HGIIntegrateManagedWithMetadata(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *metadata, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  if (metadata && !HNGCommitMetadata(metadata)) { HGIFailure(error,@"Invalid integration commit metadata"); return nil; }
   NSData *json = [identityJSON isKindOfClass:NSString.class] ? [identityJSON dataUsingEncoding:NSUTF8StringEncoding] : nil;
   NSDictionary *expected = json && json.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:json options:0 error:error] : nil;
   __attribute__((objc_precise_lifetime)) HoliGitMutationLease *lease =
@@ -887,9 +920,13 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   NSArray *paths = HGIAuthorize(authorization,authorize,error); if (!paths) return nil;
   // Preparation re-plans metadata, verifies all tracked content *after* this
   // authorization, and builds blobs/index in the isolated snapshot only.
-  NSDictionary *prepared = [native prepareIntegration:root plan:plan authorizedPaths:paths error:error]; if (!prepared) return nil;
-  NSDictionary *receipt = @{@"outcome":plan[@"outcome"],@"headOid":plan[@"headOid"],@"targetOid":plan[@"targetOid"],@"identity":identity};
-  if (![plan[@"outcome"] isEqual:@"fast-forward"]) return receipt;
+  NSDictionary *prepared = [native prepareIntegration:root plan:plan authorizedPaths:paths metadata:metadata error:error]; if (!prepared) return nil;
+  plan = prepared[@"plan"];
+  authorization = HGIAuthorizationPlan(plan);
+  if (!HGIAuthorize(authorization,authorize,error) || !HGIVerifyMergedPublication(native,root,authorization,error)) return nil;
+  NSMutableDictionary *receipt = [@{@"outcome":plan[@"outcome"],@"headOid":plan[@"headOid"],@"targetOid":plan[@"targetOid"],@"identity":identity} mutableCopy];
+  if (plan[@"incomingOid"]) receipt[@"incomingOid"] = plan[@"incomingOid"];
+  if (![plan[@"outcome"] isEqual:@"fast-forward"] && ![plan[@"outcome"] isEqual:@"merged"]) return receipt;
   NSString *branch = identity[@"branch"], *local = [@"refs/heads/" stringByAppendingString:branch];
   NSString *tracking = [@"refs/remotes/origin/" stringByAppendingString:branch];
   NSString *branchLog = [@"logs/" stringByAppendingString:local];
@@ -934,7 +971,7 @@ NSDictionary *HGIIntegrateManaged(HoliNativeGit *native, NSString *root, NSStrin
   if (!valid) { HGIFailure(error,@"Original metadata is unsafe or changed"); return nil; }
   // Reflogs are complete append images, with an explicit stable native actor;
   // neither user config nor helpers are consulted or modified.
-  NSString *line = [NSString stringWithFormat:@"%@ %@ Holi <holi@localhost> %lld +0000\tholi: fast-forward\n",plan[@"headOid"],plan[@"targetOid"],(long long)[NSDate.date timeIntervalSince1970]];
+  NSString *line = [NSString stringWithFormat:@"%@ %@ Holi <holi@localhost> %lld +0000\tholi: %@\n",plan[@"headOid"],plan[@"targetOid"],(long long)[NSDate.date timeIntervalSince1970],plan[@"outcome"]];
   for (NSString *path in @[branchLog,@"logs/HEAD"]) {
     id old = oldImages[path]; NSData *bytes = old == NSNull.null ? NSData.data : old;
     if (bytes.length) {

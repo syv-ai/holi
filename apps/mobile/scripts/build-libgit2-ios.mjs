@@ -36,12 +36,24 @@ export async function buildLibgit2(options = {}) {
   const prefix = join(generated, 'install')
   const url = options.sourceUrl ?? SOURCE_URL
   const sha256 = options.sourceSha256 ?? SOURCE_SHA256
-  const patchVersion = 'holi-isolated-config-strict-redirect-v3'
+  const patchVersion = 'holi-isolated-config-strict-redirect-merge-v4'
   const simulator = !host && !device
   const rebuild = options.args.includes('--rebuild')
   const keyOnly = options.args.includes('--cache-key')
 
   async function patchRepository(sourceRoot) {
+    const driverPath = join(sourceRoot, 'src/libgit2/merge_driver.c')
+    let driver = await readFile(driverPath, 'utf8')
+    const isolatedDriver =
+      'if (default_driver && !strcmp(default_driver, "holi-isolated-text")) { *out = merge_driver_name__text; return 0; }'
+    if (!driver.includes(isolatedDriver)) {
+      const lookup = 'if ((error = git_attr_get(&value, repo, 0, path, "merge")) < 0)'
+      if (driver.split(lookup).length !== 2)
+        throw new Error('Unexpected libgit2 merge attribute lookup')
+      driver = driver.replace(lookup, isolatedDriver + String.fromCharCode(10, 9) + lookup)
+      await writeFile(driverPath, driver)
+    }
+
     const repositoryPath = join(sourceRoot, 'src/libgit2/repository.c')
     let repository = await readFile(repositoryPath, 'utf8')
     const signature = 'int git_repository_open_ext('

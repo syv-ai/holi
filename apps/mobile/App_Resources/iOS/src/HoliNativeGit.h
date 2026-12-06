@@ -15,6 +15,7 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 /// receipt with outcome noop, already-contained or fast-forward. Failure is nil;
 /// recoveryNeeded in NSError.userInfo means retain evidence and call recovery.
 - (nullable NSDictionary<NSString *, id> *)integrateManaged:(NSString *)root identity:(NSString *)identity authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint error:(NSError *_Nullable __autoreleasing *)error;
+- (nullable NSDictionary<NSString *, id> *)integrateManaged:(NSString *)root identity:(NSString *)identity metadata:(nullable NSString *)metadata authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint error:(NSError *_Nullable __autoreleasing *)error;
 /// Offline replay only, with fresh authorization before reading working content.
 /// YES means recovery/cleanup finished (also for absent storage). An interrupted
 /// preparation that exposed no locks/files is abandoned, not newly integrated.
@@ -30,6 +31,7 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 - (nullable NSDictionary<NSString *, id> *)managedIdentity:(NSString *)root error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSDictionary<NSString *, id> *)integrationPlan:(NSString *)root identity:(NSString *)identity error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSDictionary *)prepareIntegration:(NSString *)root plan:(NSDictionary *)plan authorizedPaths:(NSArray<NSString *> *)authorizedPaths error:(NSError *_Nullable __autoreleasing *)error;
+- (nullable NSDictionary *)prepareIntegration:(NSString *)root plan:(NSDictionary *)plan authorizedPaths:(NSArray<NSString *> *)authorizedPaths metadata:(nullable NSString *)metadata error:(NSError *_Nullable __autoreleasing *)error;
 /// Metadata only, before blob access. history=NO returns HEAD's entries;
 /// history=YES returns trees [{treeOid, entries}] for every unpublished commit,
 /// or [] for an empty range. Authorize each tree independently, never their union.

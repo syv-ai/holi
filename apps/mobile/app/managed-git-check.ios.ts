@@ -36,6 +36,7 @@ export async function runManagedGitCheck(
     holdAt?: string
     holdPath?: string
     holdOccurrence?: number
+    metadata?: { message: string; author: { name: string; email: string } }
   }
   if (
     request.runId !== runId ||
@@ -123,7 +124,7 @@ export async function runManagedGitCheck(
         checkpoint(phase, path)
       },
     })
-    if (request.action === 'integrate') await copy.fetchAndIntegrate()
+    if (request.action === 'integrate') await copy.fetchAndIntegrate(request.metadata)
     else {
       const binding = await copy[request.action]()
       return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }

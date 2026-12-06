@@ -692,7 +692,7 @@ export async function runManagedIOSScenarios({
     const refusalIndex = join(refusalTarget.root, '.git/index')
     const refusalAdvance = async (message) => {
       await writeFile(join(fixture.seed, 'selected.md'), `${message} remote bytes\n`)
-      await writeFile(join(fixture.seed, 'integration-incoming.md'), 'incoming obstruction\\n')
+      await writeFile(join(fixture.seed, 'integration-incoming.md'), 'incoming obstruction\n')
       await fixture.git(fixture.seed, 'add', '.')
       await fixture.git(fixture.seed, 'commit', '-m', message)
       await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
@@ -730,7 +730,7 @@ export async function runManagedIOSScenarios({
     await fixture.git(refusalTarget.root, 'reset', '--', 'staged-sentinel.md')
     await rm(join(refusalTarget.root, 'staged-sentinel.md'))
     await fixture.git(refusalTarget.root, 'checkout', '--', 'selected.md')
-    await writeFile(join(refusalTarget.root, 'integration-incoming.md'), 'untracked sentinel\\n')
+    await writeFile(join(refusalTarget.root, 'integration-incoming.md'), 'untracked sentinel\n')
     const obstruction = await readFile(join(refusalTarget.root, 'integration-incoming.md'))
     await assertIntegrationRefusedWithoutMutation('integrate-untracked-obstruction')
     assert.deepEqual(
@@ -740,23 +740,59 @@ export async function runManagedIOSScenarios({
     await rm(join(refusalTarget.root, 'integration-incoming.md'))
     const refusalBase = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile')
     const rejectRemoteTree = async (name, files) => {
+      const entries = (await fixture.gitBytes(fixture.seed, 'ls-tree', '-z', refusalBase))
+        .toString()
+        .split(String.fromCharCode(0))
+        .filter(Boolean)
+        .map((record) => {
+          const [, mode, oid, path] = record.match(/^([0-9]+) (?:tree|blob) ([0-9a-f]+)\t(.*)$/s)
+          return { mode, oid, path }
+        })
+      const blobPath = join(artifacts, 'refusal-blob')
       for (const [path, bytes] of files) {
-        await mkdir(dirname(join(fixture.seed, path)), { recursive: true })
-        await writeFile(join(fixture.seed, path), bytes)
+        await writeFile(blobPath, bytes)
+        entries.push({
+          mode: '100644',
+          oid: await fixture.git(fixture.seed, 'hash-object', '-w', blobPath),
+          path,
+        })
       }
-      await fixture.git(fixture.seed, 'add', '.')
-      await fixture.git(fixture.seed, 'commit', `-m`, name)
-      await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+      entries.sort((a, b) =>
+        Buffer.compare(
+          Buffer.from(a.path + (a.mode === '040000' ? '/' : '')),
+          Buffer.from(b.path + (b.mode === '040000' ? '/' : '')),
+        ),
+      )
+      const treePath = join(artifacts, 'refusal-tree')
+      await writeFile(
+        treePath,
+        Buffer.concat(
+          entries.flatMap(({ mode, oid, path }) => [
+            Buffer.from(Number.parseInt(mode, 8).toString(8) + ' ' + path + String.fromCharCode(0)),
+            Buffer.from(oid, 'hex'),
+          ]),
+        ),
+      )
+      const tree = await fixture.git(fixture.seed, 'hash-object', '-t', 'tree', '-w', treePath)
+      const commit = await fixture.git(
+        fixture.seed,
+        'commit-tree',
+        tree,
+        '-p',
+        refusalBase,
+        '-m',
+        name,
+      )
+      await fixture.git(fixture.seed, 'push', fixture.bare, commit + ':refs/heads/review/mobile')
       await assertIntegrationRefusedWithoutMutation(name)
       await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', refusalBase)
-      await fixture.git(fixture.seed, 'reset', '--hard', refusalBase)
     }
-    await rejectRemoteTree('integrate-protected-tree', [['.env', 'protected remote bytes\\n']])
+    await rejectRemoteTree('integrate-protected-tree', [['.env', 'protected remote bytes\n']])
     await rejectRemoteTree('integrate-filesystem-aliases', [
-      ['Alias.md', 'case alias\\n'],
-      ['alias.md', 'case alias\\n'],
-      ['Café.md', 'unicode alias\\n'],
-      ['Cafe\\u0301.md', 'unicode alias\\n'],
+      ['Alias.md', 'case alias\n'],
+      ['alias.md', 'case alias\n'],
+      ['Café.md', 'unicode alias\n'],
+      ['Cafe\u0301.md', 'unicode alias\n'],
     ])
 
     await fixture.git(refusalTarget.root, 'config', 'user.name', 'Holi fixture')
@@ -918,6 +954,136 @@ export async function runManagedIOSScenarios({
           'interrupted machine-local bytes',
         )
       assert.ok((await readdir(marker.paths.container)).includes('.holi-acquisition.json'))
+    }
+    const divergence = await fixture.divergentHistory()
+    const divergentTarget = targetFor('clean-divergence', divergence.branch)
+    passed(await request('clean-divergence-clone', 'acquire', divergentTarget))
+    await fixture.git(divergentTarget.root, 'config', 'user.name', 'Local iOS author')
+    await fixture.git(divergentTarget.root, 'config', 'user.email', 'ios@example.invalid')
+    await writeFile(join(divergentTarget.root, 'local.md'), 'local contribution\n')
+    await fixture.git(divergentTarget.root, 'add', 'local.md')
+    await fixture.git(divergentTarget.root, 'commit', '-m', 'local independent contribution')
+    const localTip = await fixture.git(divergentTarget.root, 'rev-parse', 'HEAD')
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      'refs/heads/' + divergence.branch,
+      divergence.peerTip,
+    )
+    const merge = await request('clean-divergent-integration', 'integrate', divergentTarget, {
+      metadata: {
+        message: 'Integrate independent work',
+        author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
+      },
+    })
+    passed(merge)
+    const mergeHead = await fixture.git(divergentTarget.root, 'rev-parse', 'HEAD')
+    assert.notEqual(mergeHead, localTip)
+    assert.deepEqual(
+      (await fixture.git(divergentTarget.root, 'show', '-s', '--format=%P', mergeHead)).split(' '),
+      [localTip, divergence.peerTip],
+    )
+    assert.equal(
+      await fixture.git(divergentTarget.root, 'show', '-s', '--format=%an <%ae>%n%s', mergeHead),
+      'Acceptance Author <acceptance@example.invalid>\nIntegrate independent work',
+    )
+    assert.equal(
+      await readFile(join(divergentTarget.root, 'local.md'), 'utf8'),
+      'local contribution\n',
+    )
+    assert.equal(
+      await readFile(join(divergentTarget.root, 'peer.md'), 'utf8'),
+      'peer contribution\n',
+    )
+    const mergedTree = (await fixture.gitBytes(divergentTarget.root, 'ls-tree', '-rz', mergeHead))
+      .toString()
+      .split('\0')
+      .filter(Boolean)
+    const expectedFiles = [
+      'assets/binary.bin',
+      'local.md',
+      'main.md',
+      'peer.md',
+      'run.sh',
+      'selected.md',
+    ]
+    assert.deepEqual(mergedTree.map((record) => record.match(/\t(.*)$/s)[1]).sort(), expectedFiles)
+    const expectedIndex = mergedTree
+      .map((record) => {
+        const [, mode, blob, path] = record.match(/^([0-9]+) blob ([0-9a-f]+)\t(.*)$/s)
+        return `${mode} ${blob} 0\t${path}`
+      })
+      .sort()
+    assert.deepEqual(
+      (await fixture.gitBytes(divergentTarget.root, 'ls-files', '--stage', '-z'))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+        .sort(),
+      expectedIndex,
+    )
+    assert.equal(await fixture.git(divergentTarget.root, 'status', '--porcelain'), '')
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      'refs/heads/' + divergence.branch,
+      divergence.base,
+    )
+    const crashTarget = targetFor('divergent-crash', divergence.branch)
+    passed(await request('divergent-crash-clone', 'acquire', crashTarget))
+    await fixture.git(crashTarget.root, 'config', 'user.name', 'Local iOS author')
+    await fixture.git(crashTarget.root, 'config', 'user.email', 'ios@example.invalid')
+    await writeFile(join(crashTarget.root, 'local.md'), 'local crash contribution\n')
+    await fixture.git(crashTarget.root, 'add', 'local.md')
+    await fixture.git(crashTarget.root, 'commit', '-m', 'local before merge death')
+    const crashLocal = await fixture.git(crashTarget.root, 'rev-parse', 'HEAD')
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      'refs/heads/' + divergence.branch,
+      divergence.peerTip,
+    )
+    const crashMarker = await request('divergent-merge-death', 'integrate', crashTarget, {
+      metadata: {
+        message: 'Recover divergent merge',
+        author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
+      },
+      holdAt: 'staged',
+    })
+    const mergeDeath = await killOwned(crashMarker)
+    deaths.push({ name: 'divergent-merge', marker: crashMarker, death: mergeDeath })
+    await fixture.offline()
+    const mergeTraffic = fixture.requests.length
+    try {
+      passed(await request('divergent-offline-recovery', 'reopen', crashTarget))
+      const recoveredHead = await fixture.git(crashTarget.root, 'rev-parse', 'HEAD')
+      assert.deepEqual(
+        (await fixture.git(crashTarget.root, 'show', '-s', '--format=%P', recoveredHead)).split(
+          ' ',
+        ),
+        [crashLocal, divergence.peerTip],
+      )
+      assert.equal(
+        await readFile(join(crashTarget.root, 'local.md'), 'utf8'),
+        'local crash contribution\n',
+      )
+      assert.equal(await readFile(join(crashTarget.root, 'peer.md'), 'utf8'), 'peer contribution\n')
+      assert.equal(
+        await fixture.git(crashTarget.root, 'write-tree'),
+        await fixture.git(crashTarget.root, 'rev-parse', 'HEAD^{tree}'),
+      )
+      assert.equal(await fixture.git(crashTarget.root, 'status', '--porcelain'), '')
+      assert.equal(fixture.requests.length, mergeTraffic)
+      await writeFile(
+        join(artifacts, 'managed-divergent-recovery.json'),
+        JSON.stringify(
+          { runId, crashLocal, incoming: divergence.peerTip, recoveredHead, death: mergeDeath },
+          null,
+          2,
+        ),
+      )
+    } finally {
+      await fixture.online()
     }
     // The independent fixture peer authors/pushes; only iOS integrates receivers.
     const history = await fixture.integrationHistory()

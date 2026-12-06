@@ -1,5 +1,9 @@
 import { authorizeMobileGitTree } from '@holi/shared/mobile-path-safety'
-import type { ManagedWorkingCopyIdentity, WorkingCopyRefusal } from './working-copy'
+import type {
+  ManagedWorkingCopyIdentity,
+  WorkingCopyCommitMetadata,
+  WorkingCopyRefusal,
+} from './working-copy'
 
 /** Shared native error translation, including durable recovery evidence. */
 export class NativeGitFailure extends Error {
@@ -99,19 +103,46 @@ export function authorizeCommittedTree(plan: NSDictionary<string, NSObject>): vo
 }
 
 function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<string> {
-  const trees = ['oldEntries', 'newEntries'].map((key) => {
-    const entries = dictionary(plan.objectForKey(key))
-    const keys = entries.allKeys
-    return authorizeMobileGitTree(
-      Array.from({ length: keys.count }, (_, index) => {
-        const path = text(keys.objectAtIndex(index))
-        const entry = dictionary(entries.objectForKey(path))
-        const rawMode = entry.objectForKey('mode')
-        const mode = rawMode instanceof NSNumber ? rawMode.intValue : rawMode
-        return { path, kind: mode === 0o100644 || mode === 0o100755 ? 'file' : 'unsupported' }
-      }),
-    )
-  })
+  const keys = plan.allKeys
+  const available = Array.from({ length: keys.count }, (_, index) =>
+    text(keys.objectAtIndex(index)),
+  )
+  const treeKeys = ['oldEntries', 'newEntries', 'baseEntries', 'incomingEntries']
+  if (
+    !available.includes('oldEntries') ||
+    !available.includes('newEntries') ||
+    !available.includes('requiredPaths') ||
+    available.some(
+      (key) =>
+        ![
+          ...treeKeys,
+          'requiredPaths',
+          'identity',
+          'outcome',
+          'headOid',
+          'targetOid',
+          'incomingOid',
+          'baseOid',
+        ].includes(key),
+    ) ||
+    available.includes('baseEntries') !== available.includes('incomingEntries')
+  )
+    throw new Error('Invalid native integration authorization plan')
+  const trees = treeKeys
+    .filter((key) => available.includes(key))
+    .map((key) => {
+      const entries = dictionary(plan.objectForKey(key))
+      const keys = entries.allKeys
+      return authorizeMobileGitTree(
+        Array.from({ length: keys.count }, (_, index) => {
+          const path = text(keys.objectAtIndex(index))
+          const entry = dictionary(entries.objectForKey(path))
+          const rawMode = entry.objectForKey('mode')
+          const mode = rawMode instanceof NSNumber ? rawMode.intValue : rawMode
+          return { path, kind: mode === 0o100644 || mode === 0o100755 ? 'file' : 'unsupported' }
+        }),
+      )
+    })
   const required = array(plan.objectForKey('requiredPaths'))
   const paths = Array.from({ length: required.count }, (_, index) =>
     text(required.objectAtIndex(index)),
@@ -162,6 +193,7 @@ export function integrateNativeWorkingCopy(
   root: string,
   identity: ManagedWorkingCopyIdentity,
   checkpoint?: (phase: string, path: string) => void,
+  metadata?: WorkingCopyCommitMetadata,
 ): void {
   // Retained-acquisition locations are not part of the native identity contract.
   const expected = JSON.stringify({
@@ -171,9 +203,10 @@ export function integrateNativeWorkingCopy(
   })
   const receipt = withAuthorization((authorize) =>
     checkedNativeGit((error) =>
-      client.integrateManagedIdentityAuthorizeCheckpointError(
+      client.integrateManagedIdentityMetadataAuthorizeCheckpointError(
         root,
         expected,
+        metadata === undefined ? null : JSON.stringify(metadata),
         authorize,
         checkpoint ?? null,
         error,
@@ -181,7 +214,9 @@ export function integrateNativeWorkingCopy(
     ),
   )
   if (
-    !['noop', 'already-contained', 'fast-forward'].includes(text(receipt.objectForKey('outcome')))
+    !['noop', 'already-contained', 'fast-forward', 'merged'].includes(
+      text(receipt.objectForKey('outcome')),
+    )
   )
     throw new NativeGitFailure('rejected', 'Invalid native integration receipt')
 }

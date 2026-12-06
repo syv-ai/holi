@@ -63,7 +63,11 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     identity: ManagedWorkingCopyIdentity,
     credential: string,
   ): Promise<void | WorkingCopyRefusal>
-  integrate(root: string, identity: ManagedWorkingCopyIdentity): Promise<void | WorkingCopyRefusal>
+  integrate(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    metadata?: WorkingCopyCommitMetadata,
+  ): Promise<void | WorkingCopyRefusal>
   publish(
     root: string,
     identity: ManagedWorkingCopyIdentity,
@@ -79,7 +83,7 @@ export type PreparedWorkingCopyTree = {
   unchanged: boolean
 }
 
-type WorkingCopyCommitMetadata = {
+export type WorkingCopyCommitMetadata = {
   message: string
   author: { name: string; email: string }
 }
@@ -301,7 +305,24 @@ export function createManagedWorkingCopy(
       })
     },
     fetch: () => operate('fetch'),
-    fetchAndIntegrate: async () => {
+    fetchAndIntegrate: async (metadata?: WorkingCopyCommitMetadata) => {
+      const request =
+        metadata === undefined
+          ? undefined
+          : {
+              message: metadata.message,
+              author: { name: metadata.author?.name, email: metadata.author?.email },
+            }
+      if (
+        request &&
+        (!nonemptyText(request.message) ||
+          !validGitActor(request.author.name) ||
+          !validGitActor(request.author.email))
+      )
+        throw new Error('Invalid working-copy commit request')
+      const frozenRequest =
+        request &&
+        Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
       const root = await rootPath()
       return withVaultLock(root, async () => {
         await recover(root)
@@ -309,7 +330,7 @@ export function createManagedWorkingCopy(
         assertIdentity(identity)
         const fetched = await native.fetch(root, identity, credential)
         if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
-        const integrated = await native.integrate(root, identity)
+        const integrated = await native.integrate(root, identity, frozenRequest)
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
       })
     },

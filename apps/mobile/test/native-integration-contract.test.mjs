@@ -331,6 +331,7 @@ beforeAll(async () => {
     'HoliManagedIdentity',
     'HoliGitSnapshot',
     'HoliGitTree',
+    'HoliGitCommit',
     'HoliGitIntegration',
     'HoliGitIntegrationJournal',
     'HoliGitIntegrationFiles',
@@ -420,6 +421,230 @@ test.skipIf(!enabled)(
     assert.equal(git(root, 'rev-parse', 'HEAD'), tip)
   },
 )
+
+function treeCommit(root, parent, files, message) {
+  const records = Object.entries(files).map(([path, value]) => {
+    const bytes = Buffer.isBuffer(value.bytes) ? value.bytes : Buffer.from(value.bytes)
+    const blob = gitInput(root, bytes, 'hash-object', '-w', '--stdin')
+    return `${value.mode ?? '100644'} blob ${blob}\t${path}\0`
+  })
+  const tree = gitInput(root, records.join(''), 'mktree', '-z')
+  return gitInput(root, `${message}\n`, 'commit-tree', tree, '-p', parent)
+}
+
+async function divergedFixture(name, incomingFiles, localFiles) {
+  const { root } = await fixture(name)
+  const initial = git(root, 'rev-parse', 'HEAD')
+  const old = treeCommit(
+    root,
+    initial,
+    { 'note.md': { bytes: Buffer.from('first\nsecond\nthird\n') } },
+    'merge base',
+  )
+  git(root, 'update-ref', '-m', 'fixture branch advance', 'refs/heads/main', old)
+  git(root, 'reset', '--hard', old)
+  const baseTree = git(root, 'rev-parse', `${old}^{tree}`)
+  const source = { 'note.md': { bytes: Buffer.from('first\nsecond\nthird\n') }, ...localFiles }
+  const local = treeCommit(root, old, source, 'local change')
+  git(root, 'update-ref', '-m', 'fixture branch advance', 'refs/heads/main', local)
+  git(root, 'reset', '--hard', local)
+  const incoming = treeCommit(
+    root,
+    old,
+    {
+      'note.md': { bytes: Buffer.from('first\nsecond\nthird\n') },
+      ...incomingFiles,
+    },
+    'incoming change',
+  )
+  git(root, 'update-ref', 'refs/remotes/origin/main', incoming)
+  assert.equal(git(root, 'rev-parse', `${old}^{tree}`), baseTree)
+  return { root, old, local, incoming }
+}
+
+const mergeMetadata = {
+  message: 'Integrate incoming changes',
+  author: { name: 'Fixture', email: 'fixture@example.invalid' },
+}
+
+test.skipIf(!enabled)(
+  'real host merges disjoint and non-overlapping edits with ordered parents',
+  async () => {
+    const cases = [
+      [
+        'merge-disjoint',
+        {
+          'incoming.md': { bytes: Buffer.from('incoming\n') },
+          'incoming.bin': { bytes: Buffer.from([0, 255, 7]) },
+        },
+        {
+          'local.md': { bytes: Buffer.from('local\n') },
+          'run.sh': { bytes: Buffer.from('#!/bin/sh\necho fixture\n'), mode: '100755' },
+        },
+      ],
+      [
+        'merge-same-file',
+        { 'note.md': { bytes: Buffer.from('incoming\nsecond\nthird\n') } },
+        { 'note.md': { bytes: Buffer.from('first\nsecond\nlocal\n') } },
+      ],
+    ]
+    for (const [name, incomingFiles, localFiles] of cases) {
+      const { root, local, incoming } = await divergedFixture(name, incomingFiles, localFiles)
+      const identity = invoke(root, 'identity').result
+      const result = invoke(root, 'integrate', 0, { identity, metadata: mergeMetadata })
+      assert.equal(result.error, null)
+      assert.equal(result.result.outcome, 'merged')
+      assert.equal(
+        git(root, 'rev-list', '--parents', '-n', '1', 'HEAD'),
+        `${git(root, 'rev-parse', 'HEAD')} ${local} ${incoming}`,
+      )
+      assert.equal(git(root, 'write-tree'), git(root, 'rev-parse', 'HEAD^{tree}'))
+      assert.equal(git(root, 'status', '--porcelain=v1'), '')
+      if (name === 'merge-disjoint') {
+        assert.deepEqual(await readFile(join(root, 'incoming.bin')), Buffer.from([0, 255, 7]))
+        assert.equal((await lstat(join(root, 'run.sh'))).mode & 0o777, 0o755)
+      }
+      await reclaimed(root)
+    }
+  },
+)
+
+test.skipIf(!enabled).each(['missing', 'invalid', 'conflict', 'dirty', 'staged', 'protected'])(
+  'divergent %s refusal preserves the checkout',
+  async (kind) => {
+    const { root, local } = await divergedFixture(
+      'merge-refusal-' + kind,
+      { 'note.md': { bytes: Buffer.from('incoming\nsecond\nthird\n') } },
+      {
+        'note.md': {
+          bytes: Buffer.from(
+            kind === 'conflict' ? 'local\nsecond\nthird\n' : 'first\nsecond\nlocal\n',
+          ),
+        },
+      },
+    )
+    if (kind === 'dirty' || kind === 'staged') {
+      await writeFile(join(root, 'note.md'), 'newer working content\n')
+      if (kind === 'staged') git(root, 'add', 'note.md')
+    }
+    const before = await readFile(join(root, 'note.md'))
+    const index = await readFile(join(root, '.git/index'))
+    const identity = invoke(root, 'identity').result
+    const result = invoke(root, 'integrate', 0, {
+      identity,
+      ...(kind === 'missing'
+        ? {}
+        : {
+            metadata:
+              kind === 'invalid' ? { message: '', author: mergeMetadata.author } : mergeMetadata,
+          }),
+      ...(kind === 'protected' ? { denyPath: 'note.md' } : {}),
+    })
+    assert.equal(result.result, null)
+    assert.notEqual(result.error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), local)
+    assert.deepEqual(await readFile(join(root, 'note.md')), before)
+    assert.deepEqual(await readFile(join(root, '.git/index')), index)
+    assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+  },
+)
+
+test.skipIf(!enabled).each(['artifact-writing', 'staged', 'files', 'metadata-published'])(
+  'cold divergent recovery after %s preserves both histories',
+  async (phase) => {
+    const { root, local, incoming } = await divergedFixture(
+      'merge-recover-' + phase,
+      { 'incoming.md': { bytes: Buffer.from('incoming bytes\n') } },
+      { 'local.md': { bytes: Buffer.from('local bytes\n') } },
+    )
+    const identity = invoke(root, 'identity').result
+    invoke(root, 'integrate', 86, {
+      identity,
+      metadata: mergeMetadata,
+      phase,
+      mode: 'interrupt',
+      occurrence: 1,
+    })
+    assert.deepEqual(invoke(root, 'recover'), { error: null, result: true })
+    if (phase === 'artifact-writing') assert.equal(git(root, 'rev-parse', 'HEAD'), local)
+    else {
+      const head = git(root, 'rev-parse', 'HEAD')
+      assert.equal(git(root, 'show', '-s', '--format=%P', head), local + ' ' + incoming)
+      assert.equal(await readFile(join(root, 'local.md'), 'utf8'), 'local bytes\n')
+      assert.equal(await readFile(join(root, 'incoming.md'), 'utf8'), 'incoming bytes\n')
+      assert.equal(git(root, 'write-tree'), git(root, 'rev-parse', 'HEAD^{tree}'))
+      assert.equal(git(root, 'status', '--porcelain'), '')
+    }
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)('divergent recovery refuses to replace newer edits', async () => {
+  const { root } = await divergedFixture(
+    'merge-newer-edit',
+    { 'incoming.md': { bytes: Buffer.from('incoming\n') } },
+    { 'local.md': { bytes: Buffer.from('local\n') } },
+  )
+  const identity = invoke(root, 'identity').result
+  invoke(root, 'integrate', 86, {
+    identity,
+    metadata: mergeMetadata,
+    phase: 'files',
+    mode: 'interrupt',
+    occurrence: 1,
+  })
+  await writeFile(join(root, 'incoming.md'), 'newer work\n')
+  const result = invoke(root, 'recover')
+  assert.equal(result.result, false)
+  assert.equal(result.error.recoveryNeeded, true)
+  assert.equal(await readFile(join(root, 'incoming.md'), 'utf8'), 'newer work\n')
+})
+
+test.skipIf(!enabled)(
+  'rename/rename divergence refuses instead of duplicating a document',
+  async () => {
+    const { root, local } = await divergedFixture('merge-rename-conflict', {}, {})
+    const ancestor = git(root, 'rev-parse', local + '^')
+    const ours = treeCommit(
+      root,
+      ancestor,
+      { 'ours.md': { bytes: Buffer.from('first\nsecond\nthird\n') } },
+      'local rename',
+    )
+    const theirs = treeCommit(
+      root,
+      ancestor,
+      { 'theirs.md': { bytes: Buffer.from('first\nsecond\nthird\n') } },
+      'incoming rename',
+    )
+    git(root, 'update-ref', '-m', 'local rename', 'refs/heads/main', ours)
+    git(root, 'reset', '--hard', ours)
+    git(root, 'update-ref', 'refs/remotes/origin/main', theirs)
+    const result = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(result.result, null)
+    assert.notEqual(result.error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.equal(git(root, 'status', '--porcelain'), '')
+    assert.equal(await readFile(join(root, 'ours.md'), 'utf8'), 'first\nsecond\nthird\n')
+    await assert.rejects(lstat(join(root, 'theirs.md')), { code: 'ENOENT' })
+  },
+)
+
+test.skipIf(!enabled)('text integration never opens configured external attributes', async () => {
+  const { root } = await divergedFixture(
+    'merge-external-attributes',
+    { 'note.md': { bytes: Buffer.from('incoming\nsecond\nthird\n') } },
+    { 'note.md': { bytes: Buffer.from('first\nsecond\nlocal\n') } },
+  )
+  const external = join(base, 'attributes-pipe')
+  execFileSync('mkfifo', [external])
+  git(root, 'config', 'core.attributesfile', external)
+  const result = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+  assert.equal(result.error, null)
+  assert.equal(result.result.outcome, 'merged')
+  assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'incoming\nsecond\nlocal\n')
+  await rm(external)
+})
 
 test.skipIf(!enabled)('real coordinator integrates and reports no pending recovery', async () => {
   const { root, tip } = await fixture('complete')

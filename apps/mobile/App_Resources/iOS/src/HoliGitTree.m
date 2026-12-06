@@ -189,11 +189,22 @@ static BOOL HNGTreeVerifyPlan(git_repository *repo, const git_oid *oid, NSString
   git_tree_free(tree);
   return ok ? YES : HNGTreeFail(error, @"Prepared tree differs from captured bytes and modes");
 }
+BOOL HNGVerifyCommitTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error) {
+  git_oid oid;
+  git_commit *commit = NULL;
+  int rc = git_oid_fromstr(&oid, oidText.UTF8String);
+  if (rc == 0 && !HNGTreeObjectValid(repo, &oid, GIT_OBJECT_COMMIT, error)) rc = GIT_ERROR;
+  if (rc == 0) rc = git_commit_lookup(&commit, repo, &oid);
+  NSMutableSet *seen = [NSMutableSet set];
+  BOOL ok = rc == 0 && HNGTreeVerifyPlan(repo, git_commit_tree_id(commit), @"", entries, seen, 0, error) && seen.count == entries.count;
+  git_commit_free(commit);
+  return ok ? YES : HNGTreeFail(error, @"Integration commit tree failed verification");
+}
 static BOOL HNGTreeRootMatches(NSString *root, int fd, NSError **error) {
   struct stat pinned, current;
   return !fstat(fd, &pinned) && !lstat(root.fileSystemRepresentation, &current) && S_ISDIR(current.st_mode) && pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino ? YES : HNGTreeFail(error, @"Working-copy root was replaced");
 }
-static NSSet<NSString *> *HNGLooseObjects(NSString *snapshot) {
+NSSet<NSString *> *HNGLooseObjects(NSString *snapshot) {
   NSString *objects = [snapshot stringByAppendingPathComponent:@".git/objects"];
   NSMutableSet *names = [NSMutableSet set];
   NSCharacterSet *notHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
@@ -231,7 +242,7 @@ static BOOL HNGTreeGitMatches(int rootFD, int gitFD, NSError **error) {
       S_ISDIR(named.st_mode) && pinned.st_dev == named.st_dev && pinned.st_ino == named.st_ino ? YES :
       HNGTreeFail(error, @"Working-copy Git directory was replaced");
 }
-static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gitFD, git_repository *repo, NSError **error) {
+BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gitFD, git_repository *repo, NSError **error) {
   if (!HNGTreeGitMatches(rootFD, gitFD, error)) return NO;
   int objectsFD = openat(gitFD, "objects", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (objectsFD < 0) return HNGTreeFail(error, @"Cannot open object database safely");

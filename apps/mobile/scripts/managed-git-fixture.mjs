@@ -293,6 +293,17 @@ export async function createManagedGitFixture(parent) {
     },
     // This repository is the independent second client. Only it authors and
     // pushes incoming history; the managed iOS clone is never host-integrated.
+    async divergentHistory() {
+      const branch = 'review/divergent'
+      await git(seed, 'checkout', '-B', branch, selectedHead)
+      await writeFile(join(seed, 'peer.md'), 'peer contribution\n')
+      await git(seed, 'add', 'peer.md')
+      await git(seed, 'commit', '-m', 'independent peer contribution')
+      const tip = await git(seed, 'rev-parse', 'HEAD')
+      await git(seed, 'push', bare, `HEAD:refs/heads/${branch}`)
+      await git(bare, 'update-ref', `refs/heads/${branch}`, selectedHead)
+      return { branch, base: selectedHead, peerTip: tip }
+    },
     async integrationHistory() {
       const branch = 'review/interruption'
       await git(seed, 'checkout', '-B', branch, selectedHead)
