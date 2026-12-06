@@ -740,16 +740,52 @@ export async function runManagedIOSScenarios({
     await rm(join(refusalTarget.root, 'integration-incoming.md'))
     const refusalBase = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile')
     const rejectRemoteTree = async (name, files) => {
+      const entries = (await fixture.gitBytes(fixture.seed, 'ls-tree', '-z', refusalBase))
+        .toString()
+        .split(String.fromCharCode(0))
+        .filter(Boolean)
+        .map((record) => {
+          const [, mode, oid, path] = record.match(/^([0-9]+) (?:tree|blob) ([0-9a-f]+)\t(.*)$/s)
+          return { mode, oid, path }
+        })
+      const blobPath = join(artifacts, 'refusal-blob')
       for (const [path, bytes] of files) {
-        await mkdir(dirname(join(fixture.seed, path)), { recursive: true })
-        await writeFile(join(fixture.seed, path), bytes)
+        await writeFile(blobPath, bytes)
+        entries.push({
+          mode: '100644',
+          oid: await fixture.git(fixture.seed, 'hash-object', '-w', blobPath),
+          path,
+        })
       }
-      await fixture.git(fixture.seed, 'add', '.')
-      await fixture.git(fixture.seed, 'commit', `-m`, name)
-      await fixture.git(fixture.seed, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+      entries.sort((a, b) =>
+        Buffer.compare(
+          Buffer.from(a.path + (a.mode === '040000' ? '/' : '')),
+          Buffer.from(b.path + (b.mode === '040000' ? '/' : '')),
+        ),
+      )
+      const treePath = join(artifacts, 'refusal-tree')
+      await writeFile(
+        treePath,
+        Buffer.concat(
+          entries.flatMap(({ mode, oid, path }) => [
+            Buffer.from(mode + ' ' + path + String.fromCharCode(0)),
+            Buffer.from(oid, 'hex'),
+          ]),
+        ),
+      )
+      const tree = await fixture.git(fixture.seed, 'hash-object', '-t', 'tree', '-w', treePath)
+      const commit = await fixture.git(
+        fixture.seed,
+        'commit-tree',
+        tree,
+        '-p',
+        refusalBase,
+        '-m',
+        name,
+      )
+      await fixture.git(fixture.seed, 'push', fixture.bare, commit + ':refs/heads/review/mobile')
       await assertIntegrationRefusedWithoutMutation(name)
       await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', refusalBase)
-      await fixture.git(fixture.seed, 'reset', '--hard', refusalBase)
     }
     await rejectRemoteTree('integrate-protected-tree', [['.env', 'protected remote bytes\n']])
     await rejectRemoteTree('integrate-filesystem-aliases', [
