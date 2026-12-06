@@ -1,0 +1,312 @@
+import assert from 'node:assert/strict'
+import { lstat, readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import {
+  assertCommitFixtureImage,
+  createWorkingCopyCommitFixture,
+  snapshotCommitFixture,
+  workingCopyFixtureGit,
+} from '../test/working-copy-commit-fixture.mjs'
+import { readOwnedFile } from './ios-acceptance-session.mjs'
+import { selectIOSCommitCases } from './ios-acceptance-plan.mjs'
+
+export const IOS_COMMIT_DEATHS = 10
+const proofPath = 'holi-commit-reclaim.json'
+const basePath = 'holi-commit'
+const working = (path) => path === '.git' || path.startsWith('.git/')
+const journal = (path) =>
+  path === `.git/${basePath}` ||
+  path.startsWith(`.git/${basePath}/`) ||
+  path === `.git/${proofPath}`
+const metadata = {
+  message: 'Save the offline tree\n\nExact UTF-8 message: café and 📝.\n',
+  author: { name: 'Offline Fixture', email: 'offline@example.invalid' },
+}
+const absent = async (path) => {
+  try {
+    await lstat(path)
+    return false
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return true
+  }
+}
+const head = async ({ root }) =>
+  (await workingCopyFixtureGit(root, 'rev-parse', 'HEAD')).toString().trim()
+const atPhase = (observed, phase, occurrence = 1) => {
+  const match = observed.filter((item) => item.phase === phase)[occurrence - 1]
+  assert.ok(match, `Missing observed checkpoint ${phase} #${occurrence}`)
+  return { ...match, name: phase, occurrence }
+}
+const pathProfile = (path) => path.replace(/txn-[a-f0-9-]{36}/i, 'txn-UUID')
+
+/** Offline real-process acceptance, using the whole-run mailbox and owned simulator. */
+export async function runWorkingCopyCommitIOSScenarios({
+  artifacts,
+  documents,
+  runId,
+  session,
+  signal,
+}) {
+  const initial = session.summary()
+  const evidence = { runId, requests: [], deaths: [], images: [] }
+  let current
+  let coldAfter
+  const persist = () =>
+    writeFile(
+      join(artifacts, 'working-copy-commit-evidence.json'),
+      JSON.stringify(evidence, null, 2),
+    )
+  const next = async () => {
+    current = await createWorkingCopyCommitFixture(documents, runId, { full: true })
+    return current
+  }
+  const request = async (name, action, fixture, { hold, otherRoot } = {}) => {
+    signal.throwIfAborted()
+    const caseId = `commit-${name}`
+    const { root } = fixture
+    const command = {
+      phase: 'working-copy-commit',
+      parameters: {
+        action,
+        root,
+        message: metadata.message,
+        authorName: metadata.author.name,
+        authorEmail: metadata.author.email,
+        ...(otherRoot ? { otherRoot } : {}),
+        ...(hold
+          ? {
+              holdAt: hold.phase,
+              holdOccurrence: String(hold.occurrence ?? 1),
+              ...(hold.path.includes('txn-') ? {} : { holdPath: hold.path }),
+            }
+          : {}),
+      },
+    }
+    const startedAt = Date.now()
+    const correlated = (value, { pid, generation, sequence }) => {
+      assert.deepEqual(
+        {
+          runId: value.runId,
+          caseId: value.caseId,
+          pid: value.pid,
+          generation: value.generation,
+          sequence: value.sequence,
+          root: value.root,
+          action: value.action,
+        },
+        { runId, caseId, pid, generation, sequence, root, action },
+      )
+      if (coldAfter) {
+        assert.equal(generation, coldAfter.generation + 1)
+        assert.notEqual(pid, coldAfter.pid)
+        coldAfter.relaunched = { generation, pid, sequence, caseId }
+        coldAfter = undefined
+      }
+    }
+    if (!hold) {
+      const result = await session.request(command, { caseId, signal })
+      correlated(result, session.summary())
+      evidence.requests.push(result)
+      await persist()
+      return result
+    }
+    const { checkpoint, interruptedPid } = await session.interrupt(command, {
+      caseId,
+      signal,
+      async observeCheckpoint(identity) {
+        const markerPath = join(documents, `commit-checkpoint-${runId}-${caseId}.json`)
+        const until = startedAt + 45_000
+        while (Date.now() < until) {
+          identity.signal.throwIfAborted()
+          const bytes = await readOwnedFile(markerPath, 4096)
+          if (bytes !== undefined) {
+            let marker
+            try {
+              marker = JSON.parse(bytes)
+            } catch (error) {
+              if (!(error instanceof SyntaxError)) throw error
+            }
+            if (marker) {
+              correlated(marker, identity)
+              assert.equal(marker.held, true)
+              assert.equal(marker.phase, hold.phase)
+              assert.equal(pathProfile(marker.path), pathProfile(hold.path))
+              assert.equal(marker.occurrence, hold.occurrence ?? 1)
+              assert.ok(marker.observedAt >= startedAt)
+              assert.equal(marker.holdDeadline, marker.observedAt + 30_000)
+              assert.ok(Date.now() < marker.holdDeadline)
+              return marker
+            }
+          }
+          await sleep(50, undefined, { signal: identity.signal })
+        }
+        throw new Error(`Commit checkpoint not observed: ${caseId}`)
+      },
+    })
+    const deathObservedAt = Date.now()
+    assert.equal(checkpoint.pid, interruptedPid)
+    assert.ok(deathObservedAt < checkpoint.holdDeadline)
+    coldAfter = { ...checkpoint, deathObservedAt, signal: 'SIGKILL' }
+    evidence.deaths.push(coldAfter)
+    assert.equal(session.summary().verifiedDeaths - initial.verifiedDeaths, evidence.deaths.length)
+    await persist()
+    return checkpoint
+  }
+  const passed = (response) => {
+    assert.equal(response.ok, true, `${response.caseId}: ${response.error}`)
+    return response.result
+  }
+  const clear = async ({ root }) => {
+    const git = join(root, '.git')
+    assert.ok(await absent(join(git, proofPath)), 'Commit reclamation proof remains')
+    if (!(await absent(join(git, basePath))))
+      assert.deepEqual(await readdir(join(git, basePath)), [])
+    assert.deepEqual(
+      (await snapshotCommitFixture(root)).filter(
+        ({ path }) => path.startsWith('.git/') && path.endsWith('.lock'),
+      ),
+      [],
+    )
+  }
+  const read = async (name, fixture, pending) => {
+    const before = await snapshotCommitFixture(fixture.root)
+    const result = await request(name, 'read', fixture)
+    if (pending) {
+      assert.equal(result.ok, false)
+      assert.equal(result.refusal?.code, 'recovery-needed', result.error)
+    } else assert.ok(passed(result).includes('keep.md'))
+    assert.deepEqual(
+      await snapshotCommitFixture(fixture.root),
+      before,
+      'Storage read modified the checkout',
+    )
+  }
+  const assertRetry = async (name, fixture, image) => {
+    const before = await snapshotCommitFixture(fixture.root)
+    const result = passed(await request(name, 'commit', fixture))
+    assert.deepEqual(result, {
+      outcome: 'unchanged',
+      branch: fixture.branch,
+      treeOID: image.treeOID,
+      parentOID: image.commitOID,
+    })
+    assert.deepEqual(
+      await snapshotCommitFixture(fixture.root),
+      before,
+      'No-op changed index, refs, history or working files',
+    )
+  }
+  const image = async (name, fixture, options) => {
+    const result = await assertCommitFixtureImage(fixture, metadata, options)
+    evidence.images.push({ name, root: fixture.root, ...result })
+    await clear(fixture)
+    return result
+  }
+  const receipt = (result, fixture, expected) =>
+    assert.deepEqual(result, {
+      outcome: 'committed',
+      branch: fixture.branch,
+      parentOID: fixture.base,
+      ...expected,
+    })
+  try {
+    const pilot = await next()
+    const pilotWorking = await snapshotCommitFixture(pilot.root, working)
+    const discovery = await request('success', 'commit', pilot)
+    const committed = await image('success', pilot)
+    receipt(passed(discovery), pilot, committed)
+    assert.deepEqual(await snapshotCommitFixture(pilot.root, working), pilotWorking)
+    await assertRetry('no-op', pilot, committed)
+    const scenarios = selectIOSCommitCases(
+      discovery.checkpoints.filter(({ phase }) => phase.startsWith('commit-')),
+      discovery.checkpoints,
+    )
+    const reclaim = [
+      atPhase(discovery.checkpoints, 'journal-proof-moved'),
+      atPhase(discovery.checkpoints, 'journal-leaf-unlinked', 2),
+      atPhase(discovery.checkpoints, 'journal-directory-removed'),
+    ]
+    assert.equal(reclaim[0].path, proofPath)
+    assert.match(reclaim[1].path, /^holi-commit\/txn-[a-f0-9-]{36}\/lease$/i)
+    assert.match(reclaim[2].path, /^holi-commit\/txn-[a-f0-9-]{36}$/i)
+    for (const { name, observed } of scenarios) {
+      const fixture = await next()
+      const original = await snapshotCommitFixture(fixture.root, working)
+      await request(`kill-${name}`, 'commit', fixture, { hold: observed })
+      const published = [
+        'commit-ref-published',
+        'commit-index-published',
+        'commit-cleanup',
+      ].includes(name)
+      const atDeath = await head(fixture)
+      assert.equal(atDeath !== fixture.base, published)
+      await read(`pending-${name}`, fixture, name !== 'commit-prepared')
+      if (name === 'commit-cleanup') {
+        const git = join(fixture.root, '.git')
+        let independent
+        let proof
+        for (const hold of reclaim) {
+          await request(`cold-${hold.name}`, 'recover', fixture, { hold })
+          const path = join(git, proofPath)
+          const info = await lstat(path)
+          assert.ok(info.isFile() && info.nlink === 1)
+          const observed = { inode: info.ino, bytes: await readFile(path) }
+          if (proof) assert.deepEqual(observed, proof)
+          proof = observed
+          const current = await snapshotCommitFixture(fixture.root, journal)
+          if (independent) assert.deepEqual(current, independent)
+          independent = current
+          const txns = await readdir(join(git, basePath))
+          assert.equal(txns.length, hold.phase === 'journal-directory-removed' ? 0 : 1)
+          if (hold.phase === 'journal-leaf-unlinked')
+            assert.deepEqual(await readdir(join(git, basePath, txns[0])), [])
+          await read(`pending-${hold.name}`, fixture, true)
+        }
+        passed(await request(`recover-${name}`, 'recover', fixture))
+        assert.deepEqual(await snapshotCommitFixture(fixture.root, journal), independent)
+      } else passed(await request(`recover-${name}`, 'recover', fixture))
+      assert.equal(
+        await head(fixture),
+        atDeath,
+        'Recovery changed the pre/post-publication disposition',
+      )
+      await clear(fixture)
+      if (!published) {
+        const result = passed(await request(`retry-${name}`, 'commit', fixture))
+        receipt(result, fixture, await image(name, fixture))
+      }
+      const recovered = await image(`recovered-${name}`, fixture)
+      if (published) assert.equal(recovered.commitOID, atDeath)
+      await assertRetry(`no-op-${name}`, fixture, recovered)
+      assert.deepEqual(await snapshotCommitFixture(fixture.root, working), original)
+    }
+    const primary = await next()
+    const independent = await next()
+    const result = passed(
+      await request('contention', 'contend', primary, { otherRoot: independent.root }),
+    )
+    receipt(result.committed, primary, await image('alias-contention', primary, { moved: true }))
+    receipt(result.independent, independent, await image('independent-progress', independent))
+    assert.equal(evidence.deaths.length, IOS_COMMIT_DEATHS)
+    assert.ok(evidence.deaths.every(({ relaunched }) => relaunched))
+    await persist()
+    return {
+      committedImages: evidence.images.length,
+      physicalDeaths: evidence.deaths.length,
+      contention: true,
+    }
+  } catch (error) {
+    evidence.failure = {
+      error: String(error),
+      stack: error.stack,
+      root: current?.root,
+      session: session.summary(),
+    }
+    await persist().catch((failure) =>
+      console.error('Commit evidence could not be saved:', failure),
+    )
+    throw error
+  }
+}

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
 import {
   createWorkingCopyCommitFixture,
   inspectWorkingCopyCommit,
+  snapshotCommitFixture,
   workingCopyFixtureGit,
 } from './working-copy-commit-fixture.mjs'
 import {
@@ -128,7 +129,7 @@ test
     const interruptedState = await inspectWorkingCopyCommit(fixture.root)
     if (['commit-ref-published', 'commit-index-published', 'commit-cleanup'].includes(phase))
       assert.notEqual(interruptedState.commitOID, before.commitOID)
-    const recovered = await runNativeRecovery(binary, fixture.root)
+    const recovered = await runNativeRecovery(binary, fixture)
     assert.equal(recovered.code, 0, recovered.stderr)
     assert.equal(recovered.stdout.at(-1)?.recovered, true)
     const afterRecovery = await inspectWorkingCopyCommit(fixture.root)
@@ -154,6 +155,149 @@ test
     const finalPending = await probeNativeCommitRecovery(binary, fixture.root)
     assert.equal(finalPending.code, 0, finalPending.stderr)
     assert.equal(finalPending.stdout.at(-1)?.pending, false)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+const regression = test.skipIf(!available && !required)
+const actor = { name: 'Acceptance Actor', email: 'acceptance@example.invalid' }
+const hostMetadata = { message: 'Save the offline checkout\n', author: actor }
+const workOnly = (path) => path === '.git' || path.startsWith('.git/')
+
+regression.each(['unmerged index', 'unsafe symlink'])(
+  'refuses %s without modifying the checkout',
+  async (kind) => {
+    assert.ok(available, 'Required native commit host is unavailable')
+    const parent = await mkdtemp(join(tmpdir(), 'holi-commit-refusal-'))
+    try {
+      const fixture = await createWorkingCopyCommitFixture(parent, 'refusal')
+      const { root, base } = fixture
+      const git = (...args) => workingCopyFixtureGit(root, ...args)
+      if (kind === 'unmerged index') {
+        await git('add', 'note.md')
+        const left = (await git('write-tree')).toString().trim()
+        await writeFile(join(root, 'note.md'), 'another version\n')
+        await git('add', 'note.md')
+        const right = (await git('write-tree')).toString().trim()
+        await git('read-tree', '--empty')
+        await git('read-tree', '-i', '-m', base, left, right)
+        assert.equal((await git('ls-files', '-u')).toString().trim().split('\n').length, 3)
+      } else await symlink('note.md', join(root, 'unsafe.md'))
+      const before = await snapshotCommitFixture(root)
+      const refusal = await runNativeCommit(binary, fixture, hostMetadata)
+      assert.equal(refusal.code, 1, refusal.stderr)
+      assert.deepEqual(await snapshotCommitFixture(root), before)
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  },
+)
+
+regression.each([
+  ['working bytes', 'commit-journal'],
+  ['byte-identical replacement lock', 'commit-index-locked'],
+  ['newer ref', 'commit-ref-published'],
+])('preserves %s changed while held at %s', async (mutation, phase) => {
+  assert.ok(available, 'Required native commit host is unavailable')
+  const parent = await mkdtemp(join(tmpdir(), 'holi-commit-held-'))
+  try {
+    const fixture = await createWorkingCopyCommitFixture(parent, 'held')
+    const { root, base, branch } = fixture
+    const git = (...args) => workingCopyFixtureGit(root, ...args)
+    const ref = join(root, '.git/refs/heads', branch)
+    const index = join(root, '.git/index')
+    const indexBefore = await readFile(index)
+    const newer =
+      mutation === 'newer ref'
+        ? (await git('commit-tree', `${base}^{tree}`, '-p', base, '-m', 'Independent new history'))
+            .toString()
+            .trim()
+        : null
+    let observed = false
+    const attempted = await runNativeCommit(binary, fixture, hostMetadata, {
+      checkpoint: { mode: 'hold', phase },
+      async onLine(marker) {
+        assert.equal(marker.checkpoint, phase)
+        observed = true
+        if (mutation === 'working bytes')
+          await writeFile(join(root, 'note.md'), 'newer user edit\n')
+        else if (mutation === 'byte-identical replacement lock') {
+          assert.equal(marker.path, 'index.lock')
+          const lock = join(root, '.git', marker.path)
+          await rename(lock, join(parent, 'original-lock'))
+          await writeFile(lock, await readFile(join(parent, 'original-lock')), { flag: 'wx' })
+        } else {
+          assert.notEqual((await readFile(ref, 'utf8')).trim(), base)
+          await writeFile(ref, `${newer}\n`)
+          await writeFile(join(root, 'keep.md'), 'newer uncommitted bytes\n')
+        }
+      },
+    })
+    assert.ok(observed)
+    assert.equal(attempted.code, 1, attempted.stderr)
+    assert.deepEqual(await readFile(index), indexBefore)
+    assert.equal((await readFile(ref, 'utf8')).trim(), newer ?? base)
+    const before = await snapshotCommitFixture(root)
+    const workingBefore = await snapshotCommitFixture(root, workOnly)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const recovered = await runNativeRecovery(binary, fixture)
+      if (mutation === 'working bytes') {
+        assert.equal(recovered.code, 0, recovered.stderr)
+        assert.equal(recovered.stdout.at(-1)?.recovered, true)
+        assert.deepEqual(await snapshotCommitFixture(root, workOnly), workingBefore)
+        assert.deepEqual(await readFile(index), indexBefore)
+        assert.equal((await readFile(ref, 'utf8')).trim(), base)
+      } else {
+        assert.equal(recovered.code, 1, recovered.stderr)
+        assert.deepEqual(await snapshotCommitFixture(root), before)
+      }
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+regression('reports a held observer failure as the original error', async () => {
+  assert.ok(available, 'Required native commit host is unavailable')
+  const parent = await mkdtemp(join(tmpdir(), 'holi-commit-observer-'))
+  try {
+    const fixture = await createWorkingCopyCommitFixture(parent, 'observer')
+    const failure = new SyntaxError('observer invariant failed')
+    await assert.rejects(
+      runNativeCommit(binary, fixture, hostMetadata, {
+        checkpoint: { mode: 'hold', phase: 'commit-prepared' },
+        onLine() {
+          throw failure
+        },
+      }),
+      (error) => error === failure,
+    )
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+regression('recovery inspects immutable fixture ancestry even if HEAD is displaced', async () => {
+  assert.ok(available, 'Required native commit host is unavailable')
+  const parent = await mkdtemp(join(tmpdir(), 'holi-commit-no-head-'))
+  try {
+    const fixture = await createWorkingCopyCommitFixture(parent, 'no-head')
+    const staged = await runNativeCommit(binary, fixture, hostMetadata, {
+      checkpoint: { mode: 'interrupt', phase: 'commit-journal' },
+    })
+    assert.equal(staged.stdout.at(-1)?.checkpoint, 'commit-journal')
+    const headFile = join(fixture.root, '.git/HEAD')
+    const retained = join(parent, 'HEAD')
+    await rename(headFile, retained)
+    const before = await snapshotCommitFixture(fixture.root)
+    const refused = await runNativeRecovery(binary, fixture)
+    assert.equal(refused.code, 1, refused.stderr)
+    assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
+    const again = await runNativeRecovery(binary, fixture)
+    assert.equal(again.code, 1, again.stderr)
+    assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
+    assert.equal(await readFile(retained, 'utf8'), `ref: refs/heads/${fixture.branch}\n`)
   } finally {
     await rm(parent, { recursive: true, force: true })
   }

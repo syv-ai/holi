@@ -31,6 +31,10 @@ import { ownCredentialSimulator } from './credential-device.mjs'
 import { createPhaseReceipts, phaseOutcomeForError } from './ios-phase-receipts.mjs'
 import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
 import { createIOSAcceptanceSession } from './ios-acceptance-session.mjs'
+import {
+  IOS_COMMIT_DEATHS,
+  runWorkingCopyCommitIOSScenarios,
+} from './working-copy-commit-ios-scenarios.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
 import { createWorkingCopyFixture, verifyWorkingCopyUnchanged } from './working-copy-fixture.mjs'
@@ -69,6 +73,8 @@ const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
 const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
+const expectedDeaths = 20 + IOS_COMMIT_DEATHS
+const expectedLaunches = expectedDeaths + 1
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
 const controller = new AbortController()
 let externalInterruption = false
@@ -152,12 +158,12 @@ await runIOSLifecycle(
           : 'completed'
       await phaseReceipts.finish({ outcome })
       if (cleanupFailures.length) throw new Error('iOS finalization diagnostics were incomplete')
-      if (outcome === 'completed' && acceptanceSession) {
+      if (acceptanceSession) {
         const summary = acceptanceSession.summary()
-        if (!workingCopyOnly) {
-          assert.equal(summary.launchAttempts, 21)
-          assert.equal(summary.confirmedLaunches, 21)
-          assert.equal(summary.verifiedDeaths, 20)
+        if (outcome === 'completed' && !workingCopyOnly) {
+          assert.equal(summary.launchAttempts, expectedLaunches)
+          assert.equal(summary.confirmedLaunches, expectedLaunches)
+          assert.equal(summary.verifiedDeaths, expectedDeaths)
         }
         await writeFile(join(artifacts, 'ios-session-proof.json'), JSON.stringify(summary, null, 2))
       }
@@ -409,7 +415,7 @@ await runIOSLifecycle(
       acceptanceSession = createIOSAcceptanceSession({
         root: acceptanceRoot,
         runId,
-        maxLaunches: workingCopyOnly ? 1 : 21,
+        maxLaunches: workingCopyOnly ? 1 : expectedLaunches,
         signal: (pid) => {
           try {
             process.kill(pid, 0)
@@ -438,10 +444,15 @@ await runIOSLifecycle(
           await writeFile(join(artifacts, 'processes.json'), JSON.stringify(appPids, null, 2))
           return pid
         },
-        terminate: async ({ pid, reason }) => {
+        terminate: async ({ pid, reason, checkpoint }) => {
           if (reason === 'acceptance-interrupt') {
             const executable = await command('ps', ['-p', String(pid), '-o', 'comm='])
             assert.equal(await realpath(executable), installedBinary)
+            if (checkpoint?.holdDeadline !== undefined)
+              assert.ok(
+                Date.now() < checkpoint.holdDeadline,
+                'Refusing SIGKILL after the synchronous checkpoint hold',
+              )
             process.kill(pid, 'SIGKILL')
             const deadline = Date.now() + 5_000
             while (Date.now() < deadline) {
@@ -476,6 +487,15 @@ await runIOSLifecycle(
         await acceptanceSession.close()
         acceptanceSessionClosed = true
       })
+      const commit = workingCopyOnly
+        ? undefined
+        : await runWorkingCopyCommitIOSScenarios({
+            artifacts,
+            documents,
+            runId,
+            session: acceptanceSession,
+            signal: workSignal,
+          })
       const requestPhase = async (phase, parameters = {}, moveCase, interruptCheckpoint) => {
         const launchedAt = Date.now()
         if (interruptCheckpoint) interruptCheckpoint.launchedAt = launchedAt
@@ -1077,9 +1097,9 @@ await runIOSLifecycle(
           session: acceptanceSession,
         })
         const sessionSummary = acceptanceSession.summary()
-        assert.equal(sessionSummary.launchAttempts, 21)
-        assert.equal(sessionSummary.confirmedLaunches, 21)
-        assert.equal(sessionSummary.verifiedDeaths, 20)
+        assert.equal(sessionSummary.launchAttempts, expectedLaunches)
+        assert.equal(sessionSummary.confirmedLaunches, expectedLaunches)
+        assert.equal(sessionSummary.verifiedDeaths, expectedDeaths)
         assert.equal(managed.integrationInterruptionCases, 8)
         assert.equal(managed.reclamationCases, 4)
         assert.equal(managed.iosPhysicalDeaths, 15)
@@ -1100,6 +1120,8 @@ await runIOSLifecycle(
               recovery: true,
               gitTransport: true,
               managedGitCases: managed.cases,
+              workingCopyCommit: commit,
+              verifiedDeaths: sessionSummary.verifiedDeaths,
               integrationInterruptionCases: managed.integrationInterruptionCases,
               integrationArtifactsObserved: managed.integrationArtifactsObserved,
               integrationArtifactCheckpointDeaths: managed.integrationArtifactCheckpointDeaths,
@@ -1118,7 +1140,7 @@ await runIOSLifecycle(
           ),
         )
         console.log(
-          `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, ${managed.integrationInterruptionCases} native integration interruptions, 10 storage faults, ${moveEvidence.length} move cases (4 process deaths, 9 warm interruptions), 20 verified process deaths total, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
+          `iOS ${runtime.version}: ${report.corpus.passed}/${report.corpus.total} format cases, native Git transport, ${managed.integrationInterruptionCases} native integration interruptions, 10 storage faults, ${moveEvidence.length} move cases (4 process deaths, 9 warm interruptions), ${sessionSummary.verifiedDeaths} verified process deaths total, raw NFC/NFD and staged-kill recovery passed. Evidence: ${artifacts}`,
         )
       }
       await phaseReceipts.finish()
