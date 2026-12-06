@@ -16,6 +16,10 @@ const unreadByVaultAtom = atom<ReadonlyMap<string, UnreadSnapshot>>(new Map())
 const generationsAtom = atom<ReadonlyMap<string, number>>(new Map())
 const refreshSignalAtom = atom(0)
 export const unreadErrorAtom = atom<string | null>(null)
+export const unreadReadyAtom = atom((get) => {
+  const remote = get(activeRemoteAtom)
+  return remote !== null && get(unreadByVaultAtom).has(remote)
+})
 
 function invalidate(store: ReturnType<typeof createStore>, remote: string) {
   const all = new Map(store.get(generationsAtom))
