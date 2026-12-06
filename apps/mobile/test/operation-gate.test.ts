@@ -122,8 +122,8 @@ describe('vault operation gate', () => {
     const storage = createVaultStorage(
       {
         ...files,
-        integrationRecoveryPending: async () => pending,
-        async recoverIntegration(canonical) {
+        gitRecoveryPending: async () => pending,
+        async recoverGit(canonical) {
           if (!pending) return
           if (!recoveryAllowed) throw new Error('Recovery ownership is unresolved')
           await writeFile(join(canonical, 'note.md'), 'before')
@@ -155,14 +155,14 @@ describe('vault operation gate', () => {
     const base = await root()
     await writeFile(join(base, 'note.md'), 'retained evidence')
     const files = createNodeFiles()
-    for (const integrationRecoveryPending of [
+    for (const gitRecoveryPending of [
       async () => {
         throw new Error('Unsafe recovery namespace')
       },
       async () => true,
     ]) {
       const storage = createVaultStorage(
-        { ...files, integrationRecoveryPending },
+        { ...files, gitRecoveryPending },
         { remote: 'holi/gate-integration', root: base },
       )
       await expect(storage.read('note.md')).rejects.toBeInstanceOf(Error)

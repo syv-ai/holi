@@ -333,12 +333,13 @@ export async function runManagedIOSScenarios({
     while (Date.now() < deadline) {
       requestSignal?.throwIfAborted()
       process.kill(active.pid, 0)
+      let value
       try {
-        const value = JSON.parse(await readFile(path, 'utf8'))
-        if (matches(value)) return value
+        value = JSON.parse(await readFile(path, 'utf8'))
       } catch (error) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
       }
+      if (value !== undefined && matches(value)) return value
       await sleep(100, undefined, { signal: requestSignal })
     }
     throw Object.assign(new Error(`Managed app evidence timed out: ${path}`), {

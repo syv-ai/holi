@@ -4,8 +4,8 @@ import {
   checkedNativeGit as checked,
   authorizeCommittedTree,
   integrateNativeWorkingCopy,
-  recoverNativeIntegration,
 } from './native-integration.ios'
+import { recoverGit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
 import { nativeFiles } from './native-files.ios'
 import { recoverMoves } from './storage-move'
@@ -136,7 +136,7 @@ export function createManagedWorkingCopyIOS(
         (expected.nativeId !== undefined && binding.nativeId !== expected.nativeId)
       )
         throw new TransportFailure('stale', 'Managed checkout identity changed')
-      recoverNativeIntegration(path, options.onNativeIntegrationCheckpoint)
+      recoverGit(path, options.onNativeIntegrationCheckpoint)
       await recoverMoves(nativeFiles, path, validateStoragePath)
       for (const receipt of receipts(path)) {
         const record = receipt.objectForKey('receipt') as NSDictionary<string, NSObject>

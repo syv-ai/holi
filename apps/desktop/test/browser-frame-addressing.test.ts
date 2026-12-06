@@ -517,6 +517,33 @@ describe('browser frame addressing ownership', () => {
     owner.dispose()
   })
 
+  it('keeps addressing usable when an in-flight resolve fails after its capture is revoked', async () => {
+    const options = { delayedWorld: true, focusWorlds: true }
+    const f = fixture(options)
+    let active = capture()
+    const addressing = createFrameAddressing(f.contents, (candidate) => candidate === active)
+    try {
+      const oldCapture = active
+      const oldResolve = addressing.resolve(f.child, oldCapture)
+      await vi.waitFor(() =>
+        expect(f.debuggerClient.sendCommand).toHaveBeenCalledWith(
+          'Page.createIsolatedWorld',
+          expect.anything(),
+        ),
+      )
+      addressing.revoke(oldCapture)
+      active = capture()
+      options.delayedWorld = false
+      f.releaseWorld()
+      await expect(oldResolve).rejects.toThrow()
+
+      const address = await addressing.resolve(f.child, active)
+      expect(await addressing.evaluate(address, '1 + 1')).toBe(2)
+    } finally {
+      addressing.dispose()
+    }
+  })
+
   it('rejects stale captures before debugger attachment', async () => {
     const { child, contents } = fixture()
     const address = createFrameAddressing(contents, () => false)
