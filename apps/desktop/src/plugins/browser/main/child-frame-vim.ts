@@ -28,6 +28,7 @@ export function createChildFrameVim(
   let disposed = false
   let draining: Promise<void> = Promise.resolve()
   let sampling: Promise<ModeSnapshot | null> | null = null
+  let samplingFrame: WebFrameMain | null = null
 
   const current = (owner: FrameCapture): boolean =>
     !disposed && owner === capture && enabled && !contents.isDestroyed() && presented()
@@ -57,6 +58,7 @@ export function createChildFrameVim(
     const previous = capture
     capture = null
     sampling = null
+    samplingFrame = null
     children.clear()
     if (previous) before?.revoke(previous)
     draining = Promise.allSettled(pending).then(() => {})
@@ -247,7 +249,11 @@ export function createChildFrameVim(
   }
 
   function mode(): Promise<ModeSnapshot | null> {
-    if (sampling) return sampling
+    const focused = contents.focusedFrame
+    if (sampling && focused === samplingFrame) return sampling
+    // A previous frame's evaluation can still be pending after focus moves.
+    // Do not let it suppress sampling the newly focused child.
+    samplingFrame = focused
     const pending = sample()
     sampling = pending
     const clear = () => {
