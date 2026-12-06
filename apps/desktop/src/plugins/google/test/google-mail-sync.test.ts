@@ -269,7 +269,10 @@ function threadGets(seen: string[]): string[] {
 /** Gmail lists ids only, with an opaque continuation tied to a query. */
 function mailboxPage(url: URL, query: string, matches: { id: string }[]) {
   const params = url.searchParams
-  if (params.get('q') !== query || params.get('maxResults') !== '25')
+  const mailbox = /^in:(inbox|sent)(?: (?:category:\w+|is:unread))*$/.exec(query)
+  const expectedQuery = mailbox ? query.replace(/^in:\w+\s*/, '') : query
+  expect(params.getAll('labelIds')).toEqual(mailbox ? [mailbox[1]!.toUpperCase()] : [])
+  if (params.get('q') !== expectedQuery || params.get('maxResults') !== '25')
     throw new Error('Unexpected mailbox query or page size')
   const token = params.get('pageToken')
   const offset = token === null ? 0 : Number(token.match(/^after-(\d+)$/)?.[1])
@@ -934,7 +937,8 @@ describe('syncThreads', () => {
 
       expect(page.threads.map((thread) => thread.id)).toContain('new')
       const list = second.seen.find((url) => new URL(url).pathname.endsWith('/threads'))!
-      expect(new URL(list).searchParams.get('q')).toBe(query)
+      expect(new URL(list).searchParams.get('q')).toBe('')
+      expect(new URL(list).searchParams.getAll('labelIds')).toEqual([query.slice(3).toUpperCase()])
     },
   )
 

@@ -992,7 +992,8 @@ describe('listThreads', () => {
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread })
 
     await listThreads(api)
-    expect(new URL(seen[0]!).searchParams.get('q')).toBe('in:inbox')
+    expect(new URL(seen[0]!).searchParams.get('q')).toBe('')
+    expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['INBOX'])
 
     const second = gmail([{ id: 't1' }], { t1: thread })
     await listThreads(second.api, { query: 'from:x is:unread' })
@@ -1405,7 +1406,8 @@ describe('listThreads', () => {
 
     await listThreads(api, { mailbox: 'sent' })
 
-    expect(new URL(seen[0]!).searchParams.get('q')).toBe('in:sent')
+    expect(new URL(seen[0]!).searchParams.get('q')).toBe('')
+    expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['SENT'])
   })
 
   it('defaults to the inbox when no mailbox is named', async () => {
@@ -1413,7 +1415,8 @@ describe('listThreads', () => {
 
     await listThreads(api, { mailbox: 'inbox' })
 
-    expect(new URL(seen[0]!).searchParams.get('q')).toBe('in:inbox')
+    expect(new URL(seen[0]!).searchParams.get('q')).toBe('')
+    expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['INBOX'])
   })
 
   it('lets an explicit query escape the mailbox, as it escapes the tabs', async () => {
@@ -1897,7 +1900,8 @@ describe('unread, counts and freshness', () => {
     // narrow a list rather than a query and a client-side filter that can
     // disagree about what is on screen. Read as a parameter, not by decoding
     // the URL: a space is `+` in a query string and survives decodeURIComponent.
-    expect(queryParam(seen[0]!)).toBe('in:inbox is:unread')
+    expect(queryParam(seen[0]!)).toBe('is:unread')
+    expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['INBOX'])
   })
 
   it('composes the category and unread together', async () => {
@@ -2062,7 +2066,7 @@ describe('category counts', () => {
     // Every term matters. Without `in:inbox` this counts archived promotional
     // mail, which is a number about the mailbox rather than about the tab.
     const q = new URL(seen[0]!).searchParams.get('q')
-    expect(q).toContain('in:inbox')
+    expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['INBOX'])
     expect(q).toContain('category:promotions')
     expect(q).toContain('is:unread')
   })
