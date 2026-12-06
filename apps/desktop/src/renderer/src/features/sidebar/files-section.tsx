@@ -67,6 +67,7 @@ import {
 } from '@/lib/tree-paths'
 import { canMoveInto } from '@/lib/tree-view'
 import { trpc } from '@/lib/trpc'
+import { setSubscriptionAtom } from '@/state/subscriptions'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { openingBeside } from '@/state/alt-open'
 import { canStartConversationAtom, startSessionWithFilesAtom } from '@/state/agents-slots'
@@ -342,6 +343,8 @@ export function FilesSection({
     void loadSubscriptions(files.remote)
   }, [files.remote, loaded, openFailed, loadSubscriptions])
 
+  const setSubscription = useSetAtom(setSubscriptionAtom)
+
   async function toggleSubscription(path: string) {
     subscriptionRequest.current += 1
     const epoch = activationEpoch.current
@@ -352,7 +355,7 @@ export function FilesSection({
     )
     try {
       const scope = subscriptionData.scopes.find((entry) => entry.path === path)
-      await trpc.subscriptions.set.mutate({ remote, path, enabled: scope?.explicit !== true })
+      await setSubscription({ remote, path, enabled: scope?.explicit !== true })
       if (epoch !== activationEpoch.current || !stillCurrent(remote)) return
       setSubscriptionData((current) =>
         current?.remote === remote && current.pending === path

@@ -180,11 +180,12 @@ export function createClaudeLaunchAdmission(
 
   /** A past row still owns its id, but is not shutdown work. Check again
    * after any host preparation, before the receipt can reserve its id. */
-  function rejectCollision({
-    id,
-    lease,
-  }: CreatedSession): Promise<Failure | Unconfirmed> | undefined {
+  function rejectCollision(
+    { id, lease }: CreatedSession,
+    associated = false,
+  ): Promise<Failure | Unconfirmed> | undefined {
     if (
+      associated ||
       inventory.rows.some((row) => row.id === id) ||
       inventory.listed.has(id) ||
       inventory.pending.has(id) ||

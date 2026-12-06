@@ -31,6 +31,11 @@ import type { VaultCliTarget } from '../claude/cli'
 import type { ClaudeRow, SessionSummary } from '../claude/listing'
 import type { SessionChannel } from '../claude/messaging'
 import { firstSpawnNotice, type BackgroundProvider } from '../provider'
+import { documentContextFor, parseDocumentPath } from './document-context'
+import {
+  openDocumentAssociations,
+  type DocumentAssociations,
+} from '../claude/document-associations'
 import {
   createClaudeLaunchAdmission,
   unconfirmed,
@@ -139,6 +144,7 @@ export interface AgentSessions {
       model?: string
       allow?: readonly string[]
       appendSystemPrompt?: string
+      documentPath?: string
     },
     lease: PresentationLease,
   ): Promise<StartResult>
@@ -216,6 +222,7 @@ interface Current {
   root: string
   vault: AgentVault
   configDir: string
+  documentAssociations: DocumentAssociations
   /** Set once this run's first terminal has asked about the sign-in marker:
    *  the marker is the directory's, so no later terminal needs to. */
   spawnChecked: boolean
@@ -249,6 +256,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     ? AbortSignal.any([activationSignal, lifetime.signal])
     : lifetime.signal
   const lateCleanup = createLateSessionCleanup()
+  // A listing can yield after persistence too: do not publish an invalidated
+  // creation while its caller is still responsible for rolling it back.
+  const documentCreations = new Map<string, () => boolean>()
   let identifying = false
   let focusStop: Promise<void> | null = null
   let focusStopFailure: unknown | null = null
@@ -371,13 +381,24 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   const past = (): SessionSummary[] =>
     inventory.rows
       .filter((row) => !bg.isLive(row))
-      .map((row) => ({ provider: provider.id, ...bg.summarise(row, new Set()) }))
+      .map((row) => ({
+        provider: provider.id,
+        ...bg.summarise(row, new Set()),
+        ...(current?.documentAssociations.get(row.id) !== undefined &&
+        documentContextFor(current.root, current.documentAssociations.get(row.id)!) !== null
+          ? { documentPath: current.documentAssociations.get(row.id) }
+          : {}),
+      }))
   const summaries = (): SessionSummary[] =>
     live().map((row) => {
       const percent = contextPercent.get(row.id)
       const model = modelName.get(row.id)
       return {
         provider: provider.id,
+        ...(current?.documentAssociations.get(row.id) !== undefined &&
+        documentContextFor(current.root, current.documentAssociations.get(row.id)!) !== null
+          ? { documentPath: current.documentAssociations.get(row.id) }
+          : {}),
         ...bg.summarise(row, coordinator.working, {
           ...(percent === undefined ? {} : { contextPercent: percent }),
           ...(model === undefined ? {} : { model }),
@@ -452,6 +473,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     create: () => Promise<CliCreation>,
     terminal: Geometry & { lease: PresentationLease },
     blank?: boolean,
+    documentPath?: string,
   ): Promise<StartResult>
   function createBackground(
     c: Current,
@@ -464,13 +486,23 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     create: () => Promise<CliCreation>,
     terminal?: Geometry & { lease: PresentationLease },
     blank = false,
+    documentPath?: string,
   ): Promise<Failure | Unconfirmed | { ok: true; sessionId: string; terminalId?: string }> {
+    const originalDocument =
+      documentPath === undefined ? undefined : documentContextFor(c.root, documentPath)
+    const documentAvailable = () =>
+      originalDocument === undefined || originalDocument?.isCurrent() === true
+    const documentMissing: Failure = {
+      ok: false,
+      message: 'The original document is no longer available.',
+    }
     const presented = () => terminal === undefined || terminal.lease()
     if (!presented()) return vaultClosed
     const alreadyBlocked = admission.creationBlock()
     if (alreadyBlocked) return alreadyBlocked
     const unlock = await admission.acquire()
     if (unlock === null) return vaultClosed
+    let createdId: string | undefined
     let released = false
     const releaseAdmission = () => {
       if (released) return
@@ -483,6 +515,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     try {
       if (!admittedFor(c, c.vault) || !presented()) return vaultClosed
+      if (!documentAvailable()) return documentMissing
       const blocked = admission.creationBlock()
       if (blocked) return blocked
       // The listing cannot identify an in-flight launch. Delay applying reads
@@ -497,10 +530,16 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         return failure
       }
       const { id, lease } = result
-      const occupied = admission.rejectCollision(result)
+      const occupied = admission.rejectCollision(
+        result,
+        c.documentAssociations.get(result.id) !== undefined,
+      )
       if (occupied !== undefined) return await occupied
+      createdId = id
+      documentCreations.set(id, documentAvailable)
       let tracked = false
       let committed = false
+      let associated = false
       let terminalId: string | undefined
       async function closeTerminal(): Promise<boolean> {
         if (terminalId === undefined) return true
@@ -518,6 +557,17 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         commandError = failure.error,
       ): Promise<Failure | Unconfirmed> => {
         if (!(await closeTerminal())) return failure
+        if (associated) {
+          try {
+            await c.documentAssociations.delete(id)
+            associated = false
+          } catch (error) {
+            lateCleanup.recordFailure(error)
+            // A failed rollback is retained for teardown, but must not prevent
+            // stopping the exact native owner below.
+            log(`Could not remove document association for ${id}: ${String(error)}`)
+          }
+        }
         inventory.unprompted.delete(id)
         try {
           if (lease !== undefined && !committed) {
@@ -542,6 +592,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         return failure
       }
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       const openFailure = (error: unknown): Failure => ({
         ok: false,
         message: error instanceof Error ? error.message : 'Could not open session.',
@@ -551,17 +602,24 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       try {
         if (terminal !== undefined) notice = await prepareOpen(c)
       } catch (error) {
-        const occupied = admission.rejectCollision(result)
+        const occupied = admission.rejectCollision(
+          result,
+          c.documentAssociations.get(result.id) !== undefined,
+        )
         if (occupied !== undefined) return await occupied
         return await discard(openFailure(error))
       }
       // First-spawn preparation can yield to another session action or attach.
       // Recheck before reserving so we never count our own pending id.
-      const refused = admission.rejectCollision(result)
+      const refused = admission.rejectCollision(
+        result,
+        c.documentAssociations.get(result.id) !== undefined,
+      )
       if (refused !== undefined) return await refused
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       // Teardown owns the pending id, but listing cannot adopt it before commit.
-      if (lease !== undefined) inventory.unpublished.add(id)
+      if (lease !== undefined || documentPath !== undefined) inventory.unpublished.add(id)
       trackPendingShutdown(id)
       tracked = true
       identifying = false
@@ -589,6 +647,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
           return admission.rejectCommit(id, lease, cause, revoked)
         }
         if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+        if (!documentAvailable()) return await discard(documentMissing)
       }
       // Never attach a terminal to a retained run that has not actually committed.
       if (terminal !== undefined) {
@@ -600,14 +659,32 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
           return await discard(openFailure(error))
         }
       }
+      if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
+      if (documentPath !== undefined) {
+        try {
+          await c.documentAssociations.set(id, documentPath)
+          associated = true
+        } catch (error) {
+          return await discard({
+            ok: false,
+            message: 'Could not save the document association.',
+            ...(error instanceof Error ? { error } : {}),
+          })
+        }
+      }
+      if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       inventory.unpublished.delete(id)
       // The next receipt can now check this id against the pending owner (or
       // the verified listing). Refresh is still this operation's to join.
       releaseAdmission()
       if (admittedFor(c, c.vault) && presented()) await refresh()
       if (!admittedFor(c, c.vault) || !presented()) return await discard(vaultClosed)
+      if (!documentAvailable()) return await discard(documentMissing)
       return { ok: true, sessionId: id, ...(terminalId === undefined ? {} : { terminalId }) }
     } finally {
+      if (createdId !== undefined) documentCreations.delete(createdId)
       releaseAdmission()
     }
   }
@@ -639,6 +716,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     inventory.acting.add(id)
     const target = targetOf(c)
     try {
+      const path = c.documentAssociations.get(id)
+      if (action === 'respawn' && path !== undefined && documentContextFor(c.root, path) === null)
+        return { ok: false, message: 'The original document is no longer available.' }
       const result = await bg.cli[action](target, id)
       if (!result.ok && result.cleanupUnconfirmed) {
         const failure = admission.retainFailure({ ...result, sessionId: id })
@@ -674,6 +754,8 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         return null
       })
     if (config === null || admissionClosed || activationSignal?.aborted) return null
+    const documentAssociations = await openDocumentAssociations(config.dir)
+    if (admissionClosed || activationSignal?.aborted) return null
     const next: Current = {
       remote: vault.remote,
       root: vault.root,
@@ -681,6 +763,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       configDir: config.dir,
       spawnChecked: false,
       unwatch: () => {},
+      documentAssociations,
       seeded: false,
     }
     next.unwatch = bg.watch(
@@ -755,7 +838,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     // display, working state, or shutdown inventory until it succeeds.
     inventory.rows = bg
       .parseListing(stdout, c.root)
-      .filter((row) => !inventory.unpublished.has(row.id))
+      .filter(
+        (row) => !inventory.unpublished.has(row.id) && documentCreations.get(row.id)?.() !== false,
+      )
     const liveRows = live()
     const liveIds = new Set(liveRows.map((r) => r.id))
     // Transfer a pending id only when it actually appears live. Even a
@@ -874,6 +959,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     if (!admittedFor(c, c.vault) || !lease())
       return { ok: false, message: 'The vault was left before the terminal opened.' }
     const target = targetOf(c)
+    const path = args.attach === undefined ? undefined : c.documentAssociations.get(args.attach)
+    if (path !== undefined && documentContextFor(c.root, path) === null)
+      return { ok: false, message: 'The original document is no longer available.' }
     const res = deps.terminals.open({
       remote: c.remote,
       cwd: target.root,
@@ -919,28 +1007,55 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!lease()) return noVault
       if (args.attach !== undefined && inventory.unpublished.has(args.attach))
         return { ok: false, message: `Session ${args.attach} is still changing.` }
+      if (args.fork !== undefined) {
+        const source = inventory.rows.find((row) => row.sessionId === args.fork)
+        if (source !== undefined && c.documentAssociations.get(source.id) !== undefined) {
+          const copied = await api.duplicate(source.id, { cols: args.cols, rows: args.rows }, lease)
+          return copied.ok ? { ok: true, terminalId: copied.terminalId } : copied
+        }
+      }
       return openPrepared(c, args, lease, notice)
     },
 
-    async start({ name, prompt, model, allow, appendSystemPrompt, cols, rows: r }, lease) {
+    async start(
+      { name, prompt, model, allow, appendSystemPrompt, documentPath, cols, rows: r },
+      lease,
+    ) {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner) || !lease())
         return { ok: false, message: 'The vault changed before the session started.' }
       const target = targetOf(c)
+      const parsedDocumentPath =
+        documentPath === undefined ? undefined : parseDocumentPath(documentPath)
+      if (documentPath !== undefined && parsedDocumentPath === null)
+        return { ok: false, message: 'That document path is not safe to use.' }
+      const documentContext =
+        parsedDocumentPath === undefined
+          ? null
+          : documentContextFor(c.vault.root, parsedDocumentPath)
+      if (parsedDocumentPath !== undefined && documentContext === null)
+        return { ok: false, message: 'That document is no longer available.' }
+      const effectiveSystemPrompt = [appendSystemPrompt, documentContext?.appendSystemPrompt]
+        .filter((part): part is string => part !== undefined)
+        .join('\n\n')
       const options = {
         ...(name === undefined ? {} : { name }),
         ...(prompt === undefined ? {} : { prompt }),
         ...(model === undefined ? {} : { model }),
         ...(allow === undefined ? {} : { allow: [...allow] }),
-        ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
+        ...(effectiveSystemPrompt.length === 0
+          ? {}
+          : { appendSystemPrompt: effectiveSystemPrompt }),
+        ...(parsedDocumentPath === undefined ? {} : { documentPath: parsedDocumentPath }),
       }
       return createBackground(
         c,
         target,
         () => bg.cli.startBg(target, options),
         { cols, rows: r, lease },
-        prompt === undefined,
+        prompt === undefined && parsedDocumentPath === undefined,
+        parsedDocumentPath ?? undefined,
       )
     },
 
@@ -1030,10 +1145,20 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const label = bg.summarise(row, coordinator.working).name
       const name = label === 'New session' ? undefined : `${label} (copy)`
       const target = targetOf(c)
-      return createBackground(c, target, () => bg.cli.forkBg(target, conversation, name), {
-        ...geometry,
-        lease,
-      })
+      const documentPath = c.documentAssociations.get(id)
+      const context = documentPath === undefined ? null : documentContextFor(c.root, documentPath)
+      if (documentPath !== undefined && context === null)
+        return { ok: false, message: 'The original document is no longer available.' }
+      return createBackground(
+        c,
+        target,
+        // Claude resumes the conversation's recorded system prompt, including
+        // its original caller and document supplements. Do not replace it.
+        () => bg.cli.forkBg(target, conversation, name),
+        { ...geometry, lease },
+        false,
+        documentPath,
+      )
     },
 
     async noteTurn(remote, jobId, active, pending = null, pid) {

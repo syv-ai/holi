@@ -1476,9 +1476,34 @@
       {
         name: 'page-zoom',
         invalidate: async () => {
+          const viewport = await pageEval<{ width: number; dpr: number }>(
+            '({width:innerWidth,dpr:devicePixelRatio})',
+          )
+          const ratiosAt = async (expected: number) =>
+            (
+              await Promise.all(
+                page.mainFrame.framesInSubtree.map((frame) =>
+                  frame.executeJavaScript('devicePixelRatio'),
+                ),
+              )
+            ).every((ratio) => Math.abs(ratio - expected) < 0.000001)
+          // The setter updates main before renderer resize tasks have run. Observe
+          // both transitions, including OOPIFs, before requesting a fresh capture.
           page.setZoomFactor(1.25)
+          await until(
+            async () =>
+              (await pageEval<number>('innerWidth')) < viewport.width &&
+              (await ratiosAt(viewport.dpr * 1.25)),
+            'zoom applied to page and child documents',
+          )
           await until(async () => (await hostHintCount()) === 0, 'zoom retires child hints')
           page.setZoomFactor(1)
+          await until(
+            async () =>
+              (await pageEval<number>('innerWidth')) === viewport.width &&
+              (await ratiosAt(viewport.dpr)),
+            'restored zoom applied to page and child documents',
+          )
         },
       },
       {

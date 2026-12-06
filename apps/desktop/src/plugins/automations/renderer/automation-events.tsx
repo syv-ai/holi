@@ -6,6 +6,7 @@ import { CalendarClock, FileText, ListTodo, Mail, X, type LucideIcon } from 'luc
 import { parseTriggers, triggerYaml, type Trigger } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import { Input } from '@/components/ui/input'
+import { AutomationAccount } from './automation-account'
 import { Pill } from './automation-triggers'
 
 /** The events an automation can start on, for Add trigger, with a first
@@ -112,13 +113,17 @@ export function EventRow({
       )}
       {trigger.source === 'calendar' && (
         <>
+          <AutomationAccount
+            value={trigger.account}
+            onChange={(account) => onChange({ ...trigger, account })}
+          />
           <Pill
             label="How long before"
             value={String(trigger.before)}
             options={leadOptions(trigger.before, 'When').map((o) =>
               o.value === '0' ? { ...o, label: 'As' } : o,
             )}
-            onChange={(v) => onChange({ source: 'calendar', before: Number(v) })}
+            onChange={(v) => onChange({ ...trigger, before: Number(v) })}
           />
           {muted(trigger.before === 0 ? 'a calendar event starts' : 'each calendar event')}
         </>
@@ -126,12 +131,16 @@ export function EventRow({
       {trigger.source === 'mail' && (
         <>
           {muted('When new mail matches')}
+          <AutomationAccount
+            value={trigger.account}
+            onChange={(account) => onChange({ ...trigger, account })}
+          />
           <Input
             aria-label="Gmail search"
             aria-invalid={error !== undefined}
             className="w-56 font-mono text-xs"
             value={trigger.query}
-            onChange={(e) => onChange({ source: 'mail', query: e.target.value })}
+            onChange={(e) => onChange({ ...trigger, query: e.target.value })}
           />
         </>
       )}
