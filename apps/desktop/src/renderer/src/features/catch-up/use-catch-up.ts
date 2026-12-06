@@ -17,7 +17,8 @@ type Review = {
 }
 type Result =
   | { kind: 'loading' }
-  | { kind: 'error' | 'unavailable'; message: string }
+  | { kind: 'error'; message: string }
+  | { kind: 'unavailable'; message: string }
   | { kind: 'ready'; review: Review }
 
 type Journey = { context: object; paths: string[]; selected: number; results: Map<string, Result> }
@@ -63,14 +64,11 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
   }, [active, path, context])
 
   const reset = useCallback(() => {
-    if (!ready || unreadError !== null) {
-      if (remote !== null) invalidateUnread(store, remote)
-      return
-    }
     epoch.current += 1
-    setJourney({ context, paths: [...unread].sort(), selected: 0, results: new Map() })
+    if (remote !== null) invalidateUnread(store, remote)
+    setJourney(null)
     setRetry((value) => value + 1)
-  }, [context, ready, unreadError, unread, remote, store])
+  }, [remote, store])
 
   useEffect(() => {
     if (currentJourney === null && ready && unreadError === null && remote !== null)
@@ -101,9 +99,10 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
     [context],
   )
 
-  const loaded = result?.kind === 'ready'
+  const resultsRef = useRef(currentJourney?.results)
+  resultsRef.current = currentJourney?.results
   useEffect(() => {
-    if (!active || path === null || loaded) return
+    if (!active || path === null || resultsRef.current?.get(path)?.kind === 'ready') return
     let cancelled = false
     const capturedEpoch = epoch.current
     const valid = () => !cancelled && current(capturedEpoch, path)
@@ -164,7 +163,7 @@ export function useCatchUp({ visible, focused }: { visible: boolean; focused: bo
     return () => {
       cancelled = true
     }
-  }, [active, path, context, retry, current, put, remote, loaded])
+  }, [active, path, context, retry, current, put, remote])
 
   const displayed = useCallback(() => {
     if (!active || path === null || result?.kind !== 'ready') return
