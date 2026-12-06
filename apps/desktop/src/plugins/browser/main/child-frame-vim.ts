@@ -29,6 +29,15 @@ export function createChildFrameVim(
   let draining: Promise<void> = Promise.resolve()
   let sampling: Promise<ModeSnapshot | null> | null = null
   let samplingFrame: WebFrameMain | null = null
+  const diagnostics = process.env.HOLI_BROWSER_VIM_DIAGNOSTICS === '1'
+  let diagnosticLines = 0
+  const trace = (event: string, detail: Record<string, unknown> = {}) => {
+    if (!diagnostics || diagnosticLines >= 2000) return
+    diagnosticLines++
+    console.info('[browser-vim-diagnostic]', JSON.stringify({ event, ...detail }))
+  }
+  const frameIds = (frame: WebFrameMain | null) =>
+    frame ? { processId: frame.processId, routingId: frame.routingId, detached: frame.detached } : null
 
   const current = (owner: FrameCapture): boolean =>
     !disposed && owner === capture && enabled && !contents.isDestroyed() && presented()
@@ -40,6 +49,7 @@ export function createChildFrameVim(
     // was dispatched but whose nonce has not yet returned.
     const before = addressing
     const disabling = ++revision
+    trace('revoke', { revision: disabling, enabled, children: children.size })
     const pending: Promise<unknown>[] = [draining]
     if (before) {
       for (const child of children.values()) {
@@ -68,9 +78,11 @@ export function createChildFrameVim(
   async function configure(next: boolean): Promise<void> {
     const settled = revoke()
     const requested = revision
+    trace('configure-request', { requested, next })
     await settled
     if (requested !== revision || !next || disposed || contents.isDestroyed() || !presented())
       return
+    trace('configure-enabled', { revision })
     enabled = true
     capture = Object.freeze({ tab, document: {}, presentation: {} })
   }
@@ -101,6 +113,7 @@ export function createChildFrameVim(
     const owner = capture
     if (!owner || !current(owner)) return null
     const frame = contents.focusedFrame
+    trace('sample-enter', { revision, ownerCurrent: current(owner), focused: frameIds(frame) })
     if (!frame || frame === contents.mainFrame || frame.detached) return null
     const adapter = (addressing ??= createFrameAddressing(contents, current))
     const focused = (): boolean =>
@@ -134,7 +147,8 @@ export function createChildFrameVim(
         state = await adapter.evaluate<EditingState>(address, '__holiPage.vim.editingState()')
       }
       return live() ? { ...state, current: live } : null
-    } catch {
+    } catch (error) {
+      trace('sample-error', { focused: frameIds(frame), error: String(error).slice(0, 180) })
       // A document can depart while resolving its native ownership. Do not use a
       // cached mode or a guessed frame after an addressing failure.
       if (current(owner)) {
