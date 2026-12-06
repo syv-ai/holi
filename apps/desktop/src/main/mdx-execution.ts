@@ -147,6 +147,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           },
         })
         view = guest
+        guest.setBounds(bounds)
         const contents = guest.webContents
         const debug = contents.debugger
         contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -260,6 +261,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         guest.setBounds(bounds)
         added = true
         window.contentView.addChildView(guest)
+        guest.setVisible(true)
       })
 
       const closed = retired.then(async () => {
