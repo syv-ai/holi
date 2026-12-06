@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { app, BrowserWindow, session, netLog, type WebContents } from 'electron'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { startMdxNativeTraffic } from './mdx-native-netlog'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { MdxResources } from '../src/main/mdx-resources'
@@ -34,7 +32,6 @@ export async function createGuestProbes() {
   let probeFailure: Error | null = null
   const storage: Array<{ cookie: string; local: number; session: number }> = []
   const children = new Set<WebContents>()
-  let creatingControl = false
   const navigationDenials: Array<{ url: string; prevented: boolean }> = []
   const downloadFailures: Array<{ url: string; error: string }> = []
   await session.defaultSession.cookies.set({
@@ -44,7 +41,13 @@ export async function createGuestProbes() {
   })
 
   const observe = (_event: Electron.Event, contents: WebContents) => {
-    if (creatingControl || contents.session === session.defaultSession) return
+    if (contents.session === session.defaultSession) return
+    contents.once('did-start-navigation', ({ url }) => {
+      if (url !== `${origin}/guest.html`) return
+      observeCompiler(contents)
+    })
+  }
+  const observeCompiler = (contents: WebContents) => {
     children.add(contents)
     contents.on('will-frame-navigate', (event) => {
       queueMicrotask(() =>
@@ -331,101 +334,11 @@ export async function createGuestProbes() {
   }
   app.on('web-contents-created', observe)
 
-  const transportNames =
-    /^(HOST_RESOLVER|DNS_TRANSACTION|TCP_CONNECT|SSL_CONNECT|HTTP_TRANSACTION_(?:HTTP2_)?SEND_REQUEST|HTTP2_SESSION_SEND_HEADERS|SOCKET_BYTES_SENT|UDP_CONNECT|QUIC_SESSION)/
-  const readTraffic = async (file: string) => {
-    const log = JSON.parse(await readFile(file, 'utf8')) as {
-      constants: { logEventTypes: Record<string, number> }
-      events: Array<{ type: number; source: { id: number }; params?: Record<string, unknown> }>
-    }
-    const names = new Map(
-      Object.entries(log.constants.logEventTypes).map(([name, id]) => [id, name]),
-    )
-    const transport = log.events.flatMap((event) => {
-      const name = names.get(event.type)
-      return name && transportNames.test(name) ? [{ name, source: event.source.id }] : []
-    })
-    return {
-      events: log.events.length,
-      transport,
-      eventTypes: [...new Set(log.events.map((event) => names.get(event.type)))],
-    }
-  }
-  const startTraffic = async () => {
-    assert(!netLog.currentlyLogging, 'Another NetLog capture is already active')
-    const guestLog = join(app.getPath('userData'), 'guest-network-' + randomUUID() + '.json')
-    await netLog.startLogging(guestLog, { captureMode: 'default' })
-    return async () => {
-      await netLog.stopLogging()
-      const guest = await readTraffic(guestLog)
-      assert(guest.events > 0, 'Chromium observer missed the compiler guest phase')
-      assert.deepEqual(guest.transport, [], 'Compiler guest phase reached Chromium transport')
-      const controlLog = join(app.getPath('userData'), 'control-network-' + randomUUID() + '.json')
-      await netLog.startLogging(controlLog, { captureMode: 'default' })
-      const controlSession = session.fromPartition('mdx-network-control-' + randomUUID(), {
-        cache: false,
-      })
-      creatingControl = true
-      let control: BrowserWindow
-      try {
-        control = new BrowserWindow({
-          show: false,
-          webPreferences: {
-            session: controlSession,
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-            webSecurity: true,
-          },
-        })
-      } finally {
-        creatingControl = false
-      }
-      const url = publicBase + '/tiny.png'
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([
-          control.loadURL(url),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error('Native network positive control timed out')),
-              5000,
-            )
-          }),
-        ])
-      } finally {
-        if (timer) clearTimeout(timer)
-        control.destroy()
-        await netLog.stopLogging()
-        await controlSession.clearStorageData()
-        await controlSession.clearCache()
-        await controlSession.closeAllConnections()
-      }
-      const positive = await readTraffic(controlLog)
-      assert(
-        positive.transport.some((event) =>
-          /^HTTP_TRANSACTION_(?:HTTP2_)?SEND_REQUEST_HEADERS$/.test(event.name),
-        ),
-        'Chromium observer missed actual HTTPS positive-control transmission: ' +
-          JSON.stringify(positive),
-      )
-      return {
-        source: 'Chromium NetLog, default capture mode',
-        coverage:
-          'Chromium network-stack events during compiler guest phase; not packet-level or all-OS evidence',
-        guest,
-        positiveControl: { destination: url, ...positive },
-        positiveControlObserved: true,
-        deniedTransportEvents: guest.transport,
-      }
-    }
-  }
-
   return {
     async policy(compiler: MdxResources) {
       navigationDenials.length = 0
       downloadFailures.length = 0
-      const finishTraffic = await startTraffic()
+      const finishTraffic = await startMdxNativeTraffic('compiler guest', publicBase + '/tiny.png')
       next = 'policy'
       const owner = compiler.createOwner(async () => true)
       const output = await compiler.compile(

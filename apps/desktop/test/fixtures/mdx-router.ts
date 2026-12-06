@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { WebContents } from 'electron'
 import { afterEach, vi } from 'vitest'
 import { createRouter } from '../../src/main/router'
+import type { MdxExecutionBounds, MdxExecutionHost } from '../../src/main/mdx-execution-contract'
 import { GitHubSession } from '../../src/main/github/session'
 import {
   TokenStore,
@@ -52,10 +53,20 @@ async function fixture(
     inspect?: MdxResources['inspect']
     externalFetch?: typeof fetchMdxExternalData
     document?: WebContents
+    executionHost?: MdxExecutionHost
     onResourceChange?: () => void
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'holi-mdx-router-'))
+  let closeDiagnostics = () => {}
+  cleanups.push(async () => {
+    try {
+      closeDiagnostics()
+      await options.executionHost?.close()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
   const root = join(dir, 'vault')
   await mkdir(root, { recursive: true })
   const registry = new VaultRegistry(join(dir, 'vaults.json'))
@@ -135,10 +146,14 @@ async function fixture(
     onMdxDiagnosticsInvalidate: (invalidate) => {
       retireDocument = invalidate
     },
+    onMdxDiagnosticsClose: (close) => {
+      closeDiagnostics = close
+    },
     onMdxResourcesChanged: (remote) => {
       changed.push(remote)
       options.onResourceChange?.()
     },
+    mdxExecutionHost: options.executionHost,
     mdxCompiler: {
       createOwner: () => ({}),
       retireOwner: vi.fn(),
@@ -175,6 +190,7 @@ async function fixture(
     consentFile,
     changed,
     retireDocument,
+    closeDiagnostics,
     shutdown: (
       proceed: () => Promise<boolean> = async () => {
         retireDocument(false)
@@ -192,16 +208,14 @@ async function fixture(
   }
 }
 
-const dirs: string[] = []
+const cleanups: (() => Promise<void>)[] = []
 
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
 export async function rig(options: Parameters<typeof fixture>[0] = {}) {
-  const result = await fixture(options)
-  dirs.push(result.dir)
-  return result
+  return fixture(options)
 }
 
 // Use the real guest message interface and parser without launching Electron.
@@ -210,7 +224,10 @@ export async function resourceRig(
   {
     holdInspection,
     ...options
-  }: Pick<NonNullable<Parameters<typeof fixture>[0]>, 'onResourceChange' | 'consent'> & {
+  }: Pick<
+    NonNullable<Parameters<typeof fixture>[0]>,
+    'onResourceChange' | 'consent' | 'executionHost'
+  > & {
     holdInspection?: (signal: AbortSignal) => Promise<void>
   } = {},
 ) {
@@ -269,4 +286,113 @@ export async function resourceRig(
     return mdx.acquireDiagnosticsLease({ remote: REMOTE, path: 'page.mdx', context: context! })
   }
   return { ...fixture, mdx, acquire, contacts, routes }
+}
+
+export async function executionRig() {
+  const { host: executionHost, ...native } = executionHostAdapter()
+  return { ...(await resourceRig(false, { executionHost })), native }
+}
+
+function executionHostAdapter() {
+  type View = ReturnType<typeof openView>['view']
+  const attached = new Set<View>()
+  const drains = new Set<() => Promise<void>>()
+  const holds = new Set<() => void>()
+  let closing = false
+  let nextCreate:
+    { started: ReturnType<typeof gate<View>>; pause: ReturnType<typeof hold> } | undefined
+
+  function hold() {
+    const paused = gate()
+    const resume = () => {
+      holds.delete(resume)
+      paused.resolve()
+    }
+    holds.add(resume)
+    return { resume, ready: paused.promise }
+  }
+
+  function openView(
+    { graph, bounds, signal, current }: Parameters<MdxExecutionHost['create']>[0],
+    detach: () => void,
+  ) {
+    const retiring = gate()
+    let closeDelay: ReturnType<typeof hold> | undefined
+    let cleanupError: Error | undefined
+    const closed = retiring.promise.then(async () => {
+      await closeDelay?.ready
+      if (cleanupError) throw cleanupError
+    })
+    let live = true
+    const retire = () => {
+      if (!live) return
+      live = false
+      detach()
+      signal.removeEventListener('abort', retire)
+      retiring.resolve()
+    }
+    signal.addEventListener('abort', retire, { once: true })
+    return {
+      view: {
+        graph,
+        get bounds() {
+          return bounds
+        },
+        retiring: retiring.promise,
+        closed,
+        closeGuest() {
+          retire()
+          return closed
+        },
+        holdClose(error?: Error) {
+          cleanupError = error
+          closeDelay = hold()
+          return closeDelay.resume
+        },
+      },
+      presentation: {
+        place(next: MdxExecutionBounds) {
+          if (live && !closing && !signal.aborted && current()) bounds = next
+          else retire()
+        },
+        retire,
+        closed,
+      },
+    }
+  }
+
+  const host: MdxExecutionHost = {
+    async create(input) {
+      if (closing || input.signal.aborted || !input.current())
+        throw new Error('MDX execution is no longer current')
+      if (drains.size >= 2) throw new Error('MDX execution capacity is exhausted')
+      const { view, presentation } = openView(input, () => attached.delete(view))
+      attached.add(view)
+      drains.add(view.closeGuest)
+      const free = () => drains.delete(view.closeGuest)
+      void view.closed.then(free, free)
+      const paused = nextCreate
+      nextCreate = undefined
+      if (paused) {
+        paused.started.resolve(view)
+        await paused.pause.ready
+      }
+      return presentation
+    },
+    async close() {
+      closing = true
+      for (const resume of holds) resume()
+      await Promise.all([...drains].map((drain) => drain()))
+    },
+  }
+  return {
+    host,
+    attached: attached as ReadonlySet<View>,
+    holdNextCreateResult() {
+      const started = gate<View>()
+      const pause = hold()
+      nextCreate = { started, pause }
+      return { attached: started.promise, deliver: pause.resume }
+    },
+  }
 }

@@ -12,9 +12,10 @@ on:
   push:
     branches: [main, feat/fresh-frontend, 'refac/**']
   pull_request:
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-mdx-native' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +27,7 @@ env:
 
 jobs:
   release-build:
+    if: github.event_name != 'workflow_dispatch'
     name: macOS release build
     runs-on: macos-latest
     steps:
@@ -34,6 +36,7 @@ jobs:
       - uses: ./.github/actions/setup
 
   checks:
+    if: github.event_name != 'workflow_dispatch'
     name: Typecheck, lint, structure
     runs-on: ubuntu-24.04
     steps:
@@ -103,6 +106,7 @@ jobs:
         run: node scripts/check-commit-msg.mjs --message "$TITLE"
 
   native-codex-exec-producer:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Codex exec producer proof
     runs-on: ubuntu-24.04
     permissions:
@@ -131,6 +135,7 @@ jobs:
           if-no-files-found: error
 
   native-codex-tui-producer:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Codex TUI production consumers
     runs-on: macos-26-intel
     timeout-minutes: 10
@@ -158,6 +163,7 @@ jobs:
           if-no-files-found: error
 
   native-codex-sandbox:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Codex sandbox enforcement
     runs-on: macos-26-intel
     timeout-minutes: 15
@@ -183,6 +189,7 @@ jobs:
           if-no-files-found: error
 
   pi-native-producer:
+    if: github.event_name != 'workflow_dispatch'
     name: Native Pi RPC producer
     runs-on: ubuntu-24.04
     env:
@@ -218,6 +225,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/pi-install" "$RUNNER_TEMP/pi-npm-cache"
 
   windows-askpass:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows askpass
     runs-on: windows-2025
     steps:
@@ -240,6 +248,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/git-auth-integration.test.ts --project node
 
   windows-agent-launch:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows agent launch and cleanup
     runs-on: windows-2025
     env:
@@ -445,6 +454,7 @@ jobs:
           if-no-files-found: error
 
   windows-helpers:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows helper portability
     runs-on: windows-2025
     steps:
@@ -467,6 +477,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/windows-helper-portability.test.ts test/windows-agent-hooks.test.ts test/windows-cli.test.ts --project node
 
   windows-clone-preparation:
+    if: github.event_name != 'workflow_dispatch'
     name: Windows clone preparation
     runs-on: windows-2025
     steps:
@@ -486,6 +497,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/prepare-clone.test.ts --project node
 
   browser-display-smoke:
+    if: github.event_name != 'workflow_dispatch'
     name: Native browser display isolation
     runs-on: macos-26-intel
     env:
@@ -536,7 +548,38 @@ jobs:
             ${{ runner.temp }}/holi-525-evidence/
           if-no-files-found: error
 
+  mdx-execution-smoke:
+    name: Native offline mdx execution
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    env:
+      LANG: en_US.UTF-8
+      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node apps/desktop/node_modules/electron/install.js
+      - name: Install native acceptance media tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+      - name: Execute the packaged local mdx graph
+        run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mdx-execution-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/holi-970-evidence/
+          if-no-files-found: error
+
   test:
+    if: github.event_name != 'workflow_dispatch'
     name: Test
     # macOS on purpose: the tests encode the filesystem Holi ships on (macOS and
     # Windows are case-insensitive; path-safety's exact-case check needs that), and

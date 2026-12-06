@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { exerciseRouterNativeRaces } from './mdx-router-native-races'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -24,14 +25,22 @@ import { fixtureOrigins, observeMdxNativeNetwork } from './mdx-native-network-ob
 import { createMdxResources } from '../src/main/mdx-resources'
 import { createNativeMdxScenarios } from './mdx-diagnostics-native-scenarios'
 import { createMdxTrustStore } from '../src/main/mdx-trust'
+import { createMdxExecutionHost } from '../src/main/mdx-execution'
+import { createMdxExecutionProbes } from './mdx-execution-native-probes'
 
 const {
   HOLI_MDX_SMOKE_PROFILE,
   HOLI_MDX_SMOKE_VAULT,
   HOLI_MDX_SMOKE_FIXTURE_SHA: fixtureSha,
+  HOLI_MDX_SMOKE_MODE: mode,
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
-assert(fixtureSha && /^[a-f0-9]{40}$/.test(fixtureSha), 'A pinned public fixture SHA is required')
+const executionOnly = mode === 'execution'
+const external = mode === 'external'
+assert(
+  !external || (fixtureSha && /^[a-f0-9]{40}$/.test(fixtureSha)),
+  'A pinned public fixture SHA is required',
+)
 const profile = HOLI_MDX_SMOKE_PROFILE
 const vault = HOLI_MDX_SMOKE_VAULT
 app.setName(basename(dirname(profile)))
@@ -65,6 +74,7 @@ let ambientCookieHosts = 0
 const blockedRequests: string[] = []
 const guestProbes: Array<{ url: string; result: Record<string, unknown> }> = []
 let adversaries: Awaited<ReturnType<typeof createGuestProbes>> | null = null
+const executionHost = executionOnly ? createMdxExecutionHost(() => win) : undefined
 const compiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
 const trustStore = createMdxTrustStore(join(profile, 'mdx-trust.json'))
 const consent = createMdxConsentStore(join(profile, 'mdx-consent.json'))
@@ -129,10 +139,15 @@ const authorizeSender = (event: SenderEvent) =>
 const invoke = (channel: string, handler: (input: unknown) => unknown) =>
   ipcMain.handle(channel, (event, input) => {
     if (!authorizeSender(event)) throw unauthorizedApplicationSender()
-    return handler(input)
+    return Promise.resolve()
+      .then(() => handler(input))
+      .catch((error: unknown) => {
+        if (executionOnly) console.error(channel, error)
+        throw error
+      })
   })
 
-const observedNetwork = observeMdxNativeNetwork(fixtureSha)
+const observedNetwork = observeMdxNativeNetwork(fixtureSha ?? '')
 const stopObservingApprovals = consent.onSavedApproval((scope) => {
   if (isFixtureScope(scope)) observedNetwork.savedApproval(scope.origin)
 })
@@ -157,6 +172,7 @@ invoke('smoke:status', async () => ({
   blockedRequests,
   guestProbes,
   ...legacyScenarios.status(),
+  executionAsset: executionOnly ? await identifyRuntime() : null,
   compilerAssets: await Promise.all(
     ['guest.html', 'guest.js'].map(async (name) => ({
       name,
@@ -169,7 +185,7 @@ invoke('smoke:status', async () => ({
 invoke('smoke:other-document', async (operation: unknown) => {
   const other = new BrowserWindow({ show: false, webPreferences })
   try {
-    await other.loadFile(otherDocument)
+    await other.loadFile(executionOnly ? entry : otherDocument)
     return await other.webContents.executeJavaScript(
       `window.holi.trpc(${JSON.stringify(operation)})`,
     )
@@ -201,15 +217,22 @@ invoke('smoke:scenarios', () => {
 
 app.on('web-contents-created', (_event, contents: WebContents) => {
   if (contents.session !== session.defaultSession) {
-    guestCreations += 1
-    contents.on('console-message', ({ message }) => {
-      if (message === 'HOLI_NATIVE_ARTIFACT_RESULT_INERT') artifactGuestProbes += 1
-    })
-    contents.once('did-finish-load', () => {
-      if (contents.getURL() !== 'https://mdx-compiler.invalid/guest.html') return
-      void contents
-        .executeJavaScript(
-          `(() => {
+    const compilerDocument = 'https://mdx-compiler.invalid/guest.html'
+    contents.once('did-start-navigation', ({ url, isMainFrame }) => {
+      if (!isMainFrame || url !== compilerDocument) return
+      guestCreations += 1
+      contents.on('console-message', ({ message }) => {
+        if (
+          contents.getURL() === compilerDocument &&
+          message === 'HOLI_NATIVE_ARTIFACT_RESULT_INERT'
+        )
+          artifactGuestProbes += 1
+      })
+      contents.once('did-finish-load', () => {
+        if (contents.getURL() !== compilerDocument) return
+        void contents
+          .executeJavaScript(
+            `(() => {
         const take = window.__holiMdxTakeResult;
         window.__holiMdxTakeResult = () => {
           const result = take();
@@ -223,14 +246,15 @@ app.on('web-contents-created', (_event, contents: WebContents) => {
         storage: { hasCookies: document.cookie !== '', local: localStorage.length, session: sessionStorage.length },
         hasCredentialMarker: localStorage.getItem('holi-native-default-credential-507') !== null,
       })})()`,
-        )
-        .then((result) => {
-          guestProbes.push({
-            url: contents.isDestroyed() ? 'destroyed' : contents.getURL(),
-            result,
+          )
+          .then((result) => {
+            guestProbes.push({
+              url: contents.isDestroyed() ? 'destroyed' : contents.getURL(),
+              result,
+            })
           })
-        })
-        .catch(() => undefined)
+          .catch(() => undefined)
+      })
     })
     return
   }
@@ -248,6 +272,13 @@ const webPreferences = {
   nodeIntegration: false,
   sandbox: true,
   webSecurity: true,
+  nodeIntegrationInSubFrames: executionOnly,
+}
+
+async function identifyRuntime() {
+  const path = 'out/mdx-runtime/runtime.js'
+  const bytes = await readFile(join(app.getAppPath(), path))
+  return { path, bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
 async function createEditorWindow() {
@@ -390,18 +421,24 @@ let fixtureCleanup: Promise<void> | null = null
 const cleanupFixture = () => {
   if (fixtureCleanup) return fixtureCleanup
   fixtureCleanup = (async () => {
-    mdxDocumentReady = () => false
+    if (!executionOnly) mdxDocumentReady = () => false
     inspectionHold?.release.resolve()
     closeRouter()
     legacyScenarios.close()
     stopObservingApprovals()
     observedNetwork.close()
-    const results = await Promise.allSettled([compiler.close(), adversaries?.close()])
+    const results = await Promise.allSettled([
+      executionHost?.close(),
+      compiler.close(),
+      adversaries?.close(),
+    ])
     const failure = results.find((result) => result.status === 'rejected')
     if (failure?.status === 'rejected') throw failure.reason
   })()
   return fixtureCleanup
 }
+
+if (executionOnly) app.on('window-all-closed', () => {})
 
 app
   .whenReady()
@@ -446,7 +483,53 @@ app
         callback({ cancel: true })
       }
     })
-    for (const origin of fixtureOrigins) {
+    if (executionOnly) {
+      await defaultSession.cookies.set({
+        url: 'https://mdx-execution.invalid',
+        name: 'holi-native-default-credential-507',
+        value: 'synthetic-only',
+        secure: true,
+        httpOnly: true,
+      })
+      assert.equal(
+        (await defaultSession.cookies.get({ name: 'holi-native-default-credential-507' })).length,
+        1,
+      )
+      const outside = join(dirname(vault), 'outside-execution-allowlist.txt')
+      await writeFile(outside, 'synthetic arbitrary filesystem canary')
+      invoke(
+        'smoke:execution',
+        createMdxExecutionProbes({
+          getWindow: () => win,
+          shutdown: cleanupFixture,
+          replaceOwner: async () => {
+            assert(win && !win.isDestroyed())
+            win.destroy()
+            await createEditorWindow()
+          },
+          file: pathToFileURL(outside).href,
+        }),
+      )
+      invoke('smoke:subframe', async (operation) => {
+        assert(win && !win.isDestroyed())
+        const contents = win.webContents
+        const frameUrl = entryDocument + '?native-ipc-frame'
+        await contents.executeJavaScript(`new Promise((resolve, reject) => {
+          const frame = document.createElement('iframe');
+          frame.hidden = true; frame.id = 'fixture-ipc-frame';
+          frame.onload = () => resolve(true); frame.onerror = reject;
+          frame.src = ${JSON.stringify(frameUrl)}; document.body.append(frame);
+        })`)
+        try {
+          const frame = contents.mainFrame.frames.find((frame) => frame.url === frameUrl)
+          assert(frame && !frame.detached)
+          return await frame.executeJavaScript(`window.holi.trpc(${JSON.stringify(operation)})`)
+        } finally {
+          await contents.executeJavaScript(`document.querySelector('#fixture-ipc-frame')?.remove()`)
+        }
+      })
+    }
+    for (const origin of external ? fixtureOrigins : []) {
       const url = `${origin}/`
       const name = 'mdx-fixture-cookie'
       await defaultSession.cookies.set({
@@ -458,9 +541,9 @@ app
       })
       if ((await defaultSession.cookies.get({ url, name })).length === 1) ambientCookieHosts += 1
     }
-    adversaries = await createGuestProbes()
+    if (!executionOnly) adversaries = await createGuestProbes()
     await mkdir(join(vault, 'notes'), { recursive: true })
-    await writeFile(file, '# Café 🪿\n\nCafé 🪿 {1 + }\n')
+    if (!executionOnly) await writeFile(file, '# Café 🪿\n\nCafé 🪿 {1 + }\n')
     await writeFile(join(vault, 'notes/probe.mdx'), '# Isolated diagnostics ownership probe\n')
     const registry = new VaultRegistry(join(profile, 'vaults.json'))
     await registry.add({ remote, path: vault, name: 'isolated-mdx', lastOpenedAt: '2026-01-01' })
@@ -548,6 +631,7 @@ app
       mdxTrust: trustStore,
       mdxConsent: observedConsent,
       mdxCompiler: observedCompiler,
+      mdxExecutionHost: executionHost,
       mdxApplicationReady: () => mdxDocumentReady(),
       onMdxDiagnosticsInvalidate: (invalidate) => {
         retireDocument = invalidate
@@ -633,10 +717,24 @@ app
     console.error('Packaged MDX fixture startup failed', error)
     try {
       await cleanupFixture()
+    } catch (cleanupError) {
+      console.error('Packaged MDX fixture cleanup failed', cleanupError)
     } finally {
       app.exit(1)
     }
   })
-app.on('before-quit', () => {
-  void cleanupFixture()
+let quitReady = false
+app.on('before-quit', (event) => {
+  if (quitReady) return
+  event.preventDefault()
+  void cleanupFixture().then(
+    () => {
+      quitReady = true
+      app.quit()
+    },
+    (error: unknown) => {
+      console.error('Packaged MDX fixture cleanup failed', error)
+      app.exit(1)
+    },
+  )
 })
