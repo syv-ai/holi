@@ -144,7 +144,6 @@ interface Tab {
   vimRequestOwner: string | null
   vimRequestRevision: number
   vimModeSequence: number
-  vimDiagnosticLines: number
   vimPoll: ReturnType<typeof setInterval> | null
   vimLastSnapshot: string | null
   vimNavigationPending: boolean
@@ -375,12 +374,6 @@ export function createPages(deps: PagesDeps): Pages & {
   }
 
   function reportVim(tab: Tab): void {
-    const diagnostics = process.env.HOLI_BROWSER_VIM_DIAGNOSTICS === '1'
-    const trace = (event: string, detail: Record<string, unknown> = {}) => {
-      if (!diagnostics || tab.vimDiagnosticLines >= 2000) return
-      tab.vimDiagnosticLines++
-      console.info('[browser-vim-diagnostic]', JSON.stringify({ event, ...detail }))
-    }
     if (tab.vimNonce === null || !isPresented(tab)) return
     drainHintEvents(tab)
     const nonce = tab.vimNonce
@@ -423,24 +416,14 @@ export function createPages(deps: PagesDeps): Pages & {
         )
     void sampled
       .then((mode) => {
-        if (!mode || !owns() || !mode.current() || sequence !== tab.vimModeSequence) {
-          trace('report-rejected', {
-            sequence,
-            currentSequence: tab.vimModeSequence,
-            hasMode: Boolean(mode),
-            owns: owns(),
-            current: mode?.current() ?? false,
-            focused: focused ? { processId: focused.processId, routingId: focused.routingId } : null,
-          })
-          return
-        }
+        if (!mode || !owns() || !mode.current() || sequence !== tab.vimModeSequence) return
         const snapshot = { nonce, attachment, revision: mode.revision, mode: mode.mode }
         const key = JSON.stringify(snapshot)
         if (tab.vimLastSnapshot === key) return
         tab.vimLastSnapshot = key
         deps.vimMode?.(tab.id, snapshot, () => owns() && mode.current())
       })
-      .catch((error) => trace('report-error', { sequence, error: String(error).slice(0, 180) }))
+      .catch(() => {})
   }
 
   async function pollHintWorlds(tab: Tab) {
@@ -1555,9 +1538,9 @@ export function createPages(deps: PagesDeps): Pages & {
       vimGeneration: 0,
       vimRevision: 0,
       vimRequestOwner: null,
-      vimRequestRevision: 0,        vimModeSequence: 0,
-        vimDiagnosticLines: 0,
-vimPoll: null,
+      vimRequestRevision: 0,
+      vimModeSequence: 0,
+      vimPoll: null,
       vimLastSnapshot: null,
       vimNavigationPending: false,
       childVim: null,
