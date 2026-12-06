@@ -11,6 +11,7 @@ import {
   parseSettingsPatch,
   resolveColorMode,
   resolveAppSettings,
+  resolveVaultSettings,
   seedSettings,
   splitAnswersByTarget,
 } from '../src/vault-settings'
@@ -52,6 +53,26 @@ describe('VAULT_SETTING_DEFAULTS', () => {
       'relink',
       'shrink-images',
     ])
+  })
+})
+
+describe('resolved setting answers', () => {
+  it('exposes validated answers from both layers and effective sources', () => {
+    const result = resolveVaultSettings(
+      {
+        app: committed({ dailyNotes: false, editorFont: 'invalid' }),
+        appLocal: committed({ dailyNotes: true }),
+        plugins: null,
+        pluginsLocal: null,
+      },
+      [],
+    )
+    expect(result.dailyNotes).toBe(true)
+    expect(result.appSettingsLayers?.committed).toEqual({ dailyNotes: false })
+    expect(result.appSettingsLayers?.local).toEqual({ dailyNotes: true })
+    expect(result.appSettingsLayers?.sources.dailyNotes).toBe('local')
+    expect(result.appSettingsLayers?.sources.editorFont).toBe('default')
+    expect(result.appSettingsLayers?.committed.editorFont).toBeUndefined()
   })
 })
 

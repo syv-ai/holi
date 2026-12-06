@@ -280,6 +280,13 @@ describe('writeVaultSettings', () => {
     })
   })
 
+  it('resets the hooks block instead of recreating an empty block', async () => {
+    const root = await vault('{"hooks":{"relink":false}}')
+    await writeVaultSettings(root, { committed: { hooks: null } })
+    expect(await settingsAt(root, SETTINGS_FILE)).toEqual({})
+    expect((await readVaultSettings(root)).hooks).toEqual(VAULT_SETTING_DEFAULTS.hooks)
+  })
+
   it('merges the hooks block per transform', async () => {
     const root = await vault('{"hooks":{"relink":true,"normalize-md":true}}')
     await writeVaultSettings(root, { committed: { hooks: { 'archive-done': true } } })
