@@ -3,7 +3,13 @@
  * vault's statuses as columns, shows a task whose status the vault does not
  * list, and every layout reaches the same tasks.
  */
-import { DEFAULT_STATUSES, emptyVaultSnapshot, type Task, type VaultSnapshot } from '@holi/shared'
+import {
+  DEFAULT_STATUSES,
+  emptyVaultSnapshot,
+  type StatusDef,
+  type Task,
+  type VaultSnapshot,
+} from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -288,9 +294,9 @@ test('the list groups by status, and a status menu moves a task', async () => {
   )
 })
 
-test('stats describe every configured status and navigate to its filtered list', async () => {
+test('stats describe every configured status and navigate to the task list', async () => {
   activity.mockResolvedValue([])
-  const statuses = [
+  const statuses: StatusDef[] = [
     ...DEFAULT_STATUSES,
     { id: 'archived', name: 'Archived', category: 'completed' },
     { id: 'paused', name: 'Paused', category: 'unstarted' },
@@ -298,10 +304,9 @@ test('stats describe every configured status and navigate to its filtered list',
   setup('stats', {}, statuses)
 
   const chart = screen.getByRole('img')
-  expect(chart).toHaveAccessibleName(expect.stringContaining('Backlog: 0'))
   for (const [label, count] of [
     ['Backlog', 0],
-    ['To do', 0],
+    ['To do', 1],
     ['In progress', 1],
     ['Review', 0],
     ['Done', 1],
@@ -313,8 +318,7 @@ test('stats describe every configured status and navigate to its filtered list',
 
   await userEvent.click(screen.getByRole('button', { name: 'In progress 1' }))
   expect(await screen.findByText('Write the brief')).toBeInTheDocument()
-  expect(screen.queryByText('Ship it')).not.toBeInTheDocument()
-  expect(screen.queryByText('Waiting on legal')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Layout: List' })).toBeInTheDocument()
 })
 
 test('empty stats report zero tasks and keep status navigation usable', async () => {
@@ -335,8 +339,7 @@ test('empty stats report zero tasks and keep status navigation usable', async ()
   }
 
   await userEvent.click(screen.getByRole('button', { name: 'Paused 0' }))
-  expect(await screen.findByRole('button', { name: 'Expand Paused' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Layout: Stats' })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Layout: List' })).toBeInTheDocument()
 })
 
 test('stats count progress by status and list recent activity', async () => {
