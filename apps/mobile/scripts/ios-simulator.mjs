@@ -60,14 +60,14 @@ const artifacts = process.env.HOLI_IOS_ARTIFACTS
 await mkdir(artifacts, { recursive: true })
 const runId = randomUUID()
 // The workflow exports an absolute deadline before setup so dependency preparation,
-// cache transfer, and simulator work share one six-minute budget.
+// cache transfer, and simulator work share one fifteen-minute budget.
 const exportedDeadline = process.env.HOLI_IOS_WORK_DEADLINE_MS
-const workBudgetMs = 6 * 60_000
+const workBudgetMs = 15 * 60_000
 const startedAt = exportedDeadline ? Number(exportedDeadline) - workBudgetMs : Date.now()
 delete process.env.HOLI_IOS_WORK_DEADLINE_MS
 if (!Number.isFinite(startedAt)) throw new Error('Invalid iOS work deadline')
-// Bound the native job to six minutes of work, two for owned-resource cleanup,
-// and two for hosted setup and artifact upload.
+// Bound native work to fifteen minutes, keeping two minutes for owned-resource
+// cleanup and three for hosted setup and artifact upload.
 const finalizationBudgetMs = 2 * 60_000
 const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
