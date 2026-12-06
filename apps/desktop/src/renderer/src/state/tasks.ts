@@ -53,6 +53,20 @@ export const taskTagsAtom = atom((get) =>
   ),
 )
 
+export const taskProjectsAtom = atom((get) => {
+  const dirs = get(snapshotAtom).dirs
+  const all = new Set<string>()
+  for (const dir of dirs) {
+    if (dir !== '' && !dir.split('/').some((part) => part.startsWith('.'))) all.add(dir)
+  }
+  for (const task of get(snapshotTasksAtom).items) {
+    const slash = task.path.lastIndexOf('/')
+    const folder = slash === -1 ? '' : task.path.slice(0, slash)
+    if (folder !== '' && !folder.split('/').some((part) => part.startsWith('.'))) all.add(folder)
+  }
+  return [...all].sort((a, b) => a.localeCompare(b))
+})
+
 export const brokenTasksAtom = atom((get) => get(snapshotTasksAtom).broken)
 
 /** How many tasks are still open, by the vault's own statuses (any status

@@ -21,7 +21,8 @@ int main(int argc, char **argv) {
       NSData *config = [[NSString stringWithUTF8String:argv[3]] dataUsingEncoding:NSUTF8StringEncoding];
       options = [NSJSONSerialization JSONObjectWithData:config options:0 error:&error];
       if (![options isKindOfClass:NSDictionary.class] ||
-          (options[@"identity"] && ![options[@"identity"] isKindOfClass:NSDictionary.class])) return 2;
+          (options[@"identity"] && ![options[@"identity"] isKindOfClass:NSDictionary.class]) ||
+          (options[@"metadata"] && ![options[@"metadata"] isKindOfClass:NSDictionary.class])) return 2;
       if (options[@"phase"]) {
         observer = options;
         if (![observer[@"phase"] isKindOfClass:NSString.class] ||
@@ -60,6 +61,13 @@ int main(int argc, char **argv) {
       repositoryName:@"vault" endpoint:endpoint error:&error];
     if (!native) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
     HoliGitIntegrationAuthorizer authorize = ^NSArray *(NSDictionary *plan) {
+      for (NSString *key in @[@"oldEntries", @"newEntries", @"baseEntries", @"incomingEntries"]) {
+        NSDictionary *entries = plan[key];
+        if (![entries isKindOfClass:NSDictionary.class]) continue;
+        for (NSString *path in entries) {
+          if (options[@"denyPath"] && [path isEqual:options[@"denyPath"]]) return nil;
+        }
+      }
       return plan[@"requiredPaths"];
     };
     @try {
@@ -92,7 +100,12 @@ int main(int argc, char **argv) {
         } else if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {
           result = [native committedEntries:root history:[action isEqual:@"committed-history"] error:&error];
         } else {
-          result = [native integrateManaged:root identity:json authorize:authorize
+          NSString *metadata = nil;
+          if (options[@"metadata"]) {
+            NSData *metadataBytes = [NSJSONSerialization dataWithJSONObject:options[@"metadata"] options:0 error:&error];
+            metadata = [[NSString alloc] initWithData:metadataBytes encoding:NSUTF8StringEncoding];
+          }
+          result = [native integrateManaged:root identity:json metadata:metadata authorize:authorize
             checkpoint:checkpoint error:&error];
         }
       }

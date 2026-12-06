@@ -3,6 +3,7 @@
 #import <sys/stat.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <stdio.h>
 #import <errno.h>
 #import <dirent.h>
 
@@ -188,11 +189,22 @@ static BOOL HNGTreeVerifyPlan(git_repository *repo, const git_oid *oid, NSString
   git_tree_free(tree);
   return ok ? YES : HNGTreeFail(error, @"Prepared tree differs from captured bytes and modes");
 }
+BOOL HNGVerifyCommitTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error) {
+  git_oid oid;
+  git_commit *commit = NULL;
+  int rc = git_oid_fromstr(&oid, oidText.UTF8String);
+  if (rc == 0 && !HNGTreeObjectValid(repo, &oid, GIT_OBJECT_COMMIT, error)) rc = GIT_ERROR;
+  if (rc == 0) rc = git_commit_lookup(&commit, repo, &oid);
+  NSMutableSet *seen = [NSMutableSet set];
+  BOOL ok = rc == 0 && HNGTreeVerifyPlan(repo, git_commit_tree_id(commit), @"", entries, seen, 0, error) && seen.count == entries.count;
+  git_commit_free(commit);
+  return ok ? YES : HNGTreeFail(error, @"Integration commit tree failed verification");
+}
 static BOOL HNGTreeRootMatches(NSString *root, int fd, NSError **error) {
   struct stat pinned, current;
   return !fstat(fd, &pinned) && !lstat(root.fileSystemRepresentation, &current) && S_ISDIR(current.st_mode) && pinned.st_dev == current.st_dev && pinned.st_ino == current.st_ino ? YES : HNGTreeFail(error, @"Working-copy root was replaced");
 }
-static NSSet<NSString *> *HNGLooseObjects(NSString *snapshot) {
+NSSet<NSString *> *HNGLooseObjects(NSString *snapshot) {
   NSString *objects = [snapshot stringByAppendingPathComponent:@".git/objects"];
   NSMutableSet *names = [NSMutableSet set];
   NSCharacterSet *notHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
@@ -224,10 +236,15 @@ static NSDictionary *HNGTreeMetadata(NSString *snapshot) {
   }
   return metadata;
 }
-static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, git_repository *repo, NSError **error) {
-  int gitFD = openat(rootFD, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  int objectsFD = gitFD >= 0 ? openat(gitFD, "objects", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
-  if (gitFD >= 0) close(gitFD);
+static BOOL HNGTreeGitMatches(int rootFD, int gitFD, NSError **error) {
+  struct stat pinned, named;
+  return !fstat(gitFD, &pinned) && !fstatat(rootFD, ".git", &named, AT_SYMLINK_NOFOLLOW) &&
+      S_ISDIR(named.st_mode) && pinned.st_dev == named.st_dev && pinned.st_ino == named.st_ino ? YES :
+      HNGTreeFail(error, @"Working-copy Git directory was replaced");
+}
+BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gitFD, git_repository *repo, NSError **error) {
+  if (!HNGTreeGitMatches(rootFD, gitFD, error)) return NO;
+  int objectsFD = openat(gitFD, "objects", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (objectsFD < 0) return HNGTreeFail(error, @"Cannot open object database safely");
   BOOL ok = YES;
   NSUInteger total = 0;
@@ -253,7 +270,8 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
     if (mkdirat(objectsFD, directory.UTF8String, 0700) && errno != EEXIST) { ok = HNGTreeFail(error, @"Cannot create object directory"); break; }
     int target = openat(objectsFD, directory.UTF8String, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (target < 0) { ok = HNGTreeFail(error, @"Unsafe object directory"); break; }
-    // linkat publishes a complete immutable object without replacing any existing name.
+    // Exclusive rename publishes a complete immutable object without replacing
+    // another name or leaving a multiply-linked object after interruption.
     NSString *temporary = [@"holi-tree-" stringByAppendingString:NSUUID.UUID.UUIDString];
     int output = openat(target, temporary.UTF8String, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0444);
     if (output < 0) ok = HNGTreeFail(error, @"Cannot create owned object temporary");
@@ -263,29 +281,42 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
       if (wrote <= 0) ok = HNGTreeFail(error, @"Cannot write prepared object");
       else offset += (NSUInteger)wrote;
     }
-    if (ok && fsync(output)) ok = HNGTreeFail(error, @"Cannot flush prepared object");
-    if (output >= 0) close(output);
-    if (ok && linkat(target, temporary.UTF8String, target, name.UTF8String, 0)) {
+    struct stat created, named, objects, boundObjects, fanout, boundFanout;
+    BOOL owned = output >= 0 && !fstat(output, &created) &&
+        !fstatat(target, temporary.UTF8String, &named, AT_SYMLINK_NOFOLLOW) &&
+        created.st_dev == named.st_dev && created.st_ino == named.st_ino && named.st_nlink == 1;
+    if (ok && (!owned || fsync(output) || !HNGTreeGitMatches(rootFD, gitFD, error) ||
+        fstat(objectsFD, &objects) || fstatat(gitFD, "objects", &boundObjects, AT_SYMLINK_NOFOLLOW) ||
+        !S_ISDIR(boundObjects.st_mode) || objects.st_dev != boundObjects.st_dev || objects.st_ino != boundObjects.st_ino ||
+        fstat(target, &fanout) || fstatat(objectsFD, directory.UTF8String, &boundFanout, AT_SYMLINK_NOFOLLOW) ||
+        !S_ISDIR(boundFanout.st_mode) || fanout.st_dev != boundFanout.st_dev || fanout.st_ino != boundFanout.st_ino))
+      ok = HNGTreeFail(error, @"Cannot flush prepared object in a changed database");
+    BOOL moved = ok && renameatx_np(target, temporary.UTF8String, target, name.UTF8String, RENAME_EXCL) == 0;
+    if (ok && !moved) {
       if (errno != EEXIST) ok = HNGTreeFail(error, @"Cannot publish prepared object");
       else {
         int existing = openat(target, name.UTF8String, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         struct stat st;
-        if (existing < 0 || fstat(existing, &st) || !S_ISREG(st.st_mode) || st.st_size != (off_t)bytes.length) ok = HNGTreeFail(error, @"Existing object is unsafe or differs");
+        if (existing < 0 || fstat(existing, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size != (off_t)bytes.length) ok = HNGTreeFail(error, @"Existing object is unsafe or differs");
         uint8_t buffer[16384]; NSUInteger compared = 0;
         while (ok && compared < bytes.length) {
           ssize_t n = read(existing, buffer, MIN(sizeof(buffer), bytes.length - compared));
           if (n <= 0 || memcmp(buffer, (const uint8_t *)bytes.bytes + compared, (size_t)n)) ok = HNGTreeFail(error, @"Existing object differs");
           else compared += (NSUInteger)n;
         }
+        if (ok && fsync(existing)) ok = HNGTreeFail(error, @"Existing object could not be flushed");
         if (existing >= 0) close(existing);
       }
     }
-    if (output >= 0 && unlinkat(target, temporary.UTF8String, 0)) ok = HNGTreeFail(error, @"Cannot remove owned object temporary");
+    if (!moved && owned && (fstatat(target, temporary.UTF8String, &named, AT_SYMLINK_NOFOLLOW) ||
+        created.st_dev != named.st_dev || created.st_ino != named.st_ino || named.st_nlink != 1 ||
+        unlinkat(target, temporary.UTF8String, 0))) ok = HNGTreeFail(error, @"Cannot remove owned object temporary");
+    if (output >= 0) close(output);
     if (ok && fsync(target)) ok = HNGTreeFail(error, @"Cannot flush object directory");
     close(target);
   }
   git_odb_free(odb);
-  if (ok && fsync(objectsFD)) ok = HNGTreeFail(error, @"Cannot flush object database");
+  if (ok && (fsync(objectsFD) || !HNGTreeGitMatches(rootFD, gitFD, error))) ok = HNGTreeFail(error, @"Cannot flush object database");
   close(objectsFD);
   return ok;
 }
@@ -297,7 +328,8 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
 @property(nonatomic, copy) NSString *root;
 @property(nonatomic, assign) git_index *preparedIndex;
 @property(nonatomic, assign) int rootFD;
-@property(nonatomic, copy) NSSet *initialObjects;
+@property(nonatomic, assign) int gitFD;
+@property(nonatomic, copy) NSSet *installedSnapshotObjects;
 @property(nonatomic, copy) NSDictionary *originalMetadata;
 @property(nonatomic, copy) NSDictionary *inventory;
 @property(nonatomic, copy) NSDictionary *plan;
@@ -311,7 +343,7 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
 @end
 @implementation HoliPreparedGitTree
 - (instancetype)init {
-  if ((self = [super init])) _rootFD = -1;
+  if ((self = [super init])) _rootFD = _gitFD = -1;
   return self;
 }
 - (void)dealloc { [self closeWithError:nil]; }
@@ -334,7 +366,7 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
 - (BOOL)validateWorkingCopyWithError:(NSError **)error {
   NSMutableDictionary *current = [NSMutableDictionary dictionary];
   self.capture.visits = 0; self.capture.verifying = YES;
-  if (!self.repository || !HNGTreeRootMatches(self.root, self.rootFD, error) ||
+  if (!self.repository || !HNGTreeRootMatches(self.root, self.rootFD, error) || !HNGTreeGitMatches(self.rootFD, self.gitFD, error) ||
       !HNGTreeInventory(self.rootFD, @"", current, self.capture, 0, error)) return NO;
   return [self.inventory isEqualToDictionary:current] ? YES :
       HNGTreeFail(error, @"Working tree changed after preparation");
@@ -346,10 +378,11 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
   return matches && closed ? YES : HNGTreeFail(error, @"Repository metadata changed");
 }
 - (BOOL)installNewObjectsWithError:(NSError **)error {
-  return HNGInstallTreeObjects(self.snapshot.path, self.initialObjects, self.rootFD,
+  return HNGInstallTreeObjects(self.snapshot.path, self.installedSnapshotObjects, self.rootFD, self.gitFD,
                                self.repository, error);
 }
 - (BOOL)closeWithError:(NSError **)error {
+  if (self.gitFD >= 0) { close(self.gitFD); self.gitFD = -1; }
   if (self.rootFD >= 0) { close(self.rootFD); self.rootFD = -1; }
   git_config_free(self.config); self.config = NULL;
   git_tree_free(self.parentTree); self.parentTree = NULL;
@@ -376,7 +409,7 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
   git_commit *commit = NULL;
   git_tree *tree = NULL;
   git_config *config = NULL;
-  int rootFD = -1;
+  int rootFD = -1, gitFD = -1;
   NSDictionary *result = nil;
   NSDictionary *metadata = nil;
   NSSet *objectsBefore = nil;
@@ -436,7 +469,8 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
     objectsBefore = HNGLooseObjects(snapshot.path);
     if (!metadata) { HNGTreeFail(error, @"Existing metadata lock or unreadable metadata"); break; }
     rootFD = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (rootFD < 0) { HNGTreeFail(error, @"Cannot open working tree"); break; }
+    gitFD = rootFD >= 0 ? openat(rootFD, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (gitFD < 0) { HNGTreeFail(error, @"Cannot open working tree and Git directory"); break; }
     NSMutableSet *trackedDirectories = [NSMutableSet set];
     for (NSString *path in trackedPaths) {
       NSString *parent = path.stringByDeletingLastPathComponent;
@@ -505,7 +539,7 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
     BOOL unchangedMetadata = verification && [metadata isEqualToDictionary:HNGTreeMetadata(verification.path)];
     BOOL closed = [verification closeWithError:error];
     if (!unchangedMetadata || !closed) { HNGTreeFail(error, @"Repository changed during preparation"); break; }
-    if (!HNGTreeRootMatches(root, rootFD, error) || !HNGInstallTreeObjects(snapshot.path, objectsBefore, rootFD, repo, error)) break;
+    if (!HNGTreeRootMatches(root, rootFD, error) || !HNGInstallTreeObjects(snapshot.path, objectsBefore, rootFD, gitFD, repo, error)) break;
     HoliGitSnapshot *destination = nil;
     git_repository *destinationRepo = [self openSafeRepository:root snapshot:&destination error:error];
     [seen removeAllObjects];
@@ -515,10 +549,11 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
     if (!installed || !closed) { HNGTreeFail(error, @"Destination tree verification failed"); break; }
     [current removeAllObjects]; capture.visits = 0;
     if (!HNGTreeInventory(rootFD, @"", current, capture, 0, error) || ![inventory isEqualToDictionary:current]) { HNGTreeFail(error, @"Working tree changed during object installation"); break; }
-    if (!HNGTreeRootMatches(root, rootFD, error)) break;
+    if (!HNGTreeRootMatches(root, rootFD, error) || !HNGTreeGitMatches(rootFD, gitFD, error)) break;
     result = @{@"treeOID":HNGTreeOID(&treeOID), @"parentOID":HNGTreeOID(git_commit_id(commit)), @"branch":branch, @"unchanged":@(git_oid_equal(&treeOID, git_tree_id(tree)))};
   } while (0);
   if (!result) {
+    if (gitFD >= 0) close(gitFD);
     if (rootFD >= 0) close(rootFD);
     git_config_free(config); git_tree_free(tree); git_commit_free(commit); git_remote_free(origin); git_reference_free(head); git_index_free(original); git_index_free(prepared); git_repository_free(repo);
     if (![snapshot closeWithError:error]) return nil;
@@ -526,7 +561,7 @@ static BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD,
   }
   HoliPreparedGitTree *context = [HoliPreparedGitTree new];
   context.result = result; context.root = root; context.snapshot = snapshot; context.repository = repo;
-  context.preparedIndex = prepared; context.rootFD = rootFD; context.initialObjects = objectsBefore;
+  context.preparedIndex = prepared; context.rootFD = rootFD; context.gitFD = gitFD; context.installedSnapshotObjects = HNGLooseObjects(snapshot.path);
   context.originalMetadata = metadata; context.inventory = inventory; context.plan = plan;
   context.capture = capture; context.originalIndex = original; context.parentCommit = commit;
   context.parentTree = tree; context.head = head; context.origin = origin; context.config = config;

@@ -93,7 +93,13 @@ import { openSettingsAtom } from '@/state/settings-section'
 import { isMac } from '@/lib/platform'
 import { liveShortcutIdsAtom, runShortcutAtom } from '@/state/shortcuts'
 import { createTaskAtom } from '@/state/tasks'
-import { AGENTS_HOME_KEY, APPS_KEY, BOARD_KEY, GRAPH_KEY } from '@/state/tab-descriptor'
+import {
+  AGENTS_HOME_KEY,
+  APPS_KEY,
+  BOARD_KEY,
+  GRAPH_KEY,
+  CATCH_UP_KEY,
+} from '@/state/tab-descriptor'
 import { switchVaultAtom } from '@/state/vault-switch'
 import { activeRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 
@@ -291,6 +297,13 @@ export function CommandMenu({
     fromPlugins.filter((row) => row.group === group)
 
   const goTo: CommandAction[] = [
+    {
+      id: 'go.catch-up',
+      label: 'Catch up',
+      keywords: ['unread', 'subscriptions', 'changes'],
+      icon: FileTextIcon,
+      run: () => onOpen(CATCH_UP_KEY, beside.current),
+    },
     {
       id: 'go.board',
       label: 'Board',

@@ -68,6 +68,7 @@ export function useShellShortcuts(shell: ShellActions): void {
   const listed = useAtomValue(listedAtom)
 
   const { tabIds, activeTabId } = shell
+  const activeTab = activeTabId === null ? null : parseTabKey(activeTabId)
 
   /** ⌘B shows or hides the files sidebar, in an app as anywhere: the app
    *  stays in front either way. */
@@ -118,7 +119,7 @@ export function useShellShortcuts(shell: ShellActions): void {
     'tab.reopen': shell.reopenTab,
     'pane.split': shell.splitRight,
     // Split tabs: ⌘T, separate, and the members' focus.
-    'tab.new': shell.newTab,
+    'tab.new': activeTab?.kind === 'board' ? undefined : shell.newTab,
     'split.separate': shell.separate,
     'split.next': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(1),
     'split.previous': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(-1),

@@ -3,8 +3,8 @@
  * The board: kanban-board-4's columns, one Frame per status, holding
  * kanban-board-6's cards. The block's column grip is left out, since the
  * columns' order is `.holi/statuses.yaml`'s and the board does not write it.
- * The columns share the pane's width, so the board fits it; only a pane too
- * narrow for every column at its least scrolls sideways.
+ * The columns share the pane's width and wrap onto new rows when needed,
+ * so a narrow split never requires sideways scrolling.
  */
 import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import type { StatusDef, Task } from '@holi/shared'
@@ -59,10 +59,10 @@ function StatusColumn({
     <KanbanColumn
       value={status.id}
       data-column={status.id}
-      className="min-w-40 flex-1 basis-0"
+      className="min-w-0 flex-1 basis-56"
       {...props}
     >
-      <Frame spacing="sm" role="region" aria-label={`${status.name} tasks`}>
+      <Frame variant="ghost" spacing="sm" role="region" aria-label={`${status.name} tasks`}>
         <FrameHeader>
           <div className="flex min-h-10 items-center gap-2">
             <StatusIcon status={status} className="size-4" />
@@ -177,14 +177,12 @@ export function KanbanBoard({
       onDragCancel={onDragCancel}
       cancelDrop={cancelDrop}
       restoreOnCancel
-      // The board fills the pane and scrolls inside it, so a horizontal bar,
-      // when a narrow pane needs one, holds the pane's foot however tall a
-      // column grows mid-drag.
+      // The board fills the pane and scrolls vertically as wrapped rows grow.
       className="flex min-h-0 w-full flex-1 flex-col"
     >
       <div ref={scrollAreaRef} className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 w-full min-w-0 flex-1">
-          <KanbanBoardPrimitive variant="row">
+          <KanbanBoardPrimitive variant="wrap">
             {statuses.map((status) => (
               <StatusColumn
                 key={status.id}

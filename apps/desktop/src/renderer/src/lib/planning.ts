@@ -20,6 +20,7 @@ export interface PlanningFilter {
   search: string
   /** GitHub logins: a task assigned to any of them. */
   people: string[]
+  projects: string[]
   /** A task carrying every one. */
   tags: string[]
   /** A task with any of them; `none` is a task with no priority. */
@@ -29,6 +30,7 @@ export interface PlanningFilter {
 export const EMPTY_PLANNING_FILTER: PlanningFilter = {
   search: '',
   people: [],
+  projects: [],
   tags: [],
   priorities: [],
 }
@@ -61,6 +63,7 @@ export function isFiltered(filter: PlanningFilter): boolean {
   return (
     filter.search.trim() !== '' ||
     filter.people.length > 0 ||
+    filter.projects.length > 0 ||
     filter.tags.length > 0 ||
     filter.priorities.length > 0
   )
@@ -78,6 +81,13 @@ export function matchesPlanningFilter(task: Task, filter: PlanningFilter): boole
   ) {
     return false
   }
+  if (
+    filter.projects.length > 0 &&
+    !filter.projects.includes(
+      task.path.includes('/') ? task.path.slice(0, task.path.lastIndexOf('/')) : '',
+    )
+  )
+    return false
   if (filter.tags.length > 0 && !filter.tags.every((t) => task.tags.includes(t))) return false
   if (
     filter.priorities.length > 0 &&
@@ -252,8 +262,8 @@ export function initials(name: string): string {
  *  palette only where a token has no meaning to borrow. */
 export const CATEGORY_DOT: Record<StatusCategory, string> = {
   backlog: 'bg-muted-foreground/70',
-  unstarted: 'bg-yellow-500 dark:bg-yellow-400',
-  started: 'bg-sky-500 dark:bg-sky-400',
+  unstarted: 'bg-muted-foreground',
+  started: 'bg-warning',
   review: 'bg-info',
   completed: 'bg-success',
 }

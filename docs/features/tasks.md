@@ -69,53 +69,17 @@ the [planning](planning.md) view shows every task in the vault by them.
 - **Editing a task is editing its file.** A card's title opens it as a tab, its fields drawn as
   labelled properties above the body or in a sidebar beside it ([editor](editor.md)), each change
   a write to the file.
-- **Board.** ReUI's kanban (`components/ui/kanban.tsx`; the board is `features/planning/board/kanban-board.tsx`): Todo, Doing and Done are three column
-  surfaces (`bg-muted`, rounded, full height, `gap-4` apart in `p-4`), each headed by its name, a
-  count `Badge` and a + that opens quick add creating in that column. Inside a column the cards
-  are grouped by lane: the vault root first (unlabelled), then folders alphabetically, each
-  folder's name heading its first card, with a + on hover that opens quick add in that folder. A
-  card is a surface on the column (`--background`, `shadow-xs`) with one-line title; a done card's
-  title is struck through and muted. `overdue` and `p1`–`p3` are labels computed at render, drawn
-  as coloured text and filtered like tags; clicking a label or tag on a card toggles it in the
-  filter. A todo card's check is a plain ring, a doing card's a dotted one in `--task-doing`. A
-  timed due is late after its minute; a timeless one once its day has passed. An empty column says
-  so inside itself: Todo with "No tasks" (or "Nothing matches" under a filter) and an Add task
-  button, the others a quiet "Nothing here". Task files that fail to parse show in a "could not
-  be read" strip.
-- **The toolbar.** A row across the board's top, in the panel header's style: Search, Filter
-  and View (Show Done), still the only three narrowing controls, then a chip per active filter
-  whose click takes it off, and New task on the right. Filter is a menu of checkboxes: the folders
-  that hold tasks (a task in any chosen one), the people tasks are assigned to (any chosen one),
-  and the tags (a task carrying every chosen one). Turning Show Done off drops the whole Done
-  column, not just its cards.
-- **The check** on a card fills at once, a single calm fade, and strikes the title;
-  the status write goes out on the same click and the card moves to Done when the vault re-reads.
-  A recurring task rolls forward instead: its check empties again and its due date moves.
-  Unticking a done card reopens it to Todo.
-- **Deleting** is Delete… in the card's ⋯ menu (on hover) or its context menu, and Delete every
-  done task… in Done's header menu; each asks once in a dialog. Git keeps them.
-- **Dragging** is the kanban's: a press that moves 10px picks the card up (a click without
-  moving opens it), its neighbours make room, and a copy follows the pointer. Between columns
-  rewrites `status` (into Done means complete). Dropped among another lane's cards (the lane of
-  the card above it, or below it at the top), it moves the file through the rename that rewrites
-  inbound [wiki-links](wiki-links.md). **The drop lands where it is shown**: the card takes a
-  sparse `order` rank between its new neighbours in that cell, and the rank rides with the status
-  or the move, so a drag writes one file. Unranked cards sort last and by title, so a drop below
-  one ranks the unranked cards above it too, in the order shown: that happens once per cell. The
-  board keeps the dropped arrangement until the writes land. A no-op drop writes nothing.
-- **Quick add (⌘T)** is the card it will make: a small note editor (mentions, wiki-links, live
-  preview) whose first line is the title, set larger, and whose later lines are the description. It
-  opens one line tall and grows when Shift+Enter starts a description. It is a dialog anchored
-  near the top of the window, as the palette is, wherever it is opened from. Tab is a wizard: it swaps the
-  whole panel for the next field (lane, due, priority, tags) and cycles back to the text; Shift+Tab
-  goes back. On a field, ↑/↓ move, and Space, → or a click picks; a single choice then moves on to
-  the next field, a tag toggles and stays. Enter on a field returns to the text; Enter in the text
-  adds; Shift+Enter is a new line. Escape on a field returns to the text, then closes. The bar at
-  the foot is the fields as icons, centred, each showing its value once set. It creates in Todo. Lane is any folder, defaulting to the active note's; typing on lane or tags
-  narrows the list or names a new one; an add closes quick add, the text clears and the lane stays.
-  ⌘⇧T is the full-create dialog, which opens the result. Both write the whole task in one create.
-  The agent writes the file.
-- **Completing** is setting a status filed under `completed`, from the checkbox, a drop into a
+- **Planning.** The shared task view, filters, layouts, and creation flow are documented in
+  [planning](planning.md). In focused visible Planning, ⌘T (Ctrl+T off macOS) opens the New task
+  dialog; elsewhere the shortcut retains its shell meaning
+  ([keyboard shortcuts](keyboard-shortcuts.md)). One selected project defaults both inline and
+  dialog creation to that folder. Each column has one Add task field; card context menus edit
+  metadata or delete with confirmation. Layout → Columns hides completed columns. Clear deletes
+  only the currently filtered tasks in a completed column, after confirmation; git keeps history.
+- **Dragging** changes status between columns and ranks cards within a column under Manual sort.
+  It never changes a task's project folder. Use the Project property to move the file and rewrite
+  inbound [wiki-links](wiki-links.md).
+- **Completing** is setting a status filed under `completed`, from the context menu, a drop into a
   completed column, or the status row; `completeTask` in `packages/shared` says what that writes,
   and main reads the vault's statuses to know which ones complete (`main/vault/statuses.ts`). A
   recurring task with a `due` rolls forward: `due` advances to on-or-after today via

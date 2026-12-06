@@ -40,6 +40,7 @@ const itemVariants = cva(
       variant: {
         default: "border-transparent",
         outline: "border-border",
+        interactive: "border-transparent bg-card hover:bg-accent focus-within:bg-accent has-focus-visible:border-ring has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50",
         muted: "border-transparent bg-muted/50",
       },
       size: {

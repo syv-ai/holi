@@ -16,6 +16,14 @@ declare class HoliNativeGit extends NSObject {
     checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null
+  integrateManagedIdentityMetadataAuthorizeCheckpointError(
+    root: string,
+    identity: string,
+    metadata: string | null,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    checkpoint: ((phase: string, path: string) => void) | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
   recoverIntegrationAuthorizeCheckpointError(
     root: string,
     authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
@@ -74,6 +82,16 @@ declare class HoliNativeGit extends NSObject {
   authorizeWorkingCopyPathRootError(
     path: string,
     root: string,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): boolean
+  commitRecoveryPendingError(
+    root: string,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): boolean
+  recoverCommitPolicyCheckpointError(
+    root: string,
+    policy: (path: string) => number,
+    checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): boolean
   commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError(

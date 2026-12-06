@@ -1,6 +1,14 @@
 #import <Foundation/Foundation.h>
+#import <sys/stat.h>
 
 NS_ASSUME_NONNULL_BEGIN
+
+// All native mutations on one checkout share the retained .git directory's
+// kernel lease. No lock name is created or repaired by this interface.
+@interface HoliGitMutationLease : NSObject
++ (nullable instancetype)acquireAtRoot:(NSString *)root absent:(BOOL * _Nullable)absent error:(NSError **)error;
+- (BOOL)validateGitFD:(int)gitFD error:(NSError **)error;
+@end
 
 @interface HoliGitIntegrationJournal : NSObject
 /// Optional synchronous observation only; never supplies recovery authority.
@@ -17,17 +25,44 @@ NS_ASSUME_NONNULL_BEGIN
 /// are immutable. The updated state is fsync-published before returning.
 - (BOOL)replaceProgress:(NSDictionary *)progress error:(NSError **)error;
 - (nullable instancetype)createAtRoot:(NSString *)root
+                                lease:(HoliGitMutationLease *)lease
                                remote:(NSString *)remote
                                branch:(NSString *)branch
                              nativeId:(nullable NSString *)nativeId
                                  plan:(NSData *)plan
                                 error:(NSError **)error;
-- (nullable instancetype)openAtPath:(NSString *)path error:(NSError **)error;
+- (nullable instancetype)openAtPath:(NSString *)path lease:(HoliGitMutationLease *)lease error:(NSError **)error;
+/// Commit has its own fixed namespace and may have no acquisition record.
+- (nullable instancetype)createCommitAtRoot:(NSString *)root
+                                      lease:(HoliGitMutationLease *)lease
+                                 checkpoint:(nullable void (^)(NSString *phase, NSString *path))checkpoint
+                                      rootFD:(int)rootFD
+                                       gitFD:(int)gitFD
+                                      remote:(NSString *)remote
+                                      branch:(NSString *)branch
+                                    nativeId:(nullable NSString *)nativeId
+                                        plan:(NSData *)plan
+                                       error:(NSError **)error;
+- (nullable instancetype)openCommitAtPath:(NSString *)path lease:(nullable HoliGitMutationLease *)lease error:(NSError **)error;
+/// Empty inventory means absent; transfers are represented by a proof, not a path.
++ (nullable NSDictionary *)commitInventoryAtRoot:(NSString *)root error:(NSError **)error;
++ (BOOL)resumeCommitReclamationAtRoot:(NSString *)root
+                                lease:(HoliGitMutationLease *)lease
+                    checkpoint:(nullable void (^)(NSString *phase, NSString *path))checkpoint
+                         error:(NSError **)error;
 /// The immutable artifacts list retains ownership records after cleanup;
 /// artifactProgress maps each name to writing, ready, cleanup or cleaned.
 /// Unowned or incomplete bootstrap metadata is retained and refused on open.
 - (nullable NSDictionary *)readState:(NSError **)error;
 - (BOOL)replaceState:(NSDictionary *)state error:(NSError **)error;
+/// Records the inode before making it visible, then installs exclusively.
+/// The record must permit absence until installation completes.
+- (BOOL)stageOwned:(NSString *)name
+            parent:(int)parent
+              mode:(mode_t)mode
+             bytes:(nullable NSData *)bytes
+            record:(BOOL (^)(struct stat owner))record
+             error:(NSError **)error;
 /// Retrying the same image reconstructs only its recorded, unready inode.
 /// Ready images are immutable; unknown, replaced and linked entries are refused.
 - (BOOL)writeArtifact:(NSData *)data named:(NSString *)name error:(NSError **)error;
@@ -49,6 +84,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Cold replay locks the proof first, then any surviving lease. Missing recorded
 /// leaves/directory are allowed only with this transferred finalized proof.
 + (BOOL)resumeReclamationAtRoot:(NSString *)root
+                          lease:(HoliGitMutationLease *)lease
                     checkpoint:(nullable void (^)(NSString *phase, NSString *path))checkpoint
                          error:(NSError **)error;
 - (void)close;

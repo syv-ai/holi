@@ -693,7 +693,7 @@ export interface KanbanBoardProps extends HTMLAttributes<HTMLDivElement> {
   /** `row` lays the columns in one scrolling line instead of a grid, with
    *  room under them that only the end of the scroll shows (and that a
    *  horizontal scrollbar sits in). */
-  variant?: "grid" | "row"
+  variant?: "grid" | "row" | "wrap"
 }
 
 function KanbanBoard({
@@ -711,7 +711,9 @@ function KanbanBoard({
       <Comp
         data-slot="kanban-board"
         className={cn(
-          variant === "row"
+          variant === "wrap"
+            ? "flex w-full min-w-0 flex-wrap items-start gap-3 px-1 pt-1 pb-4"
+            : variant === "row"
             ? "flex min-w-full items-start gap-3 px-1 pt-1 pb-4"
             : "grid auto-rows-fr gap-4 sm:grid-cols-3",
           className
@@ -920,6 +922,7 @@ function KanbanItem({
         style={style}
         {...attributes}
         className={cn(
+          "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
           isSortableDragging && "z-50 opacity-50",
           disabled && "opacity-50",
           className

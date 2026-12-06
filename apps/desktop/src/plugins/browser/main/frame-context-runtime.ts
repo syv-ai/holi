@@ -589,7 +589,16 @@ export function createFrameAddressingRuntime(
         group.add(state)
         return address
       } catch (error) {
-        if (sessionOwner.owned && !sessionOwner.terminal) fail('frame initialization failed')
+        // A revoked capture may still have an in-flight CDP command. Its late
+        // failure must not make the session unavailable to a replacement capture.
+        if (
+          !revoked.has(capture as object) &&
+          current(capture) &&
+          isLive(frame) &&
+          sessionOwner.owned &&
+          !sessionOwner.terminal
+        )
+          fail('frame initialization failed')
         throw error
       }
     })
