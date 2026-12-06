@@ -47,7 +47,13 @@ import type {
   EventCalendarSegment,
   EventCalendarState,
 } from "@/components/ui/event-calendar/event-calendar-types"
-import { addDays, addMinutes, differenceInMinutes, format } from "date-fns"
+import {
+  addDays,
+  addMinutes,
+  differenceInMinutes,
+  format,
+  getISOWeek,
+} from "date-fns"
 import { Slot } from "radix-ui"
 
 import { cn } from "@/lib/cn"
@@ -303,7 +309,13 @@ function EventCalendarTimeGrid({
             viewConfig.classNames?.timeGridHeader
           )}
         >
-          <div className="w-(--ec-gutter-width,4.5rem) shrink-0 border-e border-(--ec-grid-line)" />
+          <div className="text-muted-foreground w-(--ec-gutter-width,4.5rem) shrink-0 border-e border-(--ec-grid-line) px-2 py-1.5 text-end font-medium">
+            {view === "week" && effective.weekNumbers
+              ? settings.i18n.labels.week(
+                  getISOWeek(toZoned(days[0]!, settings.timeZone))
+                )
+              : null}
+          </div>
           <div className="grid min-w-0 flex-1" style={{ gridTemplateColumns }}>
             {days.map((day) => (
               <EventCalendarDayHeader
