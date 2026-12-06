@@ -68,6 +68,41 @@ test('an html file opens rendered and every other text file as its source', () =
   expect(initialFileMode('extensionless')).toBe('source')
 })
 
+test('a file version that changes during its initial read is loaded after that read', async () => {
+  let resolveInitial!: (text: string) => void
+  let resolveReload!: (text: string) => void
+  const initial = new Promise<string>((resolve) => (resolveInitial = resolve))
+  const reload = new Promise<string>((resolve) => (resolveReload = resolve))
+  read.mockReturnValueOnce(initial).mockReturnValueOnce(reload)
+  readForDisplay.mockResolvedValue({ text: 'latest disk text', receipt: 'latest-display' })
+  historyList.mockResolvedValue([])
+  setup('notes/delayed.txt')
+
+  await act(() => {
+    lastStore.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      files: [{ path: 'notes/delayed.txt', updatedAt: '2026-10-24T10:00:00Z' }],
+    })
+  })
+  await act(() => resolveInitial('old disk text'))
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveTextContent('old disk text'),
+  )
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+
+  await act(() => resolveReload('latest disk text'))
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveTextContent('latest disk text'),
+  )
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith({
+      remote: 'syv-ai/site',
+      path: 'notes/delayed.txt',
+      receipt: 'latest-display',
+    }),
+  )
+})
+
 test('an image opens as an image', () => {
   setup('assets/logo.png')
   expect(screen.getByRole('img', { name: 'logo.png' })).toHaveAttribute(
