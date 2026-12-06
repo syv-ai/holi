@@ -1544,8 +1544,11 @@ export async function runManagedIOSScenarios({
           )
         ) {
           const status = await request('retained-refusal-semantic', 'readonly-status', target)
-          passed(status)
-          assert.equal(status.status.merge.id, mergeId)
+          if (mutation === 'path-alias') refused(status)
+          else {
+            passed(status)
+            assert.equal(status.status.merge.id, mergeId)
+          }
           passed(
             await request('retained-refusal-readable', 'storage-read', target, {
               path: 'selected.md',
