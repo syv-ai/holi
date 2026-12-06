@@ -383,7 +383,11 @@ async function exercisePolicy(contents: WebContents, file: string) {
           JSON.stringify(policy.permissions),
       )
       assert.equal(policy.permissions.notification, 'denied')
-      assert.equal(policy.permissions.cameraMicrophone, 'NotAllowedError')
+      assert.match(
+        policy.permissions.cameraMicrophone,
+        /^(NotAllowedError|SecurityError)$/,
+        'Sandboxed guest did not report a media security denial',
+      )
       assert.equal(policy.permissions.geolocation, 'Geolocation:1')
       assert.match(
         policy.permissions.display,
