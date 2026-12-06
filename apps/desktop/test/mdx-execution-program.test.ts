@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto'
+import type { MdxArtifactGraph } from '@holi/shared'
+import { parse } from 'acorn'
 import { describe, expect, it } from 'vitest'
 import { createMdxExecutionProgram } from '../src/main/mdx-execution-program'
 
-const graph = {
+const graph: MdxArtifactGraph = {
   id: 'opaque',
   generation: 4,
-  entry: 'folder/main.mjs',
+  entry: "folder/main's.mjs",
   modules: [
     {
-      path: 'folder/main.mjs',
+      path: "folder/main's.mjs",
       code: 'import value from "./value.js"; export default value',
       imports: { './value.js': { path: 'folder/value.js' } },
     },
@@ -21,31 +24,142 @@ const graph = {
   ],
 }
 
+const root = 'https://mdx-execution.invalid/opaque/4/'
+
+function inlineScript(bootstrap: string, type: 'importmap' | 'module') {
+  const script = bootstrap.match(new RegExp(`<script type="${type}">([\\s\\S]*?)</script>`))?.[1]
+  if (!script) throw new Error(`Missing ${type} script`)
+  return script
+}
+
 describe('MDX execution program', () => {
-  it('publishes exact module/runtime bytes with scoped resolution and a hash-authorized bootstrap', () => {
+  it('serves exact resource bytes and authorizes only the generated inline scripts by hash', () => {
     const runtime = Buffer.from('export default 1')
     const result = createMdxExecutionProgram(graph, runtime)
-    const folderModule = 'https://mdx-execution.invalid/opaque/4/module/folder/main.mjs'
-    const otherModule = 'https://mdx-execution.invalid/opaque/4/module/other/main.mjs'
-    expect(result.resources.get(folderModule)?.bytes.toString()).toBe(graph.modules[0].code)
-    expect(result.resources.get(otherModule)?.bytes.toString()).toBe(graph.modules[1].code)
-    expect([...result.resources.values()].some((resource) => resource.bytes.equals(runtime))).toBe(
-      true,
+    const entryUrl = `${root}module/folder/main's.mjs`
+    const folderValue = `${root}module/folder/value.js`
+    const otherValue = `${root}module/other/value.js`
+    const runtimeUrl = `${root}runtime.js`
+    const importMap = inlineScript(result.bootstrap, 'importmap')
+    const mountScript = inlineScript(result.bootstrap, 'module')
+
+    expect(result.documentUrl).toBe(`${root}index.html`)
+    expect(JSON.parse(importMap)).toEqual({
+      imports: { 'holi:runtime': runtimeUrl },
+      scopes: {
+        [entryUrl]: { [folderValue]: folderValue },
+        [`${root}module/other/main.mjs`]: { [otherValue]: otherValue },
+        [folderValue]: {},
+        [otherValue]: {},
+      },
+    })
+    const imports = parse(mountScript, {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    }).body.flatMap((statement) =>
+      statement.type === 'ImportDeclaration' ? [statement.source.value] : [],
     )
-    expect(result.bootstrap).toContain(folderModule)
-    expect(result.bootstrap).toContain('\\u003c/script>')
-    expect(result.csp).toContain("'sha256-")
+    expect(imports).toEqual(expect.arrayContaining([entryUrl, 'holi:runtime']))
+    expect(result.resources).toEqual(
+      new Map([
+        [
+          entryUrl,
+          { bytes: Buffer.from(graph.modules[0]!.code), mime: 'text/javascript; charset=utf-8' },
+        ],
+        [
+          `${root}module/other/main.mjs`,
+          { bytes: Buffer.from(graph.modules[1]!.code), mime: 'text/javascript; charset=utf-8' },
+        ],
+        [
+          folderValue,
+          {
+            bytes: Buffer.from('export default "</script>"'),
+            mime: 'text/javascript; charset=utf-8',
+          },
+        ],
+        [
+          otherValue,
+          { bytes: Buffer.from('export default 2'), mime: 'text/javascript; charset=utf-8' },
+        ],
+        [runtimeUrl, { bytes: runtime, mime: 'text/javascript; charset=utf-8' }],
+      ]),
+    )
+    expect(result.bootstrap).not.toContain('export default')
+    const hashes = [importMap, mountScript].map(
+      (script) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`,
+    )
+    const directives = result.csp.split(';').map((directive) => directive.trim().split(/\s+/))
+    expect(directives.find(([name]) => name === 'script-src')?.slice(1)).toEqual(
+      expect.arrayContaining(hashes),
+    )
+    expect(result.csp.match(/'sha256-[^']+'/g)).toHaveLength(2)
     expect(result.csp).not.toContain('unsafe-inline')
-    expect(result.csp).toContain("style-src 'none'")
-    expect(result.documentUrl).toContain('/opaque/4/index.html')
-    const map = result.bootstrap.match(/<script type="importmap">([\s\S]*?)<\/script>/)?.[1]
-    expect(map).toBeTruthy()
-    const scopes = JSON.parse(map!).scopes as Record<string, Record<string, string>>
-    expect(
-      scopes[folderModule]['https://mdx-execution.invalid/opaque/4/module/folder/value.js'],
-    ).toContain('/folder/value.js')
-    expect(
-      scopes[otherModule]['https://mdx-execution.invalid/opaque/4/module/other/value.js'],
-    ).toContain('/other/value.js')
+    expect(directives).toContainEqual(['sandbox', 'allow-scripts'])
+    expect(directives).toContainEqual(['connect-src', "'none'"])
+  })
+
+  it('keeps React imports bare and publishes percent spellings as distinct filesystem names', () => {
+    const entry = 'main.mjs'
+    const result = createMdxExecutionProgram(
+      {
+        ...graph,
+        entry,
+        modules: [
+          {
+            path: entry,
+            code: 'import React from "react"; import { jsx } from "react/jsx-runtime"; export { default } from "./my%20note.js"',
+            imports: {
+              react: { runtime: 'react' },
+              'react/jsx-runtime': { runtime: 'react/jsx-runtime' },
+              './my%20note.js': { path: 'my%20note.js' },
+            },
+          },
+          { path: 'my%20note.js', code: 'export default 1', imports: {} },
+          { path: 'my note.js', code: 'export default 2', imports: {} },
+          { path: '100%.js', code: 'export default 3', imports: {} },
+        ],
+      },
+      Buffer.alloc(0),
+    )
+    const map = JSON.parse(inlineScript(result.bootstrap, 'importmap'))
+    expect(map.scopes[`${root}module/main.mjs`]).toEqual({
+      react: `${root}runtime.js`,
+      'react/jsx-runtime': `${root}runtime.js`,
+      [`${root}module/my%20note.js`]: `${root}module/my%2520note.js`,
+    })
+    expect(result.resources.get(`${root}module/my%2520note.js`)?.bytes.toString()).toBe(
+      'export default 1',
+    )
+    expect(result.resources.get(`${root}module/my%20note.js`)?.bytes.toString()).toBe(
+      'export default 2',
+    )
+    expect(result.resources.get(`${root}module/100%25.js`)?.bytes.toString()).toBe(
+      'export default 3',
+    )
+  })
+
+  it('rejects conflicting imports that would share one browser resolution key', () => {
+    const entry = 'main.mjs'
+    expect(() =>
+      createMdxExecutionProgram(
+        {
+          ...graph,
+          entry,
+          modules: [
+            {
+              path: entry,
+              code: 'export { first } from "./value.js"; export { second } from "./%2e/value.js"',
+              imports: {
+                './value.js': { path: 'value.js' },
+                './%2e/value.js': { path: '%2e/value.js' },
+              },
+            },
+            { path: 'value.js', code: 'export const first = 1', imports: {} },
+            { path: '%2e/value.js', code: 'export const second = 2', imports: {} },
+          ],
+        },
+        Buffer.alloc(0),
+      ),
+    ).toThrow()
   })
 })
