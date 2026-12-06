@@ -1475,7 +1475,10 @@ export function createPages(deps: PagesDeps): Pages & {
       if (PAGE_KEYS.has(key) && !input.alt) return
       event.preventDefault()
       if (key === 'l') {
-        if (live()) deps.address(tab.id, live)
+        if (live()) {
+          win.webContents.focus()
+          deps.address(tab.id, live)
+        }
         return
       }
       if (key === 'r') return void wc.reload()

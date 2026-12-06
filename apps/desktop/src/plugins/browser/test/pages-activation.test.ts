@@ -1015,6 +1015,7 @@ describe('production browser activation and host event queues', () => {
     view.webContents.emit('before-input-event', { ...command, key: 'l' })
     await h.tick()
     expect(h.sent.filter((event) => event.name === 'address')).toHaveLength(1)
+    expect(focus).toHaveBeenCalledTimes(2)
   })
 
   it('drops queued key and address actions on hide, preserves bound hidden data, and requires fresh placement', async () => {
@@ -1037,7 +1038,7 @@ describe('production browser activation and host event queues', () => {
     expect(h.sent.filter((e) => ['key', 'address'].includes(e.name))).toEqual([])
     expect(h.window.children).toEqual([])
     view.webContents.emit('before-input-event', command)
-    expect(h.window.webContents.focus).toHaveBeenCalledTimes(1)
+    expect(h.window.webContents.focus).toHaveBeenCalledTimes(2)
     h.host.setDisplayed('B')
     await h.call('A', 'open', { reopen: 'hidden', shown: true })
     await h.tick()
