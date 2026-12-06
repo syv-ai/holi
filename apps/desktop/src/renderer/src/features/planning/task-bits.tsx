@@ -41,8 +41,15 @@ export function StatusIcon({ status, className }: { status: StatusDef; className
 }
 
 export function StatusBadge({ status }: { status: StatusDef }) {
+  const variant = {
+    backlog: 'secondary',
+    unstarted: 'secondary',
+    started: 'warning',
+    review: 'info',
+    completed: 'success',
+  }[status.category] as ComponentProps<typeof Badge>['variant']
   return (
-    <Badge variant="secondary">
+    <Badge variant={variant}>
       <StatusIcon status={status} />
       {status.name}
     </Badge>

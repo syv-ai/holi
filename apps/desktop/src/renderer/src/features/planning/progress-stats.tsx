@@ -1,5 +1,5 @@
 // ReUI block: @reui/stats-9 (`npx shadcn@latest view @reui/stats-9` shows the published source)
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Frame, FramePanel } from '@/components/ui/frame'
 
 import { Button } from '@/components/ui/button'
@@ -58,25 +58,31 @@ export function ProgressStats({
               {meta}
             </div>
 
-            {/* One bar, split by status: the done share and the rest at once. */}
+            {/* One vertical bar per configured status, including empty states. */}
             <div
               role="img"
               aria-label={`${percent}% done`}
-              className="bg-muted flex h-2 w-full overflow-hidden rounded-full"
+              className="flex h-28 w-full items-end gap-2"
             >
-              {buckets.map((bucket) =>
-                bucket.value > 0 ? (
+              {buckets.map((bucket) => (
+                <div
+                  key={bucket.id}
+                  className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                >
+                  <span className="type-caption tabular-nums">{bucket.value}</span>
                   <div
-                    key={bucket.id}
-                    className={cn('h-full w-(--share)', bucket.dotClassName)}
+                    aria-hidden="true"
+                    className={cn('w-full rounded-t-sm', bucket.dotClassName)}
                     style={
                       {
-                        '--share': `${(bucket.value / Math.max(total, 1)) * 100}%`,
-                      } as CSSProperties
+                        '--bar-height': `${Math.max((bucket.value / Math.max(total, 1)) * 80, 2)}%`,
+                      } as React.CSSProperties
                     }
+                    className={cn('w-full rounded-t-sm h-(--bar-height)', bucket.dotClassName)}
                   />
-                ) : null,
-              )}
+                  <span className="type-caption max-w-full truncate">{bucket.label}</span>
+                </div>
+              ))}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
