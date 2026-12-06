@@ -1,84 +1,108 @@
-/**
- * The files someone else changed since this person last looked, which the
- * tree shows in bold (docs/features/file-tree.md). Main keeps the set
- * (`main/vault/unread.ts`): it marks what a pull brings in and clears what the
- * UI report says is shown. Here is only the open vault's copy of it.
- */
 import { atom, type createStore } from 'jotai'
 import { toast } from 'sonner'
 import { trpc } from '@/lib/trpc'
 import { activeRemoteAtom } from './vaults'
 
+type UnreadResponse = {
+  paths: string[]
+  receipt: string | null
+  histories: { path: string; complete: boolean; history: string }[]
+}
+
+type UnreadSnapshot = { paths: ReadonlySet<string>; receipt: string | null }
 const NONE: ReadonlySet<string> = new Set()
+const unreadByVaultAtom = atom<ReadonlyMap<string, UnreadSnapshot>>(new Map())
+const generationsAtom = atom<ReadonlyMap<string, number>>(new Map())
+const refreshSignalAtom = atom(0)
 
-/** Remote → its unread paths, as main last told us. */
-const unreadByVaultAtom = atom<ReadonlyMap<string, ReadonlySet<string>>>(new Map())
-const unreadGenerationsAtom = atom<ReadonlyMap<string, number>>(new Map())
-
-/** The open vault's unread paths. */
+export function invalidateUnread(store: ReturnType<typeof createStore>, remote: string): void {
+  if (store.get(activeRemoteAtom) === remote) store.set(refreshSignalAtom, (value) => value + 1)
+}
 export const unreadAtom = atom((get): ReadonlySet<string> => {
   const remote = get(activeRemoteAtom)
-  return remote === null ? NONE : (get(unreadByVaultAtom).get(remote) ?? NONE)
+  return remote === null ? NONE : (get(unreadByVaultAtom).get(remote)?.paths ?? NONE)
 })
 
-const putUnreadAtom = atom(null, (_get, set, remote: string, paths: readonly string[]) =>
-  set(unreadByVaultAtom, (all) => new Map(all).set(remote, new Set(paths))),
-)
-
-const bumpGenerationAtom = atom(null, (get, set, remote: string) => {
-  const generations = new Map(get(unreadGenerationsAtom))
-  const generation = (generations.get(remote) ?? 0) + 1
-  generations.set(remote, generation)
-  set(unreadGenerationsAtom, generations)
+const bumpAtom = atom(null, (get, set, remote: string) => {
+  const all = new Map(get(generationsAtom))
+  const generation = (all.get(remote) ?? 0) + 1
+  all.set(remote, generation)
+  set(generationsAtom, all)
   return generation
 })
+const putAtom = atom(null, (_get, set, remote: string, value: UnreadResponse) =>
+  set(unreadByVaultAtom, (all) =>
+    new Map(all).set(remote, { paths: new Set(value.paths), receipt: value.receipt }),
+  ),
+)
 
-/** The ⋯ menu's Mark all as read: cleared here at once, then in main. */
-export const markAllReadAtom = atom(null, async (get, set) => {
+export const markReadAtom = atom(null, async (get, set, path: string) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
-  const was = get(unreadAtom)
-  const generation = set(bumpGenerationAtom, remote)
-  set(putUnreadAtom, remote, [])
+  const receipt = get(unreadByVaultAtom).get(remote)?.receipt
+  if (receipt == null) return
+  const generation = set(bumpAtom, remote)
   try {
-    await trpc.files.markAllRead.mutate({ remote })
+    const marked = await trpc.files.markRead.mutate({ remote, path, receipt })
+    if (marked) await refreshUnread(remote, set, get, generation)
   } catch (error) {
-    if (get(unreadGenerationsAtom).get(remote) === generation) {
-      const current = get(unreadByVaultAtom).get(remote) ?? NONE
-      set(putUnreadAtom, remote, [...new Set([...was, ...current])])
-    }
-    toast.error('Couldn’t mark the files as read.', {
+    toast.error('Couldn’t mark changes as read.', {
       description: error instanceof Error ? error.message : String(error),
     })
   }
 })
 
-/**
- * Hear main's set for the life of the app, and ask for the open vault's when
- * it changes. Generations are per vault: other vault activity cannot discard
- * this answer, and a push or mutation invalidates only its vault's query.
- */
+type Getter = Parameters<Parameters<typeof atom>[1]>[0]
+type Setter = Parameters<Parameters<typeof atom>[1]>[1]
+async function refreshUnread(remote: string, set: Setter, get: Getter, generation: number) {
+  const value = (await trpc.files.unread.query({ remote })) as UnreadResponse
+  if (get(generationsAtom).get(remote) === generation) set(putAtom, remote, value)
+}
+
+/** Keeps the current vault's captured unread view fresh without overlapping requests. */
 export function subscribeToUnread(store: ReturnType<typeof createStore>): () => void {
-  const offPush = window.holi.vault.onUnread(({ remote, paths }) => {
-    store.set(bumpGenerationAtom, remote)
-    store.set(putUnreadAtom, remote, paths)
-  })
-  const load = (): void => {
-    const remote = store.get(activeRemoteAtom)
-    if (remote === null) return
-    const asked = store.set(bumpGenerationAtom, remote)
-    trpc.files.unread
-      .query({ remote })
-      .then((paths) => {
-        if ((store.get(unreadGenerationsAtom).get(remote) ?? 0) === asked && Array.isArray(paths))
-          store.set(putUnreadAtom, remote, paths)
-      })
-      .catch((error: unknown) => console.warn('[unread] load failed:', error))
+  let requested = false
+  let running = false
+  let stopped = false
+  const refresh = () => {
+    requested = true
+    if (running) return
+    running = true
+    void (async () => {
+      while (requested && !stopped) {
+        requested = false
+        const remote = store.get(activeRemoteAtom)
+        if (remote === null) continue
+        const generation = store.set(bumpAtom, remote)
+        try {
+          const value = (await trpc.files.unread.query({ remote })) as UnreadResponse
+          if (
+            !stopped &&
+            store.get(activeRemoteAtom) === remote &&
+            store.get(generationsAtom).get(remote) === generation
+          )
+            store.set(putAtom, remote, value)
+        } catch (error) {
+          console.warn('[unread] load failed:', error)
+        }
+      }
+      running = false
+    })()
   }
-  load()
-  const offRemote = store.sub(activeRemoteAtom, load)
+  const offRemote = store.sub(activeRemoteAtom, refresh)
+  const offSignal = store.sub(refreshSignalAtom, refresh)
+  const offSnapshot = window.holi.vault.onSnapshot(({ remote }) => {
+    if (store.get(activeRemoteAtom) === remote) refresh()
+  })
+  const offCommitted = window.holi.vault.onCommitted(({ remote }) => {
+    if (store.get(activeRemoteAtom) === remote) refresh()
+  })
+  refresh()
   return () => {
-    offPush()
+    stopped = true
     offRemote()
+    offSignal()
+    offSnapshot()
+    offCommitted()
   }
 }

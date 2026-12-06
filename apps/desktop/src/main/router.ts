@@ -48,6 +48,8 @@ import { fileHistory, type FileHistory } from './vault/file-facts'
 import { existingFiles, feedEntries, readActivityLog, type FeedEntry } from './vault/activity-feed'
 import { compareRevisions, type RevisionComparison } from './vault/compare-revisions'
 import { createSubscriptions, createSeenRevisions } from './vault/subscriptions'
+import { createUnreadReceipts } from './vault/unread-receipts'
+import { repositoryPublicationSnapshot } from './managed-commit-provenance'
 import type { Unread } from './vault/unread'
 import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
@@ -521,6 +523,7 @@ export function createRouter(deps: RouterDeps) {
       ? null
       : createSeenRevisions(join(deps.userData, 'subscription-seen.json'))
   const subscriptionReceipts = createSubscriptionReceipts()
+  const unreadReceipts = createUnreadReceipts()
 
   /**
    * A write must be visible to the very next read.
@@ -1221,16 +1224,112 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string', path: 'string' }))
       .query(({ input }): Promise<string> => onDisk(input.remote, input.path)),
 
-    /** The files someone else changed since this person last looked. */
-    unread: t.procedure
-      .input(fields({ remote: 'string' }))
-      .query(async ({ input }): Promise<string[]> => (await deps.unread?.list(input.remote)) ?? []),
-
-    /** Mark every file in the vault read. */
-    markAllRead: t.procedure.input(fields({ remote: 'string' })).mutation(async ({ input }) => {
-      const paths = await deps.unread?.update(input.remote, () => [])
-      if (paths !== null && paths !== undefined) deps.onUnreadChanged?.(input.remote, paths)
+    /** Capture unread changes against every explicitly saved subscription scope. */
+    unread: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
+      if (subscriptions === null || seenRevisions === null)
+        return { paths: [], receipt: null, histories: [] }
+      const active = activeOrThrow()
+      if (active.remote !== input.remote)
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'The vault changed.' })
+      const { remote, root, repo } = active
+      const saved = subscriptions.snapshotNow(remote)
+      if (!saved || saved.scopes.length === 0) return { paths: [], receipt: null, histories: [] }
+      const accountId = deps.session.viewer?.accountId ?? null
+      const accountGeneration = deps.session.generation
+      const openRevision = vaultOpenRevision
+      const seen = await seenRevisions.read(remote)
+      const initialPublication = repositoryPublicationSnapshot(root)
+      const current = () => {
+        const publication = repositoryPublicationSnapshot(root)
+        return (
+          deps.host.active() === active &&
+          active.remote === remote &&
+          vaultOpenRevision === openRevision &&
+          completedVaultOpenRevision === openRevision &&
+          accountId !== null &&
+          (deps.session.viewer?.accountId ?? null) === accountId &&
+          deps.session.generation === accountGeneration &&
+          saved.isCurrent() &&
+          initialPublication !== null &&
+          publication !== null &&
+          JSON.stringify(publication) === JSON.stringify(initialPublication)
+        )
+      }
+      const histories = await Promise.all(
+        saved.scopes.map(async (scope) => {
+          const result = await subscriptionChanges({
+            repo,
+            root,
+            remote,
+            baseline: scope.baseline,
+            path: scope.path,
+            provenanceFile: join(deps.userData ?? '', 'managed-commit-provenance.json'),
+            accountId,
+            current,
+            currentScope: async () => (await subscriptions.scope(remote, scope.path)) ?? null,
+            seen,
+          })
+          return { path: scope.path, complete: result.complete, history: result.history }
+        }),
+      )
+      const revisions = new Map<string, string>()
+      for (const scope of saved.scopes) {
+        const result = await subscriptionChanges({
+          repo,
+          root,
+          remote,
+          baseline: scope.baseline,
+          path: scope.path,
+          provenanceFile: join(deps.userData ?? '', 'managed-commit-provenance.json'),
+          accountId,
+          current,
+          currentScope: async () => (await subscriptions.scope(remote, scope.path)) ?? null,
+          seen,
+        })
+        for (const change of result.changes) {
+          const prior = revisions.get(change.path)
+          if (!prior || (await repo.isAncestor(prior, change.sha)))
+            revisions.set(change.path, change.sha)
+        }
+      }
+      const entries = [...revisions].map(([path, revision]) => ({ path, revision }))
+      const receipt =
+        entries.length === 0
+          ? null
+          : unreadReceipts.capture({
+              remote,
+              entries,
+              valid: current,
+              acknowledge: async (path, revision, valid) => {
+                if (!valid()) return false
+                let proofHead: string | null = null
+                return seenRevisions.acknowledge(
+                  remote,
+                  path,
+                  revision,
+                  (ancestor, descendant) => repo.isAncestor(ancestor, descendant),
+                  {
+                    stillOwned: async () => {
+                      if (!valid()) return false
+                      const head = await repo.historicalHead()
+                      if (head.kind !== 'commit' || !(await repo.isAncestor(revision, head.sha)))
+                        return false
+                      proofHead = head.sha
+                      return valid() && repositoryHead(root) === proofHead
+                    },
+                    publishOwned: () =>
+                      proofHead !== null && valid() && repositoryHead(root) === proofHead,
+                  },
+                )
+              },
+            })
+      return { paths: entries.map(({ path }) => path), receipt, histories }
     }),
+
+    /** Acknowledge only revisions captured by an unread receipt. */
+    markRead: t.procedure
+      .input(fields({ remote: 'string', path: 'string', receipt: 'string' }))
+      .mutation(({ input }) => unreadReceipts.acknowledge(input)),
 
     /** Show a vault file in Finder, Explorer or the file manager. */
     reveal: t.procedure

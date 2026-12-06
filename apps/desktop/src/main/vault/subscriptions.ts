@@ -85,6 +85,31 @@ export function createSubscriptions(file: string) {
   }
 
   return {
+    /** Stable synchronous snapshot of saved scopes, including scopes no longer on disk. */
+    snapshotNow(remote: string): { scopes: SubscriptionScope[]; isCurrent: () => boolean } | null {
+      if (!isRemote(remote)) return null
+      try {
+        const text = readFileSync(file, 'utf8')
+        const scopes = parseSubscription(JSON.parse(text), text).remotes[remote] ?? []
+        const identity = statSync(file, { bigint: true })
+        const fingerprint = `${identity.dev}:${identity.ino}:${identity.mtimeNs}:${identity.size}`
+        return {
+          scopes: scopes.map((scope) => ({ ...scope })),
+          isCurrent: () => {
+            try {
+              const current = statSync(file, { bigint: true })
+              return (
+                `${current.dev}:${current.ino}:${current.mtimeNs}:${current.size}` === fingerprint
+              )
+            } catch {
+              return false
+            }
+          },
+        }
+      } catch {
+        return null
+      }
+    },
     /** Fail closed at a synchronous publication point, never from an async snapshot. */
     hasExplicitNow(remote: string): boolean {
       if (!isRemote(remote)) return false

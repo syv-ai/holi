@@ -79,7 +79,7 @@ import { parseTabKey, tabKey, tabPath } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
 import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
-import { markAllReadAtom, unreadAtom } from '@/state/unread'
+import { markReadAtom, unreadAtom } from '@/state/unread'
 import {
   createFolderAtom,
   createNoteAtom,
@@ -179,7 +179,7 @@ export function FilesSection({
     return under
   }, [heldBack])
   const unread = useAtomValue(unreadAtom)
-  const markAllRead = useSetAtom(markAllReadAtom)
+  const markRead = useSetAtom(markReadAtom)
   /** Every folder above an unread file the tree shows: a closed one is bold
    *  too, and never for a file it hides (a dotfile, a task file). */
   const unreadUnder = useMemo(
@@ -908,6 +908,7 @@ export function FilesSection({
           if (remote !== null)
             void attempt(`keep “${basename(path)}” in the vault`, () => keepInVault(path, remote))
         },
+        markRead: (path) => void markRead(path),
       },
     })
   }
@@ -1037,12 +1038,12 @@ export function FilesSection({
         title: 'Subscribed to this vault',
         body:
           vaultScope.baseline === null
-            ? 'Holi starts tracking what others change here once it has recorded where you are.'
-            : 'Holi is tracking what others change here since you subscribed.',
+            ? 'Tracking starts once Holi has recorded the current revision.'
+            : 'Changes from unknown sources may appear here since you subscribed.',
       }
     : {
         title: 'Subscribe to this vault',
-        body: 'Track what others change here from now on.',
+        body: 'Track changes from unknown sources from now on.',
       }
 
   return (
@@ -1122,9 +1123,9 @@ export function FilesSection({
                   ...viewMenu,
                   {
                     kind: 'item',
-                    label: 'Mark all as read',
+                    label: 'Mark captured changes as read',
                     disabled: unread.size === 0,
-                    run: () => void markAllRead(),
+                    run: () => void markRead(''),
                   },
                 ]}
               />

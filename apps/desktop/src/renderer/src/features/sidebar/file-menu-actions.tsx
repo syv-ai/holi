@@ -56,6 +56,7 @@ export function rowActions({
     commitAnyway: (id: string) => void
     keepLocal: (id: string) => void
     keepInVault: (id: string) => void
+    markRead?: (id: string) => void
   }
 }): MenuAction[] {
   const id = item.getId()
@@ -148,7 +149,12 @@ export function rowActions({
           },
         ] satisfies MenuAction[])
       : []),
-    { kind: 'separator' },
+    ...(on.markRead === undefined
+      ? []
+      : ([
+          { kind: 'item', label: 'Mark as read', run: () => on.markRead?.(id) },
+          { kind: 'separator' },
+        ] satisfies MenuAction[])),
     ...(keepable
       ? ([
           {

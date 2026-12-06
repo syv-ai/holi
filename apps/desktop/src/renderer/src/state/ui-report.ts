@@ -17,6 +17,7 @@ import { shellWorkspaceAtom } from './shell-tabs'
 import { activeEntry, allTabs, entryViews, focusedTab } from './shell-workspace'
 import { parseTabKey } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
+import { invalidateUnread } from './unread'
 
 /**
  * The lines selected in a note's editor, by the editor that last changed its
@@ -95,6 +96,7 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
           .get(recentsAtom)
           .filter((e) => e.kind !== 'surface' || surfaces.get(e.key)?.unlisted !== true),
       })
+      .then(() => invalidateUnread(store, remote))
       .catch((e: unknown) => console.warn('[ui] report failed:', e))
   }
   // A tab switch changes the workspace and then the recents: one report for both.
