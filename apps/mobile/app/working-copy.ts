@@ -1,6 +1,7 @@
 import {
   mobileGitPathPolicy,
   isRemote,
+  isValidWorkingCopyBranch,
   shownPathOrNull,
   vaultRelPath,
   type VaultRelPath,
@@ -184,7 +185,7 @@ export async function commitWorkingCopy(
     typeof remote !== 'string' ||
     !isRemote(remote) ||
     typeof branch !== 'string' ||
-    !isValidBranch(branch) ||
+    !isValidWorkingCopyBranch(branch) ||
     !nonemptyText(message) ||
     !validGitActor(name) ||
     !validGitActor(email)
@@ -240,37 +241,6 @@ export async function prepareWorkingCopyTree(
   })
 }
 
-function isValidBranch(branch: string): boolean {
-  if (
-    !branch ||
-    branch.startsWith('-') ||
-    branch.startsWith('/') ||
-    branch.endsWith('/') ||
-    branch.endsWith('.') ||
-    branch.includes('..') ||
-    branch.includes('//') ||
-    branch.includes('@{') ||
-    [...branch].some(
-      (character) =>
-        character.charCodeAt(0) <= 32 ||
-        character.charCodeAt(0) === 127 ||
-        character.charCodeAt(0) === 92 ||
-        '~^:?*['.includes(character),
-    )
-  )
-    return false
-  return branch
-    .split('/')
-    .every(
-      (part) =>
-        part !== '' &&
-        part !== '.' &&
-        part !== '..' &&
-        !part.startsWith('.') &&
-        !part.endsWith('.lock'),
-    )
-}
-
 /** Acquires or reopens a managed clone and offers credential-scoped network operations. */
 export function createManagedWorkingCopy(
   native: ManagedWorkingCopyNative,
@@ -278,7 +248,7 @@ export function createManagedWorkingCopy(
   credential: string,
 ) {
   const { remote, root, branch } = vault
-  if (!isRemote(remote) || !isValidBranch(branch) || !credential)
+  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch) || !credential)
     throw new Error('Invalid working copy request')
   let canonical: Promise<string> | undefined
   let acquiredNativeId: string | undefined
