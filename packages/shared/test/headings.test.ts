@@ -4,6 +4,7 @@ import {
   firstHeading,
   headingAnchors,
   headingSlug,
+  renderedHeadingAnchors,
   setFirstHeading,
 } from '../src/headings'
 
@@ -129,5 +130,39 @@ describe('findHeadingLine', () => {
     expect(headingSlug(nfd)).toBe(headingSlug('Caf\u00e9'))
     expect(findHeadingLine(`# ${nfd}`, 'caf\u00e9')).toBe(1)
     expect(findHeadingLine('# Caf\u00e9', nfd)).toBe(1)
+  })
+})
+
+describe('renderedHeadingAnchors', () => {
+  test('slugs rendered text without interpreting markdown a second time', () => {
+    expect(
+      renderedHeadingAnchors([
+        { id: '', text: '_literal_' },
+        { id: '', text: '[label](destination)' },
+        { id: '', text: '<tag> words' },
+        { id: '', text: 'Cafe\u0301' },
+        { id: '', text: 'Café' },
+      ]).map(({ slug }) => slug),
+    ).toEqual(['_literal_', 'labeldestination', 'tag-words', 'café', 'café-1'])
+  })
+
+  test('reserves explicit ids and allocates colliding suffixes in document order', () => {
+    expect(
+      renderedHeadingAnchors([
+        { id: '', text: 'Notes' },
+        { id: '', text: 'Notes' },
+        { id: '', text: 'Notes-1' },
+        { id: '', text: 'Notes' },
+        { id: 'notes-2', text: 'Other words' },
+        { id: 'Cafe\u0301', text: 'Explicit Unicode' },
+      ]),
+    ).toEqual([
+      { id: '', slug: 'notes' },
+      { id: '', slug: 'notes-1' },
+      { id: '', slug: 'notes-1-1' },
+      { id: '', slug: 'notes-3' },
+      { id: 'notes-2', slug: 'notes-2' },
+      { id: 'Cafe\u0301', slug: 'Café' },
+    ])
   })
 })

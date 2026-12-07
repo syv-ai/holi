@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { app, nativeImage, netLog, session, WebContentsView, webContents } from 'electron'
 import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
+import { rejectOnRetirement } from './mdx-native-smoke-ui.mjs'
 
 const origin = 'https://mdx-execution.invalid'
 const marker = 'holi-native-default-credential-507'
@@ -54,26 +55,47 @@ const guestState = `(() => ({
     typeof ipcRenderer,typeof module,typeof Buffer],
 }))()`
 
-async function click(contents: WebContents, selector = '#counter') {
-  const point: { x: number; y: number } = await contents.executeJavaScript(`(() => {
+async function click(contents: WebContents, selector = '#counter', retired?: Promise<void>) {
+  const observeRetirement = <T>(operation: Promise<T>) =>
+    retired ? rejectOnRetirement(operation, retired) : operation
+  const layout = await contents.executeJavaScript(`(() => {
     const target = document.querySelector(${JSON.stringify(selector)});
+    if (!target) throw Error('Native click target is absent');
     target.scrollIntoView({block:'center'});
     const box = target.getBoundingClientRect();
-    return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
+    const x = Math.round(box.x + box.width/2), y = Math.round(box.y + box.height/2);
+    const hit = document.elementFromPoint(x,y);
+    window.nativeClickReceipt = {events:[]};
+    target.addEventListener('click', event => window.nativeClickReceipt.events.push({
+      trusted:event.isTrusted, active:navigator.userActivation.isActive,
+    }), {once:true});
+    return {x,y,rect:{x:box.x,y:box.y,width:box.width,height:box.height},
+      hit:hit?.outerHTML.slice(0,800),matches:target===hit || target.contains(hit),
+      url:location.href,viewport:{width:innerWidth,height:innerHeight},focused:document.hasFocus()};
   })()`)
-  await contents.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' })
-  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-    ...point,
-    type: 'mousePressed',
-    button: 'left',
-    clickCount: 1,
-  })
-  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
-    ...point,
-    type: 'mouseReleased',
-    button: 'left',
-    clickCount: 1,
-  })
+  const receipt = { layout, dispatched: [] as string[], events: null as unknown }
+  console.log('MDX_NATIVE_CLICK_LAYOUT:' + JSON.stringify(receipt))
+  assert(
+    layout.matches && layout.rect.width > 0 && layout.rect.height > 0,
+    'Native click target failed hit test: ' + JSON.stringify(receipt),
+  )
+  const point = { x: layout.x, y: layout.y }
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await observeRetirement(
+      contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        ...point,
+        type,
+        ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }),
+      }),
+    )
+    receipt.dispatched.push(type)
+  }
+  receipt.events = await observeRetirement(
+    contents
+      .executeJavaScript('window.nativeClickReceipt.events')
+      .catch((error) => ({ unavailable: String(error) })),
+  )
+  console.log('MDX_NATIVE_CLICK_RECEIPT:' + JSON.stringify(receipt))
 }
 
 async function dropFile(contents: WebContents, canary: string) {
@@ -568,6 +590,7 @@ export function createMdxExecutionProbes({
       contents: WebContents
       session: Electron.Session
       destroyed: boolean
+      retired: Promise<void>
       crashed: boolean
       chooserCancellationInstalled: boolean
       acknowledgedTheme: string | null
@@ -582,10 +605,14 @@ export function createMdxExecutionProbes({
   const observe = (_event: Electron.Event, contents: WebContents) => {
     contents.once('did-start-navigation', ({ url }) => {
       if (!url.startsWith(origin + '/')) return
+      let retire = () => {}
       const record = {
         contents,
         session: contents.session,
         destroyed: false,
+        retired: new Promise<void>((resolve) => {
+          retire = resolve
+        }),
         crashed: false,
         chooserCancellationInstalled: false,
         acknowledgedTheme: null as string | null,
@@ -616,6 +643,7 @@ export function createMdxExecutionProbes({
       guests.set(contents.id, record)
       contents.once('destroyed', () => {
         record.destroyed = true
+        retire()
       })
       contents.once('render-process-gone', () => {
         record.crashed = true
@@ -761,7 +789,7 @@ export function createMdxExecutionProbes({
         return record.session === guests.get(priorId)?.session
       case 'click':
         owner.focus()
-        await click(contents)
+        await click(contents, '#counter', record.retired)
         return true
       case 'policy':
         assert(

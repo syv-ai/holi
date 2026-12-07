@@ -394,8 +394,15 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   module owns compilation and publication currency; its execution module owns visible placement,
   occlusion, theme and status. Native focus receipts identify the exact presentation, while
   runtime exceptions retire the guest. Source recovery never waits for guest JavaScript.
+  `mdx-execution-input` authenticates trusted anchor activations in the existing isolated input
+  world by its native main-frame execution context. `mdx-navigation` validates source-relative
+  local destinations and permitted external URLs; main dispatches through the existing vault-open
+  and external-opening seams only while the exact publication and presentation remain current,
+  including after asynchronous validation. Same-file headings scroll that guest without navigation;
+  another MDX destination lands in the retained Source editor. Vault code receives no privileged
+  binding in its own world.
 - **The MDX execution policy is local to the guest.** CSP and session request filtering deny
-  external loads; navigation, popups, downloads and permissions are denied. The guest renderer
+  external loads; direct guest navigation, popups, downloads and permissions are denied. The guest renderer
   disables Blink DNS prefetch, with the document opting out as well. Electron 43 surfaces a
   renderer preconnect hint as a session event; the host never turns that event into a request.
   Offline emulation and the non-proxied UDP policy are additional restrictions, not a WebRTC
