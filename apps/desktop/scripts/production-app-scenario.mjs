@@ -275,8 +275,7 @@ export async function runProductionAppScenario({
     })()`),
       signal,
     )
-    await press('Enter', 13)
-    await call('Input.insertText', { text: vault.marker })
+    await call('Input.insertText', { text: `\n${vault.marker}` })
     await capture('entered-' + vault.name, 'input-' + vault.name + '.png')
     await writeFile(
       join(evidence, 'input-' + vault.name + '.json'),
