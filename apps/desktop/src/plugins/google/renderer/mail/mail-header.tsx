@@ -95,26 +95,36 @@ export function AppHeader({
           {visible && <TooltipContent>Back to mail list</TooltipContent>}
         </Tooltip>
       )}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Previous thread"
-        disabled={previous === undefined}
-        onClick={() => previous !== undefined && mail.openThread(previous)}
-        className="text-muted-foreground hidden shrink-0 sm:flex"
-      >
-        <ChevronLeftIcon aria-hidden="true" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Next thread"
-        disabled={next === undefined}
-        onClick={() => next !== undefined && mail.openThread(next)}
-        className="text-muted-foreground hidden shrink-0 sm:flex"
-      >
-        <ChevronRightIcon aria-hidden="true" />
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Previous thread"
+            disabled={previous === undefined}
+            onClick={() => previous !== undefined && mail.openThread(previous)}
+            className="text-muted-foreground shrink-0"
+          >
+            <ChevronLeftIcon aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        {visible && <TooltipContent>Previous thread</TooltipContent>}
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Next thread"
+            disabled={next === undefined}
+            onClick={() => next !== undefined && mail.openThread(next)}
+            className="text-muted-foreground shrink-0"
+          >
+            <ChevronRightIcon aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        {visible && <TooltipContent>Next thread</TooltipContent>}
+      </Tooltip>
 
       <div className="hidden items-center sm:flex">
         <Separator orientation="vertical" className="h-5" />
