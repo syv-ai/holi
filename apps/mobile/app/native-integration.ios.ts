@@ -107,7 +107,7 @@ function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<str
   const available = Array.from({ length: keys.count }, (_, index) =>
     text(keys.objectAtIndex(index)),
   )
-  const treeKeys = ['oldEntries', 'newEntries', 'baseEntries', 'incomingEntries']
+  const treeKeys = ['oldEntries', 'newEntries', 'baseEntries', 'incomingEntries', 'cleanEntries']
   if (
     !available.includes('oldEntries') ||
     !available.includes('newEntries') ||
@@ -123,6 +123,10 @@ function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<str
           'targetOid',
           'incomingOid',
           'baseOid',
+          'version',
+          'kind',
+          'conflicts',
+          'stagedIndex',
         ].includes(key),
     ) ||
     available.includes('baseEntries') !== available.includes('incomingEntries')
@@ -214,7 +218,7 @@ export function integrateNativeWorkingCopy(
     ),
   )
   if (
-    !['noop', 'already-contained', 'fast-forward', 'merged'].includes(
+    !['noop', 'already-contained', 'fast-forward', 'merged', 'retained-conflict'].includes(
       text(receipt.objectForKey('outcome')),
     )
   )
@@ -243,4 +247,31 @@ export function nativeIntegrationRecoveryPending(root: string): boolean {
   return checkedNativeGit((error) =>
     HoliNativeGit.alloc().init().integrationRecoveryPendingError(root, error),
   )
+}
+
+export function abortNativeWorkingCopyMerge(
+  client: HoliNativeGit,
+  root: string,
+  identity: ManagedWorkingCopyIdentity,
+  mergeId: string,
+  checkpoint?: (phase: string, path: string) => void,
+): void {
+  const expected = JSON.stringify({
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+  })
+  const result = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      client.abortRetainedMergeIdentityMergeIdAuthorizeCheckpointError(
+        root,
+        expected,
+        mergeId,
+        authorize,
+        checkpoint ?? null,
+        error,
+      ),
+    ),
+  )
+  if (!result) throw new NativeGitFailure('rejected', 'Native merge abort refused')
 }

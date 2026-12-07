@@ -20,6 +20,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, test, vi } from 'vitest'
 import { authorizeCommittedTree } from '../app/native-integration.ios'
+import { createManagedWorkingCopy, createWorkingCopy } from '../app/working-copy'
+import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 
 // Model only Foundation's metadata collections; Git metadata itself comes from
 // the real native interface. The authorizer must explicitly convert collections.
@@ -57,7 +59,7 @@ const archive = process.env.HOLI_NATIVE_CONTRACT_LIBGIT2
 const headers = process.env.HOLI_NATIVE_CONTRACT_HEADERS
 const enabled = process.platform === 'darwin' && archive && headers
 const mobile = fileURLToPath(new URL('..', import.meta.url))
-let base, binary
+let base, binary, readObserver
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
   GIT_CONFIG_NOSYSTEM: '1',
@@ -73,7 +75,11 @@ const gitInput = (root, input, ...args) =>
 const git = (root, ...args) => gitInput(root, undefined, ...args)
 const invoke = (root, action, expectedExit = 0, observer) => {
   const args = [root, action, ...(observer ? [JSON.stringify(observer)] : [])]
-  const result = spawnSync(binary, args, { env, encoding: 'utf8', timeout: 15000 })
+  const result = spawnSync(binary, args, {
+    env: { ...env, DYLD_INSERT_LIBRARIES: readObserver },
+    encoding: 'utf8',
+    timeout: 15000,
+  })
   assert.equal(result.status, expectedExit, `${result.stdout}\n${result.stderr}`)
   const lines = result.stdout.trim().split('\n').filter(Boolean)
   return lines.length ? JSON.parse(lines.at(-1)) : undefined
@@ -81,12 +87,50 @@ const invoke = (root, action, expectedExit = 0, observer) => {
 const interrupt = (root, action, checkpoint) =>
   invoke(root, action, 86, { mode: 'interrupt', occurrence: 1, ...checkpoint })
 
+function workingCopy(root, protectedPath) {
+  const request = (action, options = {}) => {
+    const response = invoke(root, action, 0, {
+      ...options,
+      ...(protectedPath ? { protectedPath } : {}),
+    })
+    if (protectedPath) assert.equal(response.protectedReads, 0)
+    if (response.error)
+      throw Object.assign(new Error(response.error.message), { refusal: response.error })
+    return response.result
+  }
+  const native = {
+    canonicalRoot: async () => request('canonical'),
+    identity: async () => {
+      const binding = request('identity')
+      return { remotes: [binding.remote], branch: binding.branch, attached: true }
+    },
+    binding: async () => {
+      const { remote, branch, nativeId } = request('binding')
+      return { remote, branch, nativeId }
+    },
+    reopen: async () => request('identity'),
+    recoveryPending: async () => request('pending'),
+    candidates: async () => request('candidates'),
+    authorize: async (_root, path) => request('authorize', { path }),
+    status: async (_root, paths) => request('status', { paths }),
+    mergeStatus: async () => request('merge-status').merge,
+    abortMerge: async (_root, identity, mergeId) => {
+      request('abort', { identity, mergeId })
+    },
+  }
+  const vault = { root, remote: 'fixture/vault', branch: 'main' }
+  return {
+    ...createManagedWorkingCopy(native, vault, 'offline-unused-token'),
+    ...createWorkingCopy(native, vault),
+  }
+}
+
 // A second executable process owns the actual flock leases, not a test double.
 async function hold(root, action, checkpoint) {
   const child = spawn(
     binary,
     [root, action, JSON.stringify({ mode: 'hold', occurrence: 1, ...checkpoint })],
-    { env, stdio: ['ignore', 'pipe', 'pipe'] },
+    { env: { ...env, DYLD_INSERT_LIBRARIES: readObserver }, stdio: ['ignore', 'pipe', 'pipe'] },
   )
   let stdout = '',
     stderr = ''
@@ -325,6 +369,17 @@ beforeAll(async () => {
   // /Users/Shared directory satisfies the coordinator's canonical no-follow root.
   base = await mkdtemp('/Users/Shared/holi-native-contract-')
   binary = join(base, 'contract')
+  readObserver = join(base, 'read-observer.dylib')
+  execFileSync('xcrun', [
+    'clang',
+    '-dynamiclib',
+    '-Wall',
+    '-Wextra',
+    '-Werror',
+    join(mobile, 'test/native-read-observer.c'),
+    '-o',
+    readObserver,
+  ])
   const native = join(mobile, 'App_Resources/iOS/src')
   const sources = [
     'HoliNativeGit',
@@ -509,7 +564,189 @@ test.skipIf(!enabled)(
   },
 )
 
-test.skipIf(!enabled).each(['missing', 'invalid', 'conflict', 'dirty', 'staged', 'protected'])(
+async function retainedFixture(name, variant) {
+  const { root } = await fixture(name)
+  const initial = git(root, 'rev-parse', 'HEAD')
+  const commit = async (parent, files, message) => {
+    git(root, 'reset', '--hard', parent)
+    for (const path of ['note.md', 'added.md', 'shape', 'clean.md', 'local.md', 'merged.md'])
+      await rm(join(root, path), { recursive: true, force: true })
+    for (const [path, bytes] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true })
+      await writeFile(join(root, path), bytes)
+    }
+    if (variant === 'text' && message === 'ours') await chmod(join(root, 'note.md'), 0o755)
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', message)
+    return git(root, 'rev-parse', 'HEAD')
+  }
+  const binary = variant === 'binary'
+  const baseFiles = {
+    'note.md': binary ? Buffer.from([0, 1, 2]) : 'base\n',
+    ...(variant.startsWith('directory-file') ? { 'shape/base.md': 'base shape\n' } : {}),
+    ...(variant === 'text' ? { 'merged.md': 'first\nsecond\nthird\n' } : {}),
+  }
+  const baseOid = await commit(initial, baseFiles, 'base')
+  const oursFiles = {
+    ...baseFiles,
+    'note.md': binary ? Buffer.from([0, 3, 2]) : 'ours\n',
+    'local.md': 'local\n',
+  }
+  const theirsFiles = {
+    ...baseFiles,
+    'note.md': binary ? Buffer.from([0, 4, 2]) : 'theirs\n',
+    'clean.md': 'incoming clean\n',
+  }
+  if (variant === 'text') {
+    oursFiles['merged.md'] = 'first\nsecond\nlocal\n'
+    theirsFiles['merged.md'] = 'incoming\nsecond\nthird\n'
+  }
+  if (variant === 'add-add') {
+    oursFiles['note.md'] = theirsFiles['note.md'] = baseFiles['note.md']
+    oursFiles['added.md'] = 'ours addition\n'
+    theirsFiles['added.md'] = 'theirs addition\n'
+  }
+  if (variant === 'modify-delete') delete theirsFiles['note.md']
+  if (variant === 'delete-modify') delete oursFiles['note.md']
+  if (variant.startsWith('directory-file')) {
+    oursFiles['note.md'] = theirsFiles['note.md'] = baseFiles['note.md']
+    const fileSide = variant === 'directory-file-ours' ? oursFiles : theirsFiles
+    const directorySide = fileSide === oursFiles ? theirsFiles : oursFiles
+    delete fileSide['shape/base.md']
+    fileSide.shape = 'file replaces directory\n'
+    directorySide['shape/base.md'] = 'directory edit\n'
+    directorySide['shape/added.md'] = 'directory addition\n'
+  }
+  const ours = await commit(baseOid, oursFiles, 'ours')
+  const theirs = await commit(baseOid, theirsFiles, 'theirs')
+  git(root, 'reset', '--hard', ours)
+  git(root, 'update-ref', 'refs/remotes/origin/main', theirs)
+  return { root, baseOid, ours, theirs, oursFiles }
+}
+
+test
+  .skipIf(!enabled)
+  .each([
+    'text',
+    'binary',
+    'add-add',
+    'modify-delete',
+    'delete-modify',
+    'directory-file-ours',
+    'directory-file-theirs',
+  ])('prepares %s conflicts without publishing or changing the checkout', async (variant) => {
+  const { root, baseOid, ours, theirs, oursFiles } = await retainedFixture(
+    `retained-${variant}`,
+    variant,
+  )
+  const indexBefore = await readFile(join(root, '.git/index'))
+  const statusBefore = git(root, 'status', '--porcelain=v1')
+  const prepared = invoke(root, 'prepare', 0, { metadata: mergeMetadata })
+  assert.equal(prepared.error, null)
+  const { plan, newIndex, changes } = prepared.result
+  assert.equal(plan.version, 2)
+  assert.equal(plan.kind, 'retained-conflict')
+  assert.equal(plan.outcome, 'retained-conflict')
+  assert.equal(plan.baseOid, baseOid)
+  assert.equal(plan.headOid, ours)
+  assert.equal(plan.targetOid, ours)
+  assert.equal(plan.incomingOid, theirs)
+  assert.equal(plan.stagedIndex, newIndex)
+  assert.ok(plan.conflicts.length > 0)
+  const stageTrees = { base: baseOid, ours, theirs }
+  const expectedStages = []
+  for (const conflict of plan.conflicts) {
+    assert.deepEqual(Object.keys(conflict).sort(), ['base', 'ours', 'theirs'])
+    for (const [side, entry] of Object.entries(conflict)) {
+      if (entry === null) continue
+      assert.equal(git(root, 'rev-parse', `${stageTrees[side]}:${entry.path}`), entry.oid)
+      expectedStages.push(
+        `${entry.mode.toString(8)} ${entry.oid} ${['base', 'ours', 'theirs'].indexOf(side) + 1}\t${entry.path}`,
+      )
+    }
+  }
+  const indexPath = join(base, `retained-${variant}.index`)
+  await writeFile(indexPath, Buffer.from(newIndex, 'base64'))
+  const staged = execFileSync('git', ['-C', root, 'ls-files', '--stage'], {
+    env: { ...env, GIT_INDEX_FILE: indexPath },
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+  const stageZero = Object.entries(plan.cleanEntries).map(
+    ([path, entry]) => `${entry.mode.toString(8)} ${entry.oid} 0\t${path}`,
+  )
+  assert.deepEqual(staged.sort(), [...stageZero, ...expectedStages].sort())
+  const oracleIndex = join(base, `oracle-${variant}.index`)
+  const oracleEnv = { ...env, GIT_INDEX_FILE: oracleIndex }
+  execFileSync('git', ['-C', root, 'read-tree', '-i', '-m', baseOid, ours, theirs], {
+    env: oracleEnv,
+  })
+  const oracleStages = execFileSync('git', ['-C', root, 'ls-files', '--stage'], {
+    env: oracleEnv,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+  const entries = (lines) =>
+    [
+      ...new Set(
+        lines
+          .filter((line) => !line.endsWith('\tmerged.md'))
+          .map((line) => line.replace(/ [0-3]\t/, '\t')),
+      ),
+    ].sort()
+  assert.deepEqual(entries(staged), entries(oracleStages))
+  assert.equal(plan.newEntries['clean.md'].oid, git(root, 'rev-parse', `${theirs}:clean.md`))
+  assert.equal(plan.newEntries['local.md'].oid, git(root, 'rev-parse', `${ours}:local.md`))
+  for (const [path, bytes] of Object.entries(oursFiles)) {
+    if (path !== 'merged.md')
+      assert.equal(plan.newEntries[path].oid, git(root, 'rev-parse', `${ours}:${path}`))
+    assert.deepEqual(await readFile(join(root, path)), Buffer.from(bytes))
+  }
+  if (variant === 'text') {
+    assert.equal(plan.newEntries['merged.md'].oid, plan.cleanEntries['merged.md'].oid)
+    assert.equal(
+      git(root, 'cat-file', 'blob', plan.newEntries['merged.md'].oid),
+      'incoming\nsecond\nlocal',
+    )
+  }
+  if (variant === 'delete-modify') assert.equal(plan.newEntries['note.md'], undefined)
+  if (variant === 'directory-file-ours') assert.equal(plan.newEntries['shape/added.md'], undefined)
+  assert.ok(changes.some((change) => change.path === 'clean.md'))
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  assert.equal(git(root, 'rev-parse', 'refs/remotes/origin/main'), theirs)
+  assert.equal(git(root, 'status', '--porcelain=v1'), statusBefore)
+  assert.deepEqual(await readFile(join(root, '.git/index')), indexBefore)
+  assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+  const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+  assert.equal(retained.error, null)
+  assert.equal(retained.result.outcome, 'retained-conflict')
+  const mergeId = retained.result.mergeId
+  assert.deepEqual(invoke(root, 'merge-status').result.merge, {
+    id: mergeId,
+    headOID: ours,
+    incomingOID: theirs,
+    baseOID: baseOid,
+  })
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  assert.deepEqual(git(root, 'ls-files', '--unmerged').split('\n').sort(), expectedStages.sort())
+  assert.equal(await readFile(join(root, 'clean.md'), 'utf8'), 'incoming clean\n')
+  assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+  assert.notEqual(invoke(root, 'tree').error, null)
+  assert.notEqual(invoke(root, 'commit').error, null)
+  assert.equal(invoke(root, 'abort', 0, { mergeId }).error, null)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  assert.deepEqual(await readFile(join(root, '.git/index')), indexBefore)
+  for (const [path, bytes] of Object.entries(oursFiles))
+    assert.deepEqual(await readFile(join(root, path)), Buffer.from(bytes))
+  await absent(join(root, 'clean.md'))
+  assert.equal(invoke(root, 'merge-status').result.merge, null)
+  assert.equal(invoke(root, 'abort', 0, { mergeId }).error, null)
+  await reclaimed(root)
+})
+
+test.skipIf(!enabled).each(['missing', 'invalid', 'dirty', 'staged', 'protected'])(
   'divergent %s refusal preserves the checkout',
   async (kind) => {
     const { root, local } = await divergedFixture(
@@ -601,7 +838,7 @@ test.skipIf(!enabled)('divergent recovery refuses to replace newer edits', async
 })
 
 test.skipIf(!enabled)(
-  'rename/rename divergence refuses instead of duplicating a document',
+  'rename/rename divergence retains ours instead of duplicating a document',
   async () => {
     const { root, local } = await divergedFixture('merge-rename-conflict', {}, {})
     const ancestor = git(root, 'rev-parse', local + '^')
@@ -621,12 +858,14 @@ test.skipIf(!enabled)(
     git(root, 'reset', '--hard', ours)
     git(root, 'update-ref', 'refs/remotes/origin/main', theirs)
     const result = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
-    assert.equal(result.result, null)
-    assert.notEqual(result.error, null)
+    assert.equal(result.error, null)
+    assert.equal(result.result.outcome, 'retained-conflict')
     assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
-    assert.equal(git(root, 'status', '--porcelain'), '')
+    assert.notEqual(git(root, 'ls-files', '--unmerged'), '')
     assert.equal(await readFile(join(root, 'ours.md'), 'utf8'), 'first\nsecond\nthird\n')
     await assert.rejects(lstat(join(root, 'theirs.md')), { code: 'ENOENT' })
+    assert.equal(invoke(root, 'abort', 0, { mergeId: result.result.mergeId }).error, null)
+    assert.equal(git(root, 'status', '--porcelain'), '')
   },
 )
 
@@ -1221,5 +1460,311 @@ test.skipIf(!enabled).each([
     await checkout(root, tip, 'new\n')
     await reclaimed(root)
     await nextIntegration(root, tip)
+  },
+)
+
+test.skipIf(!enabled)(
+  'settled recovery preserves later edits and abort preserves unrelated working and staged changes',
+  async () => {
+    const { root, ours } = await retainedFixture('retained-later-edits', 'text')
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const mergeId = retained.result.mergeId
+    await writeFile(join(root, 'local.md'), 'newer local edit\n')
+    await writeFile(join(root, 'unrelated.md'), 'newer staged addition\n')
+    git(root, 'add', 'unrelated.md')
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(await readFile(join(root, 'local.md'), 'utf8'), 'newer local edit\n')
+    assert.equal(invoke(root, 'abort', 0, { mergeId }).error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.equal(await readFile(join(root, 'local.md'), 'utf8'), 'newer local edit\n')
+    assert.equal(git(root, 'show', ':unrelated.md'), 'newer staged addition')
+    assert.equal(git(root, 'ls-files', '--unmerged'), '')
+    await absent(join(root, 'clean.md'))
+    await reclaimed(root)
+  },
+)
+
+test
+  .skipIf(!enabled)
+  .each([
+    'bytes',
+    'mode',
+    'permissions',
+    'inode',
+    'conflict',
+    'index',
+    'index-inode',
+    'lock',
+    'identity',
+    'merge-id',
+  ])('abort refuses overlapping or foreign %s without blocking settled storage', async (kind) => {
+  const { root, ours } = await retainedFixture('retained-refusal-' + kind, 'text')
+  const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+  assert.equal(retained.error, null)
+  let mergeId = retained.result.mergeId
+  if (kind === 'bytes') await writeFile(join(root, 'clean.md'), 'newer clean content\n')
+  if (kind === 'mode') await chmod(join(root, 'clean.md'), 0o755)
+  if (kind === 'permissions') await chmod(join(root, 'clean.md'), 0o600)
+  if (kind === 'inode') {
+    const bytes = await readFile(join(root, 'clean.md'))
+    await rename(join(root, 'clean.md'), join(root, 'previous-clean.md'))
+    await writeFile(join(root, 'clean.md'), bytes)
+  }
+  if (kind === 'conflict') await writeFile(join(root, 'note.md'), 'newer conflict edit\n')
+  if (kind === 'index') {
+    await writeFile(join(root, 'clean.md'), 'new index\n')
+    git(root, 'add', 'clean.md')
+  }
+  if (kind === 'index-inode') {
+    const bytes = await readFile(join(root, '.git/index'))
+    await rename(join(root, '.git/index'), join(root, '.git/previous-index'))
+    await writeFile(join(root, '.git/index'), bytes)
+  }
+  if (kind === 'lock') await writeFile(join(root, '.git/index.lock'), 'foreign lock\n')
+  if (kind === 'merge-id') mergeId = '00000000-0000-4000-8000-000000000000'
+  const identity = invoke(root, 'identity').result
+  const options = {
+    mergeId,
+    ...(kind === 'identity' ? { identity: { ...identity, nativeId: 'stale' } } : {}),
+  }
+  const index = await readFile(join(root, '.git/index'))
+  const clean = await readFile(join(root, 'clean.md'))
+  const refused = invoke(root, 'abort', 0, options)
+  assert.notEqual(refused.error, null)
+  assert.equal(refused.error.recoveryNeeded, false)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  assert.deepEqual(await readFile(join(root, '.git/index')), index)
+  assert.deepEqual(await readFile(join(root, 'clean.md')), clean)
+  assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+  assert.equal(invoke(root, 'recover').error, null)
+})
+
+test.skipIf(!enabled)(
+  'ordinary publication remains held after external staging clears all conflict stages',
+  async () => {
+    const { root, ours } = await retainedFixture('retained-external-resolution', 'text')
+    assert.equal(invoke(root, 'integrate', 0, { metadata: mergeMetadata }).error, null)
+    git(root, 'add', '-A')
+    assert.equal(git(root, 'ls-files', '--unmerged'), '')
+    assert.notEqual(invoke(root, 'tree').error, null)
+    assert.notEqual(invoke(root, 'commit').error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.notEqual(invoke(root, 'merge-status').result.merge, null)
+  },
+)
+
+test
+  .skipIf(!enabled)
+  .each(['new-consumed', 'abort-index-displaced', 'abort-index-published', 'aborted'])(
+  'cold abort replay after %s restores the premerge state',
+  async (phase) => {
+    const { root, ours } = await retainedFixture('retained-abort-recover-' + phase, 'text')
+    const before = await readFile(join(root, '.git/index'))
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    invoke(root, 'abort', 86, {
+      mergeId: retained.result.mergeId,
+      mode: 'interrupt',
+      occurrence: 1,
+      phase,
+    })
+    assert.deepEqual(invoke(root, 'pending'), { error: null, result: true })
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.deepEqual(await readFile(join(root, '.git/index')), before)
+    assert.equal(invoke(root, 'merge-status').result.merge, null)
+    await absent(join(root, 'clean.md'))
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['staged', 'file-new-consumed', 'metadata-published', 'settling'])(
+  'cold retained publication after %s keeps staged evidence without advancing head',
+  async (phase) => {
+    const { root, ours, theirs, baseOid } = await retainedFixture(
+      'retained-publication-' + phase,
+      'text',
+    )
+    const before = await readFile(join(root, '.git/index'))
+    invoke(root, 'integrate', 86, {
+      metadata: mergeMetadata,
+      phase,
+      mode: 'interrupt',
+      occurrence: 1,
+    })
+    assert.deepEqual(invoke(root, 'pending'), { error: null, result: true })
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+    const merge = invoke(root, 'merge-status').result.merge
+    assert.equal(merge.headOID, ours)
+    assert.equal(merge.incomingOID, theirs)
+    assert.equal(merge.baseOID, baseOid)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.notEqual(git(root, 'ls-files', '--unmerged'), '')
+    assert.equal(await readFile(join(root, 'clean.md'), 'utf8'), 'incoming clean\n')
+    assert.equal(invoke(root, 'abort', 0, { mergeId: merge.id }).error, null)
+    assert.deepEqual(await readFile(join(root, '.git/index')), before)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each([false, true])(
+  'abort restores an absent premerge index while preserving newer staging: %s',
+  async (newer) => {
+    const { root, baseOid } = await retainedFixture(
+      'retained-absent-index-' + newer,
+      'delete-modify',
+    )
+    const tree = gitInput(root, '', 'mktree')
+    const ours = gitInput(root, 'ours deletes all files\n', 'commit-tree', tree, '-p', baseOid)
+    git(root, 'reset', '--hard', ours)
+    await rm(join(root, '.git/index'))
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    if (newer) {
+      await writeFile(join(root, 'unrelated.md'), 'newer staged addition\n')
+      git(root, 'add', 'unrelated.md')
+    }
+    assert.equal(invoke(root, 'abort', 0, { mergeId: retained.result.mergeId }).error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    if (newer) assert.equal(git(root, 'show', ':unrelated.md'), 'newer staged addition')
+    else await absent(join(root, '.git/index'))
+    await absent(join(root, 'clean.md'))
+    assert.equal(invoke(root, 'merge-status').result.merge, null)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'managed abort refuses an unknown protected transaction child without reading it or changing settled state',
+  async () => {
+    const { root } = await retainedFixture('retained-unknown-child', 'text')
+    const beforeIndex = await readFile(join(root, '.git/index'))
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const observed = invoke(root, 'binding', 0, {
+      protectedPath: join(root, '.git/holi-managed.json'),
+    })
+    assert.equal(observed.error, null)
+    assert.ok(observed.protectedReads > 0)
+    const transactions = (await readdir(join(root, '.git/holi-integration'))).filter((name) =>
+      name.startsWith('txn-'),
+    )
+    assert.equal(transactions.length, 1)
+    const protectedPath = join(root, '.git/holi-integration', transactions[0], 'secret.local.md')
+    await writeFile(protectedPath, 'private bytes must not enter a snapshot\n')
+    const before = await userState(root)
+    const retainedEvidence = await evidence(root)
+    const copy = workingCopy(root, protectedPath)
+    await assert.rejects(
+      copy.abortMerge(retained.result.mergeId),
+      (error) => error.refusal?.recoveryNeeded === false,
+    )
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), retainedEvidence)
+    assert.deepEqual(invoke(root, 'pending'), { error: null, result: false })
+    await rm(protectedPath)
+    await workingCopy(root).abortMerge(retained.result.mergeId)
+    assert.deepEqual(await readFile(join(root, '.git/index')), beforeIndex)
+    await absent(join(root, 'clean.md'))
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['directory-file-ours', 'directory-file-theirs'])(
+  'working-copy status reports real %s conflict stages and rejects unsafe ancestor aliases',
+  async (variant) => {
+    const { root } = await retainedFixture('retained-public-status-' + variant, variant)
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const copy = workingCopy(root)
+    const status = await copy.status()
+    assert.equal(status.merge.id, retained.result.mergeId)
+    const conflicts = [
+      ...new Set(
+        git(root, 'ls-files', '--unmerged')
+          .split('\n')
+          .map((line) => line.split('\t')[1]),
+      ),
+    ]
+    for (const path of conflicts) {
+      if (mobileGitPathPolicy(path) !== 1) continue
+      assert.ok(
+        status.changes.some((change) => change.path === path && change.conflict && change.staged),
+        path,
+      )
+    }
+    if (variant === 'directory-file-ours') {
+      assert.ok(status.changes.some((change) => change.path === 'shape/added.md' && change.staged))
+      const outside = join(base, 'status-outside')
+      await mkdir(outside, { recursive: true })
+      await writeFile(join(outside, 'added.md'), 'outside private bytes\n')
+      await rename(join(root, 'shape'), join(root, 'original-shape'))
+      await symlink(outside, join(root, 'shape'))
+      const aliased = await copy.status()
+      assert.ok(!aliased.changes.some((change) => change.path.startsWith('shape/')))
+      await rm(join(root, 'shape'))
+      await rename(join(root, 'original-shape'), join(root, 'shape'))
+    }
+    await copy.abortMerge(retained.result.mergeId)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['HEAD.lock', 'refs/heads/main.lock'])(
+  'cold abort replay preserves foreign %s and all recovery evidence until safe retry',
+  async (path) => {
+    const { root, ours } = await retainedFixture('retained-cold-lock-' + basename(path), 'text')
+    const index = await readFile(join(root, '.git/index'))
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    invoke(root, 'abort', 86, {
+      mergeId: retained.result.mergeId,
+      mode: 'interrupt',
+      occurrence: 1,
+      phase: 'aborting',
+    })
+    const lock = join(root, '.git', path)
+    await writeFile(lock, 'foreign writer lock\n')
+    const before = await userState(root)
+    const retainedEvidence = await evidence(root)
+    const refused = invoke(root, 'recover')
+    assert.notEqual(refused.error, null)
+    assert.equal(refused.result, false)
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), retainedEvidence)
+    assert.equal(await readFile(lock, 'utf8'), 'foreign writer lock\n')
+    await rm(lock)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.deepEqual(await readFile(join(root, '.git/index')), index)
+    await absent(join(root, 'clean.md'))
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'abort holds witnessed head and branch locks across inverse working and index publication',
+  async () => {
+    const { root } = await retainedFixture('retained-abort-exclusion', 'text')
+    const retained = invoke(root, 'integrate', 0, { metadata: mergeMetadata })
+    assert.equal(retained.error, null)
+    const owner = await hold(root, 'abort', {
+      mergeId: retained.result.mergeId,
+      phase: 'abort-index-displaced',
+    })
+    try {
+      for (const path of ['HEAD.lock', 'refs/heads/main.lock', 'index.lock']) {
+        await assert.rejects(
+          writeFile(join(root, '.git', path), 'competing lock\n', { flag: 'wx' }),
+          { code: 'EEXIST' },
+        )
+      }
+    } finally {
+      await owner.stop()
+    }
+    assert.equal(invoke(root, 'recover').error, null)
+    await reclaimed(root)
   },
 )
