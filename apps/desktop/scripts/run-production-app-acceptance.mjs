@@ -268,7 +268,8 @@ export async function runProductionAppAcceptance({
   try {
     runSignal.throwIfAborted()
     await mkdir(dirname(destination), { recursive: true })
-    await mkdir(destination, { recursive: false })
+    if (!(process.platform === 'linux' && process.env.HOLI_LINUX_EVIDENCE_PREPARED === '1'))
+      await mkdir(destination, { recursive: false })
     evidenceCreated = true
     runtime = await mkdtemp(join(tmpdir(), 'holi-production-acceptance-'))
     await mkdir(join(runtime, 'fixture'))

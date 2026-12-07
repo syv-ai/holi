@@ -1,4 +1,4 @@
-import { access, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -24,7 +24,15 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
   const runtime = await mkdtemp(join(tmpdir(), 'holi-linux-acceptance-'))
   let primary
   let result
+  let evidenceOwned = false
+  let drained = false
+  let removed = false
   try {
+    await mkdir(dirname(resolve(evidence)), { recursive: true })
+    await mkdir(resolve(evidence), { recursive: false })
+    evidenceOwned = true
+    const workerTemp = join(runtime, 'worker')
+    await mkdir(workerTemp)
     const policy = join(runtime, 'linux-policy')
     await owned.run(
       'cc',
@@ -66,6 +74,8 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
           ...process.env,
           HOLI_LINUX_WORKER: '1',
           HOLI_LINUX_POLICY: policy,
+          HOLI_LINUX_EVIDENCE_PREPARED: '1',
+          TMPDIR: workerTemp,
           DISPLAY: display.name,
           XAUTHORITY: display.auth,
         },
@@ -74,6 +84,8 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
         outputLimit: 65536,
         failOnOutputLimit: true,
         label: 'contained Linux acceptance',
+        stopGraceMs: 10000,
+        killGraceMs: 5000,
       },
     )
     result = JSON.parse(await readFile(join(evidence, 'receipt.json'), 'utf8'))
@@ -83,13 +95,53 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
     primary = error
   } finally {
     try {
-      await owned.stopAll()
+      await owned.stopAll(10000, 5000)
       if (owned.size !== 0) throw new Error('Linux worker resources remain')
+      drained = true
       await rm(runtime, { recursive: true, force: false })
+      await access(runtime).then(
+        () => {
+          throw new Error('Linux worker runtime remains')
+        },
+        (error) => {
+          if (error.code !== 'ENOENT') throw error
+        },
+      )
+      removed = true
     } catch (error) {
       if (primary)
         primary = new AggregateError([primary, error], 'Linux acceptance and cleanup failed')
       else primary = error
+    }
+  }
+  if (evidenceOwned) {
+    const receiptPath = join(evidence, 'receipt.json')
+    try {
+      result ??= await readFile(receiptPath, 'utf8').then(JSON.parse, (error) => {
+        if (error.code !== 'ENOENT') throw error
+        return { schema: 1, status: 'failed' }
+      })
+      result.workerCleanup = {
+        confirmed: drained,
+        runtimeRemoved: removed,
+        remainingPids: owned.remainingPids,
+        ...(removed ? {} : { runtime }),
+      }
+      if (primary) {
+        result.status = 'failed'
+        result.error ??= primary.message
+      }
+      if (!result.cleanup)
+        result.cleanup = {
+          confirmed: drained,
+          runtimeRemoved: removed,
+          status: drained && removed ? 'passed' : 'failed',
+        }
+      await writeFile(receiptPath, JSON.stringify(result, null, 2) + '\n')
+    } catch (error) {
+      primary = primary
+        ? new AggregateError([primary, error], 'Linux acceptance receipt failed')
+        : error
     }
   }
   if (primary) throw primary

@@ -50,7 +50,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
       - name: Verify native containment outcomes
-        run: node --test apps/desktop/scripts/production-app-linux-policy.test.mjs
+        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs
       - name: Run contained production application
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
       - uses: actions/upload-artifact@v6
