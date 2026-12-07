@@ -52,8 +52,8 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     // the app runs. Static paths every session needs ride in the settings
     // `env` block, the one channel that reaches a background session.
     configure: async ({ remote, root }) => {
-      if (resolveBin() === null) return null
       return resolveVaultAgentConfig({
+        trustWorkspace: resolveBin() !== null,
         userDataDir: deps.userData,
         remote,
         root,
