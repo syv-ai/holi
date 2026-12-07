@@ -3,6 +3,10 @@ import { runLocalNativeAcceptance } from './mdx-local-native-smoke.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { runExecutionNativeAcceptance } from './mdx-execution-native-smoke.mjs'
+import {
+  seedMdxNavigationFixture,
+  runNavigationNativeAcceptance,
+} from './mdx-navigation-native-smoke.mjs'
 import { runEditorNativeAcceptance } from './mdx-editor-native-smoke.mjs'
 import { seedMdxExecutionFixture } from './mdx-execution-native-fixture.mjs'
 import { spawnSync } from 'node:child_process'
@@ -46,13 +50,16 @@ const buildOnly = process.argv[2] === '--build-only'
 const artifactsOnly = process.argv[2] === '--artifacts-only'
 const executionOnly = process.argv[2] === '--execution-only'
 const editorOnly = process.argv[2] === '--editor-only'
-const mode = executionOnly
-  ? 'execution'
-  : artifactsOnly
-    ? 'artifacts'
-    : editorOnly
-      ? 'editor'
-      : 'external'
+const navigationOnly = process.argv[2] === '--navigation-only'
+const mode = navigationOnly
+  ? 'navigation'
+  : executionOnly
+    ? 'execution'
+    : artifactsOnly
+      ? 'artifacts'
+      : editorOnly
+        ? 'editor'
+        : 'external'
 const fixtureSha = process.env.HOLI_MDX_SMOKE_FIXTURE_SHA
 const recordVideo = process.env.HOLI_MDX_SMOKE_VIDEO === '1'
 if (!buildOnly && mode === 'external') {
@@ -68,17 +75,19 @@ if (!buildOnly) {
   )
 }
 const evidenceArgument =
-  process.argv[buildOnly || artifactsOnly || executionOnly || editorOnly ? 3 : 2]
+  process.argv[buildOnly || artifactsOnly || executionOnly || editorOnly || navigationOnly ? 3 : 2]
 const evidence = evidenceArgument
   ? resolve(evidenceArgument)
   : await mkdtemp(
       join(
         tmpdir(),
-        executionOnly
-          ? 'holi-970-evidence-'
-          : artifactsOnly
-            ? 'holi-783-evidence-'
-            : 'holi-665-evidence-',
+        navigationOnly
+          ? 'holi-972-evidence-'
+          : executionOnly
+            ? 'holi-970-evidence-'
+            : artifactsOnly
+              ? 'holi-783-evidence-'
+              : 'holi-665-evidence-',
       ),
     )
 await mkdir(evidence, { recursive: true })
@@ -97,6 +106,7 @@ let outcome = 'failed'
 let nativeScenarios = null
 let artifactScenarios = null
 let executionScenarios = null
+let navigationScenarios = null
 let executionSource = null
 let packageIdentity = null
 let runtime = null
@@ -170,6 +180,7 @@ try {
   await mkdir(childEnv.TMPDIR)
   await mkdir(join(appDir, 'renderer'), { recursive: true })
   if (executionOnly || editorOnly) executionSource = await seedMdxExecutionFixture(vault)
+  if (navigationOnly) executionSource = await seedMdxNavigationFixture(vault)
   await writeFile(join(vault, 'notes', 'fixture.mdx'), executionSource ?? '# fixture\n')
 
   await build({
@@ -221,11 +232,16 @@ try {
     `const { contextBridge, ipcRenderer } = require('electron');
     const resourceEvents = ${JSON.stringify(MDX_RESOURCE_EVENTS)};
     const subscribers = new Set();
+    const openSubscribers = new Set();
+    ipcRenderer.on('vault:open', (_event, message) => {
+      for (const cb of openSubscribers) cb(message);
+    });
     ipcRenderer.on('plugin:' + resourceEvents, (_event, message) => {
       for (const cb of subscribers) cb(message);
     });
     let denialReceipt = null;
     contextBridge.exposeInMainWorld('holi', {
+      vault: { onOpen: (cb) => { openSubscribers.add(cb); return () => { openSubscribers.delete(cb); }; } },
       trpc: async (op) => {
         const isDenial = op?.path === 'mdxTrust.rejectExternalResource';
         if (isDenial) denialReceipt = null;
@@ -242,7 +258,7 @@ try {
     contextBridge.exposeInMainWorld('holiSmoke', {
       denialReceipt: () => denialReceipt,
       call: (channel, input) => {
-        if (!['smoke:router-races', 'smoke:status', 'smoke:scenarios', 'smoke:other-document', 'smoke:hold-compiler', 'smoke:guest-healthy', 'smoke:public-guest-policy', 'smoke:arm-stream', 'smoke:stream-status', 'smoke:start-error-page-race', 'smoke:error-page-result', 'smoke:execution', 'smoke:subframe'].includes(channel))
+        if (!['smoke:router-races', 'smoke:status', 'smoke:scenarios', 'smoke:other-document', 'smoke:hold-compiler', 'smoke:guest-healthy', 'smoke:public-guest-policy', 'smoke:arm-stream', 'smoke:stream-status', 'smoke:start-error-page-race', 'smoke:error-page-result', 'smoke:execution', 'smoke:subframe', 'smoke:navigation'].includes(channel))
           return Promise.reject(Error('Denied fixture operation'));
         return ipcRenderer.invoke(channel, input);
       },
@@ -394,8 +410,12 @@ async function runNative(electron, artifact) {
   await evaluate(`localStorage.setItem('holi-native-default-credential-507', 'synthetic-only')`)
   checks.push('isolated profile and vault', 'production renderer has no privileged globals')
 
-  if (editorOnly) {
-    nativeScenarios = await runEditorNativeAcceptance(page, {
+  if (editorOnly || navigationOnly) {
+    const acceptance = navigationOnly ? runNavigationNativeAcceptance : runEditorNativeAcceptance
+    nativeScenarios = await acceptance(page, {
+      vault,
+      source: executionSource,
+      report: (navigationScenarios = navigationOnly ? {} : null),
       isolation,
       checks,
       ui,
@@ -600,20 +620,31 @@ async function finalize() {
     join(evidence, 'result.json'),
     JSON.stringify(
       {
-        issue: editorOnly ? 971 : executionOnly ? 970 : artifactsOnly ? 783 : 666,
+        issue: navigationOnly
+          ? 972
+          : editorOnly
+            ? 971
+            : executionOnly
+              ? 970
+              : artifactsOnly
+                ? 783
+                : 666,
         source,
-        scope: editorOnly
-          ? 'packaged production FileView with isolated offline preview and independent source recovery'
-          : executionOnly
-            ? 'packaged local MDX graph execution in a native child view'
-            : artifactsOnly
-              ? 'inert local artifacts; no preview execution or external data acceptance'
-              : 'nested diagnostics, scoped resource consent and native egress acceptance',
+        scope: navigationOnly
+          ? 'unsigned packaged production FileView and native MDX navigation; Markdown delivery receipt only, not rich Markdown rendering; OS opener injected without network'
+          : editorOnly
+            ? 'packaged production FileView with isolated offline preview and independent source recovery'
+            : executionOnly
+              ? 'packaged local MDX graph execution in a native child view'
+              : artifactsOnly
+                ? 'inert local artifacts; no preview execution or external data acceptance'
+                : 'nested diagnostics, scoped resource consent and native egress acceptance',
         outcome,
         checks: { passed: checks.length, names: checks },
         nativeScenarios,
         artifactScenarios,
         executionScenarios,
+        navigationScenarios,
         ...(mode === 'external'
           ? {
               external: { ...external, fixtureSha: fixtureSha ?? null },
