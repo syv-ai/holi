@@ -1,5 +1,5 @@
 import { Provider, createStore } from 'jotai'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { EditorView } from '@codemirror/view'
 import { forEachDiagnostic } from '@codemirror/lint'
@@ -8,6 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { FileView } from '@/features/files/file-view'
 import { activeRemoteAtom, openedRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { sessionAtom } from '@/state/session'
+import { pendingHeadingAtom } from '@/state/open-document'
 import { colorSchemeAtom } from '@/state/color-scheme'
 import '../src/renderer/src/index.css'
 
@@ -39,11 +40,32 @@ window.addEventListener('error', (event) => {
 window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)))
 
 function Fixture() {
+  const [currentPath, setCurrentPath] = useState(path)
+  useEffect(() => {
+    return window.holi.vault.onOpen((request) => {
+      if (request.remote !== remote || !request.path.endsWith('.mdx')) return
+      store.set(
+        pendingHeadingAtom,
+        request.heading === undefined
+          ? null
+          : {
+              path: request.path,
+              heading: request.heading,
+            },
+      )
+      setCurrentPath(request.path)
+    })
+  }, [])
   useEffect(() => {
     Object.assign(window, {
       __mdxSmoke: {
         errors,
         layoutNotifications,
+        path: currentPath,
+        open(nextPath: string) {
+          store.set(pendingHeadingAtom, null)
+          setCurrentPath(nextPath)
+        },
         editor() {
           const element = document.querySelector('.cm-editor') as HTMLElement | null
           const view = element ? EditorView.findFromDOM(element) : null
@@ -80,12 +102,11 @@ function Fixture() {
         },
       },
     })
-  }, [])
+  }, [currentPath])
   return (
     <Provider store={store}>
-      {/* FileView's Find bar uses the same tooltip context as the app shell. */}
       <TooltipProvider>
-        <FileView path={path} visible focused />
+        <FileView key={currentPath} path={currentPath} visible focused />
       </TooltipProvider>
     </Provider>
   )
@@ -96,6 +117,8 @@ createRoot(document.getElementById('root')!).render(<Fixture />)
 declare global {
   interface Window {
     __mdxSmoke: {
+      path: string
+      open(path: string): void
       errors: string[]
       layoutNotifications: string[]
       editor(): EditorView
