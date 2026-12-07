@@ -32,6 +32,12 @@ export async function runExecutionNativeAcceptance(
   const foreign = (channel, operation) =>
     page.evaluate(`window.holiSmoke.call(${JSON.stringify(channel)}, ${JSON.stringify(operation)})`)
   const call = (name, input, type) => client.call(name, input, type)
+  let epoch = 0
+  let revision = 0
+  let theme = 'light'
+  const intent = (reference, bounds) => ({ ...reference, revision: ++revision, bounds, theme })
+  const present = (reference, bounds) => call('presentExecution', intent(reference, bounds))
+  const executionState = (reference) => call('executionState', reference, 'query')
   const status = () => call('status', { remote }, 'query')
   const acquire = async () => {
     const { context } = await status()
@@ -50,10 +56,13 @@ export async function runExecutionNativeAcceptance(
     return { ...lease, ...artifact }
   }
   const mounted = async (artifact, actual = bounds) => {
-    const reference = {
-      ...artifact,
-      ...(await call('createExecution', { ...artifact, bounds: actual })),
-    }
+    const reference = { ...artifact, epoch: ++epoch }
+    assert.deepEqual(await present(reference, actual), { kind: 'loading' })
+    await ui.waitFor(async () => {
+      const state = await executionState(reference)
+      assert.notEqual(state.kind, 'error', 'Native execution failed to mount')
+      return state.kind === 'ready'
+    }, 'native execution is ready')
     const guest = await probe('current')
     assert.deepEqual(guest.bounds, actual)
     const state = await ui.waitFor(async () => {
@@ -68,21 +77,24 @@ export async function runExecutionNativeAcceptance(
     assert.deepEqual(await probe('storage', guest), empty)
     return { reference, guest, artifact }
   }
-  const denyPlacement = (reference) =>
-    client.refuse(
-      client.rpc(client.wire('placeExecution', { ...reference, bounds })),
-      'Retired execution reference could place a native view',
-      stale,
-    )
   const denyCreation = (artifact) =>
     client.refuse(
-      client.rpc(client.wire('createExecution', { ...artifact, bounds })),
+      client.rpc(client.wire('presentExecution', intent({ ...artifact, epoch: ++epoch }, bounds))),
       'Retired artifact could create a native view',
       stale,
     )
-  const dead = async ({ guest, reference }, name) => {
+  const dead = async ({ guest, reference }, name, state) => {
     await ui.waitFor(() => probe('closed', guest), `${name} WebContents destruction and detach`)
-    await denyPlacement(reference)
+    if (state) {
+      assert.equal((await executionState(reference)).kind, state)
+      assert.equal((await present(reference, bounds)).kind, state)
+    } else {
+      await client.refuse(
+        client.rpc(client.wire('presentExecution', intent(reference, bounds))),
+        'Retired execution reference could place a native view',
+        stale,
+      )
+    }
     checks.push(`${name} destroys the native guest and refuses stale placement`)
   }
   const install = async () => mounted(await publish(await acquire(), 1))
@@ -94,13 +106,15 @@ export async function runExecutionNativeAcceptance(
     stale,
   )
   await approve()
-  await probe('theme', { theme: 'light' })
   let lease = await acquire()
   const artifact = await publish(lease, 1)
   report.document = { path, sha256: createHash('sha256').update(source).digest('hex') }
   for (const channel of ['smoke:other-document', 'smoke:subframe']) {
     await client.refuse(
-      foreign(channel, client.wire('createExecution', { ...artifact, bounds })),
+      foreign(
+        channel,
+        client.wire('presentExecution', intent({ ...artifact, epoch: ++epoch }, bounds)),
+      ),
       'Production IPC admitted a foreign window or subframe',
       unauthorized,
     )
@@ -111,26 +125,27 @@ export async function runExecutionNativeAcceptance(
   )
   let first = await mounted(artifact)
   for (const channel of ['smoke:other-document', 'smoke:subframe']) {
-    for (const [operation, input] of [
-      ['placeExecution', { ...first.reference, bounds: moved }],
-      ['releaseExecution', first.reference],
+    for (const [operation, input, type] of [
+      ['presentExecution', intent(first.reference, moved)],
+      ['presentExecution', intent(first.reference, null)],
+      ['executionState', first.reference, 'query'],
     ]) {
       await client.refuse(
-        foreign(channel, client.wire(operation, input)),
+        foreign(channel, client.wire(operation, input, type)),
         `Foreign ${operation} was admitted`,
         unauthorized,
       )
       assert.deepEqual(
         await probe('current'),
         { id: first.guest.id, bounds },
-        `${channel} ${operation} retired the authorized presentation`,
+        `${channel} ${operation} disturbed the authorized presentation`,
       )
     }
   }
   assert.deepEqual(await probe('current'), { id: first.guest.id, bounds })
-  await call('placeExecution', { ...first.reference, bounds: moved })
+  await present(first.reference, moved)
   assert.deepEqual(await probe('current'), { id: first.guest.id, bounds: moved })
-  await call('placeExecution', { ...first.reference, bounds })
+  await present(first.reference, bounds)
   checks.push(
     'production IPC mounts and places the packaged MDX/JSX/JS graph with importer-scoped dependencies',
   )
@@ -148,8 +163,8 @@ export async function runExecutionNativeAcceptance(
 
   const replaced = await mounted(artifact)
   assert(await probe('reused-session', { ...replaced.guest, priorId: first.guest.id }))
-  await dead(first, 'replacement presentation')
-  await call('releaseExecution', first.reference)
+  await dead(first, 'replacement presentation', 'idle')
+  assert.deepEqual(await present(first.reference, null), { kind: 'idle' })
   assert.deepEqual(await probe('current'), replaced.guest, 'Stale release affected the replacement')
   first = replaced
   checks.push(
@@ -191,7 +206,8 @@ export async function runExecutionNativeAcceptance(
     await frame(null, first.guest)
   }
   await page.evaluate("window.__mdxSmoke.theme('dark')")
-  await probe('theme', { theme: 'dark' })
+  theme = 'dark'
+  await present(first.reference, bounds)
   await ui.waitFor(
     async () => (await probe('state', first.guest)).theme === 'dark',
     'native dark appearance',
@@ -199,9 +215,9 @@ export async function runExecutionNativeAcceptance(
   assert.equal((await probe('state', first.guest)).counter, 'Count: 1')
   await frame('execution-dark.png', first.guest, [23, 35, 57])
   await ui.delay(500)
-  await call('releaseExecution', first.reference)
+  assert.deepEqual(await present(first.reference, null), { kind: 'idle' })
   assert(await probe('closed', first.guest), 'Execution release acknowledged before destruction')
-  await dead(first, 'explicit execution release')
+  await dead(first, 'explicit execution release', 'idle')
   await frame('execution-retired.png')
   await ui.delay(800)
   await frame()
@@ -294,7 +310,7 @@ export async function runExecutionNativeAcceptance(
 
   live = await install()
   await probe('crash', live.guest)
-  await dead(live, 'renderer crash')
+  await dead(live, 'renderer crash', 'error')
   assert(await probe('crashed', live.guest), 'No native render-process-gone signal')
   live = await install()
   await probe('owner')
@@ -312,11 +328,7 @@ export async function runExecutionNativeAcceptance(
       '\n\nexport const shutdownProbe = console.info("HOLI_NATIVE_SHUTDOWN_SOURCE_EXECUTED")\n',
   )
   await probe('arm-shutdown')
-  await client.refuse(
-    client.rpc(client.wire('createExecution', { ...pending, bounds: moved })),
-    'Pending native presentation survived shutdown',
-    stale,
-  )
+  assert.deepEqual(await present({ ...pending, epoch: ++epoch }, moved), { kind: 'loading' })
   report.shutdown = await probe('shutdown-state')
   assert.deepEqual(report.shutdown, {
     pendingObserved: true,

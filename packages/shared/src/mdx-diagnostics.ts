@@ -24,6 +24,32 @@ export interface MdxArtifactPublication {
   generation: number
 }
 
+export interface MdxExecutionRef extends MdxArtifactPublication {
+  lease: string
+  epoch: number
+}
+
+export interface MdxExecutionBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type MdxExecutionTheme = 'light' | 'dark'
+
+export interface MdxExecutionIntent extends MdxExecutionRef {
+  revision: number
+  bounds: MdxExecutionBounds | null
+  theme: MdxExecutionTheme
+}
+
+export type MdxExecutionState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'ready' }
+  | { kind: 'error'; reason: 'guest' | 'cleanup' }
+
 export const MAX_MDX_ARTIFACT_BYTES = 2 * 1024 * 1024
 export const MAX_MDX_ARTIFACT_GRAPH_BYTES = 4 * 1024 * 1024
 

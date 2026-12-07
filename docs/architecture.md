@@ -353,8 +353,12 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
   preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher
   from memory, uses a hashed import map with importer-scoped mappings, and attaches the view only
-  after module linking and the first React commit. Readiness is the result of the host's launch
-  call, not a document marker or message from the vault code.
+  after module linking and the first React commit. Readiness comes from the host, not a document
+  marker or message from vault code. The diagnostics lease owns `presentExecution` and
+  `executionState` for the exact publication. Epochs increase across the lease; revisions order
+  intents in one epoch. A hidden intent retires that epoch even during startup, and retrying an
+  error takes a new epoch. The host samples current bounds and theme before attachment and
+  detaches without waiting for guest JavaScript; a current hide waits for native drain.
 - **The MDX execution policy is local to the guest.** CSP and session request filtering deny
   external loads; navigation, popups, downloads and permissions are denied. The guest renderer
   disables Blink DNS prefetch, with the document opting out as well. Electron 43 surfaces a

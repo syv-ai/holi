@@ -1,10 +1,8 @@
-import type { MdxArtifactGraph } from '@holi/shared'
+import type { MdxArtifactGraph, MdxExecutionBounds, MdxExecutionTheme } from '@holi/shared'
 
-export interface MdxExecutionBounds {
-  x: number
-  y: number
-  width: number
-  height: number
+export interface MdxExecutionPlacement {
+  bounds: MdxExecutionBounds
+  theme: MdxExecutionTheme
 }
 
 export function validateMdxExecutionBounds(value: unknown): MdxExecutionBounds {
@@ -24,17 +22,17 @@ export function validateMdxExecutionBounds(value: unknown): MdxExecutionBounds {
 }
 
 export interface MdxExecutionPresentation {
-  place(bounds: MdxExecutionBounds): void
+  place(): void
   retire(): void
+  ready: Promise<void>
+  retired: Promise<void>
   closed: Promise<void>
 }
 
 export interface MdxExecutionHost {
-  create(input: {
+  start(input: {
     graph: MdxArtifactGraph
-    bounds: MdxExecutionBounds
-    signal: AbortSignal
-    current: () => boolean
-  }): Promise<MdxExecutionPresentation>
+    placement: () => MdxExecutionPlacement | null
+  }): MdxExecutionPresentation
   close(): Promise<void>
 }

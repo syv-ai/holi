@@ -5,7 +5,7 @@ import { createServer as createSocketServer } from 'node:net'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { app, nativeTheme, netLog, session, WebContentsView, webContents } from 'electron'
+import { app, netLog, session, WebContentsView, webContents } from 'electron'
 import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
 
@@ -513,12 +513,11 @@ export function createMdxExecutionProbes({
   app.on('web-contents-created', observe)
   app.once('will-quit', () => app.off('web-contents-created', observe))
   return async (input: unknown) => {
-    const { action, id, priorId, rect, theme } = input as {
+    const { action, id, priorId, rect } = input as {
       action: string
       id: number
       priorId: number
       rect: Rectangle
-      theme: 'light' | 'dark'
     }
     const owner = getWindow()
     assert(owner && !owner.isDestroyed())
@@ -531,11 +530,6 @@ export function createMdxExecutionProbes({
       const contents = view.webContents
       assert(guests.has(contents.id), 'Native view is not an observed execution guest')
       return { id: contents.id, bounds: view.getBounds() }
-    }
-    if (action === 'theme') {
-      assert(theme === 'light' || theme === 'dark')
-      nativeTheme.themeSource = theme
-      return true
     }
     if (action === 'closed') {
       return (
@@ -561,7 +555,7 @@ export function createMdxExecutionProbes({
       return true
     }
     if (action === 'shutdown-state') {
-      assert(shutdownStarted, 'No pending native execution reached shutdown')
+      await until(() => !!shutdownStarted, 'pending native execution reaches shutdown')
       await shutdownStarted
       const records = [...guests.values()]
       return {

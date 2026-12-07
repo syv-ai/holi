@@ -1,7 +1,8 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { MdxExecutionIntent, MdxExecutionRef, MdxExecutionState } from '@holi/shared'
 import { describe, expect, test } from 'vitest'
-import { within } from './fixtures/fixture-deadline'
+import { pollFixture, within } from './fixtures/fixture-deadline'
 import { executionRig, REMOTE } from './fixtures/mdx-router'
 
 type Rig = Awaited<ReturnType<typeof executionRig>>
@@ -9,6 +10,9 @@ type Lease = Awaited<ReturnType<Rig['acquire']>>
 
 const initial = { x: 10, y: 20, width: 320, height: 240 }
 const moved = { x: -5, y: 40, width: 640, height: 480 }
+const idle = { kind: 'idle' }
+const loading = { kind: 'loading' }
+const ready = { kind: 'ready' }
 const ok = { ok: true }
 
 async function publish(app: Rig, owner: Lease, source = '# First preview') {
@@ -20,9 +24,30 @@ async function publish(app: Rig, owner: Lease, source = '# First preview') {
 
 type Published = Awaited<ReturnType<typeof publish>>
 
-async function present(app: Rig, published: Published) {
-  const ticket = await app.mdx.createExecution({ ...published, bounds: initial })
-  return { ...published, ...ticket }
+function intent(
+  ref: MdxExecutionRef,
+  change: Partial<MdxExecutionIntent> = {},
+): MdxExecutionIntent {
+  return { ...ref, revision: 1, bounds: initial, theme: 'light', ...change }
+}
+
+function waitForState(app: Rig, ref: MdxExecutionRef, expected: MdxExecutionState['kind']) {
+  return pollFixture(
+    async () => {
+      const state = await app.mdx.executionState(ref)
+      return state.kind === expected ? state : undefined
+    },
+    performance.now() + 3_000,
+    `execution becomes ${expected}`,
+    10,
+  )
+}
+
+async function present(app: Rig, published: Published, epoch = 1) {
+  const ref = { ...published, epoch }
+  await expect(app.mdx.presentExecution(intent(ref))).resolves.toEqual(loading)
+  await waitForState(app, ref, 'ready')
+  return ref
 }
 
 function attachedView(app: Rig) {
@@ -30,7 +55,7 @@ function attachedView(app: Rig) {
   return [...app.native.attached][0]!
 }
 
-function observe<T>(result: Promise<T>) {
+function observe(result: Promise<unknown>) {
   let settled = false
   const mark = () => {
     settled = true
@@ -45,8 +70,13 @@ function observe<T>(result: Promise<T>) {
   }
 }
 
+async function expectUnavailable(app: Rig, ref: MdxExecutionRef) {
+  await expect(app.mdx.executionState(ref)).rejects.toThrow()
+  await expect(app.mdx.presentExecution(intent(ref, { epoch: ref.epoch + 1 }))).rejects.toThrow()
+}
+
 describe('MDX execution router ownership', () => {
-  test('presents the published module graph, moves it, and releases only the presentation', async () => {
+  test('attaches the published graph at the latest pending placement, moves it live and retires it', async () => {
     const app = await executionRig()
     await writeFile(join(app.root, 'label.js'), 'export const label = "Ready"\n')
     const published = await publish(
@@ -55,95 +85,165 @@ describe('MDX execution router ownership', () => {
       "import { label } from './label.js'\n\n# {label}",
     )
     const graph = await app.mdx.acquireArtifact(published)
-    expect(graph).toMatchObject({ entry: 'page.mdx', id: published.id, generation: 1 })
     expect(graph.modules.map(({ path }) => path).sort()).toEqual(['label.js', 'page.mdx'])
-    const execution = await present(app, published)
+    const ref = { ...published, epoch: 1 }
+    const startup = app.native.holdNextStartup()
+    await expect(app.mdx.executionState(ref)).resolves.toEqual(idle)
+    await expect(app.mdx.presentExecution(intent(ref))).resolves.toEqual(loading)
+    await within(startup.started, 3_000, 'native guest begins startup')
+    await expect(app.mdx.executionState(ref)).resolves.toEqual(loading)
+    await expect(
+      app.mdx.presentExecution(intent(ref, { revision: 3, bounds: moved, theme: 'dark' })),
+    ).resolves.toEqual(loading)
+    await app.mdx.presentExecution(intent(ref, { revision: 2, bounds: null }))
+    expect(app.native.attached.size).toBe(0)
+    startup.finish()
+
+    await waitForState(app, ref, 'ready')
     const view = attachedView(app)
     expect(view.graph).toEqual(graph)
-    expect(view.bounds).toEqual(initial)
-    await expect(app.mdx.placeExecution({ ...execution, bounds: moved })).resolves.toEqual(ok)
-    expect(view.bounds).toEqual(moved)
+    expect(app.native.attachments).toEqual([{ bounds: moved, theme: 'dark' }])
+    expect(view.placement).toEqual({ bounds: moved, theme: 'dark' })
+    await expect(app.mdx.presentExecution(intent(ref, { revision: 4 }))).resolves.toEqual(ready)
+    await app.mdx.presentExecution(intent(ref, { revision: 4, bounds: moved, theme: 'dark' }))
+    expect(view.placement).toEqual({ bounds: initial, theme: 'light' })
 
-    await expect(app.mdx.releaseExecution(execution)).resolves.toEqual(ok)
+    await expect(
+      app.mdx.presentExecution(intent(ref, { revision: 5, bounds: null })),
+    ).resolves.toEqual(idle)
+    await expect(
+      app.mdx.presentExecution(intent(ref, { revision: 6, bounds: moved })),
+    ).resolves.toEqual(idle)
     expect(app.native.attached.size).toBe(0)
-    await expect(app.mdx.placeExecution({ ...execution, bounds: initial })).rejects.toThrow()
-    await expect(app.mdx.releaseExecution(execution)).resolves.toEqual(ok)
     await expect(app.mdx.acquireArtifact(published)).resolves.toEqual(graph)
   })
 
-  test('rejects malformed or forged ownership and bounds without changing either live view', async () => {
+  const retirePending = {
+    hide: (app: Rig, ref: MdxExecutionRef) =>
+      app.mdx.presentExecution(intent(ref, { revision: 2, bounds: null })),
+    'lease release': (app: Rig, ref: MdxExecutionRef) => app.mdx.releaseDiagnosticsLease(ref),
+    cancel: (app: Rig, ref: MdxExecutionRef) => app.mdx.cancelCompile(ref),
+  }
+
+  test.each(Object.entries(retirePending))(
+    '%s fences late attachment and awaits pending native drain',
+    async (action, retire) => {
+      const app = await executionRig()
+      const ref = { ...(await publish(app, await app.acquire())), epoch: 1 }
+      const startup = app.native.holdNextStartup()
+      await expect(app.mdx.presentExecution(intent(ref))).resolves.toEqual(loading)
+      const guest = await within(startup.started, 3_000, 'native guest begins startup')
+      const finishDrain = guest.holdClose()
+      const acknowledgement = observe(retire(app, ref))
+      try {
+        await within(guest.retiring, 3_000, 'pending native guest retires')
+        if (action === 'hide') await expect(app.mdx.executionState(ref)).resolves.toEqual(idle)
+        else await expectUnavailable(app, ref)
+        startup.finish()
+        await acknowledgement.stillPending()
+        expect(app.native.attachments).toEqual([])
+      } finally {
+        startup.finish()
+        finishDrain()
+      }
+      await expect(acknowledgement.result).resolves.toEqual(action === 'hide' ? idle : ok)
+      expect(app.native.attachments).toEqual([])
+    },
+  )
+
+  test('replaces a presentation only after drain and ignores stale epochs with either intent', async () => {
     const app = await executionRig()
     const published = await publish(app, await app.acquire())
-    const execution = await present(app, published)
-    const firstView = attachedView(app)
-    const otherOwner = await app.acquire()
-    const other = await present(app, await publish(app, otherOwner, '# Other preview'))
+    const first = await present(app, published)
+    const old = attachedView(app)
+    const other = await present(app, await publish(app, await app.acquire()))
     const otherView = [...app.native.attached].find(({ graph }) => graph.id === other.id)!
-    const raw = app.mdx as {
-      createExecution(input: unknown): Promise<unknown>
-      placeExecution(input: unknown): Promise<unknown>
-      releaseExecution(input: unknown): Promise<unknown>
+    const finish = old.holdClose()
+    const replacement = { ...published, epoch: 3 }
+    try {
+      await expect(app.mdx.presentExecution(intent(replacement))).resolves.toEqual(loading)
+      await within(old.retiring, 3_000, 'prior presentation retires')
+      for (const epoch of [1, 2]) {
+        await expect(
+          app.mdx.presentExecution(
+            intent({ ...published, epoch }, { revision: 100, bounds: null }),
+          ),
+        ).resolves.toEqual(idle)
+        await expect(
+          app.mdx.presentExecution(
+            intent({ ...published, epoch }, { revision: 101, bounds: moved }),
+          ),
+        ).resolves.toEqual(idle)
+      }
+      await expect(app.mdx.executionState(first)).resolves.toEqual(idle)
+      await expect(app.mdx.executionState(replacement)).resolves.toEqual(loading)
+      expect(app.native.attached).toEqual(new Set([otherView]))
+    } finally {
+      finish()
     }
-    const ownership = [
-      ['malformed lease', { lease: null }],
-      ['foreign lease', otherOwner],
-      ['malformed generation', { generation: 1.5 }],
-      ['wrong generation', { generation: 2 }],
-      ['malformed artifact ID', { id: null }],
-      ['foreign artifact ID', { id: other.id }],
-    ] as const
-    for (const [label, change] of ownership) {
-      await expect(
-        raw.createExecution({ ...published, bounds: moved, ...change }),
-        label,
-      ).rejects.toThrow()
-      await expect(
-        raw.placeExecution({ ...execution, bounds: moved, ...change }),
-        label,
-      ).rejects.toThrow()
-    }
-    for (const bounds of [
-      { ...moved, width: Infinity },
-      { ...moved, height: 0 },
-      { ...moved, x: 100_001 },
-    ]) {
-      await expect(raw.createExecution({ ...published, bounds })).rejects.toThrow()
-      await expect(raw.placeExecution({ ...execution, bounds })).rejects.toThrow()
-    }
-    for (const token of [null, other.execution]) {
-      await expect(
-        raw.placeExecution({ ...execution, execution: token, bounds: moved }),
-      ).rejects.toThrow()
-    }
-    await expect(raw.releaseExecution({ ...execution, execution: null })).rejects.toThrow()
-    for (const forged of [
-      { ...execution, ...otherOwner },
-      { ...execution, generation: 2 },
-      { ...execution, id: other.id },
-      { ...execution, execution: other.execution },
-    ]) {
-      await expect(raw.releaseExecution(forged)).resolves.toEqual(ok)
-    }
-    expect(app.native.attached).toEqual(new Set([firstView, otherView]))
-    expect(firstView.bounds).toEqual(initial)
-    expect(otherView.bounds).toEqual(initial)
-    await expect(app.mdx.placeExecution({ ...execution, bounds: moved })).resolves.toEqual(ok)
-    await expect(app.mdx.placeExecution({ ...other, bounds: moved })).resolves.toEqual(ok)
-    expect(firstView.bounds).toEqual(moved)
-    expect(otherView.bounds).toEqual(moved)
+    await waitForState(app, replacement, 'ready')
+    await app.mdx.presentExecution(intent(first, { revision: 102, bounds: null }))
+    await expect(app.mdx.executionState(other)).resolves.toEqual(ready)
+    expect(app.native.attached.size).toBe(2)
+    expect(app.native.attached.has(old)).toBe(false)
+    const hidden = { ...replacement, epoch: 4 }
+    await expect(
+      app.mdx.presentExecution(intent(hidden, { revision: 2, bounds: null })),
+    ).resolves.toEqual(idle)
+    await expect(app.mdx.presentExecution(intent(hidden, { revision: 3 }))).resolves.toEqual(idle)
+    expect(app.native.attached).toEqual(new Set([otherView]))
   })
 
-  test('retires the prior view on same-generation publication, including a failed replacement', async () => {
+  test('rejects malformed or forged ownership, ordering, theme and bounds without changing live views', async () => {
+    const app = await executionRig()
+    const first = await present(app, await publish(app, await app.acquire()))
+    const firstView = attachedView(app)
+    const other = await present(app, await publish(app, await app.acquire(), '# Other preview'))
+    const otherView = [...app.native.attached].find(({ graph }) => graph.id === other.id)!
+    const raw = app.mdx as {
+      presentExecution(input: unknown): Promise<unknown>
+      executionState(input: unknown): Promise<unknown>
+    }
+    for (const change of [
+      { lease: null },
+      { lease: other.lease },
+      { generation: 1.5 },
+      { generation: 2 },
+      { id: null },
+      { id: other.id },
+      { epoch: Number.MAX_SAFE_INTEGER + 1 },
+      { epoch: 0 },
+    ]) {
+      await expect(raw.executionState({ ...first, ...change })).rejects.toThrow()
+      await expect(
+        raw.presentExecution({ ...intent(first, { revision: 2, bounds: null }), ...change }),
+      ).rejects.toThrow()
+    }
+    for (const change of [
+      { bounds: { ...moved, width: Infinity } },
+      { bounds: { ...moved, height: 0 } },
+      { bounds: { ...moved, x: 100_001 } },
+      { theme: 'system' },
+      { revision: 2.5 },
+    ]) {
+      await expect(
+        raw.presentExecution({ ...intent(first, { revision: 2, bounds: moved }), ...change }),
+      ).rejects.toThrow()
+    }
+    expect(app.native.attached).toEqual(new Set([firstView, otherView]))
+    expect(firstView.placement?.bounds).toEqual(initial)
+    expect(otherView.placement?.bounds).toEqual(initial)
+  })
+
+  test('supersedes prior publications even at the same generation, without resetting epoch ordering', async () => {
     const app = await executionRig()
     const owner = await app.acquire()
     const first = await present(app, await publish(app, owner))
     const second = await publish(app, owner, '# Replacement')
-    expect(second.id).not.toBe(first.id)
     expect(app.native.attached.size).toBe(0)
-    await expect(app.mdx.placeExecution({ ...first, bounds: moved })).rejects.toThrow()
-    await expect(app.mdx.createExecution({ ...first, bounds: initial })).rejects.toThrow()
-
-    const running = await present(app, second)
+    await expectUnavailable(app, first)
+    await expect(app.mdx.presentExecution(intent({ ...second, epoch: 1 }))).resolves.toEqual(idle)
+    const running = await present(app, second, 2)
     const failure = await app.mdx.compileModules({
       ...owner,
       generation: 1,
@@ -152,19 +252,19 @@ describe('MDX execution router ownership', () => {
     expect(failure.diagnostics.length).toBeGreaterThan(0)
     expect(failure.artifact).toBeUndefined()
     expect(app.native.attached.size).toBe(0)
-    await expect(app.mdx.placeExecution({ ...running, bounds: moved })).rejects.toThrow()
-    await expect(app.mdx.createExecution({ ...second, bounds: initial })).rejects.toThrow()
+    await expectUnavailable(app, running)
   })
 
   const invalidations = {
-    cancel: (app, execution) => app.mdx.cancelCompile(execution),
-    'lease release': (app, execution) => app.mdx.releaseDiagnosticsLease(execution),
     'dependency save': (app) =>
       app.caller.files.write({
         remote: REMOTE,
         path: 'part.js',
         bytes: new TextEncoder().encode('export const value = 2'),
       }),
+    'document rename': (app) =>
+      app.caller.notes.rename({ remote: REMOTE, from: 'page.mdx', to: 'renamed.mdx' }),
+    'document deletion': (app) => app.caller.notes.delete({ remote: REMOTE, path: 'page.mdx' }),
     'trust revocation': async (app) => {
       const { context } = await app.mdx.status({ remote: REMOTE })
       await expect(app.mdx.revoke({ remote: REMOTE, context: context! })).resolves.toEqual({
@@ -179,22 +279,20 @@ describe('MDX execution router ownership', () => {
       await app.caller.vaults.open({ remote })
     },
     'diagnostics close': (app) => app.closeDiagnostics(),
-  } satisfies Record<string, (app: Rig, execution: Published) => unknown>
+  } satisfies Record<string, (app: Rig) => unknown>
 
   test.each(Object.entries(invalidations))(
     'removes a live view after %s',
     async (_label, invalidate) => {
       const app = await executionRig()
       await writeFile(join(app.root, 'part.js'), 'export const value = 1')
-      const execution = await present(
+      const ref = await present(
         app,
         await publish(app, await app.acquire(), "import './part.js'\n"),
       )
-      attachedView(app)
-      await invalidate(app, execution)
+      await invalidate(app)
       expect(app.native.attached.size).toBe(0)
-      await expect(app.mdx.placeExecution({ ...execution, bounds: moved })).rejects.toThrow()
-      await expect(app.mdx.createExecution({ ...execution, bounds: initial })).rejects.toThrow()
+      await expectUnavailable(app, ref)
     },
   )
 
@@ -202,123 +300,62 @@ describe('MDX execution router ownership', () => {
     const app = await executionRig()
     const file = join(app.root, 'part.js')
     await writeFile(file, 'export const value = 1')
-    const execution = await present(
-      app,
-      await publish(app, await app.acquire(), "import './part.js'\n"),
-    )
+    const ref = await present(app, await publish(app, await app.acquire(), "import './part.js'\n"))
     const view = attachedView(app)
     await writeFile(file, 'export const value = 200')
     await within(view.closed, 3_000, 'presentation closes after a dependency changes')
     expect(app.native.attached.size).toBe(0)
-    await expect(app.mdx.placeExecution({ ...execution, bounds: moved })).rejects.toThrow()
-    await expect(app.mdx.createExecution({ ...execution, bounds: initial })).rejects.toThrow()
+    await expectUnavailable(app, ref)
   })
 
-  const retire = {
-    'execution release': (app: Rig, ticket: Awaited<ReturnType<typeof present>>) =>
-      app.mdx.releaseExecution(ticket),
-    'lease release': (app: Rig, ticket: Published) => app.mdx.releaseDiagnosticsLease(ticket),
-    cancel: (app: Rig, ticket: Published) => app.mdx.cancelCompile(ticket),
-  }
-
-  test.each(Object.entries(retire))(
-    '%s does not acknowledge until native drain',
-    async (_, act) => {
+  test.each(['first render', 'native renderer exit'] as const)(
+    '%s failure is observable and only a new epoch retries it',
+    async (failure) => {
       const app = await executionRig()
-      const ticket = await present(app, await publish(app, await app.acquire()))
-      const view = attachedView(app)
-      const finish = view.holdClose()
-      const acknowledgement = observe(act(app, ticket))
-      try {
-        await within(view.retiring, 3_000, 'native retirement begins')
-        await expect(app.mdx.placeExecution({ ...ticket, bounds: moved })).rejects.toThrow()
-        await acknowledgement.stillPending()
-      } finally {
-        finish()
+      const published = await publish(app, await app.acquire())
+      const ref = { ...published, epoch: 1 }
+      if (failure === 'first render') {
+        const startup = app.native.holdNextStartup()
+        await expect(app.mdx.presentExecution(intent(ref))).resolves.toEqual(loading)
+        await within(startup.started, 3_000, 'native guest begins startup')
+        startup.finish(new Error('first render failed'))
+      } else {
+        await present(app, published)
+        attachedView(app).crash()
       }
-      await expect(acknowledgement.result).resolves.toEqual(ok)
+      const failed = { kind: 'error', reason: 'guest' }
+      await expect(waitForState(app, ref, 'error')).resolves.toEqual(failed)
+      await expect(
+        app.mdx.presentExecution(intent(ref, { revision: 2, bounds: moved })),
+      ).resolves.toEqual(failed)
+      expect(app.native.attached.size).toBe(0)
+      const retried = await present(app, published, 2)
+      expect(attachedView(app).graph.id).toBe(retried.id)
     },
   )
 
-  test('reports native cleanup failure instead of acknowledging a release', async () => {
+  test('reports failed cleanup instead of acknowledging a live hide or reusing its partition', async () => {
     const app = await executionRig()
-    const ticket = await present(app, await publish(app, await app.acquire()))
+    const ref = await present(app, await publish(app, await app.acquire()))
     const view = attachedView(app)
     const finish = view.holdClose(new Error('native drain failed'))
-    const acknowledgement = observe(app.mdx.releaseExecution(ticket))
+    const hide = intent(ref, { revision: 2, bounds: null })
+    const acknowledgement = observe(app.mdx.presentExecution(hide))
     try {
-      await within(view.retiring, 3_000, 'native retirement begins')
+      await within(view.retiring, 3_000, 'live guest retires')
+      expect(app.native.attached.size).toBe(0)
       await acknowledgement.stillPending()
     } finally {
       finish()
     }
-    await expect(acknowledgement.result).rejects.toThrow('native drain failed')
-  })
-
-  test('cancellation and stale creation both wait for a late native result to drain', async () => {
-    const app = await executionRig()
-    const first = await publish(app, await app.acquire())
-    const held = app.native.holdNextCreateResult()
-    const pending = observe(present(app, first))
-    const late = await within(held.attached, 3_000, 'host attaches the first presentation')
-    const finish = late.holdClose()
-    const cancellation = observe(app.mdx.cancelCompile(first))
-    try {
-      await within(late.retiring, 3_000, 'late native result begins retirement')
-      await cancellation.stillPending()
-      held.deliver()
-      await pending.stillPending()
-      await cancellation.stillPending()
-    } finally {
-      held.deliver()
-      finish()
-    }
-    await expect(pending.result).rejects.toThrow(/unavailable|current/i)
-    await expect(cancellation.result).resolves.toEqual(ok)
-    expect(app.native.attached.size).toBe(0)
-    await expect(present(app, first)).rejects.toThrow()
-  })
-
-  test('replacement waits for its prior presentation to drain when both partitions are occupied', async () => {
-    const app = await executionRig()
-    const published = await publish(app, await app.acquire())
-    const first = await present(app, published)
-    const old = attachedView(app)
-    const other = await present(app, await publish(app, await app.acquire()))
-    const finish = old.holdClose()
-    const replacement = observe(present(app, published))
-    const staleRelease = observe(app.mdx.releaseExecution(first))
-    try {
-      await within(old.retiring, 3_000, 'prior presentation begins retirement')
-      await replacement.stillPending()
-      await staleRelease.stillPending()
-    } finally {
-      finish()
-    }
-    const current = await replacement.result
-    expect(current.execution).not.toBe(first.execution)
-    await expect(staleRelease.result).resolves.toEqual(ok)
-    await expect(app.mdx.releaseExecution(first)).resolves.toEqual(ok)
-    await expect(app.mdx.placeExecution({ ...first, bounds: moved })).rejects.toThrow()
-    await expect(app.mdx.placeExecution({ ...current, bounds: moved })).resolves.toEqual(ok)
-    await expect(app.mdx.placeExecution({ ...other, bounds: moved })).resolves.toEqual(ok)
-    expect(app.native.attached.size).toBe(2)
-  })
-
-  test('recreates a presentation from the same publication after the guest closes', async () => {
-    const app = await executionRig()
-    const published = await publish(app, await app.acquire())
-    const first = await present(app, published)
-    const old = attachedView(app)
-    await old.closeGuest()
-    expect(app.native.attached.size).toBe(0)
-    await expect(app.mdx.placeExecution({ ...first, bounds: moved })).rejects.toThrow()
-    const replacement = await present(app, published)
-    expect(replacement.execution).not.toBe(first.execution)
-    const current = attachedView(app)
-    expect(current).not.toBe(old)
-    expect(current.graph).toEqual(old.graph)
-    await expect(app.mdx.placeExecution({ ...replacement, bounds: moved })).resolves.toEqual(ok)
-    expect(current.bounds).toEqual(moved)
+    await expect(acknowledgement.result).rejects.toThrow()
+    await expect(app.mdx.executionState(ref)).resolves.toEqual({ kind: 'error', reason: 'cleanup' })
+    await expect(app.mdx.presentExecution(hide)).rejects.toThrow()
+    await present(app, ref, 2)
+    const another = { ...(await publish(app, await app.acquire())), epoch: 1 }
+    await app.mdx.presentExecution(intent(another))
+    await expect(waitForState(app, another, 'error')).resolves.toMatchObject({ kind: 'error' })
+    expect(app.native.attached.size).toBe(1)
+    await expect(app.native.close()).rejects.toThrow()
   })
 })
