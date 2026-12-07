@@ -113,10 +113,11 @@ function renderedText(text: string): string {
  * sees the whole document.
  */
 export function headingSlug(text: string): string {
-  return renderedText(text.normalize('NFC').trim())
-    .toLowerCase()
-    .replace(NOT_IN_SLUG, '')
-    .replace(/ /g, '-')
+  return renderedTextSlug(renderedText(text.normalize('NFC').trim()))
+}
+
+function renderedTextSlug(text: string): string {
+  return text.normalize('NFC').toLowerCase().replace(NOT_IN_SLUG, '').replace(/ /g, '-')
 }
 
 /** One heading of a document and the anchor GitHub gives it. */
@@ -126,11 +127,9 @@ export interface HeadingAnchor {
   slug: string
 }
 
-export function renderedHeadingAnchors(headings: readonly { id: string; text: string }[]) {
-  const seen = new Map<string, number>()
-  return headings.map(({ id, text }) => {
-    if (id) return { id, slug: id }
-    const base = headingSlug(text)
+function slugAllocator(reserved: readonly string[] = []) {
+  const seen = new Map(reserved.map((slug) => [slug, 0]))
+  return (base: string) => {
     let slug = base
     while (seen.has(slug)) {
       const n = seen.get(base)! + 1
@@ -138,8 +137,18 @@ export function renderedHeadingAnchors(headings: readonly { id: string; text: st
       slug = `${base}-${n}`
     }
     seen.set(slug, 0)
-    return { id, slug }
-  })
+    return slug
+  }
+}
+
+export function renderedHeadingAnchors(headings: readonly { id: string; text: string }[]) {
+  const allocate = slugAllocator(
+    headings.filter(({ id }) => id !== '').map(({ id }) => id.normalize('NFC')),
+  )
+  return headings.map(({ id, text }) => ({
+    id,
+    slug: id ? id.normalize('NFC') : allocate(renderedTextSlug(text.trim())),
+  }))
 }
 
 /**
@@ -156,18 +165,10 @@ export function headingAnchors(text: string): HeadingAnchor[] {
     const close = lines.findIndex((line, i) => i > 0 && line.startsWith('---'))
     if (close !== -1) from = close + 1
   }
-  const seen = new Map<string, number>()
+  const allocate = slugAllocator()
   const anchors: HeadingAnchor[] = []
   for (const { index, text: words } of atxHeadings(lines, from)) {
-    const base = headingSlug(words)
-    let slug = base
-    while (seen.has(slug)) {
-      const n = seen.get(base)! + 1
-      seen.set(base, n)
-      slug = `${base}-${n}`
-    }
-    seen.set(slug, 0)
-    anchors.push({ line: index + 1, slug })
+    anchors.push({ line: index + 1, slug: allocate(headingSlug(words)) })
   }
   return anchors
 }

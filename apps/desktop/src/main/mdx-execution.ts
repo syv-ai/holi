@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
-import { renderedHeadingAnchors, type MdxExecutionTheme } from '@holi/shared'
+import type { MdxExecutionTheme } from '@holi/shared'
 import { createMdxExecutionProgram } from './mdx-execution-program'
 import { createMdxExecutionInput } from './mdx-execution-input'
 import type {
@@ -118,6 +118,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           await view!.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
             features: [{ name: 'prefers-color-scheme', value: next.theme }],
           })
+          assertCurrent()
           appliedTheme = next.theme
         }
       }
@@ -172,72 +173,22 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
-        const isolatedContexts = new Set<number>()
-        let mainFrameId: string | undefined
-        const input = createMdxExecutionInput((href) => {
-          const currentRequest = request
-          if (!placement() || !added || !currentRequest?.activateLink || !isolatedContexts.size)
-            return
-          void currentRequest
-            .activateLink(href)
-            .then(async (result) => {
-              if (
-                !result ||
-                !placement() ||
-                !added ||
-                request !== currentRequest ||
-                contents.isDestroyed()
-              )
-                return
-              const contextId = isolatedContexts.values().next().value
-              if (typeof contextId !== 'number' || !isolatedContexts.has(contextId)) return
-              const snapshot = await debug.sendCommand('Runtime.evaluate', {
-                expression: `JSON.stringify([...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0, 1000).map(node => ({ id: node.id, text: node.textContent || '' })))`,
-                contextId,
-                returnByValue: true,
-              })
-              if (!isolatedContexts.has(contextId) || !placement() || request !== currentRequest)
-                return
-              let headings: { id: string; text: string }[]
-              try {
-                headings = JSON.parse(snapshot.result?.value ?? '[]')
-              } catch {
-                return
-              }
-              const target = renderedHeadingAnchors(headings).find(
-                ({ id, slug }) => id === result.heading || slug === result.heading,
-              )
-              if (!target?.id || !isolatedContexts.has(contextId) || !placement()) return
-              const expression = `document.getElementById(${JSON.stringify(target.id)})?.scrollIntoView({ block: 'start' })`
-              void debug
-                .sendCommand('Runtime.evaluate', { expression, contextId })
-                .catch(() => undefined)
-            })
-            .catch(() => undefined)
+        const currentRequest = request!
+        const input = createMdxExecutionInput({
+          debug,
+          documentUrl: program!.documentUrl,
+          isCurrent: () =>
+            Boolean(placement() && request === currentRequest && !contents.isDestroyed()),
+          retire,
+          async activateLink(href) {
+            if (!placement() || !added || request !== currentRequest) return null
+            const result = await currentRequest.activateLink?.(href)
+            if (!placement() || !added || request !== currentRequest || contents.isDestroyed())
+              return null
+            return result ?? null
+          },
         })
         debug.on('message', (_event, method, params) => {
-          if (method === 'Runtime.executionContextCreated') {
-            const context = params.context
-            if (
-              context?.name === 'holi-mdx-file-transfer-guard' &&
-              context.auxData?.frameId === mainFrameId &&
-              context.auxData?.isDefault === false
-            )
-              isolatedContexts.add(context.id)
-          }
-          if (method === 'Runtime.executionContextDestroyed')
-            isolatedContexts.delete(params.executionContextId)
-          if (method === 'Runtime.executionContextsCleared') {
-            isolatedContexts.clear()
-            retire()
-          }
-          if (
-            method === 'Runtime.bindingCalled' &&
-            params.name === input.binding &&
-            Number.isInteger(params.executionContextId) &&
-            isolatedContexts.has(params.executionContextId)
-          )
-            input.activate(params.payload)
           const url = params.exceptionDetails?.url
           if (
             method === 'Runtime.exceptionThrown' &&
@@ -328,14 +279,8 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
         debug.attach('1.3')
-        await bounded('guest page instrumentation', () =>
-          Promise.all([debug.sendCommand('Page.enable'), debug.sendCommand('Runtime.enable')]),
-        )
-        const frameTree = await bounded('main frame identity', () =>
-          debug.sendCommand('Page.getFrameTree'),
-        )
-        mainFrameId = frameTree.frameTree?.frame?.id
-        if (!mainFrameId) throw new Error('MDX execution main frame is unavailable')
+        await bounded('guest page instrumentation', () => input.install())
+        assertCurrent()
         await bounded('guest restrictions', () =>
           Promise.all([
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
@@ -346,15 +291,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               source: lockPeerConnections,
               runImmediately: true,
             }),
-            debug.sendCommand('Runtime.addBinding', {
-              name: input.binding,
-              executionContextName: input.worldName,
-            }),
-            debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-              source: input.source,
-              worldName: input.worldName,
-              runImmediately: true,
-            }),
             syncTheme(),
           ]),
         )
@@ -362,11 +298,8 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded(
           'module linking, first render and attachment',
           async () => {
-            const rendered = await debug.sendCommand('Runtime.evaluate', {
-              expression: launchExpression,
-              awaitPromise: true,
-              returnByValue: true,
-            })
+            const rendered = await input.launch(launchExpression)
+            assertCurrent()
             if (rendered?.exceptionDetails || rendered?.result?.value !== true)
               throw new Error('MDX execution did not complete its first render')
             await syncTheme(({ bounds }) => {
