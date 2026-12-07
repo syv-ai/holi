@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { MdxExecutionTheme } from '@holi/shared'
 import { createMdxExecutionProgram } from './mdx-execution-program'
+import { createMdxExecutionInput } from './mdx-execution-input'
 import type {
   MdxExecutionHost,
   MdxExecutionPlacement,
@@ -22,17 +23,6 @@ const lockPeerConnections = `Object.defineProperties(globalThis, {
   RTCPeerConnection: { value: undefined, configurable: false, writable: false },
   webkitRTCPeerConnection: { value: undefined, configurable: false, writable: false },
 });`
-const denyFileTransfer = `(() => {
-  const block = (event) => {
-    if (!event.isTrusted) return;
-    if (event.type === 'paste' && !Array.from(event.clipboardData?.items ?? []).some(item => item.kind === 'file')) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
-  for (const type of ['dragenter', 'dragover', 'dragleave', 'dragexit', 'drop', 'paste']) {
-    window.addEventListener(type, block, { capture: true });
-  }
-})();`
 
 async function bounded<T>(stage: string, operation: () => T | Promise<T>, ms = nativeDeadline) {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -182,7 +172,49 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
+        const isolatedContexts = new Set<number>()
+        const input = createMdxExecutionInput((href) => {
+          const currentRequest = request
+          if (!placement() || !added || !currentRequest?.activateLink) return
+          void currentRequest
+            .activateLink(href)
+            .then((result) => {
+              if (
+                !result ||
+                !placement() ||
+                !added ||
+                request !== currentRequest ||
+                contents.isDestroyed()
+              )
+                return
+              const expression = `(() => { const id = ${JSON.stringify(result.heading)}; const target = document.getElementById(id); if (target) target.scrollIntoView({ block: 'start' }); })()`
+              void debug
+                .sendCommand('Runtime.evaluate', {
+                  expression,
+                  contextId: [...isolatedContexts][0],
+                })
+                .catch(() => undefined)
+            })
+            .catch(() => undefined)
+        })
         debug.on('message', (_event, method, params) => {
+          if (method === 'Runtime.executionContextCreated') {
+            const context = params.context
+            if (
+              context?.name === 'holi-mdx-file-transfer-guard' &&
+              context.auxData?.frameId === String(contents.mainFrame.frameTreeNodeId)
+            )
+              isolatedContexts.add(context.id)
+          }
+          if (method === 'Runtime.executionContextDestroyed')
+            isolatedContexts.delete(params.executionContextId)
+          if (method === 'Runtime.executionContextsCleared') isolatedContexts.clear()
+          if (
+            method === 'Runtime.bindingCalled' &&
+            params.name === input.binding &&
+            isolatedContexts.has(params.executionContextId)
+          )
+            input.activate(params.payload)
           const url = params.exceptionDetails?.url
           if (
             method === 'Runtime.exceptionThrown' &&
@@ -285,9 +317,13 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               source: lockPeerConnections,
               runImmediately: true,
             }),
+            debug.sendCommand('Runtime.addBinding', {
+              name: input.binding,
+              executionContextName: input.worldName,
+            }),
             debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-              source: denyFileTransfer,
-              worldName: 'holi-mdx-file-transfer-guard',
+              source: input.source,
+              worldName: input.worldName,
               runImmediately: true,
             }),
             syncTheme(),
