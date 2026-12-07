@@ -1,6 +1,9 @@
 import { mkdir, lstat, realpath, writeFile } from 'node:fs/promises'
-import { createLocalModelServer } from '../../../scripts/pi-native-tui-fixture.mjs'
-import { verifyPiProvenance } from '../../../scripts/pi-native-tui-provenance.mjs'
+import { prepareProductionModelTransport } from './production-model-transport.mjs'
+import {
+  reviewedPiRelease,
+  verifyPiProvenance,
+} from '../../../scripts/pi-native-tui-provenance.mjs'
 import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
 import { join, resolve, sep } from 'node:path'
 
@@ -77,6 +80,11 @@ export async function stageProductionPi({ root, run, signal, installation }) {
     bin: join(targetReal, 'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'),
     expectedVersion: version,
   })
+  if (
+    provenance.version !== reviewedPiRelease.supportedVersion ||
+    provenance.packageDigest !== reviewedPiRelease.reviewedBundleDigest
+  )
+    throw new Error('Pi package does not match the reviewed release')
   for (let path = provenance.executable; path !== rootReal; path = resolve(path, '..')) {
     const info = await lstat(path)
     if (info.uid !== process.getuid() || info.mode & 0o022)
@@ -99,21 +107,10 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
   )
   await writeFile(
     join(config, 'settings.json'),
-    `${JSON.stringify({ provider: 'fixture', model: 'fixture-model', theme: 'dark', quietStartup: true }, null, 2)}\n`,
+    `${JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'fixture-model', theme: 'dark', quietStartup: true }, null, 2)}\n`,
     { mode: 0o600, flag: 'wx' },
   )
-  const fixture = createLocalModelServer()
-  await new Promise((resolveListen, reject) => {
-    fixture.server.once('error', reject)
-    fixture.server.listen(port, '127.0.0.1', resolveListen)
-  })
-  const actualPort = fixture.server.address().port
-  if (actualPort !== port) {
-    await new Promise((resolveClose, reject) =>
-      fixture.server.close((error) => (error ? reject(error) : resolveClose())),
-    )
-    throw new Error('Pi model server did not bind the requested loopback port')
-  }
+  const transport = await prepareProductionModelTransport({ port })
   return {
     provider: 'pi',
     provenance: staged.provenance,
@@ -121,9 +118,12 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
     script: staged.provenance.executable,
     config,
     installation: staged.installation,
-    endpoint: `http://127.0.0.1:${port}`,
-    port,
-    requests: fixture.requests,
+    endpoint: transport.endpoint,
+    port: transport.port,
+    requests: transport.requests,
+    get requestLogOverflow() {
+      return transport.requestLogOverflow
+    },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
         const native = await listNativeProcesses(
@@ -134,9 +134,7 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
         if (native.length || pty.length)
           throw new Error('Refusing to close Pi transport while native or PTY processes remain')
       }
-      await new Promise((resolveClose, reject) => {
-        fixture.server.close((error) => (error ? reject(error) : resolveClose()))
-      })
+      await transport.close()
     },
   }
 }

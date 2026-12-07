@@ -401,7 +401,6 @@ export async function runProductionAppAcceptance({
                       '--no-prompt-templates',
                       '--no-context-files',
                       '--no-mcp',
-                      '--no-project-settings',
                     ],
                   }
                 : { bin: codex.executable, args: ['--no-daemon'] },
@@ -459,21 +458,22 @@ export async function runProductionAppAcceptance({
           { flag: 'wx' },
         )
         receipt.containment = proof
-        if (pi && proof.phase !== 'paused-bootstrap' && !receipt.piVersion) {
-          const version = await owned.run(process.execPath, [pi.script, '--version'], {
-            cwd: runtime,
-            env: { HOME: join(runtime, 'home'), PI_CODING_AGENT_DIR: pi.config, PATH: piNodePath },
-            signal: runSignal,
-            timeoutMs: 10000,
-            label: 'contained Pi version probe',
-          })
-          if (!version.output.includes('1.5.2'))
-            throw new Error('staged Pi version probe did not match pin')
-          receipt.piVersion = version.output.trim()
-        }
       },
     })
     app = launched
+    if (pi) {
+      const version = await app.inspector.evaluate(`(() => {
+            const result = require('node:child_process').spawnSync(${JSON.stringify(pi.executable)}, ${JSON.stringify([pi.script, '--version'])}, {
+              cwd: ${JSON.stringify(runtime)},
+              env: ${JSON.stringify({ ...profile.env, PI_CODING_AGENT_DIR: pi.config, PATH: piNodePath })},
+              encoding: 'utf8', timeout: 10000, maxBuffer: 4096
+            });
+            return {status: result.status, output: result.stdout, error: result.error?.code ?? null, parent: process.pid};
+          })()`)
+      if (version.error || version.status !== 0 || version.output?.trim() !== '1.5.2')
+        throw new Error('staged Pi version probe did not match pin')
+      receipt.piVersion = { ...version, policyHash: app.policyHash, inherited: true }
+    }
     client = await connectPage(
       rendererPort,
       runSignal,

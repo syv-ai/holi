@@ -526,14 +526,18 @@ export async function runProductionInboxScenario({
         return events.tail.includes('Use /trust to save a trust decision')
       })
       const draft = `UNSUBMITTED-${randomUUID()}`
-      await evaluate(
-        `(() => { const e=document.querySelector(${JSON.stringify(surface)}); e.focus(); })()`,
-      )
+      assert(await focused(), 'Pi editor lost native input focus after trust cancellation')
       await page.call('Input.insertText', { text: draft })
       const inputEvidence = await wait('unsubmitted native editor text observed', async () => {
-        const events = await observed()
-        return events.tail.includes(draft) ? { draft, observed: true, submitted: false } : null
+        const visibleText = await evaluate(
+          `[...document.querySelectorAll(${JSON.stringify(`${surface} .xterm-rows > div`)})].map(row => row.textContent).join(' ')`,
+        )
+        return visibleText.includes(draft) && (await focused())
+          ? { draft, observed: true, submitted: false }
+          : null
       })
+      await capture('unsubmitted-editor-draft')
+      const clearSequence = (await observed()).sequence
       await page.call('Input.dispatchKeyEvent', {
         type: 'rawKeyDown',
         key: 'c',
@@ -548,13 +552,29 @@ export async function runProductionInboxScenario({
         modifiers: 2,
         windowsVirtualKeyCode: 67,
       })
+      const clearedDraft = await wait('Ctrl+C clears the native editor draft', async () => {
+        const events = await observed()
+        const visibleText = await evaluate(
+          `[...document.querySelectorAll(${JSON.stringify(`${surface} .xterm-rows > div`)})].map(row => row.textContent).join(' ')`,
+        )
+        return !visibleText.includes(draft) && (await focused()) && events.sequence > clearSequence
+          ? { cleared: true, sequence: events.sequence }
+          : null
+      })
       assert.equal(native.requests.length, 0, 'Unsubmitted Pi input reached the model')
+      const redraw = await wait('PTY redraw after clearing the native draft', async () =>
+        (await observed()).output.find(
+          ({ id, sequence, bytes }) => id === terminalId && sequence > clearSequence && bytes > 0,
+        ),
+      )
       result.selection = {
         key: 'Escape',
         before,
         trustCancelled: true,
         unsubmittedInput: inputEvidence,
+        clearedDraft,
         modelRequests: native.requests.length,
+        redraw,
       }
     } else {
       for (const type of ['rawKeyDown', 'keyUp'])
@@ -572,16 +592,15 @@ export async function runProductionInboxScenario({
       const after = await wait('native redraw highlighting Quit without confirmation', () =>
         prompt('quit'),
       )
-      result.selection = { key: 'ArrowDown', before, after }
+      const redraw = await wait(
+        'PTY data of the same terminal carrying the new selection marker',
+        async () =>
+          (await observed()).output.find(
+            ({ id, sequence, marker }) => id === terminalId && sequence > outputBefore && marker,
+          ),
+      )
+      result.selection = { key: 'ArrowDown', before, after, redraw }
     }
-    const redraw = await wait(
-      'PTY data of the same terminal carrying the new selection marker',
-      async () =>
-        (await observed()).output.find(
-          ({ id, sequence, marker }) => id === terminalId && sequence > outputBefore && marker,
-        ),
-    )
-    result.selection = { key: 'ArrowDown', before, after, redraw }
     await ensureSameNative()
     await capture(native.provider === 'pi' ? 'trust-cancelled-editor' : 'quit-highlighted')
 
