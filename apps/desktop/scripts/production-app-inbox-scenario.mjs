@@ -178,7 +178,9 @@ export async function runProductionInboxScenario({
   }
   const observed = () => evaluate('window.__productionInboxObservation.seen')
   const processes = (binding = true) =>
-    listNativeProcesses({ executable: native.executable, script: native.script }, { binding })
+    native.processBinding
+      ? native.processBinding.list({ binding })
+      : listNativeProcesses({ executable: native.executable, script: native.script }, { binding })
   const frames = []
   let frameBytes = 0
   const startedAt = performance.now()
@@ -237,7 +239,8 @@ export async function runProductionInboxScenario({
     assert.deepEqual(events.exits, [], 'Production PTY exited before cleanup')
   }
   const stop = async () => {
-    const cleanup = createMdxSmokeUi(AbortSignal.timeout(waitMs))
+    const cleanupSignal = AbortSignal.timeout(waitMs)
+    const cleanup = createMdxSmokeUi(cleanupSignal)
     const deadline = performance.now() + waitMs
     const bounded = (fn, label) => cleanup.untilDeadline(fn, deadline, label)
     const pending = await waitUntil(
@@ -251,6 +254,7 @@ export async function runProductionInboxScenario({
             ? { stopped: true }
             : null
         sessionId ??= live.id
+        result.sessionConversationId ??= live.conversationId
         const terminal = findTerminal(await cap('terminals'))
         if (!terminal) return null
         terminalId ??= terminal.id
@@ -259,12 +263,26 @@ export async function runProductionInboxScenario({
       deadline,
     )
     if (!pending.stopped) {
-      nativeIdentity ??= (await bounded(processes, 'native process identity before stop')).find(
-        (process) =>
-          native.provider === 'pi'
-            ? process.conversation === result.sessionConversationId
-            : process.HOLI_AGENT_SESSION === sessionId,
-      )
+      if (!nativeIdentity) {
+        try {
+          nativeIdentity = native.processBinding
+            ? await bounded(
+                () =>
+                  native.processBinding.bind({
+                    ppid: result.application.pid,
+                    cwd: alpha.clone,
+                    conversation: result.sessionConversationId,
+                    signal: cleanupSignal,
+                  }),
+                'native startup identity before stop',
+              )
+            : (await bounded(processes, 'native process identity before stop')).find(
+                (process) => process.HOLI_AGENT_SESSION === sessionId,
+              )
+        } catch (error) {
+          result.cleanup.bindingError = error.message.slice(0, 1000)
+        }
+      }
       const stopped = await bounded(
         () => cap('stop', { id: sessionId }),
         'production agent.stop drainage',
@@ -361,11 +379,22 @@ export async function runProductionInboxScenario({
       findSession(await cap('sessions')),
     )
     sessionId = session.id
+    Object.assign(result, { sessionId, sessionConversationId: session.conversationId })
     assert.match(sessionId, /^p[0-9a-f]{12}$/)
     const terminal = await wait(`${native.provider} terminal linked by launchedFor`, async () =>
       findTerminal(await cap('terminals')),
     )
     terminalId = terminal.id
+    result.terminalId = terminalId
+    if (native.processBinding) {
+      nativeIdentity = await native.processBinding.bind({
+        ppid: inspect.pid,
+        cwd: alpha.clone,
+        conversation: session.conversationId,
+        signal,
+      })
+      result.nativeIdentity = nativeIdentity
+    }
     const tabKey = `holi:session:agent:session:${sessionId}`
     const tab = `[data-tab-key="${tabKey}"]`
     const pane = `[data-pane="${tabKey}"]`
@@ -403,7 +432,7 @@ export async function runProductionInboxScenario({
       return start
     }
     const trust = await canonical('visible native folder-trust prompt with focused xterm')
-    nativeIdentity = await wait('pinned native agent process', async () =>
+    nativeIdentity ??= await wait('pinned native agent process', async () =>
       (await processes()).find((process) =>
         native.provider === 'pi'
           ? process.conversation === session.conversationId

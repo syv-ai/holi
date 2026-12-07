@@ -1,4 +1,8 @@
-import { readFile, readdir, readlink } from 'node:fs/promises'
+import { open, readFile, readdir, readlink, realpath, mkdir, lstat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 async function processStat(directory) {
   const value = await readFile(`${directory}/stat`, 'utf8')
@@ -80,4 +84,243 @@ export async function listPtySession(pid) {
     const { sid, startTicks } = await processStat(directory)
     return sid === pid ? { pid: member, startTicks } : null
   })
+}
+
+const REPORT_LIMIT = 8 * 1024 * 1024
+const REPORT_TIMEOUT = 10_000
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+export async function preparePiProcessBinding({ root, executable, script, config }) {
+  if (process.platform !== 'linux') throw new Error('Pi process binding requires Linux')
+  const version = process.versions.node.split('.').map(Number)
+  if (
+    !(version[0] >= 23 ? version[0] > 23 || version[1] >= 3 : version[0] === 22 && version[1] >= 13)
+  )
+    throw new Error('Pi process binding requires Node 22.13 or Node 23.3+')
+  const rootInfo = await lstat(root)
+  if (
+    !rootInfo.isDirectory() ||
+    rootInfo.isSymbolicLink() ||
+    rootInfo.uid !== process.getuid() ||
+    rootInfo.mode & 0o077
+  )
+    throw new Error('Pi runtime root must be an owned private directory')
+  const ownedRoot = await realpath(root)
+  const ownedExecutable = await realpath(executable)
+  if (ownedExecutable !== (await realpath(process.execPath)))
+    throw new Error('Pi executable must be this Node runtime')
+  const ownedScript = await realpath(script)
+  const configInfo = await lstat(config)
+  if (
+    !configInfo.isDirectory() ||
+    configInfo.isSymbolicLink() ||
+    configInfo.uid !== process.getuid() ||
+    configInfo.mode & 0o077
+  )
+    throw new Error('Pi config must be an owned private directory')
+  const ownedConfig = await realpath(config)
+  const reportDirectory = join(ownedRoot, `.pi-report-${randomUUID()}`)
+  await mkdir(reportDirectory, { mode: 0o700 })
+  const reportFilename = 'report.json'
+  const nodeArgs = [
+    '--report-on-signal',
+    '--report-signal=SIGUSR2',
+    '--report-exclude-env',
+    `--report-directory=${reportDirectory}`,
+    `--report-filename=${reportFilename}`,
+  ]
+  const reportPath = join(reportDirectory, reportFilename)
+  let original
+  let sent = false
+  let requested
+  const list = async ({ binding: verified = false } = {}) => {
+    const rows = await processRows((dir, pid) =>
+      observeCandidate(dir, pid, { ownedExecutable, ownedConfig }),
+    )
+    if (verified && !original) throw new Error('Pi startup identity has not been verified')
+    return rows.map((row) => {
+      if (
+        verified &&
+        original &&
+        row.pid === original.pid &&
+        row.startTicks === original.startTicks
+      )
+        return {
+          ...row,
+          args: original.args,
+          conversation: original.conversation,
+          script: original.script,
+          proof: original.proof,
+        }
+      return { ...row, args: undefined, conversation: undefined }
+    })
+  }
+  const bind = async ({ ppid, cwd, conversation, signal }) => {
+    signal.throwIfAborted()
+    if (!uuidPattern.test(conversation)) throw new Error('Invalid Pi conversation id')
+    const expectedCwd = await realpath(cwd)
+    if (!sent) {
+      try {
+        await lstat(reportPath)
+        throw new Error('Stale Pi diagnostic report')
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+    const options = { ownedExecutable, ownedConfig, expectedCwd }
+    const candidates = await processRows((dir, pid) => observeCandidate(dir, pid, options))
+    if (candidates.length !== 1) throw new Error('Pi process identity is ambiguous')
+    const candidate = candidates[0]
+    if (
+      candidate.ppid !== ppid ||
+      candidate.sid !== candidate.pid ||
+      candidate.group !== candidate.pid ||
+      !candidate.stdin?.startsWith('/dev/pts/') ||
+      candidate.networkNamespace !== (await readlink('/proc/self/ns/net'))
+    )
+      throw new Error('Pi process is not an eligible app child')
+    const fresh = await observeCandidate(`/proc/${candidate.pid}`, candidate.pid, options)
+    if (!fresh || !sameIdentity(candidate, fresh)) throw new Error('Pi process identity changed')
+    signal.throwIfAborted()
+    if (sent && !sameIdentity(requested, candidate)) throw new Error('Pi report target changed')
+    if (!sent) {
+      requested = candidate
+      process.kill(candidate.pid, 'SIGUSR2')
+      sent = true
+    }
+    const deadline = Date.now() + REPORT_TIMEOUT
+    let report
+    while (Date.now() < deadline) {
+      signal.throwIfAborted()
+      try {
+        const info = await lstat(reportPath)
+        if (
+          info.isSymbolicLink() ||
+          !info.isFile() ||
+          info.uid !== process.getuid() ||
+          info.nlink !== 1 ||
+          info.size > REPORT_LIMIT
+        )
+          throw new Error('Unsafe Pi diagnostic report')
+        const file = await open(reportPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+        try {
+          const fdInfo = await file.stat()
+          if (
+            !fdInfo.isFile() ||
+            fdInfo.uid !== process.getuid() ||
+            fdInfo.nlink !== 1 ||
+            fdInfo.ino !== info.ino ||
+            fdInfo.dev !== info.dev ||
+            fdInfo.size > REPORT_LIMIT
+          )
+            throw new Error('Unsafe Pi diagnostic report')
+          const chunks = []
+          let size = 0
+          while (size <= REPORT_LIMIT) {
+            const chunk = Buffer.alloc(Math.min(65536, REPORT_LIMIT + 1 - size))
+            const { bytesRead } = await file.read(chunk, 0, chunk.length, size)
+            if (!bytesRead) break
+            chunks.push(chunk.subarray(0, bytesRead))
+            size += bytesRead
+          }
+          const afterInfo = await file.stat()
+          if (
+            size > REPORT_LIMIT ||
+            afterInfo.size !== size ||
+            afterInfo.ino !== info.ino ||
+            afterInfo.nlink !== 1
+          )
+            throw new Error('Unsafe Pi diagnostic report')
+          report = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        } finally {
+          await file.close()
+        }
+        break
+      } catch (error) {
+        if (error.message === 'Unsafe Pi diagnostic report') throw error
+        if (!['ENOENT', 'EAGAIN', 'SyntaxError'].includes(error.code ?? error.name)) throw error
+        await delay(25, undefined, { signal })
+      }
+    }
+    if (!report) throw new Error('Pi diagnostic report timed out')
+    const header = report.header
+    const args = header?.commandLine
+    const expected = [ownedExecutable, ...nodeArgs, ownedScript]
+    if (
+      header?.event !== 'SIGUSR2' ||
+      header?.trigger !== 'Signal' ||
+      header.processId !== candidate.pid ||
+      header.cwd !== expectedCwd ||
+      !Array.isArray(args)
+    )
+      throw new Error('Pi diagnostic identity did not verify')
+    if (args.length < expected.length + 2 || expected.some((arg, index) => args[index] !== arg))
+      throw new Error('Pi diagnostic command did not verify')
+    const sessionAt = args.indexOf('--session-id', expected.length)
+    if (
+      sessionAt < 0 ||
+      args[sessionAt + 1] !== conversation ||
+      args.filter((arg) => arg === '--session-id').length !== 1
+    )
+      throw new Error('Pi conversation did not verify')
+    if (report.environmentVariables !== undefined) throw new Error('Pi report contains environment')
+    const after = await observeCandidate(`/proc/${candidate.pid}`, candidate.pid, options)
+    if (!after || !sameIdentity(candidate, after))
+      throw new Error('Pi process disappeared or changed')
+    original = {
+      ...after,
+      args: args.slice(expected.length),
+      conversation,
+      script: ownedScript,
+      proof: 'node-signal-report',
+    }
+    return { ...original }
+  }
+  return { nodeArgs, bind, list }
+}
+
+async function observeCandidate(directory, pid, { ownedExecutable, ownedConfig, expectedCwd }) {
+  const before = await processStat(directory)
+  const executable = await readlink(`${directory}/exe`).catch(() => null)
+  if (executable !== ownedExecutable || before.state === 'Z' || before.state === 'X') return null
+  const cwd = await readlink(`${directory}/cwd`)
+  if (expectedCwd && cwd !== expectedCwd) return null
+  const networkNamespace = await readlink(`${directory}/ns/net`)
+  const stdin = await readlink(`${directory}/fd/0`).catch(() => null)
+  const env = (await readFile(`${directory}/environ`, 'utf8')).split('\0')
+  if (!env.includes(`PI_CODING_AGENT_DIR=${ownedConfig}`)) return null
+  const after = await processStat(directory)
+  if (
+    ['Z', 'X'].includes(after.state) ||
+    !['ppid', 'group', 'sid', 'tty', 'startTicks'].every((key) => before[key] === after[key])
+  )
+    return null
+  return {
+    pid,
+    ppid: before.ppid,
+    sid: before.sid,
+    group: before.group,
+    tty: before.tty,
+    startTicks: before.startTicks,
+    executable,
+    cwd,
+    networkNamespace,
+    stdin,
+    PI_CODING_AGENT_DIR: ownedConfig,
+  }
+}
+
+function sameIdentity(a, b) {
+  return [
+    'pid',
+    'ppid',
+    'sid',
+    'group',
+    'tty',
+    'startTicks',
+    'executable',
+    'cwd',
+    'networkNamespace',
+    'stdin',
+  ].every((key) => a[key] === b[key])
 }

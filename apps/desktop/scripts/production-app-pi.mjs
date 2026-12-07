@@ -4,7 +4,7 @@ import {
   reviewedPiRelease,
   verifyPiProvenance,
 } from '../../../scripts/pi-native-tui-provenance.mjs'
-import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
+import { listPtySession, preparePiProcessBinding } from './production-native-processes.mjs'
 import { join, resolve, sep } from 'node:path'
 
 const version = '1.5.2'
@@ -110,8 +110,15 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
     `${JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'fixture-model', theme: 'dark', quietStartup: true }, null, 2)}\n`,
     { mode: 0o600, flag: 'wx' },
   )
+  const processBinding = await preparePiProcessBinding({
+    root,
+    executable: process.execPath,
+    script: staged.provenance.executable,
+    config,
+  })
   const transport = await prepareProductionModelTransport({ port })
   return {
+    processBinding,
     provider: 'pi',
     provenance: staged.provenance,
     executable: process.execPath,
@@ -126,10 +133,7 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
     },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
-        const native = await listNativeProcesses(
-          { executable: process.execPath, script: staged.provenance.executable },
-          { binding: true },
-        )
+        const native = await processBinding.list({ binding: false })
         const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
         if (native.length || pty.length)
           throw new Error('Refusing to close Pi transport while native or PTY processes remain')

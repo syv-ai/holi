@@ -394,6 +394,7 @@ export async function runProductionAppAcceptance({
                 ? {
                     bin: process.execPath,
                     args: [
+                      ...pi.processBinding.nodeArgs,
                       pi.script,
                       '--no-tools',
                       '--no-extensions',
