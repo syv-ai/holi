@@ -123,6 +123,7 @@ export function createMdxDiagnostics(options: {
 }): MdxDiagnostics {
   const leases = new Map<string, Lease>()
   const retiring = new Map<string, Set<Promise<void>>>()
+  const failedRetirements = new Set<string>()
   const coordinator = createMdxConsentCoordinator(options.external)
   let pending = 0
   let epoch = 0
@@ -159,6 +160,7 @@ export function createMdxDiagnostics(options: {
     }
     void drain.then(forget, () => {
       execution.state = { kind: 'error', reason: 'cleanup' }
+      failedRetirements.add(lease.id)
       forget()
     })
     guest.retire()
@@ -727,8 +729,7 @@ export function createMdxDiagnostics(options: {
         if (execution.placement) {
           execution.placement = placement
           if (!placement) {
-            if (execution.state.kind !== 'error' || execution.state.reason !== 'cleanup')
-              execution.state = idle
+            if (execution.state.kind !== 'error') execution.state = idle
             retireExecution(lease)
             execution.drain = drainExecutions(lease.id) ?? execution.drain
           } else if (execution.state.kind === 'ready' || execution.state.kind === 'loading') {
@@ -755,12 +756,13 @@ export function createMdxDiagnostics(options: {
       const { lease } = executionPublication(input)
       return lease.highExecutionEpoch === input.epoch ? (lease.execution?.state ?? idle) : idle
     },
-    release(input) {
+    async release(input) {
       const lease = leases.get(input.lease)
       const execution = lease?.execution
       if (lease) drop(lease)
-      const drain = drainExecutions(input.lease) ?? execution?.drain
-      return drain?.then(acknowledge) ?? acknowledge()
+      await (drainExecutions(input.lease) ?? execution?.drain)
+      if (failedRetirements.has(input.lease)) fail('MDX execution cleanup failed')
+      return acknowledge()
     },
     async externalResources(input) {
       return consentFor(input.lease).list()

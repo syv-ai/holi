@@ -486,14 +486,17 @@ async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: We
   }
 }
 
-function watchNativeStartup(owner: BrowserWindow) {
+function watchNativeStartup(
+  owner: BrowserWindow,
+  acknowledgedTheme: (contentsId: number) => string | null,
+) {
   const launches = new Map<
     number,
     {
       contents: WebContents
       pauses: number
       release: 'render' | 'fail' | null
-      attachments: Array<{ bounds: Rectangle; theme: Promise<string | null> }>
+      attachments: Array<{ bounds: Rectangle; acknowledgedTheme: string | null }>
     }
   >()
   const parent = owner.contentView
@@ -507,11 +510,7 @@ function watchNativeStartup(owner: BrowserWindow) {
     if (entry) {
       entry.attachments.push({
         bounds: view.getBounds(),
-        theme: contents
-          .executeJavaScript(
-            `matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'`,
-          )
-          .catch(() => null),
+        acknowledgedTheme: acknowledgedTheme(contents.id),
       })
     }
   }
@@ -523,18 +522,14 @@ function watchNativeStartup(owner: BrowserWindow) {
         if (message === 'HOLI_NATIVE_STARTUP_PAUSED') launch.pauses++
       })
     },
-    async snapshot() {
-      return Promise.all(
-        [...launches].map(async ([id, launch]) => ({
-          id,
-          pauses: launch.pauses,
-          release: launch.release,
-          destroyed: launch.contents.isDestroyed(),
-          attachments: await Promise.all(
-            launch.attachments.map(async ({ bounds, theme }) => ({ bounds, theme: await theme })),
-          ),
-        })),
-      )
+    snapshot() {
+      return [...launches].map(([id, launch]) => ({
+        id,
+        pauses: launch.pauses,
+        release: launch.release,
+        destroyed: launch.contents.isDestroyed(),
+        attachments: launch.attachments,
+      }))
     },
     async release(id: number, outcome: unknown) {
       assert(outcome === 'render' || outcome === 'fail', 'Unknown startup gate outcome')
@@ -575,6 +570,7 @@ export function createMdxExecutionProbes({
       destroyed: boolean
       crashed: boolean
       chooserCancellationInstalled: boolean
+      acknowledgedTheme: string | null
     }
   >()
   let startup: ReturnType<typeof watchNativeStartup> | undefined
@@ -592,6 +588,7 @@ export function createMdxExecutionProbes({
         destroyed: false,
         crashed: false,
         chooserCancellationInstalled: false,
+        acknowledgedTheme: null as string | null,
       }
       const debug = contents.debugger
       const send = debug.sendCommand.bind(debug)
@@ -602,6 +599,15 @@ export function createMdxExecutionProbes({
           return result.then((response) => {
             record.chooserCancellationInstalled =
               params?.enabled === true && params?.cancel === true
+            return response
+          })
+        }
+        if (method === 'Emulation.setEmulatedMedia' && !sessionId) {
+          const theme = params?.features?.find(
+            ({ name }: { name: string }) => name === 'prefers-color-scheme',
+          )?.value
+          return result.then((response) => {
+            record.acknowledgedTheme = typeof theme === 'string' ? theme : null
             return response
           })
         }
@@ -687,7 +693,7 @@ export function createMdxExecutionProbes({
     }
     if (action === 'watch-startup') {
       assert(!startup && !nativeViews().length)
-      startup = watchNativeStartup(owner)
+      startup = watchNativeStartup(owner, (id) => guests.get(id)?.acknowledgedTheme ?? null)
       return true
     }
     if (action === 'startup' || action === 'release-startup' || action === 'finish-startup') {

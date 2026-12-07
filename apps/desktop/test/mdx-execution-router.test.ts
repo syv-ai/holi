@@ -328,9 +328,19 @@ describe('MDX execution router ownership', () => {
       await expect(
         app.mdx.presentExecution(intent(ref, { revision: 2, bounds: moved })),
       ).resolves.toEqual(failed)
+      const attachments = app.native.attachments.length
+      await expect(
+        app.mdx.presentExecution(intent(ref, { revision: 3, bounds: null })),
+      ).resolves.toEqual(failed)
+      await expect(
+        app.mdx.presentExecution(intent(ref, { revision: 4, bounds: moved })),
+      ).resolves.toEqual(failed)
+      await expect(app.mdx.executionState(ref)).resolves.toEqual(failed)
+      expect(app.native.attachments).toHaveLength(attachments)
       expect(app.native.attached.size).toBe(0)
       const retried = await present(app, published, 2)
       expect(attachedView(app).graph.id).toBe(retried.id)
+      expect(app.native.attachments).toHaveLength(attachments + 1)
     },
   )
 
@@ -356,6 +366,32 @@ describe('MDX execution router ownership', () => {
     await app.mdx.presentExecution(intent(another))
     await expect(waitForState(app, another, 'error')).resolves.toMatchObject({ kind: 'error' })
     expect(app.native.attached.size).toBe(1)
+    await expect(app.mdx.releaseDiagnosticsLease(ref)).rejects.toThrow()
+    await expect(app.native.close()).rejects.toThrow()
+  })
+
+  test('late and repeated release report a failed native drain after document rename', async () => {
+    const app = await executionRig()
+    const withoutExecution = await app.acquire()
+    const ref = await present(app, await publish(app, await app.acquire()))
+    const view = attachedView(app)
+    const finish = view.holdClose(new Error('native drain failed'))
+    const closing = observe(app.mdx.presentExecution(intent(ref, { revision: 2, bounds: null })))
+    try {
+      await within(view.retiring, 3_000, 'document guest retires')
+      await invalidations['document rename'](app)
+      await expectUnavailable(app, ref)
+      expect(app.native.attached.size).toBe(0)
+      await closing.stillPending()
+    } finally {
+      finish()
+    }
+    await expect(within(closing.result, 3_000, 'hide fails after rename')).rejects.toMatchObject({
+      code: 'INTERNAL_SERVER_ERROR',
+    })
+    await expect(app.mdx.releaseDiagnosticsLease(ref)).rejects.toThrow()
+    await expect(app.mdx.releaseDiagnosticsLease(ref)).rejects.toThrow()
+    await expect(app.mdx.releaseDiagnosticsLease(withoutExecution)).resolves.toEqual(ok)
     await expect(app.native.close()).rejects.toThrow()
   })
 })
