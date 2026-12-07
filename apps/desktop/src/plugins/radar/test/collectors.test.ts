@@ -412,10 +412,10 @@ describe('vault collectors', () => {
     expect(res.signals.map((s) => [s.title, s.path])).toEqual([['call Anna', 'Day.md']])
   })
 
-  it('makes a finished meeting one message: its action points and what I said', async () => {
+  it('makes a finished meeting one message: its minutes and what I said', async () => {
     const root = await vault({
       'M/2026-11-30 Sync.meeting/minutes.md':
-        '# Sync\n\n## Action points\n\n- [ ] Send the offer (Pricing)\n\n## Discussion\n\nx',
+        '# Sync\n\n## Action points\n\n- [ ] Send the offer (Pricing)\n\n## Discussion\n\n### Beta (0:01–2:00)\n\n- The voice should sound more local.\n\nKeywords: voice, beta',
       'M/2026-11-30 Sync.meeting/transcript.local.md':
         '# Sync\n\n**Mic audio** · 0:01\n\nI will send it Friday.\n\n**Speaker 2** · 0:05\n\nGood.',
       'M/2026-11-30 Live.meeting/minutes.md':
@@ -450,6 +450,9 @@ describe('vault collectors', () => {
       kind: 'message',
     })
     expect(res.signals[0]!.text).toContain('Send the offer')
+    // Feedback lives in the discussion more often than in the action points.
+    expect(res.signals[0]!.text).toContain('The voice should sound more local.')
+    expect(res.signals[0]!.text).not.toContain('Keywords:')
     expect(res.signals[0]!.text).toContain('I will send it Friday.')
     expect(res.signals[0]!.text).not.toContain('Good.')
   })

@@ -46,7 +46,7 @@ vault open; a failed sweep keeps what the source said last and records why.
 | Mail          | `google.search` with the person's query: each thread whose last message is not mine, for triage; a thread where I wrote last two days ago or more is a follow-up on the person it went to                                                    | Answered, archived, or no longer matching                |
 | Tasks         | The snapshot's task files: every open private task, a shared one that names me, or names nobody and is due within a week or marked high. One tagged `waiting` ("Waiting on Anna: the numbers") is a follow-up                                | Completed                                                |
 | Notes         | Open checkboxes (`openCheckboxes`, `packages/shared`) in notes changed in the last month, meetings' folders left out                                                                                                                         | Ticked (Done ticks it)                                   |
-| Meetings      | Each meeting of the last two weeks whose minutes are final, as one message for triage: its action points and the mic's lines in the transcript                                                                                               | Done                                                     |
+| Meetings      | Each meeting of the last two weeks whose minutes are final, as one message for triage: its whole minutes (decisions, action points, open questions, discussion) and the mic's lines                                                          | Done                                                     |
 | Discord       | A bot in the person's server: mentions of them, and the bot's direct messages (a coworker handing something over, or a message the person forwarded)                                                                                         | They wrote in that channel after a mention; else Done    |
 | Connected     | A Claude Code run with the person's MCP config (AgentBase's server, say), once an hour                                                                                                                                                       | The run stops reporting it                               |
 | Conversations | Claude Code transcripts under `~/.claude/projects/` (a terminal, the desktop app, Dash), read once quiet, live through a `Stop` hook (Conversations below)                                                                                   | Its next step is none, or it has not moved for two weeks |
@@ -140,6 +140,10 @@ background session (`main/triage.ts`) given up to eight messages, each fenced as
 that answers with `holi radar verdict`, the one command it is allowed. The file tools, the web and
 subagents are denied, so a hostile mail can at worst mis-sort itself, and the answer is checked
 field by field (`shared/triage.ts`). `radar.verdict` answers only the session Radar started.
+
+A meeting gives more than a mail: triage lists each change it asked of my work, the feedback
+and bugs said in the discussion as well as the action points, one item each, up to twelve, and an
+open question that holds the work up as an item to settle it.
 
 Triage also lists what a message says somebody will do for me ("I'll send the numbers Friday"):
 each is a follow-up on that person.
@@ -269,7 +273,8 @@ files, meetings' minutes included; it may not write anything, browse the web or 
 agents. It answers once, with `holi radar curate`:
 
 - **Placements**: the project of each item the projects file does not place (a mail, a meeting, a
-  message). These apply at once: they move nothing out of sight.
+  message). These apply at once: they move nothing out of sight. Until it places an ask itself,
+  the ask goes where another ask of the same meeting or mail was placed, by the person first.
 - **Projects** for the file: a name a person would say ("Memoctopus", not the repository's), its
   repositories, its customer's mail domains, words from its
   titles. Each waits for the person; yes writes it into `radar.yaml` (comments kept), and from

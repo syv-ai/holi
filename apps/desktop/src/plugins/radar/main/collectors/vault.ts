@@ -8,8 +8,9 @@
  * - Notes: the open checkboxes in notes changed in the last month. Done in
  *   Radar ticks the box in the note.
  * - Meetings: each meeting of the last two weeks whose minutes are final,
- *   as one message for triage: its action points and what I said (the mic's
- *   lines), from which triage lists what I promised. The minutes are rewritten
+ *   as one message for triage: the minutes (decisions, action points, open
+ *   questions, discussion) and what I said (the mic's lines), from which
+ *   triage lists what I promised and the changes the meeting asked of my work. The minutes are rewritten
  *   by the scribe, so a tick there would not hold: Done in Radar is the way.
  *
  * A meeting folder's files are named as the meetings plugin names them
@@ -29,7 +30,7 @@ import {
 } from '@holi/shared'
 import { isCasePath } from '../../shared/cases'
 import { shortHash, type Signal, type Urgency } from '../../shared/signal'
-import { TRIAGE_TEXT_LIMIT } from '../../shared/triage'
+import { MEETING_TEXT_LIMIT } from '../../shared/triage'
 import { MINUTE, why, type Collector } from './types'
 
 const DAY = 24 * 60 * MINUTE
@@ -175,22 +176,22 @@ export function notesCollector(deps: VaultDeps): Collector {
 /** The meeting's files, named as the meetings plugin names them. */
 const MINUTES = /(?:^|\/)([^/]+\.meeting)\/minutes(?:\.local)?\.md$/
 const TRANSCRIPT = 'transcript.local.md'
-const ACTION_HEADINGS = new Set(['Action points', 'Handlingspunkter'])
 const DRAFT = /^> (Draft|Udkast):/m
+/** A topic's keyword line, in either language the scribe writes. */
+const KEYWORDS = /^(Keywords|Nøgleord):/
 
-/** The lines under the action-points heading of the minutes. */
-function actionPoints(minutes: string): string {
-  const out: string[] = []
-  let inside = false
-  for (const line of minutes.split('\n')) {
-    const heading = /^##\s+(.*)$/.exec(line)
-    if (heading !== null) {
-      inside = ACTION_HEADINGS.has(heading[1]!.trim())
-      continue
-    }
-    if (inside && line.trim() !== '') out.push(line)
-  }
-  return out.join('\n')
+/** The minutes as triage reads them: who was there, the decisions, action
+ *  points, open questions and each topic's discussion, without the title,
+ *  the keyword lines or blank lines. Feedback on the work is said in the
+ *  discussion more often than it is made an action point. */
+function minutesText(minutes: string): string {
+  return minutes
+    .split('\n')
+    .filter((line) => {
+      const t = line.trim()
+      return t !== '' && !/^# /.test(t) && !KEYWORDS.test(t) && !/^> /.test(t)
+    })
+    .join('\n')
 }
 
 /** What the person said: the mic's turns in the transcript.
@@ -232,15 +233,15 @@ export function meetingsCollector(deps: VaultDeps): Collector {
           const minutes = await read(deps, file.path).catch(() => null)
           if (minutes === null || DRAFT.test(minutes)) continue
           const said = micLines((await read(deps, `${folder}/${TRANSCRIPT}`).catch(() => '')) ?? '')
-          const points = actionPoints(minutes)
-          if (points === '' && said === '') continue
+          const body = minutesText(minutes)
+          if (!body.includes('## ') && said === '') continue
           const text = [
-            points === '' ? '' : `Action points in the minutes:\n${points}`,
+            body === '' ? '' : `The minutes:\n${body}`,
             said === '' ? '' : `What this person said in the meeting:\n${said}`,
           ]
             .filter((p) => p !== '')
             .join('\n\n')
-            .slice(0, TRIAGE_TEXT_LIMIT)
+            .slice(0, MEETING_TEXT_LIMIT)
           const version = shortHash(text)
           const before = previous.find((p) => p.id === id)
           const title = /^# (.+)$/m.exec(minutes)?.[1]?.trim() ?? m[1]!.replace(/\.meeting$/, '')

@@ -562,6 +562,23 @@ function dashOf(state: RadarState, link: DashLink): ItemDash {
     : { task: link.task, state: 'starting', since: link.at }
 }
 
+/** The project each message's asks were placed in, by the person first,
+ *  then the curator: a meeting's or mail's other asks, read again under new
+ *  numbers or added later, go where their siblings went until placed
+ *  themselves. */
+function kinPlaces(state: RadarState): Map<string, string> {
+  const out = new Map<string, string>()
+  const add = (entries: [string, string][]): void => {
+    for (const [id, project] of entries) {
+      const signal = signalIdOf(id)
+      if (signal !== id && project !== '' && !out.has(signal)) out.set(signal, project)
+    }
+  }
+  add(Object.entries(state.placed))
+  add(Object.entries(state.curation.assign))
+  return out
+}
+
 export function rank(
   state: RadarState,
   now: number,
@@ -579,6 +596,7 @@ export function rank(
       .filter(([id]) => shown.has(id))
       .map(([, l]) => `dash:${l.task}`),
   )
+  const kin = kinPlaces(state)
   let snoozed = 0
   const asleep: Draft[] = []
   const live: (Item & Draft)[] = []
@@ -612,6 +630,7 @@ export function rank(
         : (project ??
           state.curation.assign[d.id] ??
           state.curation.assign[d.signalId] ??
+          kin.get(d.signalId) ??
           d.repo ??
           null)
     const who = d.who === undefined ? undefined : personOf(config, d.who)
