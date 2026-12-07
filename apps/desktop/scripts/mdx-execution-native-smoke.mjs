@@ -138,7 +138,9 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     await probe('release-startup', { ...shownGuest, outcome: 'render' })
     await waitState(shown, ready)
     const firstAttachment = await visible(shown, shownGuest, initial, 'dark', 'Count: 0')
-    assert.deepEqual((await probe('startup'))[1].attachments, [{ bounds: initial, theme: 'dark' }])
+    assert.deepEqual((await probe('startup'))[1].attachments, [
+      { bounds: initial, acknowledgedTheme: 'dark' },
+    ])
     await frame('execution-ordered-first-attachment.png', [23, 35, 57])
 
     await probe('click', shownGuest)
@@ -207,7 +209,7 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
         pauses: 1,
         release: 'render',
         destroyed: true,
-        attachments: [{ bounds: initial, theme: 'dark' }],
+        attachments: [{ bounds: initial, acknowledgedTheme: 'dark' }],
       },
       { ...failedGuest, pauses: 1, release: 'fail', destroyed: true, attachments: [] },
       {
@@ -215,7 +217,7 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
         pauses: 1,
         release: 'render',
         destroyed: true,
-        attachments: [{ bounds: relocated, theme: 'dark' }],
+        attachments: [{ bounds: relocated, acknowledgedTheme: 'dark' }],
       },
     ])
     return {
