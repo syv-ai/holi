@@ -1132,6 +1132,9 @@ async function main(): Promise<void> {
     mdxConsent,
     mdxCompiler,
     mdxExecutionHost,
+    showPath: (remote, path, options) => {
+      showPath(remote, path, options)
+    },
     mdxApplicationReady: () => mdxDocumentReady() && !mdxAdmission.isPaused(),
     onMdxResourcesChanged: notifyMdxResourcesChanged,
     onMdxExecutionFocused: (remote, reference) => {
@@ -1148,7 +1151,6 @@ async function main(): Promise<void> {
     host,
     vaultRoot: vaultRoot(),
     openExternal: async (url) => {
-      const { shell } = await import('electron')
       await shell.openExternal(url)
     },
     trashItem: async (path) => {
