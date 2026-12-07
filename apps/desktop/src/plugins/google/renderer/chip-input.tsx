@@ -11,12 +11,14 @@ import { Button } from '@/components/ui/button'
 import { InputGroupInput } from '@/components/ui/input-group'
 import { SuggestionField } from '@/composites/suggestion-field'
 import type { MailAddress as ChipAddress } from './mail-types'
+import { recipientSuggestions } from './recipient-suggestions'
 
 export interface ChipInputProps {
   value: ChipAddress[]
   onChange: (next: ChipAddress[]) => void
   /** Already ranked by the caller: filtered here, never re-sorted. */
   suggestions?: ChipAddress[]
+  matchingMode?: 'substring' | 'fuzzy'
   placeholder?: string
   label: string
   disabled?: boolean
@@ -68,6 +70,7 @@ export function ChipInput({
   value,
   onChange,
   suggestions = [],
+  matchingMode = 'substring',
   placeholder,
   label,
   disabled = false,
@@ -87,15 +90,7 @@ export function ChipInput({
   const [invalid, setInvalid] = React.useState(false)
   const inputId = React.useId()
 
-  const query = text.trim().toLowerCase()
-  const matches =
-    query === '' || disabled
-      ? []
-      : suggestions.filter(
-          (person) =>
-            !has(value, person.email) &&
-            (person.email.includes(query) || person.name.toLowerCase().includes(query)),
-        )
+  const matches = disabled ? [] : recipientSuggestions(suggestions, value, text, matchingMode)
 
   const add = (address: ChipAddress): void => {
     if (!has(value, address.email)) onChange([...value, address])

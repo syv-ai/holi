@@ -11,7 +11,6 @@ import { parseAddresses } from './gmail-headers'
 import { GMAIL_BASE, isGmailMessageId, type RawMessage } from './gmail-thread'
 import { headerOf } from './gmail-mime'
 import { mapPooled } from './map-pooled'
-import type { GoogleData } from './data'
 
 export interface GuestSuggestionsResult {
   people: MailAddress[]
@@ -106,7 +105,7 @@ export async function readGuestSuggestions(
             )
             .flatMap((event) =>
               [event.organizer, ...(event.attendees ?? [])]
-                .filter((person) => person && person.resource !== true)
+                .filter((person) => person && !('resource' in person && person.resource === true))
                 .map((person) => ({ email: person!.email ?? '', name: person!.displayName ?? '' })),
             )
         } catch {

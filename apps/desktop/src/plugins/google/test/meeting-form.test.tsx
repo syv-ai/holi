@@ -19,6 +19,7 @@ const cap = vi.hoisted(() => ({
   checkMeeting: vi.fn(),
   finishMeeting: vi.fn(),
   contacts: vi.fn(),
+  guestSuggestions: vi.fn(),
 }))
 vi.mock('../renderer/google-cap', () => ({ googleCap: cap }))
 
@@ -109,6 +110,7 @@ beforeEach(() => {
   for (const mock of Object.values(cap)) mock.mockReset()
   toastError.mockReset()
   cap.contacts.mockResolvedValue([])
+  cap.guestSuggestions.mockResolvedValue({ people: [], limited: false, failed: false })
   cap.meetingState.mockResolvedValue({ meetSupported: true, operation: null })
   cap.createMeeting.mockImplementation(async (_remote: string, input: MeetingInput) => ({
     ...op,
@@ -529,4 +531,42 @@ it('account and vault changes discard late form results without sending again', 
   expect(r.created).not.toHaveBeenCalled()
   expect(r.close).not.toHaveBeenCalled()
   expect(cap.createMeeting).toHaveBeenCalledTimes(1)
+})
+
+it('keeps guest entry available while suggestions load and after a failed lookup', async () => {
+  const user = userEvent.setup()
+  let finish!: (value: { people: never[]; limited: boolean; failed: boolean }) => void
+  cap.guestSuggestions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  card()
+  await ready()
+  expect(screen.getByLabelText('Guests')).toBeEnabled()
+  expect(screen.getByRole('status', { name: 'Loading guest suggestions' })).toBeInTheDocument()
+  await user.type(screen.getByLabelText('Guests'), 'manual@example.com{Enter}')
+  await act(async () => finish({ people: [], limited: false, failed: true }))
+  expect(screen.getByText(/Guest suggestions are unavailable/)).toBeInTheDocument()
+  expect(screen.getByLabelText('Guests')).toBeEnabled()
+  await user.type(screen.getByLabelText('Guests'), 'next@example.com{Enter}')
+  expect(screen.getAllByTestId('chip-name').map((chip) => chip.textContent)).toEqual([
+    'manual@example.com',
+    'next@example.com',
+  ])
+})
+
+it('shows bounded-history guidance and retries guest suggestions explicitly', async () => {
+  const user = userEvent.setup()
+  cap.guestSuggestions.mockResolvedValueOnce({ people: [], limited: true, failed: false })
+  card()
+  await ready()
+  await waitFor(() => expect(screen.getByText(/recent calendar history/)).toBeInTheDocument())
+  await user.click(screen.getByRole('button', { name: 'Retry suggestions' }))
+  await waitFor(() => expect(cap.guestSuggestions).toHaveBeenCalledTimes(2))
+  expect(cap.guestSuggestions).toHaveBeenLastCalledWith(identity.remote, {
+    expectedAccountSub: identity.sub,
+    refresh: true,
+  })
 })

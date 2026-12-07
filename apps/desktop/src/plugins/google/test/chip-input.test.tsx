@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { ChipInput } from '../renderer/chip-input'
+import { recipientSuggestions } from '../renderer/recipient-suggestions'
 import type { MailAddress as ChipAddress } from '../renderer/mail-types'
 
 /** Controlled, the way the composer uses it. */
@@ -206,6 +207,23 @@ describe('suggestions', () => {
     { name: 'Adam Berg', email: 'adam@example.com' },
     { name: 'Bo Berg', email: 'bo@example.com' },
   ]
+
+  it('ranks fuzzy name and email matches and excludes a selected address case-insensitively', () => {
+    const people = [
+      { name: 'Ada Holm', email: 'ada@syv.ai' },
+      { name: 'Adam Berg', email: 'adam@example.com' },
+      { name: 'Bo Berg', email: 'bo@example.com' },
+    ]
+    expect(recipientSuggestions(people, [], 'adma', 'fuzzy').map((p) => p.email)).toEqual([
+      'adam@example.com',
+      'ada@syv.ai',
+    ])
+    expect(
+      recipientSuggestions(people, [{ name: 'Ada', email: 'ADA@SYV.AI' }], 'ada').map(
+        (p) => p.email,
+      ),
+    ).toEqual([])
+  })
 
   it('offers matches on the typed text, by name or address', async () => {
     const user = userEvent.setup()

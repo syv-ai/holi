@@ -57,7 +57,6 @@ import { toast } from 'sonner'
 import type { GoogleEventData } from '../calendar-data'
 import { ChipInput } from '../chip-input'
 import { descriptionHtml } from '../event-description'
-import { googleCap } from '../google-cap'
 import type { MailAddress } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
 import { dayMonth, longDay, timeOf, type TimeFormat } from './calendar-format'
@@ -65,6 +64,7 @@ import { useTimeFormat } from './calendar-settings'
 import { CalendarDot, DateField, LocationField, TimeSelect } from './event-fields'
 import { useRememberedLocations } from './remembered-locations'
 import { EventAttachments } from './event-attachments'
+import { useGuestSuggestions } from './use-guest-suggestions'
 
 /** The edit buffer. Dates are "yyyy-MM-dd", times are "HH:mm". */
 export interface EventDraft {
@@ -106,26 +106,6 @@ export interface MeetingFormDraft {
   guests: MailAddress[]
   guestText?: string
   meet: boolean
-}
-
-/** The account's address book, for guest completion. It fails quietly, as
- *  Mail's does: an address can still be typed in full. */
-function useContacts(remote: string | null, expectedAccountSub: string | null): MailAddress[] {
-  const [contacts, setContacts] = useState<MailAddress[]>([])
-  useEffect(() => {
-    if (remote === null || expectedAccountSub === null) return
-    let live = true
-    googleCap.contacts(remote, { expectedAccountSub }).then(
-      (list) => {
-        if (live) setContacts(list)
-      },
-      () => {},
-    )
-    return () => {
-      live = false
-    }
-  }, [remote, expectedAccountSub])
-  return contacts
 }
 
 interface EventCardProps {
@@ -682,7 +662,16 @@ function EventForm({
   /** An address typed but not yet a chip: it already makes this an invitation. */
   const [guestText, setGuestText] = useState(meetingDraft.guestText ?? '')
   const [meet, setMeet] = useState(meetingDraft.meet)
-  const contacts = useContacts(identity?.remote ?? null, identity?.sub ?? null)
+  const guestSuggestions = useGuestSuggestions(
+    identity?.remote ?? null,
+    identity?.sub ?? null,
+    mode === 'create',
+  )
+  useEffect(() => {
+    if (guestSuggestions.failed) {
+      toast.error('Guest suggestions are unavailable. You can enter an email address.')
+    }
+  }, [guestSuggestions.failed])
   const locations = useRememberedLocations(identity?.sub ?? null, seenLocations)
   const rememberLocation = locations.remember
   const meeting = useMeetingCreation(identity, onCreated)
@@ -923,7 +912,8 @@ function EventForm({
                         label="Guests"
                         value={guests}
                         text={guestText}
-                        suggestions={contacts}
+                        suggestions={guestSuggestions.people}
+                        matchingMode="fuzzy"
                         placeholder="Add people"
                         disabled={locked || meeting.loading}
                         vimIdentity={`event-guests:${identity.remote}:${identity.sub}`}
@@ -941,6 +931,31 @@ function EventForm({
                     <FieldDescription>
                       Invitations are sent only when you press the create button.
                     </FieldDescription>
+                    {guestSuggestions.loading && (
+                      <Skeleton
+                        role="status"
+                        aria-label="Loading guest suggestions"
+                        className="h-6 w-full"
+                      />
+                    )}
+                    {guestSuggestions.limited && (
+                      <p className="type-caption">Showing people from recent calendar history.</p>
+                    )}
+                    {guestSuggestions.failed && (
+                      <div role="status" className="flex items-center gap-2 text-sm">
+                        <span>
+                          Guest suggestions are unavailable. You can enter an email address.
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={guestSuggestions.retry}
+                        >
+                          Retry suggestions
+                        </Button>
+                      </div>
+                    )}
                   </Field>
                   <Field orientation="horizontal">
                     <FieldLabel htmlFor="event-meet">Add Google Meet</FieldLabel>
