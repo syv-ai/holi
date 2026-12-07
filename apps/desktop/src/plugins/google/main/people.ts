@@ -44,50 +44,52 @@ interface RawPerson {
   emailAddresses?: { value?: string }[]
 }
 
-export async function listContacts(api: GoogleApi): Promise<MailAddress[]> {
-  // `Promise.all` is safe here only because `page` resolves to `[]` rather than
-  // rejecting, so one collection failing does not cost the other.
-  const [connections, others] = await Promise.all([
-    page(api, `${BASE}/people/me/connections`, 'connections', 'personFields'),
-    // `readMask`, NOT `personFields`: see the module note.
-    page(api, `${BASE}/otherContacts`, 'otherContacts', 'readMask'),
-  ])
-
-  const byEmail = new Map<string, MailAddress>()
-  for (const raw of [...connections, ...others]) {
-    const email = raw.emailAddresses?.[0]?.value?.trim().toLowerCase()
-    // No address means nothing to complete to. A name alone cannot go in a
-    // `from:` query.
-    if (email === undefined || email === '') continue
-    // First writer wins, and the order above is why: a saved contact's name
-    // beats the one Google guessed from a header.
-    if (byEmail.has(email)) continue
-    // The same fallback `parseAddress` uses in gmail.ts.
-    byEmail.set(email, { name: raw.names?.[0]?.displayName?.trim() || email, email })
-  }
-  return [...byEmail.values()]
+export interface ContactsResult {
+  people: MailAddress[]
+  failed: boolean
+  limited: boolean
 }
 
-/**
- * One collection, paged, or `[]` if Google will not answer for it.
- *
- * `fieldsParam` is an argument because the two collections spell the same idea
- * differently, and sending the wrong one is a 400 that this function then hides.
- */
-async function page(
-  api: GoogleApi,
-  url: string,
-  key: string,
-  fieldsParam: 'personFields' | 'readMask',
-): Promise<RawPerson[]> {
-  try {
-    return await api.getAll<RawPerson>(
-      url,
-      { [fieldsParam]: FIELDS, pageSize: PAGE_SIZE },
-      (raw) => (raw as unknown as Record<string, RawPerson[] | undefined>)[key] ?? [],
-      PAGE_CAP,
-    )
-  } catch {
-    return []
+export async function readContacts(api: GoogleApi, validate?: () => void): Promise<ContactsResult> {
+  let failed = false
+  let limited = false
+  const all: RawPerson[][] = []
+  for (const [url, key, fieldsParam] of [
+    [`${BASE}/people/me/connections`, 'connections', 'personFields'],
+    [`${BASE}/otherContacts`, 'otherContacts', 'readMask'],
+  ] as const) {
+    const rows: RawPerson[] = []
+    let pageToken: string | undefined
+    try {
+      for (let i = 0; i < PAGE_CAP; i++) {
+        validate?.()
+        const page = await api.get<{
+          connections?: RawPerson[]
+          otherContacts?: RawPerson[]
+          nextPageToken?: string
+        }>(url, { [fieldsParam]: FIELDS, pageSize: PAGE_SIZE, pageToken }, async () => validate?.())
+        validate?.()
+        rows.push(...(page[key] ?? []))
+        pageToken = page.nextPageToken
+        if (!pageToken) break
+        if (i === PAGE_CAP - 1) limited = true
+      }
+    } catch {
+      validate?.()
+      failed = true
+    }
+    all.push(rows)
   }
+  const byEmail = new Map<string, MailAddress>()
+  for (const raw of all.flat()) {
+    const email = raw.emailAddresses?.[0]?.value?.trim().toLowerCase()
+    if (!email) continue
+    if (!byEmail.has(email))
+      byEmail.set(email, { name: raw.names?.[0]?.displayName?.trim() || email, email })
+  }
+  return { people: [...byEmail.values()], failed, limited }
+}
+
+export async function listContacts(api: GoogleApi): Promise<MailAddress[]> {
+  return (await readContacts(api)).people
 }

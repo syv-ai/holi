@@ -56,7 +56,7 @@ import {
   type MailMarkerPreferences,
 } from '../shared/mail-markers'
 import { cacheKey, syncThreads, type MailListRead } from './mail-sync'
-import { listContacts } from './people'
+import { listContacts, readContacts } from './people'
 import { threadHasStarredMessage } from './gmail'
 import {
   isMailMarker,
@@ -606,7 +606,12 @@ export function createGoogleData({
         return guestCorpus.result
       }
       const request = ++guestRequest
-      const result = await readGuestSuggestions(api(), () => this.contacts(), overrides, check)
+      const result = await readGuestSuggestions(
+        api(),
+        () => readContacts(api(), check),
+        overrides,
+        check,
+      )
       check()
       if (!result.failed && request === guestRequest)
         guestCorpus = { key, expires: Date.now() + 5 * 60_000, result }

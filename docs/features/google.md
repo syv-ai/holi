@@ -214,8 +214,11 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   primary calendar with guests, picked from saved contacts and bounded, metadata-only
   recent mail and calendar history across all accounts linked to this vault, or typed
   in full, and optionally Google Meet (off by default).
-  Guest suggestions match names and addresses fuzzily; the recent-history limitation is
-  shown when applicable, and a failed lookup can be retried without blocking manual entry. Its location field takes free text and suggests places used
+  Guest suggestions match names and addresses fuzzily. Calendar history is bounded
+  to the previous and next 180 days, with at most ten calendars and one event-list
+  page per calendar; mail history is metadata-only and bounded to 100 messages. The
+  recent-history limitation is shown when applicable, and a failed lookup can be
+  retried without blocking manual entry. Its location field takes free text and suggests places used
   before: those of events this account created in this vault, most recent first (up to
   20, kept per vault and Google account in this machine's `localStorage`, never in the
   vault and never shared with another vault), then those on the events already loaded. A

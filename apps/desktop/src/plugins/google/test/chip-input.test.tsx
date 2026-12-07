@@ -86,6 +86,17 @@ describe('committing an address', () => {
     expect(chips()).toEqual(['ada@syv.ai'])
   })
 
+  it('shows an email-only picked chip and exposes its email in the remove name', async () => {
+    const user = userEvent.setup()
+    render(<Harness suggestions={[{ email: 'friend@example.com', name: '' }]} />)
+
+    await user.type(field(), 'friend@example.com')
+    await user.keyboard('{ArrowDown}{Enter}')
+
+    expect(chips()).toEqual(['friend@example.com'])
+    expect(screen.getByRole('button', { name: 'Remove friend@example.com' })).toBeVisible()
+  })
+
   it('accepts a display-name form and keeps the name', async () => {
     const user = userEvent.setup()
     render(<Harness />)
@@ -216,13 +227,16 @@ describe('suggestions', () => {
     ]
     expect(recipientSuggestions(people, [], 'adma', 'fuzzy').map((p) => p.email)).toEqual([
       'adam@example.com',
-      'ada@syv.ai',
     ])
     expect(
       recipientSuggestions(people, [{ name: 'Ada', email: 'ADA@SYV.AI' }], 'ada').map(
         (p) => p.email,
       ),
-    ).toEqual([])
+    ).toEqual(['adam@example.com'])
+    expect(recipientSuggestions(people, [], '@exm', 'fuzzy').map((p) => p.email)).toEqual([
+      'adam@example.com',
+      'bo@example.com',
+    ])
   })
 
   it('offers matches on the typed text, by name or address', async () => {

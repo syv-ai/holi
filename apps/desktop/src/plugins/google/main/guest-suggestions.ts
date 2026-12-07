@@ -42,7 +42,9 @@ export function mergeGuestPeople(groups: readonly (readonly MailAddress[])[]): M
 
 export async function readGuestSuggestions(
   api: GoogleApi,
-  contactsGetter: () => Promise<MailAddress[]>,
+  contactsGetter: () => Promise<
+    MailAddress[] | { people: MailAddress[]; failed: boolean; limited: boolean }
+  >,
   overrides: CalendarOverrides,
   assertCurrent: () => void,
 ): Promise<GuestSuggestionsResult> {
@@ -61,7 +63,13 @@ export async function readGuestSuggestions(
     }
   }
   try {
-    groups.push(await checked(contactsGetter))
+    const contacts = await checked(contactsGetter)
+    if (Array.isArray(contacts)) groups.push(contacts)
+    else {
+      groups.push(contacts.people)
+      failed ||= contacts.failed
+      limited ||= contacts.limited
+    }
   } catch {
     assertCurrent()
     failed = true
@@ -70,7 +78,12 @@ export async function readGuestSuggestions(
     const page = await checked(() =>
       api.get<{ items?: CalendarListEntry[]; nextPageToken?: string }>(
         `${BASE}/users/me/calendarList`,
-        { maxResults: '100', fields: 'items(id,primary,accessRole,selected),nextPageToken' },
+        {
+          maxResults: '100',
+          showHidden: 'true',
+          fields: 'items(id,primary,accessRole,selected,hidden,deleted),nextPageToken',
+        },
+        async () => assertCurrent(),
       ),
     )
     if (page.nextPageToken) limited = true
@@ -91,15 +104,19 @@ export async function readGuestSuggestions(
               {
                 maxResults: '100',
                 singleEvents: 'false',
+                timeMin: new Date(Date.now() - 180 * 86400_000).toISOString(),
+                timeMax: new Date(Date.now() + 180 * 86400_000).toISOString(),
                 orderBy: 'updated',
                 showDeleted: 'false',
                 fields:
                   'items(status,eventType,organizer(email,displayName),attendees(email,displayName,resource,responseStatus)),nextPageToken',
               },
+              async () => assertCurrent(),
             ),
           )
-          if (result.nextPageToken) limited = true
+          if (result.nextPageToken || (result.items?.length ?? 0) > 100) limited = true
           return (result.items ?? [])
+            .slice(0, 100)
             .filter(
               (event) => event.status !== 'cancelled' && event.eventType !== 'workingLocation',
             )
@@ -129,6 +146,7 @@ export async function readGuestSuggestions(
           q: '-in:spam -in:trash -in:drafts',
           fields: 'messages(id),nextPageToken',
         },
+        async () => assertCurrent(),
       ),
     )
     if (page.nextPageToken) limited = true
@@ -137,18 +155,25 @@ export async function readGuestSuggestions(
       .filter(isGmailMessageId)
       .slice(0, 100)
     if ((page.messages ?? []).length > 100) limited = true
+    const completedMail: MailAddress[][] = []
     const mailGroups = await mapPooled(ids, 5, async (id) => {
       try {
         const message = await checked(() =>
-          api.get<RawMessage>(`${GMAIL_BASE}/messages/${encodeURIComponent(id)}`, {
-            format: 'metadata',
-            metadataHeaders: ['From', 'To', 'Cc', 'Bcc', 'Reply-To'],
-            fields: 'payload(headers(name,value))',
-          }),
+          api.get<RawMessage>(
+            `${GMAIL_BASE}/messages/${encodeURIComponent(id)}`,
+            {
+              format: 'metadata',
+              metadataHeaders: ['From', 'To', 'Cc', 'Bcc', 'Reply-To'],
+              fields: 'payload(headers(name,value))',
+            },
+            async () => assertCurrent(),
+          ),
         )
-        return ['From', 'To', 'Cc', 'Bcc', 'Reply-To'].flatMap((name) =>
+        const group = ['From', 'To', 'Cc', 'Bcc', 'Reply-To'].flatMap((name) =>
           parseAddresses(headerOf(message.payload, name)),
         )
+        completedMail.push(group)
+        return group
       } catch (error) {
         assertCurrent()
         if (
@@ -161,8 +186,8 @@ export async function readGuestSuggestions(
         failed = true
         throw error
       }
-    }).catch(() => [] as MailAddress[][])
-    groups.push(mailGroups.flat())
+    }).catch(() => completedMail)
+    groups.push(...mailGroups)
   } catch {
     assertCurrent()
     failed = true

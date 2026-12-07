@@ -163,17 +163,19 @@ export function ChipInput({
           data-testid="chip"
           className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
         >
-          <span data-testid="chip-name">{address.name}</span>
+          <span data-testid="chip-name">{address.name || address.email}</span>
           {/* The address for screen readers. Not `title=` (banned), nor a
               Tooltip, which would force every consumer to supply a
               TooltipProvider. */}
-          {address.name !== address.email && <span className="sr-only">{address.email}</span>}
+          {address.name && address.name !== address.email && (
+            <span className="sr-only">{address.email}</span>
+          )}
           {/* No tooltip, for the same reason; boxed to the chip's line
               height so it never makes the chip taller than its name. */}
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={`Remove ${address.name}`}
+            aria-label={`Remove ${address.name || address.email}`}
             disabled={disabled}
             className="-my-1 -me-1.5"
             onClick={() => onChange(value.filter((a) => a.email !== address.email))}
@@ -190,7 +192,7 @@ export function ChipInput({
           getKey={(person) => person.email}
           renderSuggestion={(person) => (
             <span className="flex flex-col">
-              <span>{person.name}</span>
+              <span>{person.name || person.email}</span>
               <span className="type-caption">{person.email}</span>
             </span>
           )}

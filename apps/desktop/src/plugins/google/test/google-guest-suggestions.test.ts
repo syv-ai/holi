@@ -23,6 +23,9 @@ describe('readGuestSuggestions', () => {
         return realResponse({ items: [{ id: 'team', accessRole: 'owner' }] })
       }
       if (url.pathname.includes(CALENDAR_EVENTS)) {
+        expect(url.searchParams.get('orderBy')).toBe('updated')
+        expect(url.searchParams.has('timeMin')).toBe(true)
+        expect(url.searchParams.has('timeMax')).toBe(true)
         return realResponse({
           items: [
             {
@@ -93,7 +96,7 @@ describe('readGuestSuggestions', () => {
       expect(headers.get('accept')).toBe('application/json')
       if (url.pathname.endsWith('/calendarList')) {
         expect(url.searchParams.get('fields')).toBe(
-          'items(id,primary,accessRole,selected),nextPageToken',
+          'items(id,primary,accessRole,selected,hidden,deleted),nextPageToken',
         )
         return realResponse({ items: [] })
       }
@@ -145,6 +148,27 @@ describe('readGuestSuggestions', () => {
     expect(result.limited).toBe(false)
   })
 
+  it('retains completed mail metadata when another fetch fails', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/calendarList')) return realResponse({ items: [] })
+      if (url.pathname.endsWith('/messages'))
+        return realResponse({ messages: [{ id: 'a1' }, { id: 'a2' }] })
+      if (url.pathname.endsWith('/messages/a1'))
+        return realResponse({ payload: { headers: [{ name: 'To', value: 'kept@example.com' }] } })
+      if (url.pathname.endsWith('/messages/a2')) return realResponse({}, 503)
+      throw new Error('unexpected metadata request')
+    }
+    const result = await readGuestSuggestions(
+      google(fetchImpl),
+      async () => [],
+      {},
+      () => undefined,
+    )
+    expect(result.people).toContainEqual({ email: 'kept@example.com', name: '' })
+    expect(result.failed).toBe(true)
+  })
+
   it('treats a message disappearing between listing and metadata fetch as normal', async () => {
     const fetchImpl: typeof fetch = async (input) => {
       const url = new URL(String(input))
@@ -182,6 +206,35 @@ describe('readGuestSuggestions', () => {
 
     expect(result.limited).toBe(true)
     expect(result.failed).toBe(false)
+  })
+
+  it('includes a hidden calendar only when explicitly enabled', async () => {
+    const requested: string[] = []
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/calendarList'))
+        return realResponse({
+          items: [
+            { id: 'hidden-on', hidden: true, accessRole: 'reader' },
+            { id: 'hidden-off', hidden: true, accessRole: 'reader' },
+          ],
+        })
+      if (url.pathname.includes(CALENDAR_EVENTS)) {
+        requested.push(url.pathname)
+        return realResponse({ items: [] })
+      }
+      if (url.pathname.endsWith('/messages')) return realResponse({ messages: [] })
+      throw new Error(`Unexpected Google request: ${url}`)
+    }
+
+    await readGuestSuggestions(
+      google(fetchImpl),
+      async () => [],
+      { 'hidden-on': true },
+      () => undefined,
+    )
+
+    expect(requested).toEqual([`${CALENDAR_EVENTS}hidden-on/events`])
   })
 
   it('stops issuing requests when the account is revoked during an in-flight read', async () => {
