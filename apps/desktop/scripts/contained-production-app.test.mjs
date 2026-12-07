@@ -79,7 +79,7 @@ async function launchFixture(
       if (evaluate) return evaluate(script)
       await beforeProof?.(controller)
       let request
-      const proof = runInNewContext(script, {
+      const bindings = {
         process: { execPath: '/fixture/electron', env: {} },
         require(name) {
           assert.equal(name, 'node:child_process')
@@ -109,7 +109,13 @@ async function launchFixture(
             },
           }
         },
-      })
+      }
+      if (bootstrap) {
+        const require = bindings.require
+        bindings.Module = { createRequire: () => require }
+        delete bindings.require
+      }
+      const proof = runInNewContext(script, bindings)
       for (const receipt of [request.result, request.result.grandchild]) {
         await new Promise((resolve, reject) => {
           const socket = connect(request.port, '127.0.0.1', () => {

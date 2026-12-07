@@ -117,7 +117,10 @@ export async function launchContainedProductionApp(options) {
         asarHash: createHash('sha256').update(readFileSync(asar)).digest('hex'),
       }
     }
-    const script = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
+    const fixtureRequire = bootstrap
+      ? `Module.createRequire(${JSON.stringify(bootstrap.entry)})`
+      : 'require'
+    const script = `const {spawnSync}=${fixtureRequire}('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
     const probe = await inspector.evaluate(script)
     const validDenials = (item) =>
       Array.isArray(item) &&
