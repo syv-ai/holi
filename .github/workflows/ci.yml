@@ -58,7 +58,7 @@ jobs:
           if abi < 4:
               raise SystemExit('Landlock TCP restrictions unavailable')
           PY
-          unshare --user --map-current-user --net sh -c 'ip link set lo up && ip -brief address && ip route show table all && unshare --user --map-current-user true'
+          unshare --user --map-current-user --net --keep-caps sh -c 'ip link set lo up && ip -brief address && ip route show table all && unshare --user --map-current-user true'
 
   release-build:
     if: github.event_name != 'workflow_dispatch'
