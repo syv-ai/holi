@@ -563,6 +563,10 @@ function MailAccountShell({
       <div className="pt-4">{composer}</div>
     ) : null
 
+  const showingReader = mail.openId !== null || standaloneComposer !== null
+  const listVisible = visible && (!singleColumn || !showingReader)
+  const readerVisible = visible && (!singleColumn || showingReader)
+
   return (
     <SidebarProvider
       open
@@ -582,11 +586,12 @@ function MailAccountShell({
           shows through. */}
       <MailColumns
         singleColumn={singleColumn}
-        showingReader={mail.openId !== null || standaloneComposer !== null}
+        showingReader={showingReader}
+        visible={visible}
         list={
           <MailList
             mail={guardedMail}
-            account={<NavUser onManage={openConnections} visible={visible} />}
+            account={<NavUser onManage={openConnections} visible={listVisible} />}
             onSelectFolder={(folder) => {
               void navigate(() => mail.setFolder(folder))
             }}
@@ -601,7 +606,7 @@ function MailAccountShell({
             onOpenConnections={openConnections}
             catchUp={catchUp}
             threadActions={threadActions}
-            visible={visible}
+            visible={listVisible}
             singleColumn={singleColumn}
             onToggleLayout={setLayout}
           />
@@ -610,7 +615,7 @@ function MailAccountShell({
         <AppHeader
           mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
           commands={commands}
-          visible={visible}
+          visible={readerVisible}
           singleColumn={singleColumn}
           onBack={() => void navigate(() => mail.closeThread())}
           hasStandaloneComposer={standaloneComposer !== null}
@@ -620,7 +625,7 @@ function MailAccountShell({
           composer={inlineComposer}
           onCompose={() => startCompose()}
           standaloneComposer={standaloneComposer}
-          visible={visible}
+          visible={readerVisible}
           accountSub={currentSub}
           addressActions={addressActions}
         />

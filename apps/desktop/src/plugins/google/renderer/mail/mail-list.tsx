@@ -880,7 +880,7 @@ export function MailList({
             else clearSearch()
           }}
           clearable={query !== '' || mail.searching}
-          focus={searchOpen}
+          focus={visible && searchOpen}
         />
       )}
 

@@ -2904,3 +2904,71 @@ test('single-column Mail replaces the overview with a reader and remembers the l
   expect(await screen.findByRole('list', { name: 'Inbox' })).toBe(list)
   expect(list).toBeVisible()
 })
+
+test('single-column navigation visits read conversations, restores focus and retains scroll', async () => {
+  const user = userEvent.setup()
+  localStorage.setItem('holi.mail.single-column', 'true')
+  searchMock.mockResolvedValue(
+    page([summary(), summary({ id: 't2', subject: 'Already read plan', unread: false })]),
+  )
+  threadMock.mockImplementation(async ({ threadId }: { threadId: string }) => ({
+    ...thread,
+    id: threadId,
+    subject: threadId === 't1' ? 'Q2 budget' : 'Already read plan',
+  }))
+  render(<MailShell />)
+  const list = await screen.findByRole('list', { name: 'Inbox' })
+  const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+  viewport.scrollTop = 73
+  fireEvent.scroll(viewport)
+  const first = within(list).getAllByRole('listitem')[0]!
+  first.focus()
+  await user.keyboard('{Enter}')
+  const back = await screen.findByRole('button', { name: 'Back to mail list' })
+  expect(back).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Previous thread' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Next thread' }))
+  expect(await screen.findByRole('heading', { name: 'Already read plan' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Next thread' })).toBeDisabled()
+  await user.hover(screen.getByRole('button', { name: 'Previous thread' }))
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Previous thread')
+  await user.click(back)
+  expect(screen.getByRole('list', { name: 'Inbox' })).toBe(list)
+  expect(within(list).getAllByRole('listitem')[1]).toHaveFocus()
+  expect(viewport.scrollTop).toBe(73)
+})
+
+test('Mail reopens its saved layout and can restore split without remounting its list', async () => {
+  const user = userEvent.setup()
+  const first = render(<MailShell />)
+  const list = await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.getByText('Pick a thread to read it')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Use single-column mail layout' }))
+  expect(screen.getByRole('list', { name: 'Inbox' })).toBe(list)
+  expect(screen.queryByText('Pick a thread to read it')).not.toBeVisible()
+  first.unmount()
+  render(<MailShell />)
+  const restored = await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Use split mail layout' }))
+  expect(screen.getByText('Pick a thread to read it')).toBeVisible()
+  expect(screen.getByRole('list', { name: 'Inbox' })).toBe(restored)
+  expect(localStorage.getItem('holi.mail.single-column')).toBe('false')
+})
+
+test('switching layout keeps the editable reply and Back refuses a failed draft save', async () => {
+  const user = userEvent.setup()
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+  const editor = await screen.findByRole('textbox', { name: 'Message' })
+  await user.type(editor, 'Keep these reply words')
+  await user.click(screen.getByRole('button', { name: 'Use single-column mail layout' }))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor)
+  expect(editor).toHaveTextContent('Keep these reply words')
+  await user.click(screen.getByRole('button', { name: 'Back to mail list' }))
+  await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('Not saved'))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor)
+  expect(editor).toHaveTextContent('Keep these reply words')
+  expect(screen.queryByRole('list', { name: 'Inbox' })).toBeNull()
+})
