@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { join, resolve } from 'node:path'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { spawnSync } from 'node:child_process'
 import { createOwnedProcesses } from './owned-processes.mjs'
@@ -42,6 +42,7 @@ export async function launchContainedProductionApp(options) {
   const actualEntry = realpathSync(resolve(appDir, 'out/main/index.js'))
   if (realpathSync(resolve(expectedEntry)) !== actualEntry)
     throw new Error('unexpected production entry')
+  const resolvedExecutable = realpathSync(executable)
   signal?.throwIfAborted()
   const reserved = new Set(ports)
   const reserveUniquePort = async () => {
@@ -72,7 +73,7 @@ export async function launchContainedProductionApp(options) {
       [
         '-p',
         profile.toString('utf8'),
-        executable,
+        resolvedExecutable,
         `--inspect-brk=127.0.0.1:${inspectorPort}`,
         '--remote-debugging-address=127.0.0.1',
         `--remote-debugging-port=${rendererPort}`,
@@ -81,8 +82,37 @@ export async function launchContainedProductionApp(options) {
       { cwd, env },
     )
     inspector = await connectInspector(app, { signal, timeoutMs })
-    if (realpathSync(fileURLToPath(inspector.frame.url)) !== actualEntry)
-      throw new Error('paused inspector frame is not production entry')
+    signal?.throwIfAborted()
+    const expectedFileURL = pathToFileURL(actualEntry).href
+    const matchesEntry = () =>
+      inspector.frame.url === expectedFileURL &&
+      realpathSync(fileURLToPath(inspector.frame.url)) === actualEntry
+    let bootstrap
+    if (!matchesEntry()) {
+      const macOS = dirname(resolvedExecutable)
+      const contents = dirname(macOS)
+      if (
+        basename(resolvedExecutable) !== 'Electron' ||
+        basename(macOS) !== 'MacOS' ||
+        basename(contents) !== 'Contents'
+      )
+        throw new Error('paused inspector frame is not production entry or owned Electron bootstrap')
+      const asar = realpathSync(join(contents, 'Resources/default_app.asar'))
+      const bootstrapURL = pathToFileURL(join(asar, 'main.js')).href
+      if (inspector.frame.url !== bootstrapURL || !statSync(asar).isFile())
+        throw new Error('paused inspector frame is not production entry or owned Electron bootstrap')
+      const policy = {
+        executable: resolvedExecutable,
+        entry: bootstrapURL,
+        asar,
+        transition: 'descendant-proof-before-bootstrap;production-breakpoint-before-resume',
+      }
+      bootstrap = {
+        ...policy,
+        policyHash: createHash('sha256').update(JSON.stringify(policy)).digest('hex'),
+        asarHash: createHash('sha256').update(readFileSync(asar)).digest('hex'),
+      }
+    }
     const script = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
     const probe = await inspector.evaluate(script)
     const validDenials = (item) =>
@@ -124,16 +154,32 @@ export async function launchContainedProductionApp(options) {
       probe.grandchild?.pid !== grandchild.pid
     )
       throw new Error('containment proof invalid')
-    const proof = {
+    let proof = {
+      phase: bootstrap ? 'paused-bootstrap' : 'paused-production',
+      expectedEntry: actualEntry,
+      ...(bootstrap ? { bootstrap } : { verifiedEntry: actualEntry }),
       policy: profile.toString('base64'),
       policyHash: profileHash,
       nonce,
       observations,
-      process: { pid: app.child.pid, entry: actualEntry },
+      process: { pid: app.child.pid, entry: bootstrap ? bootstrap.entry : actualEntry },
       probe,
     }
     await evidence(proof)
     signal?.throwIfAborted()
+    if (bootstrap) {
+      await inspector.moveToEntry(expectedFileURL)
+      signal?.throwIfAborted()
+      if (!matchesEntry()) throw new Error('paused inspector frame is not production entry')
+      proof = {
+        ...proof,
+        phase: 'paused-production',
+        verifiedEntry: actualEntry,
+        process: { pid: app.child.pid, entry: actualEntry },
+      }
+      await evidence(proof)
+      signal?.throwIfAborted()
+    }
     await inspector.resume()
     resumed = true
     return { app, inspector, policyHash: profileHash, proof, stop: () => ownedProcesses.stop(app) }

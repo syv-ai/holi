@@ -5,6 +5,7 @@ import { connectUpgradeInspector } from '../scripts/upgrade-inspector.mjs'
 class InspectorSocket extends EventTarget {
   static instance: InspectorSocket
   static protocolError = { code: -32602, message: 'sensitive protocol sentinel' }
+  static firstPauseReason = 'Break on start'
   readyState = 0
   sent: { id: number; method: string; params: Record<string, unknown> }[] = []
 
@@ -45,13 +46,17 @@ class InspectorSocket extends EventTarget {
         url: 'file:///owned-app/other.cjs',
       })
       this.emit('Debugger.paused', {
-        reason: 'Break on start',
+        reason: InspectorSocket.firstPauseReason,
         callFrames: [{ callFrameId: 'frame', url: '', location: { scriptId: 'entry-script' } }],
       })
     }
     const error = command.method === 'Runtime.evaluate' ? InspectorSocket.protocolError : undefined
     const result =
-      command.method === 'Debugger.evaluateOnCallFrame' ? { result: { value: true } } : {}
+      command.method === 'Debugger.evaluateOnCallFrame'
+        ? { result: { value: true } }
+        : command.method === 'Debugger.setBreakpointByUrl'
+          ? { breakpointId: 'production-breakpoint', locations: [] }
+          : {}
     this.dispatchEvent(
       new MessageEvent('message', {
         data: JSON.stringify(error ? { id: command.id, error } : { id: command.id, result }),
@@ -194,4 +199,132 @@ describe('upgrade inspector diagnostics', () => {
       expect(owned.remainingPids).toEqual([])
     }
   }, 10_000)
+})
+
+describe('upgrade inspector entry transition', () => {
+  const entry = 'file:///owned-app/production.cjs'
+
+  async function connected(signal?: AbortSignal, timeoutMs = 1000) {
+    vi.stubGlobal('WebSocket', InspectorSocket)
+    return connectUpgradeInspector(
+      {
+        output: 'Debugger listening on ws://127.0.0.1:1234/devtools/page/1',
+        child: { exitCode: null, signalCode: null },
+        exited: new Promise(() => {}),
+      },
+      { signal, timeoutMs },
+    )
+  }
+
+  async function resumed(socket: InspectorSocket) {
+    await vi.waitFor(() => {
+      expect(socket.sent.some((item) => item.method === 'Debugger.resume')).toBe(true)
+    })
+  }
+
+  function arrival(socket: InspectorSocket, url = entry) {
+    socket.emit('Debugger.scriptParsed', {
+      scriptId: 'production-script',
+      executionContextId: 23,
+      url,
+    })
+    socket.emit('Debugger.paused', {
+      reason: 'other',
+      callFrames: [
+        { callFrameId: 'production-frame', url: entry, location: { scriptId: 'production-script' } },
+      ],
+    })
+  }
+
+  it('retains the break-on-start guard on the initial pause', async () => {
+    InspectorSocket.firstPauseReason = 'other'
+    try {
+      await expect(connected()).rejects.toThrow()
+      expect(InspectorSocket.instance.sent.some((item) => item.method === 'Debugger.resume')).toBe(false)
+    } finally {
+      InspectorSocket.instance.close()
+      InspectorSocket.firstPauseReason = 'Break on start'
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not resume bootstrap when cancelled before the transition', async () => {
+    const controller = new AbortController()
+    const inspector = await connected(controller.signal)
+    const socket = InspectorSocket.instance
+    try {
+      controller.abort()
+      await expect(inspector.moveToEntry(entry)).rejects.toThrow()
+      expect(socket.sent.some((item) => item.method === 'Debugger.resume')).toBe(false)
+      expect(socket.readyState).toBe(1)
+    } finally {
+      inspector.close()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('waits for the actual second pause and uses its script identity and context', async () => {
+    const inspector = await connected()
+    const socket = InspectorSocket.instance
+    try {
+      let complete = false
+      const moving = inspector.moveToEntry(entry).then(() => {
+        complete = true
+      })
+      await resumed(socket)
+      expect(complete).toBe(false)
+      expect(
+        socket.sent.find((item) => item.method === 'Debugger.setBreakpointByUrl')?.params,
+      ).toMatchObject({ url: entry, lineNumber: 0 })
+      arrival(socket)
+      await moving
+      expect(inspector.frame.url).toBe(entry)
+      expect(socket.sent.filter((item) => item.method === 'Debugger.resume')).toHaveLength(1)
+      expect(socket.sent.some((item) => item.method === 'Debugger.removeBreakpoint')).toBe(true)
+      await inspector.evaluate('true')
+      expect(socket.sent.at(-1)?.params.callFrameId).toBe('production-frame')
+      await inspector.resume()
+      const error = await inspector.evaluate('sentinel').catch((reason) => reason)
+      expect(error.details.observations.entryContextId).toBe(23)
+    } finally {
+      inspector.close()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('refuses a second pause whose parsed script is foreign despite a claimed frame URL', async () => {
+    const inspector = await connected()
+    const socket = InspectorSocket.instance
+    try {
+      const moving = inspector.moveToEntry(entry)
+      const refused = expect(moving).rejects.toThrow()
+      await resumed(socket)
+      arrival(socket, 'file:///foreign/production.cjs')
+      await refused
+      expect(socket.sent.filter((item) => item.method === 'Debugger.resume')).toHaveLength(1)
+      await expect(inspector.resume()).rejects.toThrow()
+    } finally {
+      inspector.close()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['deadline', 'cancel'] as const)('fails closed on transition %s', async (mode) => {
+    const controller = new AbortController()
+    const inspector = await connected(controller.signal, 100)
+    const socket = InspectorSocket.instance
+    try {
+      const moving = inspector.moveToEntry(entry)
+      const refused = expect(moving).rejects.toThrow()
+      await resumed(socket)
+      if (mode === 'cancel') controller.abort()
+      await refused
+      expect(socket.sent.filter((item) => item.method === 'Debugger.resume')).toHaveLength(1)
+      expect(socket.readyState).toBe(1)
+      await expect(inspector.resume()).rejects.toThrow()
+    } finally {
+      inspector.close()
+      vi.unstubAllGlobals()
+    }
+  })
 })
