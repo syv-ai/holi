@@ -28,6 +28,14 @@ export const mdxRevoke = vi.fn()
 export const mdxCompile = vi.fn<
   (input: { lease: string; generation: number; source: string }) => Promise<MdxDiagnostic[]>
 >(async () => [])
+export const mdxCompileModules = vi.fn<
+  (input: { lease: string; generation: number; source: string }) => Promise<{
+    diagnostics: MdxDiagnostic[]
+    artifact: { id: string; generation: number }
+  }>
+>(async ({ generation }) => ({ diagnostics: [], artifact: { id: 'fixture-artifact', generation } }))
+export const mdxPresentExecution = vi.fn(async () => ({ kind: 'ready' as const }))
+export const mdxExecutionState = vi.fn(async () => ({ kind: 'ready' as const }))
 export const mdxAcquire = vi.fn<
   (input: { remote: string; path: string; context: string }) => Promise<{ lease: string }>
 >(async () => ({ lease: 'test-lease' }))
@@ -85,6 +93,14 @@ vi.mock('@/lib/trpc', () => ({
           return mdxCompile(input)
         },
       },
+      compileModules: {
+        mutate: (input: { lease: string; generation: number; source: string }) => {
+          compiledGeneration.set(input.lease, input.generation)
+          return mdxCompileModules(input)
+        },
+      },
+      presentExecution: { mutate: (input: unknown) => mdxPresentExecution(input) },
+      executionState: { query: (input: unknown) => mdxExecutionState(input) },
       externalResources: { query: (input: { lease: string }) => mdxResources(input) },
       approveExternalResource: {
         mutate: (input: { lease: string; requestId: string }) => mdxAllow(input),
@@ -119,6 +135,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
   compiledGeneration.clear()
   mdxCompile.mockReset()
+  mdxCompileModules.mockReset().mockImplementation(async ({ generation }) => ({
+    diagnostics: [],
+    artifact: { id: 'fixture-artifact', generation },
+  }))
+  mdxPresentExecution.mockReset().mockResolvedValue({ kind: 'ready' })
+  mdxExecutionState.mockReset().mockResolvedValue({ kind: 'ready' })
   mdxResources.mockReset()
   mdxAllow.mockReset()
   mdxDeny.mockReset()
