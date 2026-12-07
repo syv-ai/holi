@@ -1,8 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
+import type { MdxExecutionTheme } from '@holi/shared'
 import { createMdxExecutionProgram } from './mdx-execution-program'
-import type { MdxExecutionHost, MdxExecutionPresentation } from './mdx-execution-contract'
+import type {
+  MdxExecutionHost,
+  MdxExecutionPlacement,
+  MdxExecutionPresentation,
+} from './mdx-execution-contract'
 
 const partitions = Array.from({ length: 2 }, (_, index) => ({
   name: `mdx-execution-${index}`,
@@ -64,9 +69,9 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
   let shutdown: Promise<void> | undefined
   let closing = false
   return {
-    async create(input) {
+    start(input) {
       const expired = () => new Error('MDX execution is no longer current')
-      if (closing || input.signal.aborted || !input.current()) throw expired()
+      if (closing || !input.placement()) throw expired()
       let owner = getWindow()
       if (!owner || owner.isDestroyed()) throw new Error('MDX execution owner is unavailable')
       const partition = partitions.find(({ state }) => state === 'free')
@@ -81,35 +86,61 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
       let program: ReturnType<typeof createMdxExecutionProgram> | undefined
       let documentState: 'blocked' | 'pending' | 'admitted' | 'served' = 'blocked'
       let live = true
+      const controller = new AbortController()
+      const errors: unknown[] = []
       let beginCleanup!: () => void
       const retired = new Promise<void>((resolve) => (beginCleanup = resolve))
       const retire = () => {
         if (!live) return
         live = false
         program = undefined
+        controller.abort()
+        if (added && view && owner && !owner.isDestroyed()) {
+          try {
+            view.setVisible(false)
+          } catch (error) {
+            errors.push(error)
+          }
+          try {
+            owner.contentView.removeChildView(view)
+          } catch (error) {
+            errors.push(error)
+          }
+        }
+        added = false
         beginCleanup()
       }
-      const valid = () =>
-        live &&
-        !closing &&
-        !!owner &&
-        !owner.isDestroyed() &&
-        owner === getWindow() &&
-        request !== undefined &&
-        !request.signal.aborted &&
-        request.current()
-      const assertCurrent = () => {
-        if (!valid()) throw expired()
+      const placement = () =>
+        live && !closing && owner && !owner.isDestroyed() && owner === getWindow()
+          ? (request?.placement() ?? null)
+          : null
+      const requirePlacement = () => {
+        const next = placement()
+        if (!next) throw expired()
+        return next
+      }
+      const assertCurrent = () => void requirePlacement()
+      let appliedTheme: MdxExecutionTheme | undefined
+      const syncTheme = async (after?: (placement: MdxExecutionPlacement) => void) => {
+        for (;;) {
+          const next = requirePlacement()
+          if (next.theme === appliedTheme) return after?.(next)
+          await view!.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-color-scheme', value: next.theme }],
+          })
+          appliedTheme = next.theme
+        }
       }
 
       const setup = Promise.resolve().then(async () => {
         assertCurrent()
         const window = owner!
-        const { graph, bounds, signal } = request!
-        signal.addEventListener('abort', retire, { once: true })
+        const { graph } = request!
         window.once('closed', retire)
         const runtime = await bounded('runtime read', () =>
-          readFile(join(app.getAppPath(), 'out', 'mdx-runtime', 'runtime.js'), { signal }),
+          readFile(join(app.getAppPath(), 'out', 'mdx-runtime', 'runtime.js'), {
+            signal: controller.signal,
+          }),
         )
         assertCurrent()
         program = createMdxExecutionProgram(graph, runtime)
@@ -147,7 +178,8 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           },
         })
         view = guest
-        guest.setBounds(bounds)
+        guest.setVisible(false)
+        guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
         contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
@@ -160,13 +192,14 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           if (url !== program?.documentUrl) retire()
         })
         contents.once('render-process-gone', retire)
+        contents.once('unresponsive', retire)
         contents.once('destroyed', retire)
         debug.on('detach', retire)
         guestSession.webRequest.onBeforeRequest((details, callback) => {
           let allow = false
           try {
             if (
-              valid() &&
+              placement() &&
               !contents.isDestroyed() &&
               program &&
               details.webContentsId === contents.id &&
@@ -194,7 +227,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           callback({ cancel: !allow })
         })
         guestSession.protocol.handle('https', (incoming) => {
-          if (!valid() || !program || incoming.method !== 'GET')
+          if (!placement() || !program || incoming.method !== 'GET')
             return new Response(null, { status: 404 })
           if (documentState === 'admitted' && incoming.url === program.documentUrl) {
             documentState = 'served'
@@ -243,30 +276,32 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               worldName: 'holi-mdx-file-transfer-guard',
               runImmediately: true,
             }),
+            syncTheme(),
           ]),
         )
         assertCurrent()
-        const ready = await bounded(
-          'module linking and first render',
-          () =>
-            debug.sendCommand('Runtime.evaluate', {
+        await bounded(
+          'module linking, first render and attachment',
+          async () => {
+            const rendered = await debug.sendCommand('Runtime.evaluate', {
               expression: launchExpression,
               awaitPromise: true,
               returnByValue: true,
-            }),
+            })
+            if (rendered?.exceptionDetails || rendered?.result?.value !== true)
+              throw new Error('MDX execution did not complete its first render')
+            await syncTheme(({ bounds }) => {
+              guest.setBounds(bounds)
+              added = true
+              window.contentView.addChildView(guest)
+              guest.setVisible(true)
+            })
+          },
           launchDeadline,
         )
-        assertCurrent()
-        if (ready?.exceptionDetails || ready?.result?.value !== true)
-          throw new Error('MDX execution did not complete its first render')
-        guest.setBounds(bounds)
-        added = true
-        window.contentView.addChildView(guest)
-        guest.setVisible(true)
       })
 
       const closed = retired.then(async () => {
-        const errors: unknown[] = []
         const clean = async (action: () => void | Promise<void>) => {
           try {
             await action()
@@ -274,11 +309,8 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             errors.push(error)
           }
         }
-        await clean(() => request?.signal.removeEventListener('abort', retire))
         await clean(() => {
           owner?.removeListener('closed', retire)
-          if (added && view && owner && !owner.isDestroyed())
-            owner.contentView.removeChildView(view)
         })
         await clean(() => (view ? destroy(view.webContents) : undefined))
         await setup.catch(() => {})
@@ -299,12 +331,37 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         partition.state = errors.length ? 'quarantined' : 'free'
         if (errors.length) throw new AggregateError(errors, 'MDX execution cleanup failed')
       })
+      const ready = Promise.race([
+        setup,
+        retired.then(() => {
+          throw expired()
+        }),
+      ]).catch((error: unknown) => {
+        retire()
+        throw error
+      })
+      let syncingTheme = false
       const presentation = {
-        place(next) {
-          if (valid()) view?.setBounds(next)
-          else retire()
+        place() {
+          const next = placement()
+          if (!next) {
+            retire()
+            return
+          }
+          if (!added || !view) return
+          view.setBounds(next.bounds)
+          if (syncingTheme || next.theme === appliedTheme) return
+          syncingTheme = true
+          void bounded('guest theme', syncTheme)
+            .then(() => {
+              syncingTheme = false
+              if (placement()?.theme !== appliedTheme && live) presentation.place()
+            }, retire)
+            .catch(retire)
         },
         retire,
+        ready,
+        retired,
         closed,
       } satisfies MdxExecutionPresentation
       active.add(presentation)
@@ -317,27 +374,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           failures.push(error)
         },
       )
-      try {
-        await Promise.race([
-          setup,
-          retired.then(() => {
-            throw expired()
-          }),
-        ])
-        assertCurrent()
-        return presentation
-      } catch (error) {
-        retire()
-        try {
-          await closed
-        } catch (cleanupError) {
-          throw new AggregateError(
-            [error, cleanupError],
-            'MDX execution failed to start and clean up',
-          )
-        }
-        throw error
-      }
+      return presentation
     },
     close() {
       if (shutdown) return shutdown

@@ -164,6 +164,18 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
 }
 `
 
+const startup = `
+const result = await new Promise(resolve => {
+  window.releaseNativeStartup = outcome => {
+    delete window.releaseNativeStartup
+    setTimeout(() => resolve(outcome), 0)
+    return true
+  }
+  console.info('HOLI_NATIVE_STARTUP_PAUSED')
+})
+if (result === 'fail') throw new Error('Synthetic native startup failure')
+`
+
 export async function seedMdxExecutionFixture(vault) {
   for (const name of ['left', 'right']) await mkdir(join(vault, name), { recursive: true })
   const files = {
@@ -174,6 +186,7 @@ export async function seedMdxExecutionFixture(vault) {
     'right/value.js': 'export const value = "Right dependency"',
     'right/child.mdx': "import { value } from './index.js'\n\n## {value}\n",
     'notes/policy.js': policy,
+    'notes/startup.js': startup,
   }
   await Promise.all(Object.entries(files).map(([name, text]) => writeFile(join(vault, name), text)))
   return [

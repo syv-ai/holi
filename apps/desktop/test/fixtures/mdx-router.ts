@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import type { WebContents } from 'electron'
 import { afterEach, vi } from 'vitest'
 import { createRouter } from '../../src/main/router'
-import type { MdxExecutionBounds, MdxExecutionHost } from '../../src/main/mdx-execution-contract'
+import type {
+  MdxExecutionHost,
+  MdxExecutionPlacement,
+  MdxExecutionPresentation,
+} from '../../src/main/mdx-execution-contract'
 import { GitHubSession } from '../../src/main/github/session'
 import {
   TokenStore,
@@ -62,7 +66,6 @@ async function fixture(
   cleanups.push(async () => {
     try {
       closeDiagnostics()
-      await options.executionHost?.close()
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -290,109 +293,140 @@ export async function resourceRig(
 
 export async function executionRig() {
   const { host: executionHost, ...native } = executionHostAdapter()
-  return { ...(await resourceRig(false, { executionHost })), native }
+  const app = await resourceRig(false, { executionHost })
+  let shutdown: Promise<void> | undefined
+  cleanups.push(async () => {
+    if (!shutdown) await executionHost.close()
+  })
+  return { ...app, native: { ...native, close: () => (shutdown ??= executionHost.close()) } }
 }
 
 function executionHostAdapter() {
   type View = ReturnType<typeof openView>['view']
   const attached = new Set<View>()
-  const drains = new Set<() => Promise<void>>()
+  const attachments: MdxExecutionPlacement[] = []
+  const active = new Set<MdxExecutionPresentation>()
+  const failures: unknown[] = []
   const holds = new Set<() => void>()
   let closing = false
-  let nextCreate:
+  let shutdown: Promise<void> | undefined
+  let nextStartup:
     { started: ReturnType<typeof gate<View>>; pause: ReturnType<typeof hold> } | undefined
 
   function hold() {
-    const paused = gate()
-    const resume = () => {
+    const paused = gate<Error | undefined>()
+    const resume = (error?: Error) => {
       holds.delete(resume)
-      paused.resolve()
+      paused.resolve(error)
     }
     holds.add(resume)
     return { resume, ready: paused.promise }
   }
 
-  function openView(
-    { graph, bounds, signal, current }: Parameters<MdxExecutionHost['create']>[0],
-    detach: () => void,
-  ) {
-    const retiring = gate()
+  function openView(input: Parameters<MdxExecutionHost['start']>[0], startup: typeof nextStartup) {
+    const stopped = gate()
     let closeDelay: ReturnType<typeof hold> | undefined
     let cleanupError: Error | undefined
-    const closed = retiring.promise.then(async () => {
-      await closeDelay?.ready
-      if (cleanupError) throw cleanupError
-    })
     let live = true
+    let actual: MdxExecutionPlacement | undefined
     const retire = () => {
       if (!live) return
       live = false
-      detach()
-      signal.removeEventListener('abort', retire)
-      retiring.resolve()
+      attached.delete(view)
+      stopped.resolve()
     }
-    signal.addEventListener('abort', retire, { once: true })
-    return {
-      view: {
-        graph,
-        get bounds() {
-          return bounds
-        },
-        retiring: retiring.promise,
-        closed,
-        closeGuest() {
-          retire()
-          return closed
-        },
-        holdClose(error?: Error) {
-          cleanupError = error
-          closeDelay = hold()
-          return closeDelay.resume
-        },
+    const expired = () => new Error('MDX execution is no longer current')
+    const setup = Promise.resolve().then(async () => {
+      startup?.started.resolve(view)
+      const startupError = await startup?.pause.ready
+      if (startupError) throw startupError
+      const next = live && !closing ? input.placement() : null
+      if (!next) throw expired()
+      actual = next
+      attached.add(view)
+      attachments.push(next)
+    })
+    const ready = Promise.race([
+      setup,
+      stopped.promise.then(() => {
+        throw expired()
+      }),
+    ]).catch((error: unknown) => {
+      retire()
+      throw error
+    })
+    const closed = stopped.promise.then(async () => {
+      await closeDelay?.ready
+      await setup.catch(() => {})
+      if (cleanupError) throw cleanupError
+    })
+    const view = {
+      graph: input.graph,
+      get placement() {
+        return actual
       },
-      presentation: {
-        place(next: MdxExecutionBounds) {
-          if (live && !closing && !signal.aborted && current()) bounds = next
-          else retire()
-        },
-        retire,
-        closed,
+      retiring: stopped.promise,
+      closed,
+      crash: retire,
+      holdClose(error?: Error) {
+        cleanupError = error
+        closeDelay = hold()
+        return closeDelay.resume
       },
     }
+    const presentation: MdxExecutionPresentation = {
+      place() {
+        const next = live && !closing ? input.placement() : null
+        if (!next) retire()
+        else if (attached.has(view)) actual = next
+      },
+      retire,
+      ready,
+      retired: stopped.promise,
+      closed,
+    }
+    return { view, presentation }
   }
 
   const host: MdxExecutionHost = {
-    async create(input) {
-      if (closing || input.signal.aborted || !input.current())
-        throw new Error('MDX execution is no longer current')
-      if (drains.size >= 2) throw new Error('MDX execution capacity is exhausted')
-      const { view, presentation } = openView(input, () => attached.delete(view))
-      attached.add(view)
-      drains.add(view.closeGuest)
-      const free = () => drains.delete(view.closeGuest)
-      void view.closed.then(free, free)
-      const paused = nextCreate
-      nextCreate = undefined
-      if (paused) {
-        paused.started.resolve(view)
-        await paused.pause.ready
-      }
+    start(input) {
+      if (closing || !input.placement()) throw new Error('MDX execution is no longer current')
+      if (active.size + failures.length >= 2) throw new Error('MDX execution capacity is exhausted')
+      const { presentation } = openView(input, nextStartup)
+      nextStartup = undefined
+      active.add(presentation)
+      void presentation.closed.then(
+        () => {
+          active.delete(presentation)
+        },
+        (error) => {
+          active.delete(presentation)
+          failures.push(error)
+        },
+      )
       return presentation
     },
-    async close() {
+    close() {
+      if (shutdown) return shutdown
       closing = true
+      const pending = [...active]
+      for (const { retire } of pending) retire()
       for (const resume of holds) resume()
-      await Promise.all([...drains].map((drain) => drain()))
+      shutdown = Promise.allSettled(pending.map(({ closed }) => closed)).then(() => {
+        if (failures.length) throw new AggregateError(failures, 'MDX execution shutdown failed')
+      })
+      return shutdown
     },
   }
   return {
     host,
     attached: attached as ReadonlySet<View>,
-    holdNextCreateResult() {
+    attachments: attachments as readonly MdxExecutionPlacement[],
+    holdNextStartup() {
       const started = gate<View>()
       const pause = hold()
-      nextCreate = { started, pause }
-      return { attached: started.promise, deliver: pause.resume }
+      nextStartup = { started, pause }
+      return { started: started.promise, finish: pause.resume }
     },
   }
 }
