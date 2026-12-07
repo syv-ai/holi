@@ -216,8 +216,8 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
             <DialogTitle>Approve MDX source</DialogTitle>
             <DialogDescription>
               This grants trust to all MDX in {remote}, including future documents and synced
-              changes, until revoked. It does not enable preview or grant network, dependency,
-              filesystem, shell, or other capabilities.
+              changes, until revoked. Preview executes approved MDX offline in an isolated guest.
+              Network access, dependencies, filesystem access, and shell access remain blocked.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter

@@ -89,6 +89,10 @@ export interface MdxExternalResourceState {
 /** Push invalidation only; the renderer must re-read controls through authenticated IPC. */
 export const MDX_RESOURCE_EVENTS = 'core:mdx-resources'
 
+export type MdxResourceEvent =
+  | { remote: string; name: 'changed'; payload: null }
+  | { remote: string; name: 'focused'; payload: MdxExecutionRef }
+
 export type MdxCompileState =
   | { kind: 'checking' }
   | { kind: 'clean' }

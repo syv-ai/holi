@@ -1,4 +1,9 @@
-import type { MdxArtifactGraph, MdxExecutionBounds, MdxExecutionTheme } from '@holi/shared'
+import type {
+  MdxArtifactGraph,
+  MdxExecutionBounds,
+  MdxExecutionRef,
+  MdxExecutionTheme,
+} from '@holi/shared'
 
 export interface MdxExecutionPlacement {
   bounds: MdxExecutionBounds
@@ -32,6 +37,8 @@ export interface MdxExecutionPresentation {
 export interface MdxExecutionHost {
   start(input: {
     graph: MdxArtifactGraph
+    reference: MdxExecutionRef
+    focused(): void
     placement: () => MdxExecutionPlacement | null
   }): MdxExecutionPresentation
   close(): Promise<void>

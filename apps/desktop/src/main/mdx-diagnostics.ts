@@ -113,6 +113,7 @@ export function createMdxDiagnostics(options: {
   createResourceOwner(isCurrent: () => Promise<boolean>): MdxResourceOwner
   retireResourceOwner(owner: MdxResourceOwner): void
   executionHost?: MdxExecutionHost
+  focused?(remote: string, reference: MdxExecutionRef): void
   inspect(
     owner: MdxResourceOwner,
     source: string,
@@ -460,7 +461,26 @@ export function createMdxDiagnostics(options: {
         abortCompile(lease)
         return
       }
-      const guest = host.start({ graph: published.graph, placement })
+      const reference = {
+        lease: lease.id,
+        generation: published.graph.generation,
+        id: published.graph.id,
+        epoch: lease.highExecutionEpoch,
+      }
+      const guest = host.start({
+        graph: published.graph,
+        reference,
+        focused: () => {
+          if (
+            wanted() &&
+            execution.placement !== null &&
+            execution.state.kind === 'ready' &&
+            valid()
+          )
+            options.focused?.(lease.identity.remote, reference)
+        },
+        placement,
+      })
       execution.guest = guest
       const failed = () => {
         if (wanted()) failExecution(lease, execution, 'guest')

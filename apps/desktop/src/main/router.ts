@@ -192,6 +192,7 @@ export interface RouterDeps {
   mdxConsent?: MdxConsentStore
   mdxExternalFetch?: typeof fetchMdxExternalData
   onMdxResourcesChanged?: (remote: string) => void
+  onMdxExecutionFocused?: (remote: string, reference: MdxExecutionRef) => void
   mdxApplicationReady?: () => boolean
   /** Main invalidates view leases and trust contexts when its document retires. */
   onMdxDiagnosticsInvalidate?: (invalidate: (retireDocument?: boolean) => void) => void
@@ -1432,6 +1433,7 @@ export function createRouter(deps: RouterDeps) {
     inspect: (owner, source, signal, format, settings) =>
       deps.mdxCompiler!.inspect(owner, source, signal, format, settings),
     executionHost: deps.mdxExecutionHost,
+    focused: deps.onMdxExecutionFocused,
   })
   function beginMdxTrustTransition(): () => void {
     mdxTrustTransition += 1

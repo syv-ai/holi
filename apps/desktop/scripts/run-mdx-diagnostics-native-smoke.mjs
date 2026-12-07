@@ -3,6 +3,7 @@ import { runLocalNativeAcceptance } from './mdx-local-native-smoke.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { runExecutionNativeAcceptance } from './mdx-execution-native-smoke.mjs'
+import { runEditorNativeAcceptance } from './mdx-editor-native-smoke.mjs'
 import { seedMdxExecutionFixture } from './mdx-execution-native-fixture.mjs'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -44,7 +45,14 @@ const source = { commit: revision.stdout.trim(), dirty: status.stdout.trim() !==
 const buildOnly = process.argv[2] === '--build-only'
 const artifactsOnly = process.argv[2] === '--artifacts-only'
 const executionOnly = process.argv[2] === '--execution-only'
-const mode = executionOnly ? 'execution' : artifactsOnly ? 'artifacts' : 'external'
+const editorOnly = process.argv[2] === '--editor-only'
+const mode = executionOnly
+  ? 'execution'
+  : artifactsOnly
+    ? 'artifacts'
+    : editorOnly
+      ? 'editor'
+      : 'external'
 const fixtureSha = process.env.HOLI_MDX_SMOKE_FIXTURE_SHA
 const recordVideo = process.env.HOLI_MDX_SMOKE_VIDEO === '1'
 if (!buildOnly && mode === 'external') {
@@ -59,7 +67,8 @@ if (!buildOnly) {
     'Native fixture cleanup requires a POSIX process group',
   )
 }
-const evidenceArgument = process.argv[buildOnly || artifactsOnly || executionOnly ? 3 : 2]
+const evidenceArgument =
+  process.argv[buildOnly || artifactsOnly || executionOnly || editorOnly ? 3 : 2]
 const evidence = evidenceArgument
   ? resolve(evidenceArgument)
   : await mkdtemp(
@@ -384,6 +393,19 @@ async function runNative(electron, artifact) {
   assert.equal(await evaluate('sessionStorage.length'), 0)
   await evaluate(`localStorage.setItem('holi-native-default-credential-507', 'synthetic-only')`)
   checks.push('isolated profile and vault', 'production renderer has no privileged globals')
+
+  if (editorOnly) {
+    nativeScenarios = await runEditorNativeAcceptance(page, {
+      isolation,
+      checks,
+      ui,
+      captureScreenshot: (name) => saveScreenshot(page, name),
+    })
+    renderer = await evaluate('({errors: window.__mdxSmoke.errors.slice(0, 10)})')
+    assert.deepEqual(renderer.errors, [], 'fixture renderer reported runtime errors')
+    outcome = 'passed'
+    return
+  }
 
   if (executionOnly) {
     assert.deepEqual(
