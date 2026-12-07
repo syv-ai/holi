@@ -100,7 +100,7 @@ export async function prepareProductionCodex({
   await mkdir(config, { mode: 0o700 })
   await writeFile(
     join(config, 'config.toml'),
-    `approval_policy = "untrusted"\nsandbox_mode = "read-only"\nmodel = "gpt-5.1-codex-mini"\nmodel_provider = "synthetic"\nweb_search = "disabled"\ncheck_for_update_on_startup = false\n\n[model_providers.synthetic]\nname = "Synthetic local fixture"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n\n[analytics]\nenabled = false\n`,
+    `sandbox_mode = "read-only"\nmodel = "gpt-5.1-codex-mini"\nmodel_provider = "synthetic"\nweb_search = "disabled"\ncheck_for_update_on_startup = false\n\n[model_providers.synthetic]\nname = "Synthetic local fixture"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n\n[analytics]\nenabled = false\n`,
     { mode: 0o600, flag: 'wx' },
   )
   const requests = []

@@ -113,7 +113,7 @@ test('production Codex config is trust-free, read-only and points at the fixture
   })
   t.after(() => codex.close())
   const config = await readFile(join(codex.config, 'config.toml'), 'utf8')
-  assert.match(config, /approval_policy = "untrusted"/)
+  assert.doesNotMatch(config, /approval_policy\s*=/)
   assert.match(config, /sandbox_mode = "read-only"/)
   assert.match(config, /model_provider = "synthetic"/)
   assert.match(config, new RegExp(`http://127\\.0\\.0\\.1:${port}/v1`))
