@@ -77,6 +77,18 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     }
   }
 
+  async function waitForPipesClosed(record, timeoutMs) {
+    const streams = [record.child.stdout, record.child.stderr, record.child.stdin].filter(
+      (stream) => stream && ('closed' in stream || 'destroyed' in stream),
+    )
+    const deadline = Date.now() + timeoutMs
+    while (streams.some((stream) => !stream.destroyed && !stream.closed)) {
+      if (Date.now() >= deadline) return false
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+    }
+    return true
+  }
+
   async function waitForGroupGone(record, timeoutMs) {
     const deadline = Date.now() + timeoutMs
     while (groupExists(record)) {
@@ -86,7 +98,7 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     return true
   }
 
-  async function stop(record, grace = 1000, killGrace = 2000) {
+  async function stop(record, grace = 1000, killGrace = 2000, drainGrace = 2000) {
     if (!record || !children.has(record)) return
     signalGroup(record, 'SIGTERM')
     if (!(await waitForGroupGone(record, grace))) {
@@ -95,6 +107,8 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
         throw new Error(`process group ${record.child.pid} did not exit after SIGKILL`)
     }
     await record.exited.catch(() => {})
+    const drained = await waitForPipesClosed(record, drainGrace)
+    if (!drained) throw new Error(`process pipes for ${record.child.pid} did not close`)
     children.delete(record)
     onChange([...children].map((owned) => owned.child.pid).filter(Boolean))
   }
