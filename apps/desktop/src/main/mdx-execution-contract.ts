@@ -40,6 +40,7 @@ export interface MdxExecutionHost {
     reference: MdxExecutionRef
     focused(): void
     placement: () => MdxExecutionPlacement | null
+    activateLink?: (href: string) => Promise<{ heading: string } | null>
   }): MdxExecutionPresentation
   close(): Promise<void>
 }
