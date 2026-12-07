@@ -1,6 +1,6 @@
 import { saveEntryClose } from '@/state/shell-close'
 import { atom, Provider, createStore } from 'jotai'
-import { expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { TabsEntry } from '@/components/ui/tabs'
 import { TabStrip } from '../tab-strip'
@@ -8,6 +8,7 @@ import { shellWorkspaceAtom, updateWorkspaceAtom, workspaceOfAtom } from '@/stat
 import {
   closeTab,
   combineOnStrip,
+  dropOnStrip,
   emptyWorkspace,
   openInSplit,
   openTab,
@@ -948,3 +949,52 @@ test.each([false, true])(
     expect(store.get(shellWorkspaceAtom).sticky).toEqual(['A.md'])
   },
 )
+
+describe('numbered tab shortcut hints', () => {
+  test('shows natural labels for up to eight entries and counts a split once', () => {
+    const workspace = combineOnStrip(
+      openTab(openTab(openTab(emptyWorkspace(), 'A.md'), 'B.md'), 'C.md'),
+      'B.md',
+      'A.md',
+    )
+    setup(workspace)
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true })
+    expect(
+      [...document.querySelectorAll('[data-entry-id] kbd')].map((kbd) => kbd.textContent),
+    ).toEqual(['1', '2'])
+    fireEvent.keyUp(window, { key: 'Control', ctrlKey: false })
+    expect(document.querySelectorAll('[data-entry-id] kbd')).toHaveLength(0)
+  })
+
+  test('shows first eight and last labels, tracks workspace changes, and clears on blur', () => {
+    const workspace = Array.from({ length: 10 }, (_, index) => `${index}.md`).reduce(
+      (current, key) => openTab(current, key),
+      emptyWorkspace(),
+    )
+    const { store } = setup(workspace)
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true })
+    expect(
+      [...document.querySelectorAll('[data-entry-id] kbd')].map((kbd) => kbd.textContent),
+    ).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+    act(() => store.set(shellWorkspaceAtom, (current) => dropOnStrip(current, '9.md', 0)))
+    expect(
+      screen.getByRole('tab', { name: '9' }).closest('[data-entry-id]')?.querySelector('kbd')
+        ?.textContent,
+    ).toBe('1')
+    fireEvent(window, new Event('blur'))
+    expect(document.querySelectorAll('[data-entry-id] kbd')).toHaveLength(0)
+  })
+
+  test('clears labels when the document becomes hidden', () => {
+    setup()
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true })
+    expect(document.querySelectorAll('[data-entry-id] kbd')).toHaveLength(2)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      fireEvent(document, new Event('visibilitychange'))
+      expect(document.querySelectorAll('[data-entry-id] kbd')).toHaveLength(0)
+    } finally {
+      visibility.mockRestore()
+    }
+  })
+})

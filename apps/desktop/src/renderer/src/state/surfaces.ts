@@ -41,6 +41,10 @@ export const closeSurfaceTabAtom = atom(null, (_get, set, surface: string, id: s
   set(shellWorkspaceAtom, (ws) => closeShellTab(ws, tabKey(shellSurfaceTab(surface, id)), true))
 })
 
+export const closeSessionTabAtom = atom(null, (_get, set, owner: string, id: string): void => {
+  set(shellWorkspaceAtom, (ws) => closeShellTab(ws, tabKey({ kind: 'session', owner, id }), true))
+})
+
 /** Close every tab of `surface` whose id is not in `keep`: a plugin's tabs
  *  onto things that are gone. `remote` is the vault whose tabs they are, the
  *  open one when not given: a plugin passes its own, so an answer that lands
