@@ -38,6 +38,9 @@ export interface ThreadCommands {
 interface AppHeaderProps {
   mail: MailState
   commands: ThreadCommands
+  singleColumn?: boolean
+  onBack?: () => void
+  hasStandaloneComposer?: boolean
 }
 
 /**
@@ -45,7 +48,14 @@ interface AppHeaderProps {
  * what can be done to it. Permanent delete is not here because Holi has no
  * scope for it; Trash is Gmail's, recoverable for 30 days.
  */
-export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visible: boolean }) {
+export function AppHeader({
+  mail,
+  commands,
+  visible,
+  singleColumn = false,
+  onBack,
+  hasStandaloneComposer = false,
+}: AppHeaderProps & { visible: boolean }) {
   const reader = mail.reader
   const thread = reader.kind === 'ready' ? reader.thread : null
   const row = mail.openRow
@@ -75,6 +85,16 @@ export function AppHeader({ mail, commands, visible }: AppHeaderProps & { visibl
         'sm:gap-1.5 sm:px-4',
       )}
     >
+      {singleColumn && (openId !== null || hasStandaloneComposer) && onBack !== undefined && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Back to mail list" onClick={onBack}>
+              <ChevronLeftIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          {visible && <TooltipContent>Back to mail list</TooltipContent>}
+        </Tooltip>
+      )}
       <Button
         variant="ghost"
         size="icon-sm"

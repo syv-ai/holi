@@ -255,6 +255,7 @@ const thread = {
 }
 
 beforeEach(async () => {
+  window.localStorage.removeItem('holi.mail.single-column')
   // jsdom has no layout: model a viewport with one complete, fixed-height row.
   const rect = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
@@ -2888,3 +2889,17 @@ test.each([{ labels: ['Finance'] }, { labels: [] }])(
     for (const label of labels) expect(inbox.getByText(label)).toBeVisible()
   },
 )
+
+test('single-column Mail replaces the overview with a reader and remembers the layout', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  const list = await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.queryByRole('button', { name: 'Back to mail list' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Use single-column mail layout' }))
+  expect(window.localStorage.getItem('holi.mail.single-column')).toBe('true')
+  await user.click(within(list).getByRole('listitem'))
+  expect(await screen.findByRole('button', { name: 'Back to mail list' })).toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: 'Inbox' })).not.toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Back to mail list' }))
+  expect(await screen.findByRole('list', { name: 'Inbox' })).toBeVisible()
+})

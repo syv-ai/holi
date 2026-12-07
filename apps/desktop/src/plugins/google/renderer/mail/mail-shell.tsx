@@ -247,6 +247,22 @@ function MailAccountShell({
   // tasks.list is intentionally CLI/app-only; tasks.create is the existing UI
   // capability door that tells us whether the tasks plugin runs in this vault.
 
+  const [singleColumn, setSingleColumn] = useState(() => {
+    try {
+      return window.localStorage.getItem('holi.mail.single-column') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const setLayout = () => {
+    setSingleColumn((current) => {
+      const next = !current
+      try {
+        window.localStorage.setItem('holi.mail.single-column', String(next))
+      } catch {}
+      return next
+    })
+  }
   const composerRef = useRef<MailComposerHandle | null>(null)
   const composeGate = useRef(new ComposeSessionGate()).current
   const transitionRef = useRef(0)
@@ -565,6 +581,8 @@ function MailAccountShell({
           the reader beside it. No fill of their own: the window's surface
           shows through. */}
       <MailColumns
+        singleColumn={singleColumn}
+        showingReader={mail.openId !== null || standaloneComposer !== null}
         list={
           <MailList
             mail={guardedMail}
@@ -584,6 +602,8 @@ function MailAccountShell({
             catchUp={catchUp}
             threadActions={threadActions}
             visible={visible}
+            singleColumn={singleColumn}
+            onToggleLayout={setLayout}
           />
         }
       >
@@ -591,6 +611,9 @@ function MailAccountShell({
           mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
           commands={commands}
           visible={visible}
+          singleColumn={singleColumn}
+          onBack={() => void navigate(() => mail.closeThread())}
+          hasStandaloneComposer={standaloneComposer !== null}
         />
         <MailReader
           mail={guardedMail}
