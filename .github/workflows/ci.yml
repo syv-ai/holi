@@ -281,8 +281,8 @@ jobs:
       - name: Exercise real Git authentication and Windows credential persistence
         run: pnpm --filter @holi/desktop exec vitest run test/git-auth-integration.test.ts --project node
 
-      - name: Verify community plugin release checkouts with Windows git
-        run: pnpm --filter @holi/desktop exec vitest run src/plugins/community/test/release-checkout.test.ts
+      - name: Verify community plugin release checkouts and vault file reads on Windows
+        run: pnpm --filter @holi/desktop exec vitest run src/plugins/community/test/release-checkout.test.ts src/plugins/community/test/read-bounded-text.test.ts
 
   windows-agent-launch:
     if: github.event_name != 'workflow_dispatch'
