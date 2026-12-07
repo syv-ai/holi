@@ -7,8 +7,15 @@ import { trpc } from '@/lib/trpc'
 import { sessionAtom } from '@/state/session'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom, openedRemoteAtom } from '@/state/vaults'
 import { useMdxResources } from './use-mdx-resources'
+import {
+  useMdxExecution,
+  type MdxPreviewState,
+  type MdxPreviewPublication,
+} from './use-mdx-execution'
+import type { RefObject } from 'react'
 
 const DEBOUNCE_MS = 300
+const noPreviewHost = { current: null }
 
 type Input = {
   view: EditorView | null
@@ -18,6 +25,7 @@ type Input = {
   trusted: boolean
   visible: boolean
   sourceRevision: number
+  preview?: { requested: boolean; host: RefObject<HTMLDivElement | null> }
 }
 
 type Scope = Input & { identityCurrent: () => boolean; vaultOpen: boolean }
@@ -60,6 +68,8 @@ export function useMdxDiagnostics(input: Input) {
   )
   const renderedScope = useRef(scope)
   renderedScope.current = scope
+  const previewRequested = useRef(input.preview?.requested ?? false)
+  previewRequested.current = input.preview?.requested ?? false
   const ownerScope = useRef<Scope | null>(null)
   const [state, setState] = useState<MdxCompileState>({
     kind: 'unavailable',
@@ -73,6 +83,8 @@ export function useMdxDiagnostics(input: Input) {
   const latestSource = useRef<string | null>(null)
   const active = useRef(true)
   const refreshAttempt = useRef('')
+  const [artifactPublication, setArtifactPublication] = useState<MdxPreviewPublication | null>(null)
+  const [previewRetry, setPreviewRetry] = useState(0)
   const sourceVersion = useRef(0)
   const [renderedSourceVersion, setRenderedSourceVersion] = useState(0)
   const visit = useMemo(
@@ -100,10 +112,13 @@ export function useMdxDiagnostics(input: Input) {
       expectedScope: Scope,
     ) => {
       const next = ++owner.generation
+      const executable = previewRequested.current
+      setArtifactPublication(null)
       latestSource.current = source
       window.clearTimeout(timer.current)
       setState({ kind: 'checking' })
-      const current = () => owner.current() && owner.generation === next
+      const current = () =>
+        owner.current() && owner.generation === next && previewRequested.current === executable
       // Source changes arrive inside CodeMirror's update listener, which cannot
       // dispatch another transaction until the current one has finished.
       queueMicrotask(() => {
@@ -140,13 +155,20 @@ export function useMdxDiagnostics(input: Input) {
           if (!cancelled || !current()) return
           timer.current = window.setTimeout(
             () => {
-              void trpc.mdxTrust.compile
-                .mutate({ lease: owner.id, generation: next, source })
-                .then((diagnostics) => {
+              const compile = executable
+                ? trpc.mdxTrust.compileModules.mutate({ lease: owner.id, generation: next, source })
+                : trpc.mdxTrust.compile
+                    .mutate({ lease: owner.id, generation: next, source })
+                    .then((diagnostics) => ({ diagnostics, artifact: undefined }))
+              void compile
+                .then(({ diagnostics, artifact }) => {
                   if (!current() || !target.dom.isConnected) return
                   const mapped = diagnostics.map((diagnostic) => mapDiagnostic(target, diagnostic))
                   target.dispatch(setDiagnostics(target.state, mapped))
                   owner.compiledGeneration = next
+                  setArtifactPublication(
+                    artifact ? { reference: { lease: owner.id, ...artifact }, current } : null,
+                  )
                   setState(
                     mapped.length ? { kind: 'syntax-error', diagnostics } : { kind: 'clean' },
                   )
@@ -166,6 +188,7 @@ export function useMdxDiagnostics(input: Input) {
       view && remote && /^.+\.mdx$/i.test(path) && visible && trusted && context && vaultOpen,
     )
     const id = ++lifetime.current
+    setArtifactPublication(null)
     clear(ownerScope.current?.view ?? null, ownerScope.current)
     ownerScope.current = scope
     active.current = true
@@ -262,6 +285,7 @@ export function useMdxDiagnostics(input: Input) {
         return
       setRenderedSourceVersion(++sourceVersion.current)
       latestSource.current = source
+      setArtifactPublication(null)
       const owner = lease.current
       if (!owner?.current()) return
       schedule(target, source, owner, false, currentScope)
@@ -316,7 +340,46 @@ export function useMdxDiagnostics(input: Input) {
     explicitRun()
   }, [scope, view, currentOwner, schedule, explicitRun])
 
-  return { state: currentState, sourceChanged, retry, resources }
+  const requested = input.preview?.requested ?? false
+  useEffect(() => {
+    requestCompile()
+  }, [requested, requestCompile])
+  const source = view?.state.doc.toString() ?? ''
+  const guestState = useMdxExecution({
+    requested: requested && Boolean(source.trim()),
+    host: input.preview?.host ?? noPreviewHost,
+    publication: artifactPublication,
+    remote,
+    path,
+    retryRevision: previewRetry,
+  })
+  const previewState: MdxPreviewState = !source.trim()
+    ? { kind: 'empty' }
+    : !enabled
+      ? { kind: 'blocked' }
+      : currentState.kind === 'unavailable'
+        ? { kind: 'error', message: currentState.message }
+        : currentState.kind === 'syntax-error'
+          ? {
+              kind: 'error',
+              message: currentState.diagnostics.map(({ message }) => message).join('\n'),
+            }
+          : !artifactPublication?.current()
+            ? { kind: 'loading' }
+            : guestState
+  const retryPreview = useCallback(() => {
+    setArtifactPublication(null)
+    setPreviewRetry((value) => value + 1)
+    retry()
+  }, [retry])
+
+  return {
+    state: currentState,
+    sourceChanged,
+    retry: retryPreview,
+    resources,
+    preview: previewState,
+  }
 }
 
 function errorMessage(error: unknown) {

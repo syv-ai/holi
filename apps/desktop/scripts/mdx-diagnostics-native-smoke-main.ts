@@ -35,7 +35,7 @@ const {
   HOLI_MDX_SMOKE_MODE: mode,
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
-const executionOnly = mode === 'execution'
+const executionOnly = mode === 'execution' || mode === 'editor'
 const external = mode === 'external'
 assert(
   !external || (fixtureSha && /^[a-f0-9]{40}$/.test(fixtureSha)),
