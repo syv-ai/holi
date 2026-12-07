@@ -9,6 +9,7 @@ import { createCdpClient } from './native-smoke-cdp.mjs'
 import { launchContainedProductionApp } from './contained-production-app.mjs'
 import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
+import { runLinuxProductionWorker } from './production-app-linux.mjs'
 
 const deadlineMs = 8 * 60 * 1000
 const appDir = resolve(dirname(new URL(import.meta.url).pathname), '..')
@@ -227,6 +228,28 @@ export async function runProductionAppAcceptance({
   signal,
   timeoutMs = deadlineMs,
 } = {}) {
+  if (process.platform === 'linux' && process.env.HOLI_LINUX_WORKER !== '1') {
+    if (typeof evidence !== 'string' || !isAbsolute(evidence))
+      throw new TypeError('evidence must be an absolute directory path')
+    signal?.throwIfAborted()
+    return runLinuxProductionWorker({ evidence, signal, timeoutMs })
+  }
+  if (process.platform === 'linux') {
+    const uidMap = await readFile('/proc/self/uid_map', 'utf8')
+    const namespaceUid = Number(process.getuid())
+    if (
+      !uidMap
+        .split(/\n/)
+        .some(
+          (line) =>
+            line.trim().split(/\s+/).length === 3 &&
+            Number(line.trim().split(/\s+/)[2]) >= namespaceUid,
+        )
+    )
+      throw new Error('Linux worker user namespace is not initialized')
+    if (!process.env.HOLI_LINUX_POLICY || !isAbsolute(process.env.HOLI_LINUX_POLICY))
+      throw new Error('Linux worker policy executable is missing')
+  }
   if (typeof evidence !== 'string' || !evidence || !resolve(evidence))
     throw new TypeError('evidence must be an absolute directory path')
   const destination = resolve(evidence)
@@ -282,7 +305,16 @@ export async function runProductionAppAcceptance({
     const launched = await launchContainedProductionApp({
       executable,
       appDir,
-      fixtureEnv: { ...profile.env, HOLI_DEMO_BRIDGE_PORT: String(bridgePort) },
+      fixtureEnv: {
+        ...profile.env,
+        HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
+        ...(process.platform === 'linux'
+          ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
+          : {}),
+      },
+      ...(process.platform === 'linux'
+        ? { linuxPolicyExecutable: process.env.HOLI_LINUX_POLICY }
+        : {}),
       cwd: appDir,
       requestedBridgePort: bridgePort,
       rendererPort,
