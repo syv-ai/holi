@@ -1,5 +1,6 @@
 import type { Debugger } from 'electron'
 import { renderedHeadingAnchors } from '@holi/shared'
+import type { MdxExecutionHeading } from './mdx-execution-contract'
 
 const mdxExecutionInputWorld = 'holi-mdx-file-transfer-guard'
 const mdxExecutionInputBinding = '__holiMdxActivate'
@@ -52,7 +53,7 @@ export function createMdxExecutionInput(options: {
   documentUrl: string
   isCurrent(): boolean
   retire(): void
-  activateLink(href: string): Promise<{ heading: string } | null>
+  activateLink(href: string): Promise<MdxExecutionHeading | null>
 }) {
   const { debug } = options
   let frameId: string | undefined
@@ -94,13 +95,14 @@ export function createMdxExecutionInput(options: {
     assertCurrent(expected)
     const result = await options.activateLink(href)
     assertCurrent(expected)
-    if (!result) return
+    if (!result || !result.current()) return
     const snapshot = await command('Runtime.evaluate', {
       expression: 'globalThis.__holiMdxHeadings.capture()',
       contextId: expected,
       returnByValue: true,
     })
     assertCurrent(expected)
+    if (!result.current()) return
     const value = snapshot.result?.value
     if (
       snapshot.exceptionDetails ||
@@ -124,6 +126,7 @@ export function createMdxExecutionInput(options: {
     const index = explicit === -1 ? anchors.findIndex(({ slug }) => slug === heading) : explicit
     if (index === -1) return
     assertCurrent(expected)
+    if (!result.current()) return
     await command('Runtime.evaluate', {
       expression: `globalThis.__holiMdxHeadings.scroll(${value.token}, ${index})`,
       contextId: expected,

@@ -185,7 +185,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             const result = await currentRequest.activateLink?.(href)
             if (!placement() || !added || request !== currentRequest || contents.isDestroyed())
               return null
-            return result ?? null
+            return result && result.current() ? result : null
           },
         })
         debug.on('message', (_event, method, params) => {
