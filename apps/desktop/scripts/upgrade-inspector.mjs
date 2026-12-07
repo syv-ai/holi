@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
 
 function classifyProtocolError(code, message) {
   if (code === -32000) {
@@ -39,7 +41,7 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
   const socket = new WebSocket(url)
   const failure = new AbortController()
   const requests = new Map()
-  const contexts = new Map()
+  const scripts = new Map()
   let nextId = 0
   let closed = false
   const observations = {
@@ -55,11 +57,40 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
   let paused = true
   let resolvePause
   let rejectPause
-  const pause = new Promise((resolve, reject) => {
-    resolvePause = resolve
-    rejectPause = reject
-  })
-  pause.catch(() => {})
+  function nextPause() {
+    const waiting = new Promise((resolve, reject) => {
+      resolvePause = resolve
+      rejectPause = reject
+    })
+    waiting.catch(() => {})
+    return waiting
+  }
+  const pause = nextPause()
+  async function waitForPause(waiting) {
+    let timer
+    try {
+      return await Promise.race([
+        waiting,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('entry pause timed out')), timeoutMs)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  function capturePause(state) {
+    const current = state.callFrames?.[0]
+    assert(current, 'inspector pause has no frame')
+    const script = scripts.get(current.location.scriptId)
+    assert(
+      Number.isInteger(script?.executionContextId),
+      'entry script execution context was not reported',
+    )
+    frame = { ...current, url: script.url, reason: state.reason }
+    entryContextId = script.executionContextId
+    paused = true
+  }
   function refreshChildExit(exit) {
     if (observations.childExit !== null) return
     if (exit && (Number.isInteger(exit.code) || typeof exit.signal === 'string')) {
@@ -118,13 +149,16 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
     )
       observations.entryContextDestroyed = true
     if (message.method === 'Runtime.executionContextsCleared') {
-      contexts.clear()
+      scripts.clear()
       observations.contextsCleared = true
     }
     if (message.method === 'Inspector.targetCrashed') observations.targetCrashed = true
     if (message.method === 'Target.detachedFromTarget') observations.targetDetached = true
-    if (message.method === 'Debugger.scriptParsed' && !frame)
-      contexts.set(message.params.scriptId, message.params.executionContextId)
+    if (message.method === 'Debugger.scriptParsed')
+      scripts.set(message.params.scriptId, {
+        executionContextId: message.params.executionContextId,
+        url: message.params.url,
+      })
     if (message.method === 'Debugger.paused') resolvePause(message.params)
   }
   const onAbort = () => fail('inspector operation aborted')
@@ -195,26 +229,39 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
   await command('Debugger.enable')
   await command('Runtime.enable')
   await command('Runtime.runIfWaitingForDebugger')
-  let timer
-  let state
-  try {
-    state = await Promise.race([
-      pause,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('entry pause timed out')), timeoutMs)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-  frame = state.callFrames?.[0]
-  assert(frame && state.reason === 'Break on start', 'inspector did not pause at application entry')
-  const contextId = contexts.get(frame.location.scriptId)
-  assert(Number.isInteger(contextId), 'entry script execution context was not reported')
-  entryContextId = contextId
-  contexts.clear()
+  const state = await waitForPause(pause)
+  assert(state.reason === 'Break on start', 'inspector did not pause at application entry')
+  capturePause(state)
   return {
-    frame: { ...frame, reason: state.reason },
+    get frame() {
+      return { ...frame }
+    },
+    async moveToEntry(expectedFileURL) {
+      assert(paused, 'inspector session already resumed')
+      const normalized = pathToFileURL(resolve(fileURLToPath(expectedFileURL))).href
+      assert(normalized === expectedFileURL, 'entry must be a normalized file URL')
+      const { breakpointId } = await command('Debugger.setBreakpointByUrl', {
+        url: normalized,
+        lineNumber: 0,
+      })
+      assert(typeof breakpointId === 'string' && breakpointId, 'entry breakpoint was not installed')
+      const waiting = nextPause()
+      const arrival = waitForPause(waiting)
+      arrival.catch(() => {})
+      try {
+        signal?.throwIfAborted()
+        paused = false
+        await command('Debugger.resume')
+        const state = await arrival
+        capturePause(state)
+        assert(frame.url === normalized, 'inspector paused at a foreign entry')
+        await command('Debugger.removeBreakpoint', { breakpointId })
+        signal?.throwIfAborted()
+      } catch (error) {
+        fail('entry transition failed')
+        throw error
+      }
+    },
     async evaluate(expression) {
       const resumed = !paused
       const evaluationId = `evaluation-${nextId + 1}`
@@ -231,14 +278,16 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
         result = await command(resumed ? 'Runtime.evaluate' : 'Debugger.evaluateOnCallFrame', {
           expression: evaluatedExpression,
           returnByValue: true,
-          ...(paused ? { callFrameId: frame.callFrameId } : { awaitPromise: true, contextId }),
+          ...(paused
+            ? { callFrameId: frame.callFrameId }
+            : { awaitPromise: true, contextId: entryContextId }),
         })
       } finally {
         if (resumed && !failure.signal.aborted) {
           await command('Runtime.evaluate', {
             expression: `globalThis.__holiUpgradeEvaluationRoots?.delete(${JSON.stringify(evaluationId)})`,
             returnByValue: true,
-            contextId,
+            contextId: entryContextId,
           }).catch(() => {})
         }
       }

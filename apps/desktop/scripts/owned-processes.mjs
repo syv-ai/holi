@@ -5,7 +5,17 @@ const pollIntervalMs = 20
 export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () => {} } = {}) {
   const children = new Set()
 
-  function start(command, args, { env = process.env, cwd = process.cwd(), input } = {}) {
+  function start(
+    command,
+    args,
+    {
+      env = process.env,
+      cwd = process.cwd(),
+      input,
+      outputLimit = 2_000_000,
+      failOnOutputLimit = false,
+    } = {},
+  ) {
     if (signal?.aborted) throw new Error(`${command} aborted before spawn`)
     const child = spawn(command, args, {
       cwd,
@@ -14,12 +24,16 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     let output = ''
-    child.stdout.on('data', (chunk) => {
-      output = (output + chunk).slice(-2_000_000)
-    })
-    child.stderr.on('data', (chunk) => {
-      output = (output + chunk).slice(-2_000_000)
-    })
+    let truncated = false
+    const capture = (chunk) => {
+      output += chunk
+      if (output.length > outputLimit) {
+        output = output.slice(-outputLimit)
+        truncated = true
+      }
+    }
+    child.stdout.on('data', capture)
+    child.stderr.on('data', capture)
     const exited = new Promise((resolve, reject) => {
       child.once('error', reject)
       child.stdin.on('error', (error) => {
@@ -36,6 +50,10 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
       get output() {
         return output
       },
+      get truncated() {
+        return truncated
+      },
+      failOnOutputLimit,
     }
     children.add(record)
     onChange([...children].map((owned) => owned.child.pid).filter(Boolean))
@@ -77,6 +95,18 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     }
   }
 
+  async function waitForPipesClosed(record, timeoutMs) {
+    const streams = [record.child.stdout, record.child.stderr, record.child.stdin].filter(
+      (stream) => stream && ('closed' in stream || 'destroyed' in stream),
+    )
+    const deadline = Date.now() + timeoutMs
+    while (streams.some((stream) => !stream.destroyed && !stream.closed)) {
+      if (Date.now() >= deadline) return false
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+    }
+    return true
+  }
+
   async function waitForGroupGone(record, timeoutMs) {
     const deadline = Date.now() + timeoutMs
     while (groupExists(record)) {
@@ -86,7 +116,7 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     return true
   }
 
-  async function stop(record, grace = 1000, killGrace = 2000) {
+  async function stop(record, grace = 1000, killGrace = 2000, drainGrace = 2000) {
     if (!record || !children.has(record)) return
     signalGroup(record, 'SIGTERM')
     if (!(await waitForGroupGone(record, grace))) {
@@ -94,7 +124,16 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
       if (!(await waitForGroupGone(record, killGrace)))
         throw new Error(`process group ${record.child.pid} did not exit after SIGKILL`)
     }
-    await record.exited.catch(() => {})
+    let timer
+    const exited = await Promise.race([
+      record.exited.catch(() => {}),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), drainGrace)
+      }),
+    ]).finally(() => clearTimeout(timer))
+    if (exited === null) throw new Error(`process ${record.child.pid} did not exit`)
+    const drained = await waitForPipesClosed(record, drainGrace)
+    if (!drained) throw new Error(`process pipes for ${record.child.pid} did not close`)
     children.delete(record)
     onChange([...children].map((owned) => owned.child.pid).filter(Boolean))
   }
@@ -121,12 +160,14 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
       signal: runSignal,
       timeoutMs = 20000,
       label = command,
+      outputLimit,
+      failOnOutputLimit,
       stopGraceMs = 1000,
       killGraceMs = 2000,
     } = {},
   ) {
     if (runSignal?.aborted) throw new Error(`${label} aborted before spawn`)
-    const record = start(command, args, { env, cwd, input })
+    const record = start(command, args, { env, cwd, input, outputLimit, failOnOutputLimit })
     let timer
     const listeners = []
     try {
@@ -158,7 +199,9 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
           { exitCode: exit.code },
         )
       await stop(record, stopGraceMs, killGraceMs)
-      return { ...exit, output: record.output }
+      if (record.failOnOutputLimit && record.truncated)
+        throw new Error(`${label} output exceeded ${record.output.length} characters`)
+      return { ...exit, output: record.output, truncated: record.truncated }
     } catch (error) {
       await stop(record, stopGraceMs, killGraceMs)
       if (error instanceof Error && record.output && !error.message.includes(record.output))

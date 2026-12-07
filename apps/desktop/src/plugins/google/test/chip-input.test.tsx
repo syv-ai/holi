@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { ChipInput } from '../renderer/chip-input'
+import { recipientSuggestions } from '../renderer/recipient-suggestions'
 import type { MailAddress as ChipAddress } from '../renderer/mail-types'
 
 /** Controlled, the way the composer uses it. */
@@ -83,6 +84,17 @@ describe('committing an address', () => {
     await user.click(document.body)
 
     expect(chips()).toEqual(['ada@syv.ai'])
+  })
+
+  it('shows an email-only picked chip and exposes its email in the remove name', async () => {
+    const user = userEvent.setup()
+    render(<Harness suggestions={[{ email: 'friend@example.com', name: '' }]} />)
+
+    await user.type(field(), 'friend@example.com')
+    await user.keyboard('{ArrowDown}{Enter}')
+
+    expect(chips()).toEqual(['friend@example.com'])
+    expect(screen.getByRole('button', { name: 'Remove friend@example.com' })).toBeVisible()
   })
 
   it('accepts a display-name form and keeps the name', async () => {
@@ -206,6 +218,26 @@ describe('suggestions', () => {
     { name: 'Adam Berg', email: 'adam@example.com' },
     { name: 'Bo Berg', email: 'bo@example.com' },
   ]
+
+  it('ranks fuzzy name and email matches and excludes a selected address case-insensitively', () => {
+    const people = [
+      { name: 'Ada Holm', email: 'ada@syv.ai' },
+      { name: 'Adam Berg', email: 'adam@example.com' },
+      { name: 'Bo Berg', email: 'bo@example.com' },
+    ]
+    expect(recipientSuggestions(people, [], 'adma', 'fuzzy').map((p) => p.email)).toEqual([
+      'adam@example.com',
+    ])
+    expect(
+      recipientSuggestions(people, [{ name: 'Ada', email: 'ADA@SYV.AI' }], 'ada').map(
+        (p) => p.email,
+      ),
+    ).toEqual(['adam@example.com'])
+    expect(recipientSuggestions(people, [], '@exm', 'fuzzy').map((p) => p.email)).toEqual([
+      'adam@example.com',
+      'bo@example.com',
+    ])
+  })
 
   it('offers matches on the typed text, by name or address', async () => {
     const user = userEvent.setup()

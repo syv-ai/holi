@@ -21,6 +21,28 @@ describe('enterDemoMode', () => {
     expect(app.paths.size).toBe(0)
   })
 
+  it('accepts a validated bridge port only for an unpackaged demo', () => {
+    const app = fakeApp(false)
+    expect(
+      enterDemoMode(app, {
+        HOLI_DEMO_PROFILE: '/tmp/demo',
+        HOLI_DEMO_BRIDGE_PORT: '43127',
+      })?.bridgePort,
+    ).toBe(43127)
+    expect(() =>
+      enterDemoMode(fakeApp(false), {
+        HOLI_DEMO_PROFILE: '/tmp/demo',
+        HOLI_DEMO_BRIDGE_PORT: '65536',
+      }),
+    ).toThrow(/integer from 1 to 65535/)
+    expect(
+      enterDemoMode(fakeApp(true), {
+        HOLI_DEMO_PROFILE: '/tmp/demo',
+        HOLI_DEMO_BRIDGE_PORT: 'invalid',
+      }),
+    ).toBeNull()
+  })
+
   it('is off without the variable', () => {
     const app = fakeApp(false)
     expect(enterDemoMode(app, {})).toBeNull()

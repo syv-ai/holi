@@ -412,8 +412,9 @@ whose process is gone (`agent.history`, pushed as `history`), idle, which openin
 moment it starts until they close it, with the × that shows on its card's hover or the menu's
 **Close session**. Closing stops what it runs, deliberately: through its slot's `close` when a
 plugin owns the row, and a live session with Stop. It is not the tab's ×:
-closing a tab leaves the session open, and closing the session leaves a tab showing it. A Holi's
-or an automation's run is in Sessions only while it needs you, or once opened. Opening any row,
+closing a tab leaves the session open; closing a session also closes its matching tab, active or
+in the background, without closing other tabs or split members. A Holi's or an automation's run
+is in Sessions only while it needs you, or once opened. Opening any row,
 from History, the command menu or the Inbox, puts it back. Which rows are open is this machine's
 (`holi.agents.sessions.open`), counted from when it started keeping track, so conversations from
 before then wait in History. Sessions has no day groups: what needs you, what is pinned, then the
