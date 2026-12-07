@@ -126,6 +126,22 @@ export interface HeadingAnchor {
   slug: string
 }
 
+export function renderedHeadingAnchors(headings: readonly { id: string; text: string }[]) {
+  const seen = new Map<string, number>()
+  return headings.map(({ id, text }) => {
+    if (id) return { id, slug: id }
+    const base = headingSlug(text)
+    let slug = base
+    while (seen.has(slug)) {
+      const n = seen.get(base)! + 1
+      seen.set(base, n)
+      slug = `${base}-${n}`
+    }
+    seen.set(slug, 0)
+    return { id, slug }
+  })
+}
+
 /**
  * Every ATX heading in `text` (a whole file, frontmatter and all) with its
  * GitHub anchor, top to bottom. A repeated slug gets `-1`, `-2` in document

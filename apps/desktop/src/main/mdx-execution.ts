@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
-import type { MdxExecutionTheme } from '@holi/shared'
+import { renderedHeadingAnchors, type MdxExecutionTheme } from '@holi/shared'
 import { createMdxExecutionProgram } from './mdx-execution-program'
 import { createMdxExecutionInput } from './mdx-execution-input'
 import type {
@@ -173,12 +173,14 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         const contents = guest.webContents
         const debug = contents.debugger
         const isolatedContexts = new Set<number>()
+        let mainFrameId: string | undefined
         const input = createMdxExecutionInput((href) => {
           const currentRequest = request
-          if (!placement() || !added || !currentRequest?.activateLink) return
+          if (!placement() || !added || !currentRequest?.activateLink || !isolatedContexts.size)
+            return
           void currentRequest
             .activateLink(href)
-            .then((result) => {
+            .then(async (result) => {
               if (
                 !result ||
                 !placement() ||
@@ -187,12 +189,28 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 contents.isDestroyed()
               )
                 return
-              const expression = `(() => { const id = ${JSON.stringify(result.heading)}; const target = document.getElementById(id); if (target) target.scrollIntoView({ block: 'start' }); })()`
+              const contextId = isolatedContexts.values().next().value
+              if (typeof contextId !== 'number' || !isolatedContexts.has(contextId)) return
+              const snapshot = await debug.sendCommand('Runtime.evaluate', {
+                expression: `JSON.stringify([...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0, 1000).map(node => ({ id: node.id, text: node.textContent || '' })))`,
+                contextId,
+                returnByValue: true,
+              })
+              if (!isolatedContexts.has(contextId) || !placement() || request !== currentRequest)
+                return
+              let headings: { id: string; text: string }[]
+              try {
+                headings = JSON.parse(snapshot.result?.value ?? '[]')
+              } catch {
+                return
+              }
+              const target = renderedHeadingAnchors(headings).find(
+                ({ id, slug }) => id === result.heading || slug === result.heading,
+              )
+              if (!target?.id || !isolatedContexts.has(contextId) || !placement()) return
+              const expression = `document.getElementById(${JSON.stringify(target.id)})?.scrollIntoView({ block: 'start' })`
               void debug
-                .sendCommand('Runtime.evaluate', {
-                  expression,
-                  contextId: [...isolatedContexts][0],
-                })
+                .sendCommand('Runtime.evaluate', { expression, contextId })
                 .catch(() => undefined)
             })
             .catch(() => undefined)
@@ -202,16 +220,21 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             const context = params.context
             if (
               context?.name === 'holi-mdx-file-transfer-guard' &&
-              context.auxData?.frameId === String(contents.mainFrame.frameTreeNodeId)
+              context.auxData?.frameId === mainFrameId &&
+              context.auxData?.isDefault === false
             )
               isolatedContexts.add(context.id)
           }
           if (method === 'Runtime.executionContextDestroyed')
             isolatedContexts.delete(params.executionContextId)
-          if (method === 'Runtime.executionContextsCleared') isolatedContexts.clear()
+          if (method === 'Runtime.executionContextsCleared') {
+            isolatedContexts.clear()
+            retire()
+          }
           if (
             method === 'Runtime.bindingCalled' &&
             params.name === input.binding &&
+            Number.isInteger(params.executionContextId) &&
             isolatedContexts.has(params.executionContextId)
           )
             input.activate(params.payload)
@@ -235,6 +258,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         contents.on('did-navigate', (_event, url) => {
           if (url !== program?.documentUrl) retire()
         })
+        contents.on('did-navigate-in-page', () => retire())
         contents.once('render-process-gone', retire)
         contents.once('unresponsive', retire)
         contents.once('destroyed', retire)
@@ -307,6 +331,11 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('guest page instrumentation', () =>
           Promise.all([debug.sendCommand('Page.enable'), debug.sendCommand('Runtime.enable')]),
         )
+        const frameTree = await bounded('main frame identity', () =>
+          debug.sendCommand('Page.getFrameTree'),
+        )
+        mainFrameId = frameTree.frameTree?.frame?.id
+        if (!mainFrameId) throw new Error('MDX execution main frame is unavailable')
         await bounded('guest restrictions', () =>
           Promise.all([
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
