@@ -174,15 +174,31 @@ export async function runProductionAppScenario({
     query,
   })
   const { clickPointerAt } = createMdxSmokeUi(signal ?? new AbortController().signal)
-  async function click({ x, y, query }) {
-    await clickPointerAt(
-      page,
-      { x, y },
+  async function click({ query }) {
+    const deadline = performance.now() + waitMs
+    await waitFor(
+      `stable native pointer target ${query.selector}`,
       async () => {
-        const current = await page.evaluate(`(${observeTarget})(${JSON.stringify(query)})`)
-        return current?.x === x && current?.y === y
+        const point = await page.evaluate(`(${observeTarget})(${JSON.stringify(query)})`)
+        if (!point) return null
+        const { x, y } = point
+        try {
+          await clickPointerAt(
+            page,
+            { x, y },
+            async () => {
+              const current = await page.evaluate(`(${observeTarget})(${JSON.stringify(query)})`)
+              return current?.x === x && current?.y === y
+            },
+            deadline,
+          )
+          return true
+        } catch (error) {
+          if (error.code !== 'NATIVE_TARGET_MOVED') throw error
+          return null
+        }
       },
-      performance.now() + waitMs,
+      signal,
     )
   }
   async function press(key, windowsVirtualKeyCode, commands) {
