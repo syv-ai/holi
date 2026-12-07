@@ -70,7 +70,7 @@ export async function readGuestSuggestions(
     const page = await checked(() =>
       api.get<{ items?: CalendarListEntry[]; nextPageToken?: string }>(
         `${BASE}/users/me/calendarList`,
-        { maxResults: '100' },
+        { maxResults: '100', fields: 'items(id,primary,accessRole,selected),nextPageToken' },
       ),
     )
     if (page.nextPageToken) limited = true
@@ -124,17 +124,26 @@ export async function readGuestSuggestions(
     const page = await checked(() =>
       api.get<{ messages?: Array<{ id?: string }>; nextPageToken?: string }>(
         `${GMAIL_BASE}/messages`,
-        { maxResults: '100', q: '-in:spam -in:trash -in:drafts' },
+        {
+          maxResults: '100',
+          q: '-in:spam -in:trash -in:drafts',
+          fields: 'messages(id),nextPageToken',
+        },
       ),
     )
     if (page.nextPageToken) limited = true
-    const ids = (page.messages ?? []).map((row) => row.id).filter(isGmailMessageId)
+    const ids = (page.messages ?? [])
+      .map((row) => row.id)
+      .filter(isGmailMessageId)
+      .slice(0, 100)
+    if ((page.messages ?? []).length > 100) limited = true
     const mailGroups = await mapPooled(ids, 5, async (id) => {
       try {
         const message = await checked(() =>
           api.get<RawMessage>(`${GMAIL_BASE}/messages/${encodeURIComponent(id)}`, {
             format: 'metadata',
             metadataHeaders: ['From', 'To', 'Cc', 'Bcc', 'Reply-To'],
+            fields: 'payload(headers(name,value))',
           }),
         )
         return ['From', 'To', 'Cc', 'Bcc', 'Reply-To'].flatMap((name) =>
@@ -150,9 +159,9 @@ export async function readGuestSuggestions(
         )
           return []
         failed = true
-        return []
+        throw error
       }
-    })
+    }).catch(() => [] as MailAddress[][])
     groups.push(mailGroups.flat())
   } catch {
     assertCurrent()

@@ -203,7 +203,7 @@ export function createGoogleData({
   const capturedMetadata = new Map<string, ThreadMetadata>()
   let retired = false
   let guestCorpus: { key: string; expires: number; result: GuestSuggestionsResult } | null = null
-  let guestPending: { key: string; promise: Promise<GuestSuggestionsResult> } | null = null
+  let guestRequest = 0
   const assertActive = () => {
     if (retired) throw new Error('that Google account is no longer connected')
   }
@@ -605,22 +605,12 @@ export function createGoogleData({
         check()
         return guestCorpus.result
       }
-      if (!refresh && guestPending?.key === key) {
-        const result = await guestPending.promise
-        check()
-        return result
-      }
-      const promise = readGuestSuggestions(api(), () => this.contacts(), overrides, check)
-      const pending = { key, promise }
-      guestPending = pending
-      try {
-        const result = await promise
-        check()
+      const request = ++guestRequest
+      const result = await readGuestSuggestions(api(), () => this.contacts(), overrides, check)
+      check()
+      if (!result.failed && request === guestRequest)
         guestCorpus = { key, expires: Date.now() + 5 * 60_000, result }
-        return result
-      } finally {
-        if (guestPending === pending) guestPending = null
-      }
+      return result
     },
 
     async sendAs() {
@@ -648,7 +638,7 @@ export function createGoogleData({
       addressBook = null
       aliases = null
       guestCorpus = null
-      guestPending = null
+      guestRequest += 1
       cache.retire()
     },
   }

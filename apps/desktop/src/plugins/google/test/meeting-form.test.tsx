@@ -548,7 +548,7 @@ it('keeps guest entry available while suggestions load and after a failed lookup
   expect(screen.getByRole('status', { name: 'Loading guest suggestions' })).toBeInTheDocument()
   await user.type(screen.getByLabelText('Guests'), 'manual@example.com{Enter}')
   await act(async () => finish({ people: [], limited: false, failed: true }))
-  expect(screen.getByText(/Guest suggestions are unavailable/)).toBeInTheDocument()
+  expect(screen.getByText(/Some guest suggestions could not be loaded/)).toBeInTheDocument()
   expect(screen.getByLabelText('Guests')).toBeEnabled()
   await user.type(screen.getByLabelText('Guests'), 'next@example.com{Enter}')
   expect(screen.getAllByTestId('chip-name').map((chip) => chip.textContent)).toEqual([
@@ -562,7 +562,7 @@ it('shows bounded-history guidance and retries guest suggestions explicitly', as
   cap.guestSuggestions.mockResolvedValueOnce({ people: [], limited: true, failed: false })
   card()
   await ready()
-  await waitFor(() => expect(screen.getByText(/recent calendar history/)).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByText(/recent.*history/)).toBeInTheDocument())
   await user.click(screen.getByRole('button', { name: 'Retry suggestions' }))
   await waitFor(() => expect(cap.guestSuggestions).toHaveBeenCalledTimes(2))
   expect(cap.guestSuggestions).toHaveBeenLastCalledWith(identity.remote, {

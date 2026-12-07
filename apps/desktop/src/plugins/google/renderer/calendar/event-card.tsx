@@ -56,6 +56,7 @@ import { InputGroup } from '@/components/ui/input-group'
 import { toast } from 'sonner'
 import type { GoogleEventData } from '../calendar-data'
 import { ChipInput } from '../chip-input'
+import { recipientSuggestions } from '../recipient-suggestions'
 import { descriptionHtml } from '../event-description'
 import type { MailAddress } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
@@ -938,14 +939,30 @@ function EventForm({
                         className="h-6 w-full"
                       />
                     )}
+                    {!guestSuggestions.loading &&
+                      !guestSuggestions.failed &&
+                      recipientSuggestions(guestSuggestions.people, guests, guestText, 'fuzzy')
+                        .length === 0 && (
+                        <p role="status" className="type-caption">
+                          {guestText.trim()
+                            ? 'No matching people. '
+                            : 'Find a person by name or email. '}
+                          You can enter a full email address.
+                        </p>
+                      )}
                     {guestSuggestions.limited && (
-                      <p className="type-caption">Showing people from recent calendar history.</p>
+                      <p className="type-caption">
+                        Showing people from recent mail and calendar history.
+                      </p>
                     )}
-                    {guestSuggestions.failed && (
+                    {(guestSuggestions.failed || guestSuggestions.limited) && (
                       <div role="status" className="flex items-center gap-2 text-sm">
-                        <span>
-                          Guest suggestions are unavailable. You can enter an email address.
-                        </span>
+                        {guestSuggestions.failed && (
+                          <span>
+                            Some guest suggestions could not be loaded. You can enter an email
+                            address.
+                          </span>
+                        )}
                         <Button
                           type="button"
                           variant="outline"

@@ -211,8 +211,9 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   invited), and the CLI's `google.schedule` remains silent solo creation. The anchored
   card opens beside the slot or event it is about, so the window's full height is its
   own and the form fits without scrolling. In it, the UI can create an event on the
-  primary calendar with guests, picked from bounded, metadata-only recent calendar history for all accounts linked to
-  vaults on this machine, or typed in full, and optionally Google Meet (off by default).
+  primary calendar with guests, picked from saved contacts and bounded, metadata-only
+  recent mail and calendar history across all accounts linked to this vault, or typed
+  in full, and optionally Google Meet (off by default).
   Guest suggestions match names and addresses fuzzily; the recent-history limitation is
   shown when applicable, and a failed lookup can be retried without blocking manual entry. Its location field takes free text and suggests places used
   before: those of events this account created in this vault, most recent first (up to
