@@ -21,7 +21,17 @@ const CLICK_SLOP = 4
  * list away and brings it back. No fill of its own, so the window's surface
  * shows through.
  */
-export function MailColumns({ list, children }: { list: ReactNode; children: ReactNode }) {
+export function MailColumns({
+  list,
+  children,
+  singleColumn = false,
+  showingReader = false,
+}: {
+  list: ReactNode
+  children: ReactNode
+  singleColumn?: boolean
+  showingReader?: boolean
+}) {
   const [defaultWidth] = useState(() =>
     readStoredSize(WIDTH_KEY, LIST_WIDTH, LIST_MIN_WIDTH, LIST_MAX_WIDTH),
   )
@@ -36,6 +46,18 @@ export function MailColumns({ list, children }: { list: ReactNode; children: Rea
     if (current.isCollapsed()) current.expand()
     else current.collapse()
   }
+
+  if (singleColumn)
+    return (
+      <div className="relative h-full min-h-0 overflow-hidden">
+        <div className="h-full min-h-0" hidden={showingReader} inert={showingReader}>
+          {list}
+        </div>
+        <div className="absolute inset-0 min-w-0" hidden={!showingReader} inert={!showingReader}>
+          {children}
+        </div>
+      </div>
+    )
 
   return (
     <ResizablePanelGroup

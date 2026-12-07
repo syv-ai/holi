@@ -13,6 +13,8 @@ import {
   FilePenIcon,
   FilterIcon,
   InboxIcon,
+  Columns2Icon,
+  PanelTopIcon,
   MailXIcon,
   RefreshCwIcon,
   ReplyIcon,
@@ -411,6 +413,8 @@ interface MailListProps {
   /** What a row's context menu does to its thread. */
   threadActions: ThreadActions
   visible: boolean
+  singleColumn?: boolean
+  onToggleLayout?: () => void
 }
 
 export function MailList({
@@ -424,6 +428,8 @@ export function MailList({
   catchUp,
   threadActions,
   visible,
+  singleColumn = false,
+  onToggleLayout,
 }: MailListProps) {
   const [query, setQuery] = useState(mail.searchQuery)
   const rowIds = mail.list.kind === 'ready' ? mail.list.threads.map((thread) => thread.id) : []
@@ -819,6 +825,33 @@ export function MailList({
             </DropdownMenu>
           )}
 
+          {onToggleLayout !== undefined && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={
+                    singleColumn ? 'Use split mail layout' : 'Use single-column mail layout'
+                  }
+                  onClick={onToggleLayout}
+                >
+                  <>
+                    {singleColumn ? (
+                      <Columns2Icon aria-hidden="true" />
+                    ) : (
+                      <PanelTopIcon aria-hidden="true" />
+                    )}
+                  </>
+                </Button>
+              </TooltipTrigger>
+              {visible && (
+                <TooltipContent>
+                  {singleColumn ? 'Use split layout' : 'Use single-column layout'}
+                </TooltipContent>
+              )}
+            </Tooltip>
+          )}
           {/* Compose */}
           <Tooltip>
             <TooltipTrigger asChild>
