@@ -32,33 +32,31 @@ env:
 
 jobs:
   production-app:
-    if: github.event_name == 'workflow_dispatch' && inputs.native-suite == 'production-app'
-    name: Production app containment prerequisites (${{ matrix.image }})
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [ubuntu-22.04, ubuntu-24.04]
-    runs-on: ${{ matrix.image }}
-    timeout-minutes: 5
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
+    name: Native contained production application
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
     steps:
-      - name: Probe unprivileged containment facilities
-        shell: bash
-        run: |
-          id
-          uname -r
-          for tool in unshare ip bwrap Xvfb ffmpeg ffprobe cc; do command -v "$tool" || true; done
-          for policy in /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
-            if [ -f "$policy" ]; then printf '%s: ' "$policy"; cat "$policy"; fi
-          done
-          python3 - <<'PY'
-          import ctypes
-          libc = ctypes.CDLL(None, use_errno=True)
-          abi = libc.syscall(444, 0, 0, 1)
-          print('Landlock ABI:', abi, 'errno:', ctypes.get_errno(), flush=True)
-          if abi < 4:
-              raise SystemExit('Landlock TCP restrictions unavailable')
-          PY
-          unshare --user --map-current-user --net --keep-caps sh -c 'ip link set lo up && ip -brief address && ip route show table all && unshare --user --map-current-user true'
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/desktop/node_modules/electron/install.js
+      - name: Run contained production application
+        run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: production-app-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/holi-production-evidence/
+          if-no-files-found: warn
 
   release-build:
     if: github.event_name != 'workflow_dispatch'

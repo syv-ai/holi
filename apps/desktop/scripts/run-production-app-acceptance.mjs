@@ -236,15 +236,14 @@ export async function runProductionAppAcceptance({
   }
   if (process.platform === 'linux') {
     const uidMap = await readFile('/proc/self/uid_map', 'utf8')
-    const namespaceUid = Number(process.getuid())
+    const namespaceUid = process.getuid()
+    const mapping = uidMap.trim().split(/\s+/).map(Number)
     if (
-      !uidMap
-        .split(/\n/)
-        .some(
-          (line) =>
-            line.trim().split(/\s+/).length === 3 &&
-            Number(line.trim().split(/\s+/)[2]) >= namespaceUid,
-        )
+      namespaceUid === 0 ||
+      mapping.length !== 3 ||
+      mapping[0] !== namespaceUid ||
+      mapping[1] !== namespaceUid ||
+      mapping[2] !== 1
     )
       throw new Error('Linux worker user namespace is not initialized')
     if (!process.env.HOLI_LINUX_POLICY || !isAbsolute(process.env.HOLI_LINUX_POLICY))

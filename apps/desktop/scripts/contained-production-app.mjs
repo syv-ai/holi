@@ -1,5 +1,5 @@
 import { randomBytes, createHash } from 'node:crypto'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createServer } from 'node:net'
@@ -51,7 +51,10 @@ export async function launchContainedProductionApp(options) {
   } catch {
     throw new Error('HOLI_DEMO_PROFILE must be an existing absolute directory')
   }
-  if (process.platform !== 'darwin') throw new Error('contained production launch requires macOS')
+  if (!['darwin', 'linux'].includes(process.platform))
+    throw new Error('contained production launch requires macOS or Linux')
+  const linuxPolicy =
+    process.platform === 'linux' ? realpathSync(options.linuxPolicyExecutable) : null
   const actualEntry = realpathSync(resolve(appDir, 'out/main/index.js'))
   if (realpathSync(resolve(expectedEntry)) !== actualEntry)
     throw new Error('unexpected production entry')
@@ -69,7 +72,18 @@ export async function launchContainedProductionApp(options) {
   const inspectorPort = await reserveUniquePort()
   const probePort = await reserveUniquePort()
   const excludedPort = await reserveUniquePort()
-  const profile = Buffer.from(seatbeltProfile([inspectorPort, probePort, ...ports]))
+  const allowedPorts = [inspectorPort, probePort, ...ports]
+  const profile = Buffer.from(
+    linuxPolicy
+      ? JSON.stringify({
+          kind: 'landlock-network-namespace',
+          ports: allowedPorts,
+          executableHash: createHash('sha256').update(readFileSync(linuxPolicy)).digest('hex'),
+          networkNamespace: readlinkSync('/proc/self/ns/net'),
+          pidNamespace: readlinkSync('/proc/self/ns/pid'),
+        })
+      : seatbeltProfile(allowedPorts),
+  )
   const profileHash = createHash('sha256').update(profile).digest('hex')
   const nonce = randomBytes(24).toString('hex')
   const receipt = createReceiptServer(probePort, nonce)
@@ -94,10 +108,9 @@ export async function launchContainedProductionApp(options) {
       HOLI_DEMO_BRIDGE_PORT: String(requestedBridgePort),
     }
     app = ownedProcesses.start(
-      '/usr/bin/sandbox-exec',
+      linuxPolicy ?? '/usr/bin/sandbox-exec',
       [
-        '-p',
-        profile.toString('utf8'),
+        ...(linuxPolicy ? [allowedPorts.join(',')] : ['-p', profile.toString('utf8')]),
         resolvedExecutable,
         `--user-data-dir=${userDataDir}`,
         `--inspect-brk=127.0.0.1:${inspectorPort}`,
@@ -131,14 +144,20 @@ export async function launchContainedProductionApp(options) {
       const macOS = dirname(resolvedExecutable)
       const contents = dirname(macOS)
       if (
-        basename(resolvedExecutable) !== 'Electron' ||
-        basename(macOS) !== 'MacOS' ||
-        basename(contents) !== 'Contents'
+        process.platform === 'darwin'
+          ? basename(resolvedExecutable) !== 'Electron' ||
+            basename(macOS) !== 'MacOS' ||
+            basename(contents) !== 'Contents'
+          : basename(resolvedExecutable) !== 'electron'
       )
         throw new Error(
           'paused inspector frame is not production entry or owned Electron bootstrap',
         )
-      const asar = realpathSync(join(contents, 'Resources/default_app.asar'))
+      const asar = realpathSync(
+        process.platform === 'linux'
+          ? join(macOS, 'resources/default_app.asar')
+          : join(contents, 'Resources/default_app.asar'),
+      )
       const bootstrapURL = pathToFileURL(join(asar, 'main.js')).href
       if (inspector.frame.url !== bootstrapURL || !statSync(asar).isFile())
         throw new Error(

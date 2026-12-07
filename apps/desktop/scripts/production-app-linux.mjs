@@ -1,20 +1,32 @@
-import { spawn } from 'node:child_process'
-import { access, chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { createOwnedProcesses } from './owned-processes.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
 
 export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) {
+  const deadline = AbortSignal.timeout(timeoutMs)
+  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
+  bounded.throwIfAborted()
+  await access(resolve(evidence)).then(
+    () => {
+      throw new Error('evidence directory already exists')
+    },
+    (error) => {
+      if (error.code !== 'ENOENT') throw error
+    },
+  )
+  const owned = createOwnedProcesses({ signal: bounded })
   const runtime = await mkdtemp(join(tmpdir(), 'holi-linux-acceptance-'))
   let primary
-  let child
-  let display
+  let result
   try {
-    signal?.throwIfAborted()
     const policy = join(runtime, 'linux-policy')
-    const compile = spawn(
+    await owned.run(
       'cc',
       [
         '-O2',
@@ -25,12 +37,11 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
         '-o',
         policy,
       ],
-      { stdio: 'inherit' },
+      { signal: bounded, timeoutMs: 30000 },
     )
-    await waitProcess(compile, signal)
     await chmod(policy, 0o700)
-    display = await startDisplay(runtime, signal)
-    child = spawn(
+    const display = await startDisplay(runtime, owned, bounded)
+    await owned.run(
       'unshare',
       [
         '--user',
@@ -39,10 +50,11 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
         '--pid',
         '--fork',
         '--kill-child=KILL',
+        '--mount-proc',
         '--keep-caps',
         'sh',
         '-c',
-        'ip link set lo up && exec "$@"',
+        'ip link set lo up && "$@"; status=$?; exit "$status"',
         'holi-worker',
         process.execPath,
         join(scriptsDir, 'run-production-app-acceptance.mjs'),
@@ -50,7 +62,6 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
         resolve(evidence),
       ],
       {
-        stdio: 'inherit',
         env: {
           ...process.env,
           HOLI_LINUX_WORKER: '1',
@@ -58,62 +69,62 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
           DISPLAY: display.name,
           XAUTHORITY: display.auth,
         },
+        signal: bounded,
+        timeoutMs,
+        outputLimit: 65536,
+        failOnOutputLimit: true,
+        label: 'contained Linux acceptance',
       },
     )
-    await waitProcess(child, signal, timeoutMs)
+    result = JSON.parse(await readFile(join(evidence, 'receipt.json'), 'utf8'))
+    if (result.status !== 'passed' || !result.cleanup?.confirmed || !result.cleanup.runtimeRemoved)
+      throw new Error('Linux worker did not confirm acceptance and cleanup')
   } catch (error) {
     primary = error
   } finally {
-    if (child && child.exitCode === null) child.kill('SIGKILL')
-    if (display?.server && display.server.exitCode === null) display.server.kill('SIGKILL')
     try {
+      await owned.stopAll()
+      if (owned.size !== 0) throw new Error('Linux worker resources remain')
       await rm(runtime, { recursive: true, force: false })
     } catch (error) {
-      primary ??= error
+      if (primary)
+        primary = new AggregateError([primary, error], 'Linux acceptance and cleanup failed')
+      else primary = error
     }
   }
   if (primary) throw primary
+  return result
 }
 
-function waitProcess(child, signal, timeoutMs) {
-  return new Promise((resolvePromise, reject) => {
-    const timer = timeoutMs ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : null
-    const aborted = () => child.kill('SIGKILL')
-    signal?.addEventListener('abort', aborted, { once: true })
-    child.once('error', reject)
-    child.once('exit', (code, sig) => {
-      if (timer) clearTimeout(timer)
-      signal?.removeEventListener('abort', aborted)
-      if (signal?.aborted) reject(signal.reason)
-      else if (code !== 0) reject(new Error(`Linux worker failed (${sig ?? code})`))
-      else resolvePromise()
-    })
-  })
-}
-
-async function startDisplay(runtime, signal) {
+async function startDisplay(runtime, owned, signal) {
   const auth = join(runtime, 'Xauthority')
-  const cookie = (await import('node:crypto')).randomBytes(16).toString('hex')
-  const displayNumber = 90 + Math.floor(Math.random() * 100)
-  const name = `:${displayNumber}`
-  await writeFile(auth, '')
-  const xauth = spawn('xauth', ['-f', auth, 'add', name, 'MIT-MAGIC-COOKIE-1', cookie], {
-    stdio: 'ignore',
+  const cookie = randomBytes(16).toString('hex')
+  await writeFile(auth, '', { mode: 0o600, flag: 'wx' })
+  await owned.run('xauth', ['-f', auth, 'add', ':0', 'MIT-MAGIC-COOKIE-1', cookie], {
+    signal,
+    label: 'prepare display authentication',
   })
-  await waitProcess(xauth, signal)
-  const server = spawn(
+  const server = owned.start(
     'Xvfb',
-    [name, '-screen', '0', '1280x900x24', '-nolisten', 'tcp', '-auth', auth],
-    { stdio: 'ignore' },
+    ['-displayfd', '1', '-screen', '0', '1280x900x24', '-nolisten', 'tcp', '-auth', auth],
+    { outputLimit: 4096 },
   )
-  for (let attempt = 0; attempt < 50; attempt++) {
-    try {
-      await access(`/tmp/.X${displayNumber}-lock`)
-      return { name, auth, server }
-    } catch {
-      await new Promise((resolvePromise) => setTimeout(resolvePromise, 100))
-    }
+  let display = ''
+  server.child.stdout.on('data', (chunk) => {
+    display = (display + chunk.toString()).slice(-128)
+  })
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(10000)])
+  for (;;) {
+    bounded.throwIfAborted()
+    if (server.child.exitCode !== null || server.child.signalCode !== null)
+      throw new Error('owned Xvfb exited before readiness: ' + server.output)
+    if (/^\d+\n$/.test(display)) break
+    await sleep(25, undefined, { signal: bounded })
   }
-  server.kill('SIGKILL')
-  throw new Error('Xvfb did not start')
+  const name = ':' + Number(display.trim())
+  await owned.run('xauth', ['-f', auth, 'add', name, 'MIT-MAGIC-COOKIE-1', cookie], {
+    signal,
+    label: 'bind display authentication',
+  })
+  return { name, auth }
 }
