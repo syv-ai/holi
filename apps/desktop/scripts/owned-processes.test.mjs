@@ -5,6 +5,23 @@ import { performance } from 'node:perf_hooks'
 import { test } from 'node:test'
 import { createOwnedProcesses } from './owned-processes.mjs'
 
+test('owned runs return stdout and stderr separately alongside combined output', async () => {
+  const owned = createOwnedProcesses()
+  try {
+    const result = await owned.run(process.execPath, [
+      '-e',
+      'process.stderr.write("diagnostic\\n"); process.stdout.write("result\\n")',
+    ])
+    assert.equal(result.stdout, 'result\n')
+    assert.equal(result.stderr, 'diagnostic\n')
+    assert.deepEqual(result.output.trim().split('\n').sort(), ['diagnostic', 'result'])
+    assert.equal(result.truncated, false)
+    assert.equal(owned.size, 0)
+  } finally {
+    await owned.stopAll()
+  }
+})
+
 test('owned process runs fail when captured output exceeds its configured limit', async () => {
   const owned = createOwnedProcesses()
   await assert.rejects(

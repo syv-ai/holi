@@ -2,9 +2,35 @@ import { createServer } from 'node:http'
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
+import { listNativeCodex, listPtySession } from './production-codex-processes.mjs'
+
+async function refuseSystemCodexConfiguration() {
+  try {
+    await lstat('/etc/codex')
+  } catch (error) {
+    if (error.code === 'ENOENT') return
+    throw new Error('Cannot verify absence of Codex system configuration at /etc/codex', {
+      cause: error,
+    })
+  }
+  throw new Error('Production Codex fixture refuses system configuration at /etc/codex')
+}
+
+function sanitizedRoute(target) {
+  try {
+    const pathname = target.startsWith('/') ? target.split(/[?#]/, 1)[0] : new URL(target).pathname
+    const route =
+      pathname.match(/(?:\/v1)?\/(?:responses|chat\/completions|generate(?:content)?)(?=\/|$)/i) ??
+      pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
+    return route?.[0].toLowerCase() ?? '<other>'
+  } catch {
+    return '<other>'
+  }
+}
 
 export async function stageProductionCodex({ root, run, signal, installation }) {
   signal?.throwIfAborted()
+  await refuseSystemCodexConfiguration()
   const base = resolve(root)
   const target = resolve(installation ?? join(base, 'codex-install'))
   if (!target.startsWith(base + sep)) throw new Error('Codex installation escaped its owned root')
@@ -107,19 +133,24 @@ export async function prepareProductionCodex({
   let requestLogOverflow = false
   const sockets = new Set()
   const server = createServer((request, response) => {
-    let body = ''
+    const entry = {
+      method: request.method,
+      path: sanitizedRoute(request.url),
+      bytes: 0,
+      completion: 'incomplete',
+    }
+    if (requests.length < 32) requests.push(entry)
+    else requestLogOverflow = true
     request.on('data', (chunk) => {
-      body += chunk.toString('utf8')
-      if (body.length > 65536) request.destroy()
+      const bytes = entry.bytes + chunk.length
+      entry.bytes = Math.min(bytes, 65536)
+      if (bytes > 65536) {
+        entry.completion = 'oversized'
+        request.destroy()
+      }
     })
     request.on('end', () => {
-      if (requests.length < 32)
-        requests.push({
-          method: request.method,
-          path: request.url?.slice(0, 256),
-          bytes: body.length,
-        })
-      else requestLogOverflow = true
+      entry.completion = 'complete'
       response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
       response.end(
         '{"error":{"message":"Synthetic Codex endpoint does not serve model responses"}}',
@@ -127,12 +158,14 @@ export async function prepareProductionCodex({
     })
   })
   server.on('connection', (socket) => {
+    socket.unref()
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
   await new Promise((resolve, reject) =>
     server.listen(port, '127.0.0.1', resolve).once('error', reject),
   )
+  server.unref()
   return {
     provenance,
     executable: provenance.executable,
@@ -144,10 +177,17 @@ export async function prepareProductionCodex({
     get requestLogOverflow() {
       return requestLogOverflow
     },
-    close: () =>
-      new Promise((resolve, reject) => {
+    async close({ ptySession } = {}) {
+      if (process.platform === 'linux') {
+        const native = await listNativeCodex(provenance.executable)
+        const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
+        if (native.length || pty.length)
+          throw new Error('Refusing to close Codex transport while native or PTY processes remain')
+      }
+      await new Promise((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()))
         for (const socket of sockets) socket.destroy()
-      }),
+      })
+    },
   }
 }

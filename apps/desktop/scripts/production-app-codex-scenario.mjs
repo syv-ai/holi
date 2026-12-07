@@ -267,6 +267,7 @@ export async function runProductionCodexScenario({
       )
       assert(stopped?.ok, `Production stop refused: ${stopped?.message ?? 'unknown reason'}`)
     }
+    assert(nativeIdentity, 'No native PTY identity was confirmed for drainage')
     const drained = await waitUntil(
       cleanup,
       'production PTY exit, retired session and terminal, and native process drainage',
@@ -275,12 +276,12 @@ export async function runProductionCodexScenario({
         const sessions = await cap('sessions')
         const terminals = await cap('terminals')
         const native = await processes(false)
-        const ptyMembers = nativeIdentity ? await listPtySession(nativeIdentity.sid) : null
+        const ptyMembers = await listPtySession(nativeIdentity.sid)
         return event &&
           sessions.length === 0 &&
           terminals.length === 0 &&
           native.length === 0 &&
-          (!ptyMembers || ptyMembers.length === 0)
+          ptyMembers.length === 0
           ? {
               ptyExit: terminalId,
               stoppedByCapability: !pending.stopped,
@@ -568,12 +569,6 @@ export async function runProductionCodexScenario({
     } catch (error) {
       errors.push(error)
     }
-    result.generationRequests = codex.requests.filter(({ method, path }) =>
-      /generate|responses|chat\/completions/i.test(`${method} ${path}`),
-    )
-    if (codex.requestLogOverflow) errors.push(new Error('Synthetic Codex request log overflowed'))
-    if (result.generationRequests.length > 0)
-      errors.push(new Error('Codex attempted a generation request'))
     if (errors.length)
       throw new AggregateError(
         [...(primaryError ? [primaryError] : []), ...errors],

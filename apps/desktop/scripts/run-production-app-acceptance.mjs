@@ -58,8 +58,8 @@ async function reservePort() {
 
 function processRun(owned) {
   return async (command, args, options) => {
-    const done = await owned.run(command, args, { ...options, signal: options?.signal })
-    return { stdout: done.output, stderr: '', status: done.code }
+    const { stdout, stderr, code } = await owned.run(command, args, options)
+    return { stdout, stderr, status: code }
   }
 }
 
@@ -302,6 +302,7 @@ export async function runProductionAppAcceptance({
   let cleanupError
   let quitError
   let gracefulAppExit
+  let codexTransportClosed = false
   const runtimeRemovalDeferred = process.platform === 'linux'
   let runtimeRemoved = false
   let evidenceCreated = false
@@ -535,16 +536,26 @@ export async function runProductionAppAcceptance({
     } catch (error) {
       cleanupError ??= error
     }
-    try {
-      await codex?.close()
-    } catch (error) {
-      cleanupError ??= error
-    }
-    if (receipt.interaction?.cleanup?.launchRequested && !receipt.interaction.cleanup.confirmed) {
-      drained = false
-      cleanupError ??= new Error(
-        'Production PTY drainage was not confirmed; escalate to the owned PID namespace',
-      )
+    if (codex) {
+      const pty = receipt.interaction?.cleanup
+      try {
+        if (!drained || (pty?.launchRequested && !pty.confirmed))
+          throw new Error(
+            'Production PTY drainage was not confirmed; leaving Codex transport to the owned PID namespace',
+          )
+        await codex.close({ ptySession: pty?.nativeIdentity?.sid })
+        codexTransportClosed = true
+      } catch (error) {
+        cleanupError ??= error
+      }
+      const observation = (receipt.interaction ??= {})
+      observation.generationRequests = codex.requests
+        .filter(({ path }) => /generate|responses|chat\/completions/i.test(path))
+        .map((request) => ({ ...request }))
+      if (codex.requestLogOverflow)
+        cleanupError ??= new Error('Synthetic Codex request log overflowed')
+      if (observation.generationRequests.length > 0)
+        cleanupError ??= new Error('Codex attempted a generation request')
     }
     if (primaryError?.applicationOutput) receipt.applicationOutput = primaryError.applicationOutput
     if (app) {
@@ -579,6 +590,7 @@ export async function runProductionAppAcceptance({
       error: cleanupError?.message ?? null,
       quitError: quitError?.message ?? null,
       ...(gracefulAppExit === undefined ? {} : { gracefulAppExit }),
+      ...(codex ? { codexTransportClosed } : {}),
       runtimeRemovalDeferred: !!runtime && runtimeRemovalDeferred,
       runtimeRemoved,
     }

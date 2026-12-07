@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import {
+import fs, {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -12,9 +13,13 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { createServer } from 'node:net'
+import { createConnection, createServer } from 'node:net'
+import { once } from 'node:events'
+import { syncBuiltinESMExports } from 'node:module'
+import { setTimeout as sleep } from 'node:timers/promises'
 import test from 'node:test'
 import { prepareProductionCodex, stageProductionCodex } from './production-app-codex.mjs'
+import { createOwnedProcesses } from './owned-processes.mjs'
 
 const roots = []
 test.afterEach(async () =>
@@ -51,7 +56,7 @@ test('installer is pinned to isolated public npm configuration and failure leave
   assert.deepEqual((await readdir(directory)).sort(), ['codex-npm-home'])
 })
 
-test('production Codex config is trust-free, read-only and points at the fixture endpoint', async (t) => {
+async function prepareFixture(t, { simulateNative = false } = {}) {
   const directory = await root()
   const installation = join(directory, 'codex-install')
   const platform = process.platform
@@ -92,7 +97,8 @@ test('production Codex config is trust-free, read-only and points at the fixture
     binary.writeUInt16LE(2, 16)
     binary.writeUInt16LE(arch === 'arm64' ? 183 : 62, 18)
   }
-  await writeFile(executable, binary)
+  if (simulateNative) await copyFile(process.execPath, executable)
+  else await writeFile(executable, binary)
   await chmod(executable, 0o700)
   const server = createServer()
   t.after(() => new Promise((resolve) => server.close(() => resolve())))
@@ -112,6 +118,11 @@ test('production Codex config is trust-free, read-only and points at the fixture
     port,
   })
   t.after(() => codex.close())
+  return { codex, inner, executable, port }
+}
+
+test('production Codex config is trust-free, read-only and points at the fixture endpoint', async (t) => {
+  const { codex, inner, executable, port } = await prepareFixture(t)
   const config = await readFile(join(codex.config, 'config.toml'), 'utf8')
   assert.doesNotMatch(config, /approval_policy\s*=/)
   assert.match(config, /sandbox_mode = "read-only"/)
@@ -122,8 +133,119 @@ test('production Codex config is trust-free, read-only and points at the fixture
   const response = await fetch(`${codex.endpoint}/v1/models`, { signal: AbortSignal.timeout(2000) })
   assert.equal(response.status, 503)
   await response.text()
-  assert.deepEqual(codex.requests, [{ method: 'GET', path: '/v1/models', bytes: 0 }])
+  assert.deepEqual(codex.requests, [
+    { method: 'GET', path: '/v1/models', bytes: 0, completion: 'complete' },
+  ])
 })
+
+test('system configuration or an unreadable system path refuses staging before any writes or installer', async (t) => {
+  const directory = await root()
+  const system = await root()
+  const lstat = fs.lstat
+  let unreadable = false
+  const lookup = t.mock.method(fs, 'lstat', async (path, ...args) => {
+    if (path !== '/etc/codex') return lstat(path, ...args)
+    if (unreadable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    return lstat(system, ...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    let installations = 0
+    const options = {
+      root: directory,
+      run: () => {
+        installations++
+      },
+    }
+    await assert.rejects(stageProductionCodex(options), /refuses system configuration/)
+    await assert.rejects(
+      prepareProductionCodex({ root: directory, installation: join(directory, 'codex-install') }),
+      /refuses system configuration/,
+    )
+    unreadable = true
+    await assert.rejects(stageProductionCodex(options), /cannot verify absence/i)
+    assert.equal(installations, 0)
+    assert.deepEqual(await readdir(directory), [])
+  } finally {
+    lookup.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('logs generation at headers without storing secrets, including interrupted and oversized posts', async (t) => {
+  const { codex, port } = await prepareFixture(t)
+  const signal = AbortSignal.timeout(3000)
+  const connect = async () => {
+    const socket = createConnection({ port, host: '127.0.0.1' })
+    t.after(() => socket.destroy())
+    await once(socket, 'connect', { signal })
+    socket.on('error', () => {})
+    return socket
+  }
+  const interrupted = await connect()
+  interrupted.write(
+    'POST /v1/responses?token=synthetic-secret HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-secret\r\nContent-Length: 100\r\n\r\n',
+  )
+  while (codex.requests.length === 0) await sleep(10, undefined, { signal })
+  assert.deepEqual(codex.requests, [
+    { method: 'POST', path: '/v1/responses', bytes: 0, completion: 'incomplete' },
+  ])
+  const interruptedClose = once(interrupted, 'close', { signal })
+  interrupted.destroy()
+  await interruptedClose
+
+  const oversized = await connect()
+  const oversizedClose = new Promise((resolve) => oversized.once('close', resolve))
+  oversized.setTimeout(3000, () => oversized.destroy())
+  oversized.write(
+    'POST /v1/responses HTTP/1.1\r\nHost: localhost\r\nContent-Length: 131072\r\n\r\n',
+  )
+  oversized.write(Buffer.alloc(131072, 'x'))
+  await oversizedClose
+  assert.deepEqual(codex.requests, [
+    { method: 'POST', path: '/v1/responses', bytes: 0, completion: 'incomplete' },
+    { method: 'POST', path: '/v1/responses', bytes: 65536, completion: 'oversized' },
+  ])
+})
+
+test(
+  'refuses to close transport until the synthetic native executable and known PTY session drain',
+  {
+    skip: process.platform !== 'linux' && 'requires Linux procfs',
+  },
+  async (t) => {
+    const { codex } = await prepareFixture(t, { simulateNative: true })
+    const owned = createOwnedProcesses()
+    const launch = async (executable) => {
+      const record = owned.start(
+        executable,
+        ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'],
+        { env: {} },
+      )
+      await once(record.child.stdout, 'data', { signal: AbortSignal.timeout(3000) })
+      return record
+    }
+    try {
+      const native = await launch(codex.executable)
+      await assert.rejects(codex.close(), /native or PTY processes remain/)
+      const response = await fetch(`${codex.endpoint}/v1/models`, {
+        signal: AbortSignal.timeout(2000),
+      })
+      assert.equal(response.status, 503)
+      await response.text()
+      await owned.stop(native)
+
+      const session = await launch(process.execPath)
+      await assert.rejects(
+        codex.close({ ptySession: session.child.pid }),
+        /native or PTY processes remain/,
+      )
+      await owned.stop(session)
+    } finally {
+      await owned.stopAll()
+    }
+  },
+)
 
 test('staging rejects installation paths outside its owned root before invoking npm', async () => {
   const directory = await root()

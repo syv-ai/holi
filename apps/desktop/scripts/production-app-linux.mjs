@@ -55,6 +55,13 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
+    if (scenario === 'codex-inbox') {
+      codexInstall = await stageProductionCodex({
+        root: runtime,
+        run: (command, args, options) => owned.run(command, args, options),
+        signal: bounded,
+      })
+    }
     await mkdir(workerTemp, { mode: 0o700 })
     const home = join(runtime, 'home')
     await mkdir(home, { mode: 0o700 })
@@ -74,13 +81,6 @@ export async function runLinuxProductionWorker({
     )
     await chmod(policy, 0o700)
     const display = await startDisplay(runtime, owned, bounded)
-    if (scenario === 'codex-inbox') {
-      codexInstall = await stageProductionCodex({
-        root: runtime,
-        run: (command, args, options) => owned.run(command, args, options),
-        signal: bounded,
-      })
-    }
     bounded.throwIfAborted()
     const emergency = new AbortController()
     let timer
@@ -152,7 +152,8 @@ export async function runLinuxProductionWorker({
     if (
       result.status !== 'passed' ||
       !result.cleanup?.confirmed ||
-      !result.cleanup.runtimeRemovalDeferred
+      !result.cleanup.runtimeRemovalDeferred ||
+      (codexInstall && !result.cleanup.codexTransportClosed)
     )
       throw new Error('Linux worker did not confirm acceptance and deferred runtime cleanup')
     if (cancelWhenNativeReady && (!result.cancellation || !result.interaction?.cleanup?.confirmed))
@@ -175,6 +176,8 @@ export async function runLinuxProductionWorker({
         if (error.code === 'ENOENT') return null
         throw error
       })
+      if (!namespace && codexInstall && workerStarted)
+        throw new Error('Cannot confirm Codex worker drainage without its PID namespace identity')
       if (namespace) {
         if (!/^pid:\[\d+\]$/.test(namespace) || namespace === (await readlink('/proc/self/ns/pid')))
           throw new Error('Worker PID namespace was not distinct from its parent')
@@ -211,8 +214,18 @@ export async function runLinuxProductionWorker({
         if (error.code !== 'ENOENT') throw error
         return { schema: 1, status: 'failed' }
       })
+      const orderlyTransport = result.cleanup?.codexTransportClosed
+      const codexDrainage =
+        codexInstall && workerStarted && (orderlyTransport !== undefined || !result.cleanup)
+          ? !drained
+            ? 'unconfirmed'
+            : orderlyTransport
+              ? 'orderly'
+              : 'forced-namespace'
+          : undefined
       result.workerCleanup = {
         confirmed: drained,
+        ...(codexDrainage ? { codexDrainage } : {}),
         runtimeRemoved: removed,
         remainingPids: [...owned.remainingPids, ...workerOwned.remainingPids],
         ...(nativeBackstop ? { nativeBackstop } : {}),
