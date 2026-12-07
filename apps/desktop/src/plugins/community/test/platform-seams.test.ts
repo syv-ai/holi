@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inPinsDir, nullDevice } from '../main/skill-release'
+import { gitSearchPath, inPinsDir, nullDevice } from '../main/skill-release'
 import { slashRelative } from '../main/skill-transaction'
 
 // Each platform's branch, run on whatever machine runs the tests.
@@ -44,4 +44,17 @@ describe('a pin file inside the vault pins folder', () => {
       expect(inPinsDir('/vault', '/vault/.holi\\plugins/other/manifest.json', platform)).toBe(false)
     },
   )
+})
+
+describe('the search path git verification finds git on', () => {
+  it.each(['darwin', 'linux'] as const)('on %s is PATH, and only that name', (platform) => {
+    expect(gitSearchPath({ PATH: '/opt/bin:/usr/bin' }, platform)).toBe('/opt/bin:/usr/bin')
+    expect(gitSearchPath({ Path: '/opt/bin' }, platform)).toBe('/usr/bin:/bin')
+    expect(gitSearchPath({}, platform)).toBe('/usr/bin:/bin')
+  })
+
+  it('on win32 is the variable under whatever case it was given', () => {
+    expect(gitSearchPath({ Path: 'C:/Git/cmd' }, 'win32')).toBe('C:/Git/cmd')
+    expect(gitSearchPath({ PATH: 'C:/Git/cmd' }, 'win32')).toBe('C:/Git/cmd')
+  })
 })

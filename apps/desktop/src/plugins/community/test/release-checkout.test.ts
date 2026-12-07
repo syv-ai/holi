@@ -54,6 +54,30 @@ describe('the release verification git reader', () => {
     expect(read.toString('ascii').trim()).toBe(head)
   })
 
+  // Explorer starts a Windows program with its search path under `Path`; only Windows reads
+  // that name as PATH, so elsewhere there is nothing to rename.
+  it.skipIf(process.platform !== 'win32')(
+    'finds git when the environment names its path variable Path',
+    async () => {
+      const repo = join(await tempRoot(), 'release')
+      await mkdir(repo)
+      git(repo, 'init', '-q', '-b', 'main')
+      const saved = Object.entries(process.env).filter(([key]) => key.toUpperCase() === 'PATH')
+      const value = saved[0]![1]
+      for (const [key] of saved) delete process.env[key]
+      process.env.Path = value
+      try {
+        expect(Object.keys(process.env)).toContain('Path')
+        expect(Object.keys(process.env)).not.toContain('PATH')
+        const read = await createGitReader(repo).read(['rev-parse', '--git-dir'])
+        expect(read.toString('utf8').trim()).toBe('.git')
+      } finally {
+        delete process.env.Path
+        for (const [key, saved_] of saved) process.env[key] = saved_
+      }
+    },
+  )
+
   it('gives git an empty global config, not the one in HOME', async () => {
     const root = await tempRoot()
     const home = join(root, 'home')

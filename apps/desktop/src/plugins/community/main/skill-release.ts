@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, posix, resolve } from 'node:path'
 import { PLUGIN_PINS_DIR, parsePluginPin, parsePluginManifest } from '@holi/shared'
+import { readPath } from '../../../main/plugin-api'
 import { readBoundedRegularText } from './fetch'
 import { slashRelative, type SkillSnapshot } from './skill-transaction'
 
@@ -33,6 +34,17 @@ const GIT_TIMEOUT_MS = 5_000
 export const nullDevice = (platform: NodeJS.Platform = process.platform): string =>
   platform === 'win32' ? 'NUL' : '/dev/null'
 
+/**
+ * The search path git is found on: on Windows the variable under whatever case it was given
+ * (`Path` when Explorer starts Holi), elsewhere `PATH`. When that gives nothing, it is `PATH`
+ * exactly as named if set (an empty `PATH` stays empty), else `/usr/bin:/bin`, on Windows too.
+ * @public exported for its test
+ */
+export const gitSearchPath = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string => readPath(env, platform) || (env.PATH ?? '/usr/bin:/bin')
+
 export function createGitReader(root: string, signal?: AbortSignal): GitReader {
   return {
     read(args, maxBuffer = MAX_GIT_OUTPUT_BYTES) {
@@ -61,7 +73,7 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
           {
             cwd: root,
             env: {
-              PATH: env.PATH ?? '/usr/bin:/bin',
+              PATH: gitSearchPath(env),
               HOME: NULL_DEVICE,
               GIT_CONFIG_NOSYSTEM: '1',
               GIT_CONFIG_GLOBAL: NULL_DEVICE,
