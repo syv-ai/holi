@@ -201,14 +201,14 @@ export async function runProductionAppScenario({
       signal,
     )
   }
-  async function press(key, windowsVirtualKeyCode, commands) {
+  async function press(key, windowsVirtualKeyCode, modifiers = 0) {
     for (const type of ['keyDown', 'keyUp']) {
       await call('Input.dispatchKeyEvent', {
         type,
         key,
         code: key,
         windowsVirtualKeyCode,
-        ...(type === 'keyDown' && commands ? { commands } : {}),
+        modifiers,
       })
     }
   }
@@ -254,7 +254,22 @@ export async function runProductionAppScenario({
   async function editNote(vault) {
     await click(await visibleNote(vault))
     await visibleNote(vault, undefined, true)
-    await press('End', 35, ['moveToEndOfDocument'])
+    const mac = process.platform === 'darwin'
+    await press(mac ? 'ArrowDown' : 'End', mac ? 40 : 35, mac ? 4 : 2)
+    await waitFor(
+      `${vault.name} native caret at document end`,
+      () =>
+        page.evaluate(`(() => {
+      const editor = document.querySelector(${JSON.stringify(editor)});
+      const selection = getSelection();
+      if (document.activeElement !== editor || !selection?.isCollapsed || !editor?.contains(selection.focusNode)) return false;
+      const tail = document.createRange();
+      tail.selectNodeContents(editor);
+      tail.setStart(selection.focusNode, selection.focusOffset);
+      return tail.toString() === '';
+    })()`),
+      signal,
+    )
     await press('Enter', 13)
     await call('Input.insertText', { text: vault.marker })
     await capture('entered-' + vault.name, 'input-' + vault.name + '.png')
