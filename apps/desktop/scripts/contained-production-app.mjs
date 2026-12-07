@@ -85,17 +85,29 @@ export async function launchContainedProductionApp(options) {
       throw new Error('paused inspector frame is not production entry')
     const script = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
     const probe = await inspector.evaluate(script)
-    const observations = await receipt.wait(timeoutMs, signal)
-    const child = observations.find((item) => item.role === 'child')
-    const grandchild = observations.find((item) => item.role === 'grandchild')
     const validDenials = (item) =>
-      item?.length === 2 &&
+      Array.isArray(item) &&
+      item.length === 2 &&
       item.every(
         (denial) =>
           !denial.allowed &&
           ['EPERM', 'EACCES'].includes(denial.code) &&
           (denial.host === '192.0.2.1' || denial.port === excludedPort),
       )
+    if (
+      probe?.role !== 'child' ||
+      !Number.isInteger(probe.pid) ||
+      probe.ppid !== app.child.pid ||
+      !validDenials(probe.denials) ||
+      probe.grandchild?.role !== 'grandchild' ||
+      !Number.isInteger(probe.grandchild.pid) ||
+      probe.grandchild.ppid !== probe.pid ||
+      !validDenials(probe.grandchild.denials)
+    )
+      throw new Error('containment proof invalid')
+    const observations = await receipt.wait(timeoutMs, signal)
+    const child = observations.find((item) => item.role === 'child')
+    const grandchild = observations.find((item) => item.role === 'grandchild')
     if (
       !child ||
       !grandchild ||
