@@ -212,7 +212,9 @@ function boundedErrorDetails(value, depth = 0, budget = { remaining: 8192 }) {
     'allowed',
   ])
   const details = {}
-  for (const [key, item] of Object.entries(value).filter(([key]) => allowed.has(key)).slice(0, 24)) {
+  for (const [key, item] of Object.entries(value)
+    .filter(([key]) => allowed.has(key))
+    .slice(0, 24)) {
     if (budget.remaining <= 0) break
     budget.remaining -= key.length
     details[key] = boundedErrorDetails(item, depth + 1, budget)

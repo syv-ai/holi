@@ -447,7 +447,14 @@ test('refuses missing, relative, nonexistent and non-directory profiles before l
   t.after(() => rm(root, { recursive: true, force: true }))
   const file = join(root, 'file')
   await writeFile(file, 'synthetic fixture')
-  for (const profile of [undefined, '', 'relative/profile', join(root, 'missing'), file, root + '\0']) {
+  for (const profile of [
+    undefined,
+    '',
+    'relative/profile',
+    join(root, 'missing'),
+    file,
+    root + '\0',
+  ]) {
     let started = false
     await assert.rejects(
       launchContainedProductionApp({
