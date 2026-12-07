@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
 import { access, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { createCdpClient } from './native-smoke-cdp.mjs'
 import { launchContainedProductionApp } from './contained-production-app.mjs'
@@ -74,49 +72,152 @@ async function freshBuild(owned, signal) {
 }
 
 async function connectPage(port, signal, expectedRenderer) {
-  const until = Date.now() + 30000
-  while (Date.now() < until) {
-    signal.throwIfAborted()
-    let socket
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal })
-      if (!response.ok) throw new Error(`CDP endpoint returned ${response.status}`)
-      const version = await response.json()
-      if (!version.webSocketDebuggerUrl) throw new Error('CDP websocket unavailable')
-      socket = new WebSocket(version.webSocketDebuggerUrl)
-      await new Promise((resolve, reject) => {
-        const abort = () => reject(signal.reason ?? new Error('acceptance cancelled'))
-        signal.addEventListener('abort', abort, { once: true })
-        socket.addEventListener('open', resolve, { once: true })
-        socket.addEventListener('error', reject, { once: true })
-        socket.addEventListener('close', () => reject(new Error('CDP socket closed')), {
-          once: true,
-        })
-      })
-      const client = createCdpClient(socket, { timeoutMs: 10000 })
-      const { targetInfos } = await client.call('Target.getTargets')
-      const target = targetInfos.find((item) => item.type === 'page')
-      if (!target) throw new Error('no renderer page target')
-      const attached = await client.attach(target.targetId)
-      const actual = new URL(await attached.evaluate('location.href'))
-      if (actual.protocol !== 'file:' || actual.pathname !== expectedRenderer)
-        throw new Error('CDP page is not the production renderer')
-      return { client, page: attached, socket }
-    } catch (error) {
-      socket?.close()
-      if (signal.aborted) throw signal.reason ?? error
-    }
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, 200)
-      const abort = () => {
-        clearTimeout(timer)
-        reject(signal.reason ?? new Error('acceptance cancelled'))
+  const deadline = timeoutSignal(30000, signal)
+  const localSignal = deadline.signal
+  const bounded = (operation) =>
+    new Promise((resolve, reject) => {
+      const abort = () => finish(reject, localSignal.reason)
+      const finish = (settle, value) => {
+        localSignal.removeEventListener('abort', abort)
+        settle(value)
       }
-      signal.addEventListener('abort', abort, { once: true })
-      timer.unref?.()
+      if (localSignal.aborted) return abort()
+      localSignal.addEventListener('abort', abort, { once: true })
+      Promise.resolve()
+        .then(() => {
+          localSignal.throwIfAborted()
+          return operation()
+        })
+        .then(
+          (value) => finish(resolve, value),
+          (error) => finish(reject, error),
+        )
     })
+  let lastError
+  try {
+    while (!localSignal.aborted) {
+      let socket
+      let client
+      try {
+        const response = await bounded(() =>
+          fetch(`http://127.0.0.1:${port}/json/version`, { signal: localSignal }),
+        )
+        if (!response.ok) {
+          await bounded(() => response.body?.cancel())
+          throw new Error(`CDP endpoint returned ${response.status}`)
+        }
+        const version = await bounded(() => response.json())
+        if (!version.webSocketDebuggerUrl) throw new Error('CDP websocket unavailable')
+        localSignal.throwIfAborted()
+        socket = new WebSocket(version.webSocketDebuggerUrl)
+        await new Promise((resolve, reject) => {
+          const finish = (settle, value) => {
+            localSignal.removeEventListener('abort', abort)
+            socket.removeEventListener('open', open)
+            socket.removeEventListener('error', error)
+            socket.removeEventListener('close', close)
+            settle(value)
+          }
+          const abort = () => finish(reject, localSignal.reason)
+          const open = () => finish(resolve)
+          const error = () => finish(reject, new Error('CDP socket failed'))
+          const close = () => finish(reject, new Error('CDP socket closed'))
+          socket.addEventListener('open', open, { once: true })
+          socket.addEventListener('error', error, { once: true })
+          socket.addEventListener('close', close, { once: true })
+          localSignal.addEventListener('abort', abort, { once: true })
+          if (localSignal.aborted) abort()
+        })
+        client = createCdpClient(socket, { timeoutMs: 10000 })
+        const { targetInfos } = await bounded(() => client.call('Target.getTargets'))
+        const target = targetInfos.find((item) => item.type === 'page')
+        if (!target) throw new Error('no renderer page target')
+        const attached = await bounded(() => client.attach(target.targetId))
+        const actual = new URL(await bounded(() => attached.evaluate('location.href')))
+        if (actual.protocol !== 'file:' || actual.pathname !== expectedRenderer)
+          throw new Error('CDP page is not the production renderer')
+        return { client, page: attached, socket }
+      } catch (error) {
+        client?.close()
+        socket?.close()
+        lastError = error
+        localSignal.throwIfAborted()
+      }
+      await new Promise((resolve, reject) => {
+        const finish = (settle, value) => {
+          clearTimeout(timer)
+          localSignal.removeEventListener('abort', abort)
+          settle(value)
+        }
+        const abort = () => finish(reject, localSignal.reason)
+        const timer = setTimeout(() => finish(resolve), 200)
+        localSignal.addEventListener('abort', abort, { once: true })
+        if (localSignal.aborted) abort()
+      })
+    }
+    localSignal.throwIfAborted()
+  } catch (error) {
+    throw new Error('production renderer did not expose a verified CDP page', {
+      cause: lastError ?? error,
+    })
+  } finally {
+    deadline.close()
   }
-  throw new Error('production renderer did not expose a verified CDP page')
+}
+
+function boundedErrorDetails(value, depth = 0, budget = { remaining: 8192 }) {
+  if (depth > 7 || value === undefined || budget.remaining <= 0) return null
+  budget.remaining -= 32
+  if (value === null || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string') {
+    const text = value.slice(0, Math.max(0, Math.min(2048, budget.remaining)))
+    budget.remaining -= text.length
+    return text
+  }
+  if (Array.isArray(value)) {
+    const items = []
+    for (const item of value.slice(0, 8)) {
+      if (budget.remaining <= 0) break
+      items.push(boundedErrorDetails(item, depth + 1, budget))
+    }
+    return items
+  }
+  if (typeof value !== 'object') return null
+  const allowed = new Set([
+    'type',
+    'line',
+    'column',
+    'method',
+    'code',
+    'kind',
+    'timeoutMs',
+    'observations',
+    'entryContextDestroyed',
+    'contextsCleared',
+    'targetCrashed',
+    'targetDetached',
+    'debuggerDisconnected',
+    'childExit',
+    'entryContextId',
+    'signal',
+    'probe',
+    'status',
+    'errorCode',
+    'diagnostics',
+    'nonce',
+    'role',
+    'denials',
+    'host',
+    'allowed',
+  ])
+  const details = {}
+  for (const [key, item] of Object.entries(value).filter(([key]) => allowed.has(key)).slice(0, 24)) {
+    if (budget.remaining <= 0) break
+    budget.remaining -= key.length
+    details[key] = boundedErrorDetails(item, depth + 1, budget)
+  }
+  return details
 }
 
 export async function runProductionAppAcceptance({
@@ -136,6 +237,8 @@ export async function runProductionAppAcceptance({
   let client
   let primaryError
   let cleanupError
+  let quitError
+  let runtimeRemoved = false
   let evidenceCreated = false
   const receipt = { schema: 1, startedAt: new Date().toISOString(), status: 'running' }
   try {
@@ -222,35 +325,38 @@ export async function runProductionAppAcceptance({
     primaryError = error
     receipt.status = 'failed'
     receipt.error = error.message
+    if (error.details) receipt.errorDetails = boundedErrorDetails(error.details)
+    if (error.applicationOutput) receipt.applicationOutput = error.applicationOutput
   } finally {
     try {
       if (app) await app.inspector.evaluate('require("electron").app.quit()')
     } catch (error) {
-      cleanupError = error
+      quitError = error
     }
     try {
+      client?.client.close()
       client?.socket.close()
     } catch (error) {
-      cleanupError ??= error
+      cleanupError = error
     }
-    if (app) {
-      try {
-        await app.stop()
-      } catch (error) {
-        cleanupError ??= error
-      }
-      try {
-        app.inspector.close()
-      } catch (error) {
-        cleanupError ??= error
-      }
-    }
+    let drained = false
     try {
       await owned.stopAll()
+      drained = owned.size === 0
+      if (!drained) throw new Error('owned processes remain after cleanup')
     } catch (error) {
       cleanupError ??= error
     }
-    if (runtime && owned.size === 0 && !cleanupError) {
+    if (primaryError?.applicationOutput) receipt.applicationOutput = primaryError.applicationOutput
+    if (app && drained) {
+      receipt.applicationOutput = app.output()
+      try {
+        await app.inspector.close()
+      } catch (error) {
+        cleanupError ??= error
+      }
+    } else if (app) receipt.applicationOutput = app.output()
+    if (runtime && drained) {
       try {
         await rm(runtime, { recursive: true, force: false })
         await access(runtime).then(
@@ -261,6 +367,7 @@ export async function runProductionAppAcceptance({
             if (error.code !== 'ENOENT') throw error
           },
         )
+        runtimeRemoved = true
       } catch (error) {
         cleanupError ??= error
       }
@@ -268,9 +375,11 @@ export async function runProductionAppAcceptance({
     deadline.close()
     receipt.finishedAt = new Date().toISOString()
     receipt.cleanup = {
+      status: cleanupError ? 'failed' : 'passed',
       confirmed: !cleanupError && owned.size === 0,
       error: cleanupError?.message ?? null,
-      runtimeRemoved: !runtime || (!cleanupError && owned.size === 0),
+      quitError: quitError?.message ?? null,
+      runtimeRemoved,
     }
     if (evidenceCreated) {
       try {
