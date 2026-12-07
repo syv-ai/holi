@@ -4,6 +4,9 @@
 #import <unistd.h>
 #import <signal.h>
 
+#import <dlfcn.h>
+#import <sys/stat.h>
+
 static volatile sig_atomic_t released = 0;
 static void releaseCheckpoint(int signalNumber) { (void)signalNumber; released = 1; }
 
@@ -31,6 +34,15 @@ int main(int argc, char **argv) {
             [observer[@"occurrence"] integerValue] < 1 ||
             ![@[@"interrupt", @"hold"] containsObject:observer[@"mode"]]) return 2;
       }
+    }
+    size_t (*observedReads)(void) = NULL;
+    if (options[@"protectedPath"]) {
+      void (*observeReads)(dev_t, ino_t) = dlsym(RTLD_DEFAULT, "holiObserveReads");
+      observedReads = dlsym(RTLD_DEFAULT, "holiObservedReads");
+      if (!observeReads || !observedReads) return 2;
+      struct stat st;
+      if (lstat([options[@"protectedPath"] fileSystemRepresentation],&st)) return 2;
+      observeReads(st.st_dev, st.st_ino);
     }
     struct sigaction releaseAction = {0};
     releaseAction.sa_handler = releaseCheckpoint;
@@ -72,8 +84,20 @@ int main(int argc, char **argv) {
     };
     @try {
       id result = nil;
-      if ([action isEqual:@"pending"]) {
+      if ([action isEqual:@"canonical"]) {
+        result = [native canonicalRoot:root error:&error];
+      } else if ([action isEqual:@"candidates"]) {
+        result = [native workingCopyCandidates:root error:&error];
+      } else if ([action isEqual:@"authorize"]) {
+        result = @([native authorizeWorkingCopyPath:options[@"path"] root:root error:&error]);
+      } else if ([action isEqual:@"status"]) {
+        result = [native workingCopyStatus:options[@"paths"] root:root error:&error];
+      } else if ([action isEqual:@"binding"]) {
+        result = [[HoliManagedIdentity new] readIdentityAtRoot:root error:&error];
+      } else if ([action isEqual:@"pending"]) {
         result = @([native integrationRecoveryPending:root error:&error]);
+      } else if ([action isEqual:@"merge-status"]) {
+        result = [native retainedMergeStatus:root error:&error];
       } else if ([action isEqual:@"recover"]) {
         result = @([native recoverIntegration:root authorize:authorize checkpoint:checkpoint error:&error]);
       } else {
@@ -95,7 +119,14 @@ int main(int argc, char **argv) {
         NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
         // Do not open a Snapshot before integrateManaged: it owns recovery/GC
         // before Snapshot acquisition, including on dirty or rebound roots.
-        if ([action isEqual:@"identity"]) {
+        if ([action isEqual:@"abort"]) {
+          result = @([native abortRetainedMerge:root identity:json mergeId:options[@"mergeId"] authorize:authorize checkpoint:checkpoint error:&error]);
+        } else if ([action isEqual:@"tree"]) {
+          result = [native prepareWorkingCopyTree:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } error:&error];
+        } else if ([action isEqual:@"commit"]) {
+          NSString *metadata = @"{\"message\":\"ordinary commit\",\"author\":{\"name\":\"Fixture\",\"email\":\"fixture@example.invalid\"}}";
+          result = [native commitWorkingCopy:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } metadata:metadata checkpoint:checkpoint error:&error];
+        } else if ([action isEqual:@"identity"]) {
           result = [native managedIdentity:root error:&error];
         } else if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {
           result = [native committedEntries:root history:[action isEqual:@"committed-history"] error:&error];
@@ -105,18 +136,27 @@ int main(int argc, char **argv) {
             NSData *metadataBytes = [NSJSONSerialization dataWithJSONObject:options[@"metadata"] options:0 error:&error];
             metadata = [[NSString alloc] initWithData:metadataBytes encoding:NSUTF8StringEncoding];
           }
-          result = [native integrateManaged:root identity:json metadata:metadata authorize:authorize
-            checkpoint:checkpoint error:&error];
+          if ([action isEqual:@"prepare"]) {
+            NSDictionary *plan = [native integrationPlan:root identity:expected[@"remote"] error:&error];
+            NSArray *paths = plan ? authorize(plan) : nil;
+            NSDictionary *prepared = paths ? [native prepareIntegration:root plan:plan authorizedPaths:paths metadata:metadata error:&error] : nil;
+            if (prepared) result = @{ @"plan":prepared[@"plan"], @"changes":prepared[@"changes"],
+              @"newIndex":[prepared[@"newIndex"] base64EncodedStringWithOptions:0] };
+          } else {
+            result = [native integrateManaged:root identity:json metadata:metadata authorize:authorize
+              checkpoint:checkpoint error:&error];
+          }
         }
       }
-      NSDictionary *output = @{
+      NSMutableDictionary *output = [@{
         @"result":result ?: NSNull.null,
         @"error":error ? @{
           @"domain":error.domain, @"code":@(error.code), @"message":error.localizedDescription,
           @"underlying":[error.userInfo[NSUnderlyingErrorKey] description] ?: @"",
           @"recoveryNeeded":error.userInfo[@"recoveryNeeded"] ?: @NO
         } : NSNull.null
-      };
+      } mutableCopy];
+      if (options[@"protectedPath"]) output[@"protectedReads"] = @(observedReads());
       NSData *bytes = [NSJSONSerialization dataWithJSONObject:output options:NSJSONWritingSortedKeys error:nil];
       puts([[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding].UTF8String);
       return 0;

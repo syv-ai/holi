@@ -24,6 +24,7 @@ vi.mock('@nativescript/core', () => ({
 vi.mock('../app/native-posix.ios', () => ({ nativeIO: io }))
 
 import { createNativeFiles } from '../app/native-files.ios'
+import { nativeWorkingCopy } from '../app/native-working-copy.ios'
 import { createVaultStorage } from '../app/vault-storage'
 
 // These filesystem fixtures contain no managed Git or integration transaction.
@@ -48,6 +49,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it('reports no retained merge when NativeScript bridges the native null value', async () => {
+  vi.stubGlobal('NSNull', { null: () => ({}) })
+  vi.stubGlobal('HoliNativeGit', {
+    alloc: () => ({
+      init: () => ({
+        retainedMergeStatusError: () => ({
+          count: 1,
+          allKeys: { objectAtIndex: () => 'merge' },
+          objectForKey: () => null,
+        }),
+      }),
+    }),
+  })
+  await expect(nativeWorkingCopy.mergeStatus('/vault')).resolves.toBeNull()
 })
 
 it('preflights a hidden symlink spelling alias before recording a native move', async () => {

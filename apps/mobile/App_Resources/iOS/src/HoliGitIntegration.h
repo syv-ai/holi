@@ -14,4 +14,7 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root,
     HoliGitIntegrationCheckpoint _Nullable checkpoint, NSError **error);
 BOOL HGIIntegrationRecoveryPending(NSString *root, NSError **error);
 
+NSDictionary * _Nullable HGIRetainedMergeStatus(NSString *root, NSError **error);
+BOOL HGIAbortRetainedMerge(HoliNativeGit *native, NSString *root, NSString *identity, NSString *mergeId,
+    HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint _Nullable checkpoint, NSError **error);
 NS_ASSUME_NONNULL_END
