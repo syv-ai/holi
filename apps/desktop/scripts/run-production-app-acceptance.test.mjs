@@ -20,13 +20,24 @@ test('rejects invalid acceptance arguments before filesystem changes', async () 
   await assert.rejects(runProductionAppAcceptance({ evidence: 'relative/path' }), /absolute/)
   await assert.rejects(
     runProductionAppAcceptance({ evidence: '/tmp/not-created', cancelWhenNativeReady: true }),
-    /live native cancellation requires the Codex inbox scenario/,
+    /live native cancellation requires a native inbox scenario/,
   )
   await assert.rejects(
     runProductionAppAcceptance({ evidence: '/tmp/not-created', scenario: 'unknown' }),
     /unknown production scenario/,
   )
 })
+
+test(
+  'recognizes Pi inbox as a Linux-contained native scenario',
+  { skip: process.platform === 'linux' },
+  async () => {
+    await assert.rejects(
+      runProductionAppAcceptance({ evidence: '/tmp/not-created', scenario: 'pi-inbox' }),
+      /requires Linux PID namespace and process identity proof/,
+    )
+  },
+)
 
 test('refuses existing evidence directories without changing their files', async () => {
   const root = await temporaryRoot()

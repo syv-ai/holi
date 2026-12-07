@@ -51,7 +51,7 @@ jobs:
       - run: node apps/desktop/node_modules/electron/install.js
       - run: pnpm --filter @holi/desktop run rebuild:natives
       - name: Verify native containment outcomes
-        run: node --test --test-concurrency=1 scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-codex-processes.test.mjs
+        run: node --test --test-concurrency=1 scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
       - name: Run contained production application
         id: production-notes
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
@@ -60,6 +60,11 @@ jobs:
       - name: Cancel with the native Codex trust prompt open
         if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
         run: pnpm smoke:production-app --scenario codex-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-cancellation-evidence"
+      - name: Run contained Pi inbox scenario
+        run: pnpm smoke:production-app --scenario pi-inbox --evidence "$RUNNER_TEMP/holi-pi-inbox-evidence"
+      - name: Cancel with the native Pi trust prompt open
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        run: pnpm smoke:production-app --scenario pi-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-cancellation-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -69,10 +74,12 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: production-codex-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          name: production-native-agent-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/holi-codex-inbox-evidence/
             ${{ runner.temp }}/holi-codex-cancellation-evidence/
+            ${{ runner.temp }}/holi-pi-inbox-evidence/
+            ${{ runner.temp }}/holi-pi-cancellation-evidence/
           if-no-files-found: warn
 
   release-build:

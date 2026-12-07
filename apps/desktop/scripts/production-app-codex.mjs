@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
-import { listNativeCodex, listPtySession } from './production-codex-processes.mjs'
+import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
 
 async function refuseSystemCodexConfiguration() {
   try {
@@ -179,7 +179,7 @@ export async function prepareProductionCodex({
     },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
-        const native = await listNativeCodex(provenance.executable)
+        const native = await listNativeProcesses({ executable: provenance.executable })
         const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
         if (native.length || pty.length)
           throw new Error('Refusing to close Codex transport while native or PTY processes remain')

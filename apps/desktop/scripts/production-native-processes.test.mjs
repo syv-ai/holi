@@ -1,21 +1,24 @@
 import assert from 'node:assert/strict'
 import { readlink, realpath } from 'node:fs/promises'
 import test from 'node:test'
-import { listNativeCodex, listPtySession } from './production-codex-processes.mjs'
+import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
 
 const skip = process.platform !== 'linux' && 'requires Linux procfs'
 
 test(
-  'process proof names the executable and the exact running process identity',
+  'process proof binds the native executable to its exact script and identity',
   { skip, timeout: 5000 },
   async () => {
     const executable = await readlink('/proc/self/exe')
+    const script = await realpath(process.argv[1])
+    const options = { executable, script }
     const lookup = async () =>
-      (await listNativeCodex(executable)).find(({ pid }) => pid === process.pid)
+      (await listNativeProcesses(options, { binding: true })).find(({ pid }) => pid === process.pid)
     const first = await lookup()
     assert(first)
     assert.equal(first.executable, await realpath(process.execPath))
     assert.equal(first.ppid, process.ppid)
+    assert.equal(first.cwd, process.cwd())
     assert.match(first.startTicks, /^[1-9]\d*$/)
     assert.deepEqual(await lookup(), first)
     assert(
@@ -24,9 +27,9 @@ test(
       ),
     )
     assert.deepEqual(
-      await listNativeCodex(process.argv[1]),
+      await listNativeProcesses({ executable, script: `${script}.wrong` }, { binding: true }),
       [],
-      'a path in argv is not executable provenance',
     )
+    assert.deepEqual(await listNativeProcesses({ executable: script }, { binding: true }), [])
   },
 )

@@ -5,7 +5,7 @@ import { copyFile, lstat, readFile, readlink, realpath, writeFile } from 'node:f
 import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
-import { listNativeCodex, listPtySession } from './production-codex-processes.mjs'
+import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
 
 const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
@@ -75,7 +75,7 @@ function observeAgent(remote) {
       if (seen.output.length > 512) seen.output.shift()
     }
   })
-  window.__productionCodexObservation = { seen, unsubscribe }
+  window.__productionInboxObservation = { seen, unsubscribe }
 }
 
 async function scopedLauncher(profile, remote, port) {
@@ -107,11 +107,11 @@ async function scopedLauncher(profile, remote, port) {
   return { entry, descriptor, port }
 }
 
-export async function runProductionCodexScenario({
+export async function runProductionInboxScenario({
   page,
   inspector,
   profile,
-  codex,
+  native,
   bridgePort,
   policyExecutable,
   evidence,
@@ -123,7 +123,7 @@ export async function runProductionCodexScenario({
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
-  assert(alpha, 'Codex scenario requires the alpha vault')
+  assert(alpha, 'Native scenario requires the alpha vault')
   const evaluate = (expression) => page.evaluate(expression)
   const read = (expression, label) =>
     ui.untilDeadline(() => evaluate(expression), performance.now() + waitMs, label)
@@ -176,8 +176,9 @@ export async function runProductionCodexScenario({
       evaluate(`!!document.querySelector('[data-agents-main="inbox"]')?.checkVisibility()`),
     )
   }
-  const observed = () => evaluate('window.__productionCodexObservation.seen')
-  const processes = (binding = true) => listNativeCodex(codex.executable, { binding })
+  const observed = () => evaluate('window.__productionInboxObservation.seen')
+  const processes = (binding = true) =>
+    listNativeProcesses({ executable: native.executable, script: native.script }, { binding })
   const frames = []
   let frameBytes = 0
   const startedAt = performance.now()
@@ -196,7 +197,7 @@ export async function runProductionCodexScenario({
     assert(image.length > 24 && image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
     assert(image.length <= maxImageBytes && frameBytes + image.length <= 24 * 1024 * 1024)
     frameBytes += image.length
-    const filename = `codex-${stage}.png`
+    const filename = `${native.provider}-${stage}.png`
     await writeFile(join(evidence, filename), image, { flag: 'wx' })
     const timestamp = (performance.now() - startedAt) / 1000
     frames.push({ image, timestamp })
@@ -209,14 +210,14 @@ export async function runProductionCodexScenario({
   let subscribed = false
   let primaryError
   const findSession = (sessions) =>
-    sessions.find((session) => session.provider === 'codex' && !session.closed)
+    sessions.find((session) => session.provider === native.provider && !session.closed)
   const findTerminal = (terminals) =>
     terminals.find((terminal) => terminal.launchedFor === sessionId)
   const ensureSameNative = async () => {
     assert.deepEqual(
       await processes(),
       [nativeIdentity],
-      'Expected the same sole Codex executable, PID, start time, and PTY',
+      'Expected the same sole native executable, PID, start time, and PTY',
     )
     const sessions = await cap('sessions')
     assert.deepEqual(
@@ -259,7 +260,10 @@ export async function runProductionCodexScenario({
     )
     if (!pending.stopped) {
       nativeIdentity ??= (await bounded(processes, 'native process identity before stop')).find(
-        ({ HOLI_AGENT_SESSION }) => HOLI_AGENT_SESSION === sessionId,
+        (process) =>
+          native.provider === 'pi'
+            ? process.conversation === result.sessionConversationId
+            : process.HOLI_AGENT_SESSION === sessionId,
       )
       const stopped = await bounded(
         () => cap('stop', { id: sessionId }),
@@ -302,9 +306,9 @@ export async function runProductionCodexScenario({
     })
   }
   Object.assign(result, {
-    provider: 'codex',
-    source: codex.provenance,
-    endpoint: codex.endpoint,
+    provider: native.provider,
+    source: native.provenance,
+    endpoint: native.endpoint,
     remote: alpha.remote,
     capture: { frames: [], video: null },
     cleanup: { confirmed: false, launchRequested: false },
@@ -330,16 +334,16 @@ export async function runProductionCodexScenario({
     const providers = await cap('providers')
     assert.deepEqual(
       providers.filter(({ installed }) => installed).map(({ id }) => id),
-      ['codex'],
+      [native.provider],
     )
     assert(
       providers.some(({ id, installed }) => id === 'claude' && !installed) &&
-        providers.some(({ id, installed }) => id === 'pi' && !installed),
+        providers.some(({ id, installed }) => id !== native.provider && !installed),
     )
     result.providers = providers.map(({ id, installed }) => ({ id, installed }))
     assert.deepEqual(await cap('sessions'), [], 'Expected an empty production session list')
     assert.deepEqual(await cap('terminals'), [], 'Expected an empty production terminal list')
-    assert.deepEqual(await processes(false), [], 'Native Codex was running before UI input')
+    assert.deepEqual(await processes(false), [], 'Native agent was running before UI input')
     subscribed = true
     await read(
       `(${observeAgent})(${JSON.stringify(alpha.remote)})`,
@@ -353,12 +357,12 @@ export async function runProductionCodexScenario({
         result.cleanup.launchRequested = true
       },
     )
-    const session = await wait('ordinary Codex session', async () =>
+    const session = await wait(`ordinary ${native.provider} session`, async () =>
       findSession(await cap('sessions')),
     )
     sessionId = session.id
     assert.match(sessionId, /^p[0-9a-f]{12}$/)
-    const terminal = await wait('Codex terminal linked by launchedFor', async () =>
+    const terminal = await wait(`${native.provider} terminal linked by launchedFor`, async () =>
       findTerminal(await cap('terminals')),
     )
     terminalId = terminal.id
@@ -378,6 +382,11 @@ export async function runProductionCodexScenario({
         `[...document.querySelectorAll(${JSON.stringify(`${surface} .xterm-rows > div`)})].map(row => row.textContent)`,
       )
       const text = normalize(rows.join(' '))
+      const pi = native.provider === 'pi'
+      if (pi) {
+        if (!text.includes('Trust project folder?')) return null
+        return { prompt: 'Trust project folder?', selected: selection, text }
+      }
       const trust = rows.map(normalize).find((row) => /^(?:› )?1\. Trust and continue$/.test(row))
       const quit = rows.map(normalize).find((row) => /^(?:› )?2\. Quit$/.test(row))
       if (!text.includes('Trust this folder?') || !trust || !quit) return null
@@ -389,18 +398,31 @@ export async function runProductionCodexScenario({
       return { prompt: 'Trust this folder?', trust, quit, selected: selection }
     }
     const canonical = async (label) => {
-      const start = await wait(label, () => prompt('trust'))
+      const start = await wait(label, () => prompt(native.provider === 'pi' ? 'cancel' : 'trust'))
       assert.equal(await countTabs(), 1, 'Expected exactly one canonical session tab')
       return start
     }
     const trust = await canonical('visible native folder-trust prompt with focused xterm')
-    nativeIdentity = await wait('pinned native Codex process', async () =>
-      (await processes()).find(({ HOLI_AGENT_SESSION }) => HOLI_AGENT_SESSION === sessionId),
+    nativeIdentity = await wait('pinned native agent process', async () =>
+      (await processes()).find((process) =>
+        native.provider === 'pi'
+          ? process.conversation === session.conversationId
+          : process.HOLI_AGENT_SESSION === sessionId,
+      ),
     )
-    assert.equal(nativeIdentity.executable, codex.executable)
+    assert.equal(nativeIdentity.executable, native.executable)
     assert.equal(nativeIdentity.cwd, await realpath(alpha.clone))
-    assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)
-    assert.equal(nativeIdentity.CODEX_HOME, codex.config)
+    if (native.provider === 'pi') {
+      assert.equal(nativeIdentity.PI_CODING_AGENT_DIR, native.config)
+      assert.match(session.conversationId, /^[0-9a-f]{8}-[0-9a-f-]{27}$/i)
+      assert.equal(nativeIdentity.conversation, session.conversationId)
+      const sessionArgument = nativeIdentity.args.indexOf('--session-id')
+      assert(sessionArgument >= 0)
+      assert.equal(nativeIdentity.args[sessionArgument + 1], session.conversationId)
+    } else {
+      assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)
+      assert.equal(nativeIdentity.CODEX_HOME, native.config)
+    }
     assert.equal(nativeIdentity.ppid, inspect.pid)
     assert.equal(nativeIdentity.group, nativeIdentity.pid)
     assert.equal(nativeIdentity.sid, nativeIdentity.pid)
@@ -413,6 +435,7 @@ export async function runProductionCodexScenario({
     await ensureSameNative()
     Object.assign(result, {
       sessionId,
+      sessionConversationId: session.conversationId,
       terminalId,
       nativeIdentity,
       trust,
@@ -424,7 +447,7 @@ export async function runProductionCodexScenario({
 
     const launcher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
     result.cli = launcher
-    const title = `Codex acceptance ${randomUUID()}`
+    const title = `Native acceptance ${randomUUID()}`
     const notify = async (name, line, session) => {
       const output = await run(
         policyExecutable,
@@ -485,21 +508,72 @@ export async function runProductionCodexScenario({
     await capture('reopened-terminal')
     const outputBefore = (await observed()).sequence
     assert(await focused(), 'xterm lost input focus before the native key')
-    for (const type of ['rawKeyDown', 'keyUp'])
-      await ui.untilDeadline(
-        () =>
-          page.call('Input.dispatchKeyEvent', {
-            type,
-            key: 'ArrowDown',
-            code: 'ArrowDown',
-            windowsVirtualKeyCode: 40,
-          }),
-        performance.now() + waitMs,
-        'native ArrowDown',
+    if (native.provider === 'pi') {
+      for (const type of ['rawKeyDown', 'keyUp'])
+        await ui.untilDeadline(
+          () =>
+            page.call('Input.dispatchKeyEvent', {
+              type,
+              key: 'Escape',
+              code: 'Escape',
+              windowsVirtualKeyCode: 27,
+            }),
+          performance.now() + waitMs,
+          'native project trust cancellation',
+        )
+      await wait('Pi native editor after trust cancellation', async () => {
+        const events = await observed()
+        return events.tail.includes('Use /trust to save a trust decision')
+      })
+      const draft = `UNSUBMITTED-${randomUUID()}`
+      await evaluate(
+        `(() => { const e=document.querySelector(${JSON.stringify(surface)}); e.focus(); })()`,
       )
-    const after = await wait('native redraw highlighting Quit without confirmation', () =>
-      prompt('quit'),
-    )
+      await page.call('Input.insertText', { text: draft })
+      const inputEvidence = await wait('unsubmitted native editor text observed', async () => {
+        const events = await observed()
+        return events.tail.includes(draft) ? { draft, observed: true, submitted: false } : null
+      })
+      await page.call('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown',
+        key: 'c',
+        code: 'KeyC',
+        modifiers: 2,
+        windowsVirtualKeyCode: 67,
+      })
+      await page.call('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'c',
+        code: 'KeyC',
+        modifiers: 2,
+        windowsVirtualKeyCode: 67,
+      })
+      assert.equal(native.requests.length, 0, 'Unsubmitted Pi input reached the model')
+      result.selection = {
+        key: 'Escape',
+        before,
+        trustCancelled: true,
+        unsubmittedInput: inputEvidence,
+        modelRequests: native.requests.length,
+      }
+    } else {
+      for (const type of ['rawKeyDown', 'keyUp'])
+        await ui.untilDeadline(
+          () =>
+            page.call('Input.dispatchKeyEvent', {
+              type,
+              key: 'ArrowDown',
+              code: 'ArrowDown',
+              windowsVirtualKeyCode: 40,
+            }),
+          performance.now() + waitMs,
+          'native ArrowDown',
+        )
+      const after = await wait('native redraw highlighting Quit without confirmation', () =>
+        prompt('quit'),
+      )
+      result.selection = { key: 'ArrowDown', before, after }
+    }
     const redraw = await wait(
       'PTY data of the same terminal carrying the new selection marker',
       async () =>
@@ -509,7 +583,7 @@ export async function runProductionCodexScenario({
     )
     result.selection = { key: 'ArrowDown', before, after, redraw }
     await ensureSameNative()
-    await capture('quit-highlighted')
+    await capture(native.provider === 'pi' ? 'trust-cancelled-editor' : 'quit-highlighted')
 
     const unavailableTitle = `Unavailable ${title}`
     const unavailableId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
@@ -563,8 +637,8 @@ export async function runProductionCodexScenario({
     try {
       if (subscribed)
         await evaluate(`(() => {
-        if (window.__productionCodexObservation) window.__productionCodexObservation.unsubscribe();
-        delete window.__productionCodexObservation;
+        if (window.__productionInboxObservation) window.__productionInboxObservation.unsubscribe();
+        delete window.__productionInboxObservation;
       })()`)
     } catch (error) {
       errors.push(error)
@@ -576,7 +650,7 @@ export async function runProductionCodexScenario({
       )
   }
   if (primaryError) throw primaryError
-  const filename = 'codex-native.webm'
+  const filename = `${native.provider}-native.webm`
   try {
     await encodeScreencast(frames, {
       root,
@@ -599,12 +673,12 @@ export async function runProductionCodexScenario({
             env: profile.env,
             timeoutMs: waitMs,
             signal,
-            label: 'encode Codex native frames',
+            label: 'encode native agent frames',
           },
         ),
     })
     const { size } = await lstat(join(root, filename))
-    assert(size > 0 && size <= 16 * 1024 * 1024, 'Invalid Codex WebM size')
+    assert(size > 0 && size <= 16 * 1024 * 1024, 'Invalid native WebM size')
     await copyFile(join(root, filename), join(evidence, filename), constants.COPYFILE_EXCL)
     result.capture.video = filename
   } catch (error) {
