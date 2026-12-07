@@ -1,4 +1,4 @@
-import { resolveMarkdownHref, type VaultSnapshot } from '@holi/shared'
+import { resolveVaultLink, type VaultSnapshot } from '@holi/shared'
 import { externalUrl } from './window-guard'
 
 export type MdxNavigationResult =
@@ -9,7 +9,7 @@ export function resolveMdxNavigation(
   sourcePath: string,
   snapshot: Pick<VaultSnapshot, 'docs' | 'files' | 'claimed'>,
 ): MdxNavigationResult {
-  const local = resolveMarkdownHref(href, sourcePath, snapshot)
+  const local = resolveVaultLink(href, sourcePath, snapshot)
   if (local) return { kind: 'local', ...local }
   let parsed: URL
   try {
