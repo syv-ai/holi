@@ -80,7 +80,7 @@ function observeTarget({
     if (!point(button) || button.innerText.trim() !== active.text) return null
   }
   for (const element of document.querySelectorAll(selector)) {
-    if (focused && document.activeElement !== element) continue
+    if (focused && (!document.hasFocus() || document.activeElement !== element)) continue
     if (!includes.every((value) => element.innerText.includes(value))) continue
     if (excludes.some((value) => element.innerText.includes(value))) continue
     const candidates = descendant ? element.querySelectorAll(descendant) : [element]
@@ -252,6 +252,7 @@ export async function runProductionAppScenario({
   }
 
   async function editNote(vault) {
+    await call('Page.bringToFront')
     await click(await visibleNote(vault))
     await visibleNote(vault, undefined, true)
     const mac = process.platform === 'darwin'
@@ -262,7 +263,7 @@ export async function runProductionAppScenario({
         page.evaluate(`(() => {
       const editor = document.querySelector(${JSON.stringify(editor)});
       const selection = getSelection();
-      if (document.activeElement !== editor || !selection?.isCollapsed || !editor?.contains(selection.focusNode)) return false;
+      if (!document.hasFocus() || document.activeElement !== editor || !selection?.isCollapsed || !editor?.contains(selection.focusNode)) return false;
       const tail = document.createRange();
       tail.selectNodeContents(editor);
       tail.setStart(selection.focusNode, selection.focusOffset);
@@ -277,7 +278,7 @@ export async function runProductionAppScenario({
       join(evidence, 'input-' + vault.name + '.json'),
       JSON.stringify(
         await page.evaluate(
-          '({active:document.activeElement?.outerHTML,editors:Array.from(document.querySelectorAll(".tiptap")).map(e=>({text:e.innerText,visible:e.checkVisibility()}))})',
+          '({focused:document.hasFocus(),active:document.activeElement?.outerHTML,editors:Array.from(document.querySelectorAll(".tiptap")).map(e=>({text:e.innerText,visible:e.checkVisibility()}))})',
         ),
         null,
         2,
