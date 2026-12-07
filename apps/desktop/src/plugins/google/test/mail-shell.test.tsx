@@ -2911,10 +2911,10 @@ test('single-column navigation visits read conversations, restores focus and ret
   searchMock.mockResolvedValue(
     page([summary(), summary({ id: 't2', subject: 'Already read plan', unread: false })]),
   )
-  threadMock.mockImplementation(async ({ threadId }: { threadId: string }) => ({
+  threadMock.mockImplementation(async ({ id }: { id: string }) => ({
     ...thread,
-    id: threadId,
-    subject: threadId === 't1' ? 'Q2 budget' : 'Already read plan',
+    id,
+    subject: id === 't1' ? 'Q2 budget' : 'Already read plan',
   }))
   render(<MailShell />)
   const list = await screen.findByRole('list', { name: 'Inbox' })
