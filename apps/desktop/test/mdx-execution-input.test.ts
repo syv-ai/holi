@@ -54,6 +54,11 @@ function nativeInput() {
           name: params.worldName,
           auxData: { frameId: 'main-frame', isDefault: false, type: 'isolated' },
         })
+        created({
+          id: 9,
+          name: params.worldName,
+          auxData: { frameId: 'blocked-child-frame', isDefault: false, type: 'isolated' },
+        })
         dom.window.eval(String(params.source))
         return {}
       case 'Runtime.evaluate': {

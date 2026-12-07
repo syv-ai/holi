@@ -137,14 +137,12 @@ export function createMdxExecutionInput(options: {
   debug.on('message', (_event, method, params) => {
     if (method === 'Runtime.executionContextCreated') {
       const context = params.context
-      if (context?.name === mdxExecutionInputWorld) {
+      if (context?.name === mdxExecutionInputWorld && context.auxData?.frameId === frameId) {
         if (
           contextId !== undefined ||
           !Number.isSafeInteger(context.id) ||
           context.id <= 0 ||
           context.id === mainContextId ||
-          !frameId ||
-          context.auxData?.frameId !== frameId ||
           context.auxData?.isDefault !== false ||
           context.auxData?.type !== 'isolated'
         )
