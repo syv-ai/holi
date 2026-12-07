@@ -2,6 +2,7 @@ import { createStore } from 'jotai'
 import { expect, test } from 'vitest'
 import { activeSurfaceIdAtom, openTabAtom } from '@/plugin-api'
 import { closeSessionRowAtom } from '../renderer/state/session-list'
+import { agentSessionsAtom } from '../renderer/state/sessions'
 
 test('closing a session row also closes its selected session tab', async () => {
   const store = createStore()
@@ -19,4 +20,23 @@ test('closing a session row also closes its selected session tab', async () => {
   })
 
   expect(store.get(activeSurfaceIdAtom(target.owner))).toBeNull()
+})
+
+test('closing a live provider session closes the tab opened for its job identity', async () => {
+  const store = createStore()
+  store.set(agentSessionsAtom, [
+    { id: 'a1234567', name: 'Live session', provider: 'claude', state: 'idle' },
+  ])
+  store.set(openTabAtom, { kind: 'board' })
+  store.set(openTabAtom, { kind: 'session', owner: 'agent', id: 'session:a1234567' })
+
+  await store.set(closeSessionRowAtom, {
+    key: 'agent:a1234567',
+    jobId: 'a1234567',
+    title: 'Live session',
+    state: 'idle',
+    updatedAt: 0,
+  })
+
+  expect(store.get(activeSurfaceIdAtom('agent'))).toBeNull()
 })
