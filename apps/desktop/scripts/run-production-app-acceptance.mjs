@@ -20,7 +20,8 @@ function timeoutSignal(ms, parent) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error(`acceptance exceeded ${ms}ms`)), ms)
   const relay = () => controller.abort(parent.reason ?? new Error('acceptance cancelled'))
-  parent?.addEventListener('abort', relay, { once: true })
+  if (parent?.aborted) relay()
+  else parent?.addEventListener('abort', relay, { once: true })
   return {
     signal: controller.signal,
     close: () => {
@@ -63,6 +64,7 @@ async function freshBuild(owned, signal) {
     env: process.env,
     signal,
     timeoutMs: deadlineMs,
+    failOnOutputLimit: true,
     label: 'production build',
   })
   signal.throwIfAborted()
@@ -71,26 +73,50 @@ async function freshBuild(owned, signal) {
   await access(join(output, 'renderer/index.html'))
 }
 
-async function connectPage(port, signal) {
+async function connectPage(port, signal, expectedRenderer) {
   const until = Date.now() + 30000
   while (Date.now() < until) {
     signal.throwIfAborted()
+    let socket
     try {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-      const target = targets.find((item) => item.type === 'page')
-      if (target) {
-        const socket = new WebSocket(target.webSocketDebuggerUrl)
-        await new Promise((resolve, reject) => {
-          socket.addEventListener('open', resolve, { once: true })
-          socket.addEventListener('error', reject, { once: true })
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal })
+      if (!response.ok) throw new Error(`CDP endpoint returned ${response.status}`)
+      const version = await response.json()
+      if (!version.webSocketDebuggerUrl) throw new Error('CDP websocket unavailable')
+      socket = new WebSocket(version.webSocketDebuggerUrl)
+      await new Promise((resolve, reject) => {
+        const abort = () => reject(signal.reason ?? new Error('acceptance cancelled'))
+        signal.addEventListener('abort', abort, { once: true })
+        socket.addEventListener('open', resolve, { once: true })
+        socket.addEventListener('error', reject, { once: true })
+        socket.addEventListener('close', () => reject(new Error('CDP socket closed')), {
+          once: true,
         })
-        const client = createCdpClient(socket, { timeoutMs: 10000 })
-        return { client, page: await client.attach(target.id) }
+      })
+      const client = createCdpClient(socket, { timeoutMs: 10000 })
+      const { targetInfos } = await client.call('Target.getTargets')
+      const target = targetInfos.find((item) => item.type === 'page')
+      if (!target) throw new Error('no renderer page target')
+      const attached = await client.attach(target.targetId)
+      const actual = new URL(await attached.evaluate('location.href'))
+      if (actual.protocol !== 'file:' || actual.pathname !== expectedRenderer)
+        throw new Error('CDP page is not the production renderer')
+      return { client, page: attached, socket }
+    } catch (error) {
+      socket?.close()
+      if (signal.aborted) throw signal.reason ?? error
+    }
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 200)
+      const abort = () => {
+        clearTimeout(timer)
+        reject(signal.reason ?? new Error('acceptance cancelled'))
       }
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 200))
+      signal.addEventListener('abort', abort, { once: true })
+      timer.unref?.()
+    })
   }
-  throw new Error('production renderer did not expose a CDP page')
+  throw new Error('production renderer did not expose a verified CDP page')
 }
 
 export async function runProductionAppAcceptance({
@@ -118,7 +144,28 @@ export async function runProductionAppAcceptance({
     await mkdir(destination, { recursive: false })
     evidenceCreated = true
     runtime = await mkdtemp(join(tmpdir(), 'holi-production-acceptance-'))
+    await mkdir(join(runtime, 'fixture'))
+    const sourceHead = await owned.run('git', ['rev-parse', 'HEAD'], {
+      cwd: rootDir,
+      signal: runSignal,
+      failOnOutputLimit: true,
+      label: 'source revision',
+    })
+    const sourceStatus = await owned.run('git', ['status', '--porcelain'], {
+      cwd: rootDir,
+      signal: runSignal,
+      failOnOutputLimit: true,
+      label: 'source status',
+    })
+    receipt.source = { head: sourceHead.output.trim(), dirty: sourceStatus.output.trim() !== '' }
     await freshBuild(owned, runSignal)
+    const assets = ['main/index.js', 'preload/index.js', 'renderer/index.html']
+    const assetHashes = {}
+    for (const asset of assets)
+      assetHashes[asset] = createHash('sha256')
+        .update(await readFile(join(appDir, 'out', asset)))
+        .digest('hex')
+    receipt.assets = assetHashes
     const requireFromDesktop = createRequire(join(appDir, 'package.json'))
     const executable = requireFromDesktop('electron')
     const profile = await prepareProductionAppProfile({
@@ -139,10 +186,19 @@ export async function runProductionAppAcceptance({
       ownedProcesses: owned,
       evidence: async (proof) => {
         receipt.containment = proof
+        await writeFile(
+          join(destination, 'containment.json'),
+          JSON.stringify(proof, null, 2) + '\n',
+          { flag: 'wx' },
+        )
       },
     })
     app = launched
-    client = await connectPage(rendererPort, runSignal)
+    client = await connectPage(
+      rendererPort,
+      runSignal,
+      new URL(`file://${join(appDir, 'out/renderer/index.html')}`).pathname,
+    )
     receipt.interaction = await runProductionAppScenario({
       page: client.page,
       inspector: launched.inspector,
@@ -151,6 +207,13 @@ export async function runProductionAppAcceptance({
       signal: runSignal,
       root: runtime,
     })
+    for (const asset of assets) {
+      const current = createHash('sha256')
+        .update(await readFile(join(appDir, 'out', asset)))
+        .digest('hex')
+      if (current !== assetHashes[asset])
+        throw new Error(`production asset changed during run: ${asset}`)
+    }
     receipt.status = 'passed'
   } catch (error) {
     primaryError = error
@@ -163,7 +226,7 @@ export async function runProductionAppAcceptance({
       cleanupError = error
     }
     try {
-      client?.client.close()
+      client?.socket.close()
     } catch (error) {
       cleanupError ??= error
     }
@@ -184,7 +247,7 @@ export async function runProductionAppAcceptance({
     } catch (error) {
       cleanupError ??= error
     }
-    if (runtime) {
+    if (runtime && owned.size === 0 && !cleanupError) {
       try {
         await rm(runtime, { recursive: true, force: false })
         await access(runtime).then(
@@ -204,7 +267,7 @@ export async function runProductionAppAcceptance({
     receipt.cleanup = {
       confirmed: !cleanupError && owned.size === 0,
       error: cleanupError?.message ?? null,
-      runtimeRemoved: !runtime || !cleanupError,
+      runtimeRemoved: !runtime || (!cleanupError && owned.size === 0),
     }
     if (evidenceCreated) {
       try {
@@ -218,6 +281,7 @@ export async function runProductionAppAcceptance({
           })
         }
         receipt.artifacts = files
+        if (cleanupError) receipt.status = 'failed'
         await writeFile(
           join(destination, 'receipt.json'),
           JSON.stringify(receipt, null, 2) + '\n',
@@ -236,12 +300,18 @@ export async function runProductionAppAcceptance({
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
-  const args = process.argv.slice(2)
-  if (args.length !== 2 || args[0] !== '--evidence') {
+  const args = process.argv.slice(2).filter((value) => value !== '--')
+  const evidence =
+    args.length === 2 && args[0] === '--evidence' ? args[1] : args.length === 1 ? args[0] : null
+  if (!evidence || !isAbsolute(evidence)) {
     console.error('usage: pnpm smoke:production-app --evidence /absolute/new/directory')
     process.exitCode = 2
   } else {
-    runProductionAppAcceptance({ evidence: args[1] })
+    const controller = new AbortController()
+    const abort = () => controller.abort(new Error('acceptance interrupted'))
+    process.once('SIGINT', abort)
+    process.once('SIGTERM', abort)
+    runProductionAppAcceptance({ evidence, signal: controller.signal })
       .then((receipt) => console.log(JSON.stringify(receipt, null, 2)))
       .catch((error) => {
         console.error(error.message)
