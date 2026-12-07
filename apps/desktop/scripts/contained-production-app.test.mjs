@@ -371,7 +371,8 @@ for (const stage of ['bootstrap persistence', 'transition', 'production persiste
     })
     await assert.rejects(fixture.launch())
     assertStoppedBeforeDetach(fixture.effects)
-    if (stage === 'bootstrap persistence') assert.equal(fixture.effects.includes('bootstrap'), false)
+    if (stage === 'bootstrap persistence')
+      assert.equal(fixture.effects.includes('bootstrap'), false)
   })
 }
 
@@ -385,12 +386,16 @@ test('failed bootstrap proof never resumes bootstrap', nativeGate, async (t) => 
   assertStoppedBeforeDetach(fixture.effects)
 })
 
-test('failed entry transition drains the owner before inspector disposal', nativeGate, async (t) => {
-  const moveError = new Error('production breakpoint unavailable')
-  const fixture = await launchFixture(t, { bootstrap: true, moveError })
-  await assert.rejects(fixture.launch(), (error) => error === moveError)
-  assertStoppedBeforeDetach(fixture.effects)
-})
+test(
+  'failed entry transition drains the owner before inspector disposal',
+  nativeGate,
+  async (t) => {
+    const moveError = new Error('production breakpoint unavailable')
+    const fixture = await launchFixture(t, { bootstrap: true, moveError })
+    await assert.rejects(fixture.launch(), (error) => error === moveError)
+    assertStoppedBeforeDetach(fixture.effects)
+  },
+)
 
 for (const wrongFrame of ['blank', 'foreign-bootstrap']) {
   test(`${wrongFrame} identity fails before the descendant probe`, nativeGate, async (t) => {

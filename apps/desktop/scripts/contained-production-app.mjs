@@ -96,11 +96,15 @@ export async function launchContainedProductionApp(options) {
         basename(macOS) !== 'MacOS' ||
         basename(contents) !== 'Contents'
       )
-        throw new Error('paused inspector frame is not production entry or owned Electron bootstrap')
+        throw new Error(
+          'paused inspector frame is not production entry or owned Electron bootstrap',
+        )
       const asar = realpathSync(join(contents, 'Resources/default_app.asar'))
       const bootstrapURL = pathToFileURL(join(asar, 'main.js')).href
       if (inspector.frame.url !== bootstrapURL || !statSync(asar).isFile())
-        throw new Error('paused inspector frame is not production entry or owned Electron bootstrap')
+        throw new Error(
+          'paused inspector frame is not production entry or owned Electron bootstrap',
+        )
       const policy = {
         executable: resolvedExecutable,
         entry: bootstrapURL,

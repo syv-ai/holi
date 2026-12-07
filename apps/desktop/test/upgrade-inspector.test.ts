@@ -231,7 +231,11 @@ describe('upgrade inspector entry transition', () => {
     socket.emit('Debugger.paused', {
       reason: 'other',
       callFrames: [
-        { callFrameId: 'production-frame', url: entry, location: { scriptId: 'production-script' } },
+        {
+          callFrameId: 'production-frame',
+          url: entry,
+          location: { scriptId: 'production-script' },
+        },
       ],
     })
   }
@@ -240,7 +244,9 @@ describe('upgrade inspector entry transition', () => {
     InspectorSocket.firstPauseReason = 'other'
     try {
       await expect(connected()).rejects.toThrow()
-      expect(InspectorSocket.instance.sent.some((item) => item.method === 'Debugger.resume')).toBe(false)
+      expect(InspectorSocket.instance.sent.some((item) => item.method === 'Debugger.resume')).toBe(
+        false,
+      )
     } finally {
       InspectorSocket.instance.close()
       InspectorSocket.firstPauseReason = 'Break on start'
