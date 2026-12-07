@@ -48,6 +48,7 @@ import {
   type ThreadMetadata,
 } from './gmail'
 import type { MailAddress } from './gmail-headers'
+import { readGuestSuggestions, type GuestSuggestionsResult } from './guest-suggestions'
 import type { MailPart, OutgoingMail } from './mime'
 import {
   DEFAULT_MAIL_MARKER_PREFERENCES,
@@ -87,6 +88,11 @@ export interface GoogleData {
    * against a rate-limited API. Cleared on disconnect.
    */
   contacts(): Promise<MailAddress[]>
+  guestSuggestions(
+    overrides: CalendarOverrides,
+    assertCurrent: () => void,
+    refresh?: boolean,
+  ): Promise<GuestSuggestionsResult>
   /**
    * The label writes. Each calls Google **first** and touches the cache
    * only once Google has agreed: see the note above `write`.
@@ -196,6 +202,8 @@ export function createGoogleData({
   const mailReads = new Map<string, { signature: string; pending: Promise<MailPage> }>()
   const capturedMetadata = new Map<string, ThreadMetadata>()
   let retired = false
+  let guestCorpus: { key: string; expires: number; result: GuestSuggestionsResult } | null = null
+  let guestPending: { key: string; promise: Promise<GuestSuggestionsResult> } | null = null
   const assertActive = () => {
     if (retired) throw new Error('that Google account is no longer connected')
   }
@@ -583,6 +591,38 @@ export function createGoogleData({
       )
     },
 
+    async guestSuggestions(overrides, validate, refresh = false) {
+      const key = Object.keys(overrides)
+        .sort()
+        .map((id) => `${id}=${overrides[id] ? 1 : 0}`)
+        .join(',')
+      const check = () => {
+        assertActive()
+        validate()
+      }
+      check()
+      if (!refresh && guestCorpus?.key === key && guestCorpus.expires > Date.now()) {
+        check()
+        return guestCorpus.result
+      }
+      if (!refresh && guestPending?.key === key) {
+        const result = await guestPending.promise
+        check()
+        return result
+      }
+      const promise = readGuestSuggestions(api(), () => this.contacts(), overrides, check)
+      const pending = { key, promise }
+      guestPending = pending
+      try {
+        const result = await promise
+        check()
+        guestCorpus = { key, expires: Date.now() + 5 * 60_000, result }
+        return result
+      } finally {
+        if (guestPending === pending) guestPending = null
+      }
+    },
+
     async sendAs() {
       assertActive()
       const pending = (aliases ??= listSendAs(api()))
@@ -607,6 +647,8 @@ export function createGoogleData({
       capturedMetadata.clear()
       addressBook = null
       aliases = null
+      guestCorpus = null
+      guestPending = null
       cache.retire()
     },
   }
