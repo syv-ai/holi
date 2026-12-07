@@ -1,6 +1,13 @@
 // Each isolated Vitest file gets its own mocks, store and cleanup. Import this
 // fixture first so Vitest hoists the tRPC mock before evaluating FileView.
-import { emptyVaultSnapshot, type MdxDiagnostic, type MdxExternalResourceState } from '@holi/shared'
+import {
+  emptyVaultSnapshot,
+  type MdxDiagnostic,
+  type MdxExternalResourceState,
+  type MdxExecutionIntent,
+  type MdxExecutionRef,
+  type MdxExecutionState,
+} from '@holi/shared'
 import { createStore, Provider } from 'jotai'
 import { afterEach, vi } from 'vitest'
 import { render, waitFor } from '@/test/render'
@@ -31,11 +38,15 @@ export const mdxCompile = vi.fn<
 export const mdxCompileModules = vi.fn<
   (input: { lease: string; generation: number; source: string }) => Promise<{
     diagnostics: MdxDiagnostic[]
-    artifact: { id: string; generation: number }
+    artifact?: { id: string; generation: number }
   }>
 >(async ({ generation }) => ({ diagnostics: [], artifact: { id: 'fixture-artifact', generation } }))
-export const mdxPresentExecution = vi.fn(async () => ({ kind: 'ready' as const }))
-export const mdxExecutionState = vi.fn(async () => ({ kind: 'ready' as const }))
+export const mdxPresentExecution = vi.fn<(input: MdxExecutionIntent) => Promise<MdxExecutionState>>(
+  async () => ({ kind: 'ready' }),
+)
+export const mdxExecutionState = vi.fn<(input: MdxExecutionRef) => Promise<MdxExecutionState>>(
+  async () => ({ kind: 'ready' }),
+)
 export const mdxAcquire = vi.fn<
   (input: { remote: string; path: string; context: string }) => Promise<{ lease: string }>
 >(async () => ({ lease: 'test-lease' }))
@@ -99,8 +110,8 @@ vi.mock('@/lib/trpc', () => ({
           return mdxCompileModules(input)
         },
       },
-      presentExecution: { mutate: (input: unknown) => mdxPresentExecution(input) },
-      executionState: { query: (input: unknown) => mdxExecutionState(input) },
+      presentExecution: { mutate: (input: MdxExecutionIntent) => mdxPresentExecution(input) },
+      executionState: { query: (input: MdxExecutionRef) => mdxExecutionState(input) },
       externalResources: { query: (input: { lease: string }) => mdxResources(input) },
       approveExternalResource: {
         mutate: (input: { lease: string; requestId: string }) => mdxAllow(input),

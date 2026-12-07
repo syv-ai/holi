@@ -40,8 +40,8 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
   const viewer = useAtomValue(sessionAtom)
   const [trustRevision, refresh] = useAtom(trustRevisionAtom)
   const owner = useMemo(
-    () => ({ remote, path, revision, viewer, visible, focused }),
-    [remote, path, revision, viewer, visible, focused],
+    () => ({ remote, path, revision, viewer, visible }),
+    [remote, path, revision, viewer, visible],
   )
   const liveOwner = useRef<typeof owner | null>(owner)
   liveOwner.current = owner
@@ -103,6 +103,13 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
       live = false
     }
   }, [owner, current, viewer, remote, trustRevision, onTrustContextChange])
+
+  useEffect(() => {
+    if (!focused) {
+      setConfirmation(null)
+      setFailure(null)
+    }
+  }, [focused])
 
   const state = load?.owner === owner ? load : null
   const ready = state?.kind === 'ready' ? state.result : null
@@ -217,7 +224,8 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
             <DialogDescription>
               This grants trust to all MDX in {remote}, including future documents and synced
               changes, until revoked. Preview executes approved MDX offline in an isolated guest.
-              Network access, dependencies, filesystem access, and shell access remain blocked.
+              Network access, external executable dependencies, filesystem access, and shell access
+              remain blocked.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter

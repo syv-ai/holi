@@ -344,15 +344,15 @@ export function useMdxDiagnostics(input: Input) {
   useEffect(() => {
     requestCompile()
   }, [requested, requestCompile])
+  const source = view?.state.doc.toString() ?? ''
   const guestState = useMdxExecution({
-    requested,
+    requested: requested && Boolean(source.trim()),
     host: input.preview?.host ?? noPreviewHost,
     publication: artifactPublication,
     remote,
     path,
     retryRevision: previewRetry,
   })
-  const source = view?.state.doc.toString() ?? ''
   const previewState: MdxPreviewState = !source.trim()
     ? { kind: 'empty' }
     : !enabled

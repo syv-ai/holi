@@ -169,7 +169,7 @@ try {
   )
   await mkdir(childEnv.TMPDIR)
   await mkdir(join(appDir, 'renderer'), { recursive: true })
-  if (executionOnly) executionSource = await seedMdxExecutionFixture(vault)
+  if (executionOnly || editorOnly) executionSource = await seedMdxExecutionFixture(vault)
   await writeFile(join(vault, 'notes', 'fixture.mdx'), executionSource ?? '# fixture\n')
 
   await build({
@@ -190,7 +190,7 @@ try {
   })
   await writeFile(
     join(appDir, 'renderer', 'index.html'),
-    `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src ${executionOnly ? 'file:' : "'none'"}; object-src 'none'"><title>MDX diagnostics smoke</title><link rel="stylesheet" href="./renderer.css"></head><body><div id="root"></div><script type="module" src="./renderer.js"></script></body></html>`,
+    `<!doctype html><html data-theme="light" style="height:100%"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src ${executionOnly ? 'file:' : "'none'"}; object-src 'none'"><title>MDX diagnostics smoke</title><link rel="stylesheet" href="./renderer.css"></head><body style="height:100%;margin:0"><div id="root" style="height:100%;display:flex;flex-direction:column"></div><script type="module" src="./renderer.js"></script></body></html>`,
   )
   await writeFile(
     join(appDir, 'renderer', 'other.html'),
@@ -399,7 +399,20 @@ async function runNative(electron, artifact) {
       isolation,
       checks,
       ui,
-      captureScreenshot: (name) => saveScreenshot(page, name),
+      saveImage: async (name, image) => {
+        await writeFile(join(evidence, name), image)
+        evidenceFiles.push(name)
+      },
+      saveVideo: async (filename, frames) => {
+        await encodeScreencast(frames, {
+          root,
+          evidence,
+          filename,
+          run: (file, args, options) => spawnSync(file, args, { ...options, env: childEnv }),
+        })
+        assert((await stat(join(evidence, filename))).size > 0)
+        evidenceFiles.push(filename)
+      },
     })
     renderer = await evaluate('({errors: window.__mdxSmoke.errors.slice(0, 10)})')
     assert.deepEqual(renderer.errors, [], 'fixture renderer reported runtime errors')
@@ -587,13 +600,15 @@ async function finalize() {
     join(evidence, 'result.json'),
     JSON.stringify(
       {
-        issue: executionOnly ? 970 : artifactsOnly ? 783 : 666,
+        issue: editorOnly ? 971 : executionOnly ? 970 : artifactsOnly ? 783 : 666,
         source,
-        scope: executionOnly
-          ? 'packaged local MDX graph execution in a native child view'
-          : artifactsOnly
-            ? 'inert local artifacts; no preview execution or external data acceptance'
-            : 'nested diagnostics, scoped resource consent and native egress acceptance',
+        scope: editorOnly
+          ? 'packaged production FileView with isolated offline preview and independent source recovery'
+          : executionOnly
+            ? 'packaged local MDX graph execution in a native child view'
+            : artifactsOnly
+              ? 'inert local artifacts; no preview execution or external data acceptance'
+              : 'nested diagnostics, scoped resource consent and native egress acceptance',
         outcome,
         checks: { passed: checks.length, names: checks },
         nativeScenarios,

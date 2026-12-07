@@ -16,7 +16,7 @@ export type MdxPreviewPublication = {
 }
 
 const OVERLAY =
-  '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-slot$="-overlay"], [data-drag-overlay]'
+  '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-slot$="-overlay"], [data-drag-overlay], [data-drop-target]'
 const POLL_MS = 250
 const STATUS_TIMEOUT_MS = 5000
 
@@ -87,8 +87,7 @@ export function useMdxExecution(input: {
     let stopped = false
     let terminal = false
     let frame = 0
-    let polling = false
-    let statusTimeout: number | undefined
+    let polling: { reference: MdxExecutionRef; timeout: number } | null = null
     let reference: MdxExecutionRef | null = null
     let revision = 0
     let placed = ''
@@ -118,6 +117,8 @@ export function useMdxExecution(input: {
     const retire = () => {
       const old = reference
       reference = null
+      window.clearTimeout(polling?.timeout)
+      polling = null
       placed = ''
       if (old) send(old, null)
     }
@@ -155,11 +156,14 @@ export function useMdxExecution(input: {
     const poll = () => {
       if (!valid() || terminal || polling || !reference) return
       const captured = reference
-      polling = true
-      statusTimeout = window.setTimeout(() => {
-        if (valid() && reference === captured)
-          fail('The MDX preview did not respond. Edit source or retry.')
-      }, STATUS_TIMEOUT_MS)
+      const attempt = {
+        reference: captured,
+        timeout: window.setTimeout(() => {
+          if (valid() && reference === captured)
+            fail('The MDX preview did not respond. Edit source or retry.')
+        }, STATUS_TIMEOUT_MS),
+      }
+      polling = attempt
       void trpc.mdxTrust.executionState
         .query(captured)
         .then((result) => {
@@ -177,8 +181,8 @@ export function useMdxExecution(input: {
             fail('The MDX preview status is unavailable. Edit source or retry.')
         })
         .finally(() => {
-          window.clearTimeout(statusTimeout)
-          polling = false
+          window.clearTimeout(attempt.timeout)
+          if (polling === attempt) polling = null
         })
     }
     const off = window.holi?.plugin?.on(MDX_RESOURCE_EVENTS, (event) => {
@@ -224,7 +228,7 @@ export function useMdxExecution(input: {
       cancelAnimationFrame(frame)
       observer.disconnect()
       window.clearInterval(pollingTimer)
-      window.clearTimeout(statusTimeout)
+      window.clearTimeout(polling?.timeout)
       off?.()
       retire()
     }

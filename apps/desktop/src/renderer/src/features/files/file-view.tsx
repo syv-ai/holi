@@ -266,7 +266,7 @@ function TextEditor({
     preview: { requested: previewRequested, host: previewHost },
   })
   const mdxSourceChanged = mdx.sourceChanged
-  const visibility = useRef(sourceDisplayed)
+  const visibility = useRef(visible && sourceDisplayed)
   const focusState = useRef(focused)
   focusState.current = focused
 
@@ -429,8 +429,8 @@ function TextEditor({
 
   useEffect(() => {
     const wasVisible = visibility.current
-    visibility.current = sourceDisplayed
-    if (wasVisible && !sourceDisplayed) {
+    visibility.current = visible && sourceDisplayed
+    if (wasVisible && !(visible && sourceDisplayed)) {
       const current = viewRef.current
       if (current !== null) {
         // Keep the last selected passage available when the agent becomes active.
@@ -438,7 +438,7 @@ function TextEditor({
         if (dirty.current) void leaveWriter.current?.(current).catch(() => undefined)
       }
     }
-  }, [sourceDisplayed, remote, path])
+  }, [visible, sourceDisplayed, remote, path])
 
   useEffect(() => {
     focusState.current = focused
