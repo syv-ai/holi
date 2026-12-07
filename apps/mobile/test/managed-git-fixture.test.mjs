@@ -153,3 +153,71 @@ it('takes the listener offline without destroying collector connections', async 
     }
   }
 }, 30000)
+
+it('authors divergent retained conflict objects with an ours-based receiver and independent peer', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-retained-fixture-'))
+  let fixture
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const history = await fixture.retainedHistory()
+    const receiver = join(parent, 'retained-receiver')
+    await fixture.git(parent, 'clone', '--branch', history.branch, fixture.bare, receiver)
+    assert.equal(
+      await fixture.git(receiver, 'merge-base', history.ours, history.incoming),
+      history.base,
+    )
+    assert.equal(await fixture.git(receiver, 'rev-parse', 'HEAD'), history.ours)
+    assert.equal(await fixture.git(receiver, 'status', '--porcelain'), '')
+    assert.equal(await readFile(join(receiver, 'note.md'), 'utf8'), 'ours text\n')
+    assert.deepEqual(await readFile(join(receiver, 'conflict.bin')), Buffer.from([0, 3, 2, 255]))
+    assert.equal(await readFile(join(receiver, 'shape-file'), 'utf8'), 'ours file replacement\n')
+    assert.equal(
+      await readFile(join(receiver, 'shape-dir/base.md'), 'utf8'),
+      'ours directory edit\n',
+    )
+    await assert.rejects(readFile(join(receiver, 'absent.md')), { code: 'ENOENT' })
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      `refs/heads/${history.branch}`,
+      history.incoming,
+      history.ours,
+    )
+    assert.equal(await fixture.git(receiver, 'rev-parse', 'HEAD'), history.ours)
+    assert.equal(
+      await fixture.git(fixture.bare, 'show', `${history.incoming}:clean.md`),
+      'incoming clean',
+    )
+    for (const { blob, path, mode, stage } of history.stages) {
+      const commit = [history.base, history.ours, history.incoming][stage - 1]
+      assert.equal(await fixture.git(fixture.bare, 'rev-parse', `${commit}:${path}`), blob)
+      assert.match(
+        await fixture.git(fixture.bare, 'ls-tree', commit, '--', path),
+        new RegExp(`^${mode} blob ${blob}\\t`),
+      )
+    }
+    await fixture.git(
+      receiver,
+      'read-tree',
+      '-i',
+      '-m',
+      history.base,
+      history.ours,
+      history.incoming,
+    )
+    assert.deepEqual(
+      (await fixture.gitBytes(receiver, 'ls-files', '--stage', '-z'))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+        .sort(),
+      history.index,
+    )
+  } finally {
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)

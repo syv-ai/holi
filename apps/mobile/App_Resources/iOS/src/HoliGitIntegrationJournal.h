@@ -21,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Re-fences the retained root, .git, transaction base, transaction and lease
 /// against their current names. Call before every destructive filesystem step.
 - (BOOL)validateFence:(NSError **)error;
+- (BOOL)validateOwnedEntries:(NSDictionary<NSString *, NSDictionary *> *)entries error:(NSError **)error;
 /// Replaces only mutable progress fields; identity, plan and artifact ownership
 /// are immutable. The updated state is fsync-published before returning.
 - (BOOL)replaceProgress:(NSDictionary *)progress error:(NSError **)error;

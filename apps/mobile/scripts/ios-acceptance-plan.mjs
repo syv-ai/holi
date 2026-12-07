@@ -102,3 +102,46 @@ export function selectIOSReclamationCases(reclamationWindows) {
     }
   })
 }
+
+export const IOS_RETAINED_DEATHS = 3
+
+export function selectIOSRetainedCases(publicationCheckpoints, abortCheckpoints) {
+  const cases = [
+    {
+      name: 'cold-publication',
+      action: 'reopen',
+      phase: 'metadata-published',
+      path: 'index',
+      initial: { phase: 'staged', path: '' },
+    },
+    {
+      name: 'abort-index-displaced',
+      action: 'abort-merge',
+      phase: 'abort-index-displaced',
+      path: 'index',
+    },
+  ]
+  const observed = (checkpoints, window) => {
+    const found = checkpoints.filter(
+      ({ phase, path }) => phase === window.phase && path === window.path,
+    )
+    if (found.length !== 1)
+      throw new Error(`Expected one retained native barrier for ${window.phase}`)
+    return found[0]
+  }
+  return cases.map((scenario) => ({
+    ...scenario,
+    observed: observed(
+      scenario.action === 'abort-merge' ? abortCheckpoints : publicationCheckpoints,
+      scenario,
+    ),
+    ...(scenario.initial
+      ? {
+          initial: {
+            ...scenario.initial,
+            observed: observed(publicationCheckpoints, scenario.initial),
+          },
+        }
+      : {}),
+  }))
+}
