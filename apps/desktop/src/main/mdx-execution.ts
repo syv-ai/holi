@@ -182,9 +182,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
-        debug.on('message', (_event, method) => {
-          if (method === 'Runtime.exceptionThrown') retire()
-        })
         contents.on('focus', () => {
           if (placement() && added && !contents.isDestroyed()) request?.focused()
         })
@@ -266,9 +263,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
         debug.attach('1.3')
-        await bounded('guest page instrumentation', () =>
-          Promise.all([debug.sendCommand('Page.enable'), debug.sendCommand('Runtime.enable')]),
-        )
+        await bounded('guest page instrumentation', () => debug.sendCommand('Page.enable'))
         await bounded('guest restrictions', () =>
           Promise.all([
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
