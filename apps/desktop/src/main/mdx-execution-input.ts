@@ -18,8 +18,8 @@ export const denyFileTransfer = `(() => {
     const target = anchor.getAttribute('target');
     if (target && target !== '_self') return;
     const href = anchor.getAttribute('href');
-    if (!href || !anchor.href) return;
-    try { globalThis.__holiMdxActivate(JSON.stringify({ href: anchor.href })); } catch {}
+    if (!href) return;
+    try { globalThis.__holiMdxActivate(JSON.stringify({ href })); } catch {}
   }, { capture: true });
   window.addEventListener('auxclick', event => { if (event.isTrusted) { event.preventDefault(); event.stopImmediatePropagation(); } }, { capture: true });
 })();`
