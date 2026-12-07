@@ -695,7 +695,7 @@ test('a manual search refresh hidden before completion resumes without waiting f
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['fresh-search'])
 })
 
-test('a hidden-era response cannot publish after showing Mail or block the next poll', async () => {
+test('returning before a hidden-era response settles immediately checks for new mail', async () => {
   const { result, rerender } = await mount()
   const pending = deferred<ReturnType<typeof page>>()
   search.mockReturnValueOnce(pending.promise)
@@ -703,12 +703,10 @@ test('a hidden-era response cannot publish after showing Mail or block the next 
   rerender({ account: 'account-a', visible: false })
   await advance(90_000)
   rerender({ account: 'account-a', visible: true })
-  await advance()
+  await act(async () => {})
   expect(search).toHaveBeenCalledTimes(2)
-  await act(async () => pending.resolve(page('stale-hidden-answer')))
-  expect(result.current.threads.map((thread) => thread.id)).toEqual(['existing'])
   search.mockResolvedValue(delta(['arrival'], ['existing']))
-  await advance()
+  await act(async () => pending.resolve(page('stale-hidden-answer')))
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['arrival', 'existing'])
 })
 
