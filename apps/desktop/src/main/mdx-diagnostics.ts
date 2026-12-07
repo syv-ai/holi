@@ -506,7 +506,7 @@ export function createMdxDiagnostics(options: {
             href,
             live,
           )
-          return live() ? result : null
+          return live() && result ? { heading: result.heading, current: live } : null
         },
       })
       execution.guest = guest

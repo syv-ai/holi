@@ -109,8 +109,12 @@ describe('published MDX navigation through the main router', () => {
   it('dispatches markdown, MDX and external links and returns same-source headings without opening a tab', async () => {
     const app = await navigationApp()
     const { view } = await present(app)
-    await expect(view.activateLink('#next%20steps')).resolves.toEqual({ heading: 'next steps' })
-    await expect(view.activateLink('page.mdx#intro')).resolves.toEqual({ heading: 'intro' })
+    await expect(view.activateLink('#next%20steps')).resolves.toEqual(
+      expect.objectContaining({ heading: 'next steps' }),
+    )
+    await expect(view.activateLink('page.mdx#intro')).resolves.toEqual(
+      expect.objectContaining({ heading: 'intro' }),
+    )
     expect(app.showPath).not.toHaveBeenCalled()
     await view.activateLink('notes/target.md#next-steps')
     await view.activateLink('notes/next.mdx#intro')
@@ -258,6 +262,18 @@ describe('published MDX navigation through the main router', () => {
       await app.caller.vaults.open({ remote })
     },
   }
+  it('expires a returned heading capability on revision supersession without retiring the preview', async () => {
+    const app = await navigationApp()
+    const { ref, view } = await present(app)
+    const heading = await view.activateLink('#intro')
+    expect(heading?.current()).toBe(true)
+    await invalidations.revision(app, ref)
+    expect(heading?.current()).toBe(false)
+    expect((await app.mdx.executionState(ref)).kind).toBe('ready')
+    const next = await view.activateLink('#intro')
+    expect(next?.current()).toBe(true)
+  })
+
   for (const href of ['notes/target.md#intro', 'https://example.com/', '#intro']) {
     it.each(Object.entries(invalidations))(
       `suppresses ${href} when %s occurs during awaited validation`,
