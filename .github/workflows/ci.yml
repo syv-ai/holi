@@ -13,9 +13,14 @@ on:
     branches: [main, feat/fresh-frontend, 'refac/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      native-suite:
+        type: choice
+        default: mdx
+        options: [mdx, production-app]
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-mdx-native' || '' }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +31,35 @@ env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
+  production-app:
+    if: github.event_name == 'workflow_dispatch' && inputs.native-suite == 'production-app'
+    name: Production app containment prerequisites (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 5
+    steps:
+      - name: Probe unprivileged containment facilities
+        shell: bash
+        run: |
+          id
+          uname -r
+          for tool in unshare ip bwrap Xvfb ffmpeg ffprobe cc; do command -v "$tool" || true; done
+          for policy in /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
+            if [ -f "$policy" ]; then printf '%s: ' "$policy"; cat "$policy"; fi
+          done
+          python3 - <<'PY'
+          import ctypes
+          libc = ctypes.CDLL(None, use_errno=True)
+          abi = libc.syscall(444, 0, 0, 1)
+          print('Landlock ABI:', abi, 'errno:', ctypes.get_errno(), flush=True)
+          if abi < 4:
+              raise SystemExit('Landlock TCP restrictions unavailable')
+          PY
+          unshare --user --map-current-user --net sh -c 'ip link set lo up && ip -brief address && ip route show table all && unshare --user --map-current-user true'
+
   release-build:
     if: github.event_name != 'workflow_dispatch'
     name: macOS release build
@@ -549,6 +583,7 @@ jobs:
           if-no-files-found: error
 
   mdx-execution-smoke:
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite != 'production-app'
     name: Native offline mdx execution
     runs-on: macos-26-intel
     timeout-minutes: 15
