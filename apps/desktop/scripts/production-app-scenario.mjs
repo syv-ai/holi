@@ -184,7 +184,11 @@ export async function runProductionAppScenario({
   }
   const hold = (ms) => sleep(ms, undefined, { signal })
   const active = (vault) => ({ selector: switcher, text: vault.name })
-  const row = (vault, name) => ({ selector: treeRow(name), active: active(vault) })
+  const row = (vault, name) => ({
+    selector: treeRow(name),
+    active: active(vault),
+    descendant: '[data-slot="tree-item-label"]',
+  })
   const visibleNote = (vault, marker, focused = false) =>
     target(`${vault.name} editor showing ${marker ?? vault.body}${focused ? ' with focus' : ''}`, {
       selector: editor,
