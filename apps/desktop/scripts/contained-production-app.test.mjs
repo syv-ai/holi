@@ -231,14 +231,20 @@ function assertStoppedBeforeDetach(effects) {
 }
 
 test('refuses invalid ports before creating a production process', async () => {
-  for (const requestedBridgePort of [0, 65536, 1.5, 9222]) {
+  for (const options of [
+    { requestedBridgePort: 0, rendererPort: 9222 },
+    { requestedBridgePort: 65536, rendererPort: 9222 },
+    { requestedBridgePort: 1.5, rendererPort: 9222 },
+    { requestedBridgePort: 9222, rendererPort: 9222 },
+    { requestedBridgePort: 9221, rendererPort: 9222, additionalAllowedPorts: [0] },
+    { requestedBridgePort: 9221, rendererPort: 9222, additionalAllowedPorts: [9221] },
+  ]) {
     let started = false
     await assert.rejects(
       launchContainedProductionApp({
         executable: '/fixture/electron',
         appDir: '/fixture/app',
-        requestedBridgePort,
-        rendererPort: 9222,
+        ...options,
         ownedProcesses: {
           start() {
             started = true

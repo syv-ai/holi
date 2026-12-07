@@ -78,7 +78,11 @@ export async function seedConnections(
     }),
     { mode: 0o600 },
   )
-  await createVaultAccounts(join(userData, 'google-vault-accounts.json')).link(remote, fixtureSub)
+  await writeFile(
+    join(userData, 'google-vault-accounts.json'),
+    JSON.stringify({ [remote]: fixtureSub }),
+    { mode: 0o600 },
+  )
   await createSpeechKeyStore(join(userData, 'speech-key.enc'), safeStorage).write({
     key: fixtureSpeechKey,
     service: null,

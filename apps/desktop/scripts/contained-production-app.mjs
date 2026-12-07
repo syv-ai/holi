@@ -17,6 +17,8 @@ function seatbeltProfile(ports) {
 export async function launchContainedProductionApp(options) {
   const {
     executable,
+    additionalAllowedPorts = [],
+    terminalDomRendering = false,
     appDir,
     fixtureEnv = {},
     cwd = appDir,
@@ -31,10 +33,13 @@ export async function launchContainedProductionApp(options) {
   } = options
   const ports = [requestedBridgePort, rendererPort]
   if (
+    !Array.isArray(additionalAllowedPorts) ||
+    additionalAllowedPorts.some((port) => !Number.isInteger(port) || port < 1 || port > 65535) ||
     !executable ||
     !appDir ||
     ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535) ||
-    new Set(ports).size !== ports.length
+    new Set([...ports, ...additionalAllowedPorts]).size !==
+      ports.length + additionalAllowedPorts.length
   )
     throw new Error('invalid launch options')
   const fixtureProfile = fixtureEnv.HOLI_DEMO_PROFILE
@@ -60,7 +65,7 @@ export async function launchContainedProductionApp(options) {
     throw new Error('unexpected production entry')
   const resolvedExecutable = realpathSync(executable)
   signal?.throwIfAborted()
-  const reserved = new Set(ports)
+  const reserved = new Set([...ports, ...additionalAllowedPorts])
   const reserveUniquePort = async () => {
     let port
     do {
@@ -72,7 +77,7 @@ export async function launchContainedProductionApp(options) {
   const inspectorPort = await reserveUniquePort()
   const probePort = await reserveUniquePort()
   const excludedPort = await reserveUniquePort()
-  const allowedPorts = [inspectorPort, probePort, ...ports]
+  const allowedPorts = [inspectorPort, probePort, ...ports, ...additionalAllowedPorts]
   const profile = Buffer.from(
     linuxPolicy
       ? JSON.stringify({
@@ -116,6 +121,7 @@ export async function launchContainedProductionApp(options) {
         `--inspect-brk=127.0.0.1:${inspectorPort}`,
         '--remote-debugging-address=127.0.0.1',
         `--remote-debugging-port=${rendererPort}`,
+        ...(terminalDomRendering ? ['--disable-webgl'] : []),
         appDir,
       ],
       { cwd, env, outputLimit },

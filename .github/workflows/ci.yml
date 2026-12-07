@@ -49,15 +49,30 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
+      - run: pnpm --filter @holi/desktop run rebuild:natives
       - name: Verify native containment outcomes
-        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs
+        run: node --test --test-concurrency=1 scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-codex-processes.test.mjs
       - name: Run contained production application
+        id: production-notes
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
+      - name: Run contained Codex inbox scenario
+        run: pnpm smoke:production-app --scenario codex-inbox --evidence "$RUNNER_TEMP/holi-codex-inbox-evidence"
+      - name: Cancel with the native Codex trust prompt open
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        run: pnpm smoke:production-app --scenario codex-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-cancellation-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: production-app-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/holi-production-evidence/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: production-codex-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/holi-codex-inbox-evidence/
+            ${{ runner.temp }}/holi-codex-cancellation-evidence/
           if-no-files-found: warn
 
   release-build:

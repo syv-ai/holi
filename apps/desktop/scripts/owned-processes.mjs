@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
+import { StringDecoder } from 'node:string_decoder'
 
 const pollIntervalMs = 20
 
@@ -25,15 +26,24 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     })
     let output = ''
     let truncated = false
-    const capture = (chunk) => {
-      output += chunk
-      if (output.length > outputLimit) {
-        output = output.slice(-outputLimit)
-        truncated = true
+    const streams = { stdout: '', stderr: '' }
+    for (const name of Object.keys(streams)) {
+      const decoder = new StringDecoder()
+      const capture = (text) => {
+        streams[name] += text
+        if (streams[name].length > outputLimit)
+          streams[name] = streams[name].slice(streams[name].length - outputLimit)
+        output += text
+        if (output.length > outputLimit) {
+          output = output.slice(output.length - outputLimit)
+          truncated = true
+        }
       }
+      child[name].on('data', (chunk) =>
+        capture(typeof chunk === 'string' ? chunk : decoder.write(chunk)),
+      )
+      child[name].on('end', () => capture(decoder.end()))
     }
-    child.stdout.on('data', capture)
-    child.stderr.on('data', capture)
     const exited = new Promise((resolve, reject) => {
       child.once('error', reject)
       child.stdin.on('error', (error) => {
@@ -52,6 +62,12 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
       },
       get truncated() {
         return truncated
+      },
+      get stdout() {
+        return streams.stdout
+      },
+      get stderr() {
+        return streams.stderr
       },
       failOnOutputLimit,
     }
@@ -201,7 +217,13 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
       await stop(record, stopGraceMs, killGraceMs)
       if (record.failOnOutputLimit && record.truncated)
         throw new Error(`${label} output exceeded ${record.output.length} characters`)
-      return { ...exit, output: record.output, truncated: record.truncated }
+      return {
+        ...exit,
+        stdout: record.stdout,
+        stderr: record.stderr,
+        output: record.output,
+        truncated: record.truncated,
+      }
     } catch (error) {
       await stop(record, stopGraceMs, killGraceMs)
       if (error instanceof Error && record.output && !error.message.includes(record.output))
