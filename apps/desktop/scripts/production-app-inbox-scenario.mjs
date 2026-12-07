@@ -631,6 +631,30 @@ export async function runProductionInboxScenario({
     await capture('unavailable-refused')
   } catch (error) {
     primaryError = error
+    result.nativeFailureMessage = String(error.message ?? error).slice(0, 2000)
+    if (launchRequested) {
+      try {
+        result.nativeFailureProcesses = (
+          await listNativeProcesses({ executable: native.executable }, { binding: true })
+        )
+          .slice(0, 8)
+          .map((process) => ({
+            pid: process.pid,
+            ppid: process.ppid,
+            startTicks: process.startTicks,
+            cwd: process.cwd,
+            conversation: process.conversation,
+            session: process.HOLI_AGENT_SESSION,
+            tty: process.tty,
+            stdin: process.stdin,
+            args: process.args
+              .slice(0, 8)
+              .map((arg) => arg.replace(/\b[0-9a-f]{32}\b/giu, '<redacted>').slice(0, 300)),
+          }))
+      } catch (diagnosticsError) {
+        result.nativeFailureProcessObservationError = diagnosticsError.message.slice(0, 300)
+      }
+    }
     if (subscribed) {
       try {
         const diagnostics = createMdxSmokeUi(AbortSignal.timeout(5000))
@@ -640,8 +664,23 @@ export async function runProductionInboxScenario({
           'bounded native failure output',
         )
         result.nativeFailureOutput = events.tail.replace(/\b[0-9a-f]{32}\b/giu, '<redacted>')
+        result.nativeFailureViewport = await diagnostics.untilDeadline(
+          () =>
+            evaluate(
+              `({focused: document.hasFocus(), activeElement: document.activeElement?.tagName, terminalRows: [...document.querySelectorAll('.xterm-rows > div')].map(row => row.textContent).join(' ').slice(-6000)})`,
+            ),
+          performance.now() + 5000,
+          'bounded terminal failure viewport',
+        )
       } catch (diagnosticsError) {
         result.nativeFailureObservationError = diagnosticsError.message
+      }
+      if (!signal.aborted) {
+        try {
+          await capture('diagnostic-failure')
+        } catch (diagnosticsError) {
+          result.nativeFailureCaptureError = diagnosticsError.message.slice(0, 300)
+        }
       }
     }
   } finally {
@@ -662,11 +701,13 @@ export async function runProductionInboxScenario({
     } catch (error) {
       errors.push(error)
     }
-    if (errors.length)
+    if (errors.length) {
+      const causes = [...(primaryError ? [primaryError] : []), ...errors]
       throw new AggregateError(
-        [...(primaryError ? [primaryError] : []), ...errors],
-        errors.map(({ message }) => message).join('; '),
+        causes,
+        causes.map(({ message }) => message ?? String(message)).join('; '),
       )
+    }
   }
   if (primaryError) throw primaryError
   const filename = `${native.provider}-native.webm`
