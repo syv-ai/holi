@@ -166,7 +166,7 @@ describe('iOS acceptance session', () => {
           runId: randomUUID(),
           launch: async () => 1,
           terminate: async () => {},
-          maxLaunches: 33,
+          maxLaunches: 36,
         }),
       ).toThrow()
       await writeFile(pidFile, String(process.pid))
