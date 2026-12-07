@@ -36,7 +36,8 @@
     "smoke:github-storage:typecheck": "tsc --noEmit --project tsconfig.github-storage-native-smoke.json",
     "smoke:community-hints:typecheck": "tsc --noEmit --project tsconfig.native-smoke.json",
     "smoke:browser-frame-addressing:native": "node scripts/run-browser-frame-addressing-smoke.mjs",
-    "smoke:browser-frame-addressing:typecheck": "tsc --noEmit --project tsconfig.browser-frame-addressing-smoke.json"
+    "smoke:browser-frame-addressing:typecheck": "tsc --noEmit --project tsconfig.browser-frame-addressing-smoke.json",
+    "smoke:production-app": "node scripts/run-production-app-acceptance.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

@@ -14,7 +14,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
-import { listContacts } from '../main/people'
+import { listContacts, readContacts } from '../main/people'
 
 interface RawPerson {
   names?: { displayName?: string }[]
@@ -70,6 +70,29 @@ const person = (name: string, email: string): RawPerson => ({
 })
 
 describe('listContacts', () => {
+  it('reports a failed source without discarding the other source and can recover on retry', async () => {
+    let connectionsFail = true
+    const api = new GoogleApi({
+      accessToken: async () => 'token',
+      fetch: async (input) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/connections') && connectionsFail)
+          return new Response('{}', { status: 503 })
+        if (url.pathname.endsWith('/connections'))
+          return new Response(
+            JSON.stringify({
+              connections: [{ emailAddresses: [{ value: 'friend@example.com' }] }],
+            }),
+          )
+        return new Response(JSON.stringify({ otherContacts: [] }))
+      },
+    })
+    const first = await readContacts(api)
+    expect(first.failed).toBe(true)
+    connectionsFail = false
+    const retry = await readContacts(api)
+    expect(retry).toMatchObject({ failed: false, people: [{ email: 'friend@example.com' }] })
+  })
   it('reads saved contacts AND the auto-collected ones', async () => {
     const { api, seen } = people(
       [person('Jane Doe', 'jane@syv.ai')],

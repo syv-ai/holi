@@ -35,6 +35,7 @@ const offline: typeof globalThis.fetch = async () => {
 export interface DemoMode {
   /** The profile directory: `userData` and `sessionData` both. */
   readonly profile: string
+  readonly bridgePort: number | null
   /** The signed-in session, read from the profile and never online. */
   session(): Promise<GitHubSession>
 }
@@ -52,10 +53,19 @@ export function enterDemoMode(
   const dir = env['HOLI_DEMO_PROFILE']
   if (app.isPackaged || !dir) return null
   const profile = resolve(dir)
+  const requestedPort = env['HOLI_DEMO_BRIDGE_PORT']
+  const bridgePort = requestedPort === undefined ? null : Number(requestedPort)
+  if (
+    bridgePort !== null &&
+    (!Number.isSafeInteger(bridgePort) || bridgePort < 1 || bridgePort > 65535)
+  ) {
+    throw new Error('HOLI_DEMO_BRIDGE_PORT must be an integer from 1 to 65535')
+  }
   app.setPath('userData', profile)
   app.setPath('sessionData', profile)
   return {
     profile,
+    bridgePort,
     session: () =>
       GitHubSession.load({
         store: new TokenStore(join(profile, DEMO_SESSION_FILE), PLAINTEXT),

@@ -64,6 +64,7 @@ async function rig(
     ) => Promise<{ remote: string; root: string; live: boolean } | null>
     commands?: readonly CliCommand[]
     listVaults?: () => Promise<readonly { remote: string; name: string; live: boolean }[]>
+    port?: number
   } = {},
 ) {
   const token = 'ab'.repeat(32)
@@ -89,11 +90,24 @@ async function rig(
     log: () => {},
   })
   servers.push(server)
-  await server.start()
+  await server.start(options.port)
   return { server, port: server.port()!, token, dispatch, machine }
 }
 
 describe('machine CLI bridge', () => {
+  it('binds the requested loopback port and authenticates machine requests', async () => {
+    const probe = createBridgeServer({ log: () => {} })
+    await probe.start()
+    const port = probe.port()!
+    await probe.stop()
+    const r = await rig({ port })
+    expect(r.port).toBe(port)
+    expect(await send(r.port, r.token, argv('vault', 'list'))).toMatchObject({ status: 200 })
+    expect(await send(r.port, '00'.repeat(32), argv('vault', 'list'))).toMatchObject({
+      status: 403,
+    })
+  })
+
   it('lists managed vaults as text or JSON without resolving a target', async () => {
     const listVaults = vi.fn(async () => [{ remote: 'owner/one', name: 'One', live: false }])
     const r = await rig({ listVaults })

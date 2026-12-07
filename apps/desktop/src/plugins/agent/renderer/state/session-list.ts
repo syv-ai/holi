@@ -20,6 +20,7 @@ import { atomWithStorage } from 'jotai/utils'
 import {
   agentsSelectionAtom,
   appModeAtom,
+  closeSessionTabAtom,
   agentsSlotsAtom,
   type AgentsSessionItem,
   type AgentsTabLook,
@@ -503,12 +504,11 @@ const keepSessionOpenAtom = atom(null, (_get, set, key: string) =>
   }),
 )
 
-/**
- * Close a row in the Sessions list: it leaves the list for History, and what
- * it runs stops, through its owner (a Holi's run) or as the agent's live
- * session (`claude stop`). A tab showing it is not closed: that is the tab's.
- */
 export const closeSessionRowAtom = atom(null, async (get, set, item: AgentsSessionItem) => {
+  const selection =
+    item.selection ??
+    (item.jobId !== undefined ? { owner: 'agent', id: `session:${item.jobId}` } : undefined)
+  if (selection !== undefined) set(closeSessionTabAtom, selection.owner, selection.id)
   set(sessionsOpenAtom, (r) => {
     const { [item.key]: _was, ...opened } = r.opened
     return { ...r, opened, closed: { ...r.closed, [item.key]: Date.now() } }

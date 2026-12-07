@@ -11,12 +11,14 @@ import { Button } from '@/components/ui/button'
 import { InputGroupInput } from '@/components/ui/input-group'
 import { SuggestionField } from '@/composites/suggestion-field'
 import type { MailAddress as ChipAddress } from './mail-types'
+import { recipientSuggestions } from './recipient-suggestions'
 
 export interface ChipInputProps {
   value: ChipAddress[]
   onChange: (next: ChipAddress[]) => void
   /** Already ranked by the caller: filtered here, never re-sorted. */
   suggestions?: ChipAddress[]
+  matchingMode?: 'substring' | 'fuzzy'
   placeholder?: string
   label: string
   disabled?: boolean
@@ -68,6 +70,7 @@ export function ChipInput({
   value,
   onChange,
   suggestions = [],
+  matchingMode = 'substring',
   placeholder,
   label,
   disabled = false,
@@ -87,15 +90,7 @@ export function ChipInput({
   const [invalid, setInvalid] = React.useState(false)
   const inputId = React.useId()
 
-  const query = text.trim().toLowerCase()
-  const matches =
-    query === '' || disabled
-      ? []
-      : suggestions.filter(
-          (person) =>
-            !has(value, person.email) &&
-            (person.email.includes(query) || person.name.toLowerCase().includes(query)),
-        )
+  const matches = disabled ? [] : recipientSuggestions(suggestions, value, text, matchingMode)
 
   const add = (address: ChipAddress): void => {
     if (!has(value, address.email)) onChange([...value, address])
@@ -168,17 +163,19 @@ export function ChipInput({
           data-testid="chip"
           className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
         >
-          <span data-testid="chip-name">{address.name}</span>
+          <span data-testid="chip-name">{address.name || address.email}</span>
           {/* The address for screen readers. Not `title=` (banned), nor a
               Tooltip, which would force every consumer to supply a
               TooltipProvider. */}
-          {address.name !== address.email && <span className="sr-only">{address.email}</span>}
+          {address.name && address.name !== address.email && (
+            <span className="sr-only">{address.email}</span>
+          )}
           {/* No tooltip, for the same reason; boxed to the chip's line
               height so it never makes the chip taller than its name. */}
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={`Remove ${address.name}`}
+            aria-label={`Remove ${address.name || address.email}`}
             disabled={disabled}
             className="-my-1 -me-1.5"
             onClick={() => onChange(value.filter((a) => a.email !== address.email))}
@@ -195,7 +192,7 @@ export function ChipInput({
           getKey={(person) => person.email}
           renderSuggestion={(person) => (
             <span className="flex flex-col">
-              <span>{person.name}</span>
+              <span>{person.name || person.email}</span>
               <span className="type-caption">{person.email}</span>
             </span>
           )}

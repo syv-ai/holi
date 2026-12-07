@@ -13,9 +13,14 @@ on:
     branches: [main, feat/fresh-frontend, 'refac/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      native-suite:
+        type: choice
+        default: mdx
+        options: [mdx, production-app]
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-mdx-native' || '' }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +31,35 @@ env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
+  production-app:
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
+    name: Native contained production application
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/desktop/node_modules/electron/install.js
+      - name: Verify native containment outcomes
+        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs
+      - name: Run contained production application
+        run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: production-app-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/holi-production-evidence/
+          if-no-files-found: warn
+
   release-build:
     if: github.event_name != 'workflow_dispatch'
     name: macOS release build
@@ -549,6 +583,7 @@ jobs:
           if-no-files-found: error
 
   mdx-execution-smoke:
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite != 'production-app'
     name: Native offline mdx execution
     runs-on: macos-26-intel
     timeout-minutes: 15

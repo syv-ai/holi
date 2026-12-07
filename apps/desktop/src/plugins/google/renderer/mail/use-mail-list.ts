@@ -579,6 +579,13 @@ export function useMailList({
       if (owner.list.kind === 'loading' || owner.reconcile) {
         owner.reconcile = false
         void latestRead.current(owner.list.kind === 'loading' ? 'initial' : 'manual')
+      } else if (
+        supported &&
+        !drafts &&
+        !owner.recovery &&
+        !(owner.list.kind === 'ready' && owner.list.unreadableThreadIds?.length)
+      ) {
+        void latestRead.current('manual')
       }
       loadCounts()
     }
@@ -598,7 +605,7 @@ export function useMailList({
       for (const id of owner.undoToasts) toast.dismiss(id)
       owner.undoToasts.clear()
     }
-  }, [owner, enabled, account, loadCounts])
+  }, [owner, enabled, account, loadCounts, supported, drafts])
 
   useEffect(() => {
     if (
