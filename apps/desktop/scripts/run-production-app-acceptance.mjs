@@ -185,12 +185,15 @@ export async function runProductionAppAcceptance({
       timeoutMs: Math.min(30000, timeoutMs),
       ownedProcesses: owned,
       evidence: async (proof) => {
-        receipt.containment = proof
         await writeFile(
-          join(destination, 'containment.json'),
+          join(
+            destination,
+            proof.phase === 'paused-bootstrap' ? 'containment-bootstrap.json' : 'containment.json',
+          ),
           JSON.stringify(proof, null, 2) + '\n',
           { flag: 'wx' },
         )
+        receipt.containment = proof
       },
     })
     app = launched

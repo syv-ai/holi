@@ -14,7 +14,17 @@ const nativeGate = { skip: process.platform !== 'darwin', timeout: 5000 }
 
 async function launchFixture(
   t,
-  { evaluate, attach, beforeProof, evidence, stopError, wrongFrame } = {},
+  {
+    evaluate,
+    attach,
+    beforeProof,
+    evidence,
+    stopError,
+    wrongFrame,
+    bootstrap,
+    moveError,
+    transition,
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-contained-launch-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -24,6 +34,12 @@ async function launchFixture(
   await writeFile(expectedEntry, 'throw new Error("entry must not execute")')
   const otherEntry = join(appDir, 'other.js')
   await writeFile(otherEntry, 'throw new Error("wrong entry must not execute")')
+  const executable = join(appDir, 'Electron.app/Contents/MacOS/Electron')
+  const asar = join(appDir, 'Electron.app/Contents/Resources/default_app.asar')
+  await mkdir(join(appDir, 'Electron.app/Contents/MacOS'), { recursive: true })
+  await mkdir(join(appDir, 'Electron.app/Contents/Resources'), { recursive: true })
+  await writeFile(executable, 'fixture executable')
+  await writeFile(asar, 'fixture archive')
   const effects = []
   const child = new EventEmitter()
   Object.assign(child, {
@@ -37,7 +53,27 @@ async function launchFixture(
   let finishExit
   const app = { child, output: '', exited: new Promise((resolve) => (finishExit = resolve)) }
   const inspector = {
-    frame: { url: pathToFileURL(wrongFrame ? otherEntry : expectedEntry).href },
+    frame: {
+      url:
+        wrongFrame === 'blank'
+          ? ''
+          : pathToFileURL(
+              wrongFrame === 'foreign-bootstrap'
+                ? join(appDir, 'Foreign.app/Contents/Resources/default_app.asar/main.js')
+                : wrongFrame
+                  ? otherEntry
+                  : bootstrap
+                    ? join(asar, 'main.js')
+                    : expectedEntry,
+            ).href,
+    },
+    async moveToEntry(url) {
+      effects.push('bootstrap')
+      assert.equal(url, pathToFileURL(expectedEntry).href)
+      await transition?.(controller)
+      if (moveError) throw moveError
+      inspector.frame = { url: pathToFileURL(expectedEntry).href }
+    },
     async evaluate(script) {
       effects.push('probe')
       if (evaluate) return evaluate(script)
@@ -111,7 +147,7 @@ async function launchFixture(
     controller,
     launch: () =>
       launchContainedProductionApp({
-        executable: '/fixture/electron',
+        executable,
         appDir,
         expectedEntry,
         requestedBridgePort: 49151,
@@ -280,3 +316,102 @@ test('failed proof persistence prevents entry execution', nativeGate, async (t) 
   await assert.rejects(fixture.launch(), (error) => error === persistenceError)
   assertStoppedBeforeDetach(fixture.effects)
 })
+
+test(
+  'persists bootstrap proof before transition and verified production proof before startup',
+  nativeGate,
+  async (t) => {
+    const proofs = []
+    const fixture = await launchFixture(t, {
+      bootstrap: true,
+      evidence(proof) {
+        proofs.push(proof)
+      },
+    })
+    const running = await fixture.launch()
+    try {
+      assert.deepEqual(
+        proofs.map((proof) => proof.phase),
+        ['paused-bootstrap', 'paused-production'],
+      )
+      assert.equal(proofs[0].verifiedEntry, undefined)
+      assert.equal(proofs[1].verifiedEntry, proofs[0].expectedEntry)
+      assert.equal(proofs[1], running.proof)
+      assert.match(proofs[1].bootstrap.asarHash, /^[a-f0-9]{64}$/)
+      assert.match(proofs[1].bootstrap.policyHash, /^[a-f0-9]{64}$/)
+      assert.equal(proofs[1].process.pid, proofs[0].process.pid)
+      assert.deepEqual(proofs[1].observations, proofs[0].observations)
+      const persisted = fixture.effects.flatMap((effect, index) =>
+        effect === 'persist' ? [index] : [],
+      )
+      assert.ok(persisted[0] < fixture.effects.indexOf('bootstrap'))
+      assert.ok(fixture.effects.indexOf('bootstrap') < persisted[1])
+      assert.ok(persisted[1] < fixture.effects.indexOf('entry'))
+    } finally {
+      await running.stop()
+      await running.inspector.close()
+    }
+  },
+)
+
+for (const stage of ['bootstrap persistence', 'transition', 'production persistence']) {
+  test(`cancellation at ${stage} stops before production startup`, nativeGate, async (t) => {
+    const fixture = await launchFixture(t, {
+      bootstrap: true,
+      evidence(proof, controller) {
+        if (
+          (stage === 'bootstrap persistence' && proof.phase === 'paused-bootstrap') ||
+          (stage === 'production persistence' && proof.phase === 'paused-production')
+        )
+          controller.abort(new Error('cancelled'))
+      },
+      transition(controller) {
+        if (stage === 'transition') controller.abort(new Error('cancelled'))
+      },
+    })
+    await assert.rejects(fixture.launch())
+    assertStoppedBeforeDetach(fixture.effects)
+    if (stage === 'bootstrap persistence') assert.equal(fixture.effects.includes('bootstrap'), false)
+  })
+}
+
+test('failed bootstrap proof never resumes bootstrap', nativeGate, async (t) => {
+  const fixture = await launchFixture(t, {
+    bootstrap: true,
+    evaluate: async () => ({ role: 'child' }),
+  })
+  await assert.rejects(fixture.launch())
+  assert.equal(fixture.effects.includes('bootstrap'), false)
+  assertStoppedBeforeDetach(fixture.effects)
+})
+
+test('failed entry transition drains the owner before inspector disposal', nativeGate, async (t) => {
+  const moveError = new Error('production breakpoint unavailable')
+  const fixture = await launchFixture(t, { bootstrap: true, moveError })
+  await assert.rejects(fixture.launch(), (error) => error === moveError)
+  assertStoppedBeforeDetach(fixture.effects)
+})
+
+for (const wrongFrame of ['blank', 'foreign-bootstrap']) {
+  test(`${wrongFrame} identity fails before the descendant probe`, nativeGate, async (t) => {
+    const fixture = await launchFixture(t, { wrongFrame })
+    await assert.rejects(fixture.launch())
+    assert.equal(fixture.effects.includes('probe'), false)
+    assertStoppedBeforeDetach(fixture.effects)
+  })
+}
+
+for (const phase of ['paused-bootstrap', 'paused-production']) {
+  test(`failed ${phase} persistence prevents production startup`, nativeGate, async (t) => {
+    const persistenceError = new Error('evidence unavailable')
+    const fixture = await launchFixture(t, {
+      bootstrap: true,
+      evidence(proof) {
+        if (proof.phase === phase) throw persistenceError
+      },
+    })
+    await assert.rejects(fixture.launch(), (error) => error === persistenceError)
+    assertStoppedBeforeDetach(fixture.effects)
+    if (phase === 'paused-bootstrap') assert.equal(fixture.effects.includes('bootstrap'), false)
+  })
+}
