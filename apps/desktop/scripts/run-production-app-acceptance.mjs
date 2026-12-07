@@ -404,9 +404,7 @@ export async function runProductionAppAcceptance({
                     ],
                   }
                 : { bin: codex.executable, args: ['--no-daemon'] },
-              env: pi
-                ? { PI_CODING_AGENT_DIR: pi.config, PATH: piNodePath }
-                : { CODEX_HOME: codex.config },
+              env: pi ? { PI_CODING_AGENT_DIR: pi.config } : { CODEX_HOME: codex.config },
             }
           : harness,
       )
@@ -432,6 +430,7 @@ export async function runProductionAppAcceptance({
       fixtureEnv: {
         ...profile.env,
         HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
+        ...(pi ? { PATH: `${piNodePath}:${profile.env.PATH}` } : {}),
         ...(codex || pi ? { LANG: 'C.UTF-8' } : {}),
         ...(process.platform === 'linux'
           ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
