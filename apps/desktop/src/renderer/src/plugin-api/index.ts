@@ -113,6 +113,7 @@ export { openNextBeside } from '@/state/alt-open'
 export { openSettingsSectionAtom } from '@/state/settings-section'
 export {
   activeSurfaceIdAtom,
+  closeSessionTabAtom,
   closeSurfaceTabAtom,
   closeSurfaceTabsAtom,
   openPathAtom,
