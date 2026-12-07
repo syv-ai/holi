@@ -54,6 +54,14 @@ test(
       await operation.catch(() => {})
       if (previous === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = previous
+      const finalReceipt = await readFile(join(evidence, 'receipt.json'), 'utf8').then(
+        JSON.parse,
+        () => null,
+      )
+      if (!finalReceipt?.workerCleanup?.confirmed)
+        throw new Error(
+          'test resources retained because namespace drainage is unconfirmed: ' + root,
+        )
       await rm(root, { recursive: true, force: false })
     }
   },
