@@ -227,7 +227,12 @@ function fixture(paths = [ONE, TWO], strict = false) {
   store.set(vaultsAtom, [{ remote: REMOTE, path: '/vault', name: 'repo', lastOpenedAt: '' }])
   store.set(snapshotAtom, {
     ...emptyVaultSnapshot(),
-    docs: paths.map((path) => ({ path, kind: 'note' as const, updatedAt: 'one' })),
+    docs: paths
+      .filter((path) => path.endsWith('.md'))
+      .map((path) => ({ path, kind: 'note' as const, updatedAt: 'one' })),
+    files: paths
+      .filter((path) => !path.endsWith('.md'))
+      .map((path) => ({ path, updatedAt: 'one' })),
   })
   store.set(vaultSettingsAtom, { remote: REMOTE, settings })
   store.set(shellWorkspaceAtom, (ws) =>
@@ -270,6 +275,7 @@ function change(
     store.set(snapshotAtom, (snapshot) => ({
       ...snapshot,
       docs: snapshot.docs.map((doc) => (doc.path === path ? { ...doc, updatedAt } : doc)),
+      files: snapshot.files.map((file) => (file.path === path ? { ...file, updatedAt } : file)),
     })),
   )
 }
@@ -1494,4 +1500,29 @@ test('a link bubble in a still-displayed split disappears when the other documen
   expect(one.isEditable).toBe(true)
   expect(screen.queryByRole('link', { name: /first.example/ })).toBeNull()
   expect(two.view.dom).toHaveFocus()
+})
+
+test('a retained ordinary text tab records its displayed baseline before the first hidden external write', async () => {
+  const plain = 'notes/retained-source.txt'
+  disk.set(REMOTE + ':' + plain, 'Original displayed source\n')
+  const store = fixture([plain, TWO])
+  await waitFor(() =>
+    expect(host(plain)?.querySelector('.cm-content')).toHaveTextContent(
+      'Original displayed source',
+    ),
+  )
+  const mounted = host(plain).querySelector('.cm-editor')
+  select(store, TWO)
+  await editor(TWO)
+  change(store, plain, 'First external source change\n')
+  await waitFor(() =>
+    expect(host(plain)?.querySelector('.cm-content')).toHaveTextContent(
+      'First external source change',
+    ),
+  )
+  await waitFor(() => expect(store.get(changedDocsAtom).has(plain)).toBe(true))
+  expect(host(plain).querySelector('.cm-editor')).toBe(mounted)
+  expect(screen.getAllByText('Updated').length).toBeGreaterThan(0)
+  select(store, plain)
+  await waitFor(() => expect(store.get(changedDocsAtom).has(plain)).toBe(false))
 })

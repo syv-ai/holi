@@ -13,6 +13,8 @@ import { join } from 'node:path'
 import { initTRPC, TRPCError } from '@trpc/server'
 import { resolveRelative } from '@holi/shared/path-safety-node'
 import {
+  type MdxExecutionIntent,
+  type MdxExecutionRef,
   commentThreads,
   isCommentableNote,
   sameLogin,
@@ -73,6 +75,7 @@ import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
 import { createMdxDiagnostics } from './mdx-diagnostics'
+import { validateMdxExecutionBounds, type MdxExecutionHost } from './mdx-execution-contract'
 import type { MdxConsentStore } from './mdx-consent'
 import type { fetchMdxExternalData } from './mdx-external-data'
 import type { MdxResources } from './mdx-resources'
@@ -189,12 +192,14 @@ export interface RouterDeps {
   mdxConsent?: MdxConsentStore
   mdxExternalFetch?: typeof fetchMdxExternalData
   onMdxResourcesChanged?: (remote: string) => void
+  onMdxExecutionFocused?: (remote: string, reference: MdxExecutionRef) => void
   mdxApplicationReady?: () => boolean
   /** Main invalidates view leases and trust contexts when its document retires. */
   onMdxDiagnosticsInvalidate?: (invalidate: (retireDocument?: boolean) => void) => void
   /** Main permanently closes view leases when the app quits. */
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
+  mdxExecutionHost?: MdxExecutionHost
   /** Which vault is open, and everything running behind it. */
   host: VaultHost
   /**
@@ -1427,6 +1432,8 @@ export function createRouter(deps: RouterDeps) {
     retireResourceOwner: (owner) => deps.mdxCompiler!.retireOwner(owner),
     inspect: (owner, source, signal, format, settings) =>
       deps.mdxCompiler!.inspect(owner, source, signal, format, settings),
+    executionHost: deps.mdxExecutionHost,
+    focused: deps.onMdxExecutionFocused,
   })
   function beginMdxTrustTransition(): () => void {
     mdxTrustTransition += 1
@@ -1450,6 +1457,24 @@ export function createRouter(deps: RouterDeps) {
     deps.mdxCompiler?.invalidate()
   })
   deps.onMdxDiagnosticsClose?.(() => mdxDiagnostics.close())
+
+  const executionRef = (raw: unknown): MdxExecutionRef => {
+    const value = raw as Partial<Record<keyof MdxExecutionRef, unknown>> | null
+    if (
+      typeof value?.lease !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(value.lease) ||
+      typeof value.id !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(value.id) ||
+      typeof value.generation !== 'number' ||
+      !Number.isSafeInteger(value.generation) ||
+      value.generation <= 0 ||
+      typeof value.epoch !== 'number' ||
+      !Number.isSafeInteger(value.epoch) ||
+      value.epoch <= 0
+    )
+      throw new Error('invalid MDX execution reference')
+    return { lease: value.lease, id: value.id, generation: value.generation, epoch: value.epoch }
+  }
 
   const mdxTrust = t.router({
     status: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
@@ -1580,6 +1605,28 @@ export function createRouter(deps: RouterDeps) {
         return { lease: value.lease, generation: value.generation as number, id: value.id }
       })
       .query(({ input }) => mdxDiagnostics.acquireArtifact(input)),
+    presentExecution: t.procedure
+      .input((raw: unknown): MdxExecutionIntent => {
+        const ref = executionRef(raw)
+        const { bounds, theme, revision } = raw as Record<string, unknown>
+        if (
+          (theme !== 'light' && theme !== 'dark') ||
+          typeof revision !== 'number' ||
+          !Number.isSafeInteger(revision) ||
+          revision <= 0
+        )
+          throw new Error('invalid MDX execution intent')
+        return {
+          ...ref,
+          revision,
+          theme,
+          bounds: bounds === null ? null : validateMdxExecutionBounds(bounds),
+        }
+      })
+      .mutation(({ input }) => mdxDiagnostics.presentExecution(input)),
+    executionState: t.procedure
+      .input(executionRef)
+      .query(({ input }) => mdxDiagnostics.executionState(input)),
     releaseDiagnosticsLease: t.procedure
       .input(fields({ lease: 'string' }))
       .mutation(({ input }) => mdxDiagnostics.release(input)),

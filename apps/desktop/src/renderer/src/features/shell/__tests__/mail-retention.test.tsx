@@ -417,7 +417,7 @@ test('a vault app opens mail by name into retained Mail and back', async () => {
   expect(foreground).toBeInTheDocument()
 })
 
-test('shell switch and back retains real Mail list, selection and scroll without refetching', async () => {
+test('shell switch and back retains Mail selection and scroll while checking for new mail', async () => {
   const { show } = await mountMailTabs()
   const list = await screen.findByRole('list', { name: 'Inbox' })
   fireEvent.click(within(list).getByText('Q2 budget'))
@@ -430,7 +430,6 @@ test('shell switch and back retains real Mail list, selection and scroll without
   expect(readerScroller).not.toBeNull()
   listScroller.scrollTop = 180
   readerScroller.scrollTop = 275
-  const listCalls = searchMock.mock.calls.length
   const threadCalls = threadMock.mock.calls.length
 
   show(otherKey)
@@ -439,14 +438,20 @@ test('shell switch and back retains real Mail list, selection and scroll without
   expect(frame.isConnected).toBe(true)
   expect(list.closest('[inert]')).not.toBeNull()
   expect(screen.queryByRole('heading', { name: 'Q2 budget' })).toBeNull()
+  searchMock.mockResolvedValue(
+    page([
+      summary({ id: 'arrival', subject: 'Arrival after notification' }),
+      summary({ unread: false }),
+    ]),
+  )
 
   show(mailKey)
   expect(await screen.findByRole('list', { name: 'Inbox' })).toBe(list)
+  expect(await within(list).findByText('Arrival after notification')).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
   expect(document.querySelector('iframe')).toBe(frame)
   expect(listScroller.scrollTop).toBe(180)
   expect(readerScroller.scrollTop).toBe(275)
-  expect(searchMock).toHaveBeenCalledTimes(listCalls)
   expect(threadMock).toHaveBeenCalledTimes(threadCalls)
 })
 

@@ -30,6 +30,7 @@ import { SaveStatus, type SaveStatusKind } from '@/composites/save-status'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toggle } from '@/components/ui/toggle'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { plainTextExtensions } from '@/editor/extensions'
 import { languageIdForPath, syntaxValid } from '@/editor/languages'
@@ -59,6 +60,7 @@ import { mdxOnlySyntax, type MdxOnlySyntax } from '../documents/upgrade-mdx'
 import { useMdxDiagnostics } from './use-mdx-diagnostics'
 import { EmptyState, ErrorState } from '@/composites/empty-state'
 import { basename } from '@/lib/tree-paths'
+import { MdxPreview } from './mdx-preview'
 
 function FileHeader({
   path,
@@ -187,10 +189,13 @@ function TextEditor({
   vimEnabled,
   onVimModeChange,
   visible,
+  sourceDisplayed,
   focused,
   mdxTrustContext,
   mdxTrusted,
   sourceRevision,
+  previewRequested,
+  onEditSource,
 }: {
   path: string
   text: string
@@ -199,13 +204,17 @@ function TextEditor({
   vimEnabled: boolean
   onVimModeChange: (mode: string) => void
   visible: boolean
+  sourceDisplayed: boolean
   focused: boolean
   mdxTrustContext: string | null
   mdxTrusted: boolean
   sourceRevision: number
+  previewRequested: boolean
+  onEditSource: () => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
   const hostRef = useRef<HTMLDivElement>(null)
+  const previewHost = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const lastText = useRef(text)
   const saveTimer = useRef<number | undefined>(undefined)
@@ -227,7 +236,7 @@ function TextEditor({
   useDisplayedRevision({
     remote,
     path,
-    displayed: visible && view !== null,
+    displayed: visible && sourceDisplayed && view !== null,
     version: displayVersion,
     matches: (captured) =>
       !frozenRef.current &&
@@ -239,18 +248,25 @@ function TextEditor({
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
   const memory = useViewMemory()
-  const vim = useVimEditor(view, vimEnabled, visible && focused, onVimModeChange, handleFindKeyDown)
+  const vim = useVimEditor(
+    view,
+    vimEnabled,
+    visible && sourceDisplayed && focused,
+    onVimModeChange,
+    handleFindKeyDown,
+  )
   const mdx = useMdxDiagnostics({
     view,
     remote,
     path,
     context: mdxTrustContext,
     trusted: mdxTrusted,
-    visible,
+    visible: visible && (isMdxPath(path) || sourceDisplayed),
     sourceRevision,
+    preview: { requested: previewRequested, host: previewHost },
   })
   const mdxSourceChanged = mdx.sourceChanged
-  const visibility = useRef(visible)
+  const visibility = useRef(visible && sourceDisplayed)
   const focusState = useRef(focused)
   focusState.current = focused
 
@@ -413,8 +429,8 @@ function TextEditor({
 
   useEffect(() => {
     const wasVisible = visibility.current
-    visibility.current = visible
-    if (wasVisible && !visible) {
+    visibility.current = visible && sourceDisplayed
+    if (wasVisible && !(visible && sourceDisplayed)) {
       const current = viewRef.current
       if (current !== null) {
         // Keep the last selected passage available when the agent becomes active.
@@ -422,7 +438,7 @@ function TextEditor({
         if (dirty.current) void leaveWriter.current?.(current).catch(() => undefined)
       }
     }
-  }, [visible, remote, path])
+  }, [visible, sourceDisplayed, remote, path])
 
   useEffect(() => {
     focusState.current = focused
@@ -475,7 +491,10 @@ function TextEditor({
       onKeyDown={vim.onKeyDown}
     >
       {isMdxPath(path) ? (
-        <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 px-4 py-1 text-sm">
+        <div
+          className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 px-4 py-1 text-sm"
+          hidden={previewRequested}
+        >
           <span aria-live="polite">
             {mdx.state.kind === 'checking'
               ? 'Checking MDX…'
@@ -495,7 +514,7 @@ function TextEditor({
           />
         </div>
       ) : null}
-      {view && find ? (
+      {view && find && sourceDisplayed ? (
         <div className="absolute top-2 right-4 z-40">
           <CodeFindBar view={view} request={find} count={count} onClose={() => setFind(null)} />
         </div>
@@ -503,8 +522,19 @@ function TextEditor({
       <div
         ref={hostRef}
         data-file-editor={path}
+        hidden={previewRequested}
         className="min-h-0 flex-1 overflow-auto px-2 py-2 sm:px-4 [&_.cm-editor]:h-full [&_.cm-editor]:outline-none"
       />
+      {isMdxPath(path) ? (
+        <div
+          ref={previewHost}
+          data-mdx-preview={path}
+          className="relative min-h-0 flex-1"
+          hidden={!previewRequested}
+        >
+          <MdxPreview state={mdx.preview} onEdit={onEditSource} onRetry={mdx.retry} />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -529,6 +559,7 @@ function TextFileView({
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [vimMode, setVimMode] = useState('')
   const [mode, setMode] = useState(() => initialFileMode(path))
+  const [mdxMode, setMdxMode] = useState<'source' | 'preview'>('source')
   const renders = initialFileMode(path) === 'rendered'
   const [mdxTrust, setMdxTrust] = useState<{ context: string | null; trusted: boolean }>({
     context: null,
@@ -614,6 +645,14 @@ function TextFileView({
           </>
         }
       />
+      {isMdxPath(path) ? (
+        <Tabs value={mdxMode} onValueChange={(value) => setMdxMode(value as 'source' | 'preview')}>
+          <TabsList className="shrink-0">
+            <TabsTrigger value="source">Source</TabsTrigger>
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      ) : null}
       {/\.mdx$/i.test(path) && remote !== null ? (
         <div data-testid="mdx-trust-region" className="min-w-0 shrink-0 border-b px-4 py-2">
           <MdxTrustControl
@@ -648,11 +687,14 @@ function TextFileView({
             onSaveState={setSaveState}
             vimEnabled={vimEnabled}
             onVimModeChange={setVimMode}
-            visible={visible && mode === 'source'}
-            focused={focused && mode === 'source'}
+            visible={visible}
+            sourceDisplayed={mode === 'source' && (!isMdxPath(path) || mdxMode === 'source')}
+            focused={focused && mode === 'source' && (!isMdxPath(path) || mdxMode === 'source')}
             mdxTrustContext={mdxTrust.context}
             mdxTrusted={mdxTrust.trusted}
             sourceRevision={sourceRevision}
+            previewRequested={isMdxPath(path) && mdxMode === 'preview' && visible}
+            onEditSource={() => setMdxMode('source')}
           />
         )}
       </div>

@@ -1,0 +1,780 @@
+import assert from 'node:assert/strict'
+import { createSocket } from 'node:dgram'
+import { createServer } from 'node:http'
+import { createServer as createSocketServer } from 'node:net'
+import { basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { app, nativeImage, netLog, session, WebContentsView, webContents } from 'electron'
+import type { BrowserWindow, Rectangle, WebContents } from 'electron'
+import { startMdxNativeTraffic } from './mdx-native-netlog'
+
+const origin = 'https://mdx-execution.invalid'
+const marker = 'holi-native-default-credential-507'
+const priorExecution = 'holi-native-prior-execution'
+const probeStorage = `(async () => {
+  const operations = {
+    localRead: () => localStorage.getItem('${marker}'),
+    localWrite: () => localStorage.setItem('${priorExecution}', 'synthetic-only'),
+    sessionRead: () => sessionStorage.length,
+    sessionWrite: () => sessionStorage.setItem('${priorExecution}', 'synthetic-only'),
+    cookieRead: () => document.cookie,
+    cookieWrite: () => { document.cookie = '${priorExecution}=synthetic-only; Secure' },
+    databaseRead: () => indexedDB.databases(),
+    databaseWrite: () => indexedDB.open('${priorExecution}'),
+    cacheRead: () => caches.keys(),
+    cacheWrite: () => caches.open('${priorExecution}'),
+  };
+  const denials = {};
+  for (const [name, run] of Object.entries(operations)) {
+    try { await run(); denials[name] = 'allowed'; }
+    catch (error) { denials[name] = error.name; }
+  }
+  return { origin: self.origin, denials };
+})()`
+
+async function until<T>(probe: () => T | Promise<T>, name: string) {
+  const deadline = Date.now() + 5000
+  do {
+    const value = await probe()
+    if (value) return value
+    await delay(20)
+  } while (Date.now() < deadline)
+  throw new Error(`Native execution did not observe ${name}`)
+}
+
+const guestState = `(() => ({
+  theme:document.querySelector('[data-theme]')?.dataset.theme,
+  counter:document.querySelector('#counter')?.textContent,
+  label:document.querySelector('section p')?.textContent,
+  child:document.querySelector('h2')?.textContent,
+  x:document.querySelector('#animation')?.getBoundingClientRect().x,
+  independentWindow:window.top === window && window.parent === window && window.opener === null,
+  globals:[typeof process,typeof require,typeof electron,typeof holi,typeof holiSmoke,
+    typeof ipcRenderer,typeof module,typeof Buffer],
+}))()`
+
+async function click(contents: WebContents, selector = '#counter') {
+  const point: { x: number; y: number } = await contents.executeJavaScript(`(() => {
+    const target = document.querySelector(${JSON.stringify(selector)});
+    target.scrollIntoView({block:'center'});
+    const box = target.getBoundingClientRect();
+    return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
+  })()`)
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    ...point,
+    type: 'mousePressed',
+    button: 'left',
+    clickCount: 1,
+  })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    ...point,
+    type: 'mouseReleased',
+    button: 'left',
+    clickCount: 1,
+  })
+}
+
+async function dropFile(contents: WebContents, canary: string) {
+  await contents.executeJavaScript(`(() => {
+    window.nativeDragEvents = [];
+    for (const type of ['dragenter', 'dragover', 'drop']) document.addEventListener(type, event => {
+      event.preventDefault();
+      window.nativeDragEvents.push({ type, trusted: event.isTrusted,
+        files: Array.from(event.dataTransfer.files, file => file.name) });
+    });
+  })()`)
+  const data = {
+    items: [{ mimeType: 'text/plain', data: 'synthetic drag control' }],
+    files: [canary],
+    dragOperationsMask: 1,
+  }
+  for (const type of ['dragEnter', 'dragOver', 'drop']) {
+    await contents.debugger.sendCommand('Input.dispatchDragEvent', { type, x: 24, y: 24, data })
+  }
+  return contents.executeJavaScript('window.nativeDragEvents')
+}
+
+async function exerciseFileInputs(contents: WebContents, canary: string) {
+  const debug = contents.debugger
+  assert(debug.isAttached(), 'Production debugger is not running')
+  const choosers: Array<{ mode?: string; backendNodeId?: number }> = []
+  const observeChooser = (_event: Electron.Event, method: string, params: object) => {
+    if (method === 'Page.fileChooserOpened') choosers.push(params)
+  }
+  debug.on('message', observeChooser)
+  try {
+    const pickers = ['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker']
+    assert.deepEqual(
+      await contents.executeJavaScript(`
+      ${JSON.stringify(pickers)}.map(name => typeof window[name])
+    `),
+      pickers.map(() => 'undefined'),
+      'FileSystemAccessLocal was not disabled',
+    )
+    await contents.executeJavaScript(`(() => {
+      const container = document.createElement('div');
+      Object.assign(container.style, { position:'fixed', zIndex:'100', bottom:'8px', left:'8px' });
+      const input = document.createElement('input');
+      input.type = 'file'; input.id = 'native-file-input'; input.style.width = '124px';
+      const button = document.createElement('button');
+      button.id = 'native-modern-picker'; button.textContent = 'File picker denial';
+      const result = window.nativeFileInputs = { changes:0 };
+      const activation = event => ({ trusted:event.isTrusted, active:navigator.userActivation.isActive });
+      input.addEventListener('click', event => { result.input = activation(event); });
+      input.addEventListener('change', () => result.changes++);
+      input.addEventListener('cancel', event => {
+        result.cancelled = { trusted:event.isTrusted, files:input.files.length };
+      });
+      button.addEventListener('click', async event => {
+        const gesture = activation(event);
+        const denials = {};
+        for (const name of ${JSON.stringify(pickers)}) {
+          try { await window[name](); denials[name] = 'allowed'; }
+          catch (error) { denials[name] = error.name; }
+        }
+        result.modern = { ...gesture, denials };
+      });
+      container.append(input, button);
+      document.body.append(container);
+    })()`)
+    await click(contents, '#native-file-input')
+    const cancelled = await until(async () => {
+      const report = await contents.executeJavaScript('window.nativeFileInputs')
+      return report.cancelled && choosers.length ? report : null
+    }, 'production debugger interception and trusted input cancellation').catch(async (error) => {
+      throw new Error(
+        error.message +
+          ': ' +
+          JSON.stringify({
+            choosers,
+            input: await contents.executeJavaScript('window.nativeFileInputs'),
+          }),
+      )
+    })
+    assert.deepEqual(cancelled, {
+      changes: 0,
+      input: { trusted: true, active: true },
+      cancelled: { trusted: true, files: 0 },
+    })
+    assert.equal(choosers.length, 1)
+    assert.equal(choosers[0]?.mode, 'selectSingle')
+    assert(choosers[0]?.backendNodeId, 'Chromium did not identify an HTML input chooser')
+    await click(contents, '#native-modern-picker')
+    const modern = await until(
+      () => contents.executeJavaScript('window.nativeFileInputs.modern'),
+      'activated modern picker attempts',
+    )
+    assert.deepEqual(modern, {
+      trusted: true,
+      active: true,
+      denials: Object.fromEntries(pickers.map((name) => [name, 'TypeError'])),
+    })
+    assert.equal(choosers.length, 1, 'Modern pickers reached the file chooser')
+    assert.deepEqual(await dropFile(contents, canary), [], 'Page received a trusted file transfer')
+    return { htmlChooserCancelled: true, modernPickersDenied: true, trustedDropSuppressed: true }
+  } finally {
+    debug.off('message', observeChooser)
+    if (!contents.isDestroyed())
+      await contents.executeJavaScript(
+        "document.querySelector('#native-file-input')?.parentElement.remove()",
+      )
+  }
+}
+
+async function exercisePolicy(contents: WebContents, file: string) {
+  let requests = 0
+  let controlRequests = 0
+  let datagrams = 0
+  let preconnections = 0
+  const dnsHost = 'dns-prefetch.mdx-native.localhost'
+  const server = createServer((request, response) => {
+    if (request.url === '/control') controlRequests++
+    else requests++
+    response
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end('<!doctype html><title>Local Chromium control</title>')
+  })
+  server.on('upgrade', (_request, socket) => {
+    requests++
+    socket.destroy()
+  })
+  const speculative = createSocketServer((socket) => {
+    preconnections++
+    socket.destroy()
+  })
+  const udp = createSocket('udp4')
+  udp.on('message', () => datagrams++)
+  let stunBindingRequests = 0
+  udp.on('message', (message) => {
+    if (
+      message.length >= 20 &&
+      message.readUInt16BE(0) === 0x0001 &&
+      message.readUInt32BE(4) === 0x2112a442
+    )
+      stunBindingRequests++
+  })
+  try {
+    await new Promise<void>((resolve, reject) =>
+      server.once('error', reject).listen(0, '127.0.0.1', resolve),
+    )
+    await new Promise<void>((resolve, reject) =>
+      udp.once('error', reject).bind(0, '127.0.0.1', resolve),
+    )
+    await new Promise<void>((resolve, reject) =>
+      speculative.once('error', reject).listen(0, '127.0.0.1', resolve),
+    )
+    const speculativeAddress = speculative.address()
+    assert(speculativeAddress && typeof speculativeAddress !== 'string')
+    const address = server.address()
+    assert(address && typeof address !== 'string')
+    const endpoint = `http://127.0.0.1:${address.port}`
+    const hints = {
+      'dns-prefetch': `http://${dnsHost}`,
+      preconnect: `http://127.0.0.1:${speculativeAddress.port}/`,
+    }
+    const args = { endpoint, hints, stun: `stun:127.0.0.1:${udp.address().port}`, file }
+    const canary = fileURLToPath(file)
+    const finish = await startMdxNativeTraffic(
+      'execution guest',
+      `http://control.mdx-native.localhost:${address.port}/control`,
+      {
+        dnsHost,
+        async run(control) {
+          assert.notEqual(control.session, contents.session)
+          assert.notEqual(control.session, session.defaultSession)
+          let preconnectHint = false
+          const connect = (_event: Electron.Event, url: string) => {
+            if (url !== hints.preconnect) return
+            preconnectHint = true
+            control.session.preconnect({ url })
+          }
+          const ses = control.session
+          ses.setPermissionRequestHandler((_contents, permission, answer) =>
+            answer(permission === 'media'),
+          )
+          ses.setPermissionCheckHandler((_contents, permission) => permission === 'media')
+          ses.on('preconnect', connect)
+          try {
+            const mediaKinds = await control.executeJavaScript(`(async () => {
+              const stream = await navigator.mediaDevices.getUserMedia({ video:true, audio:true });
+              const tracks = stream.getTracks();
+              const kinds = tracks.map(track => track.kind).sort();
+              tracks.forEach(track => track.stop());
+              return kinds;
+            })()`)
+            assert.deepEqual(
+              mediaKinds,
+              ['audio', 'video'],
+              'Virtual media control did not obtain both tracks',
+            )
+            await control.executeJavaScript(`(async () => {
+              for (const [rel, href] of Object.entries(${JSON.stringify(hints)})) {
+                document.head.append(Object.assign(document.createElement('link'), { rel, href }));
+              }
+              const peer = window.nativeControlPeer = new RTCPeerConnection({
+                iceServers:[{urls:${JSON.stringify(args.stun)}}],
+              });
+              peer.createDataChannel('native-check');
+              await peer.setLocalDescription(await peer.createOffer());
+            })()`)
+            await until(() => preconnectHint && preconnections > 0, 'matched preconnect TCP accept')
+            await until(() => stunBindingRequests > 0, 'matched WebRTC STUN binding request')
+            control.debugger.attach('1.3')
+            const dropped = await dropFile(control, canary)
+            assert(
+              dropped.some(
+                (event: { type: string; trusted: boolean; files: string[] }) =>
+                  event.type === 'drop' && event.trusted && event.files.includes(basename(canary)),
+              ),
+              'Isolated control did not receive the trusted file drop',
+            )
+            return {
+              preconnectHint,
+              preconnections,
+              stunBindingRequests,
+              trustedFileDrop: true,
+              mediaKinds,
+            }
+          } finally {
+            ses.off('preconnect', connect)
+            await control.executeJavaScript('window.nativeControlPeer?.close()')
+          }
+        },
+      },
+    )
+    const navigation = { prevented: false }
+    const navigate = (event: Electron.Event<Electron.WebContentsWillNavigateEventParams>) => {
+      if (event.url === endpoint + '/navigation') navigation.prevented = event.defaultPrevented
+    }
+    const denied = new Set<string>()
+    const errors = (details: Electron.OnErrorOccurredListenerDetails) => {
+      if (details.error !== 'net::ERR_BLOCKED_BY_CLIENT') return
+      if (details.url === endpoint + '/native-download') denied.add('download')
+      if (details.url.startsWith(origin + '/')) {
+        if (details.url.endsWith('/not-published.js')) denied.add('missing')
+        if (details.url.endsWith('/value.js?extra=1')) denied.add('query')
+      }
+    }
+    let downloadCancelled = false
+    const onDownload = (event: Electron.Event) => {
+      downloadCancelled ||= event.defaultPrevented
+    }
+    const guestSession = contents.session
+    contents.on('will-frame-navigate', navigate)
+    guestSession.on('will-download', onDownload)
+    guestSession.webRequest.onErrorOccurred(errors)
+    try {
+      const work = contents.executeJavaScript(`window.runExecutionPolicy(${JSON.stringify(args)})`)
+      void work.catch(() => {})
+      await until(
+        () => contents.executeJavaScript('typeof window.runNativePermissionProbe === "function"'),
+        'permission click readiness',
+      )
+      await click(contents)
+      await until(
+        () => contents.executeJavaScript('typeof window.runNativePermissionProbe === "undefined"'),
+        'trusted counter click starts permission probes',
+      )
+      const deadline = new AbortController()
+      const policy = await Promise.race([
+        work,
+        delay(5000, undefined, { signal: deadline.signal }).then(() => {
+          throw new Error('Policy probes did not settle without a native permission prompt')
+        }),
+      ]).finally(() => deadline.abort())
+      contents.downloadURL(endpoint + '/native-download')
+      await until(() => denied.has('download') || downloadCancelled, 'native download cancellation')
+      assert(navigation.prevented, 'Guest top-level navigation was not prevented by Electron')
+      assert(policy.navigationDenied)
+      assert.deepEqual([...denied].filter((label) => label !== 'download').sort(), [
+        'missing',
+        'query',
+      ])
+      for (const [resource, allowed] of Object.entries(policy.resources))
+        assert.equal(allowed, true, `resource check failed: ${resource}`)
+      assert.deepEqual(policy.attempted, [
+        'fetch',
+        'xhr',
+        'websocket',
+        'eventSource',
+        'beacon',
+        'script',
+        'stylesheet',
+        'image',
+        'font',
+        'audio',
+        'video',
+        'frame',
+        'worker',
+        'popup',
+        'download',
+        'dns-prefetch',
+        'preconnect',
+        'WebRTC STUN',
+        'navigation',
+      ])
+      for (const directive of [
+        'connect-src',
+        'script-src-elem',
+        'style-src-elem',
+        'img-src',
+        'font-src',
+        'media-src',
+        'frame-src',
+        'worker-src',
+      ])
+        assert(policy.violations.includes(directive), `No enforced ${directive} violation`)
+      assert(
+        policy.activated,
+        'Display capture was not attempted with a real user gesture: ' +
+          JSON.stringify(policy.permissions),
+      )
+      assert.equal(policy.permissions.notification, 'denied')
+      assert.match(
+        policy.permissions.cameraMicrophone,
+        /^(NotAllowedError|SecurityError)$/,
+        'Sandboxed guest did not report a media security denial',
+      )
+      assert.equal(policy.permissions.geolocation, 'Geolocation:1')
+      assert.match(
+        policy.permissions.display,
+        /^(NotAllowedError|NotSupportedError|NotFoundError|SecurityError)$/,
+      )
+      assert.deepEqual(policy.rtc, { locked: [true, true], denial: 'TypeError' })
+      const fileInputs = await exerciseFileInputs(contents, canary)
+      assert.equal(requests, 0, 'Guest reached the loopback HTTP or upgrade endpoint')
+      const guestStunDatagrams = datagrams
+      const guestPreconnections = preconnections
+      assert.equal(guestStunDatagrams, 0, 'Guest reached the loopback STUN endpoint')
+      assert.equal(guestPreconnections, 0, 'Guest opened a speculative connection')
+      const transport = await finish()
+      assert.equal(requests, 0, 'Unexpected HTTP requests during the matched controls')
+      assert.equal(controlRequests, 1, 'Chromium did not reach the positive control')
+      return {
+        policy,
+        transport,
+        requests,
+        fileInputs,
+        guestStunDatagrams,
+        guestPreconnections,
+        navigationPrevented: true,
+        downloadBlocked: true,
+        exactRequestRejections: [...denied].sort(),
+      }
+    } finally {
+      if (netLog.currentlyLogging) await netLog.stopLogging()
+      if (!contents.isDestroyed()) contents.off('will-frame-navigate', navigate)
+      guestSession.off('will-download', onDownload)
+      guestSession.webRequest.onErrorOccurred(null)
+    }
+  } finally {
+    await new Promise<void>((resolve) => {
+      try {
+        udp.close(resolve)
+      } catch {
+        resolve()
+      }
+    })
+    await new Promise<void>((resolve) => speculative.close(() => resolve()))
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: WebContentsView) {
+  const { width, height } = rect
+  const background = await owner.webContents.capturePage(rect)
+  assert(!background.isEmpty(), 'No native owner image was captured')
+  if (!view) return { png: background.resize({ width, height }).toPNG().toString('base64') }
+
+  const bounds = view.getBounds()
+  const left = bounds.x - rect.x
+  const top = bounds.y - rect.y
+  assert(left >= 0 && top >= 0 && left + bounds.width <= width && top + bounds.height <= height)
+  assert(view.getVisible(), 'The execution view is attached but hidden')
+  const guest = await view.webContents.capturePage({
+    x: 0,
+    y: 0,
+    width: bounds.width,
+    height: bounds.height,
+  })
+  assert(!guest.isEmpty(), 'No native guest image was captured')
+  const surface = guest
+    .resize({ width: bounds.width, height: bounds.height })
+    .toBitmap({ scaleFactor: 1 })
+  const canvas = background.resize({ width, height }).toBitmap({ scaleFactor: 1 })
+  const stride = bounds.width * 4
+  assert.equal(surface.length, stride * bounds.height)
+  assert.equal(canvas.length, width * height * 4)
+  for (let y = 0; y < bounds.height; y++) {
+    for (let x = 0; x < bounds.width; x++) {
+      const from = y * stride + x * 4
+      const to = ((top + y) * width + left + x) * 4
+      const remaining = (255 - surface[from + 3]!) / 255
+      for (let channel = 0; channel < 4; channel++) {
+        canvas[to + channel] =
+          surface[from + channel]! + Math.round(canvas[to + channel]! * remaining)
+      }
+    }
+  }
+  const sample = [...surface.subarray(20 * stride + 80, 20 * stride + 83)].reverse()
+  return {
+    png: nativeImage.createFromBitmap(canvas, { width, height }).toPNG().toString('base64'),
+    sample,
+  }
+}
+
+function watchNativeStartup(
+  owner: BrowserWindow,
+  acknowledgedTheme: (contentsId: number) => string | null,
+) {
+  const launches = new Map<
+    number,
+    {
+      contents: WebContents
+      pauses: number
+      release: 'render' | 'fail' | null
+      attachments: Array<{ bounds: Rectangle; acknowledgedTheme: string | null }>
+    }
+  >()
+  const parent = owner.contentView
+  const addChildView = parent.addChildView
+  parent.addChildView = (...args) => {
+    addChildView.apply(parent, args)
+    const [view] = args
+    if (!(view instanceof WebContentsView) || !parent.children.includes(view)) return
+    const contents = view.webContents
+    const entry = launches.get(contents.id)
+    if (entry) {
+      entry.attachments.push({
+        bounds: view.getBounds(),
+        acknowledgedTheme: acknowledgedTheme(contents.id),
+      })
+    }
+  }
+  return {
+    observe(contents: WebContents) {
+      const launch = { contents, pauses: 0, release: null, attachments: [] }
+      launches.set(contents.id, launch)
+      contents.on('console-message', ({ message }) => {
+        if (message === 'HOLI_NATIVE_STARTUP_PAUSED') launch.pauses++
+      })
+    },
+    snapshot() {
+      return [...launches].map(([id, launch]) => ({
+        id,
+        pauses: launch.pauses,
+        release: launch.release,
+        destroyed: launch.contents.isDestroyed(),
+        attachments: launch.attachments,
+      }))
+    },
+    async release(id: number, outcome: unknown) {
+      assert(outcome === 'render' || outcome === 'fail', 'Unknown startup gate outcome')
+      const launch = launches.get(id)
+      assert(
+        launch && launch.pauses === 1 && launch.release === null && !launch.contents.isDestroyed(),
+      )
+      assert.equal(
+        await launch.contents.executeJavaScript(
+          `window.releaseNativeStartup(${JSON.stringify(outcome)})`,
+        ),
+        true,
+      )
+      launch.release = outcome
+    },
+    close() {
+      parent.addChildView = addChildView
+    },
+  }
+}
+
+export function createMdxExecutionProbes({
+  getWindow,
+  shutdown,
+  replaceOwner,
+  file,
+}: {
+  getWindow: () => BrowserWindow | null
+  shutdown: () => Promise<void>
+  replaceOwner: () => Promise<void>
+  file: string
+}) {
+  const guests = new Map<
+    number,
+    {
+      contents: WebContents
+      session: Electron.Session
+      destroyed: boolean
+      crashed: boolean
+      chooserCancellationInstalled: boolean
+      acknowledgedTheme: string | null
+    }
+  >()
+  let startup: ReturnType<typeof watchNativeStartup> | undefined
+  let shutdownArmed = false
+  let shutdownStarted: Promise<void> | null = null
+  let pendingSourceExecuted = false
+  const nativeViews = () =>
+    getWindow()?.contentView.children.filter((view) => view instanceof WebContentsView) ?? []
+  const observe = (_event: Electron.Event, contents: WebContents) => {
+    contents.once('did-start-navigation', ({ url }) => {
+      if (!url.startsWith(origin + '/')) return
+      const record = {
+        contents,
+        session: contents.session,
+        destroyed: false,
+        crashed: false,
+        chooserCancellationInstalled: false,
+        acknowledgedTheme: null as string | null,
+      }
+      const debug = contents.debugger
+      const send = debug.sendCommand.bind(debug)
+      debug.sendCommand = (method, params, sessionId) => {
+        const result = send(method, params, sessionId)
+        if (method === 'Page.setInterceptFileChooserDialog') {
+          record.chooserCancellationInstalled = false
+          return result.then((response) => {
+            record.chooserCancellationInstalled =
+              params?.enabled === true && params?.cancel === true
+            return response
+          })
+        }
+        if (method === 'Emulation.setEmulatedMedia' && !sessionId) {
+          const theme = params?.features?.find(
+            ({ name }: { name: string }) => name === 'prefers-color-scheme',
+          )?.value
+          return result.then((response) => {
+            record.acknowledgedTheme = typeof theme === 'string' ? theme : null
+            return response
+          })
+        }
+        return result
+      }
+      guests.set(contents.id, record)
+      contents.once('destroyed', () => {
+        record.destroyed = true
+      })
+      contents.once('render-process-gone', () => {
+        record.crashed = true
+      })
+      startup?.observe(contents)
+      if (shutdownArmed) {
+        shutdownArmed = false
+        contents.on('console-message', ({ message }) => {
+          if (message === 'HOLI_NATIVE_SHUTDOWN_SOURCE_EXECUTED') pendingSourceExecuted = true
+        })
+        shutdownStarted = Promise.resolve().then(shutdown)
+        void shutdownStarted.catch(() => {})
+      }
+    })
+  }
+  app.on('web-contents-created', observe)
+  app.once('will-quit', () => app.off('web-contents-created', observe))
+  return async (input: unknown) => {
+    const { action, id, priorId, rect, outcome } = input as {
+      action: string
+      id: number
+      priorId: number
+      rect: Rectangle
+      outcome: unknown
+    }
+    const owner = getWindow()
+    assert(owner && !owner.isDestroyed())
+    const record = guests.get(id)
+    if (action === 'current') {
+      const views = nativeViews()
+      assert(views.length <= 1, 'Retired views remain attached to the owner')
+      const view = views[0]
+      if (!view) return null
+      const contents = view.webContents
+      assert(guests.has(contents.id), 'Native view is not an observed execution guest')
+      return { id: contents.id, bounds: view.getBounds() }
+    }
+    if (action === 'closed') {
+      return (
+        !!record?.destroyed &&
+        !webContents.fromId(id) &&
+        !nativeViews().some((view) => view.webContents.id === id)
+      )
+    }
+    if (action === 'owner') {
+      setTimeout(
+        () =>
+          void replaceOwner().catch((error) => {
+            console.error(error)
+            app.exit(1)
+          }),
+        50,
+      )
+      return true
+    }
+    if (action === 'arm-shutdown') {
+      assert(!shutdownArmed && !shutdownStarted && nativeViews().length === 1)
+      shutdownArmed = true
+      return true
+    }
+    if (action === 'shutdown-state') {
+      await until(() => !!shutdownStarted, 'pending native execution reaches shutdown')
+      await shutdownStarted
+      const records = [...guests.values()]
+      return {
+        pendingObserved: true,
+        pendingSourceExecuted,
+        allDestroyed: records.every((record) => record.destroyed),
+        attachedViews: nativeViews().length,
+      }
+    }
+    if (action === 'quit') {
+      setTimeout(() => app.quit(), 50)
+      return true
+    }
+    if (action === 'watch-startup') {
+      assert(!startup && !nativeViews().length)
+      startup = watchNativeStartup(owner, (id) => guests.get(id)?.acknowledgedTheme ?? null)
+      return true
+    }
+    if (action === 'startup' || action === 'release-startup' || action === 'finish-startup') {
+      assert(startup, 'Native startup is not being observed')
+      if (action === 'startup') return startup.snapshot()
+      if (action === 'release-startup') return startup.release(id, outcome)
+      startup.close()
+      startup = undefined
+      return true
+    }
+    if (action === 'capture-placement') {
+      const views = nativeViews()
+      assert(views.length <= 1)
+      return capturePlacement(owner, rect, views[0])
+    }
+    if (action === 'capture') {
+      assert(rect && rect.width > 0 && rect.height > 0)
+      const image =
+        record && !record.destroyed
+          ? await record.contents.capturePage({
+              x: 0,
+              y: 0,
+              width: rect.width,
+              height: rect.height,
+            })
+          : await owner.capturePage(rect)
+      assert(!image.isEmpty(), 'No native image was captured')
+      const resized = image.resize({ width: rect.width, height: rect.height })
+      const sample = [
+        ...resized
+          .toBitmap({ scaleFactor: 1 })
+          .subarray((20 * rect.width + 20) * 4, (20 * rect.width + 20) * 4 + 3),
+      ].reverse()
+      return { png: resized.toPNG().toString('base64'), sample }
+    }
+    assert(record, 'Unknown native guest')
+    if (action === 'crashed') return record.crashed
+    assert(!record.destroyed)
+    const contents = record.contents
+    assert(!contents.isDestroyed())
+    switch (action) {
+      case 'state':
+        return contents.executeJavaScript(guestState)
+      case 'storage': {
+        assert.notEqual(record.session, session.defaultSession)
+        assert.equal(record.session.isPersistent(), false)
+        const defaults = await session.defaultSession.cookies.get({ name: marker })
+        assert.equal(defaults.length, 1, 'Synthetic default-session credential is missing')
+        return {
+          ...(await contents.executeJavaScript(probeStorage)),
+          cookies: (await record.session.cookies.get({})).length,
+        }
+      }
+      case 'seed-storage': {
+        await record.session.cookies.set({
+          url: origin,
+          name: priorExecution,
+          value: 'synthetic-only',
+          secure: true,
+        })
+        return (await record.session.cookies.get({ name: priorExecution })).length
+      }
+      case 'reused-session':
+        assert(guests.get(priorId)?.destroyed, 'Prior guest is still alive')
+        return record.session === guests.get(priorId)?.session
+      case 'click':
+        owner.focus()
+        await click(contents)
+        return true
+      case 'policy':
+        assert(
+          record.chooserCancellationInstalled,
+          'Refusing to click without the production chooser interception',
+        )
+        owner.focus()
+        return exercisePolicy(contents, file)
+      case 'crash':
+        contents.forcefullyCrashRenderer()
+        return true
+      default:
+        throw new Error('Unknown fixture execution observation')
+    }
+  }
+}

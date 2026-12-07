@@ -1,4 +1,9 @@
 import { randomBytes } from 'node:crypto'
+import type {
+  MdxExecutionHost,
+  MdxExecutionPlacement,
+  MdxExecutionPresentation,
+} from './mdx-execution-contract'
 import type { MdxResourceOwner } from './mdx-resources'
 import {
   inspectMdxDependencies,
@@ -23,6 +28,9 @@ import {
   type MdxArtifactPublication,
   MAX_MDX_ARTIFACT_GRAPH_BYTES,
   type MdxExternalResourceState,
+  type MdxExecutionIntent,
+  type MdxExecutionRef,
+  type MdxExecutionState,
 } from '@holi/shared'
 
 const MAX_LEASES = 4
@@ -50,14 +58,26 @@ type Lease = {
   consent: ReturnType<ReturnType<typeof createMdxConsentCoordinator>['attach']>
   graphCurrent: (() => boolean) | null
   publication: { graph: MdxArtifactGraph; current(): boolean } | null
+  highExecutionEpoch: number
+  execution: Execution | null
 }
+
+type Execution = {
+  revision: number
+  placement: MdxExecutionPlacement | null
+  state: MdxExecutionState
+  guest?: MdxExecutionPresentation
+  drain?: Promise<void>
+  watchdog?: ReturnType<typeof setInterval>
+}
+type Acknowledgement = { ok: true }
 
 type CompileInput = { lease: string; generation: number; source: string }
 type CompileResult = { diagnostics: MdxDiagnostic[]; artifact?: MdxArtifactPublication }
 
 export interface MdxDiagnostics {
   acquire(input: { remote: string; path: string; context: string }): Promise<{ lease: string }>
-  cancel(input: { lease: string; generation: number }): { ok: true }
+  cancel(input: { lease: string; generation: number }): Acknowledgement | Promise<Acknowledgement>
   compile(input: { lease: string; generation: number; source: string }): Promise<MdxDiagnostic[]>
   compileModules(input: CompileInput): Promise<CompileResult>
   acquireArtifact(input: {
@@ -65,7 +85,9 @@ export interface MdxDiagnostics {
     generation: number
     id: string
   }): Promise<MdxArtifactGraph>
-  release(input: { lease: string }): { ok: true }
+  presentExecution(input: MdxExecutionIntent): Promise<MdxExecutionState>
+  executionState(input: MdxExecutionRef): MdxExecutionState
+  release(input: { lease: string }): Acknowledgement | Promise<Acknowledgement>
   externalResources(input: { lease: string }): Promise<MdxExternalResourceState>
   approveExternalResource(input: { lease: string; requestId: string }): Promise<{ ok: true }>
   rejectExternalResource(input: { lease: string; requestId: string }): { ok: true }
@@ -90,6 +112,8 @@ export function createMdxDiagnostics(options: {
   trusted(identity: Identity): Promise<boolean>
   createResourceOwner(isCurrent: () => Promise<boolean>): MdxResourceOwner
   retireResourceOwner(owner: MdxResourceOwner): void
+  executionHost?: MdxExecutionHost
+  focused?(remote: string, reference: MdxExecutionRef): void
   inspect(
     owner: MdxResourceOwner,
     source: string,
@@ -99,6 +123,8 @@ export function createMdxDiagnostics(options: {
   ): Promise<import('./mdx-resources').MdxInspectResult>
 }): MdxDiagnostics {
   const leases = new Map<string, Lease>()
+  const retiring = new Map<string, Set<Promise<void>>>()
+  const failedRetirements = new Set<string>()
   const coordinator = createMdxConsentCoordinator(options.external)
   let pending = 0
   let epoch = 0
@@ -118,8 +144,41 @@ export function createMdxDiagnostics(options: {
     !lease.closed &&
     leases.get(lease.id) === lease &&
     options.authorize(lease.identity, lease.identity.remote)
+  const retireExecution = (lease: Lease, execution = lease.execution) => {
+    if (!execution) return
+    clearInterval(execution.watchdog)
+    const guest = execution.guest
+    if (!guest) return
+    execution.guest = undefined
+    const drain = guest.closed
+    execution.drain = drain
+    const records = retiring.get(lease.id) ?? new Set<Promise<void>>()
+    retiring.set(lease.id, records)
+    records.add(drain)
+    const forget = () => {
+      records.delete(drain)
+      if (records.size === 0) retiring.delete(lease.id)
+    }
+    void drain.then(forget, () => {
+      execution.state = { kind: 'error', reason: 'cleanup' }
+      failedRetirements.add(lease.id)
+      forget()
+    })
+    guest.retire()
+  }
+  const drainExecutions = (id: string) => {
+    const records = retiring.get(id)
+    if (!records?.size) return
+    return Promise.allSettled([...records]).then((results) => {
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    })
+  }
+  const acknowledge = (): Acknowledgement => ({ ok: true })
   const abortCompile = (lease: Lease) => {
     lease.publication = null
+    const execution = lease.execution
+    lease.execution = null
+    retireExecution(lease, execution)
     lease.controller?.abort()
     lease.controller = null
   }
@@ -227,21 +286,22 @@ export function createMdxDiagnostics(options: {
     const snapshot: { current: (() => boolean) | null } = { current: null }
     const external = options.external
     const scope = scopeFor(lease.root, lease.identity)
-    const state = await pathState(lease)
-    if (lease.contextChanged) fail('MDX context changed')
-    if (
-      lease.controller !== controller ||
-      input.generation !== lease.highGeneration ||
-      controller.signal.aborted
-    )
-      fail('MDX compile superseded')
-    if (!state || state.fingerprint !== lease.fingerprint || !current(lease)) {
-      drop(lease)
-      fail('MDX context changed')
-    }
     try {
-      if (!current(lease) || lease.controller !== controller || controller.signal.aborted)
+      const drain = drainExecutions(lease.id)
+      if (drain) await drain
+      const state = await pathState(lease)
+      if (lease.contextChanged) fail('MDX context changed')
+      if (
+        lease.controller !== controller ||
+        input.generation !== lease.highGeneration ||
+        controller.signal.aborted
+      )
         fail('MDX compile superseded')
+      if (!state || state.fingerprint !== lease.fingerprint || !current(lease)) {
+        drop(lease)
+        fail('MDX context changed')
+      }
+      if (!running()) fail('MDX compile superseded')
       const graphOptions: MdxDependencyOptions = {
         root: lease.root,
         path: lease.path,
@@ -344,6 +404,116 @@ export function createMdxDiagnostics(options: {
     }
   }
 
+  const idle: MdxExecutionState = { kind: 'idle' }
+  function executionPublication(input: MdxExecutionRef) {
+    const lease = leases.get(input.lease)
+    const published = lease?.publication
+    if (
+      !lease ||
+      !published ||
+      published.graph.generation !== input.generation ||
+      published.graph.id !== input.id
+    )
+      throw new Error('MDX execution unavailable')
+    const valid = () =>
+      current(lease) &&
+      lease.publication === published &&
+      lease.highGeneration === input.generation &&
+      fileCurrent(lease) &&
+      published.current()
+    if (!valid()) {
+      abortCompile(lease)
+      throw new Error('MDX execution unavailable')
+    }
+    return { lease, published, valid }
+  }
+
+  function failExecution(lease: Lease, execution: Execution, reason: 'guest' | 'cleanup') {
+    execution.state = { kind: 'error', reason }
+    retireExecution(lease, execution)
+  }
+
+  async function startExecution(
+    { lease, published, valid }: ReturnType<typeof executionPublication>,
+    execution: Execution,
+    host: MdxExecutionHost,
+  ) {
+    const wanted = () =>
+      lease.execution === execution &&
+      execution.placement !== null &&
+      (execution.state.kind === 'loading' || execution.state.kind === 'ready')
+    const placement = () => (wanted() && valid() ? execution.placement : null)
+    const predecessor = drainExecutions(lease.id)
+    try {
+      await predecessor
+    } catch {
+      if (wanted()) {
+        execution.drain = predecessor
+        failExecution(lease, execution, 'cleanup')
+      }
+      return
+    }
+    if (!wanted()) return
+    try {
+      const state = await pathState(lease)
+      if (!wanted()) return
+      if (!state || state.fingerprint !== lease.fingerprint || !valid()) {
+        abortCompile(lease)
+        return
+      }
+      const reference = {
+        lease: lease.id,
+        generation: published.graph.generation,
+        id: published.graph.id,
+        epoch: lease.highExecutionEpoch,
+      }
+      const guest = host.start({
+        graph: published.graph,
+        reference,
+        focused: () => {
+          if (
+            wanted() &&
+            execution.placement !== null &&
+            execution.state.kind === 'ready' &&
+            valid()
+          )
+            options.focused?.(lease.identity.remote, reference)
+        },
+        placement,
+      })
+      execution.guest = guest
+      const failed = () => {
+        if (wanted()) failExecution(lease, execution, 'guest')
+      }
+      let checking = false
+      execution.watchdog = setInterval(() => {
+        if (checking) return
+        checking = true
+        void options
+          .trusted(lease.identity)
+          .then(
+            (trusted) => {
+              if (wanted() && (!trusted || !valid())) abortCompile(lease)
+            },
+            () => {
+              if (wanted()) abortCompile(lease)
+            },
+          )
+          .finally(() => {
+            checking = false
+          })
+      }, 500)
+      execution.watchdog.unref?.()
+      void guest.retired.then(failed)
+      await guest.ready
+      if (wanted()) {
+        if (valid()) execution.state = { kind: 'ready' }
+        else abortCompile(lease)
+      }
+    } catch {
+      if (wanted()) failExecution(lease, execution, 'guest')
+    }
+  }
   return {
     async acquire(input) {
       const path = vaultRelPath(input.path)
@@ -433,6 +603,8 @@ export function createMdxDiagnostics(options: {
           }),
           graphCurrent: null,
           publication: null,
+          highExecutionEpoch: 0,
+          execution: null,
         }
         try {
           lease.resourceOwner = options.createResourceOwner(async () => {
@@ -496,10 +668,13 @@ export function createMdxDiagnostics(options: {
       if (!Number.isSafeInteger(input.generation) || input.generation <= 0)
         fail('MDX lease unavailable')
       if (input.generation >= lease.highGeneration) {
+        const execution = lease.execution
         lease.highGeneration = input.generation
         retireSource(lease)
+        const drain = drainExecutions(lease.id) ?? execution?.drain
+        return drain?.then(acknowledge) ?? acknowledge()
       }
-      return { ok: true }
+      return acknowledge()
     },
     async compile(input) {
       return (await compileSource(input, false)).diagnostics
@@ -539,7 +714,10 @@ export function createMdxDiagnostics(options: {
           !fileCurrent(lease!) ||
           !published!.current()
         ) {
-          if (lease!.publication === published) lease!.publication = null
+          if (lease!.publication === published) {
+            abortCompile(lease!)
+            await drainExecutions(lease!.id)
+          }
           throw new Error('MDX artifact unavailable')
         }
         return structuredClone(published!.graph)
@@ -547,10 +725,64 @@ export function createMdxDiagnostics(options: {
         throw new Error('MDX artifact unavailable')
       }
     },
-    release(input) {
+    async presentExecution(input) {
+      const publication = executionPublication(input)
+      const { lease } = publication
+      const host = options.executionHost
+      if (!host) throw new Error('MDX execution unavailable')
+      const { epoch, revision, bounds, theme } = input
+      const placement = bounds === null ? null : { bounds, theme }
+      if (epoch < lease.highExecutionEpoch) return idle
+      let execution = lease.execution
+      if (epoch > lease.highExecutionEpoch) {
+        lease.highExecutionEpoch = epoch
+        retireExecution(lease)
+        execution = { revision, placement, state: placement ? { kind: 'loading' } : idle }
+        lease.execution = execution
+        if (placement) {
+          void startExecution(publication, execution, host)
+        } else {
+          execution.drain = drainExecutions(lease.id)
+        }
+      } else if (execution && revision > execution.revision) {
+        execution.revision = revision
+        if (execution.placement) {
+          execution.placement = placement
+          if (!placement) {
+            if (execution.state.kind !== 'error') execution.state = idle
+            retireExecution(lease)
+            execution.drain = drainExecutions(lease.id) ?? execution.drain
+          } else if (execution.state.kind === 'ready' || execution.state.kind === 'loading') {
+            try {
+              execution.guest?.place()
+            } catch {
+              failExecution(lease, execution, 'guest')
+            }
+          }
+        }
+      }
+      if (!execution) return idle
+      if (!placement && !execution.placement) {
+        try {
+          await execution.drain
+        } catch {
+          execution.state = { kind: 'error', reason: 'cleanup' }
+          throw new Error('MDX execution cleanup failed')
+        }
+      }
+      return lease.execution === execution ? execution.state : idle
+    },
+    executionState(input) {
+      const { lease } = executionPublication(input)
+      return lease.highExecutionEpoch === input.epoch ? (lease.execution?.state ?? idle) : idle
+    },
+    async release(input) {
       const lease = leases.get(input.lease)
+      const execution = lease?.execution
       if (lease) drop(lease)
-      return { ok: true }
+      await (drainExecutions(input.lease) ?? execution?.drain)
+      if (failedRetirements.has(input.lease)) fail('MDX execution cleanup failed')
+      return acknowledge()
     },
     async externalResources(input) {
       return consentFor(input.lease).list()

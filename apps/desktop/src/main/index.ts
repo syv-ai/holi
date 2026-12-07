@@ -100,6 +100,7 @@ import { createRuntimeGate } from './vault/runtime-gate'
 import { drainShutdown, settleVaultForQuit } from './shutdown'
 import { createQuitCoordinator } from './quit-coordination'
 import { createMdxAdmission } from './mdx-admission'
+import { createMdxExecutionHost } from './mdx-execution'
 import { finishQuit } from './quit-tail'
 import { formatAppLogDiagnostic } from './logs/diagnostic'
 import { VaultRegistry, vaultRoot } from './vault/registry'
@@ -392,10 +393,12 @@ async function main(): Promise<void> {
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
   const mdxConsent = createMdxConsentStore(join(app.getPath('userData'), 'mdx-consent.json'))
   const mdxAdmission = createMdxAdmission()
+  const mdxExecutionHost = createMdxExecutionHost(() => mainWindow)
   const mdxCompiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
   session.onGenerationChange(() => mdxCompiler.invalidate())
   app.on('will-quit', () => {
     closeMdxDiagnostics()
+    void mdxExecutionHost.close()
     mdxCompiler.close()
   })
   const userDataDir = app.getPath('userData')
@@ -1128,8 +1131,14 @@ async function main(): Promise<void> {
     mdxTrust,
     mdxConsent,
     mdxCompiler,
+    mdxExecutionHost,
     mdxApplicationReady: () => mdxDocumentReady() && !mdxAdmission.isPaused(),
     onMdxResourcesChanged: notifyMdxResourcesChanged,
+    onMdxExecutionFocused: (remote, reference) => {
+      if (!mdxDocumentReady() || mdxAdmission.isPaused() || !mainWindow || mainWindow.isDestroyed())
+        return
+      mdxEvents.emit(remote, 'focused', reference)
+    },
     onMdxDiagnosticsInvalidate: (invalidate) => {
       invalidateMdxDiagnostics = invalidate
     },
@@ -1205,7 +1214,7 @@ async function main(): Promise<void> {
     tellSession: (remote, job, text) =>
       dispatch({ door: 'ui', remote, name: 'agent.message', params: { session: job, text } }),
   })
-  await bridge.start()
+  await bridge.start(demo?.bridgePort ?? 0)
   try {
     const port = bridge.port()
     if (port === null) throw new Error('CLI bridge did not bind a port')
@@ -1414,6 +1423,7 @@ async function main(): Promise<void> {
           invalidateMdxDiagnostics(false)
           await drainShutdown({
             stopBackground: async () => {
+              await mdxExecutionHost.close()
               await vaultStartup
               await plugins.stopBackground()
             },

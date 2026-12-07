@@ -24,6 +24,32 @@ export interface MdxArtifactPublication {
   generation: number
 }
 
+export interface MdxExecutionRef extends MdxArtifactPublication {
+  lease: string
+  epoch: number
+}
+
+export interface MdxExecutionBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type MdxExecutionTheme = 'light' | 'dark'
+
+export interface MdxExecutionIntent extends MdxExecutionRef {
+  revision: number
+  bounds: MdxExecutionBounds | null
+  theme: MdxExecutionTheme
+}
+
+export type MdxExecutionState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'ready' }
+  | { kind: 'error'; reason: 'guest' | 'cleanup' }
+
 export const MAX_MDX_ARTIFACT_BYTES = 2 * 1024 * 1024
 export const MAX_MDX_ARTIFACT_GRAPH_BYTES = 4 * 1024 * 1024
 
@@ -62,6 +88,10 @@ export interface MdxExternalResourceState {
 
 /** Push invalidation only; the renderer must re-read controls through authenticated IPC. */
 export const MDX_RESOURCE_EVENTS = 'core:mdx-resources'
+
+export type MdxResourceEvent =
+  | { remote: string; name: 'changed'; payload: null }
+  | { remote: string; name: 'focused'; payload: MdxExecutionRef }
 
 export type MdxCompileState =
   | { kind: 'checking' }

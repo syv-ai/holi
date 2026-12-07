@@ -60,6 +60,7 @@ import {
   type InviteAnswer,
 } from './calendar'
 import type { ComposeWrite, GoogleData } from './data'
+import { mergeGuestPeople } from './guest-suggestions'
 import {
   createDraft,
   fetchCategoryCounts,
@@ -2339,6 +2340,84 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       doors: ['ui'],
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) => fetchMailCounts(apiOf(ctx, expectedAccountSub)),
+    }),
+
+    'google.guestSuggestions': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const expectedAccountSub = invitationAccountParam(p)
+        return { expectedAccountSub, refresh: flagParam(p, 'refresh') }
+      },
+      run: async (ctx, { expectedAccountSub, refresh }) => {
+        const failChanged = () =>
+          new CapabilityError('FORBIDDEN', 'Google account changed; reload the calendar')
+        const assertCurrent = (
+          bindings: Awaited<ReturnType<typeof deps.accounts.bindingFor>>[],
+        ) => {
+          ctx.assertCurrent?.()
+          if (disposed) throw new CapabilityError('UNAVAILABLE', 'this vault is stopped')
+          const ids = deps.accounts
+            .list(ctx.remote)
+            .map(({ sub }) => sub)
+            .sort()
+          if (
+            ids.length !== expectedIds.length ||
+            ids.some((id, index) => id !== expectedIds[index]) ||
+            bindings.some((binding) => !binding?.isCurrent())
+          )
+            throw failChanged()
+        }
+        const expectedIds = deps.accounts
+          .list(ctx.remote)
+          .map(({ sub }) => sub)
+          .sort()
+        if (!expectedIds.includes(expectedAccountSub)) throw failChanged()
+        const bindings: Awaited<ReturnType<typeof deps.accounts.bindingFor>>[] = []
+        try {
+          for (const id of expectedIds) {
+            const binding = await deps.accounts.bindingFor(ctx.remote, id)
+            bindings.push(binding)
+            assertCurrent(bindings)
+            if (!binding || binding.session.accountSub !== id) throw failChanged()
+          }
+          if (!deps.dataForSession)
+            throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
+          const calendarOverrides = await overrides(ctx.root)
+          assertCurrent(bindings)
+          const groups = []
+          let limited = false
+          let failed = false
+          for (const binding of bindings) {
+            assertCurrent(bindings)
+            const data = deps.dataForSession(binding!.session)
+            assertCurrent(bindings)
+            try {
+              const result = await data.guestSuggestions(
+                calendarOverrides,
+                () => assertCurrent(bindings),
+                refresh,
+              )
+              assertCurrent(bindings)
+              groups.push(result.people)
+              limited ||= result.limited
+              failed ||= result.failed
+            } catch (error) {
+              assertCurrent(bindings)
+              throw error
+            }
+          }
+          const people = mergeGuestPeople(groups)
+          if (people.length > 5000) {
+            people.length = 5000
+            limited = true
+          }
+          return { people, limited, failed }
+        } catch (error) {
+          assertCurrent(bindings)
+          throw error
+        }
+      },
     }),
 
     /** The address book for `@`-completion, held per account. Never fails:

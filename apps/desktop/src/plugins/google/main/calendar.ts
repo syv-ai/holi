@@ -201,7 +201,10 @@ function providerCalendarVisible(calendar: CalendarListEntry): boolean {
   return calendar.hidden !== true && calendar.selected !== false
 }
 
-function agendaCalendarEnabled(calendar: CalendarListEntry, overrides: CalendarOverrides): boolean {
+export function agendaCalendarEnabled(
+  calendar: CalendarListEntry,
+  overrides: CalendarOverrides,
+): boolean {
   // Overrides bind to the declared ID, never the `primary` resource alias.
   return (
     calendar.deleted !== true &&

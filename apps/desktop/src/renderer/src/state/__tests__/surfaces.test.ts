@@ -5,13 +5,21 @@ import type { PathClaim } from '@/state/plugin-types'
 import { coreContributionAtom } from '@/state/plugins'
 import {
   activeSurfaceIdAtom,
+  closeSessionTabAtom,
   closeSurfaceTabsAtom,
   closeSurfaceTabAtom,
   shellTabForPathAtom,
   surfaceTabIdsAtom,
 } from '@/state/surfaces'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { openInSplit, openTab, emptyWorkspace } from '@/state/shell-workspace'
+import {
+  activeSplit,
+  allTabs,
+  focusedTab,
+  openInSplit,
+  openTab,
+  emptyWorkspace,
+} from '@/state/shell-workspace'
 import { sessionKey, tabKey } from '@/state/tab-descriptor'
 import { snapshotAtom } from '@/state/vaults'
 
@@ -98,4 +106,45 @@ describe('shellTabForPathAtom', () => {
     expect(tabFor('retro.app')).toEqual({ kind: 'vault-app', path: 'retro.app' })
     expect(tabFor('a.md')).toEqual({ kind: 'doc', path: 'a.md' })
   })
+})
+
+test.each(['active', 'background'] as const)(
+  'closing an %s session preserves unrelated tabs and exact identities',
+  (placement) => {
+    const store = storeWith([])
+    const target = sessionKey({ owner: 'agent', id: 'session:one' })
+    const otherOwner = sessionKey({ owner: 'holis', id: 'session:one' })
+    const otherSession = sessionKey({ owner: 'agent', id: 'session:two' })
+    let workspace = openTab(
+      openTab(openTab(openTab(emptyWorkspace(), 'note.md'), target), otherOwner),
+      otherSession,
+    )
+    if (placement === 'active') workspace = openTab(workspace, target)
+    store.set(shellWorkspaceAtom, workspace)
+    const before = focusedTab(workspace)
+
+    store.set(closeSessionTabAtom, 'agent', 'session:one')
+
+    const after = store.get(shellWorkspaceAtom)
+    expect(allTabs(after)).toEqual(['note.md', otherOwner, otherSession])
+    if (placement === 'background') expect(focusedTab(after)).toBe(before)
+    else expect(focusedTab(after)).not.toBe(target)
+  },
+)
+
+test('closing a session split member preserves the remaining split and focused member', () => {
+  const store = storeWith([])
+  const target = sessionKey({ owner: 'agent', id: 'session:one' })
+  const other = sessionKey({ owner: 'agent', id: 'session:two' })
+  store.set(
+    shellWorkspaceAtom,
+    openInSplit(openInSplit(openTab(emptyWorkspace(), 'note.md'), target), other),
+  )
+
+  store.set(closeSessionTabAtom, 'agent', 'session:one')
+
+  const after = store.get(shellWorkspaceAtom)
+  expect(allTabs(after)).toEqual(['note.md', other])
+  expect(activeSplit(after)).not.toBeNull()
+  expect(focusedTab(after)).toBe(other)
 })

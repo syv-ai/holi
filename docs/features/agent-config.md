@@ -21,7 +21,8 @@ removes the `statusLine` older versions installed. A theme change reaches a runn
 **The clone is a trusted workspace.** Claude Code reads workspace trust from the config directory's
 `.claude.json` (`projects[<path>].hasTrustDialogAccepted`, keyed by the clone's real path), and a
 background session starts with stdin closed, so its trust dialog can never show. When Holi opens
-the vault it sets that one flag, keeping every other key, and leaves a file it cannot parse alone.
+the vault and Claude Code is available, it sets that one flag, keeping every other key, and leaves a
+file it cannot parse alone.
 Holi cloned the repository the person chose into a folder Holi manages, which is the decision the
 dialog asks for. Trust is not a tool permission: Claude Code's own permission prompts still gate
 every tool call.

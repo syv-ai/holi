@@ -51,8 +51,9 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     // stamped into its directory tracks a setting the user can flip while
     // the app runs. Static paths every session needs ride in the settings
     // `env` block, the one channel that reaches a background session.
-    configure: ({ remote, root }) =>
-      resolveVaultAgentConfig({
+    configure: async ({ remote, root }) => {
+      return resolveVaultAgentConfig({
+        trustWorkspace: resolveBin() !== null,
         userDataDir: deps.userData,
         remote,
         root,
@@ -66,7 +67,8 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
             }),
           ).find(([key]) => key.toUpperCase() === 'PATH')![1],
         },
-      }),
+      })
+    },
     terminal: (target, opts = {}) =>
       terminalCommand(target, opts.attach, resolveBin, opts.fork, opts.login),
     firstSpawn: { take: takeFirstSpawn, notice: SIGN_IN_NOTICE },
