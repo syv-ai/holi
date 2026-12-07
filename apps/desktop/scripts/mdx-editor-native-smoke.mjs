@@ -125,14 +125,7 @@ export async function runEditorNativeAcceptance(page, { checks, ui, saveImage, s
   await preview()
   let guest = await currentGuest()
   assert.equal((await probe('state', guest)).counter, 'Count: 0')
-  console.log('SMOKE_EDITOR_BOUNDS', guest)
-  await saveImage(
-    'editor-parent-before-input.png',
-    Buffer.from((await page.call('Page.captureScreenshot', { format: 'png' })).data, 'base64'),
-  )
-  await ui.delay(300)
   await probe('click', guest)
-  console.log('SMOKE_EDITOR_CLICK_RESULT', await probe('state', guest))
   await waitFor(
     async () => (await probe('state', guest)).counter === 'Count: 1',
     'trusted native counter input',

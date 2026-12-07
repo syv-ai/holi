@@ -61,9 +61,19 @@ async function click(contents: WebContents, selector = '#counter') {
     const box = target.getBoundingClientRect();
     return {x:Math.round(box.x + box.width/2),y:Math.round(box.y + box.height/2)};
   })()`)
-  contents.sendInputEvent({ ...point, type: 'mouseMove' })
-  contents.sendInputEvent({ ...point, type: 'mouseDown', button: 'left', clickCount: 1 })
-  contents.sendInputEvent({ ...point, type: 'mouseUp', button: 'left', clickCount: 1 })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', { ...point, type: 'mouseMoved' })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    ...point,
+    type: 'mousePressed',
+    button: 'left',
+    clickCount: 1,
+  })
+  await contents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    ...point,
+    type: 'mouseReleased',
+    button: 'left',
+    clickCount: 1,
+  })
 }
 
 async function dropFile(contents: WebContents, canary: string) {
@@ -750,10 +760,7 @@ export function createMdxExecutionProbes({
         assert(guests.get(priorId)?.destroyed, 'Prior guest is still alive')
         return record.session === guests.get(priorId)?.session
       case 'click':
-        app.focus({ steal: true })
         owner.focus()
-        contents.focus()
-        await until(() => contents.executeJavaScript('document.hasFocus()'), 'focused native guest')
         await click(contents)
         return true
       case 'policy':

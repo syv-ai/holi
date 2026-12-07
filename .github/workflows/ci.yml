@@ -570,12 +570,18 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
           fi
       - name: Execute the packaged local mdx graph
+        id: execution
         run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"
+      - name: Exercise packaged mdx editor source and preview recovery
+        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
+        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --editor-only "$RUNNER_TEMP/holi-971-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: mdx-execution-evidence-${{ github.sha }}
-          path: ${{ runner.temp }}/holi-970-evidence/
+          path: |
+            ${{ runner.temp }}/holi-970-evidence/
+            ${{ runner.temp }}/holi-971-evidence/
           if-no-files-found: error
 
   test:
