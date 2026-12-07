@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { PanelImperativeHandle } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
-import { readStoredSize, writeStoredSize } from '@/plugin-api'
+import { cn, readStoredSize, writeStoredSize } from '@/plugin-api'
 
 /** The list column's width in pixels, and how far a drag may take it. */
 const LIST_WIDTH = 440
@@ -47,18 +47,6 @@ export function MailColumns({
     else current.collapse()
   }
 
-  if (singleColumn)
-    return (
-      <div className="relative h-full min-h-0 overflow-hidden">
-        <div className="h-full min-h-0" hidden={showingReader} inert={showingReader}>
-          {list}
-        </div>
-        <div className="absolute inset-0 min-w-0" hidden={!showingReader} inert={!showingReader}>
-          {children}
-        </div>
-      </div>
-    )
-
   return (
     <ResizablePanelGroup
       orientation="horizontal"
@@ -66,7 +54,7 @@ export function MailColumns({
       onLayoutChanged={(_layout, meta) => {
         if (meta.isUserInteraction) writeStoredSize(WIDTH_KEY, width.current)
       }}
-      className="min-h-0"
+      className={cn('min-h-0 flex-1', singleColumn && 'relative overflow-hidden')}
     >
       <ResizablePanel
         panelRef={panel}
@@ -80,14 +68,22 @@ export function MailColumns({
           if (size.inPixels > 0) width.current = size.inPixels
           setFolded(panel.current?.isCollapsed() ?? false)
         }}
-        className="min-h-0"
+        className={cn(
+          'min-h-0',
+          singleColumn && 'absolute inset-0 z-0 !w-full !max-w-full !basis-full',
+        )}
       >
-        <div inert={folded} className="text-sidebar-foreground flex h-full overflow-hidden">
+        <div
+          inert={folded || (singleColumn && showingReader)}
+          hidden={singleColumn && showingReader}
+          className="text-sidebar-foreground flex h-full min-h-0 flex-col overflow-hidden"
+        >
           {list}
         </div>
       </ResizablePanel>
 
       <ResizableHandle
+        className={cn(singleColumn && 'hidden')}
         withHandle
         variant="grip"
         aria-label={folded ? 'Show the mail list' : 'Resize the mail list'}
@@ -100,8 +96,20 @@ export function MailColumns({
         }}
       />
 
-      <ResizablePanel minSize={READER_MIN_WIDTH} className="min-h-0">
-        <div className="flex h-full min-w-0 flex-col">{children}</div>
+      <ResizablePanel
+        minSize={READER_MIN_WIDTH}
+        className={cn(
+          'min-h-0',
+          singleColumn && 'absolute inset-0 z-10 !w-full !max-w-full !basis-full',
+        )}
+      >
+        <div
+          hidden={singleColumn && !showingReader}
+          inert={singleColumn && !showingReader}
+          className="flex h-full min-h-0 min-w-0 flex-col"
+        >
+          {children}
+        </div>
       </ResizablePanel>
     </ResizablePanelGroup>
   )
