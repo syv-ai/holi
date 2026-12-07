@@ -505,12 +505,9 @@ const keepSessionOpenAtom = atom(null, (_get, set, key: string) =>
 )
 
 export const closeSessionRowAtom = atom(null, async (get, set, item: AgentsSessionItem) => {
-  const live = get(agentSessionsAtom)
   const selection =
     item.selection ??
-    (item.jobId !== undefined && live.some((s) => s.id === item.jobId)
-      ? { owner: 'agent', id: `session:${item.jobId}` }
-      : undefined)
+    (item.jobId !== undefined ? { owner: 'agent', id: `session:${item.jobId}` } : undefined)
   if (selection !== undefined) set(closeSessionTabAtom, selection.owner, selection.id)
   set(sessionsOpenAtom, (r) => {
     const { [item.key]: _was, ...opened } = r.opened

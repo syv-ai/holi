@@ -1,8 +1,8 @@
 import { createStore } from 'jotai'
 import { expect, test } from 'vitest'
 import { activeSurfaceIdAtom, openTabAtom } from '@/plugin-api'
-import { closeSessionRowAtom } from '../renderer/state/session-list'
-import { agentSessionsAtom } from '../renderer/state/sessions'
+import { closeSessionRowAtom, sessionRowsAtom } from '../renderer/state/session-list'
+import { agentHistoryAtom, agentSessionsAtom } from '../renderer/state/sessions'
 
 test('closing a session row also closes its selected session tab', async () => {
   const store = createStore()
@@ -39,4 +39,26 @@ test('closing a live provider session closes the tab opened for its job identity
   })
 
   expect(store.get(activeSurfaceIdAtom('agent'))).toBeNull()
+})
+
+test('closing a finished session closes its retained tab without closing another session', async () => {
+  const store = createStore()
+  const session = {
+    id: 'a1234567',
+    name: 'Finished session',
+    provider: 'claude' as const,
+    state: 'idle' as const,
+  }
+  store.set(agentSessionsAtom, [session])
+  store.set(openTabAtom, { kind: 'session', owner: 'holis', id: 'unrelated' })
+  store.set(openTabAtom, { kind: 'session', owner: 'agent', id: 'session:a1234567' })
+  store.set(agentSessionsAtom, [])
+  store.set(agentHistoryAtom, [session])
+  const row = store.get(sessionRowsAtom).find((candidate) => candidate.item.jobId === session.id)
+  expect(row).toBeDefined()
+
+  await store.set(closeSessionRowAtom, row!.item)
+
+  expect(store.get(activeSurfaceIdAtom('agent'))).toBeNull()
+  expect(store.get(activeSurfaceIdAtom('holis'))).toBe('unrelated')
 })
