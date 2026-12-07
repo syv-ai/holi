@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
 
@@ -18,6 +18,241 @@ const empty = {
       ['Read', 'Write'].map((operation) => [storage + operation, 'SecurityError']),
     ),
   ),
+}
+
+const sha256 = (contents) => createHash('sha256').update(contents).digest('hex')
+
+async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage, saveVideo }) {
+  const idle = { kind: 'idle' }
+  const loading = { kind: 'loading' }
+  const ready = { kind: 'ready' }
+  const failure = { kind: 'error', reason: 'guest' }
+  const initial = { x: 410, y: 145, width: 590, height: 330 }
+  const relocated = { x: 350, y: 225, width: 550, height: 300 }
+  const rect = { x: 320, y: 92, width: 700, height: 460 }
+  const placement = (reference, revision, bounds, theme) => ({
+    ...reference,
+    revision,
+    bounds,
+    theme,
+  })
+  const send = async ({ lease, generation, id, epoch, ...intent }, expected) => {
+    const state = await call('presentExecution', { lease, generation, id, epoch, ...intent })
+    const receipt = { epoch, ...intent, state }
+    assert.deepEqual(state, expected, JSON.stringify(receipt))
+    return receipt
+  }
+  const stateOf = (ref) => call('executionState', ref, 'query')
+  const waitState = async (ref, expected) => {
+    const state = await ui.waitFor(async () => {
+      const state = await stateOf(ref)
+      return state.kind !== 'loading' && state
+    }, `epoch ${ref.epoch} leaves loading`)
+    assert.deepEqual(state, expected)
+    return state
+  }
+  const pausedGuest = async (ref, index) => {
+    const launches = await ui.waitFor(
+      async () => {
+        const launches = await probe('startup')
+        return launches[index]?.pauses && launches
+      },
+      `epoch ${ref.epoch} evaluates its startup dependency`,
+      5000,
+    )
+    assert.equal(launches.length, index + 1, 'An unexpected guest started')
+    const launch = launches[index]
+    assert.deepEqual(launch, {
+      id: launch.id,
+      pauses: 1,
+      release: null,
+      destroyed: false,
+      attachments: [],
+    })
+    assert.deepEqual(await stateOf(ref), loading)
+    assert.equal(await probe('current'), null, 'Guest attached before rendering')
+    return { id: launch.id }
+  }
+  const visible = async (ref, guest, bounds, theme, counter) => {
+    const state = await stateOf(ref)
+    const current = await probe('current')
+    assert.deepEqual(state, ready)
+    assert.deepEqual(current, { id: guest.id, bounds })
+    const observed = await probe('state', guest)
+    assert.equal(observed.theme, theme)
+    assert.equal(observed.counter, counter)
+    return { ...current, theme: observed.theme, counter: observed.counter, state }
+  }
+  const retired = async (ref, guest, expected = idle) => {
+    const current = await probe('current')
+    const state = await stateOf(ref)
+    const destroyed = await probe('closed', guest)
+    assert.equal(current, null)
+    assert.deepEqual(state, expected)
+    assert(destroyed, 'Retirement did not destroy the guest')
+    return { id: guest.id, current, state, destroyed }
+  }
+  const frames = []
+  const evidence = []
+  const started = performance.now()
+  const frame = async (filename, color) => {
+    const capture = () => probe('capture-placement', { rect })
+    const { png, sample } = color
+      ? await ui.waitFor(
+          async () => {
+            const captured = await capture()
+            return (
+              captured.sample?.every((channel, i) => Math.abs(channel - color[i]) <= 4) && captured
+            )
+          },
+          'native guest pixels in the expected theme',
+          5000,
+        )
+      : await capture()
+    if (!color) assert.equal(sample, undefined, 'Retired frame still contains a native guest')
+    const image = Buffer.from(png, 'base64')
+    const timestamp = (performance.now() - started) / 1000
+    frames.push({ image, timestamp })
+    if (!filename) return
+    await saveImage(filename, image)
+    evidence.push({ filename, timestamp, ...(sample && { rgb: sample }) })
+    await ui.delay(1000)
+  }
+
+  await probe('watch-startup')
+  try {
+    const hidden = openEpoch()
+    const hiddenStart = await send(placement(hidden, 1, bounds, 'light'), loading)
+    const hiddenGuest = await pausedGuest(hidden, 0)
+    const hideWhilePending = await send(placement(hidden, 2, null, 'light'), idle)
+    const hiddenGuestRetired = await retired(hidden, hiddenGuest)
+    const hiddenReopen = await send(placement(hidden, 3, bounds, 'dark'), idle)
+
+    const shown = openEpoch()
+    const show = await send(placement(shown, 1, bounds, 'light'), loading)
+    const shownGuest = await pausedGuest(shown, 1)
+    const latestPending = placement(shown, 4, initial, 'dark')
+    const pendingUpdate = await send(latestPending, loading)
+    const duplicatePending = await send(latestPending, loading)
+    assert.deepEqual(await pausedGuest(shown, 1), shownGuest)
+    await probe('release-startup', { ...shownGuest, outcome: 'render' })
+    await waitState(shown, ready)
+    const firstAttachment = await visible(shown, shownGuest, initial, 'dark', 'Count: 0')
+    assert.deepEqual((await probe('startup'))[1].attachments, [{ bounds: initial, theme: 'dark' }])
+    await frame('execution-ordered-first-attachment.png', [23, 35, 57])
+
+    await probe('click', shownGuest)
+    await ui.waitFor(
+      async () => (await probe('state', shownGuest)).counter === 'Count: 1',
+      'trusted guest state before relocation',
+    )
+    const move = placement(shown, 5, relocated, 'light')
+    const relocation = await send(move, ready)
+    await ui.waitFor(
+      async () => (await probe('state', shownGuest)).theme === 'light',
+      'relocated guest light theme',
+    )
+    const afterRelocation = await visible(shown, shownGuest, relocated, 'light', 'Count: 1')
+    await frame('execution-ordered-relocated.png', [239, 246, 255])
+
+    const ignored = []
+    for (const [intent, expected] of [
+      [move, ready],
+      [placement(shown, 2, bounds, 'dark'), ready],
+      [placement(shown, 3, null, 'dark'), ready],
+      [placement(hidden, 99, bounds, 'dark'), idle],
+      [placement(hidden, 100, null, 'dark'), idle],
+    ]) {
+      ignored.push({
+        intent: await send(intent, expected),
+        observed: await visible(shown, shownGuest, relocated, 'light', 'Count: 1'),
+      })
+    }
+    await probe('click', shownGuest)
+    await ui.waitFor(
+      async () => (await probe('state', shownGuest)).counter === 'Count: 2',
+      'trusted guest input after stale hide',
+    )
+    const afterStaleHide = await visible(shown, shownGuest, relocated, 'light', 'Count: 2')
+    await frame('execution-ordered-stale-hide-refused.png', [239, 246, 255])
+    const finalHide = await send(placement(shown, 6, null, 'light'), idle)
+    const shownGuestRetired = await retired(shown, shownGuest)
+    const shownReopen = await send(placement(shown, 7, relocated, 'light'), idle)
+    await frame('execution-ordered-retired.png')
+    await frame()
+    await saveVideo('execution-ordered-presentation.webm', frames)
+
+    const failed = openEpoch()
+    const failedStart = await send(placement(failed, 1, bounds, 'light'), loading)
+    const failedGuest = await pausedGuest(failed, 2)
+    await probe('release-startup', { ...failedGuest, outcome: 'fail' })
+    await waitState(failed, failure)
+    await ui.waitFor(() => probe('closed', failedGuest), 'failed startup guest destruction')
+    const failedUpdate = await send(placement(failed, 2, relocated, 'dark'), failure)
+    const failedGuestRetired = await retired(failed, failedGuest, failure)
+
+    const retry = openEpoch()
+    const retryStart = await send(placement(retry, 1, relocated, 'dark'), loading)
+    const retryGuest = await pausedGuest(retry, 3)
+    await probe('release-startup', { ...retryGuest, outcome: 'render' })
+    await waitState(retry, ready)
+    const retryReady = await visible(retry, retryGuest, relocated, 'dark', 'Count: 0')
+    const retryHide = await send(placement(retry, 2, null, 'dark'), idle)
+    const retryGuestRetired = await retired(retry, retryGuest)
+    const launches = await probe('startup')
+    assert.deepEqual(launches, [
+      { ...hiddenGuest, pauses: 1, release: null, destroyed: true, attachments: [] },
+      {
+        ...shownGuest,
+        pauses: 1,
+        release: 'render',
+        destroyed: true,
+        attachments: [{ bounds: initial, theme: 'dark' }],
+      },
+      { ...failedGuest, pauses: 1, release: 'fail', destroyed: true, attachments: [] },
+      {
+        ...retryGuest,
+        pauses: 1,
+        release: 'render',
+        destroyed: true,
+        attachments: [{ bounds: relocated, theme: 'dark' }],
+      },
+    ])
+    return {
+      pendingHide: { hiddenStart, hideWhilePending, hiddenGuestRetired, hiddenReopen },
+      ordered: {
+        show,
+        pendingUpdate,
+        duplicatePending,
+        firstAttachment,
+        relocation,
+        afterRelocation,
+        ignored,
+        afterStaleHide,
+        finalHide,
+        shownGuestRetired,
+        shownReopen,
+      },
+      recovery: {
+        failedStart,
+        failedUpdate,
+        failedGuestRetired,
+        retryStart,
+        retryReady,
+        retryHide,
+        retryGuestRetired,
+      },
+      launches,
+      evidence: {
+        capture: 'native owner and guest capturePage composited at observed view bounds',
+        rect,
+        frames: evidence,
+        video: 'execution-ordered-presentation.webm',
+      },
+    }
+  } finally {
+    await probe('finish-startup')
+  }
 }
 
 export async function runExecutionNativeAcceptance(
@@ -108,7 +343,7 @@ export async function runExecutionNativeAcceptance(
   await approve()
   let lease = await acquire()
   const artifact = await publish(lease, 1)
-  report.document = { path, sha256: createHash('sha256').update(source).digest('hex') }
+  report.document = { path, sha256: sha256(source) }
   for (const channel of ['smoke:other-document', 'smoke:subframe']) {
     await client.refuse(
       foreign(
@@ -230,6 +465,34 @@ export async function runExecutionNativeAcceptance(
   }
   checks.push(
     'trusted native input and timed animation are captured through light, dark and retired frames',
+  )
+
+  const orderedLease = await acquire()
+  const orderedSource = `import './startup.js'\n${source}`
+  const orderedArtifact = await publish(orderedLease, 1, orderedSource)
+  const { executionAsset } = await ui.windowStatus(page)
+  report.orderedPresentation = {
+    source: { path, sha256: sha256(orderedSource) },
+    dependency: {
+      path: 'notes/startup.js',
+      sha256: sha256(await readFile(join(vault, 'notes/startup.js'))),
+    },
+    artifact: { id: orderedArtifact.id, generation: orderedArtifact.generation },
+    runtime: executionAsset,
+    ...(await proveOrderedPresentation({
+      openEpoch: () => ({ ...orderedArtifact, epoch: ++epoch }),
+      call,
+      probe,
+      ui,
+      saveImage,
+      saveVideo,
+    })),
+  }
+  await call('releaseDiagnosticsLease', orderedLease)
+  checks.push(
+    'hiding before first render destroys the pending guest without any native attachment',
+    'latest pending geometry and theme govern first attachment; stale and duplicate intents preserve the relocated guest',
+    'failed startup remains failed for same-epoch geometry and retries only in a new epoch',
   )
 
   let live = await mounted(artifact)

@@ -5,7 +5,7 @@ import { createServer as createSocketServer } from 'node:net'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { app, netLog, session, WebContentsView, webContents } from 'electron'
+import { app, nativeImage, netLog, session, WebContentsView, webContents } from 'electron'
 import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
 
@@ -443,6 +443,119 @@ async function exercisePolicy(contents: WebContents, file: string) {
   }
 }
 
+async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: WebContentsView) {
+  const { width, height } = rect
+  const background = await owner.webContents.capturePage(rect)
+  assert(!background.isEmpty(), 'No native owner image was captured')
+  if (!view) return { png: background.resize({ width, height }).toPNG().toString('base64') }
+
+  const bounds = view.getBounds()
+  const left = bounds.x - rect.x
+  const top = bounds.y - rect.y
+  assert(left >= 0 && top >= 0 && left + bounds.width <= width && top + bounds.height <= height)
+  assert(view.getVisible(), 'The execution view is attached but hidden')
+  const guest = await view.webContents.capturePage({
+    x: 0,
+    y: 0,
+    width: bounds.width,
+    height: bounds.height,
+  })
+  assert(!guest.isEmpty(), 'No native guest image was captured')
+  const surface = guest
+    .resize({ width: bounds.width, height: bounds.height })
+    .toBitmap({ scaleFactor: 1 })
+  const canvas = background.resize({ width, height }).toBitmap({ scaleFactor: 1 })
+  const stride = bounds.width * 4
+  assert.equal(surface.length, stride * bounds.height)
+  assert.equal(canvas.length, width * height * 4)
+  for (let y = 0; y < bounds.height; y++) {
+    for (let x = 0; x < bounds.width; x++) {
+      const from = y * stride + x * 4
+      const to = ((top + y) * width + left + x) * 4
+      const remaining = (255 - surface[from + 3]!) / 255
+      for (let channel = 0; channel < 4; channel++) {
+        canvas[to + channel] =
+          surface[from + channel]! + Math.round(canvas[to + channel]! * remaining)
+      }
+    }
+  }
+  const sample = [...surface.subarray(20 * stride + 80, 20 * stride + 83)].reverse()
+  return {
+    png: nativeImage.createFromBitmap(canvas, { width, height }).toPNG().toString('base64'),
+    sample,
+  }
+}
+
+function watchNativeStartup(owner: BrowserWindow) {
+  const launches = new Map<
+    number,
+    {
+      contents: WebContents
+      pauses: number
+      release: 'render' | 'fail' | null
+      attachments: Array<{ bounds: Rectangle; theme: Promise<string | null> }>
+    }
+  >()
+  const parent = owner.contentView
+  const addChildView = parent.addChildView
+  parent.addChildView = (...args) => {
+    addChildView.apply(parent, args)
+    const [view] = args
+    if (!(view instanceof WebContentsView) || !parent.children.includes(view)) return
+    const contents = view.webContents
+    const entry = launches.get(contents.id)
+    if (entry) {
+      entry.attachments.push({
+        bounds: view.getBounds(),
+        theme: contents
+          .executeJavaScript(
+            `matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'`,
+          )
+          .catch(() => null),
+      })
+    }
+  }
+  return {
+    observe(contents: WebContents) {
+      const launch = { contents, pauses: 0, release: null, attachments: [] }
+      launches.set(contents.id, launch)
+      contents.on('console-message', ({ message }) => {
+        if (message === 'HOLI_NATIVE_STARTUP_PAUSED') launch.pauses++
+      })
+    },
+    async snapshot() {
+      return Promise.all(
+        [...launches].map(async ([id, launch]) => ({
+          id,
+          pauses: launch.pauses,
+          release: launch.release,
+          destroyed: launch.contents.isDestroyed(),
+          attachments: await Promise.all(
+            launch.attachments.map(async ({ bounds, theme }) => ({ bounds, theme: await theme })),
+          ),
+        })),
+      )
+    },
+    async release(id: number, outcome: unknown) {
+      assert(outcome === 'render' || outcome === 'fail', 'Unknown startup gate outcome')
+      const launch = launches.get(id)
+      assert(
+        launch && launch.pauses === 1 && launch.release === null && !launch.contents.isDestroyed(),
+      )
+      assert.equal(
+        await launch.contents.executeJavaScript(
+          `window.releaseNativeStartup(${JSON.stringify(outcome)})`,
+        ),
+        true,
+      )
+      launch.release = outcome
+    },
+    close() {
+      parent.addChildView = addChildView
+    },
+  }
+}
+
 export function createMdxExecutionProbes({
   getWindow,
   shutdown,
@@ -464,6 +577,7 @@ export function createMdxExecutionProbes({
       chooserCancellationInstalled: boolean
     }
   >()
+  let startup: ReturnType<typeof watchNativeStartup> | undefined
   let shutdownArmed = false
   let shutdownStarted: Promise<void> | null = null
   let pendingSourceExecuted = false
@@ -500,6 +614,7 @@ export function createMdxExecutionProbes({
       contents.once('render-process-gone', () => {
         record.crashed = true
       })
+      startup?.observe(contents)
       if (shutdownArmed) {
         shutdownArmed = false
         contents.on('console-message', ({ message }) => {
@@ -513,11 +628,12 @@ export function createMdxExecutionProbes({
   app.on('web-contents-created', observe)
   app.once('will-quit', () => app.off('web-contents-created', observe))
   return async (input: unknown) => {
-    const { action, id, priorId, rect } = input as {
+    const { action, id, priorId, rect, outcome } = input as {
       action: string
       id: number
       priorId: number
       rect: Rectangle
+      outcome: unknown
     }
     const owner = getWindow()
     assert(owner && !owner.isDestroyed())
@@ -568,6 +684,24 @@ export function createMdxExecutionProbes({
     if (action === 'quit') {
       setTimeout(() => app.quit(), 50)
       return true
+    }
+    if (action === 'watch-startup') {
+      assert(!startup && !nativeViews().length)
+      startup = watchNativeStartup(owner)
+      return true
+    }
+    if (action === 'startup' || action === 'release-startup' || action === 'finish-startup') {
+      assert(startup, 'Native startup is not being observed')
+      if (action === 'startup') return startup.snapshot()
+      if (action === 'release-startup') return startup.release(id, outcome)
+      startup.close()
+      startup = undefined
+      return true
+    }
+    if (action === 'capture-placement') {
+      const views = nativeViews()
+      assert(views.length <= 1)
+      return capturePlacement(owner, rect, views[0])
     }
     if (action === 'capture') {
       assert(rect && rect.width > 0 && rect.height > 0)
