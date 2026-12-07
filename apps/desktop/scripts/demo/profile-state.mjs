@@ -1,4 +1,4 @@
-export const DEMO_VIEWER = {
+const DEMO_VIEWER = {
   token: 'holi-demo-not-a-token',
   accountId: 1001,
   login: 'ada-holm',
