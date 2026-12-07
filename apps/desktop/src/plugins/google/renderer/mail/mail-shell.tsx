@@ -247,6 +247,22 @@ function MailAccountShell({
   // tasks.list is intentionally CLI/app-only; tasks.create is the existing UI
   // capability door that tells us whether the tasks plugin runs in this vault.
 
+  const [singleColumn, setSingleColumn] = useState(() => {
+    try {
+      return window.localStorage.getItem('holi.mail.single-column') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const setLayout = () => {
+    setSingleColumn((current) => {
+      const next = !current
+      try {
+        window.localStorage.setItem('holi.mail.single-column', String(next))
+      } catch {}
+      return next
+    })
+  }
   const composerRef = useRef<MailComposerHandle | null>(null)
   const composeGate = useRef(new ComposeSessionGate()).current
   const transitionRef = useRef(0)
@@ -547,6 +563,10 @@ function MailAccountShell({
       <div className="pt-4">{composer}</div>
     ) : null
 
+  const showingReader = mail.openId !== null || standaloneComposer !== null
+  const listVisible = visible && (!singleColumn || !showingReader)
+  const readerVisible = visible && (!singleColumn || showingReader)
+
   return (
     <SidebarProvider
       open
@@ -565,10 +585,13 @@ function MailAccountShell({
           the reader beside it. No fill of their own: the window's surface
           shows through. */}
       <MailColumns
+        singleColumn={singleColumn}
+        showingReader={showingReader}
+        visible={visible}
         list={
           <MailList
             mail={guardedMail}
-            account={<NavUser onManage={openConnections} visible={visible} />}
+            account={<NavUser onManage={openConnections} visible={listVisible} />}
             onSelectFolder={(folder) => {
               void navigate(() => mail.setFolder(folder))
             }}
@@ -583,21 +606,26 @@ function MailAccountShell({
             onOpenConnections={openConnections}
             catchUp={catchUp}
             threadActions={threadActions}
-            visible={visible}
+            visible={listVisible}
+            singleColumn={singleColumn}
+            onToggleLayout={setLayout}
           />
         }
       >
         <AppHeader
           mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
           commands={commands}
-          visible={visible}
+          visible={readerVisible}
+          singleColumn={singleColumn}
+          onBack={() => void navigate(() => mail.closeThread())}
+          hasStandaloneComposer={standaloneComposer !== null}
         />
         <MailReader
           mail={guardedMail}
           composer={inlineComposer}
           onCompose={() => startCompose()}
           standaloneComposer={standaloneComposer}
-          visible={visible}
+          visible={readerVisible}
           accountSub={currentSub}
           addressActions={addressActions}
         />
