@@ -114,6 +114,12 @@ button between the strip and its + says how many are open (`12 tabs`), a split c
 clicking it opens the switcher (below). While every tab is in sight it says nothing. A `ResizeObserver` on the strip and its entries compares what it holds with
 what it shows, so a window resize or a tab opening brings the count in or out.
 
+Hold the platform's primary modifier (⌘ on Mac, Ctrl elsewhere) to show numbered shortcut caps on
+addressable entries. Up to eight entries are numbered 1–N; with nine or more, the first eight are
+1–8 and the last is 9, leaving intervening entries unnumbered. A split is one entry. The caps track
+the strip's current order and disappear on modifier release, window blur or document hiding.
+The existing primary-modifier+digit shortcuts select entries 1–8 or the last entry with 9.
+
 **The switcher.** Hold ⌃ and press Tab: a list of the strip's entries hangs under the strip, each
 with its mark and title as the strip draws them (a split's members side by side), most recently
 used first (`entriesByRecency`), with the tab used before this one selected. Each further Tab walks
