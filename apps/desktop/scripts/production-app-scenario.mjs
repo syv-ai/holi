@@ -223,6 +223,18 @@ export async function runProductionAppScenario({
     await press('End', 35, ['moveToEndOfDocument'])
     await press('Enter', 13)
     await call('Input.insertText', { text: vault.marker })
+    await capture('entered-' + vault.name, 'input-' + vault.name + '.png')
+    await writeFile(
+      join(evidence, 'input-' + vault.name + '.json'),
+      JSON.stringify(
+        await page.evaluate(
+          '({active:document.activeElement?.outerHTML,editors:Array.from(document.querySelectorAll(".tiptap")).map(e=>({text:e.innerText,visible:e.checkVisibility()}))})',
+        ),
+        null,
+        2,
+      ),
+      { flag: 'wx', signal },
+    )
     await visibleNote(vault, vault.marker)
     await waitFor(
       `${vault.name} edit to reach ${vault.notePath} on disk`,
