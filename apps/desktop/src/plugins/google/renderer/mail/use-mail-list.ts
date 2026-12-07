@@ -579,6 +579,8 @@ export function useMailList({
       if (owner.list.kind === 'loading' || owner.reconcile) {
         owner.reconcile = false
         void latestRead.current(owner.list.kind === 'loading' ? 'initial' : 'manual')
+      } else {
+        void latestRead.current('poll')
       }
       loadCounts()
     }
