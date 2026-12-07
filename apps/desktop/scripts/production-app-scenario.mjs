@@ -6,6 +6,7 @@ import { copyFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { encodeScreencast } from './native-smoke-recording.mjs'
+import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
 
 const waitMs = 25_000
 const maxFrames = 12
@@ -164,12 +165,25 @@ export async function runProductionAppScenario({
     if (screenshot) await writeFile(join(evidence, screenshot), image, { flag: 'wx', signal })
   }
   const call = (method, params) => interruptible(signal, () => page.call(method, params))
-  const target = (label, query) =>
-    waitFor(label, () => page.evaluate(`(${observeTarget})(${JSON.stringify(query)})`), signal)
-  async function click({ x, y }) {
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
-    }
+  const target = async (label, query) => ({
+    ...(await waitFor(
+      label,
+      () => page.evaluate(`(${observeTarget})(${JSON.stringify(query)})`),
+      signal,
+    )),
+    query,
+  })
+  const { clickPointerAt } = createMdxSmokeUi(signal ?? new AbortController().signal)
+  async function click({ x, y, query }) {
+    await clickPointerAt(
+      page,
+      { x, y },
+      async () => {
+        const current = await page.evaluate(`(${observeTarget})(${JSON.stringify(query)})`)
+        return current?.x === x && current?.y === y
+      },
+      performance.now() + waitMs,
+    )
   }
   async function press(key, windowsVirtualKeyCode, commands) {
     for (const type of ['keyDown', 'keyUp']) {
