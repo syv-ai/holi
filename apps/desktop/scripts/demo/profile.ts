@@ -12,6 +12,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { serializeDemoSession, serializeDemoVaults } from './profile-state.mjs'
 
 const exec = promisify(execFile)
 
@@ -19,13 +20,6 @@ const exec = promisify(execFile)
 const DEMO_REMOTE = 'syv-demo/garden'
 
 /** Who the recording is signed in as. The token is a dummy: demo mode is offline. */
-const VIEWER = {
-  token: 'holi-demo-not-a-token',
-  accountId: 1001,
-  login: 'ada-holm',
-  name: 'Ada Holm',
-  scopes: ['repo', 'read:user', 'read:org'],
-}
 type Author = readonly [name: string, email: string]
 const ADA: Author = ['Ada Holm', 'ada@syv.ai']
 /** A second member, so the activity feed and authorship show someone else. */
@@ -69,9 +63,8 @@ export async function buildProfile(
     name: 'garden',
     lastOpenedAt: new Date().toISOString(),
   }
-  await writeFile(join(profile, 'vaults.json'), JSON.stringify([entry], null, 2))
+  await writeFile(join(profile, 'vaults.json'), serializeDemoVaults([entry]))
   // The token store's envelope, "encrypted" by demo mode's plaintext storage.
-  const data = Buffer.from(JSON.stringify(VIEWER)).toString('base64')
-  await writeFile(join(profile, 'github-auth.json'), JSON.stringify({ v: 1, data }))
+  await writeFile(join(profile, 'github-auth.json'), serializeDemoSession())
   return { profile, vaults }
 }
