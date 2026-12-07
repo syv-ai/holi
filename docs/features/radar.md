@@ -544,14 +544,22 @@ It reports; it does not judge.
 
 ## Ask Radar
 
-Atop the Overview, a field asks Radar's assistant (`renderer/ask-radar.tsx`): Enter starts a
-session of the vault's agent (`AgentService.start`), its first turn the question with what it may run. It reads `holi radar list` and `holi radar cases`,
+Radar has one chat with its assistant, on its right (`renderer/radar-chat.tsx`): one session of the
+vault's agent per vault, which stays whatever is asked of it, so a conversation about the work is
+never lost behind another. It is the session's own terminal (the agent service's `Window`), folded
+to a rail, open, or wide, kept on this machine with the session's id; folded, the rail says when
+the session needs the person. New chat starts a fresh one, and a chat whose session ended offers
+to start again.
+
+Atop the Overview, a field asks it (`renderer/ask-radar.tsx`): Enter sends the question as the
+chat's next turn (`AgentService.message`), or, with no chat running, starts one in the background
+(`AgentService.begin`) whose first turn is the question with what it may run (`renderer/assistant.ts`),
+and opens the chat if it was folded. It reads `holi radar list` and `holi radar cases`,
 answers briefly, and proposes what to tidy (items already settled, duplicates, an item in the wrong
 project or missing from its case, a finished case) as a numbered list with each id and why, then
-waits for the person's yes before it runs `done`, `snooze`, `pin`, `place`, `caseItem`, `caseDone`
-or `drop`; the agent's own permission prompts still ask before each command. Enter on an empty
-field asks for an overview. With no agent running, the field is not there. Each ask is a session
-of its own, so the conversation goes on there, not in Radar.
+waits for the person's yes before it runs `done`, `snooze`, `pin`, `place`, `after`, `caseItem`,
+`caseDone` or `drop`; the agent's own permission prompts still ask before each command. Enter on an
+empty field asks for an overview. With no agent running, neither the field nor the chat is there.
 
 ## What the person touches
 

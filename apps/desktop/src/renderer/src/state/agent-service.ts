@@ -22,6 +22,9 @@ export function useAgentService(): AgentService | null {
             ask: (args) => store.set(source.ask, args),
             start: (args) => store.set(source.start, args),
             show: (args) => store.set(source.show, args),
+            begin: (args) => store.set(source.begin, args),
+            message: (args) => store.set(source.message, args),
+            Window: source.Window,
           },
     [source, store],
   )

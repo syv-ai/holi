@@ -6,6 +6,8 @@
  *   focus block while one runs; what Radar suggests tidying, and how far to
  *   trust it (each source's health).
  * - Time: where the day and the week went, per project.
+ *
+ * Beside both, on the right, the Radar chat (`radar-chat.tsx`).
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RefreshCw } from 'lucide-react'
@@ -19,6 +21,7 @@ import { IconButton } from '@/composites/icon-button'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { radarCap } from './radar-cap'
 import { OverviewPanel } from './overview-panel'
+import { RadarChat } from './radar-chat'
 import { loadRadarAtom, radarAtom, radarErrorAtom, radarTabAtom, type RadarTab } from './state'
 import { TimePanel } from './time-panel'
 
@@ -81,47 +84,53 @@ export function RadarView(): React.JSX.Element {
           <RefreshCw aria-hidden className={sweeping ? 'motion-pulse' : undefined} />
         </IconButton>
       </ViewHeader>
-      {error !== null && radar === null ? (
-        <EmptyState
-          role="alert"
-          title="Radar could not be read"
-          description={error}
-          action={{ label: 'Retry', onClick: () => void reload() }}
-        />
-      ) : radar === null ? (
-        <Loading />
-      ) : (
-        <Tabs
-          value={tab}
-          onValueChange={(v) => setTab(v as RadarTab)}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <div className="shrink-0 border-b border-divider px-4 py-2">
-            <TabsList>
-              <TabsTrigger value="overview">
-                Overview
-                <span className="tabular-nums text-muted-foreground">
-                  {radar.view.now.length + radar.view.next.length}
-                </span>
-              </TabsTrigger>
-              <TabsTrigger value="time">Time</TabsTrigger>
-            </TabsList>
-          </div>
-          <ScrollArea className="min-h-0 flex-1">
-            {/* The board takes the pane's width; the rest reads in a column. */}
-            <div className="flex w-full flex-col p-4">
-              <TabsContent value="overview">
-                <OverviewPanel radar={radar} />
-              </TabsContent>
-              <TabsContent value="time">
-                <div className="mx-auto w-full max-w-3xl">
-                  <TimePanel radar={radar} />
+      {/* The board on the left, the Radar chat on the right, folded or open. */}
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {error !== null && radar === null ? (
+            <EmptyState
+              role="alert"
+              title="Radar could not be read"
+              description={error}
+              action={{ label: 'Retry', onClick: () => void reload() }}
+            />
+          ) : radar === null ? (
+            <Loading />
+          ) : (
+            <Tabs
+              value={tab}
+              onValueChange={(v) => setTab(v as RadarTab)}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <div className="shrink-0 border-b border-divider px-4 py-2">
+                <TabsList>
+                  <TabsTrigger value="overview">
+                    Overview
+                    <span className="tabular-nums text-muted-foreground">
+                      {radar.view.now.length + radar.view.next.length}
+                    </span>
+                  </TabsTrigger>
+                  <TabsTrigger value="time">Time</TabsTrigger>
+                </TabsList>
+              </div>
+              <ScrollArea className="min-h-0 flex-1">
+                {/* The board takes the pane's width; the rest reads in a column. */}
+                <div className="flex w-full flex-col p-4">
+                  <TabsContent value="overview">
+                    <OverviewPanel radar={radar} />
+                  </TabsContent>
+                  <TabsContent value="time">
+                    <div className="mx-auto w-full max-w-3xl">
+                      <TimePanel radar={radar} />
+                    </div>
+                  </TabsContent>
                 </div>
-              </TabsContent>
-            </div>
-          </ScrollArea>
-        </Tabs>
-      )}
+              </ScrollArea>
+            </Tabs>
+          )}
+        </div>
+        <RadarChat />
+      </div>
     </div>
   )
 }

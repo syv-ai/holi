@@ -19,6 +19,9 @@ const STAND_IN: RendererPlugin = {
     ask: atom(null, async () => ({ ok: true as const })),
     start: atom(null, async () => ({ ok: true as const })),
     show: atom(null, async () => ({ ok: true as const })),
+    begin: atom(null, async () => ({ ok: true as const, session: 's' })),
+    message: atom(null, async () => ({ ok: true as const })),
+    Window: () => null,
     runs: {
       files: atom({}),
       reviewed: atom({}),

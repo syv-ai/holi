@@ -90,6 +90,19 @@ export const boardZoomAtom = atomWithStorage('holi:radar:boardZoom', 1)
  *  closed. */
 export const doneNoteAtom = atom<Item | null>(null)
 
+/** The Radar chat on Radar's right (`radar-chat.tsx`): folded to a rail,
+ *  open, or wide. Kept on this machine. */
+export type ChatSize = 'folded' | 'open' | 'wide'
+export const chatSizeAtom = atomWithStorage<ChatSize>('holi:radar:chatSize', 'open')
+
+/** The Radar assistant's session in each vault, by remote: one chat that
+ *  stays, whatever is asked of it, until the person starts a new one. Kept
+ *  on this machine, since the session runs here. */
+export const chatSessionsAtom = atomWithStorage<Readonly<Record<string, string>>>(
+  'holi:radar:chatSessions',
+  {},
+)
+
 /** Whether New project's dialog is open. */
 export const newProjectAtom = atom(false)
 

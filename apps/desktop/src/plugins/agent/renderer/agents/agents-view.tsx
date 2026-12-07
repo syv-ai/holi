@@ -280,7 +280,17 @@ function MemoryView(): React.JSX.Element {
  * background session goes on without it; a session Holi runs is its
  * terminal, which stays).
  */
-function SessionView({ id, visible }: { id: string; visible: boolean }): React.JSX.Element {
+export function SessionView({
+  id,
+  visible,
+  trackGeometry = true,
+}: {
+  id: string
+  visible: boolean
+  /** Whether its fit is the size new sessions start at. A plugin's smaller
+   *  window is not, so it says false. */
+  trackGeometry?: boolean
+}): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const session = useAtomValue(agentSessionsAtom).find((row) => row.id === id)
   const geometry = useAtomValue(agentGeometryAtom)
@@ -383,7 +393,7 @@ function SessionView({ id, visible }: { id: string; visible: boolean }): React.J
       focusId={`session:${id}`}
       provider={session?.provider as 'pi' | 'claude' | 'codex' | undefined}
       visible={visible}
-      onGeometry={(cols, rows) => setGeometry({ cols, rows })}
+      onGeometry={trackGeometry ? (cols, rows) => setGeometry({ cols, rows }) : undefined}
     />
   )
 }

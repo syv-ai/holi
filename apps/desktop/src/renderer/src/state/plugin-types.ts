@@ -287,6 +287,9 @@ export type AskResult =
       sessionId?: string
     }
 
+/** A session begun in the background: its id, or why not. */
+type BeginResult = { ok: true; session: string } | { ok: false; message: string }
+
 /** One of the vault's live agent sessions, as an ask offers it. */
 export interface AgentSessionRow {
   id: string
@@ -363,6 +366,15 @@ export interface AgentService {
   start(args: { name?: string; prompt: string }): Promise<AskResult>
   /** Show a possibly surviving session for recovery instead of launching another. */
   show(args: { session: string; live: boolean }): Promise<AskResult>
+  /** A new session whose first turn is `prompt`, left in the background
+   *  (nothing brought forward): for a plugin that shows it in a `Window`. */
+  begin(args: { name?: string; prompt: string }): Promise<BeginResult>
+  /** The session's next turn, sent; read after the step in flight when it
+   *  is working. */
+  message(args: { session: string; text: string }): Promise<AskResult>
+  /** A window onto a session, its terminal, for a plugin's own view: the
+   *  agent's session UI, drawn around and never re-drawn. */
+  Window: ComponentType<{ session: string }>
 }
 
 /** What a plugin provides for `AgentService`: the same, as atoms, which
@@ -376,6 +388,9 @@ export interface AgentServiceSource {
   /** Show a session in the Agents view; one that has finished (`live`
    *  false) is brought back first, its conversation intact. */
   show: WritableAtom<null, [{ session: string; live: boolean }], Promise<AskResult>>
+  begin: WritableAtom<null, [{ name?: string; prompt: string }], Promise<BeginResult>>
+  message: WritableAtom<null, [{ session: string; text: string }], Promise<AskResult>>
+  Window: ComponentType<{ session: string }>
   runs: AgentRunsSource
 }
 

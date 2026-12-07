@@ -38,16 +38,27 @@ vi.mock('@/lib/trpc', () => ({
 }))
 
 const startAgent = vi.hoisted(() => vi.fn())
+const beginAgent = vi.hoisted(() => vi.fn())
+const messageAgent = vi.hoisted(() => vi.fn())
+/** The agent's live sessions, set by a test. */
+const agentRows = vi.hoisted(() => ({ atom: null as unknown }))
 vi.mock('@/state/agent-service', async (original) => {
   const { atom } = await import('jotai')
+  const rows = atom<unknown[]>([])
+  agentRows.atom = rows
   // One service for the whole file: a new one per render would read as the
   // agent coming and going.
   const service = {
     name: 'Claude',
-    sessions: atom([]),
+    sessions: rows,
     targets: atom({ sessions: [], default: 'new' }),
     ask: async () => ({ ok: true }),
     start: (args: unknown) => startAgent(args),
+    begin: (args: unknown) => beginAgent(args),
+    message: (args: unknown) => messageAgent(args),
+    Window: ({ session }: { session: string }) => (
+      <div role="log" aria-label={`Session ${session}`} />
+    ),
   }
   return {
     ...(await original<typeof import('@/state/agent-service')>()),
@@ -140,6 +151,10 @@ function store(
 beforeEach(() => {
   run.mockReset()
   startAgent.mockReset()
+  beginAgent.mockReset()
+  messageAgent.mockReset()
+  // The chat's size and session are kept on this machine.
+  localStorage.clear()
 })
 
 test('shows Now, Next and what waits on others, and counts Later', () => {
@@ -1133,22 +1148,52 @@ test('⌘ with the scroll wheel zooms the board, and Reset zoom puts it back', a
   expect(screen.queryByRole('button', { name: /Reset zoom/ })).toBeNull()
 })
 
-test('Ask Radar starts an assistant, set up to ask before it changes anything', async () => {
-  startAgent.mockResolvedValue({ ok: true })
+test('Ask Radar starts the Radar chat on the right, set up to ask before it changes anything', async () => {
+  beginAgent.mockResolvedValue({ ok: true, session: 'r1' })
+  const s = store(payload({ now: [item('a')] }))
   render(
-    <Provider store={store(payload({ now: [item('a')] }))}>
+    <Provider store={s}>
       <RadarView />
     </Provider>,
+  )
+  expect(screen.getByRole('complementary', { name: 'Radar chat' })).toHaveTextContent(
+    'Ask Radar here',
   )
   await userEvent.type(
     screen.getByRole('textbox', { name: 'Ask Radar' }),
     'what can I close?{Enter}',
   )
-  expect(startAgent).toHaveBeenCalledTimes(1)
-  const args = startAgent.mock.calls[0]![0] as { prompt: string }
+  expect(beginAgent).toHaveBeenCalledTimes(1)
+  expect(startAgent).not.toHaveBeenCalled()
+  const args = beginAgent.mock.calls[0]![0] as { prompt: string }
   expect(args.prompt).toContain('holi radar list')
   expect(args.prompt).toContain('wait for my yes')
   expect(args.prompt.endsWith('What I want now: what can I close?')).toBe(true)
   expect(screen.getByRole('textbox', { name: 'Ask Radar' })).toHaveValue('')
+  // Once the agent lists the session, the chat shows its window.
+  act(() => s.set(agentRows.atom as never, [{ id: 'r1', name: 'Radar chat', state: 'working' }]))
+  expect(screen.getByRole('log', { name: 'Session r1' })).toBeInTheDocument()
   expect(run).not.toHaveBeenCalled()
+})
+
+test('Ask Radar sends the next ask to the chat that is there, and the chat folds and opens', async () => {
+  messageAgent.mockResolvedValue({ ok: true })
+  localStorage.setItem('holi:radar:chatSessions', JSON.stringify({ 'syv/vault': 'r1' }))
+  const s = store(payload({ now: [item('a')] }))
+  s.set(agentRows.atom as never, [{ id: 'r1', name: 'Radar chat', state: 'idle' }])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.type(screen.getByRole('textbox', { name: 'Ask Radar' }), 'and Memoctopus?{Enter}')
+  expect(messageAgent).toHaveBeenCalledWith({ session: 'r1', text: 'and Memoctopus?' })
+  expect(beginAgent).not.toHaveBeenCalled()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Fold the chat away' }))
+  expect(screen.queryByRole('log', { name: 'Session r1' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Open the Radar chat' }))
+  expect(screen.getByRole('log', { name: 'Session r1' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Make the chat wider' }))
+  expect(screen.getByRole('button', { name: 'Make the chat narrower' })).toBeInTheDocument()
 })

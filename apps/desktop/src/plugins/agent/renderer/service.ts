@@ -15,7 +15,13 @@ import {
   runsReviewedAtom,
 } from './state/runs'
 import { agentSessionsAtom, askTargetsAtom, defaultAgentTargetAtom } from './state/sessions'
-import { sendToAgentAtom, startSessionAtom } from './state/send'
+import {
+  beginSessionAtom,
+  messageSessionAtom,
+  sendToAgentAtom,
+  startSessionAtom,
+} from './state/send'
+import { SessionWindow } from './session-window'
 import { showSessionAtom } from './state/session-view'
 
 export const AGENT_SERVICE: AgentServiceSource = {
@@ -28,6 +34,9 @@ export const AGENT_SERVICE: AgentServiceSource = {
   ask: sendToAgentAtom,
   start: startSessionAtom,
   show: showSessionAtom,
+  begin: beginSessionAtom,
+  message: messageSessionAtom,
+  Window: SessionWindow,
   runs: {
     files: runFilesAtom,
     reviewed: runsReviewedAtom,

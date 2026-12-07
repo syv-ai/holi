@@ -200,6 +200,48 @@ export const startSessionAtom = atom(
 )
 
 /**
+ * A new session in the default agent whose first turn is `prompt`, left in
+ * the background for a plugin that shows it in its own window (the agent
+ * service's `begin`). The terminal the start opens is let go at once, as the
+ * dock's new task does: the plugin's window opens its own.
+ */
+export const beginSessionAtom = atom(
+  null,
+  async (
+    get,
+    _set,
+    args: { name?: string; prompt: string },
+  ): Promise<{ ok: true; session: string } | { ok: false; message: string }> => {
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return NO_VAULT
+    const res = await agentCap.start(remote, {
+      provider: get(newSessionProviderAtom),
+      prompt: args.prompt,
+      ...(args.name === undefined ? {} : { name: args.name }),
+      ...geometry(get),
+    })
+    if (!res.ok) return res
+    void agentCap.detach(remote, { id: res.terminalId })
+    return { ok: true, session: res.sessionId }
+  },
+)
+
+/** A session's next turn, sent (the agent service's `message`). */
+export const messageSessionAtom = atom(
+  null,
+  async (get, _set, args: { session: string; text: string }): Promise<AgentResult> => {
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return NO_VAULT
+    try {
+      await agentCap.message(remote, args)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
+  },
+)
+
+/**
  * Send text to a session, live or new. It lands in the input box **unsent** and
  * that session's window comes forward.
  *
