@@ -24,6 +24,7 @@ import {
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { Spinner } from '@/components/ui/spinner'
 import {
   ContextMenu,
@@ -46,6 +47,7 @@ import { Tabs, TabsEntry, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ContextMenuActions } from '@/composites/menu-actions'
 import { cn } from '@/lib/cn'
+import { isMac } from '@/lib/platform'
 import type { IconGlyph } from '@/lib/icon-glyph'
 import {
   canStartConversationAtom,
@@ -183,9 +185,28 @@ export function TabStrip({
   /** The member of a split's pill that was right-clicked, whose own
    *  actions its menu offers: a member has no header of its own. */
   const [menuMember, setMenuMember] = useState<string | null>(null)
+  const [shortcutModifierHeld, setShortcutModifierHeld] = useState(false)
   /** Radix also changes the controlled value on pointer press and focus.
    *  Only keyboard interaction may select before the click handler. */
   const keyboardNavigation = useRef(false)
+  useEffect(() => {
+    const modifierHeld = (event: KeyboardEvent) => (isMac() ? event.metaKey : event.ctrlKey)
+    const updateModifier = (event: KeyboardEvent) => setShortcutModifierHeld(modifierHeld(event))
+    const clearModifier = () => setShortcutModifierHeld(false)
+    const visibilityChanged = () => {
+      if (document.visibilityState !== 'visible') clearModifier()
+    }
+    window.addEventListener('keydown', updateModifier, true)
+    window.addEventListener('keyup', updateModifier, true)
+    window.addEventListener('blur', clearModifier)
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      window.removeEventListener('keydown', updateModifier, true)
+      window.removeEventListener('keyup', updateModifier, true)
+      window.removeEventListener('blur', clearModifier)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [])
   useEffect(() => {
     const clearKeyboardNavigation = () => {
       keyboardNavigation.current = false
@@ -445,6 +466,8 @@ export function TabStrip({
               }}
             >
               {ws.entries.map((entry, index) => {
+                const shortcutNumber =
+                  count <= 8 ? index + 1 : index < 8 ? index + 1 : index === count - 1 ? 9 : null
                 const id = entryId(entry)
                 const projected = projection[index]!
                 const presented = projected.entry ?? entry
@@ -543,6 +566,11 @@ export function TabStrip({
                             >
                               {/* Transparent, not invisible: Chromium must keep the same native drag target. */}
                               <span className="relative flex min-w-0 flex-1 items-center gap-2">
+                                {shortcutModifierHeld && shortcutNumber !== null ? (
+                                  <Kbd aria-hidden="true" className="absolute end-10 top-0 z-10">
+                                    {shortcutNumber}
+                                  </Kbd>
+                                ) : null}
                                 <span
                                   className={cn(
                                     'flex min-w-0 flex-1 items-center gap-2',
