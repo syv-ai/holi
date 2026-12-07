@@ -3,6 +3,7 @@ import { runLocalNativeAcceptance } from './mdx-local-native-smoke.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { runExecutionNativeAcceptance } from './mdx-execution-native-smoke.mjs'
+import { runEditorNativeAcceptance } from './mdx-editor-native-smoke.mjs'
 import { seedMdxExecutionFixture } from './mdx-execution-native-fixture.mjs'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -44,7 +45,14 @@ const source = { commit: revision.stdout.trim(), dirty: status.stdout.trim() !==
 const buildOnly = process.argv[2] === '--build-only'
 const artifactsOnly = process.argv[2] === '--artifacts-only'
 const executionOnly = process.argv[2] === '--execution-only'
-const mode = executionOnly ? 'execution' : artifactsOnly ? 'artifacts' : 'external'
+const editorOnly = process.argv[2] === '--editor-only'
+const mode = executionOnly
+  ? 'execution'
+  : artifactsOnly
+    ? 'artifacts'
+    : editorOnly
+      ? 'editor'
+      : 'external'
 const fixtureSha = process.env.HOLI_MDX_SMOKE_FIXTURE_SHA
 const recordVideo = process.env.HOLI_MDX_SMOKE_VIDEO === '1'
 if (!buildOnly && mode === 'external') {
@@ -59,7 +67,8 @@ if (!buildOnly) {
     'Native fixture cleanup requires a POSIX process group',
   )
 }
-const evidenceArgument = process.argv[buildOnly || artifactsOnly || executionOnly ? 3 : 2]
+const evidenceArgument =
+  process.argv[buildOnly || artifactsOnly || executionOnly || editorOnly ? 3 : 2]
 const evidence = evidenceArgument
   ? resolve(evidenceArgument)
   : await mkdtemp(
@@ -160,7 +169,7 @@ try {
   )
   await mkdir(childEnv.TMPDIR)
   await mkdir(join(appDir, 'renderer'), { recursive: true })
-  if (executionOnly) executionSource = await seedMdxExecutionFixture(vault)
+  if (executionOnly || editorOnly) executionSource = await seedMdxExecutionFixture(vault)
   await writeFile(join(vault, 'notes', 'fixture.mdx'), executionSource ?? '# fixture\n')
 
   await build({
@@ -181,7 +190,7 @@ try {
   })
   await writeFile(
     join(appDir, 'renderer', 'index.html'),
-    `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src ${executionOnly ? 'file:' : "'none'"}; object-src 'none'"><title>MDX diagnostics smoke</title><link rel="stylesheet" href="./renderer.css"></head><body><div id="root"></div><script type="module" src="./renderer.js"></script></body></html>`,
+    `<!doctype html><html data-theme="light" style="height:100%"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src ${executionOnly ? 'file:' : "'none'"}; object-src 'none'"><title>MDX diagnostics smoke</title><link rel="stylesheet" href="./renderer.css"></head><body style="height:100%;margin:0"><div id="root" style="height:100%;display:flex;flex-direction:column"></div><script type="module" src="./renderer.js"></script></body></html>`,
   )
   await writeFile(
     join(appDir, 'renderer', 'other.html'),
@@ -385,6 +394,32 @@ async function runNative(electron, artifact) {
   await evaluate(`localStorage.setItem('holi-native-default-credential-507', 'synthetic-only')`)
   checks.push('isolated profile and vault', 'production renderer has no privileged globals')
 
+  if (editorOnly) {
+    nativeScenarios = await runEditorNativeAcceptance(page, {
+      isolation,
+      checks,
+      ui,
+      saveImage: async (name, image) => {
+        await writeFile(join(evidence, name), image)
+        evidenceFiles.push(name)
+      },
+      saveVideo: async (filename, frames) => {
+        await encodeScreencast(frames, {
+          root,
+          evidence,
+          filename,
+          run: (file, args, options) => spawnSync(file, args, { ...options, env: childEnv }),
+        })
+        assert((await stat(join(evidence, filename))).size > 0)
+        evidenceFiles.push(filename)
+      },
+    })
+    renderer = await evaluate('({errors: window.__mdxSmoke.errors.slice(0, 10)})')
+    assert.deepEqual(renderer.errors, [], 'fixture renderer reported runtime errors')
+    outcome = 'passed'
+    return
+  }
+
   if (executionOnly) {
     assert.deepEqual(
       isolation.executionAsset,
@@ -565,13 +600,15 @@ async function finalize() {
     join(evidence, 'result.json'),
     JSON.stringify(
       {
-        issue: executionOnly ? 970 : artifactsOnly ? 783 : 666,
+        issue: editorOnly ? 971 : executionOnly ? 970 : artifactsOnly ? 783 : 666,
         source,
-        scope: executionOnly
-          ? 'packaged local MDX graph execution in a native child view'
-          : artifactsOnly
-            ? 'inert local artifacts; no preview execution or external data acceptance'
-            : 'nested diagnostics, scoped resource consent and native egress acceptance',
+        scope: editorOnly
+          ? 'packaged production FileView with isolated offline preview and independent source recovery'
+          : executionOnly
+            ? 'packaged local MDX graph execution in a native child view'
+            : artifactsOnly
+              ? 'inert local artifacts; no preview execution or external data acceptance'
+              : 'nested diagnostics, scoped resource consent and native egress acceptance',
         outcome,
         checks: { passed: checks.length, names: checks },
         nativeScenarios,

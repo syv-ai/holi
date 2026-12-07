@@ -1134,6 +1134,11 @@ async function main(): Promise<void> {
     mdxExecutionHost,
     mdxApplicationReady: () => mdxDocumentReady() && !mdxAdmission.isPaused(),
     onMdxResourcesChanged: notifyMdxResourcesChanged,
+    onMdxExecutionFocused: (remote, reference) => {
+      if (!mdxDocumentReady() || mdxAdmission.isPaused() || !mainWindow || mainWindow.isDestroyed())
+        return
+      mdxEvents.emit(remote, 'focused', reference)
+    },
     onMdxDiagnosticsInvalidate: (invalidate) => {
       invalidateMdxDiagnostics = invalidate
     },

@@ -359,6 +359,10 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   intents in one epoch. A hidden intent retires that epoch even during startup, and retrying an
   error takes a new epoch. The host samples current bounds and theme before attachment and
   detaches without waiting for guest JavaScript; a current hide waits for native drain.
+  The file editor keeps CodeMirror mounted behind Source/Preview controls. Its diagnostics
+  module owns compilation and publication currency; its execution module owns visible placement,
+  occlusion, theme and status. Native focus receipts identify the exact presentation, while
+  runtime exceptions retire the guest. Source recovery never waits for guest JavaScript.
 - **The MDX execution policy is local to the guest.** CSP and session request filtering deny
   external loads; navigation, popups, downloads and permissions are denied. The guest renderer
   disables Blink DNS prefetch, with the document opting out as well. Electron 43 surfaces a
