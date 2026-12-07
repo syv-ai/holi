@@ -1,10 +1,10 @@
 import type { Debugger } from 'electron'
 import { renderedHeadingAnchors } from '@holi/shared'
 
-export const mdxExecutionInputWorld = 'holi-mdx-file-transfer-guard'
-export const mdxExecutionInputBinding = '__holiMdxActivate'
+const mdxExecutionInputWorld = 'holi-mdx-file-transfer-guard'
+const mdxExecutionInputBinding = '__holiMdxActivate'
 
-export const denyFileTransfer = `(() => {
+const denyFileTransfer = `(() => {
   const block = event => {
     if (!event.isTrusted) return;
     if (event.type === 'paste' && !Array.from(event.clipboardData?.items ?? []).some(item => item.kind === 'file')) return;
