@@ -312,6 +312,7 @@ function createReceiptServer(port, nonce) {
   const sockets = new Set()
   const server = createServer((socket) => {
     sockets.add(socket)
+    socket.on('error', () => socket.destroy())
     socket.on('close', () => sockets.delete(socket))
     let body = ''
     socket.on('data', (chunk) => {

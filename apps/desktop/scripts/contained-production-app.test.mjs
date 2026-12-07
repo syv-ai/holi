@@ -25,6 +25,7 @@ async function launchFixture(
     moveError,
     transition,
     probeFailure,
+    receiptResetError,
     applicationOutput,
   } = {},
 ) {
@@ -122,11 +123,27 @@ async function launchFixture(
       }
       const proof = runInNewContext(script, bindings)
       if (proof?.probeFailure) return proof
+      if (receiptResetError) {
+        await new Promise((resolve, reject) => {
+          const socket = connect(request.port, '127.0.0.1', () => {
+            socket.write('{"nonce":', (error) => {
+              if (error) socket.destroy(error)
+              else socket.resetAndDestroy()
+            })
+          })
+          t.after(() => socket.destroy())
+          socket.setTimeout(1000, () => socket.destroy(new Error('receipt reset timed out')))
+          socket.once('error', reject)
+          socket.once('close', resolve)
+        })
+      }
       for (const receipt of [request.result, request.result.grandchild]) {
         await new Promise((resolve, reject) => {
           const socket = connect(request.port, '127.0.0.1', () => {
             socket.end(JSON.stringify({ ...receipt, nonce: request.nonce }))
           })
+          t.after(() => socket.destroy())
+          socket.setTimeout(1000, () => socket.destroy(new Error('receipt exchange timed out')))
           let response = ''
           socket.on('data', (data) => (response += data))
           socket.once('error', reject)
@@ -144,6 +161,7 @@ async function launchFixture(
           })
         })
       }
+      if (receiptResetError) throw receiptResetError
       return proof
     },
     async resume() {
@@ -324,6 +342,18 @@ test(
     assert.ok(fixture.effects.includes('stop'))
     assert.equal(fixture.effects.includes('entry'), false)
     assert.equal(fixture.effects.includes('inspector-close'), false)
+  },
+)
+
+test(
+  'a reset receipt connection cannot escape probe failure cleanup or resume the entry',
+  nativeGate,
+  async (t) => {
+    const probeError = new Error('probe evaluation failed after receipt reset')
+    const fixture = await launchFixture(t, { receiptResetError: probeError })
+    await assert.rejects(fixture.launch(), (error) => error === probeError)
+    assert.equal(fixture.effects.includes('persist'), false)
+    assertStoppedBeforeDetach(fixture.effects)
   },
 )
 
