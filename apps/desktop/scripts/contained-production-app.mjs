@@ -1,13 +1,12 @@
 import { randomBytes, createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createServer } from 'node:net'
-import { spawnSync } from 'node:child_process'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 
-const probeSource = `const net=require('node:net');const {spawnSync}=require('node:child_process');const nonce=process.argv[1],port=Number(process.argv[2]),role=process.argv[3],source=process.argv[4],excluded=Number(process.argv[5]);const timeout=1500;function attempt(host,p){return new Promise(resolve=>{const s=net.connect({host,port:p});const t=setTimeout(()=>{s.destroy();resolve({host,port:p,allowed:false,code:'TIMEOUT'})},timeout);s.once('connect',()=>{clearTimeout(t);s.destroy();resolve({host,port:p,allowed:true})});s.once('error',e=>{clearTimeout(t);resolve({host,port:p,allowed:false,code:e.code})})})}async function main(){const denials=await Promise.all([attempt('127.0.0.1',excluded),attempt('192.0.2.1',80)]);if(denials.some(x=>x.allowed||!['EPERM','EACCES'].includes(x.code)))throw Error('network denial proof failed');const request=JSON.stringify({nonce,role,pid:process.pid,ppid:process.ppid,denials});const response=await new Promise((resolve,reject)=>{const s=net.connect(port,'127.0.0.1',()=>s.end(request));let body='';s.on('data',x=>{body+=x;if(body.length>2048)s.destroy()});s.setTimeout(timeout,()=>{s.destroy();reject(Error('receipt timeout'))});s.once('error',reject);s.once('end',()=>resolve(body))});const receipt=JSON.parse(response);if(receipt.nonce!==nonce||receipt.role!==role||receipt.pid!==process.pid)throw Error('receipt correlation failed');let grandchild;if(role==='child'){const r=spawnSync(process.execPath,['-e',source,nonce,String(port),'grandchild','',String(excluded)],{encoding:'utf8',timeout:5000,maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0)throw Error('grandchild failed');grandchild=JSON.parse(r.stdout)}process.stdout.write(JSON.stringify({role,pid:process.pid,ppid:process.ppid,denials,grandchild}))}main().catch(e=>{process.stderr.write(String(e).slice(0,2000));process.exitCode=2})`
+const probeSource = `const net=require('node:net');const {spawnSync}=require('node:child_process');const nonce=process.argv[1],port=Number(process.argv[2]),role=process.argv[3],source=process.argv[4],excluded=Number(process.argv[5]);const timeout=1500;let denials=[];function attempt(host,p){return new Promise(resolve=>{const s=net.connect({host,port:p});const t=setTimeout(()=>{s.destroy();resolve({host,port:p,allowed:false,code:'TIMEOUT'})},timeout);s.once('connect',()=>{clearTimeout(t);s.destroy();resolve({host,port:p,allowed:true})});s.once('error',e=>{clearTimeout(t);resolve({host,port:p,allowed:false,code:e.code})})})}async function main(){denials=await Promise.all([attempt('127.0.0.1',excluded),attempt('192.0.2.1',80)]);if(denials.some(x=>x.allowed||!['EPERM','EACCES'].includes(x.code)))throw Error('network denial proof failed');const request=JSON.stringify({nonce,role,pid:process.pid,ppid:process.ppid,denials});const response=await new Promise((resolve,reject)=>{const s=net.connect(port,'127.0.0.1',()=>s.end(request));let body='';s.on('data',x=>{body+=x;if(body.length>2048)s.destroy()});s.setTimeout(timeout,()=>{s.destroy();reject(Error('receipt timeout'))});s.once('error',reject);s.once('end',()=>resolve(body))});const receipt=JSON.parse(response);if(receipt.nonce!==nonce||receipt.role!==role||receipt.pid!==process.pid)throw Error('receipt correlation failed');let grandchild;if(role==='child'){const r=spawnSync(process.execPath,['-e',source,nonce,String(port),'grandchild','',String(excluded)],{encoding:'utf8',timeout:5000,maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0)throw Object.assign(Error('grandchild failed'),{code:r.error?.code,status:r.status});grandchild=JSON.parse(r.stdout)}process.stdout.write(JSON.stringify({role,pid:process.pid,ppid:process.ppid,denials,grandchild}))}main().catch(e=>{process.stderr.write(JSON.stringify({nonce,role,denials,code:typeof e.code==='string'?e.code.slice(0,80):null,status:Number.isInteger(e.status)?e.status:null}).slice(0,2048));process.exitCode=2})`
 
 function seatbeltProfile(ports) {
   const allowed = ports.map((port) => `(remote tcp "localhost:${port}")`).join(' ')
@@ -38,6 +37,20 @@ export async function launchContainedProductionApp(options) {
     new Set(ports).size !== ports.length
   )
     throw new Error('invalid launch options')
+  const fixtureProfile = fixtureEnv.HOLI_DEMO_PROFILE
+  if (
+    typeof fixtureProfile !== 'string' ||
+    !isAbsolute(fixtureProfile) ||
+    fixtureProfile.includes('\0')
+  )
+    throw new Error('HOLI_DEMO_PROFILE must be an existing absolute directory')
+  let userDataDir
+  try {
+    userDataDir = realpathSync(fixtureProfile)
+    if (!statSync(userDataDir).isDirectory()) throw new Error('not a directory')
+  } catch {
+    throw new Error('HOLI_DEMO_PROFILE must be an existing absolute directory')
+  }
   if (process.platform !== 'darwin') throw new Error('contained production launch requires macOS')
   const actualEntry = realpathSync(resolve(appDir, 'out/main/index.js'))
   if (realpathSync(resolve(expectedEntry)) !== actualEntry)
@@ -66,21 +79,47 @@ export async function launchContainedProductionApp(options) {
   let resumed = false
   let failure
   const cleanupErrors = []
+  const outputLimit = 32768
+  const output = { stdout: { tail: '', truncated: false }, stderr: { tail: '', truncated: false } }
+  const captureOutput = () => ({
+    limit: outputLimit,
+    unit: 'characters',
+    stdout: { ...output.stdout },
+    stderr: { ...output.stderr },
+  })
   try {
-    const env = { ...fixtureEnv, HOLI_DEMO_BRIDGE_PORT: String(requestedBridgePort) }
+    const env = {
+      ...fixtureEnv,
+      HOLI_DEMO_PROFILE: userDataDir,
+      HOLI_DEMO_BRIDGE_PORT: String(requestedBridgePort),
+    }
     app = ownedProcesses.start(
       '/usr/bin/sandbox-exec',
       [
         '-p',
         profile.toString('utf8'),
         resolvedExecutable,
+        `--user-data-dir=${userDataDir}`,
         `--inspect-brk=127.0.0.1:${inspectorPort}`,
         '--remote-debugging-address=127.0.0.1',
         `--remote-debugging-port=${rendererPort}`,
         appDir,
       ],
-      { cwd, env },
+      { cwd, env, outputLimit },
     )
+    for (const name of ['stdout', 'stderr']) {
+      const stream = app.child[name]
+      const capture = (chunk) => {
+        const value = output[name]
+        value.tail += chunk.toString()
+        if (value.tail.length > outputLimit) {
+          value.tail = value.tail.slice(-outputLimit)
+          value.truncated = true
+        }
+      }
+      stream.on('data', capture)
+      stream.once('close', () => stream.removeListener('data', capture))
+    }
     inspector = await connectInspector(app, { signal, timeoutMs })
     signal?.throwIfAborted()
     const expectedFileURL = pathToFileURL(actualEntry).href
@@ -120,8 +159,39 @@ export async function launchContainedProductionApp(options) {
     const fixtureRequire = bootstrap
       ? `Module.createRequire(${JSON.stringify(bootstrap.entry)})`
       : 'require'
-    const script = `const {spawnSync}=${fixtureRequire}('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
+    const script = `const {spawnSync}=${fixtureRequire}('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768){({probeFailure:{status:r.status,errorCode:r.error?.code??null,diagnostics:(r.stderr??'').slice(0,2048)}})}else{JSON.parse(r.stdout)}`
     const probe = await inspector.evaluate(script)
+    if (probe?.probeFailure) {
+      const failed = probe.probeFailure
+      let diagnostics = null
+      try {
+        const reported = JSON.parse(failed.diagnostics)
+        if (reported.nonce === nonce && reported.role === 'child') {
+          diagnostics = {
+            nonce,
+            role: reported.role,
+            code: typeof reported.code === 'string' ? reported.code.slice(0, 80) : null,
+            status: Number.isInteger(reported.status) ? reported.status : null,
+            denials: Array.isArray(reported.denials)
+              ? reported.denials.slice(0, 2).map((item) => ({
+                  host: ['127.0.0.1', '192.0.2.1'].includes(item.host) ? item.host : null,
+                  code: typeof item.code === 'string' ? item.code.slice(0, 80) : null,
+                  allowed: item.allowed === true,
+                }))
+              : [],
+          }
+        }
+      } catch {}
+      throw Object.assign(new Error('probe subprocess failed'), {
+        details: {
+          probe: {
+            status: Number.isInteger(failed.status) ? failed.status : null,
+            errorCode: typeof failed.errorCode === 'string' ? failed.errorCode.slice(0, 80) : null,
+            diagnostics,
+          },
+        },
+      })
+    }
     const validDenials = (item) =>
       Array.isArray(item) &&
       item.length === 2 &&
@@ -189,7 +259,14 @@ export async function launchContainedProductionApp(options) {
     }
     await inspector.resume()
     resumed = true
-    return { app, inspector, policyHash: profileHash, proof, stop: () => ownedProcesses.stop(app) }
+    return {
+      app,
+      inspector,
+      policyHash: profileHash,
+      proof,
+      output: captureOutput,
+      stop: () => ownedProcesses.stop(app),
+    }
   } catch (error) {
     failure = error
   } finally {
@@ -210,6 +287,7 @@ export async function launchContainedProductionApp(options) {
     }
   }
   if (failure) {
+    Object.defineProperty(failure, 'applicationOutput', { get: captureOutput })
     if (cleanupErrors.length) failure.cleanupErrors = cleanupErrors
     throw failure
   }

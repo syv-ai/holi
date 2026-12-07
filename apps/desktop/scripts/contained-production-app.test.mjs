@@ -24,11 +24,15 @@ async function launchFixture(
     bootstrap,
     moveError,
     transition,
+    probeFailure,
+    applicationOutput,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-contained-launch-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const appDir = await realpath(root)
+  const fixtureProfile = join(appDir, 'profile')
+  await mkdir(fixtureProfile)
   const expectedEntry = join(appDir, 'out/main/index.js')
   await mkdir(join(appDir, 'out/main'), { recursive: true })
   await writeFile(expectedEntry, 'throw new Error("entry must not execute")')
@@ -86,6 +90,7 @@ async function launchFixture(
           return {
             spawnSync(command, args) {
               assert.equal(command, '/fixture/electron')
+              if (probeFailure) return probeFailure
               const [, , nonce, port, , , excludedPort] = args
               const denials = [
                 { host: '127.0.0.1', port: excludedPort, allowed: false, code: 'EPERM' },
@@ -116,6 +121,7 @@ async function launchFixture(
         delete bindings.require
       }
       const proof = runInNewContext(script, bindings)
+      if (proof?.probeFailure) return proof
       for (const receipt of [request.result, request.result.grandchild]) {
         await new Promise((resolve, reject) => {
           const socket = connect(request.port, '127.0.0.1', () => {
@@ -156,11 +162,16 @@ async function launchFixture(
         executable,
         appDir,
         expectedEntry,
+        fixtureEnv: { HOLI_DEMO_PROFILE: fixtureProfile },
         requestedBridgePort: 49151,
         rendererPort: 49152,
         signal: controller.signal,
         ownedProcesses: {
-          start() {
+          start(command, args, options) {
+            assert.equal(command, '/usr/bin/sandbox-exec')
+            assert.ok(args.includes(`--user-data-dir=${fixtureProfile}`))
+            assert.ok(args.indexOf(`--user-data-dir=${fixtureProfile}`) < args.indexOf(appDir))
+            assert.equal(options.env.HOLI_DEMO_PROFILE, fixtureProfile)
             effects.push('start')
             return app
           },
@@ -178,6 +189,10 @@ async function launchFixture(
         },
         async connectInspector(record) {
           assert.equal(record, app)
+          if (applicationOutput) {
+            child.stdout.write(applicationOutput.stdout)
+            child.stderr.write(applicationOutput.stderr)
+          }
           await attach?.(controller)
           return inspector
         },
@@ -426,3 +441,60 @@ for (const phase of ['paused-bootstrap', 'paused-production']) {
     if (phase === 'paused-bootstrap') assert.equal(fixture.effects.includes('bootstrap'), false)
   })
 }
+
+test('refuses missing, relative, nonexistent and non-directory profiles before launch', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'holi-contained-profile-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'file')
+  await writeFile(file, 'synthetic fixture')
+  for (const profile of [undefined, '', 'relative/profile', join(root, 'missing'), file, root + '\0']) {
+    let started = false
+    await assert.rejects(
+      launchContainedProductionApp({
+        executable: '/fixture/electron',
+        appDir: '/fixture/app',
+        fixtureEnv: profile === undefined ? {} : { HOLI_DEMO_PROFILE: profile },
+        requestedBridgePort: 49151,
+        rendererPort: 49152,
+        ownedProcesses: {
+          start() {
+            started = true
+          },
+        },
+      }),
+      /HOLI_DEMO_PROFILE/,
+    )
+    assert.equal(started, false)
+  }
+})
+
+test(
+  'probe process failure retains bounded status and owned application output',
+  nativeGate,
+  async (t) => {
+    const fixture = await launchFixture(t, {
+      probeFailure: {
+        status: null,
+        error: { code: 'ETIMEDOUT' },
+        stdout: '',
+        stderr: 'not controlled JSON',
+      },
+      applicationOutput: {
+        stdout: 'x'.repeat(40000) + 'synthetic stdout end',
+        stderr: 'synthetic stderr',
+      },
+    })
+    await assert.rejects(fixture.launch(), (error) => {
+      assert.equal(error.details.probe.status, null)
+      assert.equal(error.details.probe.errorCode, 'ETIMEDOUT')
+      assert.equal(error.details.probe.diagnostics, null)
+      assert.equal(error.applicationOutput.stdout.truncated, true)
+      assert.ok(error.applicationOutput.stdout.tail.length <= 32768)
+      assert.ok(error.applicationOutput.stdout.tail.endsWith('synthetic stdout end'))
+      assert.equal(error.applicationOutput.stderr.tail, 'synthetic stderr')
+      assert.equal(error.applicationOutput.stderr.truncated, false)
+      return true
+    })
+    assertStoppedBeforeDetach(fixture.effects)
+  },
+)

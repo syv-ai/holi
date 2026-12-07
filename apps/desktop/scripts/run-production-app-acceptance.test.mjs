@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
@@ -38,4 +38,25 @@ test('refuses evidence symlinks without changing their target', async () => {
   await symlink(target, evidence)
   await assert.rejects(runProductionAppAcceptance({ evidence }), /exist/)
   assert.equal(await readFile(join(target, 'keep'), 'utf8'), 'original')
+})
+
+test('an already aborted parent creates no evidence and preserves existing evidence', async () => {
+  const root = await temporaryRoot()
+  const evidence = join(root, 'evidence')
+  const controller = new AbortController()
+  const reason = new Error('cancelled before acceptance')
+  controller.abort(reason)
+  await assert.rejects(
+    runProductionAppAcceptance({ evidence, signal: controller.signal }),
+    (error) => error === reason,
+  )
+  await assert.rejects(access(evidence), { code: 'ENOENT' })
+  await mkdir(evidence)
+  await writeFile(join(evidence, 'receipt.json'), 'original evidence')
+  await assert.rejects(
+    runProductionAppAcceptance({ evidence, signal: controller.signal }),
+    (error) => error === reason,
+  )
+  assert.deepEqual(await readdir(evidence), ['receipt.json'])
+  assert.equal(await readFile(join(evidence, 'receipt.json'), 'utf8'), 'original evidence')
 })
