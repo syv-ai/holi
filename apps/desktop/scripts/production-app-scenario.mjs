@@ -204,11 +204,15 @@ export async function runProductionAppScenario({
   async function press(key, windowsVirtualKeyCode, modifiers = 0) {
     for (const type of ['keyDown', 'keyUp']) {
       await call('Input.dispatchKeyEvent', {
-        type,
+        type: type === 'keyDown' && key !== 'Enter' ? 'rawKeyDown' : type,
         key,
         code: key,
         windowsVirtualKeyCode,
         modifiers,
+        ...(type === 'keyDown' && key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}),
+        ...(type === 'keyDown' && key === 'ArrowDown' && modifiers === 4
+          ? { commands: ['moveToEndOfDocument'] }
+          : {}),
       })
     }
   }
