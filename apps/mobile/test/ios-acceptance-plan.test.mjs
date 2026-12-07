@@ -4,6 +4,7 @@ import {
   selectIOSIntegrationCases,
   selectIOSCommitCases,
   selectIOSReclamationCases,
+  selectIOSRetainedCases,
 } from '../scripts/ios-acceptance-plan.mjs'
 
 const integration = [
@@ -115,5 +116,40 @@ test('a missing or ambiguous required checkpoint fails closed', () => {
     () =>
       selectIOSReclamationCases(reclamation.filter(({ phase }) => phase !== 'journal-proof-moved')),
     /Expected one/,
+  )
+})
+
+test('retained acceptance selects publication, inverse and cold recovery from native observations', () => {
+  const publication = [
+    ['staged', ''],
+    ['file-new-published', 'clean.md'],
+    ['metadata-published', 'index'],
+    ['settled', ''],
+  ].map(([phase, path]) => ({ phase, path }))
+  const inverse = [
+    ['aborting', ''],
+    ['abort-index-displaced', 'index'],
+    ['abort-index-published', 'index'],
+  ].map(([phase, path]) => ({ phase, path }))
+  const plan = selectIOSRetainedCases(publication, inverse)
+  assert.deepEqual(new Set(plan.map(({ action }) => action)), new Set(['abort-merge', 'reopen']))
+  const cold = plan.find(({ action }) => action === 'reopen')
+  assert.equal(cold.initial.phase, 'staged')
+  assert.equal(cold.phase, 'metadata-published')
+  assert.throws(
+    () => selectIOSRetainedCases(publication.slice(1), inverse),
+    /retained native barrier/,
+  )
+  assert.throws(
+    () =>
+      selectIOSRetainedCases(
+        publication,
+        inverse.filter(({ phase }) => phase !== 'abort-index-displaced'),
+      ),
+    /retained native barrier/,
+  )
+  assert.throws(
+    () => selectIOSRetainedCases([...publication, publication[0]], inverse),
+    /retained native barrier/,
   )
 })

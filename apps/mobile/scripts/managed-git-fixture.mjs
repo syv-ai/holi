@@ -304,6 +304,100 @@ export async function createManagedGitFixture(parent) {
       await git(bare, 'update-ref', `refs/heads/${branch}`, selectedHead)
       return { branch, base: selectedHead, peerTip: tip }
     },
+    async retainedHistory() {
+      const branch = 'review/retained'
+      await git(seed, 'checkout', '-B', branch, selectedHead)
+      const baseFiles = {
+        'note.md': 'base text\n',
+        'conflict.bin': Buffer.from([0, 1, 2, 255]),
+        'deleted.md': 'base deleted\n',
+        'absent.md': 'base absent\n',
+        'shape-dir/base.md': 'base directory\n',
+        'shape-file/base.md': 'base directory\n',
+      }
+      const write = async (files) => {
+        for (const [path, bytes] of Object.entries(files)) {
+          await mkdir(join(seed, path, '..'), { recursive: true })
+          await writeFile(join(seed, path), bytes)
+        }
+      }
+      await write(baseFiles)
+      await git(seed, 'add', '-A')
+      await git(seed, 'commit', '-m', 'retained conflict baseline')
+      const base = await git(seed, 'rev-parse', 'HEAD')
+      await rm(join(seed, 'absent.md'))
+      await rm(join(seed, 'shape-file'), { recursive: true })
+      await write({
+        'note.md': 'ours text\n',
+        'conflict.bin': Buffer.from([0, 3, 2, 255]),
+        'added.md': 'ours addition\n',
+        'deleted.md': 'ours modified\n',
+        'shape-dir/base.md': 'ours directory edit\n',
+        'shape-file': 'ours file replacement\n',
+      })
+      await chmod(join(seed, 'note.md'), 0o755)
+      await git(seed, 'add', '-A')
+      await git(seed, 'commit', '-m', 'local retained conflicts')
+      const ours = await git(seed, 'rev-parse', 'HEAD')
+      await git(seed, 'checkout', '--detach', base)
+      await rm(join(seed, 'deleted.md'))
+      await rm(join(seed, 'shape-dir'), { recursive: true })
+      await write({
+        'note.md': 'theirs text\n',
+        'conflict.bin': Buffer.from([0, 4, 2, 255]),
+        'added.md': 'theirs addition\n',
+        'absent.md': 'theirs modified\n',
+        'shape-dir': 'theirs file replacement\n',
+        'shape-file/base.md': 'theirs directory edit\n',
+        'clean.md': 'incoming clean\n',
+      })
+      await git(seed, 'add', '-A')
+      await git(seed, 'commit', '-m', 'peer retained conflicts')
+      const incoming = await git(seed, 'rev-parse', 'HEAD')
+      await git(
+        seed,
+        'push',
+        bare,
+        `${incoming}:refs/heads/${branch}`,
+        `${ours}:refs/heads/retained-ours`,
+      )
+      await git(bare, 'update-ref', `refs/heads/${branch}`, ours)
+      const trees = await Promise.all(
+        [base, ours, incoming].map(async (oid) =>
+          (await gitBytes(seed, 'ls-tree', '-rz', oid))
+            .toString()
+            .split('\0')
+            .filter(Boolean)
+            .map((record) => {
+              const [, mode, blob, path] = record.match(/^([0-9]+) blob ([0-9a-f]+)\t(.*)$/s)
+              return { mode, blob, path }
+            }),
+        ),
+      )
+      const conflicts = [
+        'note.md',
+        'conflict.bin',
+        'added.md',
+        'deleted.md',
+        'absent.md',
+        'shape-dir',
+        'shape-dir/base.md',
+        'shape-file',
+        'shape-file/base.md',
+      ]
+      const stages = trees.flatMap((entries, index) =>
+        entries
+          .filter(({ path }) => conflicts.includes(path))
+          .map((entry) => ({ ...entry, stage: index + 1 })),
+      )
+      const clean = trees[1]
+        .filter(({ path }) => !conflicts.includes(path))
+        .concat(trees[2].filter(({ path }) => path === 'clean.md'))
+      const index = [...stages, ...clean.map((entry) => ({ ...entry, stage: 0 }))]
+        .map(({ mode, blob, stage, path }) => `${mode} ${blob} ${stage}\t${path}`)
+        .sort()
+      return { branch, base, ours, incoming, stages, index, oursEntries: trees[1] }
+    },
     async integrationHistory() {
       const branch = 'review/interruption'
       await git(seed, 'checkout', '-B', branch, selectedHead)

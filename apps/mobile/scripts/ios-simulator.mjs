@@ -37,6 +37,7 @@ import {
 } from './working-copy-commit-ios-scenarios.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
+import { IOS_RETAINED_DEATHS } from './ios-acceptance-plan.mjs'
 import { createWorkingCopyFixture, verifyWorkingCopyUnchanged } from './working-copy-fixture.mjs'
 import {
   createWorkingCopyTreeFixture,
@@ -73,7 +74,7 @@ const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
 const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
-const expectedDeaths = 21 + IOS_COMMIT_DEATHS
+const expectedDeaths = 21 + IOS_COMMIT_DEATHS + IOS_RETAINED_DEATHS
 const expectedLaunches = expectedDeaths + 1
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
 const controller = new AbortController()
@@ -1102,7 +1103,8 @@ await runIOSLifecycle(
         assert.equal(sessionSummary.verifiedDeaths, expectedDeaths)
         assert.equal(managed.integrationInterruptionCases, 8)
         assert.equal(managed.reclamationCases, 4)
-        assert.equal(managed.iosPhysicalDeaths, 16)
+        assert.equal(managed.iosPhysicalDeaths, 16 + IOS_RETAINED_DEATHS)
+        assert.equal(managed.retainedMergeDeaths, IOS_RETAINED_DEATHS)
         assert.equal(moveEvidence.filter(({ interruption }) => interruption === 'warm').length, 9)
         assert.equal(
           moveEvidence.filter(({ interruption }) => interruption === 'os-death').length,
@@ -1120,6 +1122,8 @@ await runIOSLifecycle(
               recovery: true,
               gitTransport: true,
               managedGitCases: managed.cases,
+              retainedMergeCases: managed.retainedMergeCases,
+              retainedMergeDeaths: managed.retainedMergeDeaths,
               workingCopyCommit: commit,
               verifiedDeaths: sessionSummary.verifiedDeaths,
               integrationInterruptionCases: managed.integrationInterruptionCases,

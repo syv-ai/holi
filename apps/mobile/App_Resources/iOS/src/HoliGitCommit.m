@@ -1,3 +1,4 @@
+#import "HoliGitIntegration.h"
 #import "HoliGitTree.h"
 #import "HoliGitIntegrationJournal.h"
 #import "HoliManagedIdentity.h"
@@ -1234,6 +1235,8 @@ static NSDictionary *HGCImages(NSDictionary *old, NSDictionary *plan, NSData *in
     HGCRecoveryError(error);
     return nil;
   }
+  NSDictionary *merge = HGIRetainedMergeStatus(canonical,error);
+  if (!merge || merge[@"merge"] != NSNull.null) { HGCFail(error,@"Abort the retained merge before committing"); return nil; }
   int rootFD = open(canonical.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   int gitFD = rootFD >= 0 ? openat(rootFD, ".git", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
   HoliPreparedGitTree *prepared = nil;
