@@ -17,12 +17,12 @@
  * frame), and the header's Source toggle shows the same editor instead.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { fileKind, fileRefreshToken, readableDoc } from '@holi/shared'
+import { fileKind, fileRefreshToken, findHeadingLine, readableDoc } from '@holi/shared'
 import { Annotation, Compartment, EditorState, Prec } from '@codemirror/state'
 import { lintGutter } from '@codemirror/lint'
 import { findNext, findPrevious } from '@codemirror/search'
 import { EditorView, highlightActiveLineGutter, lineNumbers } from '@codemirror/view'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { CodeXmlIcon, FileTextIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 
@@ -40,6 +40,7 @@ import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
 import { vaultAssetUrl } from '@/lib/vault-asset'
 import { sawText } from '@/state/doc-changes'
 import { editorSelectionAtom } from '@/state/ui-report'
+import { pendingHeadingAtom } from '@/state/open-document'
 import { useViewMemory } from '@/state/view-memory'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { useVimEditor } from '@/editor/vim'
@@ -457,6 +458,25 @@ function TextEditor({
     })
   }, [text])
 
+  const [pendingHeading, setPendingHeading] = useAtom(pendingHeadingAtom)
+  useEffect(() => {
+    if (
+      !isMdxPath(path) ||
+      !visible ||
+      !sourceDisplayed ||
+      !focused ||
+      view === null ||
+      pendingHeading?.path !== path
+    )
+      return
+    const line = findHeadingLine(view.state.doc.toString(), pendingHeading.heading)
+    if (line !== null) {
+      view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, scrollIntoView: true })
+      view.focus()
+    }
+    setPendingHeading(null)
+  }, [path, visible, sourceDisplayed, focused, view, pendingHeading, setPendingHeading])
+
   function openFind() {
     const current = viewRef.current
     if (current === null) return
@@ -560,6 +580,12 @@ function TextFileView({
   const [vimMode, setVimMode] = useState('')
   const [mode, setMode] = useState(() => initialFileMode(path))
   const [mdxMode, setMdxMode] = useState<'source' | 'preview'>('source')
+  const pendingHeading = useAtomValue(pendingHeadingAtom)
+  useEffect(() => {
+    if (isMdxPath(path) && visible && focused && pendingHeading?.path === path) {
+      setMdxMode('source')
+    }
+  }, [path, visible, focused, pendingHeading])
   const renders = initialFileMode(path) === 'rendered'
   const [mdxTrust, setMdxTrust] = useState<{ context: string | null; trusted: boolean }>({
     context: null,
