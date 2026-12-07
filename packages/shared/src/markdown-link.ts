@@ -5,6 +5,16 @@ export function resolveMarkdownHref(
   from: string,
   snapshot: Pick<VaultSnapshot, 'docs' | 'files' | 'claimed'>,
 ): { path: string; heading?: string } | null {
+  const resolved = resolveVaultLink(href, from, snapshot)
+  if (!resolved || !resolved.path.toLowerCase().endsWith('.md')) return null
+  return resolved
+}
+
+export function resolveVaultLink(
+  href: string,
+  from: string,
+  snapshot: Pick<VaultSnapshot, 'docs' | 'files' | 'claimed'>,
+): { path: string; heading?: string } | null {
   const target = href.trim()
   if (
     /^[a-z][a-z\d+.-]*:/i.test(target) ||
@@ -55,7 +65,7 @@ export function resolveMarkdownHref(
     }
   }
   const candidate = stack.join('/')
-  if (!candidate.toLowerCase().endsWith('.md')) return null
+  if (!/\.(?:md|mdx)$/i.test(candidate)) return null
   const found = notes.find((doc) => doc.path === candidate)
   return found ? { path: found.path, ...(heading === undefined ? {} : { heading }) } : null
 }
