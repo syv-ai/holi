@@ -638,8 +638,8 @@ test('hidden mail drops its pending answer and performs no more periodic reads',
   expect(search).toHaveBeenCalledTimes(2)
   search.mockResolvedValue(delta(['visible-again'], ['existing'], ['existing']))
   rerender({ account: 'account-a', visible: true })
-  expect(search).toHaveBeenCalledTimes(2)
-  await advance()
+  await act(async () => {})
+  expect(search).toHaveBeenCalledTimes(3)
   expect(result.current.threads.map((thread) => thread.id)).toEqual(['visible-again'])
   unmount()
   const reads = search.mock.calls.length
