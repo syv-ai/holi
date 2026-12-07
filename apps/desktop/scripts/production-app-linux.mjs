@@ -21,7 +21,7 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
     },
   )
   const owned = createOwnedProcesses({ signal: bounded })
-  const runtime = await mkdtemp(join(tmpdir(), 'holi-linux-acceptance-'))
+  const runtime = await mkdtemp(join(tmpdir(), 'pa-'))
   let primary
   let result
   let evidenceOwned = false
@@ -31,7 +31,7 @@ export async function runLinuxProductionWorker({ evidence, signal, timeoutMs }) 
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    const workerTemp = join(runtime, 'worker')
+    const workerTemp = join(runtime, 'w')
     await mkdir(workerTemp)
     const policy = join(runtime, 'linux-policy')
     await owned.run(

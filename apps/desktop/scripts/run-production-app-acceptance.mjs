@@ -271,8 +271,11 @@ export async function runProductionAppAcceptance({
     if (!(process.platform === 'linux' && process.env.HOLI_LINUX_EVIDENCE_PREPARED === '1'))
       await mkdir(destination, { recursive: false })
     evidenceCreated = true
-    runtime = await mkdtemp(join(tmpdir(), 'holi-production-acceptance-'))
-    await mkdir(join(runtime, 'fixture'))
+    runtime = await mkdtemp(
+      join(tmpdir(), process.platform === 'linux' ? 'pa-' : 'holi-production-acceptance-'),
+    )
+    const fixture = join(runtime, process.platform === 'linux' ? 'f' : 'fixture')
+    await mkdir(fixture)
     const sourceHead = await owned.run('git', ['rev-parse', 'HEAD'], {
       cwd: rootDir,
       signal: runSignal,
@@ -297,7 +300,7 @@ export async function runProductionAppAcceptance({
     const requireFromDesktop = createRequire(join(appDir, 'package.json'))
     const executable = requireFromDesktop('electron')
     const profile = await prepareProductionAppProfile({
-      root: join(runtime, 'fixture'),
+      root: fixture,
       run: processRun(owned),
     })
     const bridgePort = await reservePort()
