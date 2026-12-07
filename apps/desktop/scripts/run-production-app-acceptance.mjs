@@ -338,6 +338,13 @@ export async function runProductionAppAcceptance({
       runSignal,
       new URL(`file://${join(appDir, 'out/renderer/index.html')}`).pathname,
     )
+    if (process.platform === 'linux') {
+      receipt.rendererSandbox = await launched.inspector.evaluate(
+        '(()=>{const w=require("electron").BrowserWindow.getAllWindows()[0];const pid=w.webContents.getOSProcessId();const status=require("node:fs").readFileSync("/proc/"+pid+"/status","utf8");return {pid,preferences:w.webContents.getLastWebPreferences(),status:status.split("\\n").filter(line=>/^(NoNewPrivs|Seccomp|CapEff):/.test(line))}})()',
+      )
+      if (!receipt.rendererSandbox.status.some((line) => /^Seccomp:\s+2$/.test(line)))
+        throw new Error('production renderer native seccomp sandbox is inactive')
+    }
     receipt.interaction = await runProductionAppScenario({
       page: client.page,
       inspector: launched.inspector,
@@ -356,6 +363,23 @@ export async function runProductionAppAcceptance({
     receipt.status = 'passed'
   } catch (error) {
     primaryError = error
+    if (client) {
+      try {
+        const screenshot = await client.page.call('Page.captureScreenshot', {
+          format: 'png',
+          fromSurface: true,
+        })
+        await writeFile(join(destination, 'failure.png'), Buffer.from(screenshot.data, 'base64'), {
+          flag: 'wx',
+        })
+        const state = await client.page.evaluate(
+          `({body:document.body.innerText.slice(0,16000),active:document.activeElement?.outerHTML.slice(0,4000),selection:String(getSelection()),trees:Array.from(document.querySelectorAll('[role=treeitem]')).map(e=>({label:e.getAttribute('aria-label'),expanded:e.getAttribute('aria-expanded'),visible:e.checkVisibility(),rect:e.getBoundingClientRect().toJSON()}))})`,
+        )
+        await writeFile(join(destination, 'failure-state.json'), JSON.stringify(state, null, 2), {
+          flag: 'wx',
+        })
+      } catch {}
+    }
     receipt.status = 'failed'
     receipt.error = error.message
     if (error.details) receipt.errorDetails = boundedErrorDetails(error.details)
