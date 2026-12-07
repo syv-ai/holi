@@ -51,9 +51,14 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - **Meeting invitations in Mail** use the same cards in both readers. A calendar
 - **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
   account and the thread list, whose title switches mailbox (Inbox, Sent, Drafts;
-  Starred is a pill beside All and Unread), beside the open thread. The list column
-  is resizable on the app sidebar's divider: a drag sets its width, which this
-  machine remembers (`holi.mail.list-width`), and a still click folds it away. The
+  Starred is a pill beside All and Unread), beside the open thread by default.
+  The list toolbar can switch to a machine-local single-column layout
+  (`holi.mail.single-column`): the full list opens first, and selecting a thread
+  replaces it with the full reader. Back returns to the list; previous and next
+  follow every thread in the current list, including read threads. The default
+  split remains available. The list column is resizable on the app sidebar's
+  divider: a drag sets its width, which this machine remembers
+  (`holi.mail.list-width`), and a still click folds it away. The
   list's header carries Catch me up, Search, Refresh, the Gmail tab filter and
   Compose as icons; Search opens a field under it that wraps to show the whole
   query and sends Gmail's grammar on Enter. Every card has the same height: Gmail's

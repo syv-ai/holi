@@ -2,6 +2,15 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const interactionMs = 30000
 
+export function rejectOnRetirement(operation, retirement) {
+  return Promise.race([
+    operation,
+    retirement.then(() => {
+      throw new Error('Guest destroyed during native probe')
+    }),
+  ])
+}
+
 export function createMdxSmokeUi(signal) {
   function remainingBudget(deadline, expired) {
     signal.throwIfAborted()

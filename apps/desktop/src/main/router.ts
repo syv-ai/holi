@@ -75,6 +75,7 @@ import type { GitHubSession } from './github/session'
 import type { MdxTrustStore } from './mdx-trust'
 import { canonicalGitHubRemote } from './mdx-trust'
 import { createMdxDiagnostics } from './mdx-diagnostics'
+import { activateMdxLink } from './mdx-navigation'
 import { validateMdxExecutionBounds, type MdxExecutionHost } from './mdx-execution-contract'
 import type { MdxConsentStore } from './mdx-consent'
 import type { fetchMdxExternalData } from './mdx-external-data'
@@ -200,6 +201,7 @@ export interface RouterDeps {
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
   mdxExecutionHost?: MdxExecutionHost
+  showPath?: (remote: string, path: string, options: { heading?: string }) => void
   /** Which vault is open, and everything running behind it. */
   host: VaultHost
   /**
@@ -1434,6 +1436,29 @@ export function createRouter(deps: RouterDeps) {
       deps.mdxCompiler!.inspect(owner, source, signal, format, settings),
     executionHost: deps.mdxExecutionHost,
     focused: deps.onMdxExecutionFocused,
+    navigation: async (identity, root, sourcePath, href, live) => {
+      try {
+        if (!live()) return null
+        const active = identity.active as ActiveVault
+        const [registeredRoot, activeRoot, trusted] = await Promise.all([
+          rootFor(identity.remote).then(realpath),
+          realpath(active.root),
+          deps.mdxTrust?.status({ accountId: identity.accountId, remote: identity.remote }),
+        ])
+        if (!trusted || registeredRoot !== root || activeRoot !== root || !live()) return null
+        return await activateMdxLink({
+          href,
+          sourcePath,
+          root,
+          snapshot: active.snapshot(),
+          live,
+          showPath: (path, options) => deps.showPath?.(identity.remote, path, options),
+          openExternal: deps.openExternal,
+        })
+      } catch {
+        return null
+      }
+    },
   })
   function beginMdxTrustTransition(): () => void {
     mdxTrustTransition += 1

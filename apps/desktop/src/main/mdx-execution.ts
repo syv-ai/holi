@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { MdxExecutionTheme } from '@holi/shared'
 import { createMdxExecutionProgram } from './mdx-execution-program'
+import { createMdxExecutionInput } from './mdx-execution-input'
 import type {
   MdxExecutionHost,
   MdxExecutionPlacement,
@@ -22,17 +23,6 @@ const lockPeerConnections = `Object.defineProperties(globalThis, {
   RTCPeerConnection: { value: undefined, configurable: false, writable: false },
   webkitRTCPeerConnection: { value: undefined, configurable: false, writable: false },
 });`
-const denyFileTransfer = `(() => {
-  const block = (event) => {
-    if (!event.isTrusted) return;
-    if (event.type === 'paste' && !Array.from(event.clipboardData?.items ?? []).some(item => item.kind === 'file')) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
-  for (const type of ['dragenter', 'dragover', 'dragleave', 'dragexit', 'drop', 'paste']) {
-    window.addEventListener(type, block, { capture: true });
-  }
-})();`
 
 async function bounded<T>(stage: string, operation: () => T | Promise<T>, ms = nativeDeadline) {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -128,6 +118,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
           await view!.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
             features: [{ name: 'prefers-color-scheme', value: next.theme }],
           })
+          assertCurrent()
           appliedTheme = next.theme
         }
       }
@@ -182,6 +173,21 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
+        const currentRequest = request!
+        const input = createMdxExecutionInput({
+          debug,
+          documentUrl: program!.documentUrl,
+          isCurrent: () =>
+            Boolean(placement() && request === currentRequest && !contents.isDestroyed()),
+          retire,
+          async activateLink(href) {
+            if (!placement() || !added || request !== currentRequest) return null
+            const result = await currentRequest.activateLink?.(href)
+            if (!placement() || !added || request !== currentRequest || contents.isDestroyed())
+              return null
+            return result && result.current() ? result : null
+          },
+        })
         debug.on('message', (_event, method, params) => {
           const url = params.exceptionDetails?.url
           if (
@@ -203,6 +209,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         contents.on('did-navigate', (_event, url) => {
           if (url !== program?.documentUrl) retire()
         })
+        contents.on('did-navigate-in-page', () => retire())
         contents.once('render-process-gone', retire)
         contents.once('unresponsive', retire)
         contents.once('destroyed', retire)
@@ -272,9 +279,8 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
         debug.attach('1.3')
-        await bounded('guest page instrumentation', () =>
-          Promise.all([debug.sendCommand('Page.enable'), debug.sendCommand('Runtime.enable')]),
-        )
+        await bounded('guest page instrumentation', () => input.install())
+        assertCurrent()
         await bounded('guest restrictions', () =>
           Promise.all([
             debug.sendCommand('Page.setInterceptFileChooserDialog', {
@@ -285,11 +291,6 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
               source: lockPeerConnections,
               runImmediately: true,
             }),
-            debug.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-              source: denyFileTransfer,
-              worldName: 'holi-mdx-file-transfer-guard',
-              runImmediately: true,
-            }),
             syncTheme(),
           ]),
         )
@@ -297,11 +298,8 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded(
           'module linking, first render and attachment',
           async () => {
-            const rendered = await debug.sendCommand('Runtime.evaluate', {
-              expression: launchExpression,
-              awaitPromise: true,
-              returnByValue: true,
-            })
+            const rendered = await input.launch(launchExpression)
+            assertCurrent()
             if (rendered?.exceptionDetails || rendered?.result?.value !== true)
               throw new Error('MDX execution did not complete its first render')
             await syncTheme(({ bounds }) => {

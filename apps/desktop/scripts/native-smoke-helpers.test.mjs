@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { JSDOM } from 'jsdom'
 import { sessionTerminalTextExpression } from './native-smoke-session-surface.mjs'
-import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
+import { createMdxSmokeUi, rejectOnRetirement } from './mdx-native-smoke-ui.mjs'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { rowSnapshotExpression } from './native-smoke-row-snapshot.mjs'
 import { assertExclusiveRowHover, assertStableRowBoxes } from './native-smoke-row-assertions.mjs'
@@ -48,6 +48,18 @@ test(
     )
   },
 )
+
+for (const stage of ['native pointer dispatch', 'native click receipt']) {
+  test(`native mdx ${stage} settles when the guest retires`, async () => {
+    const acknowledgement = heldAcknowledgement()
+    const retirement = heldAcknowledgement()
+    const pending = rejectOnRetirement(acknowledgement.pending, retirement.pending)
+    const rejected = assert.rejects(pending, /Guest destroyed/)
+    retirement.acknowledge()
+    await rejected
+    acknowledgement.acknowledge()
+  })
+}
 
 function heldAcknowledgement() {
   let acknowledge

@@ -34,12 +34,18 @@ export interface MdxExecutionPresentation {
   closed: Promise<void>
 }
 
+export interface MdxExecutionHeading {
+  heading: string
+  current(): boolean
+}
+
 export interface MdxExecutionHost {
   start(input: {
     graph: MdxArtifactGraph
     reference: MdxExecutionRef
     focused(): void
     placement: () => MdxExecutionPlacement | null
+    activateLink?: (href: string) => Promise<MdxExecutionHeading | null>
   }): MdxExecutionPresentation
   close(): Promise<void>
 }
