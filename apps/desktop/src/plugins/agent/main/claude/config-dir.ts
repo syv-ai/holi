@@ -375,6 +375,7 @@ export async function resolveVaultAgentConfig(args: {
   /** The vault's clone dir — where `colorScheme` is read from. */
   root: string
   systemPrefersDark: boolean
+  trustWorkspace?: boolean
   /** Static paths every session should see (`ConfigDirStamp.env`). */
   env?: Record<string, string>
 }): Promise<AgentConfigResolution> {
@@ -384,6 +385,6 @@ export async function resolveVaultAgentConfig(args: {
     theme,
     ...(args.env === undefined ? {} : { env: args.env }),
   })
-  await trustVaultWorkspace(dir, args.root)
+  if (args.trustWorkspace ?? true) await trustVaultWorkspace(dir, args.root)
   return { dir }
 }

@@ -1214,7 +1214,7 @@ async function main(): Promise<void> {
     tellSession: (remote, job, text) =>
       dispatch({ door: 'ui', remote, name: 'agent.message', params: { session: job, text } }),
   })
-  await bridge.start()
+  await bridge.start(demo?.bridgePort ?? 0)
   try {
     const port = bridge.port()
     if (port === null) throw new Error('CLI bridge did not bind a port')

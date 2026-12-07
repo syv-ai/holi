@@ -78,8 +78,8 @@ export interface BridgeServerDeps {
 }
 
 export interface BridgeServer {
-  /** Bind 127.0.0.1 on an ephemeral port. */
-  start(): Promise<void>
+  /** Bind 127.0.0.1 on an ephemeral port or the requested demo port. */
+  start(port?: number): Promise<void>
   stop(): Promise<void>
   /** The bound port, or null before `start()`. */
   port(): number | null
@@ -584,11 +584,11 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       }
     },
     port: () => boundPort,
-    start: () =>
+    start: (port = 0) =>
       new Promise<void>((resolve, reject) => {
         const s = createServer(handle)
         s.once('error', reject)
-        s.listen(0, '127.0.0.1', () => {
+        s.listen(port, '127.0.0.1', () => {
           const addr = s.address()
           boundPort = typeof addr === 'object' && addr ? addr.port : null
           server = s
