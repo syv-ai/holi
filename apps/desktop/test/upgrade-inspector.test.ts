@@ -34,10 +34,19 @@ class InspectorSocket extends EventTarget {
 
   private reply(command: { id: number; method: string }) {
     if (command.method === 'Runtime.runIfWaitingForDebugger') {
-      this.emit('Debugger.scriptParsed', { scriptId: 'entry-script', executionContextId: 7 })
+      this.emit('Debugger.scriptParsed', {
+        scriptId: 'entry-script',
+        executionContextId: 7,
+        url: 'file:///owned-app/entry.cjs',
+      })
+      this.emit('Debugger.scriptParsed', {
+        scriptId: 'other-script',
+        executionContextId: 99,
+        url: 'file:///owned-app/other.cjs',
+      })
       this.emit('Debugger.paused', {
         reason: 'Break on start',
-        callFrames: [{ callFrameId: 'frame', location: { scriptId: 'entry-script' } }],
+        callFrames: [{ callFrameId: 'frame', url: '', location: { scriptId: 'entry-script' } }],
       })
     }
     const error = command.method === 'Runtime.evaluate' ? InspectorSocket.protocolError : undefined
@@ -95,6 +104,7 @@ describe('upgrade inspector diagnostics', () => {
     }
     try {
       const inspector = await connectUpgradeInspector(record, { timeoutMs: 1000 })
+      expect(inspector.frame.url).toBe('file:///owned-app/entry.cjs')
       await inspector.resume()
       InspectorSocket.instance.emit('Runtime.executionContextDestroyed', { executionContextId: 99 })
       await expect(inspector.evaluate('sentinel')).rejects.toMatchObject({

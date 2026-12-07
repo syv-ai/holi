@@ -39,7 +39,7 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
   const socket = new WebSocket(url)
   const failure = new AbortController()
   const requests = new Map()
-  const contexts = new Map()
+  const scripts = new Map()
   let nextId = 0
   let closed = false
   const observations = {
@@ -118,13 +118,16 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
     )
       observations.entryContextDestroyed = true
     if (message.method === 'Runtime.executionContextsCleared') {
-      contexts.clear()
+      scripts.clear()
       observations.contextsCleared = true
     }
     if (message.method === 'Inspector.targetCrashed') observations.targetCrashed = true
     if (message.method === 'Target.detachedFromTarget') observations.targetDetached = true
     if (message.method === 'Debugger.scriptParsed' && !frame)
-      contexts.set(message.params.scriptId, message.params.executionContextId)
+      scripts.set(message.params.scriptId, {
+        executionContextId: message.params.executionContextId,
+        url: message.params.url,
+      })
     if (message.method === 'Debugger.paused') resolvePause(message.params)
   }
   const onAbort = () => fail('inspector operation aborted')
@@ -209,12 +212,13 @@ export async function connectUpgradeInspector(record, { signal, timeoutMs = 15_0
   }
   frame = state.callFrames?.[0]
   assert(frame && state.reason === 'Break on start', 'inspector did not pause at application entry')
-  const contextId = contexts.get(frame.location.scriptId)
+  const script = scripts.get(frame.location.scriptId)
+  const contextId = script?.executionContextId
   assert(Number.isInteger(contextId), 'entry script execution context was not reported')
   entryContextId = contextId
-  contexts.clear()
+  scripts.clear()
   return {
-    frame: { ...frame, reason: state.reason },
+    frame: { ...frame, url: script.url, reason: state.reason },
     async evaluate(expression) {
       const resumed = !paused
       const evaluationId = `evaluation-${nextId + 1}`
