@@ -91,7 +91,7 @@ export async function encodeScreencast(frames, { root, evidence, filename, run =
   manifest.push(`file '${frames.length - 1}.png'`)
   const manifestPath = join(frameRoot, 'frames.txt')
   await writeFile(manifestPath, manifest.join('\n') + '\n')
-  const encoded = run(
+  const encoded = await run(
     'ffmpeg',
     [
       '-y',

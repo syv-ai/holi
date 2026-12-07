@@ -1,6 +1,17 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto'
-import { access, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  access,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -10,6 +21,8 @@ import { launchContainedProductionApp } from './contained-production-app.mjs'
 import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
+import { prepareProductionCodex } from './production-app-codex.mjs'
+import { runProductionCodexScenario } from './production-app-codex-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
 const appDir = resolve(dirname(new URL(import.meta.url).pathname), '..')
@@ -46,7 +59,7 @@ async function reservePort() {
 function processRun(owned) {
   return async (command, args, options) => {
     const done = await owned.run(command, args, { ...options, signal: options?.signal })
-    return { stdout: done.output, stderr: '' }
+    return { stdout: done.output, stderr: '', status: done.code }
   }
 }
 
@@ -227,12 +240,28 @@ export async function runProductionAppAcceptance({
   evidence,
   signal,
   timeoutMs = deadlineMs,
+  scenario = 'notes',
+  cancelWhenNativeReady = false,
 } = {}) {
+  if (!['notes', 'codex-inbox'].includes(scenario))
+    throw new TypeError('unknown production scenario')
+  if (cancelWhenNativeReady && scenario !== 'codex-inbox')
+    throw new TypeError('live native cancellation requires the Codex inbox scenario')
+  if (scenario === 'codex-inbox' && process.platform !== 'linux')
+    throw new Error(
+      'Production Codex acceptance requires Linux PID namespace and process identity proof',
+    )
   if (process.platform === 'linux' && process.env.HOLI_LINUX_WORKER !== '1') {
     if (typeof evidence !== 'string' || !isAbsolute(evidence))
       throw new TypeError('evidence must be an absolute directory path')
     signal?.throwIfAborted()
-    return runLinuxProductionWorker({ evidence, signal, timeoutMs })
+    return runLinuxProductionWorker({
+      evidence,
+      signal,
+      timeoutMs,
+      scenario,
+      cancelWhenNativeReady,
+    })
   }
   if (process.platform === 'linux') {
     const uidMap = await readFile('/proc/self/uid_map', 'utf8')
@@ -248,6 +277,13 @@ export async function runProductionAppAcceptance({
       throw new Error('Linux worker user namespace is not initialized')
     if (!process.env.HOLI_LINUX_POLICY || !isAbsolute(process.env.HOLI_LINUX_POLICY))
       throw new Error('Linux worker policy executable is missing')
+    const workerTemp = await lstat(tmpdir())
+    if (!workerTemp.isDirectory() || workerTemp.uid !== namespaceUid || workerTemp.mode & 0o077)
+      throw new Error('Linux worker temporary directory is not owned and private')
+    await writeFile(join(tmpdir(), 'pid-namespace'), await readlink('/proc/self/ns/pid'), {
+      flag: 'wx',
+      mode: 0o600,
+    })
   }
   if (typeof evidence !== 'string' || !evidence || !resolve(evidence))
     throw new TypeError('evidence must be an absolute directory path')
@@ -259,9 +295,14 @@ export async function runProductionAppAcceptance({
   let runtime
   let app
   let client
+  let codex
+  let nativeCancellation
+  const liveCancellation = new AbortController()
   let primaryError
   let cleanupError
   let quitError
+  let gracefulAppExit
+  const runtimeRemovalDeferred = process.platform === 'linux'
   let runtimeRemoved = false
   let evidenceCreated = false
   const receipt = { schema: 1, startedAt: new Date().toISOString(), status: 'running' }
@@ -304,13 +345,52 @@ export async function runProductionAppAcceptance({
       run: processRun(owned),
     })
     const bridgePort = await reservePort()
-    const rendererPort = await reservePort()
+    let rendererPort
+    do rendererPort = await reservePort()
+    while (rendererPort === bridgePort)
+    if (scenario === 'codex-inbox') {
+      const stageRoot = dirname(await realpath(tmpdir()))
+      const installation = join(stageRoot, 'codex-install')
+      if (process.env.HOLI_CODEX_INSTALL !== installation)
+        throw new Error('staged Codex installation is outside its owned worker runtime')
+      let port
+      do port = await reservePort()
+      while (port === bridgePort || port === rendererPort)
+      codex = await prepareProductionCodex({
+        root: runtime,
+        stageRoot,
+        installation,
+        port,
+        signal: runSignal,
+      })
+    }
+    if (codex) {
+      const harnessPath = join(profile.profile, 'agent-harnesses.json')
+      const harnesses = JSON.parse(await readFile(harnessPath, 'utf8'))
+      harnesses.harnesses = harnesses.harnesses.map((harness) =>
+        harness.id === 'codex'
+          ? {
+              ...harness,
+              command: { bin: codex.executable, args: ['--no-daemon'] },
+              env: { CODEX_HOME: codex.config },
+            }
+          : harness,
+      )
+      await writeFile(harnessPath, JSON.stringify(harnesses, null, 2))
+      const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+      await mkdir(join(alpha.clone, '.holi', 'settings'), { recursive: true })
+      await writeFile(
+        join(alpha.clone, '.holi', 'settings', 'app.local.yaml'),
+        'agentProvider: codex\n',
+      )
+    }
     const launched = await launchContainedProductionApp({
       executable,
       appDir,
       fixtureEnv: {
         ...profile.env,
         HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
+        ...(codex ? { LANG: 'C.UTF-8' } : {}),
         ...(process.platform === 'linux'
           ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
           : {}),
@@ -321,6 +401,8 @@ export async function runProductionAppAcceptance({
       cwd: appDir,
       requestedBridgePort: bridgePort,
       rendererPort,
+      additionalAllowedPorts: codex ? [codex.port] : [],
+      terminalDomRendering: codex !== undefined,
       signal: runSignal,
       timeoutMs: Math.min(30000, timeoutMs),
       ownedProcesses: owned,
@@ -349,14 +431,46 @@ export async function runProductionAppAcceptance({
       if (!receipt.rendererSandbox.status.some((line) => /^Seccomp:\s+2$/.test(line)))
         throw new Error('production renderer native seccomp sandbox is inactive')
     }
-    receipt.interaction = await runProductionAppScenario({
-      page: client.page,
-      inspector: launched.inspector,
-      profile,
-      evidence: destination,
-      signal: runSignal,
-      root: runtime,
-    })
+    if (codex) {
+      receipt.interaction = {}
+      try {
+        await runProductionCodexScenario({
+          page: client.page,
+          inspector: launched.inspector,
+          profile,
+          codex,
+          bridgePort,
+          policyExecutable: process.env.HOLI_LINUX_POLICY,
+          evidence: destination,
+          signal: AbortSignal.any([runSignal, liveCancellation.signal]),
+          root: runtime,
+          run: processRun(owned),
+          result: receipt.interaction,
+          onNativeReady(ready) {
+            if (!cancelWhenNativeReady) return
+            receipt.cancellation = { trigger: 'live-native-trust-prompt', ...ready }
+            receipt.interaction.capture.fallback =
+              'Captured the native prompt before intentional cancellation'
+            nativeCancellation = new Error('intentional cancellation with a live native Codex PTY')
+            liveCancellation.abort(nativeCancellation)
+          },
+        })
+      } catch (error) {
+        if (error !== nativeCancellation || !receipt.interaction.cleanup?.confirmed) throw error
+      }
+      if (cancelWhenNativeReady && !nativeCancellation)
+        throw new Error('live native cancellation did not happen')
+    } else {
+      receipt.interaction = await runProductionAppScenario({
+        page: client.page,
+        inspector: launched.inspector,
+        profile,
+        evidence: destination,
+        signal: runSignal,
+        root: runtime,
+      })
+    }
+    runSignal.throwIfAborted()
     for (const asset of assets) {
       const current = createHash('sha256')
         .update(await readFile(join(appDir, 'out', asset)))
@@ -390,7 +504,20 @@ export async function runProductionAppAcceptance({
     if (error.applicationOutput) receipt.applicationOutput = error.applicationOutput
   } finally {
     try {
-      if (app) await app.inspector.evaluate('require("electron").app.quit()')
+      if (app) {
+        if (codex) {
+          await app.inspector.evaluate('void setTimeout(() => require("electron").app.quit(), 0)')
+          const grace = new AbortController()
+          try {
+            gracefulAppExit = await Promise.race([
+              app.app.exited.then(({ code }) => code === 0),
+              sleep(5000, false, { signal: grace.signal }),
+            ])
+          } finally {
+            grace.abort()
+          }
+        } else await app.inspector.evaluate('require("electron").app.quit()')
+      }
     } catch (error) {
       quitError = error
     }
@@ -408,16 +535,27 @@ export async function runProductionAppAcceptance({
     } catch (error) {
       cleanupError ??= error
     }
+    try {
+      await codex?.close()
+    } catch (error) {
+      cleanupError ??= error
+    }
+    if (receipt.interaction?.cleanup?.launchRequested && !receipt.interaction.cleanup.confirmed) {
+      drained = false
+      cleanupError ??= new Error(
+        'Production PTY drainage was not confirmed; escalate to the owned PID namespace',
+      )
+    }
     if (primaryError?.applicationOutput) receipt.applicationOutput = primaryError.applicationOutput
-    if (app && drained) {
+    if (app) {
       receipt.applicationOutput = app.output()
       try {
         await app.inspector.close()
       } catch (error) {
         cleanupError ??= error
       }
-    } else if (app) receipt.applicationOutput = app.output()
-    if (runtime && drained) {
+    }
+    if (runtime && drained && !runtimeRemovalDeferred) {
       try {
         await rm(runtime, { recursive: true, force: false })
         await access(runtime).then(
@@ -440,6 +578,8 @@ export async function runProductionAppAcceptance({
       confirmed: !cleanupError && owned.size === 0,
       error: cleanupError?.message ?? null,
       quitError: quitError?.message ?? null,
+      ...(gracefulAppExit === undefined ? {} : { gracefulAppExit }),
+      runtimeRemovalDeferred: !!runtime && runtimeRemovalDeferred,
       runtimeRemoved,
     }
     if (evidenceCreated) {
@@ -465,6 +605,11 @@ export async function runProductionAppAcceptance({
       }
     }
   }
+  if (primaryError && cleanupError)
+    throw new AggregateError(
+      [primaryError, cleanupError],
+      `${primaryError.message}; cleanup: ${cleanupError.message}`,
+    )
   if (primaryError) throw primaryError
   if (cleanupError)
     throw new Error(`acceptance cleanup failed: ${cleanupError.message}`, { cause: cleanupError })
@@ -474,21 +619,47 @@ export async function runProductionAppAcceptance({
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
   const args = process.argv.slice(2).filter((value) => value !== '--')
-  const evidence =
-    args.length === 2 && args[0] === '--evidence' ? args[1] : args.length === 1 ? args[0] : null
-  if (!evidence || !isAbsolute(evidence)) {
-    console.error('usage: pnpm smoke:production-app --evidence /absolute/new/directory')
+  const scenarioIndex = args.indexOf('--scenario')
+  const scenario = scenarioIndex >= 0 ? args[scenarioIndex + 1] : 'notes'
+  if (scenarioIndex >= 0) args.splice(scenarioIndex, 2)
+  const cancelIndex = args.indexOf('--cancel-when-native-ready')
+  const cancelWhenNativeReady = cancelIndex >= 0
+  if (cancelWhenNativeReady) args.splice(cancelIndex, 1)
+  const evidenceIndex = args.indexOf('--evidence')
+  const evidence = evidenceIndex >= 0 ? args[evidenceIndex + 1] : args.length === 1 ? args[0] : null
+  if (!evidence || !isAbsolute(evidence) || !['notes', 'codex-inbox'].includes(scenario)) {
+    console.error(
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario codex-inbox [--cancel-when-native-ready]]',
+    )
     process.exitCode = 2
   } else {
     const controller = new AbortController()
     const abort = () => controller.abort(new Error('acceptance interrupted'))
-    process.once('SIGINT', abort)
-    process.once('SIGTERM', abort)
-    runProductionAppAcceptance({ evidence, signal: controller.signal })
+    process.on('SIGINT', abort)
+    process.on('SIGTERM', abort)
+    const cancellationPath = process.env.HOLI_LINUX_WORKER === '1' ? join(tmpdir(), 'cancel') : null
+    const poll =
+      cancellationPath &&
+      setInterval(() => {
+        void access(cancellationPath).then(abort, (error) => {
+          if (error.code !== 'ENOENT') controller.abort(error)
+        })
+      }, 100)
+    runProductionAppAcceptance({
+      evidence,
+      signal: controller.signal,
+      scenario,
+      cancelWhenNativeReady,
+    })
       .then((receipt) => console.log(JSON.stringify(receipt, null, 2)))
       .catch((error) => {
         console.error(error.message)
         process.exitCode = 1
+      })
+      .finally(() => {
+        clearInterval(poll)
+        process.off('SIGINT', abort)
+        process.off('SIGTERM', abort)
       })
   }
 }

@@ -1,0 +1,605 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { copyFile, lstat, readFile, readlink, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { encodeScreencast } from './native-smoke-recording.mjs'
+import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
+import { listNativeCodex, listPtySession } from './production-codex-processes.mjs'
+
+const waitMs = 30_000
+const maxImageBytes = 4 * 1024 * 1024
+const normalize = (text) => text.replace(/\s+/gu, ' ').trim()
+
+function pointerTarget(query, point) {
+  const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
+    if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
+      return false
+    if (query.text && element.innerText.trim() !== query.text) return false
+    if (
+      query.title &&
+      ![...element.querySelectorAll('span')].some(
+        (span) => span.children.length === 0 && span.textContent === query.title,
+      )
+    )
+      return false
+    return true
+  })
+  if (matches.length !== 1) return null
+  const [target] = matches
+  const rect = target.getBoundingClientRect()
+  const { x, y } = point ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  return target.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+}
+
+async function waitUntil(ui, label, observe, deadline = performance.now() + waitMs) {
+  for (;;) {
+    const value = await ui.untilDeadline(observe, deadline, label)
+    if (value) return value
+    await ui.untilDeadline(() => ui.delay(100, deadline), deadline, label)
+  }
+}
+
+function observeAgent(remote) {
+  const seen = {
+    sessions: [],
+    terminals: [],
+    exits: [],
+    output: [],
+    sequence: 0,
+    bytes: 0,
+    overflow: false,
+  }
+  const remember = (values, id) => {
+    if (typeof id !== 'string' || values.includes(id)) return
+    if (values.length < 32) values.push(id)
+    else seen.overflow = true
+  }
+  const unsubscribe = window.holi.plugin.on('agent', (event) => {
+    if (event.remote !== remote) return
+    const { name, payload } = event
+    if (name === 'sessions' || name === 'terminals') {
+      for (const row of payload) remember(seen[name], row.id)
+    } else if (name === 'pty-exit') remember(seen.exits, payload.id)
+    else if (name === 'pty-data' && typeof payload.data === 'string') {
+      const bytes = payload.data.length
+      seen.output.push({
+        id: payload.id,
+        sequence: ++seen.sequence,
+        bytes,
+        marker: payload.data.includes('›'),
+      })
+      seen.bytes += bytes
+      if (seen.output.length > 512) seen.output.shift()
+    }
+  })
+  window.__productionCodexObservation = { seen, unsubscribe }
+}
+
+async function scopedLauncher(profile, remote, port) {
+  const dir = join(
+    await realpath(profile),
+    'vault-cli',
+    ...remote.split('/').map((part) => Buffer.from(part).toString('hex')),
+  )
+  const entry = join(dir, 'bin', 'holi')
+  const descriptor = join(dir, 'cli-endpoint.json')
+  for (const path of [entry, descriptor]) {
+    const info = await lstat(path)
+    assert(
+      info.isFile() && info.uid === process.getuid() && (await realpath(path)) === path,
+      'Production CLI path must be an owned file',
+    )
+  }
+  assert((await lstat(entry)).mode & 0o100, 'Production CLI is not executable')
+  assert.equal(
+    (await lstat(descriptor)).mode & 0o777,
+    0o600,
+    'Production CLI descriptor is not private',
+  )
+  const binding = JSON.parse(await readFile(descriptor, 'utf8'))
+  assert(
+    binding.host === '127.0.0.1' && binding.port === port && /^[0-9a-f]{32}$/.test(binding.token),
+    'Production CLI does not have the expected scoped bridge descriptor',
+  )
+  return { entry, descriptor, port }
+}
+
+export async function runProductionCodexScenario({
+  page,
+  inspector,
+  profile,
+  codex,
+  bridgePort,
+  policyExecutable,
+  evidence,
+  signal,
+  root,
+  run,
+  result,
+  onNativeReady,
+}) {
+  const ui = createMdxSmokeUi(signal)
+  const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+  assert(alpha, 'Codex scenario requires the alpha vault')
+  const evaluate = (expression) => page.evaluate(expression)
+  const read = (expression, label) =>
+    ui.untilDeadline(() => evaluate(expression), performance.now() + waitMs, label)
+  const wait = (label, observe) => waitUntil(ui, label, observe)
+  const click = async (label, query, beforePress) => {
+    const deadline = performance.now() + waitMs
+    const probe = (point = null) =>
+      evaluate(`(${pointerTarget})(${JSON.stringify(query)},${JSON.stringify(point)})`)
+    for (;;) {
+      const point = await ui.waitFor(() => probe(), label, { deadline })
+      try {
+        await ui.clickPointerAt(
+          {
+            call: (method, params) => {
+              if (params.type === 'mousePressed') beforePress?.()
+              return page.call(method, params)
+            },
+          },
+          point,
+          probe,
+          deadline,
+        )
+        return
+      } catch (error) {
+        if (error.code !== 'NATIVE_TARGET_MOVED') throw error
+      }
+    }
+  }
+  const cap = async (verb, params) => {
+    const response = await evaluate(
+      `window.holi.trpc(${JSON.stringify({
+        path: 'cap.run',
+        type: 'mutation',
+        input: {
+          remote: alpha.remote,
+          name: `agent.${verb}`,
+          paramsJson: params && JSON.stringify(params),
+        },
+      })})`,
+    )
+    if (!response?.ok) throw new Error(`agent.${verb}: ${response?.message ?? 'no reply'}`)
+    return response.data
+  }
+  const openInbox = async () => {
+    await click('Inbox sidebar control', {
+      selector:
+        '[data-agents-sidebar] section[aria-label="Sessions"] button:is([aria-label="Inbox"], [aria-label^="Inbox,"])',
+    })
+    await wait('production Inbox view', () =>
+      evaluate(`!!document.querySelector('[data-agents-main="inbox"]')?.checkVisibility()`),
+    )
+  }
+  const observed = () => evaluate('window.__productionCodexObservation.seen')
+  const processes = (binding = true) => listNativeCodex(codex.executable, { binding })
+  const frames = []
+  let frameBytes = 0
+  const startedAt = performance.now()
+  const capture = async (stage) => {
+    await ui.settledPaint(page)
+    const { data } = await ui.untilDeadline(
+      () => page.call('Page.captureScreenshot', { format: 'png', fromSurface: true }),
+      performance.now() + waitMs,
+      stage,
+    )
+    assert(
+      typeof data === 'string' && data.length <= 4 * Math.ceil(maxImageBytes / 3),
+      'Screenshot exceeds limit',
+    )
+    const image = Buffer.from(data, 'base64')
+    assert(image.length > 24 && image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+    assert(image.length <= maxImageBytes && frameBytes + image.length <= 24 * 1024 * 1024)
+    frameBytes += image.length
+    const filename = `codex-${stage}.png`
+    await writeFile(join(evidence, filename), image, { flag: 'wx' })
+    const timestamp = (performance.now() - startedAt) / 1000
+    frames.push({ image, timestamp })
+    result.capture.frames.push({ stage, filename, timestamp })
+  }
+  let sessionId
+  let terminalId
+  let nativeIdentity
+  let launchRequested = false
+  let subscribed = false
+  let primaryError
+  const findSession = (sessions) =>
+    sessions.find((session) => session.provider === 'codex' && !session.closed)
+  const findTerminal = (terminals) =>
+    terminals.find((terminal) => terminal.launchedFor === sessionId)
+  const ensureSameNative = async () => {
+    assert.deepEqual(
+      await processes(),
+      [nativeIdentity],
+      'Expected the same sole Codex executable, PID, start time, and PTY',
+    )
+    const sessions = await cap('sessions')
+    assert.deepEqual(
+      sessions.map(({ id }) => id),
+      [sessionId],
+      'Another production agent session was started',
+    )
+    const terminals = await cap('terminals')
+    assert.deepEqual(
+      terminals.map(({ id, launchedFor }) => ({ id, launchedFor })),
+      [{ id: terminalId, launchedFor: sessionId }],
+    )
+    const events = await observed()
+    assert(!events.overflow)
+    assert.deepEqual(events.sessions, [sessionId], 'Unexpected production session events')
+    assert.deepEqual(events.terminals, [terminalId], 'Unexpected production terminal events')
+    assert.deepEqual(events.exits, [], 'Production PTY exited before cleanup')
+  }
+  const stop = async () => {
+    const cleanup = createMdxSmokeUi(AbortSignal.timeout(waitMs))
+    const deadline = performance.now() + waitMs
+    const bounded = (fn, label) => cleanup.untilDeadline(fn, deadline, label)
+    const pending = await waitUntil(
+      cleanup,
+      'production session and terminal for stop',
+      async () => {
+        const sessions = await cap('sessions')
+        const live = findSession(sessions)
+        if (!live)
+          return sessionId && terminalId && (await observed()).exits.includes(terminalId)
+            ? { stopped: true }
+            : null
+        sessionId ??= live.id
+        const terminal = findTerminal(await cap('terminals'))
+        if (!terminal) return null
+        terminalId ??= terminal.id
+        return { stopped: false }
+      },
+      deadline,
+    )
+    if (!pending.stopped) {
+      nativeIdentity ??= (await bounded(processes, 'native process identity before stop')).find(
+        ({ HOLI_AGENT_SESSION }) => HOLI_AGENT_SESSION === sessionId,
+      )
+      const stopped = await bounded(
+        () => cap('stop', { id: sessionId }),
+        'production agent.stop drainage',
+      )
+      assert(stopped?.ok, `Production stop refused: ${stopped?.message ?? 'unknown reason'}`)
+    }
+    const drained = await waitUntil(
+      cleanup,
+      'production PTY exit, retired session and terminal, and native process drainage',
+      async () => {
+        const event = (await observed()).exits.includes(terminalId)
+        const sessions = await cap('sessions')
+        const terminals = await cap('terminals')
+        const native = await processes(false)
+        const ptyMembers = nativeIdentity ? await listPtySession(nativeIdentity.sid) : null
+        return event &&
+          sessions.length === 0 &&
+          terminals.length === 0 &&
+          native.length === 0 &&
+          (!ptyMembers || ptyMembers.length === 0)
+          ? {
+              ptyExit: terminalId,
+              stoppedByCapability: !pending.stopped,
+              sessions,
+              terminals,
+              native,
+              ptyMembers,
+            }
+          : null
+      },
+      deadline,
+    )
+    Object.assign(result.cleanup, drained, {
+      confirmed: true,
+      sessionId,
+      terminalId,
+      nativeIdentity,
+    })
+  }
+  Object.assign(result, {
+    provider: 'codex',
+    source: codex.provenance,
+    endpoint: codex.endpoint,
+    remote: alpha.remote,
+    capture: { frames: [], video: null },
+    cleanup: { confirmed: false, launchRequested: false },
+  })
+  try {
+    await page.call('Page.enable')
+    await page.call('Page.bringToFront')
+    await wait('focused production alpha vault', () =>
+      evaluate(
+        `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
+      ),
+    )
+    const inspect = await inspector.evaluate(
+      `({pid:process.pid,versions:process.versions,execPath:process.execPath,appPath:require('electron').app.getAppPath(),userData:require('electron').app.getPath('userData'),url:require('electron').BrowserWindow.getAllWindows()[0]?.webContents.getURL()})`,
+    )
+    assert.equal(
+      inspect.userData,
+      await realpath(profile.profile),
+      'Production app did not use the owned profile',
+    )
+    result.application = { ...inspect, terminalRenderer: 'xterm DOM (WebGL disabled)' }
+    await openInbox()
+    const providers = await cap('providers')
+    assert.deepEqual(
+      providers.filter(({ installed }) => installed).map(({ id }) => id),
+      ['codex'],
+    )
+    assert(
+      providers.some(({ id, installed }) => id === 'claude' && !installed) &&
+        providers.some(({ id, installed }) => id === 'pi' && !installed),
+    )
+    result.providers = providers.map(({ id, installed }) => ({ id, installed }))
+    assert.deepEqual(await cap('sessions'), [], 'Expected an empty production session list')
+    assert.deepEqual(await cap('terminals'), [], 'Expected an empty production terminal list')
+    assert.deepEqual(await processes(false), [], 'Native Codex was running before UI input')
+    subscribed = true
+    await read(
+      `(${observeAgent})(${JSON.stringify(alpha.remote)})`,
+      'production agent event observer',
+    )
+    await click(
+      'default agent session launcher',
+      { selector: '[data-agents-main="inbox"] button', text: 'New session' },
+      () => {
+        launchRequested = true
+        result.cleanup.launchRequested = true
+      },
+    )
+    const session = await wait('ordinary Codex session', async () =>
+      findSession(await cap('sessions')),
+    )
+    sessionId = session.id
+    assert.match(sessionId, /^p[0-9a-f]{12}$/)
+    const terminal = await wait('Codex terminal linked by launchedFor', async () =>
+      findTerminal(await cap('terminals')),
+    )
+    terminalId = terminal.id
+    const tabKey = `holi:session:agent:session:${sessionId}`
+    const tab = `[data-tab-key="${tabKey}"]`
+    const pane = `[data-pane="${tabKey}"]`
+    const surface = `${pane} [data-session-terminal=${JSON.stringify(terminalId)}]`
+    const countTabs = () => evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length`)
+    const focused = () =>
+      evaluate(`(() => {
+      const e = document.querySelector(${JSON.stringify(surface)});
+      return document.hasFocus() && e?.checkVisibility() && e.contains(document.activeElement) && document.activeElement.matches('.xterm-helper-textarea');
+    })()`)
+    const prompt = async (selection) => {
+      if (!(await focused())) return null
+      const rows = await evaluate(
+        `[...document.querySelectorAll(${JSON.stringify(`${surface} .xterm-rows > div`)})].map(row => row.textContent)`,
+      )
+      const text = normalize(rows.join(' '))
+      const trust = rows.map(normalize).find((row) => /^(?:› )?1\. Trust and continue$/.test(row))
+      const quit = rows.map(normalize).find((row) => /^(?:› )?2\. Quit$/.test(row))
+      if (!text.includes('Trust this folder?') || !trust || !quit) return null
+      if (
+        trust.startsWith('›') !== (selection === 'trust') ||
+        quit.startsWith('›') !== (selection === 'quit')
+      )
+        return null
+      return { prompt: 'Trust this folder?', trust, quit, selected: selection }
+    }
+    const canonical = async (label) => {
+      const start = await wait(label, () => prompt('trust'))
+      assert.equal(await countTabs(), 1, 'Expected exactly one canonical session tab')
+      return start
+    }
+    const trust = await canonical('visible native folder-trust prompt with focused xterm')
+    nativeIdentity = await wait('pinned native Codex process', async () =>
+      (await processes()).find(({ HOLI_AGENT_SESSION }) => HOLI_AGENT_SESSION === sessionId),
+    )
+    assert.equal(nativeIdentity.executable, codex.executable)
+    assert.equal(nativeIdentity.cwd, await realpath(alpha.clone))
+    assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)
+    assert.equal(nativeIdentity.CODEX_HOME, codex.config)
+    assert.equal(nativeIdentity.ppid, inspect.pid)
+    assert.equal(nativeIdentity.group, nativeIdentity.pid)
+    assert.equal(nativeIdentity.sid, nativeIdentity.pid)
+    assert(nativeIdentity.tty && /^\/dev\/pts\/\d+$/.test(nativeIdentity.stdin))
+    assert.equal(nativeIdentity.networkNamespace, await readlink('/proc/self/ns/net'))
+    await wait('public session and terminal events', async () => {
+      const events = await observed()
+      return events.sessions.includes(sessionId) && events.terminals.includes(terminalId)
+    })
+    await ensureSameNative()
+    Object.assign(result, {
+      sessionId,
+      terminalId,
+      nativeIdentity,
+      trust,
+      canonicalTabs: { initial: 1 },
+    })
+    await capture('trust-prompt')
+    await onNativeReady?.({ sessionId, terminalId, nativeIdentity })
+    signal.throwIfAborted()
+
+    const launcher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
+    result.cli = launcher
+    const title = `Codex acceptance ${randomUUID()}`
+    const notify = async (name, line, session) => {
+      const output = await run(
+        policyExecutable,
+        [String(bridgePort), launcher.entry, 'agent', 'notify', name, line, '--session', session],
+        {
+          cwd: alpha.clone,
+          env: profile.env,
+          signal,
+          timeoutMs: 10000,
+          label: 'owned vault CLI notice',
+        },
+      )
+      return output.stdout.trim()
+    }
+    const notice = async (name, session) => {
+      const entry = await wait('notice stored in production Inbox', async () => {
+        const { entries } = await cap('inbox')
+        const matches = entries.filter((row) => row.title === name)
+        return matches.length === 1 && matches[0].session === session ? matches[0] : null
+      })
+      return { selector: `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`, title: name }
+    }
+    const first = await notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
+    assert.match(first, /^(notified|added to the inbox)$/)
+    const repeat = await notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
+    assert.equal(repeat, 'already in the inbox, not repeated')
+    const row = await notice(title, sessionId)
+    await openInbox()
+    await wait('one exact rendered notice row', () =>
+      evaluate(`(() => {
+      const rows = [...document.querySelectorAll('li[data-inbox-entry]')].filter(e => e.checkVisibility() && [...e.querySelectorAll('button span')].some(s => s.children.length === 0 && s.textContent === ${JSON.stringify(title)}));
+      return rows.length === 1 && [...rows[0].children].some(button => button.matches(${JSON.stringify(row.selector)}));
+    })()`),
+    )
+    await capture('inbox-notice')
+    await click('exact production Inbox notice', row)
+    await canonical('Inbox lands at the original session and focuses its terminal')
+    await ensureSameNative()
+    result.canonicalTabs.opened = 1
+    await capture('inbox-opened-terminal')
+    await click('close only the canonical session tab', {
+      selector: `${tab} button[aria-label^="Close "]`,
+    })
+    await wait(
+      'canonical tab and SessionTerminal unmounted',
+      async () =>
+        (await countTabs()) === 0 &&
+        !(await evaluate(`document.querySelector(${JSON.stringify(surface)}) !== null`)),
+    )
+    await ensureSameNative()
+    result.canonicalTabs.closed = 0
+    await openInbox()
+    await capture('view-closed')
+    await click('same Inbox notice after closing the view', row)
+    const before = await canonical('same native prompt and focus after reopening the canonical tab')
+    await ensureSameNative()
+    result.canonicalTabs.reopened = 1
+    await capture('reopened-terminal')
+    const outputBefore = (await observed()).sequence
+    assert(await focused(), 'xterm lost input focus before the native key')
+    for (const type of ['rawKeyDown', 'keyUp'])
+      await ui.untilDeadline(
+        () =>
+          page.call('Input.dispatchKeyEvent', {
+            type,
+            key: 'ArrowDown',
+            code: 'ArrowDown',
+            windowsVirtualKeyCode: 40,
+          }),
+        performance.now() + waitMs,
+        'native ArrowDown',
+      )
+    const after = await wait('native redraw highlighting Quit without confirmation', () =>
+      prompt('quit'),
+    )
+    const redraw = await wait(
+      'PTY data of the same terminal carrying the new selection marker',
+      async () =>
+        (await observed()).output.find(
+          ({ id, sequence, marker }) => id === terminalId && sequence > outputBefore && marker,
+        ),
+    )
+    result.selection = { key: 'ArrowDown', before, after, redraw }
+    await ensureSameNative()
+    await capture('quit-highlighted')
+
+    const unavailableTitle = `Unavailable ${title}`
+    const unavailableId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
+    assert.match(
+      await notify(unavailableTitle, 'Unavailable target', unavailableId),
+      /^(notified|added to the inbox)$/,
+    )
+    const unavailable = await notice(unavailableTitle, unavailableId)
+    await openInbox()
+    await click('exact unavailable-session notice', unavailable)
+    const refusal = await wait('visible unavailable session refusal', () =>
+      evaluate(
+        `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+      ),
+    )
+    await ensureSameNative()
+    assert.equal(await countTabs(), 1)
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('[data-tab-key="holi:session:agent:session:${unavailableId}"]').length`,
+      ),
+      0,
+    )
+    result.unavailable = { sessionId: unavailableId, refusal }
+    result.notice = { title, sessionId, first, repeat }
+    await capture('unavailable-refused')
+  } catch (error) {
+    primaryError = error
+  } finally {
+    const errors = []
+    try {
+      if (launchRequested) await stop()
+      else result.cleanup.confirmed = (await processes(false)).length === 0
+    } catch (error) {
+      result.cleanup.error = error.message
+      errors.push(error)
+    }
+    try {
+      if (subscribed)
+        await evaluate(`(() => {
+        if (window.__productionCodexObservation) window.__productionCodexObservation.unsubscribe();
+        delete window.__productionCodexObservation;
+      })()`)
+    } catch (error) {
+      errors.push(error)
+    }
+    result.generationRequests = codex.requests.filter(({ method, path }) =>
+      /generate|responses|chat\/completions/i.test(`${method} ${path}`),
+    )
+    if (codex.requestLogOverflow) errors.push(new Error('Synthetic Codex request log overflowed'))
+    if (result.generationRequests.length > 0)
+      errors.push(new Error('Codex attempted a generation request'))
+    if (errors.length)
+      throw new AggregateError(
+        [...(primaryError ? [primaryError] : []), ...errors],
+        errors.map(({ message }) => message).join('; '),
+      )
+  }
+  if (primaryError) throw primaryError
+  const filename = 'codex-native.webm'
+  try {
+    await encodeScreencast(frames, {
+      root,
+      evidence: root,
+      filename,
+      run: (command, args) =>
+        run(
+          command,
+          [
+            '-nostdin',
+            '-loglevel',
+            'error',
+            ...args.slice(0, -1).map((arg) => (arg === '-fps_mode' ? '-vsync' : arg)),
+            '-fs',
+            String(16 * 1024 * 1024 + 1),
+            args.at(-1),
+          ],
+          {
+            cwd: root,
+            env: profile.env,
+            timeoutMs: waitMs,
+            signal,
+            label: 'encode Codex native frames',
+          },
+        ),
+    })
+    const { size } = await lstat(join(root, filename))
+    assert(size > 0 && size <= 16 * 1024 * 1024, 'Invalid Codex WebM size')
+    await copyFile(join(root, filename), join(evidence, filename), constants.COPYFILE_EXCL)
+    result.capture.video = filename
+  } catch (error) {
+    signal.throwIfAborted()
+    result.capture.video = null
+    result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
+  }
+}

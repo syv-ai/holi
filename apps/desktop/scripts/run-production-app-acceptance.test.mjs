@@ -16,8 +16,16 @@ async function temporaryRoot() {
   return root
 }
 
-test('rejects invalid evidence arguments before filesystem changes', async () => {
+test('rejects invalid acceptance arguments before filesystem changes', async () => {
   await assert.rejects(runProductionAppAcceptance({ evidence: 'relative/path' }), /absolute/)
+  await assert.rejects(
+    runProductionAppAcceptance({ evidence: '/tmp/not-created', cancelWhenNativeReady: true }),
+    /live native cancellation requires the Codex inbox scenario/,
+  )
+  await assert.rejects(
+    runProductionAppAcceptance({ evidence: '/tmp/not-created', scenario: 'unknown' }),
+    /unknown production scenario/,
+  )
 })
 
 test('refuses existing evidence directories without changing their files', async () => {
