@@ -95,6 +95,11 @@ for, and what got done and decided. The conversation is fenced as untrusted text
 other tools, as triage. A run that answers nothing shows as the source failing, and what was read
 before stands.
 
+The step and the waits are the conversation's own work only. A conversation that reads a meeting,
+sums up what a customer owes or builds the tool that tracks such things talks about other work,
+which its own source already lists: the reader takes none of it, so the same wait does not show
+twice, once from where it came and once from the conversation that mentioned it.
+
 A reading lands on the board as one piece of work on one branch is one item: on the item its branch
 already is (a pull request first, then a Dash task, then the branch), whose reason becomes "Next:
 <step>" and which, when the step is mine, is my work stopped (tier 4 of Ranking); its version

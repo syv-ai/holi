@@ -252,6 +252,8 @@ For each, say:
 
 Judge from the end: the agent's last answer usually says what is left and for whom. The next step is the one that moves the work towards done, never housekeeping the agent mentions in passing (pulling a branch locally, restarting a server, tidying up); when what is left waits on somebody, the person's step is often to ask or chase them. An agent that hands something back (it is running and needs testing, it asks a question, it asks whether to go on, it lists what the person must do) puts the next step with the person. Write in the conversation's language. Keep what was known before unless the turns change it.
 
+The next step and "waiting" are this conversation's own work only: what the work it does waits on and what moves it on. A conversation often talks about other work: it reads a meeting, a mail or a list of tasks, builds or fixes the tool that tracks them, or sums up what a customer owes or asked for. Those are tracked where they come from, never here: list none of them as waiting, and take no next step from them. When the conversation builds a tool, its work is the tool ("Radar reads the whole minutes of a meeting"), not the things the tool handles (the customer's hardware choice). Drop anything known before that is not this work's own.
+
 Answer once for every conversation, with one command:
 
 holi radar progress '<json>'
