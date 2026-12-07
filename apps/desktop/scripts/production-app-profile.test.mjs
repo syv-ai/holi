@@ -29,7 +29,7 @@ async function fixture() {
 }
 
 test('creates two local managed clones and deterministic signed-in fixture data', async () => {
-  const { result, calls } = await fixture()
+  const { root, result, calls } = await fixture()
   assert.deepEqual(
     result.vaults.map(({ remote }) => remote),
     ['holi-production/alpha', 'holi-production/beta'],

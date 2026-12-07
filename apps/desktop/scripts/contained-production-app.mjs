@@ -16,15 +16,42 @@ function seatbeltProfile(ports) {
 }
 
 export async function launchContainedProductionApp(options) {
-  const { executable, appDir, fixtureEnv = {}, cwd = appDir, expectedEntry = join(appDir, 'out/main/index.js'), requestedBridgePort, rendererPort, signal, timeoutMs = 30_000, ownedProcesses = createOwnedProcesses({ signal }), evidence = async () => {}, connectInspector = connectUpgradeInspector } = options
+  const {
+    executable,
+    appDir,
+    fixtureEnv = {},
+    cwd = appDir,
+    expectedEntry = join(appDir, 'out/main/index.js'),
+    requestedBridgePort,
+    rendererPort,
+    signal,
+    timeoutMs = 30_000,
+    ownedProcesses = createOwnedProcesses({ signal }),
+    evidence = async () => {},
+    connectInspector = connectUpgradeInspector,
+  } = options
   const ports = [requestedBridgePort, rendererPort]
-  if (!executable || !appDir || ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535) || new Set(ports).size !== ports.length) throw new Error('invalid launch options')
+  if (
+    !executable ||
+    !appDir ||
+    ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535) ||
+    new Set(ports).size !== ports.length
+  )
+    throw new Error('invalid launch options')
   if (process.platform !== 'darwin') throw new Error('contained production launch requires macOS')
   const actualEntry = realpathSync(resolve(appDir, 'out/main/index.js'))
-  if (realpathSync(resolve(expectedEntry)) !== actualEntry) throw new Error('unexpected production entry')
+  if (realpathSync(resolve(expectedEntry)) !== actualEntry)
+    throw new Error('unexpected production entry')
   signal?.throwIfAborted()
   const reserved = new Set(ports)
-  const reserveUniquePort = async () => { let port; do { port = await reservePort() } while (reserved.has(port)); reserved.add(port); return port }
+  const reserveUniquePort = async () => {
+    let port
+    do {
+      port = await reservePort()
+    } while (reserved.has(port))
+    reserved.add(port)
+    return port
+  }
   const inspectorPort = await reserveUniquePort()
   const probePort = await reserveUniquePort()
   const excludedPort = await reserveUniquePort()
@@ -40,17 +67,59 @@ export async function launchContainedProductionApp(options) {
   const cleanupErrors = []
   try {
     const env = { ...fixtureEnv, HOLI_DEMO_BRIDGE_PORT: String(requestedBridgePort) }
-    app = ownedProcesses.start('/usr/bin/sandbox-exec', ['-p', profile.toString('utf8'), executable, `--inspect-brk=127.0.0.1:${inspectorPort}`, '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${rendererPort}`, appDir], { cwd, env })
+    app = ownedProcesses.start(
+      '/usr/bin/sandbox-exec',
+      [
+        '-p',
+        profile.toString('utf8'),
+        executable,
+        `--inspect-brk=127.0.0.1:${inspectorPort}`,
+        '--remote-debugging-address=127.0.0.1',
+        `--remote-debugging-port=${rendererPort}`,
+        appDir,
+      ],
+      { cwd, env },
+    )
     inspector = await connectInspector(app, { signal, timeoutMs })
-    if (realpathSync(fileURLToPath(inspector.frame.url)) !== actualEntry) throw new Error('paused inspector frame is not production entry')
-    const script = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs,10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
+    if (realpathSync(fileURLToPath(inspector.frame.url)) !== actualEntry)
+      throw new Error('paused inspector frame is not production entry')
+    const script = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)},${excludedPort}],{encoding:'utf8',timeout:${Math.min(timeoutMs, 10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0||r.stdout.length>32768)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
     const probe = await inspector.evaluate(script)
     const observations = await receipt.wait(timeoutMs, signal)
     const child = observations.find((item) => item.role === 'child')
     const grandchild = observations.find((item) => item.role === 'grandchild')
-    const validDenials = (item) => item?.length === 2 && item.every((denial) => !denial.allowed && ['EPERM', 'EACCES'].includes(denial.code) && (denial.host === '192.0.2.1' || denial.port === excludedPort))
-    if (!child || !grandchild || child.nonce !== nonce || grandchild.nonce !== nonce || grandchild.ppid !== child.pid || child.ppid !== app.child.pid || probe?.role !== 'child' || probe.pid !== child.pid || probe.ppid !== app.child.pid || !validDenials(child.denials) || !validDenials(grandchild.denials) || !validDenials(probe.denials) || probe.grandchild?.pid !== grandchild.pid) throw new Error('containment proof invalid')
-    const proof = { policy: profile.toString('base64'), policyHash: profileHash, nonce, observations, process: { pid: app.child.pid, entry: actualEntry }, probe }
+    const validDenials = (item) =>
+      item?.length === 2 &&
+      item.every(
+        (denial) =>
+          !denial.allowed &&
+          ['EPERM', 'EACCES'].includes(denial.code) &&
+          (denial.host === '192.0.2.1' || denial.port === excludedPort),
+      )
+    if (
+      !child ||
+      !grandchild ||
+      child.nonce !== nonce ||
+      grandchild.nonce !== nonce ||
+      grandchild.ppid !== child.pid ||
+      child.ppid !== app.child.pid ||
+      probe?.role !== 'child' ||
+      probe.pid !== child.pid ||
+      probe.ppid !== app.child.pid ||
+      !validDenials(child.denials) ||
+      !validDenials(grandchild.denials) ||
+      !validDenials(probe.denials) ||
+      probe.grandchild?.pid !== grandchild.pid
+    )
+      throw new Error('containment proof invalid')
+    const proof = {
+      policy: profile.toString('base64'),
+      policyHash: profileHash,
+      nonce,
+      observations,
+      process: { pid: app.child.pid, entry: actualEntry },
+      probe,
+    }
     await evidence(proof)
     signal?.throwIfAborted()
     await inspector.resume()
@@ -61,21 +130,36 @@ export async function launchContainedProductionApp(options) {
   } finally {
     await receipt.close().catch((error) => cleanupErrors.push(error))
     if (!resumed && app) {
-      try { await ownedProcesses.stop(app) } catch (error) { cleanupErrors.push(error) }
+      try {
+        await ownedProcesses.stop(app)
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
     }
     if (!resumed && inspector && (!app || !cleanupErrors.length)) {
-      try { await inspector.close() } catch (error) { cleanupErrors.push(error) }
+      try {
+        await inspector.close()
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
     }
   }
-  if (failure) { if (cleanupErrors.length) failure.cleanupErrors = cleanupErrors; throw failure }
+  if (failure) {
+    if (cleanupErrors.length) failure.cleanupErrors = cleanupErrors
+    throw failure
+  }
   throw Object.assign(new Error('contained launch failed'), { cleanupErrors })
 }
 
 async function reservePort() {
   const server = createServer()
-  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject))
+  await new Promise((resolve, reject) =>
+    server.listen(0, '127.0.0.1', resolve).once('error', reject),
+  )
   const { port } = server.address()
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+  await new Promise((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  )
   return port
 }
 
@@ -87,32 +171,59 @@ function createReceiptServer(port, nonce) {
     sockets.add(socket)
     socket.on('close', () => sockets.delete(socket))
     let body = ''
-    socket.on('data', (chunk) => { body += chunk.toString(); if (body.length > 2048) socket.destroy() })
+    socket.on('data', (chunk) => {
+      body += chunk.toString()
+      if (body.length > 2048) socket.destroy()
+    })
     socket.on('end', () => {
       try {
         const receipt = JSON.parse(body)
-        if (receipt.nonce === nonce && Number.isInteger(receipt.pid) && Number.isInteger(receipt.ppid) && receipts.length < 2) {
+        if (
+          receipt.nonce === nonce &&
+          Number.isInteger(receipt.pid) &&
+          Number.isInteger(receipt.ppid) &&
+          receipts.length < 2
+        ) {
           receipts.push(receipt)
           socket.end(JSON.stringify({ nonce, role: receipt.role, pid: receipt.pid }))
           resolveWait?.(receipts)
         }
-      } catch { socket.destroy() }
+      } catch {
+        socket.destroy()
+      }
     })
   })
-  const listening = new Promise((resolve, reject) => server.listen(port, '127.0.0.1', resolve).once('error', reject))
+  const listening = new Promise((resolve, reject) =>
+    server.listen(port, '127.0.0.1', resolve).once('error', reject),
+  )
   return {
     listening,
     wait(timeoutMs, signal) {
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => finish(reject, new Error('containment probe timed out')), timeoutMs)
-        const finish = (fn, value) => { clearTimeout(timer); signal?.removeEventListener('abort', abort); resolveWait = null; fn(value) }
+        const timer = setTimeout(
+          () => finish(reject, new Error('containment probe timed out')),
+          timeoutMs,
+        )
+        const finish = (fn, value) => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', abort)
+          resolveWait = null
+          fn(value)
+        }
         const abort = () => finish(reject, new Error('containment probe aborted'))
-        resolveWait = (value) => { if (value.length >= 2) finish(resolve, value) }
+        resolveWait = (value) => {
+          if (value.length >= 2) finish(resolve, value)
+        }
         if (receipts.length >= 2) finish(resolve, receipts)
         else if (signal?.aborted) abort()
         else signal?.addEventListener('abort', abort, { once: true })
       })
     },
-    close() { for (const socket of sockets) socket.destroy(); return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) },
+    close() {
+      for (const socket of sockets) socket.destroy()
+      return new Promise((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
+    },
   }
 }
