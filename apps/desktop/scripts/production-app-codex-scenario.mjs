@@ -46,6 +46,7 @@ function observeAgent(remote) {
     terminals: [],
     exits: [],
     output: [],
+    tail: '',
     sequence: 0,
     bytes: 0,
     overflow: false,
@@ -63,6 +64,7 @@ function observeAgent(remote) {
     } else if (name === 'pty-exit') remember(seen.exits, payload.id)
     else if (name === 'pty-data' && typeof payload.data === 'string') {
       const bytes = payload.data.length
+      seen.tail = (seen.tail + payload.data).slice(-65536)
       seen.output.push({
         id: payload.id,
         sequence: ++seen.sequence,
@@ -535,6 +537,19 @@ export async function runProductionCodexScenario({
     await capture('unavailable-refused')
   } catch (error) {
     primaryError = error
+    if (subscribed) {
+      try {
+        const diagnostics = createMdxSmokeUi(AbortSignal.timeout(5000))
+        const events = await diagnostics.untilDeadline(
+          observed,
+          performance.now() + 5000,
+          'bounded native failure output',
+        )
+        result.nativeFailureOutput = events.tail.replace(/\b[0-9a-f]{32}\b/giu, '<redacted>')
+      } catch (diagnosticsError) {
+        result.nativeFailureObservationError = diagnosticsError.message
+      }
+    }
   } finally {
     const errors = []
     try {
