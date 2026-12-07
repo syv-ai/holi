@@ -12,5 +12,9 @@ export function serializeDemoSession(viewer = DEMO_VIEWER) {
 }
 
 export function serializeDemoVaults(entries) {
-  return JSON.stringify(entries, null, 2)
+  return JSON.stringify(
+    [...entries].sort((a, b) => a.remote.localeCompare(b.remote)),
+    null,
+    2,
+  )
 }
