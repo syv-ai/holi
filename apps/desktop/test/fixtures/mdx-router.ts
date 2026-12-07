@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WebContents } from 'electron'
+import type { VaultSnapshot } from '@holi/shared'
 import { afterEach, vi } from 'vitest'
 import { createRouter } from '../../src/main/router'
 import type {
@@ -59,6 +60,9 @@ async function fixture(
     document?: WebContents
     executionHost?: MdxExecutionHost
     onResourceChange?: () => void
+    snapshot?: () => VaultSnapshot
+    showPath?: (remote: string, path: string, options?: { heading?: string }) => void
+    openExternal?: (url: string) => Promise<void>
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'holi-mdx-router-'))
@@ -96,7 +100,9 @@ async function fixture(
     const runtime = {
       remote,
       root,
-      snapshot: () => ({}) as never,
+      snapshot:
+        options.snapshot ??
+        (() => ({ docs: [], files: [], claimed: {} }) as unknown as VaultSnapshot),
       refresh: async () => {},
     } as unknown as ActiveVault
     runtimes.set(remote, runtime)
@@ -175,7 +181,8 @@ async function fixture(
     seed: async () => ({ written: [], merged: [], unchanged: [] }),
     plugins,
     prepareClone: async () => {},
-    openExternal: async () => {},
+    openExternal: options.openExternal ?? (async () => {}),
+    showPath: options.showPath,
     trashItem: async () => {},
     showItemInFolder: () => {},
   }).createCaller({})
@@ -229,7 +236,13 @@ export async function resourceRig(
     ...options
   }: Pick<
     NonNullable<Parameters<typeof fixture>[0]>,
-    'onResourceChange' | 'consent' | 'executionHost'
+    | 'onResourceChange'
+    | 'consent'
+    | 'executionHost'
+    | 'snapshot'
+    | 'showPath'
+    | 'openExternal'
+    | 'trust'
   > & {
     holdInspection?: (signal: AbortSignal) => Promise<void>
   } = {},
@@ -291,9 +304,9 @@ export async function resourceRig(
   return { ...fixture, mdx, acquire, contacts, routes }
 }
 
-export async function executionRig() {
+export async function executionRig(options: Parameters<typeof resourceRig>[1] = {}) {
   const { host: executionHost, ...native } = executionHostAdapter()
-  const app = await resourceRig(false, { executionHost })
+  const app = await resourceRig(false, { ...options, executionHost })
   let shutdown: Promise<void> | undefined
   cleanups.push(async () => {
     if (!shutdown) await executionHost.close()
@@ -362,6 +375,7 @@ function executionHostAdapter() {
     })
     const view = {
       graph: input.graph,
+      activateLink: (href: string) => input.activateLink?.(href) ?? Promise.resolve(null),
       get placement() {
         return actual
       },

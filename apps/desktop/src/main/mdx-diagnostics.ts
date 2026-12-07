@@ -113,6 +113,13 @@ export function createMdxDiagnostics(options: {
   createResourceOwner(isCurrent: () => Promise<boolean>): MdxResourceOwner
   retireResourceOwner(owner: MdxResourceOwner): void
   executionHost?: MdxExecutionHost
+  navigation?(
+    identity: Identity,
+    root: string,
+    sourcePath: string,
+    href: string,
+    live: () => boolean,
+  ): Promise<{ heading: string } | null>
   focused?(remote: string, reference: MdxExecutionRef): void
   inspect(
     owner: MdxResourceOwner,
@@ -480,6 +487,27 @@ export function createMdxDiagnostics(options: {
             options.focused?.(lease.identity.remote, reference)
         },
         placement,
+        activateLink: async (href) => {
+          const live = () =>
+            wanted() &&
+            execution.state.kind === 'ready' &&
+            valid() &&
+            lease.publication === published &&
+            lease.highGeneration === reference.generation &&
+            lease.highExecutionEpoch === reference.epoch &&
+            execution.revision === revision &&
+            execution.placement !== null
+          const revision = execution.revision
+          if (!live() || !options.navigation) return null
+          const result = await options.navigation(
+            lease.identity,
+            lease.root,
+            lease.path,
+            href,
+            live,
+          )
+          return live() && result ? { heading: result.heading, current: live } : null
+        },
       })
       execution.guest = guest
       const failed = () => {

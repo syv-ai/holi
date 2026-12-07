@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createMdxNavigationProbes } from './mdx-navigation-native-probes'
+import { scanVault } from '../src/main/vault/vault-store'
 import { exerciseRouterNativeRaces } from './mdx-router-native-races'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
@@ -35,7 +37,7 @@ const {
   HOLI_MDX_SMOKE_MODE: mode,
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
-const executionOnly = mode === 'execution' || mode === 'editor'
+const executionOnly = mode === 'execution' || mode === 'editor' || mode === 'navigation'
 const external = mode === 'external'
 assert(
   !external || (fixtureSha && /^[a-f0-9]{40}$/.test(fixtureSha)),
@@ -77,6 +79,10 @@ let adversaries: Awaited<ReturnType<typeof createGuestProbes>> | null = null
 const executionHost = executionOnly ? createMdxExecutionHost(() => win) : undefined
 const compiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
 const trustStore = createMdxTrustStore(join(profile, 'mdx-trust.json'))
+const navigation =
+  mode === 'navigation' && executionHost
+    ? createMdxNavigationProbes(executionHost, trustStore, () => win)
+    : null
 const consent = createMdxConsentStore(join(profile, 'mdx-consent.json'))
 // The store supports only the MDX dependency diagnostics purpose. Match the rest
 // of its scope here; the runner supplies the canonical isolated fixture root.
@@ -146,6 +152,8 @@ const invoke = (channel: string, handler: (input: unknown) => unknown) =>
         throw error
       })
   })
+
+if (navigation) invoke('smoke:navigation', (input) => navigation.probe(input))
 
 const observedNetwork = observeMdxNativeNetwork(fixtureSha ?? '')
 const stopObservingApprovals = consent.onSavedApproval((scope) => {
@@ -423,6 +431,7 @@ const cleanupFixture = () => {
   fixtureCleanup = (async () => {
     if (!executionOnly) mdxDocumentReady = () => false
     inspectionHold?.release.resolve()
+    navigation?.release()
     closeRouter()
     legacyScenarios.close()
     stopObservingApprovals()
@@ -586,12 +595,16 @@ app
         throw new Error('Fixture GitHub API is offline for this request')
       },
     })
+    let navigationSnapshot =
+      mode === 'navigation' ? await scanVault(vault, []) : emptyVaultSnapshot()
     const activeVault = {
       remote,
       root: vault,
       repo: { root: vault, log: async () => [] },
-      snapshot: async () => emptyVaultSnapshot(),
-      refresh: async () => {},
+      snapshot: () => navigationSnapshot,
+      refresh: async () => {
+        if (mode === 'navigation') navigationSnapshot = await scanVault(vault, [])
+      },
     } as unknown as ActiveVault
     const alternateRemote = 'fixture/isolated-mdx-b'
     const alternateRoot = join(dirname(vault), 'vault-b')
@@ -628,10 +641,11 @@ app
       registry,
       session: github,
       host,
-      mdxTrust: trustStore,
+      mdxTrust: navigation?.trustStore ?? trustStore,
       mdxConsent: observedConsent,
       mdxCompiler: observedCompiler,
-      mdxExecutionHost: executionHost,
+      mdxExecutionHost: navigation?.executionHost ?? executionHost,
+      showPath: navigation?.showPath,
       mdxApplicationReady: () => mdxDocumentReady(),
       onMdxDiagnosticsInvalidate: (invalidate) => {
         retireDocument = invalidate
@@ -656,9 +670,11 @@ app
       },
       vaultRoot: dirname(vault),
       seed: async () => ({ written: [], merged: [], unchanged: [] }),
-      openExternal: async () => {
-        throw new Error('Fixture external navigation is disabled')
-      },
+      openExternal:
+        navigation?.openExternal ??
+        (async () => {
+          throw new Error('Fixture external navigation is disabled')
+        }),
       trashItem: async () => {
         throw new Error('Fixture system trash is disabled')
       },
