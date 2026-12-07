@@ -1,75 +1,68 @@
 import { randomBytes, createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
+import { spawnSync } from 'node:child_process'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 
-const probeSource = `const net=require('node:net'); const {spawn}=require('node:child_process'); const nonce=process.argv[2]; const port=Number(process.argv[3]); const role=process.argv[4]; const socket=net.connect(port,'127.0.0.1',()=>socket.end(JSON.stringify({nonce,role,pid:process.pid,ppid:process.ppid}))); socket.on('error',e=>{process.stderr.write(e.code||e.message);process.exit(2)}); if(role==='child'){const c=spawn(process.execPath,['-e',process.argv[5],nonce,String(port),'grandchild'],{stdio:'ignore'});c.unref()}`
+const probeSource = `const net=require('node:net');const {spawn}=require('node:child_process');const nonce=process.argv[2],port=Number(process.argv[3]),role=process.argv[4],grand=process.argv[5];const timeout=1500;function attempt(host,p){return new Promise(resolve=>{const s=net.connect({host,port:p});const t=setTimeout(()=>{s.destroy();resolve({allowed:false,code:'TIMEOUT'})},timeout);s.once('connect',()=>{clearTimeout(t);s.destroy();resolve({allowed:true})});s.once('error',e=>{clearTimeout(t);resolve({allowed:false,code:e.code})})})}async function receipt(denials){return new Promise((resolve,reject)=>{const s=net.connect(port,'127.0.0.1',()=>s.end(JSON.stringify({nonce,role,pid:process.pid,ppid:process.ppid,denials})));s.setTimeout(timeout,()=>{s.destroy();reject(new Error('receipt timeout'))});s.once('error',reject);s.once('close',resolve)})}async function main(){const denials=await Promise.all([attempt('127.0.0.1',port+1),attempt('192.0.2.1',80)]);if(denials.some(x=>x.allowed||!['EPERM','EACCES'].includes(x.code)))throw Error(JSON.stringify(denials));await receipt(denials);if(role==='child'){ const r=spawnSync(process.execPath,['-e',grand,nonce,String(port),'grandchild',''],{encoding:'utf8',timeout:5000,maxBuffer:16384,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0)throw Error('grandchild failed')}process.stdout.write(JSON.stringify({role,pid:process.pid,ppid:process.ppid,denials}))}main().catch(e=>{process.stderr.write(String(e));process.exitCode=2})`
 
 function seatbeltProfile(ports) {
-  const loopback = ports.map((port) => `(remote tcp "localhost:${port}")`).join(' ')
-  return `(version 1)\n(deny default)\n(allow process*)\n(allow sysctl-read)\n(allow file-read*)\n(allow file-write* (subpath "/tmp"))\n(allow network-outbound (remote ip "127.0.0.1") ${loopback})\n(allow network-inbound (local ip "127.0.0.1"))\n`
+  const allowed = ports.map((port) => `(remote tcp "localhost:${port}")`).join(' ')
+  const inbound = ports.map((port) => `(local tcp "localhost:${port}")`).join(' ')
+  return `(version 1)\n(allow default)\n(deny network*)\n(allow network-outbound (remote unix-socket) ${allowed})\n(allow network-inbound ${inbound})\n`
 }
 
 export async function launchContainedProductionApp(options) {
-  const {
-    executable,
-    appDir,
-    fixtureEnv = {},
-    cwd = appDir,
-    expectedEntry = join(appDir, 'out/main/index.js'),
-    requestedBridgePort,
-    signal,
-    timeoutMs = 30_000,
-    ownedProcesses = createOwnedProcesses({ signal }),
-    evidence = async () => {},
-  } = options
+  const { executable, appDir, fixtureEnv = {}, cwd = appDir, expectedEntry = join(appDir, 'out/main/index.js'), requestedBridgePort, rendererPort, signal, timeoutMs = 30_000, ownedProcesses = createOwnedProcesses({ signal }), evidence = async () => {}, connectInspector = connectUpgradeInspector } = options
+  const ports = [requestedBridgePort, rendererPort]
+  if (!executable || !appDir || ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('invalid launch options')
   if (process.platform !== 'darwin') throw new Error('contained production launch requires macOS')
-  if (!executable || !appDir || !requestedBridgePort) throw new Error('missing launch options')
-  const actualEntry = resolve(appDir, 'out/main/index.js')
-  if (resolve(expectedEntry) !== actualEntry) throw new Error('unexpected production entry')
+  const actualEntry = realpathSync(resolve(appDir, 'out/main/index.js'))
+  if (realpathSync(resolve(expectedEntry)) !== actualEntry) throw new Error('unexpected production entry')
   signal?.throwIfAborted()
   const inspectorPort = await reservePort()
   const probePort = await reservePort()
-  const profile = Buffer.from(seatbeltProfile([inspectorPort, probePort, requestedBridgePort]))
+  const profile = Buffer.from(seatbeltProfile([inspectorPort, probePort, ...ports]))
   const profileHash = createHash('sha256').update(profile).digest('hex')
   const nonce = randomBytes(24).toString('hex')
   const receipt = createReceiptServer(probePort, nonce)
-  const app = ownedProcesses.start('/usr/bin/sandbox-exec', [
-    '-p', profile.toString('utf8'), executable,
-    `--inspect-brk=127.0.0.1:${inspectorPort}`,
-    appDir,
-  ], { cwd, env: fixtureEnv })
+  await receipt.listening
+  let app
   let inspector
   let resumed = false
+  let failure
   try {
-    inspector = await connectUpgradeInspector(app, { signal, timeoutMs })
-    const observation = await inspector.evaluate(`(() => {
-      const { spawn } = require('node:child_process');
-      const source = ${JSON.stringify(probeSource)};
-      const nonce = ${JSON.stringify(nonce)};
-      const port = ${probePort};
-      const run = (role, extra = []) => new Promise(resolve => {
-        const child = spawn(process.execPath, ['-e', source, nonce, String(port), role, ...extra], { stdio: ['ignore','ignore','pipe'] });
-        let error = ''; child.stderr.on('data', chunk => error += chunk);
-        child.on('close', code => resolve({ role, pid: child.pid, code, error }));
-      });
-      return Promise.all([run('child', [source]), run('grandchild')]);
-    })()`)
-    const receipts = await receipt.wait(timeoutMs, signal)
-    if (!Array.isArray(receipts) || receipts.length < 2 || !receipts.some((receipt) => receipt.role === 'child') || !receipts.some((receipt) => receipt.role === 'grandchild') || !observation?.every((result) => result.code === 0)) throw new Error('containment probe receipts missing')
-    const proof = { policy: profile.toString('base64'), policyHash: profileHash, nonce, observations: receipts, process: { pid: app.child.pid, entry: actualEntry }, probe: observation }
+    const env = { ...fixtureEnv, HOLI_DEMO_BRIDGE_PORT: String(requestedBridgePort) }
+    app = ownedProcesses.start('/usr/bin/sandbox-exec', ['-p', profile.toString('utf8'), executable, `--inspect-brk=127.0.0.1:${inspectorPort}`, '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${rendererPort}`, appDir], { cwd, env })
+    inspector = await connectInspector(app, { signal, timeoutMs })
+    if (realpathSync(inspector.frame.url) !== actualEntry) throw new Error('paused inspector frame is not production entry')
+    const script = `const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['-e',${JSON.stringify(probeSource)},${JSON.stringify(nonce)},${probePort},'child',${JSON.stringify(probeSource)}],{encoding:'utf8',timeout:${Math.min(timeoutMs,10000)},maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0)throw Error('probe subprocess failed');JSON.parse(r.stdout)`
+    const probe = await inspector.evaluate(script)
+    const observations = await receipt.wait(timeoutMs, signal)
+    const byRole = new Map(observations.map((item) => [item.role, item]))
+    const child = byRole.get('child')
+    const grandchild = byRole.get('grandchild')
+    if (!child || !grandchild || child.nonce !== nonce || grandchild.nonce !== nonce || grandchild.ppid !== child.pid || child.ppid !== app.child.pid || probe?.role !== 'child' || probe.pid !== child.pid || probe.ppid !== app.child.pid || [child, grandchild].some((item) => item.denials?.length !== 2 || item.denials.some((denial) => denial.allowed || !['EPERM', 'EACCES'].includes(denial.code))) || probe.denials?.some((item) => item.allowed || !['EPERM', 'EACCES'].includes(item.code))) throw new Error('containment proof invalid')
+    const proof = { policy: profile.toString('base64'), policyHash: profileHash, nonce, observations, process: { pid: app.child.pid, entry: actualEntry }, probe }
     await evidence(proof)
+    signal?.throwIfAborted()
     await inspector.resume()
     resumed = true
     return { app, inspector, policyHash: profileHash, proof, stop: () => ownedProcesses.stop(app) }
   } catch (error) {
-    await ownedProcesses.stop(app).catch(() => {})
-    throw error
+    failure = error
   } finally {
-    receipt.close()
-    if (!resumed) inspector?.close()
+    await receipt.close().catch((error) => { failure ??= error })
+    if (!resumed && app) {
+      try { await ownedProcesses.stop(app) } catch (error) { failure ??= error }
+    }
+    if (!resumed && inspector) {
+      try { await inspector.close() } catch (error) { failure ??= error }
+    }
   }
+  throw failure
 }
 
 async function reservePort() {
@@ -85,7 +78,7 @@ function createReceiptServer(port, nonce) {
   let resolveWait
   const server = createServer((socket) => {
     let body = ''
-    socket.on('data', (chunk) => { body += chunk.toString().slice(0, 2048) })
+    socket.on('data', (chunk) => { body += chunk.toString(); if (body.length > 2048) socket.destroy() })
     socket.on('end', () => {
       try {
         const receipt = JSON.parse(body)
@@ -96,17 +89,19 @@ function createReceiptServer(port, nonce) {
       } catch {}
     })
   })
-  server.listen(port, '127.0.0.1')
+  const listening = new Promise((resolve, reject) => server.listen(port, '127.0.0.1', resolve).once('error', reject))
   return {
+    listening,
     wait(timeoutMs, signal) {
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('containment probe timed out')), timeoutMs)
-        const abort = () => reject(new Error('containment probe aborted'))
-        resolveWait = (value) => { clearTimeout(timer); signal?.removeEventListener('abort', abort); resolve(value) }
+        const finish = (fn, value) => { clearTimeout(timer); signal?.removeEventListener('abort', abort); resolveWait = null; fn(value) }
+        const abort = () => finish(reject, new Error('containment probe aborted'))
+        resolveWait = (value) => { if (value.length >= 2) finish(resolve, value) }
         if (signal?.aborted) abort()
         else signal?.addEventListener('abort', abort, { once: true })
       })
     },
-    close() { server.close() },
+    close() { return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) },
   }
 }
