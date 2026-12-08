@@ -71,7 +71,6 @@ export function MailReader({
   addressActions,
 }: {
   mail: MailState
-  /** The inline reply or forward, at the foot of the thread it answers. */
   composer: ReactNode
   onCompose: () => void
   standaloneComposer?: ReactNode
@@ -168,6 +167,7 @@ export function MailReader({
             isCurrentGeneration={mail.isCurrentThreadGeneration}
           />
         ) : null}
+        {composer}
         {thread.messages.map((message, index) => (
           <MessageBlock
             key={message.id}
@@ -184,7 +184,6 @@ export function MailReader({
             attachmentActions={attachmentActions}
           />
         ))}
-        {composer}
       </div>
     </div>
   )
