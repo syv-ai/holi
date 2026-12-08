@@ -30,6 +30,8 @@ function compileHost(contract, name) {
       join(mobile, 'test', contract),
       ...[
         'HoliNativeGit',
+        'HoliGitCancellation',
+        'HoliManagedAcquisition',
         'HoliManagedIdentity',
         'HoliGitSnapshot',
         'HoliGitTree',
