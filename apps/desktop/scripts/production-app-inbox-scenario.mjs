@@ -120,6 +120,8 @@ export async function runProductionInboxScenario({
   run,
   result,
   onNativeReady,
+  desktop,
+  onBannerVisible,
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
@@ -535,6 +537,55 @@ export async function runProductionInboxScenario({
     await ensureSameNative()
     result.canonicalTabs.reopened = 1
     await capture('reopened-terminal')
+    if (desktop) {
+      await click('close canonical tab before native banner', {
+        selector: `${tab} button[aria-label^="Close "]`,
+      })
+      await wait(
+        'canonical view closed before native banner',
+        async () =>
+          (await countTabs()) === 0 &&
+          !(await evaluate(`document.querySelector(${JSON.stringify(surface)}) !== null`)),
+      )
+      const bannerTitle = `Banner ${randomUUID()}`
+      const bannerBody = 'Synthetic owned Codex notification'
+      result.banner = await desktop.interaction({
+        title: bannerTitle,
+        body: bannerBody,
+        appPid: inspect.pid,
+        publish: async () => {
+          assert.equal(
+            await evaluate('document.hasFocus()'),
+            false,
+            'Production app remains focused',
+          )
+          const sent = await notify(bannerTitle, bannerBody, sessionId)
+          assert.equal(sent, 'notified')
+          return sent
+        },
+        verifyOpened: async () => {
+          await canonical('native banner foregrounds and reopens the same terminal')
+          await ensureSameNative()
+        },
+        onVisible: async (visible) => {
+          result.banner = { ...visible, title: bannerTitle, body: bannerBody, clicked: false }
+          await onBannerVisible?.(result.banner)
+          signal.throwIfAborted()
+        },
+        signal,
+      })
+      await canonical('native banner foregrounds and reopens the same terminal')
+      await ensureSameNative()
+      result.banner.foreground = true
+      result.banner.canonicalTabs = await countTabs()
+      assert.equal(
+        await notify(bannerTitle, bannerBody, sessionId),
+        'already in the inbox, not repeated',
+      )
+      await desktop.verifyNoRepeat()
+      await capture('banner-opened-terminal')
+      await desktop.capture('banner-opened-desktop.png')
+    }
     const outputBefore = (await observed()).sequence
     assert(await focused(), 'xterm lost input focus before the native key')
     if (native.provider === 'pi') {
