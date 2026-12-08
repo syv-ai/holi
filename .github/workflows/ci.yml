@@ -50,12 +50,14 @@ jobs:
       - name: Stage private desktop tools without privilege elevation
         run: |
           TOOLS="$RUNNER_TEMP/holi-desktop-tools"
-          mkdir -p "$TOOLS/packages" "$TOOLS/root"
+          mkdir -p "$TOOLS/packages" "$TOOLS/root" "$TOOLS/lists/partial" "$TOOLS/cache/archives/partial" "$TOOLS/log"
+          APT_OPTIONS=(-o "Dir::State::lists=$TOOLS/lists" -o "Dir::Cache=$TOOLS/cache" -o "Dir::Log=$TOOLS/log")
+          apt-get "${APT_OPTIONS[@]}" update
           PACKAGES=(dbus-x11 dunst openbox xdotool xterm x11-utils ffmpeg)
-          PLAN=$(apt-get --simulate --no-install-recommends install "${PACKAGES[@]}")
+          PLAN=$(apt-get "${APT_OPTIONS[@]}" --simulate --no-install-recommends install "${PACKAGES[@]}")
           printf '%s\n' "$PLAN"
           mapfile -t DEPENDENCIES < <(printf '%s\n' "$PLAN" | awk '/^Inst / {print $2}')
-          apt-get download "${PACKAGES[@]}" "${DEPENDENCIES[@]}"
+          apt-get "${APT_OPTIONS[@]}" download "${PACKAGES[@]}" "${DEPENDENCIES[@]}"
           for package in ./*.deb; do
             dpkg-deb --extract "$package" "$TOOLS/root"
             mv "$package" "$TOOLS/packages/"
