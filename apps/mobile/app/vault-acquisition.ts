@@ -1,8 +1,18 @@
 import { isRemote, isValidWorkingCopyBranch } from '@holi/shared/mobile-path-safety'
 import type { VaultSelection } from './vault-selection-registry'
+import {
+  AcquisitionCancelled,
+  isAcquisitionCancelled,
+  throwIfAcquisitionCancelled,
+  type AcquisitionOptions,
+  type AcquisitionSignal,
+} from './working-copy'
 
 type Identity = { remote: string; branch: string; nativeId: string }
-type Copy = { reopen(): Promise<Identity>; acquire(): Promise<Identity> }
+type Copy = {
+  reopen(): Promise<Identity>
+  acquire(options?: AcquisitionOptions): Promise<Identity>
+}
 type Dependencies = {
   registry: {
     list(): VaultSelection[]
@@ -63,7 +73,8 @@ export function createVaultAcquisition(deps: Dependencies) {
   const safe = async <T>(operation: () => Promise<T>): Promise<T> => {
     try {
       return await operation()
-    } catch {
+    } catch (error) {
+      if (isAcquisitionCancelled(error)) throw new AcquisitionCancelled()
       throw publicFailure()
     }
   }
@@ -96,14 +107,19 @@ export function createVaultAcquisition(deps: Dependencies) {
         }),
       )
     },
-    acquire: (input: VaultSelection) => {
+    acquire: async (input: VaultSelection, options: AcquisitionOptions = {}) => {
       const snapshot = input && { remote: input.remote, branch: input.branch }
+      const signal: AcquisitionSignal | undefined = options.signal
+      throwIfAcquisitionCancelled(signal)
       return serialize(() =>
         safe(async () => {
+          throwIfAcquisitionCancelled(signal)
           const selection = canonicalize(validate(snapshot))
           const token = deps.credential()
           if (typeof token !== 'string' || !token.trim()) throw publicFailure()
-          binding(await copyFor(selection, token).acquire(), selection)
+          const identity = await copyFor(selection, token).acquire({ signal })
+          binding(identity, selection)
+          throwIfAcquisitionCancelled(signal)
           deps.registry.activate(selection)
           return selection
         }),
