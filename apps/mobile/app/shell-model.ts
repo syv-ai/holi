@@ -201,7 +201,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
 }
 
-export function safeVerificationUrl(value: string) {
+function safeVerificationUrl(value: string) {
   try {
     const url = new URL(value)
     return (

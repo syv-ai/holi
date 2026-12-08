@@ -12,7 +12,7 @@ import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
 
-export async function runShellSimulator() {
+async function runShellSimulator() {
   assert.equal(process.platform, 'darwin', 'Shell acceptance requires macOS and Xcode')
   const runId = randomUUID()
   const repository = await realpath(
