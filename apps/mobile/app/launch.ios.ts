@@ -1,6 +1,8 @@
 export type MobileLaunchMode = 'production' | 'compatibility' | 'fixture'
 
-export function selectMobileLaunch(env: Record<string, string | undefined>): MobileLaunchMode {
+export function selectMobileLaunch(
+  env: Record<string, string | null | undefined>,
+): MobileLaunchMode {
   if (env.HOLI_MOBILE_LAUNCH === 'compatibility') return 'compatibility'
   if (env.HOLI_MOBILE_LAUNCH === 'shell-fixture') {
     if (
@@ -11,7 +13,11 @@ export function selectMobileLaunch(env: Record<string, string | undefined>): Mob
       throw new Error('Invalid shell fixture launch configuration')
     return 'fixture'
   }
-  if (env.HOLI_MOBILE_LAUNCH !== undefined && env.HOLI_MOBILE_LAUNCH !== '')
+  if (
+    env.HOLI_MOBILE_LAUNCH !== undefined &&
+    env.HOLI_MOBILE_LAUNCH !== null &&
+    env.HOLI_MOBILE_LAUNCH !== ''
+  )
     throw new Error('Unsupported mobile launch mode')
   return 'production'
 }
