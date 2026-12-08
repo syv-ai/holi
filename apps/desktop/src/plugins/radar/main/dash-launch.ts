@@ -13,7 +13,8 @@
  */
 import { briefOf } from '../shared/brief'
 import type { Item } from '../shared/rank'
-import type { RunDashctl } from './collectors/dash'
+import type { DashState } from '../shared/signal'
+import { isTask, type RunDashctl } from './collectors/dash'
 import { githubRepo } from './collectors/sessions'
 
 export interface DashLaunchDeps {
@@ -27,6 +28,15 @@ export interface DashLaunchDeps {
 export interface DashProjectChoice {
   id: string
   name: string
+}
+
+/** A task Dash has open, as the person picks it to send an item to. */
+export interface DashTaskChoice {
+  id: string
+  name: string
+  /** Its Dash project's name, when Dash says it. */
+  project?: string
+  state: DashState
 }
 
 /** Why Dash cannot take it, in words for the person. */
@@ -146,10 +156,49 @@ export function dashLauncher(deps: DashLaunchDeps) {
     return null
   }
 
+  /** The tasks Dash has open, those of the Dash project `first` first. */
+  async function listTasks(first: string | null = null): Promise<DashTaskChoice[]> {
+    const raw = json(await deps.run(['tasks', 'list']))
+    const projects = await listProjects()
+    const open = (Array.isArray(raw) ? raw : []).filter(isTask).filter((t) => !t.archived)
+    return [
+      ...open.filter((t) => t.projectId === first),
+      ...open.filter((t) => t.projectId !== first),
+    ].map((t) => {
+      const project = projects.find((p) => p.id === t.projectId)?.name
+      return {
+        id: t.id,
+        name: t.name,
+        ...(project === undefined ? {} : { project }),
+        state: t.state,
+      }
+    })
+  }
+
   return {
     /** Bring Dash forward on one of its tasks. */
     async open(taskId: string): Promise<void> {
       installed(await deps.run(['tasks', 'open', taskId]))
+    },
+
+    tasks: (): Promise<DashTaskChoice[]> => listTasks(),
+
+    /** Say `text` to a Dash task as its session's next turn, from Radar.
+     *  Sent once: Dash warns that a message sent twice is a turn taken
+     *  twice, so a failure is never retried here. */
+    async tell(taskId: string, text: string): Promise<void> {
+      installed(
+        await deps.run([
+          'tasks',
+          'message',
+          taskId,
+          '--text',
+          text,
+          '--from',
+          'Radar',
+          '--no-reply',
+        ]),
+      )
     },
 
     /** Archive a Dash task: the one behind a Dash item on Done, or an
@@ -167,17 +216,24 @@ export function dashLauncher(deps: DashLaunchDeps) {
     },
 
     /** Dash's projects to choose from for `item`, the one it belongs in
-     *  first (`suggested`). */
-    async choices(
-      item: Item,
-    ): Promise<{ projects: DashProjectChoice[]; suggested: string | null }> {
+     *  first (`suggested`), and the tasks already open that it could go to
+     *  instead, that project's first. */
+    async choices(item: Item): Promise<{
+      projects: DashProjectChoice[]
+      suggested: string | null
+      tasks: DashTaskChoice[]
+    }> {
       const projects = await listProjects()
       const suggested = await suggestFor(item, projects)
       const ordered = [
         ...projects.filter((p) => p.id === suggested),
         ...projects.filter((p) => p.id !== suggested).sort((a, b) => a.name.localeCompare(b.name)),
       ]
-      return { projects: ordered.map(({ id, name }) => ({ id, name })), suggested }
+      return {
+        projects: ordered.map(({ id, name }) => ({ id, name })),
+        suggested,
+        tasks: await listTasks(suggested),
+      }
     },
 
     /** Start or open the item's Dash task, and bring Dash forward on it: in

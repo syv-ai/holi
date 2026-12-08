@@ -153,9 +153,14 @@ beforeEach(() => {
   startAgent.mockReset()
   beginAgent.mockReset()
   messageAgent.mockReset()
-  // The chat's size and session are kept on this machine.
+  // The chat's size and session are kept on this machine. Folded unless a
+  // test opens it: open, it shows the next item a second time.
   localStorage.clear()
+  localStorage.setItem('holi:radar:chatSize', JSON.stringify('folded'))
 })
+
+/** The chat open, as it is on a machine that never folded it. */
+const openChat = () => localStorage.removeItem('holi:radar:chatSize')
 
 test('shows Now, Next and what waits on others, and counts Later', () => {
   render(
@@ -674,10 +679,9 @@ test('Closing work does not move the columns; Tidy up now ranks them again', asy
 })
 
 test('A Dash task starts only with the context the person gives, before the brief', async () => {
-  localStorage.clear()
   const p = payload({ now: [item('a', { title: 'Send the offer' })] })
   run
-    .mockResolvedValueOnce({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1' })
+    .mockResolvedValueOnce({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1', tasks: [] })
     .mockResolvedValueOnce({ taskId: 'd9', created: true })
   render(
     <Provider store={store(p, 'overview', 'priority')}>
@@ -708,7 +712,6 @@ test('A Dash task starts only with the context the person gives, before the brie
 })
 
 test('Sent to the Claude app, the prompt is written into a new chat there, and the choice is kept', async () => {
-  localStorage.clear()
   const p = payload({ now: [item('a', { title: 'Send the offer' })] })
   run.mockResolvedValue({ ok: true })
   const { unmount } = render(
@@ -738,7 +741,6 @@ test('Sent to the Claude app, the prompt is written into a new chat there, and t
 })
 
 test('Sent elsewhere, an item’s Dash task is closed once the new start has gone through, if the person keeps it ticked', async () => {
-  localStorage.clear()
   const p = payload({ now: [item('a', { dash: { task: 'd1', state: 'working' } })] })
   run.mockResolvedValue({ ok: true })
   render(
@@ -760,7 +762,6 @@ test('Sent elsewhere, an item’s Dash task is closed once the new start has gon
 })
 
 test('A conversation’s card opens Send on the conversation; sent elsewhere, it says the chat stays', async () => {
-  localStorage.clear()
   const chat = item('chats:s1', { signalId: 'chats:s1', source: 'chats', kind: 'conversation' })
   render(
     <Provider store={store(payload({ now: [chat] }), 'overview', 'priority')}>
@@ -852,9 +853,8 @@ test('An item moves to another project from its menu, not by dragging', async ()
 })
 
 test('Enlarging the start keeps what was written, and shows the whole prompt', async () => {
-  localStorage.clear()
   const p = payload({ now: [item('a', { title: 'Send the offer' })] })
-  run.mockResolvedValue({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1' })
+  run.mockResolvedValue({ projects: [{ id: 'p1', name: 'holi' }], suggested: 'p1', tasks: [] })
   render(
     <Provider store={store(p, 'overview', 'priority')}>
       <RadarView />
@@ -877,7 +877,6 @@ test('Enlarging the start keeps what was written, and shows the whole prompt', a
 })
 
 test('a case stands at the top of its column with where the ball is, and its items carry it', async () => {
-  localStorage.clear()
   const inCase = item('a', {
     project: 'Memoctopus',
     title: 'Login via Intra?',
@@ -1043,7 +1042,6 @@ test('shows a case as strands: what can move now, with what waits for it under i
 })
 
 test('a case starts minimized with its items folded in, and stays as it was left', async () => {
-  localStorage.clear()
   const inCase = item('a', { project: 'Memoctopus', title: 'Login via Intra?' })
   const kase = caseViews(
     [
@@ -1148,47 +1146,188 @@ test('⌘ with the scroll wheel zooms the board, and Reset zoom puts it back', a
   expect(screen.queryByRole('button', { name: /Reset zoom/ })).toBeNull()
 })
 
-test('Ask Radar starts the Radar chat on the right, set up to ask before it changes anything', async () => {
+test('Ask Radar is the field in the chat, and starts it set up to ask before it changes anything', async () => {
+  openChat()
   beginAgent.mockResolvedValue({ ok: true, session: 'r1' })
-  const s = store(payload({ now: [item('a')] }))
+  const s = store(payload())
   render(
     <Provider store={s}>
       <RadarView />
     </Provider>,
   )
-  expect(screen.getByRole('complementary', { name: 'Radar chat' })).toHaveTextContent(
-    'Ask Radar here',
-  )
+  const chat = screen.getByRole('complementary', { name: 'Radar chat' })
+  expect(chat).toHaveTextContent('Ask Radar here')
+  // The one field is the chat's own: none stands atop the Overview.
+  expect(screen.getAllByRole('textbox', { name: 'Ask Radar' })).toHaveLength(1)
   await userEvent.type(
-    screen.getByRole('textbox', { name: 'Ask Radar' }),
+    within(chat).getByRole('textbox', { name: 'Ask Radar' }),
     'what can I close?{Enter}',
   )
   expect(beginAgent).toHaveBeenCalledTimes(1)
   expect(startAgent).not.toHaveBeenCalled()
   const args = beginAgent.mock.calls[0]![0] as { prompt: string }
   expect(args.prompt).toContain('holi radar list')
+  expect(args.prompt).toContain('holi radar dash <id> --task')
   expect(args.prompt).toContain('wait for my yes')
   expect(args.prompt.endsWith('What I want now: what can I close?')).toBe(true)
-  expect(screen.getByRole('textbox', { name: 'Ask Radar' })).toHaveValue('')
-  // Once the agent lists the session, the chat shows its window.
+  // Once the agent lists the session, its terminal is where the person types.
   act(() => s.set(agentRows.atom as never, [{ id: 'r1', name: 'Radar chat', state: 'working' }]))
   expect(screen.getByRole('log', { name: 'Session r1' })).toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: 'Ask Radar' })).toBeNull()
   expect(run).not.toHaveBeenCalled()
 })
 
-test('Ask Radar sends the next ask to the chat that is there, and the chat folds and opens', async () => {
+test('The chat shows what is next and where the ball is, and steps through the queue', async () => {
+  openChat()
+  const p = payload({
+    now: [item('a', { title: 'Answer Anna' })],
+    next: [item('b', { title: 'Write the offer' })],
+    waiting: [
+      item('dash:d3', { source: 'dash', kind: 'dash-task', dashState: 'working' }),
+      item('c', { title: 'Bo owes a reply' }),
+    ],
+  })
+  // The board, so the items stand once outside the chat.
+  render(
+    <Provider store={store(p, 'time')}>
+      <RadarView />
+    </Provider>,
+  )
+  const next = screen.getByRole('region', { name: 'Next up' })
+  expect(next).toHaveTextContent('1 of 2')
+  expect(within(next).getByRole('status', { name: 'Where the ball is' })).toHaveTextContent(
+    '1 on you1 agent working1 with others',
+  )
+  expect(within(next).getByRole('listitem')).toHaveTextContent('Answer Anna')
+  await userEvent.click(within(next).getByRole('button', { name: 'The one after' }))
+  expect(within(next).getByRole('listitem')).toHaveTextContent('Write the offer')
+  expect(within(next).getByRole('button', { name: 'The one after' })).toBeDisabled()
+
+  // Done on it is Radar's own Done.
+  run.mockResolvedValueOnce(payload({ now: [item('a', { title: 'Answer Anna' })] }))
+  await userEvent.click(within(next).getByRole('button', { name: 'Done' }))
+  expect(run.mock.calls[0]![0]).toMatchObject({ name: 'radar.done' })
+  await vi.waitFor(() =>
+    expect(within(next).getByRole('listitem')).toHaveTextContent('Answer Anna'),
+  )
+})
+
+test('The card keeps the item it shows when an earlier one closes', async () => {
+  openChat()
+  const a = item('a', { title: 'Answer Anna' })
+  const b = item('b', { title: 'Write the offer' })
+  const c = item('c', { title: 'Call Bo' })
+  const s = store(payload({ now: [a], next: [b, c] }), 'time')
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  const next = screen.getByRole('region', { name: 'Next up' })
+  await userEvent.click(within(next).getByRole('button', { name: 'The one after' }))
+  expect(within(next).getByRole('listitem')).toHaveTextContent('Write the offer')
+  act(() => s.set(radarAtom, payload({ now: [b], next: [c] })))
+  expect(within(next).getByRole('listitem')).toHaveTextContent('Write the offer')
+  expect(next).toHaveTextContent('1 of 2')
+})
+
+test('A word about the next item goes to the chat, naming the item', async () => {
+  openChat()
   messageAgent.mockResolvedValue({ ok: true })
   localStorage.setItem('holi:radar:chatSessions', JSON.stringify({ 'syv/vault': 'r1' }))
-  const s = store(payload({ now: [item('a')] }))
+  const s = store(payload({ now: [item('a', { title: 'Answer Anna' })] }), 'time')
   s.set(agentRows.atom as never, [{ id: 'r1', name: 'Radar chat', state: 'idle' }])
   render(
     <Provider store={s}>
       <RadarView />
     </Provider>,
   )
-  await userEvent.type(screen.getByRole('textbox', { name: 'Ask Radar' }), 'and Memoctopus?{Enter}')
-  expect(messageAgent).toHaveBeenCalledWith({ session: 'r1', text: 'and Memoctopus?' })
-  expect(beginAgent).not.toHaveBeenCalled()
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Tell the chat about this' }),
+    'Anna said Bo takes it{Enter}',
+  )
+  expect(messageAgent).toHaveBeenCalledWith({
+    session: 'r1',
+    text: 'About a (Answer Anna): Anna said Bo takes it',
+  })
+  expect(run).not.toHaveBeenCalled()
+})
+
+test('A word about an item whose Dash task waits on the person answers that task', async () => {
+  openChat()
+  const asked = item('a', {
+    title: 'Fix the import',
+    dash: { task: 'd1', state: 'waiting', question: 'Which file?' },
+  })
+  const p = payload({ now: [asked] })
+  run.mockResolvedValueOnce({ taskId: 'd1', created: false })
+  render(
+    <Provider store={store(p, 'time')}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByRole('status', { name: 'Where the ball is' })).toHaveTextContent(
+    '1 agent asks',
+  )
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Answer its Dash task' }),
+    'The csv one{Enter}',
+  )
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+  expect(run.mock.calls[0]![0]).toMatchObject({ name: 'radar.dash' })
+  expect(JSON.parse((run.mock.calls[0]![0] as { paramsJson: string }).paramsJson)).toEqual({
+    id: 'a',
+    task: 'd1',
+    prompt: 'The csv one',
+  })
+  expect(messageAgent).not.toHaveBeenCalled()
+})
+
+test('An item goes to a Dash task that is there, with no project to pick', async () => {
+  const p = payload({ now: [item('a', { title: 'Send the offer' })] })
+  run
+    .mockResolvedValueOnce({
+      projects: [{ id: 'p1', name: 'holi' }],
+      suggested: 'p1',
+      tasks: [{ id: 'd4', name: 'Offer portal', project: 'holi' }],
+    })
+    .mockResolvedValueOnce({ taskId: 'd4', created: false })
+  render(
+    <Provider store={store(p, 'overview', 'priority')}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send to an agent' }))
+  await userEvent.click(screen.getByRole('radio', { name: 'Dash' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Dash task' }))
+  await userEvent.click(screen.getByRole('option', { name: 'Offer portal (holi)' }))
+  expect(screen.queryByRole('combobox', { name: 'Dash project' })).toBeNull()
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'What should it know?' }),
+    'Same job as the portal.',
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Send to that task' }))
+  const call = run.mock.calls.find((c) => (c[0] as { name: string }).name === 'radar.dash')
+  const params = JSON.parse((call![0] as { paramsJson: string }).paramsJson) as {
+    task: string
+    project?: string
+    prompt: string
+  }
+  expect(params.task).toBe('d4')
+  expect(params.project).toBeUndefined()
+  expect(params.prompt.startsWith('Same job as the portal.')).toBe(true)
+})
+
+test('The chat folds and opens, and widens', async () => {
+  openChat()
+  localStorage.setItem('holi:radar:chatSessions', JSON.stringify({ 'syv/vault': 'r1' }))
+  const s = store(payload({ now: [item('a')] }), 'time')
+  s.set(agentRows.atom as never, [{ id: 'r1', name: 'Radar chat', state: 'idle' }])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
 
   await userEvent.click(screen.getByRole('button', { name: 'Fold the chat away' }))
   expect(screen.queryByRole('log', { name: 'Session r1' })).toBeNull()

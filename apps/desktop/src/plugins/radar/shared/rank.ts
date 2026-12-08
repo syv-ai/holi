@@ -95,6 +95,8 @@ export interface Item {
    *  where an agent started on it works. */
   repo?: string
   branch?: string
+  /** A Dash task's own state, on the item that is that task. */
+  dashState?: DashState
   /** The Dash task Radar started for it, and what it is doing. */
   dash?: ItemDash
   /** Its next step, from a conversation about it (`progress.ts`): mine, or
@@ -246,6 +248,7 @@ function fromSignal(s: Signal): Draft {
     ...(s.urgency === undefined ? {} : { urgency: s.urgency }),
     ...(s.repo === undefined ? {} : { repo: s.repo }),
     ...(s.branch === undefined ? {} : { branch: s.branch }),
+    ...(s.kind === 'dash-task' && s.dashState !== undefined ? { dashState: s.dashState } : {}),
     ...(s.email === undefined ? {} : { email: s.email }),
     ...(s.channel === undefined ? {} : { channel: s.channel }),
     ...(s.next === undefined ? {} : { next: s.next }),

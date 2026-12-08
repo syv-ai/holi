@@ -41,7 +41,8 @@ import type { HeardHook } from './heard-hook'
 import type { McpCollector } from './collectors/mcp'
 import type { Radar, RadarPayload } from './radar'
 import type { Curator } from './curator'
-import { DashRefusal, type DashProjectChoice } from './dash-launch'
+import { briefOf } from '../shared/brief'
+import { DashRefusal, type DashProjectChoice, type DashTaskChoice } from './dash-launch'
 import type { TaskDraft } from '../shared/task-note'
 import type { TaskWriter } from './task-writer'
 import type { Triage } from './triage'
@@ -61,10 +62,16 @@ export interface RadarCapabilityDeps {
   /** The Stop hook in the person's Claude Code settings that says at once
    *  which conversation moved. */
   hook: Pick<HeardHook, 'state' | 'set'>
-  /** An item's Dash task (`dash-launch.ts`): started or opened, archived
-   *  on Done, restored when brought back. */
+  /** An item's Dash task (`dash-launch.ts`): started or opened, told
+   *  something, archived on Done, restored when brought back. */
   dash: {
-    choices(item: Item): Promise<{ projects: DashProjectChoice[]; suggested: string | null }>
+    choices(item: Item): Promise<{
+      projects: DashProjectChoice[]
+      suggested: string | null
+      tasks: DashTaskChoice[]
+    }>
+    tasks(): Promise<DashTaskChoice[]>
+    tell(taskId: string, text: string): Promise<void>
     start(
       item: Item,
       chosen?: string,
@@ -886,22 +893,57 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
     }),
 
     /** Work on an item in Dash: its task opened, or one made for it, in the
-     *  Dash project the person picked or the one it belongs in. */
+     *  Dash project the person picked or the one it belongs in; or, with
+     *  `task`, sent to a Dash task that is there already, which is told the
+     *  person's words (else the brief) and becomes the item's, so two pieces
+     *  of one job share one task and its context. */
     'radar.dash': cap({
-      doors: ['ui'],
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id'],
+        summary:
+          'work on an item in Dash: --task <dash task id> sends it to a task that is there (see `dashTasks`), else a new task starts, in --project <dash project id> when given; --prompt text is what the task is told, in place of the brief',
+      },
       params: (raw) => {
         const p = paramsObject(raw)
         const project = optionalStringParam(p, 'project')?.trim()
+        const task = optionalStringParam(p, 'task')?.trim()
+        if (task !== undefined && task !== '' && project !== undefined && project !== '') {
+          throw new CapabilityError('BAD_REQUEST', 'a task that is there has its project already')
+        }
         // The person's own words for the task, in place of Radar's brief.
         const prompt = optionalStringParam(p, 'prompt')?.trim().slice(0, MAX_PROMPT)
         return {
           id: stringParam(p, 'id').trim(),
           ...(project === undefined || project === '' ? {} : { project }),
+          ...(task === undefined || task === '' ? {} : { task }),
           ...(prompt === undefined || prompt === '' ? {} : { prompt }),
         }
       },
-      run: async (_ctx, { id, project, prompt }) => {
+      run: async (_ctx, { id, project, task, prompt }) => {
         const item = await itemOf(id)
+        if (task !== undefined) {
+          const own = item.kind === 'dash-task' ? item.signalId.replace(/^dash:/, '') : null
+          if (own !== null && own !== task) {
+            throw new CapabilityError('BAD_REQUEST', 'this is a Dash task itself')
+          }
+          if (
+            item.dash !== undefined &&
+            item.dash.state !== 'finished' &&
+            item.dash.task !== task
+          ) {
+            throw new CapabilityError(
+              'CONFLICT',
+              'a Dash task is on this already',
+              'Close it from the item first, or answer that task.',
+            )
+          }
+          await inDash(() => deps.dash.tell(task, prompt ?? briefOf(item)))
+          if (own === null && item.dash?.task !== task) await deps.radar.linkDash(item.id, task)
+          // Read Dash again, so the item shows what its task does now.
+          void deps.radar.sweep('dash')
+          return { taskId: task, created: false }
+        }
         // One click on an item whose Dash task is still listed opens that
         // task; a project or prompt of the person's own starts another.
         const going = item.dash !== undefined && item.dash.state !== 'finished' ? item.dash : null
@@ -913,12 +955,27 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         if (started.created) await deps.radar.linkDash(item.id, started.taskId)
         return started
       },
+      text: (r) => (r.created ? `started Dash task ${r.taskId}` : `in Dash task ${r.taskId}`),
+    }),
+
+    /** The tasks Dash has open, for the agent to send an item to one. */
+    'radar.dashTasks': cap({
+      doors: ['cli'],
+      cli: {
+        args: [],
+        summary: 'the tasks Dash has open, each with its id, name, Dash project and state',
+      },
+      params: noParams,
+      run: () => inDash(() => deps.dash.tasks()),
+      text: (tasks) =>
+        tasks.map((t) => [t.id, t.name, t.project ?? '', t.state].join('\t')).join('\n'),
     }),
 
     /** The item's Dash task closed, as its work went elsewhere: archived in
      *  Dash, where it can be restored, and no longer the item's, so the item
      *  stays open here (an item whose own task is archived is otherwise
-     *  closed with it). */
+     *  closed with it). A task another open item shares is only unlinked from
+     *  this one, as it is still that item's. */
     'radar.closeDash': cap({
       doors: ['ui'],
       params: idParams,
@@ -928,7 +985,10 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
           throw new CapabilityError('NOT_FOUND', 'no Dash task is on this')
         }
         const task = item.dash.task
-        await inDash(() => deps.dash.archive(task))
+        const shared = allItems(await deps.radar.payload()).some(
+          (i) => i.id !== item.id && i.dash?.task === task && i.dash.state !== 'finished',
+        )
+        if (!shared) await inDash(() => deps.dash.archive(task))
         const payload = await deps.radar.unlinkDash(item.id)
         void deps.radar.sweep('dash')
         return payload

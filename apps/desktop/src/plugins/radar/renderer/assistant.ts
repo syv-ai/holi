@@ -23,8 +23,11 @@ export function assistantPrompt(ask: string): string {
     '- `holi radar caseItem <case path> <id>`: put an item in a case (`--remove` takes it out)',
     '- `holi radar caseDone <case path> --done`: close a finished case',
     '- `holi radar drop <id>`: only for what I say is not mine',
+    '- `holi radar dash <id> --task <dash task id> --prompt "<what it should know>"`: send an item to a Dash task that is there already (`holi radar dashTasks` lists them), when the two are one piece of work; without `--task` it starts a new Dash task',
     '',
-    'Answer briefly. When something could be tidied (items already settled, duplicates, an item in the wrong project or missing from its case, a finished case), propose it as a short numbered list with each id and why, then wait for my yes before you run anything that changes Radar.',
+    'I may write to you about one item, as "About <id> (<title>): …". A message of that form is my yes for that one item, so act on it without asking. Take it as what I know that Radar missed: when it says the ball is with someone else or the item must wait, snooze it or set what it waits for; when it says it is settled, close it with `--why` and `--note`. Say what you did in a line.',
+    '',
+    'Answer briefly. When something could be tidied (items already settled, duplicates, an item in the wrong project or missing from its case, a finished case), propose it as a short numbered list with each id and why, then wait for my yes before you run anything else that changes Radar.',
     '',
     `What I want now: ${ask}`,
   ].join('\n')

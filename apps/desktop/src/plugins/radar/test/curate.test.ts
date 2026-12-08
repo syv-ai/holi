@@ -530,6 +530,41 @@ describe('Dash', () => {
     return { launcher, calls }
   }
 
+  it('lists the tasks that are open, each with its project, and tells one a message', async () => {
+    const calls: string[][] = []
+    const launcher = dashLauncher({
+      reposOf: async () => [],
+      run: async (args) => {
+        calls.push([...args])
+        if (args[0] === 'projects') return JSON.stringify([{ id: 'p1', name: 'flows' }])
+        if (args[1] === 'list') {
+          return JSON.stringify([
+            { id: 't1', projectId: 'p1', name: 'Portal', state: 'idle', archived: false },
+            { id: 't2', projectId: 'p1', name: 'Old', state: 'idle', archived: true },
+            { id: 't3', projectId: 'p9', name: 'Loose', state: 'working', archived: false },
+          ])
+        }
+        return '{}'
+      },
+      git: async () => '',
+    })
+    expect(await launcher.tasks()).toEqual([
+      { id: 't1', name: 'Portal', project: 'flows', state: 'idle' },
+      { id: 't3', name: 'Loose', state: 'working' },
+    ])
+    await launcher.tell('t1', 'Also the appendix.')
+    expect(calls.at(-1)).toEqual([
+      'tasks',
+      'message',
+      't1',
+      '--text',
+      'Also the appendix.',
+      '--from',
+      'Radar',
+      '--no-reply',
+    ])
+  })
+
   it('makes a new branch from one checked out in another worktree', async () => {
     const calls: string[][] = []
     const launcher = dashLauncher({
@@ -665,6 +700,7 @@ describe('Dash', () => {
         { id: 'p1', name: 'Website' },
       ],
       suggested: 'p2',
+      tasks: [],
     })
     await launcher.start(mail, 'p1')
     expect(calls.find((c) => c[1] === 'create')).toEqual(

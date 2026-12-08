@@ -29,22 +29,26 @@ export function useStartAgent(): ((item: RadarItem, prompt?: string) => Promise<
 }
 
 /** Start or open the item's Dash task; Dash comes to the front. Told
- *  `prompt` when the person wrote one, else Radar's brief. */
+ *  `prompt` when the person wrote one, else Radar's brief. With `task`, the
+ *  item goes to that Dash task instead, which is told it and stays where
+ *  it is. */
 export function useStartDash(): (
   item: RadarItem,
-  project?: string,
-  prompt?: string,
+  to?: { project?: string; prompt?: string; task?: string },
 ) => Promise<boolean> {
   const remote = useAtomValue(activeRemoteAtom)
-  return async (item, project, prompt) => {
+  return async (item, to = {}) => {
     if (remote === null) return false
     try {
-      const { created } = await radarCap.dash(remote, {
-        id: item.id,
-        ...(project === undefined ? {} : { project }),
-        ...(prompt === undefined ? {} : { prompt }),
-      })
-      toast(created ? 'Started in Dash' : 'Opened in Dash', { description: item.title })
+      const { created } = await radarCap.dash(remote, { id: item.id, ...to })
+      toast(
+        to.task !== undefined
+          ? 'Sent to the Dash task'
+          : created
+            ? 'Started in Dash'
+            : 'Opened in Dash',
+        { description: item.title },
+      )
       return true
     } catch (e) {
       toast(`Dash could not take it: ${message(e)}`)
@@ -89,7 +93,13 @@ export function useCloseDash(): (item: RadarItem) => Promise<void> {
 export type DashChoices =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; projects: { id: string; name: string }[]; suggested: string | null }
+  | {
+      kind: 'ready'
+      projects: { id: string; name: string }[]
+      suggested: string | null
+      /** The tasks Dash has open, which the item can go to instead. */
+      tasks: { id: string; name: string; project?: string }[]
+    }
 
 /** Dash's projects for the item, asked for when wanted. */
 export function useDashChoices(item: RadarItem): [DashChoices, () => Promise<DashChoices>] {

@@ -21,7 +21,6 @@ import type { RadarPayload } from '../main/radar'
 import { broughtBack } from '../shared/merge'
 import type { Item, SetAside } from '../shared/rank'
 import { SOURCE_LABELS, type Closed } from '../shared/signal'
-import { AskRadar } from './ask-radar'
 import { CaseCard } from './case-card'
 import { CaseSheet } from './case-sheet'
 import { useOpenItem } from './open-item'
@@ -171,7 +170,6 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
     <div className="flex flex-col gap-6">
       <div className={column}>
         <div className="flex flex-col gap-3">
-          <AskRadar />
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => newTask({})}>
               <Plus aria-hidden />

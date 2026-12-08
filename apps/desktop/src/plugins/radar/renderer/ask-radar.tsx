@@ -1,8 +1,9 @@
 /**
- * Ask Radar (docs/features/radar.md, Ask Radar): a question typed atop
- * the Overview goes to the Radar chat on Radar's right (`radar-chat.tsx`):
- * the next turn of its session, or the first of a new one set up as Radar's
- * assistant (`assistant.ts`). Enter on an empty field asks for an overview.
+ * Ask Radar (docs/features/radar.md, Ask Radar): the field at the foot of
+ * the Radar chat while no session runs there (`radar-chat.tsx`). What is
+ * typed starts the chat, set up as Radar's assistant (`assistant.ts`);
+ * Enter on an empty field asks for an overview. Once a session runs, its
+ * own terminal is where the person types.
  */
 import { ArrowUp, Sparkles } from 'lucide-react'
 import { useState } from 'react'
@@ -12,13 +13,12 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group'
-import { useRadarChat } from './radar-chat'
+import { useRadarChat } from './chat-session'
 
-export function AskRadar(): React.JSX.Element | null {
+export function AskRadar(): React.JSX.Element {
   const chat = useRadarChat()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  if (!chat.available) return null
   const ask = async () => {
     if (busy) return
     setBusy(true)
@@ -35,7 +35,7 @@ export function AskRadar(): React.JSX.Element | null {
       </InputGroupAddon>
       <InputGroupInput
         aria-label="Ask Radar"
-        placeholder="Ask Radar to sum up or tidy up, or press Enter for an overview"
+        placeholder="Ask Radar, or press Enter for an overview"
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}

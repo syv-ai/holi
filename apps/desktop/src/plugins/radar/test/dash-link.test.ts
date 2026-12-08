@@ -24,10 +24,10 @@ const item = (over: Partial<Item> = {}): Item => ({
   ...over,
 })
 
-function setup(it: Item, onBranch: string | null = null) {
+function setup(it: Item, onBranch: string | null = null, others: Item[] = [], tellFails = false) {
   const calls: unknown[][] = []
   const payload = {
-    view: { now: [it], next: [], waiting: [], followUps: [], later: [], blocked: [] },
+    view: { now: [it], next: others, waiting: [], followUps: [], later: [], blocked: [] },
   }
   const caps = radarCapabilities({
     radar: {
@@ -48,6 +48,11 @@ function setup(it: Item, onBranch: string | null = null) {
         return { taskId: 'd9', created: true }
       },
       open: async (task: string) => void calls.push(['open', task]),
+      tell: async (task: string, text: string) => {
+        if (tellFails) throw new Error('Dash is closed')
+        calls.push(['tell', task, text])
+      },
+      tasks: async () => [{ id: 'd4', name: 'Portal', project: 'flows', state: 'idle' }],
       archive: async (task: string) => void calls.push(['archive', task]),
     },
     conversationTask: async (session: string) => {
@@ -62,7 +67,8 @@ function setup(it: Item, onBranch: string | null = null) {
     caps['radar.conversation'].run({} as never, caps['radar.conversation'].params(raw) as never)
   const closeDash = (raw: unknown) =>
     caps['radar.closeDash'].run({} as never, caps['radar.closeDash'].params(raw) as never)
-  return { dash, conversation, closeDash, calls }
+  const dashTasks = () => caps['radar.dashTasks'].run({} as never, undefined as never)
+  return { dash, conversation, closeDash, dashTasks, calls, caps }
 }
 
 const chat = (over: Partial<Item> = {}) =>
@@ -152,6 +158,21 @@ it('closes the Dash task of an item whose work went elsewhere: archived in Dash,
   expect(none.calls).toEqual([])
 })
 
+it('only unlinks a Dash task another open item shares', async () => {
+  const other = (state: 'working' | 'finished') =>
+    item({ id: 'mail:t2', signalId: 'mail:t2', dash: { task: 'd1', state } })
+  const shared = setup(item({ dash: { task: 'd1', state: 'working' } }), null, [other('working')])
+  await shared.closeDash({ id: 'mail:t1' })
+  expect(shared.calls).toEqual([['unlink', 'mail:t1']])
+  // A sharer whose task is finished does not count.
+  const alone = setup(item({ dash: { task: 'd1', state: 'working' } }), null, [other('finished')])
+  await alone.closeDash({ id: 'mail:t1' })
+  expect(alone.calls).toEqual([
+    ['archive', 'd1'],
+    ['unlink', 'mail:t1'],
+  ])
+})
+
 it("opens a mail thread in the system's Mail on its newest message, by its Message-ID", async () => {
   const calls: unknown[][] = []
   let ids = ['<a@x>', '<b+1@mail.gmail.com>']
@@ -171,4 +192,73 @@ it("opens a mail thread in the system's Mail on its newest message, by its Messa
   ])
   ids = []
   await expect(reveal({ href: 'mail:t8' })).rejects.toThrow('no message in it that Mail can find')
+})
+
+describe('An item sent to a Dash task that is there', () => {
+  it("tells that task the words the person wrote and makes it the item's", async () => {
+    const { dash, calls } = setup(item())
+    expect(await dash({ id: 'mail:t1', task: ' d4 ', prompt: 'Same portal work.' })).toEqual({
+      taskId: 'd4',
+      created: false,
+    })
+    expect(calls).toEqual([
+      ['tell', 'd4', 'Same portal work.'],
+      ['link', 'mail:t1', 'd4'],
+    ])
+  })
+
+  it('tells it the brief when the person wrote nothing', async () => {
+    const { dash, calls } = setup(item())
+    await dash({ id: 'mail:t1', task: 'd4' })
+    expect(calls[0]![0]).toBe('tell')
+    expect(calls[0]![2]).toContain('Answer Adam')
+  })
+
+  it('answers the task already on the item without linking it again', async () => {
+    const { dash, calls } = setup(item({ dash: { task: 'd1', state: 'waiting' } }))
+    await dash({ id: 'mail:t1', task: 'd1', prompt: 'Yes, go on.' })
+    expect(calls).toEqual([['tell', 'd1', 'Yes, go on.']])
+  })
+
+  it('answers a Dash task from its own item, and sends it to no other task', async () => {
+    const own = item({ id: 'dash:d1', signalId: 'dash:d1', source: 'dash', kind: 'dash-task' })
+    const { dash, calls } = setup(own)
+    await dash({ id: 'dash:d1', task: 'd1', prompt: 'Use the new API.' })
+    expect(calls).toEqual([['tell', 'd1', 'Use the new API.']])
+    await expect(dash({ id: 'dash:d1', task: 'd4' })).rejects.toThrow('is a Dash task itself')
+  })
+
+  it('links nothing when Dash cannot be told', async () => {
+    const { dash, calls } = setup(item(), null, [], true)
+    await expect(dash({ id: 'mail:t1', task: 'd4' })).rejects.toThrow('Dash: Dash is closed')
+    expect(calls).toEqual([])
+  })
+
+  it('refuses a task when another live one is on the item already', async () => {
+    const { dash, calls } = setup(item({ dash: { task: 'd1', state: 'working' } }))
+    await expect(dash({ id: 'mail:t1', task: 'd4' })).rejects.toThrow(
+      'a Dash task is on this already',
+    )
+    expect(calls).toEqual([])
+    // One that is finished is no bar.
+    const done = setup(item({ dash: { task: 'd1', state: 'finished' } }))
+    await done.dash({ id: 'mail:t1', task: 'd4' })
+    expect(done.calls).toEqual([
+      ['tell', 'd4', expect.any(String)],
+      ['link', 'mail:t1', 'd4'],
+    ])
+  })
+
+  it('refuses a project with a task, which has its own', () => {
+    const { caps } = setup(item())
+    expect(() => caps['radar.dash'].params({ id: 'mail:t1', task: 'd4', project: 'p2' })).toThrow(
+      'a task that is there has its project already',
+    )
+  })
+
+  it('lists the tasks Dash has, for the agent', async () => {
+    const { dashTasks, caps } = setup(item())
+    const tasks = await dashTasks()
+    expect(caps['radar.dashTasks'].text!(tasks as never)).toBe('d4\tPortal\tflows\tidle')
+  })
 })

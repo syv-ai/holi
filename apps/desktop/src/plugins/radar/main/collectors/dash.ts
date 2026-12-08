@@ -11,7 +11,7 @@
 import type { DashState, Signal } from '../../shared/signal'
 import { MINUTE, why, type Collector } from './types'
 
-interface DashTask {
+export interface DashTask {
   id: string
   projectId: string
   name: string
@@ -42,7 +42,7 @@ const STATE: Record<DashState, Pick<Signal, 'stuck' | 'waiting' | 'detail'>> = {
   stopped: { detail: 'Stopped in Dash' },
 }
 
-function isTask(raw: unknown): raw is DashTask {
+export function isTask(raw: unknown): raw is DashTask {
   const t = raw as Partial<DashTask> | null
   return (
     typeof t?.id === 'string' &&

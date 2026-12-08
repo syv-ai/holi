@@ -7,7 +7,8 @@
  * prompt written in, theirs to change and send, so there it is optional. By
  * default that is a small popover at the button, the page left as it is: one
  * text field (Enter sends), and for Dash the project, the one the item
- * belongs in chosen already. Enlarging it opens the whole prompt to edit:
+ * belongs in chosen already, or a Dash task that is there already, which is
+ * told it and becomes the item's. Enlarging it opens the whole prompt to edit:
  * what they wrote goes first, Radar's brief follows, and both can change.
  *
  * An item whose conversation is already somewhere (its Dash task, or a
@@ -73,6 +74,9 @@ function goingIn(item: Item): On | null {
   return item.source === 'chats' ? 'claude' : null
 }
 
+/** The choice that starts a Dash task of the item's own. */
+const NEW_TASK = 'new'
+
 /** The prompt as sent: the person's words, then the brief. */
 function clarified(note: string, brief: string): string {
   const n = note.trim()
@@ -96,6 +100,8 @@ function useStart(
   const [note, setNote] = useState(initial.note)
   const [brief, setBrief] = useState(() => briefOf(item))
   const [project, setProject] = useState(initial.project)
+  // The Dash task it goes to; NEW_TASK starts one of its own.
+  const [task, setTask] = useState(NEW_TASK)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -110,7 +116,9 @@ function useStart(
   // The person's context is required where work starts at once; the Claude
   // app only gets it written in.
   const ready =
-    (on === 'claude' || note.trim() !== '') && (on !== 'dash' || project !== '') && !busy
+    (on === 'claude' || note.trim() !== '') &&
+    (on !== 'dash' || task !== NEW_TASK || project !== '') &&
+    !busy
   const start = async (done: () => void) => {
     if (!ready) return
     setBusy(true)
@@ -119,7 +127,7 @@ function useStart(
       on === 'agent'
         ? await (startAgent?.(item, prompt) ?? Promise.resolve(false))
         : on === 'dash'
-          ? await startDash(item, project, prompt)
+          ? await startDash(item, task === NEW_TASK ? { project, prompt } : { task, prompt })
           : await sendToClaude(item, prompt)
     if (!ok) {
       setBusy(false)
@@ -136,6 +144,8 @@ function useStart(
     setBrief,
     project,
     setProject,
+    task,
+    setTask,
     choices,
     ready,
     start,
@@ -181,11 +191,51 @@ function ProjectSelect({
   )
 }
 
+/** The Dash fields of a start: the task, and the project a new one is in. */
+function DashFields({
+  id,
+  f,
+}: {
+  id: string
+  f: Pick<ReturnType<typeof useStart>, 'choices' | 'task' | 'setTask' | 'project' | 'setProject'>
+}): React.JSX.Element {
+  return (
+    <>
+      {f.choices.kind === 'ready' && f.choices.tasks.length > 0 && (
+        <Select value={f.task} onValueChange={f.setTask}>
+          <SelectTrigger id={`${id}-task`} aria-label="Dash task">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NEW_TASK}>A new Dash task</SelectItem>
+            {f.choices.tasks.map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                {t.project === undefined ? t.name : `${t.name} (${t.project})`}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      {f.task === NEW_TASK && (
+        <ProjectSelect
+          id={`${id}-project`}
+          choices={f.choices}
+          project={f.project}
+          setProject={f.setProject}
+        />
+      )}
+    </>
+  )
+}
+
 const START_LABEL: Record<On, string> = {
   agent: 'Start the agent',
   dash: 'Start in Dash',
   claude: 'Open in Claude',
 }
+
+const startLabel = (on: On, task: string): string =>
+  on === 'dash' && task !== NEW_TASK ? 'Send to that task' : START_LABEL[on]
 
 const TITLE: Record<On, string> = {
   agent: 'Start an agent on this',
@@ -326,14 +376,7 @@ function QuickForm({
           }
         }}
       />
-      {on === 'dash' && (
-        <ProjectSelect
-          id={`radar-quick-project-${item.id}`}
-          choices={f.choices}
-          project={f.project}
-          setProject={f.setProject}
-        />
-      )}
+      {on === 'dash' && <DashFields id={`radar-quick-${item.id}`} f={f} />}
       <LeaveOld item={item} on={on} closeOld={f.closeOld} setCloseOld={f.setCloseOld} />
       <div className="flex items-center gap-1">
         <IconButton
@@ -347,7 +390,7 @@ function QuickForm({
         </IconButton>
         <div className="ml-auto">
           <Button size="sm" disabled={!f.ready} onClick={() => void f.start(onClose)}>
-            {START_LABEL[on]}
+            {startLabel(on, f.task)}
           </Button>
         </div>
       </div>
@@ -452,13 +495,12 @@ function FullStart({
         </Field>
         {on === 'dash' && (
           <Field>
-            <FieldLabel htmlFor="radar-clarify-project">Dash project</FieldLabel>
-            <ProjectSelect
-              id="radar-clarify-project"
-              choices={f.choices}
-              project={f.project}
-              setProject={f.setProject}
-            />
+            <FieldLabel
+              htmlFor={f.task === NEW_TASK ? 'radar-clarify-project' : 'radar-clarify-task'}
+            >
+              Where in Dash
+            </FieldLabel>
+            <DashFields id="radar-clarify" f={f} />
           </Field>
         )}
         <LeaveOld item={item} on={on} closeOld={f.closeOld} setCloseOld={f.setCloseOld} />
@@ -468,7 +510,7 @@ function FullStart({
           Cancel
         </Button>
         <Button disabled={!f.ready} onClick={() => void f.start(onClose)}>
-          {START_LABEL[on]}
+          {startLabel(on, f.task)}
         </Button>
       </DialogFooter>
     </>

@@ -440,6 +440,16 @@ as starting one gives back no session to tie to the item.
   and the task is told it may be someone else's and to push nothing unasked. A task for an issue
   is linked to it, and Dash comes to the front on it. A
   Dash task on the list opens in Dash instead.
+- **A Dash task that is there already** can take the item instead of a new one: under Dash the
+  popover lists the tasks Dash has open, the suggested project's first, and picking one needs no
+  project. That task is told the person's words and the brief as its session's next turn
+  (`dashctl tasks message`, from Radar, once: a failure is never sent again, since a message
+  sent twice is a turn taken twice) and becomes the item's (`radar.dash` with `task`), so two
+  pieces of one job share one task and its context, and the board shows one card. Dash stays
+  where it is. Several items may name one task; closing that task from one of them, when another
+  open item shares it, only unlinks it. A second task cannot be sent to an item that has a live one:
+  close the first. The agent does the same with
+  `holi radar dash <id> --task <task>`, and lists the tasks with `holi radar dashTasks`.
 - **A Dash task stays its item's** (`dashLinks` in the state, `shared/rank.ts`): one Radar starts
   is remembered against the item, and the task is not a card of its own. The item carries a panel
   saying what the task is doing and for how long (`renderer/dash-status.tsx`, on the card and in
@@ -551,19 +561,35 @@ to a rail, open, or wide, kept on this machine with the session's id; folded, th
 the session needs the person. New chat starts a fresh one, and a chat whose session ended offers
 to start again.
 
-Atop the Overview, a field asks it (`renderer/ask-radar.tsx`): Enter sends the question as the
-chat's next turn (`AgentService.message`), or, with no chat running, starts one in the background
-(`AgentService.begin`) whose first turn is the question with what it may run (`renderer/assistant.ts`),
-and opens the chat if it was folded. It reads `holi radar list` and `holi radar cases`,
-answers briefly, and proposes what to tidy (items already settled, duplicates, an item in the wrong
-project or missing from its case, a finished case) as a numbered list with each id and why, then
-waits for the person's yes before it runs `done`, `snooze`, `pin`, `place`, `after`, `caseItem`,
-`caseDone` or `drop`; the agent's own permission prompts still ask before each command. Enter on an
-empty field asks for an overview. With no agent running, neither the field nor the chat is there.
+The chat is where the person types. With no session yet, a field at its foot starts one
+(`renderer/ask-radar.tsx`, `AgentService.begin`), its first turn the question with what the
+assistant may run (`renderer/assistant.ts`); Enter on an empty field asks for an overview. Once a
+session runs, its own terminal is the field: Holi draws no second one beside the agent's, which
+fought it when it was tried (`agent-sessions.md`). The assistant reads `holi radar list` and
+`holi radar cases`, answers briefly, and proposes what to tidy (items already settled, duplicates,
+an item in the wrong project or missing from its case, a finished case) as a numbered list with
+each id and why, then waits for the person's yes before it runs `done`, `snooze`, `pin`, `place`,
+`after`, `caseItem`, `caseDone`, `drop` or `dash`; the agent's own permission prompts still ask
+before each command. With no agent running, the chat is not there.
+
+### Next up
+
+Atop the chat stands the one item to take now (`renderer/next-up.tsx`, `shared/next-up.ts`), so
+there is always an answer to what is next: the first of today's plan, then Now, then Next, with
+arrows to step through that queue and its place in it. It is the item's own card, so everything
+is one click from there: send it to an agent or a Dash task, snooze, close, close with a note,
+open it. Above it, where the ball is across everything open: how many are on the person, how
+many Dash tasks stopped and ask them, how many an agent is working on, how many are with others.
+
+Under the card a field takes what Radar missed about the item. It goes to the chat as a turn
+that names the item ("About <id> (<title>): …"), which the assistant acts on: the ball moved to
+someone else, it must wait, it is settled. While the item's Dash task waits on the person (it
+asked, or finished its turn), the field answers that task instead (`radar.dash` with `task`), so
+an agent's question is answered from Radar.
 
 ## What the person touches
 
-- **The Radar app** in the dock, in two tabs. Overview: Ask Radar, New task and New project, the source
+- **The Radar app** in the dock, in two tabs, the chat on its right. Overview: New task and New project, the source
   strip, the focus block while one runs, the curator's suggestions, then the projects in order or
   every item by priority, Later, Closed this week and Set aside. Time: the week (Time and the week).
 - **Each card** says at a glance how urgent it is and who it is between, one badge of each at most
