@@ -215,7 +215,8 @@ try {
       : externalExecutionSource(fixtureSha)
     if (documentMediaOnly) {
       const base = `https://raw.githubusercontent.com/syv-ai/holi/${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
-      executionSource += `\n<picture><source media="(min-width: 700px)" srcSet="${base}/density-two.png 2x" /><img alt="Blue fixture" src="${base}/media-blue.png" srcSet="${base}/media-blue.png 1x, ${base}/density-two.png 2x" /></picture>\n<audio controls src="${base}/media-tone.wav" />\n<audio controls src="${base}/media-tone.mp3" />\n<video controls src="${base}/media-motion.webm" />\n<video controls src="${base}/media-motion.mp4" />\n`
+      const videoBase = `https://cdn.jsdelivr.net/gh/syv-ai/holi@${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
+      executionSource += `\n<picture><source media="(min-width: 700px)" srcSet="${base}/density-two.png 2x" /><img alt="Blue fixture" src="${base}/media-blue.png" srcSet="${base}/media-blue.png 1x, ${base}/density-two.png 2x" /></picture>\n<audio controls src="${base}/media-tone.wav" />\n<audio controls src="${base}/media-tone.mp3" />\n<video controls src="${videoBase}/media-motion.webm" />\n<video controls src="${videoBase}/media-motion.mp4" />\n`
     }
   }
   await writeFile(join(vault, 'notes', 'fixture.mdx'), executionSource ?? '# fixture\n')

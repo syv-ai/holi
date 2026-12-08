@@ -108,6 +108,8 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     'css-stream-image': `${nestedBase}/density-one.png`,
   }
   const cdnCssRoutes = new Map<string, Route>([
+    [`${nestedBase}/media-motion.webm`, 'media-webm'],
+    [`${nestedBase}/media-motion.mp4`, 'media-mp4'],
     [`/gh/syv-ai/holi@${frozenSha}/${fixtureDirectory}/tiny.woff2`, 'css-font'],
     [streamPaths.stream, 'stream'],
     [streamPaths['css-stream-font'], 'css-stream-font'],

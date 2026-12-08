@@ -34,11 +34,16 @@ export async function runExternalExecutionNativeAcceptance(
   css = null,
 ) {
   const mediaRoutes = report.documentMedia
-    ? ['media-image', 'css-density-two', 'media-wav', 'media-mp3', 'media-webm', 'media-mp4']
+    ? ['media-image', 'css-density-two', 'media-wav', 'media-mp3']
     : []
   const rawRoutes = css?.rawRoutes ?? ['counter', 'counter-label', ...mediaRoutes]
   const upstreamRoutes = [...rawRoutes, 'redirect']
-  const routes = [...upstreamRoutes, 'cdn', ...(css?.cdnRoutes ?? [])]
+  const routes = [
+    ...upstreamRoutes,
+    'cdn',
+    ...(css?.cdnRoutes ?? []),
+    ...(report.documentMedia ? ['media-webm', 'media-mp4'] : []),
+  ]
   const revokedOrigin = css ? cdn : raw
   const remainingOrigins = fixtureOrigins.filter((origin) => origin !== revokedOrigin)
   const name = css ? 'css-execution' : 'external-execution'
