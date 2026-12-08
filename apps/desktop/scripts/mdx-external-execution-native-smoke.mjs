@@ -323,23 +323,30 @@ export async function runExternalExecutionNativeAcceptance(
   if (css) report.css = cssProof.evidence
   if (report.documentMedia) {
     report.stage = 'native document media'
-    const base = `https://raw.githubusercontent.com/syv-ai/holi/${report.fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
     const images = await probe('media-observation', first)
-    assert.equal(images.images.length, 1)
-    const image = images.images[0]
-    assert.equal(image.alt, 'Blue fixture')
-    assert.equal(image.complete, true)
-    assert(image.naturalWidth > 0)
-    assert.equal(image.currentSrc, `${base}/density-two.png`)
-    assert.deepEqual(image.sources, [`${base}/density-two.png 2x`])
-    assert.equal(image.src, `${base}/media-blue.png`)
-    assert(
-      images.images.every(
-        ({ currentSrc, src }) =>
-          [`${base}/media-blue.png`, `${base}/density-two.png`].includes(currentSrc) &&
-          [`${base}/media-blue.png`, `${base}/density-two.png`].includes(src),
-      ),
+    assert.equal(images.images.length, 3)
+    const [picture, inline, reference] = images.images
+    for (const image of images.images) {
+      assert.equal(image.alt, 'Blue fixture')
+      assert.equal(image.complete, true)
+      assert(image.naturalWidth > 0)
+      const current = new URL(image.currentSrc)
+      const source = new URL(image.src)
+      assert.equal(current.origin, 'https://mdx-execution.invalid')
+      assert.equal(source.origin, 'https://mdx-execution.invalid')
+      assert.match(current.pathname, /^\/publication-[a-f0-9]{64}\/\d+\/resource\/image\/\d+$/)
+      assert.match(source.pathname, /^\/publication-[a-f0-9]{64}\/\d+\/resource\/image\/\d+$/)
+    }
+    assert.notEqual(picture.currentSrc, picture.src)
+    assert.equal(picture.sources.length, 1)
+    assert.equal(picture.currentSrc, picture.sources[0].split(/\s+/)[0])
+    assert.match(
+      picture.sources[0],
+      /mdx-execution\.invalid\/publication-[a-f0-9]{64}\/\d+\/resource\/image\/\d+ 2x/,
     )
+    assert.equal(inline.currentSrc, inline.src)
+    assert.equal(reference.currentSrc, reference.src)
+    assert.notEqual(inline.src, reference.src)
     const expectedMedia = [
       `${base}/media-tone.wav`,
       `${base}/media-tone.mp3`,
@@ -362,7 +369,7 @@ export async function runExternalExecutionNativeAcceptance(
       assert(observed.trustedEvents.some(({ type, trusted }) => type === 'playing' && trusted))
       assert(observed.trustedEvents.some(({ type, trusted }) => type === 'pause' && trusted))
       assert(observed.trustedEvents.some(({ type, trusted }) => type === 'seeked' && trusted))
-      if (index >= 2) assert(observed.decodedFrames > 0)
+      if (index >= 2) assert(observed.decodedFrames > 1)
     }
     await probe('media-scroll', { ...first, selector: 'picture img' })
     await frame(`${name}-media-image-light.png`, first, !!css)
