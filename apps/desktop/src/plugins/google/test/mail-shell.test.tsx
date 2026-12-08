@@ -2955,6 +2955,18 @@ test('Mail reopens its saved layout and can restore split without remounting its
   expect(localStorage.getItem('holi.mail.single-column')).toBe('false')
 })
 
+test('reply all opens the focused composer before the thread messages', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+  const editor = await screen.findByRole('textbox', { name: 'Message' })
+  expect(editor).toHaveFocus()
+  expect(editor.compareDocumentPosition(screen.getAllByRole('article')[0]!)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  )
+})
+
 test('switching layout keeps the editable reply and Back refuses a failed draft save', async () => {
   const user = userEvent.setup()
   saveDraftMock.mockRejectedValue(new Error('offline'))

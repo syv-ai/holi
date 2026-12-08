@@ -168,6 +168,7 @@ export function MailReader({
             isCurrentGeneration={mail.isCurrentThreadGeneration}
           />
         ) : null}
+        {composer}
         {thread.messages.map((message, index) => (
           <MessageBlock
             key={message.id}
@@ -184,7 +185,6 @@ export function MailReader({
             attachmentActions={attachmentActions}
           />
         ))}
-        {composer}
       </div>
     </div>
   )
