@@ -16,6 +16,52 @@ export function inspectMdxCssResources(source: string): {
   diagnostics: MdxDiagnostic[]
   dependencies: { specifier: string; kind: 'css' | 'asset'; line: number; column: number }[]
 } {
+  return analyzeMdxCssResources(source).result
+}
+
+export function rewriteMdxCssResources(
+  source: string,
+  replacements: ReadonlyMap<string, string>,
+): {
+  diagnostics: MdxDiagnostic[]
+  dependencies: { specifier: string; kind: 'css' | 'asset'; line: number; column: number }[]
+  source: string
+} {
+  const analysis = analyzeMdxCssResources(source)
+  if (analysis.result.diagnostics.length) return { ...analysis.result, source }
+  let rewritten = source
+  for (const edit of analysis.edits.sort((a, b) => b.start - a.start)) {
+    const replacement = replacements.get(edit.specifier)
+    if (replacement === undefined) {
+      return {
+        diagnostics: [
+          { message: 'CSS resource mapping is unavailable.', line: edit.line, column: edit.column },
+        ],
+        dependencies: [],
+        source,
+      }
+    }
+    rewritten = `${rewritten.slice(0, edit.start)}${edit.render(replacement)}${rewritten.slice(edit.end)}`
+  }
+  return { ...analysis.result, source: rewritten }
+}
+
+type CssEdit = {
+  start: number
+  end: number
+  specifier: string
+  line: number
+  column: number
+  render(value: string): string
+}
+
+function analyzeMdxCssResources(source: string): {
+  result: {
+    diagnostics: MdxDiagnostic[]
+    dependencies: { specifier: string; kind: 'css' | 'asset'; line: number; column: number }[]
+  }
+  edits: CssEdit[]
+} {
   const diagnostics: MdxDiagnostic[] = []
   const dependencies: {
     specifier: string
@@ -23,6 +69,7 @@ export function inspectMdxCssResources(source: string): {
     line: number
     column: number
   }[] = []
+  const edits: CssEdit[] = []
   const position = (offset: number) => {
     let low = 0
     let high = lines.length
@@ -41,7 +88,7 @@ export function inspectMdxCssResources(source: string): {
   // Match the graph's per-file byte limit before allocating either parser's tree.
   if (source.length > 256 * 1024 || Buffer.byteLength(source) > 256 * 1024) {
     report('CSS source exceeds the inspection size limit.')
-    return { diagnostics, dependencies: [] }
+    return { result: { diagnostics, dependencies: [] }, edits: [] }
   }
   for (let i = 0; i < source.length; i++) if (source[i] === '\n') lines.push(i + 1)
   let offset = 0
@@ -70,7 +117,13 @@ export function inspectMdxCssResources(source: string): {
     if (stack.length) throw new Error('Unclosed CSS delimiter.')
     offset = 0
     const root = postcss.parse(source, { from: undefined })
-    const add = (specifier: string, kind: 'css' | 'asset', at: number) => {
+    const add = (
+      specifier: string,
+      kind: 'css' | 'asset',
+      at: number,
+      node: CssNode,
+      stringNode = false,
+    ) => {
       if (
         !specifier.trim() ||
         specifier.startsWith('#') ||
@@ -82,7 +135,19 @@ export function inspectMdxCssResources(source: string): {
         report('CSS resource specifier exceeds the length limit.', at)
       } else if (dependencies.length >= MAX_MDX_INSPECTION_DEPENDENCIES) {
         report('CSS resource edge limit reached.', at)
-      } else dependencies.push({ specifier, kind, ...position(at) })
+      } else {
+        const loc = node.loc
+        if (loc)
+          edits.push({
+            start: at + loc.start.offset - (node.loc?.start.offset ?? 0),
+            end: at + loc.end.offset - (node.loc?.start.offset ?? 0),
+            specifier,
+            ...position(at),
+            render: (value) =>
+              stringNode ? JSON.stringify(value) : `url(${JSON.stringify(value)})`,
+          })
+        dependencies.push({ specifier, kind, ...position(at) })
+      }
     }
     const inspect = (value: string, base: number, isImport: boolean) => {
       offset = base
@@ -101,25 +166,27 @@ export function inspectMdxCssResources(source: string): {
           report('CSS @import requires a static string or URL.', base)
           return
         }
-        add(first.value, 'css', at(first))
+        add(first.value, 'css', at(first), first, first.type === 'String')
       } else {
         walk(tree, (node) => {
-          if (node.type === 'Url') add(node.value, 'asset', at(node))
+          if (node.type === 'Url') add(node.value, 'asset', at(node), node)
           else if (
             node.type === 'Function' &&
             ['image-set', '-webkit-image-set'].includes(ident.decode(node.name).toLowerCase())
           ) {
             // Only direct strings are image candidates; strings in type() are MIME hints.
             node.children.forEach((child) => {
-              if (child.type === 'String') add(child.value, 'asset', at(child))
+              if (child.type === 'String') add(child.value, 'asset', at(child), child, true)
             })
           } else if (node.type === 'Raw') report('Unsupported CSS resource syntax.', at(node))
-          else if (node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'url') {
+          else if (node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'local') {
+            report('Local font resources are unsupported.', at(node))
+          } else if (node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'url') {
             // Escaped function names are not recognized as Url by css-tree. Only a
             // single parsed string is unambiguously static in that spelling.
             const child = node.children.first
             if (node.children.size === 1 && child?.type === 'String')
-              add(child.value, 'asset', at(node))
+              add(child.value, 'asset', at(node), node)
             else report('CSS URL requires a static value.', at(node))
           }
         })
@@ -155,9 +222,12 @@ export function inspectMdxCssResources(source: string): {
     report('CSS is malformed, unsupported, or exceeds inspection limits.', offset)
   }
   return {
-    diagnostics,
-    dependencies: diagnostics.length
-      ? []
-      : dependencies.sort((a, b) => a.line - b.line || a.column - b.column),
+    result: {
+      diagnostics,
+      dependencies: diagnostics.length
+        ? []
+        : dependencies.sort((a, b) => a.line - b.line || a.column - b.column),
+    },
+    edits: diagnostics.length ? [] : edits,
   }
 }

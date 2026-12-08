@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectMdxCssResources } from '../src/main/mdx-css-resources'
+import { inspectMdxCssResources, rewriteMdxCssResources } from '../src/main/mdx-css-resources'
 
 describe('inspectMdxCssResources', () => {
   it('discovers imports in nested blocks and mixed font, image and media resources', () => {
@@ -84,6 +84,28 @@ a { content: 'url(not-an-edge.png)'; /* url(ignored) */
     )
     expect(invalid.diagnostics.length).toBeGreaterThan(0)
     expect(invalid.dependencies).toEqual([])
+  })
+
+  it('rewrites parsed resource nodes without changing import qualifiers or order', () => {
+    const source =
+      '@import "./theme.css" layer(base) supports(display: grid); a { background: image-set("./one.png" 1x, url(./two.png) 2x); color: red }'
+    const result = rewriteMdxCssResources(
+      source,
+      new Map([
+        ['./theme.css', 'data:text/css;base64,YQ=='],
+        ['./one.png', 'data:image/png;base64,YQ=='],
+        ['./two.png', 'data:image/png;base64,Yg=='],
+      ]),
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.source).toBe(
+      '@import "data:text/css;base64,YQ==" layer(base) supports(display: grid); a { background: image-set("data:image/png;base64,YQ==" 1x, url("data:image/png;base64,Yg==") 2x); color: red }',
+    )
+    expect(result.dependencies.map(({ specifier }) => specifier)).toEqual([
+      './theme.css',
+      './one.png',
+      './two.png',
+    ])
   })
 
   it('accepts ordinary CSS without resources and preserves duplicate edges', () => {
