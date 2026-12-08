@@ -1,6 +1,11 @@
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
-import { claudeNativeTuiProvenance } from '../../../scripts/claude-native-tui-provenance.mjs'
+import {
+  claudeNativeTuiProvenance,
+  CLAUDE_NATIVE_VERSION,
+} from '../../../scripts/claude-native-tui-provenance.mjs'
+import { listPtySession, prepareClaudeProcessBinding } from './production-native-processes.mjs'
+import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
 export async function stageProductionClaude({ root, run, signal, installation, os, cpu }) {
   signal?.throwIfAborted()
@@ -43,8 +48,8 @@ export async function stageProductionClaude({ root, run, signal, installation, o
         '--no-fund',
         '--registry',
         'https://registry.npmjs.org/',
-        '@anthropic-ai/claude-code@2.1.319',
-        '@anthropic-ai/claude-code-linux-x64@2.1.319',
+        `@anthropic-ai/claude-code@${CLAUDE_NATIVE_VERSION}`,
+        `@anthropic-ai/claude-code-linux-x64@${CLAUDE_NATIVE_VERSION}`,
       ],
       {
         cwd: base,
@@ -90,4 +95,52 @@ export async function stageProductionClaude({ root, run, signal, installation, o
       throw new Error('Claude executable is not owned by the fixture user')
   }
   return { installation: installationPath, executable: provenance.executable.path, provenance }
+}
+
+export async function prepareProductionClaude({
+  root,
+  stageRoot = root,
+  signal,
+  installation,
+  port,
+  profile,
+}) {
+  signal?.throwIfAborted()
+  if (!installation) throw new Error('Claude must be staged before preparing the fixture')
+  if (!profile?.profile) throw new Error('Claude production profile is required')
+  const staged = await stageProductionClaude({ root: stageRoot, signal, installation })
+  const processBinding = await prepareClaudeProcessBinding({
+    root,
+    executable: staged.executable,
+    profile: profile.profile,
+  })
+  const transport = await prepareProductionModelTransport({ port })
+  const fixtureEnv = {
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    DISABLE_AUTOUPDATER: '1',
+    ANTHROPIC_BASE_URL: transport.endpoint,
+  }
+  return {
+    provider: 'claude',
+    executable: staged.executable,
+    provenance: staged.provenance,
+    installation: staged.installation,
+    endpoint: transport.endpoint,
+    port: transport.port,
+    requests: transport.requests,
+    processBinding,
+    fixtureEnv,
+    get requestLogOverflow() {
+      return transport.requestLogOverflow
+    },
+    async close({ ptySession } = {}) {
+      if (process.platform === 'linux') {
+        const native = await processBinding.list({ binding: false })
+        const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
+        if (native.length || pty.length)
+          throw new Error('Refusing to close Claude transport while native or PTY processes remain')
+      }
+      await transport.close()
+    },
+  }
 }
