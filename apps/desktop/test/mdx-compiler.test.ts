@@ -167,6 +167,52 @@ describe('isolated MDX compiler policy', () => {
     }
   })
 
+  it('lowers picture srcSet candidates into approved asset resources and emits an artifact', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    try {
+      const result = await compiler.inspect(
+        owner,
+        'const __holiDocumentResource0 = 1; export default () => <picture><source media="(min-width: 700px)" srcset="./wide.png 2x, ./small.png 1x" sizes="100vw" /><img src="./fallback.png" /></picture>',
+        undefined,
+        'jsx',
+        { emitArtifact: true },
+      )
+      expect(result.diagnostics).toEqual([])
+      expect(
+        result.dependencies
+          .filter(({ specifier }) => specifier.startsWith('./'))
+          .map(({ specifier, kind }) => ({ specifier, kind })),
+      ).toEqual([
+        { specifier: './wide.png', kind: 'asset' },
+        { specifier: './small.png', kind: 'asset' },
+        { specifier: './fallback.png', kind: 'asset' },
+      ])
+      expect(result.artifact).toEqual(expect.any(String))
+    } finally {
+      compiler.close()
+    }
+  })
+
+  it('rejects malformed or context-ambiguous srcSet without publishing an artifact', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    try {
+      for (const source of [
+        'export default () => <picture><source srcset="./one.png 2x, ./two.png 400w" /></picture>',
+        'export default () => <source src="./orphan.png" />',
+      ]) {
+        const result = await compiler.inspect(owner, source, undefined, 'jsx', {
+          emitArtifact: true,
+        })
+        expect(result.diagnostics).not.toEqual([])
+        expect(result).not.toHaveProperty('artifact')
+      }
+    } finally {
+      compiler.close()
+    }
+  })
+
   it('rechecks owner freshness when queued work starts', async () => {
     let current = true
     let releaseAssets!: (value: Buffer) => void

@@ -9,15 +9,13 @@ export interface ResourceEdge {
 }
 
 const internalPrefix = 'holi:document-resource:'
-const tags = new Map([
-  ['img', 'asset'],
-  ['source', 'asset'],
-  ['audio', 'media'],
-  ['video', 'media'],
-])
+const maxResourceEdges = 64
+const resourceTags = new Set(['img', 'source', 'audio', 'video'])
+const unsupportedResourceTags = new Set(['iframe', 'object', 'track', 'embed'])
 
 export function compileDocumentResources(tree: Node, sourceOffset = 0): ResourceEdge[] {
   const edges: ResourceEdge[] = []
+  const locals: string[] = []
   const names = new Set<string>()
   const scanNames = (node: Node): void => {
     if (!node || typeof node !== 'object') return
@@ -30,25 +28,22 @@ export function compileDocumentResources(tree: Node, sourceOffset = 0): Resource
     }
   }
   scanNames(tree)
+  const fail = (node: Node, message: string): never => {
+    throw Object.assign(new SyntaxError(message), { loc: node.loc })
+  }
   const freshName = (index: number) => {
     let name = `__holiDocumentResource${index}`
     while (names.has(name)) name += '_'
     names.add(name)
     return name
   }
-  const add = (attribute: Node, specifier: string, kind: 'asset' | 'media') => {
-    if (edges.length >= 1000)
-      throw Object.assign(new SyntaxError('Document resource limit exceeded.'), {
-        loc: attribute.loc,
-      })
+  const identifier = (name: string): Node => ({ type: 'Identifier', name })
+  const add = (attribute: Node, specifier: string, kind: ResourceEdge['kind']): Node => {
+    if (edges.length >= maxResourceEdges) fail(attribute, 'Document resource limit exceeded.')
     const index = edges.length
     const binding = `${internalPrefix}${index}`
-    const identifier = { type: 'Identifier', name: freshName(index) }
-    const original = attribute.value
-    attribute.value =
-      original?.type === 'JSXExpressionContainer'
-        ? { ...original, expression: identifier }
-        : { type: 'JSXExpressionContainer', expression: identifier }
+    const local = freshName(index)
+    locals.push(local)
     edges.push({
       specifier,
       binding,
@@ -56,6 +51,7 @@ export function compileDocumentResources(tree: Node, sourceOffset = 0): Resource
       column: (attribute.loc?.start?.column ?? 0) + 1,
       kind,
     })
+    return identifier(local)
   }
   const literal = (value: Node): string | undefined => {
     if (value?.type === 'Literal' && typeof value.value === 'string') return value.value
@@ -67,98 +63,152 @@ export function compileDocumentResources(tree: Node, sourceOffset = 0): Resource
       return value.expression.value
     return
   }
-  const fail = (node: Node, message: string): never => {
-    throw Object.assign(new SyntaxError(message), { loc: node.loc })
+  const expression = (attribute: Node, value: Node): void => {
+    attribute.value = {
+      type: 'JSXExpressionContainer',
+      expression: value,
+    }
   }
-  const visit = (node: Node): void => {
-    if (!node || typeof node !== 'object') return
-    if (node.type === 'JSXOpeningElement' && tags.has(node.name?.name)) {
-      const tag = node.name.name as string
-      if (node.attributes?.some((attribute: Node) => attribute.type === 'JSXSpreadAttribute'))
-        fail(node, 'Spread attributes on document resources are unsupported.')
-      for (const attribute of node.attributes ?? []) {
-        const name = attribute.name?.name
-        const media = tag === 'audio' || tag === 'video'
-        if (name === 'src' || (media && tag === 'video' && name === 'poster')) {
-          if (!attribute.value) continue
-          const source = literal(attribute.value)
-          if (!source) fail(attribute, 'Computed document resource sources are unsupported.')
-          add(attribute, source!, media ? 'media' : 'asset')
-        } else if (name === 'srcSet' || name === 'srcset') {
-          if (!attribute.value) continue
-          const source = literal(attribute.value)
-          if (!source) fail(attribute, 'Computed document srcSet values are unsupported.')
-          const candidates = source!.split(',').map((part) => part.trim())
-          const replacements: string[] = []
-          for (const candidate of candidates) {
-            const match = /^(\S+)(?:\s+([0-9]+(?:\.[0-9]+)?[xw]))?$/.exec(candidate)
-            if (
-              !match ||
-              (match[2] &&
-                !(/^[0-9]+(?:\.[0-9]+)?x$/.test(match[2]) || /^[1-9][0-9]*w$/.test(match[2])))
-            )
-              fail(attribute, 'Invalid document srcSet candidate.')
-            const valid = match!
-            const fake: Node = { value: { type: 'Literal', value: valid[1] }, loc: attribute.loc }
-            add(fake, valid[1]!, 'asset')
-            replacements.push(`${edges.length - 1}${match![2] ? ` ${match![2]}` : ''}`)
+  const process = (opening: Node, context: string[]): void => {
+    const tag = opening.name?.name
+    if (unsupportedResourceTags.has(tag)) {
+      const attrs = tag === 'object' ? new Set(['data']) : new Set(['src'])
+      for (const attribute of opening.attributes ?? [])
+        if (attrs.has(attribute.name?.name))
+          fail(attribute, 'Resource attributes on this element are unsupported.')
+      return
+    }
+    if (!resourceTags.has(tag)) return
+    const attributes = opening.attributes ?? []
+    if (attributes.some((attribute: Node) => attribute.type === 'JSXSpreadAttribute'))
+      fail(opening, 'Spread attributes on document resources are unsupported.')
+    const inMedia = context.includes('audio') || context.includes('video')
+    const inPicture = context.includes('picture')
+    for (const attribute of attributes) {
+      const name = attribute.name?.name
+      if (name === 'srcSet' || name === 'srcset') {
+        if (tag === 'audio' || tag === 'video')
+          fail(attribute, 'srcSet on audio and video elements is unsupported.')
+        if (tag !== 'img' && !(tag === 'source' && inPicture && !inMedia))
+          fail(attribute, 'srcSet requires an img or picture source.')
+        if (!attribute.value) fail(attribute, 'Document srcSet values must be static strings.')
+        const source = literal(attribute.value)
+        if (source === undefined)
+          fail(attribute, 'Computed document srcSet values are unsupported.')
+        const candidates = source.split(',')
+        if (candidates.length === 0) fail(attribute, 'Invalid document srcSet candidate.')
+        const candidatesAst: Node[] = []
+        let descriptorKind: 'x' | 'w' | undefined
+        const densities = new Set<string>()
+        const widths = new Set<string>()
+        for (const candidate of candidates) {
+          const parts = candidate.trim().split(/\s+/)
+          if (!parts[0] || parts.length > 2 || !/^\S+$/.test(parts[0]))
+            fail(attribute, 'Invalid document srcSet candidate.')
+          const descriptor = parts[1] ?? ''
+          let kind: 'x' | 'w' = 'x'
+          if (descriptor) {
+            if (/^(?:\d+(?:\.\d+)?|\.\d+)x$/.test(descriptor)) {
+              const density = Number(descriptor.slice(0, -1))
+              if (!Number.isFinite(density) || density <= 0)
+                fail(attribute, 'Invalid document srcSet candidate.')
+              kind = 'x'
+              if (densities.has(String(density)))
+                fail(attribute, 'Duplicate document srcSet density.')
+              densities.add(String(density))
+            } else if (/^[1-9]\d*w$/.test(descriptor)) {
+              kind = 'w'
+              if (widths.has(descriptor)) fail(attribute, 'Duplicate document srcSet width.')
+              widths.add(descriptor)
+            } else fail(attribute, 'Invalid document srcSet candidate.')
           }
-          attribute.value = {
-            type: 'JSXExpressionContainer',
-            expression: {
-              type: 'Literal',
-              value: replacements
-                .map((value, i) => `${edges[i]?.specifier ?? ''} ${value.split(' ').at(-1) ?? ''}`)
-                .join(', '),
+          if (descriptorKind && descriptorKind !== kind)
+            fail(attribute, 'Document srcSet candidates cannot mix descriptor types.')
+          descriptorKind = kind
+          if (kind === 'x' && !descriptor) {
+            if (densities.has('1')) fail(attribute, 'Duplicate default document srcSet density.')
+            densities.add('1')
+          }
+          const resource = add(attribute, parts[0]!, 'asset')
+          const suffix = descriptor ? ` ${descriptor}` : ''
+          candidatesAst.push({
+            type: 'BinaryExpression',
+            operator: '+',
+            left: resource,
+            right: { type: 'Literal', value: suffix, raw: JSON.stringify(suffix) },
+          })
+        }
+        let joined = candidatesAst[0]!
+        for (const candidate of candidatesAst.slice(1)) {
+          joined = {
+            type: 'BinaryExpression',
+            operator: '+',
+            left: joined,
+            right: {
+              type: 'BinaryExpression',
+              operator: '+',
+              left: { type: 'Literal', value: ', ', raw: JSON.stringify(', ') },
+              right: candidate,
             },
           }
-          const resourceValues = edges.slice(edges.length - candidates.length).map((_, i) => ({
-            type: 'Identifier',
-            name:
-              [...names].find(
-                (name) =>
-                  name.startsWith('__holiDocumentResource') &&
-                  !tree.body?.some(
-                    (stmt: Node) =>
-                      stmt.type === 'ImportDeclaration' &&
-                      stmt.specifiers?.some((spec: Node) => spec.local?.name === name),
-                  ),
-              ) ?? `__holiDocumentResource${edges.length - candidates.length + i}`,
-          }))
-          attribute.value.expression = {
-            type: 'CallExpression',
-            callee: { type: 'Identifier', name: 'String' },
-            arguments: [{ type: 'Literal', value: '' }],
-          }
-          void resourceValues
-          fail(
-            attribute,
-            'Document srcSet lowering requires compiler support for candidate arrays.',
-          )
         }
+        expression(attribute, joined)
+      } else if (name === 'src' || (tag === 'video' && name === 'poster')) {
+        if (!attribute.value) fail(attribute, 'Document resource sources must be static strings.')
+        const source = literal(attribute.value)
+        if (source === undefined)
+          fail(attribute, 'Computed document resource sources are unsupported.')
+        if (tag === 'source' && !inMedia && !inPicture)
+          fail(attribute, 'source requires an audio, video, or picture parent.')
+        if (tag === 'source' && inMedia && inPicture)
+          fail(attribute, 'Ambiguous source resource context.')
+        const kind =
+          tag === 'video' && name === 'poster'
+            ? 'asset'
+            : tag === 'audio' || tag === 'video' || (tag === 'source' && inMedia)
+              ? 'media'
+              : 'asset'
+        expression(attribute, add(attribute, source, kind))
       }
+    }
+  }
+  const visit = (node: Node, ancestors: string[] = []): void => {
+    if (!node || typeof node !== 'object') return
+    const opening =
+      node.type === 'JSXOpeningElement'
+        ? node
+        : node.type === 'JSXElement'
+          ? node.openingElement
+          : undefined
+    if (opening) {
+      const tag = opening.name?.name
+      const context = [...ancestors, ...(typeof tag === 'string' ? [tag] : [])]
+      process(opening, ancestors)
+      for (const [key, value] of Object.entries(node)) {
+        if (['loc', 'start', 'end', 'openingElement'].includes(key)) continue
+        if (Array.isArray(value))
+          value.forEach((child) => child && typeof child === 'object' && visit(child, context))
+        else if (value && typeof value === 'object') visit(value, context)
+      }
+      return
     }
     for (const [key, value] of Object.entries(node)) {
       if (['loc', 'start', 'end'].includes(key)) continue
       if (Array.isArray(value))
-        value.forEach((child) => child && typeof child === 'object' && visit(child))
-      else if (value && typeof value === 'object') visit(value)
+        value.forEach((child) => child && typeof child === 'object' && visit(child, ancestors))
+      else if (value && typeof value === 'object') visit(value, ancestors)
     }
   }
   visit(tree)
   const declarations = tree.body as Node[] | undefined
   if (declarations) {
-    const imports = edges.map((edge, index) => {
-      const local = [...names].find((name) => name.startsWith(`__holiDocumentResource${index}`))!
-      return {
+    declarations.unshift(
+      ...edges.map((edge, index) => ({
         type: 'ImportDeclaration',
-        specifiers: [
-          { type: 'ImportDefaultSpecifier', local: { type: 'Identifier', name: local } },
-        ],
+        specifiers: [{ type: 'ImportDefaultSpecifier', local: identifier(locals[index]!) }],
         source: { type: 'Literal', value: edge.binding, raw: JSON.stringify(edge.binding) },
-      }
-    })
-    declarations.unshift(...imports)
+      })),
+    )
   }
   return edges
 }
