@@ -55,6 +55,36 @@ function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {})
 }
 
 describe('mobile shell model', () => {
+  it('restores a saved vault while Keychain reading fails', async () => {
+    const store = memoryStore()
+    store.read = () => {
+      throw new Error('Keychain unavailable')
+    }
+    const { shell } = shellFor(store, async () => response(async () => deviceReply))
+    await shell.restore()
+    expect(shell.getState()).toMatchObject({
+      credentialAvailable: false,
+      credentialError: expect.any(String),
+      vault: { remote: 'owner/repo', branch: 'main' },
+      vaultLoading: false,
+    })
+  })
+
+  it('keeps credential-removal failure visible for retry', async () => {
+    const store = memoryStore('disposable-token')
+    store.remove = () => {
+      throw new Error('Keychain unavailable')
+    }
+    const { shell } = shellFor(store, async () => response(async () => deviceReply))
+    await shell.restore()
+    await shell.signOut()
+    expect(shell.getState()).toMatchObject({
+      credentialAvailable: true,
+      credentialError: expect.any(String),
+    })
+    expect(createGitHubCredentials(store).readToken()).not.toBeNull()
+  })
+
   it('cancels while the device-code response is pending', async () => {
     const body = deferred<unknown>()
     const store = memoryStore()
@@ -72,14 +102,19 @@ describe('mobile shell model', () => {
     'does not store a token or publish signed-in state after %s while token JSON is pending',
     async (interruption) => {
       const tokenBody = deferred<unknown>()
+      const tokenReadStarted = deferred<void>()
       let calls = 0
       const store = memoryStore()
       const { shell, publish } = shellFor(store, async () => {
         calls++
-        return response(() => (calls === 1 ? Promise.resolve(deviceReply) : tokenBody.promise))
+        return response(() => {
+          if (calls === 1) return Promise.resolve(deviceReply)
+          tokenReadStarted.resolve()
+          return tokenBody.promise
+        })
       })
       const signingIn = shell.signIn()
-      await vi.waitFor(() => expect(shell.getState().auth).toBe('waiting'))
+      await tokenReadStarted.promise
       const stateStart = publish.mock.calls.length
       const finish =
         interruption === 'cancel'
