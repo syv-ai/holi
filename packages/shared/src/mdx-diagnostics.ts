@@ -18,6 +18,8 @@ export interface MdxArtifactResource {
   kind: 'stylesheet' | 'binary'
   mime: string
   base64: string
+  source?: string
+  imports?: Record<string, { path: string }>
 }
 
 export interface MdxArtifactModule {
