@@ -73,6 +73,46 @@ test(
   },
 )
 
+for (const cancelWhenNativeReady of [false, true]) {
+  test(
+    `recognizes Claude inbox${cancelWhenNativeReady ? ' cancellation' : ''} without starting acceptance`,
+    { skip: process.platform !== 'linux' },
+    async () => {
+      const root = await temporaryRoot()
+      const evidence = join(root, 'evidence')
+      const controller = new AbortController()
+      const reason = new Error('cancel before worker start')
+      controller.abort(reason)
+      await assert.rejects(
+        runProductionAppAcceptance({
+          evidence,
+          scenario: 'claude-inbox',
+          cancelWhenNativeReady,
+          signal: controller.signal,
+        }),
+        (error) => error === reason,
+      )
+      await assert.rejects(access(evidence), { code: 'ENOENT' })
+    },
+  )
+}
+
+test(
+  'rejects Claude inbox and cancellation on other platforms before creating evidence',
+  { skip: process.platform === 'linux' },
+  async () => {
+    const root = await temporaryRoot()
+    for (const cancelWhenNativeReady of [false, true]) {
+      const evidence = join(root, `evidence-${cancelWhenNativeReady}`)
+      await assert.rejects(
+        runProductionAppAcceptance({ evidence, scenario: 'claude-inbox', cancelWhenNativeReady }),
+        /requires Linux PID namespace and process identity proof/,
+      )
+      await assert.rejects(access(evidence), { code: 'ENOENT' })
+    }
+  },
+)
+
 test(
   'recognizes Pi inbox as a Linux-contained native scenario',
   { skip: process.platform === 'linux' },
