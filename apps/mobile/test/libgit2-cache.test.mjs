@@ -212,6 +212,7 @@ async function createSourceArchive(directory) {
       ].join('\n'),
     ],
     ['include/git2/sys/stream.h', 'GIT_BEGIN_DECL'],
+    ['src/libgit2/stream.h', 'return st->close(st);'],
     ['include/git2.h', 'header'],
     ['COPYING', 'license'],
   ]) {

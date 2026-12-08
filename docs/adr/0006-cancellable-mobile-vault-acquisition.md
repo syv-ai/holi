@@ -36,6 +36,9 @@ operations retain their ordinary stream behavior. Callback state is cleared on
 every acquisition exit, and the build cache includes the patch helper checksum.
 Native errors identify a taken cancellation path explicitly; an aborted signal
 does not turn an unrelated transport or resource-limit failure into cancellation.
+Stream-close scopes distinguish substantive I/O from TLS close-notify traffic:
+cancellation can interrupt cleanup without marking the primary failure as a
+cancellation. Nested close scopes are thread-local and reset with the operation.
 
 The existing receipt publisher runs on a native worker without a second journal
 or recovery coordinator. Before exclusive rename, cancellation retains the owned
@@ -43,7 +46,9 @@ stage and receipt. Once rename begins, publication finishes or reports its actua
 failure, never rolls back because of cancellation. Cancellation before selection
 activation preserves the previous selection and any published clone for offline
 open. Successful selection persistence commits activation; there is no later
-cancellation check that can relabel it.
+cancellation check that can relabel it. Checkpoint exceptions are contained on the
+main thread and reported only after native work drains; an exception before
+rename stops publication, while one after rename cannot interrupt durability.
 
 ## Consequences
 

@@ -1,7 +1,27 @@
 #import <Foundation/Foundation.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import <git2.h>
 #import "../App_Resources/iOS/src/HoliNativeGit.h"
 #import "../App_Resources/iOS/src/HoliGitCancellation.h"
+
+@interface LateCancellation : HoliGitCancellation
+@property(nonatomic) BOOL armed;
+@property(nonatomic) BOOL triggered;
+@end
+@implementation LateCancellation
+- (BOOL)observeCancellation {
+  self.armed = YES;
+  return [super observeCancellation];
+}
+- (BOOL)isCancelled {
+  const git_error *error = git_error_last();
+  if (self.armed && error && error->klass == GIT_ERROR_SSL) {
+    self.triggered = YES;
+    [super cancel];
+  }
+  return [super isCancelled];
+}
+@end
 
 static BOOL Output(NSDictionary *value) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
@@ -23,7 +43,7 @@ int main(int argc, const char *argv[]) {
     NSError *error = nil;
     HoliNativeGit *native = [[HoliNativeGit alloc] initWithOwner:@"owner" repositoryName:@"repo" endpoint:endpoint error:&error];
     if (!native || error) return 1;
-    HoliGitCancellation *token = [[HoliGitCancellation alloc] init];
+    HoliGitCancellation *token = [mode isEqualToString:@"latecancel"] ? [[LateCancellation alloc] init] : [[HoliGitCancellation alloc] init];
     if ([mode isEqualToString:@"preabort"]) [token cancel];
     if ([mode isEqualToString:@"error"]) {
       [token cancel];
@@ -55,6 +75,7 @@ int main(int argc, const char *argv[]) {
     BOOL marked = [operationError.userInfo[@"HoliGitCancelled"] boolValue];
     return Output(@{@"settled": @YES, @"mainCallback": @(mainCallback), @"ticks": @(ticks),
       @"cancelled": @(marked), @"observed": @([token wasObserved]),
+      @"lateCancellationTriggered": @([token isKindOfClass:LateCancellation.class] && [(LateCancellation *)token triggered]),
       @"errorDomain": operationError.domain ?: @"", @"errorCode": @(operationError.code),
       @"hasResult": @(result != nil)}) ? 0 : 1;
   }

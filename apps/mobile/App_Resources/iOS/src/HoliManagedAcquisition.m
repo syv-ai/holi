@@ -238,25 +238,29 @@ static BOOL HMASyncTree(int directory, NSUInteger depth, NSUInteger *entries, NS
 }
 - (void)finishReceipt:(NSDictionary<NSString *, id> *)receipt cancellation:(HoliGitCancellation *)token checkpoint:(void (^ _Nullable)(NSString *phase, NSString *path))checkpoint completion:(void (^)(NSDictionary<NSString *, id> *_Nullable result, NSError *_Nullable error))completion {
   NSDictionary *receiptCopy = [receipt copy];
-  HoliGitCancellation *tokenCopy = token;
+  HoliGitCancellation *tokenCopy = token ?: [[HoliGitCancellation alloc] init];
   void (^checkpointCopy)(NSString *, NSString *) = [checkpoint copy];
   void (^completionCopy)(NSDictionary *, NSError *) = [completion copy];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     @autoreleasepool {
       NSError *error = nil;
+      __block NSError *callbackError = nil;
       NSDictionary *result = [self finishReceipt:receiptCopy token:tokenCopy checkpoint:checkpointCopy ? ^(NSString *phase, NSString *path) {
         dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_main_queue(), ^{
           @try {
             checkpointCopy(phase, path);
           } @catch (__unused NSException *exception) {
+            if (!callbackError) callbackError = [NSError errorWithDomain:@"HoliManagedAcquisition" code:EIO userInfo:@{NSLocalizedDescriptionKey:@"Publication checkpoint failed"}];
+            if ([phase isEqual:@"before-rename"]) [tokenCopy cancel];
           } @finally {
             dispatch_semaphore_signal(semaphore);
           }
         });
         dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
       } : nil error:&error];
-      dispatch_async(dispatch_get_main_queue(), ^{ completionCopy(result, error); });
+      if (callbackError) error = callbackError;
+      dispatch_async(dispatch_get_main_queue(), ^{ completionCopy(error ? nil : result, error); });
     }
   });
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { spawn, execFileSync } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import tls from 'node:tls'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -121,3 +122,56 @@ nativeTest('a dropped transport remains a transport error for a fresh token', as
     await fixture.close()
   }
 })
+
+nativeTest(
+  'a certificate failure remains a failure when cancellation arrives during TLS teardown',
+  async () => {
+    const key = join(root, 'untrusted.key')
+    const cert = join(root, 'untrusted.pem')
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=localhost',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+      ],
+      { stdio: 'ignore' },
+    )
+    const sockets = new Set()
+    const server = tls.createServer({ key: await readFile(key), cert: await readFile(cert) })
+    server.on('connection', (socket) => {
+      sockets.add(socket)
+      socket.on('close', () => sockets.delete(socket))
+    })
+    server.on('tlsClientError', () => {})
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    try {
+      const outcome = await run(
+        'latecancel',
+        `https://127.0.0.1:${server.address().port}/owner/repo.git`,
+      )
+      assert.equal(outcome.lateCancellationTriggered, true)
+      assert.equal(outcome.cancelled, false)
+      assert.equal(outcome.observed, false)
+      assert.equal(outcome.hasResult, false)
+      assert.notEqual(outcome.errorCode, 0)
+      assert.notEqual(outcome.errorDomain, '')
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  },
+)

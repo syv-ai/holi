@@ -183,5 +183,30 @@ export async function runAcquisitionCancellationIOSScenarios({
   assert.equal(activation.cancelled, false)
   scenarios.push({ name: 'after-selection-activation', cancelled: false, succeeded: true })
   await reset()
+  for (const phase of ['before-rename', 'after-rename']) {
+    const target = await register(`throw-${phase}`)
+    const failed = await coordinatorRequest(
+      `checkpoint-failure-${phase}-${runId}`,
+      'acquire',
+      target,
+      { failPublicationAt: phase },
+    )
+    assert.equal(failed.ok, false, JSON.stringify(failed))
+    assert.equal(failed.cancelled, false, JSON.stringify(failed))
+    await assertPrevious()
+    if (phase === 'before-rename') {
+      await assert.rejects(stat(target.root), { code: 'ENOENT' })
+      assert.ok((await receipts(target)).length)
+      const retried = await coordinatorRequest(`checkpoint-retry-${phase}`, 'acquire', target)
+      assert.equal(retried.ok, true, JSON.stringify(retried))
+    } else {
+      const reopened = await coordinatorRequest(`checkpoint-open-${phase}`, 'open', target, {
+        offlineCredential: true,
+      })
+      assert.equal(reopened.ok, true, JSON.stringify(reopened))
+    }
+    scenarios.push({ name: `checkpoint-throws-${phase}`, cancelled: false, recovered: true })
+    await reset()
+  }
   return scenarios
 }

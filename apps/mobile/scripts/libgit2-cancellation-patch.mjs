@@ -10,14 +10,17 @@ export async function patchCancellation(root) {
   }
   const control = [
     '#include <time.h>',
-    'static _Thread_local int (*holi_cancel_callback)(void *);',
+    'static _Thread_local int (*holi_cancel_callback)(void *, int);',
+    'static _Thread_local int holi_cleanup_depth;',
+    'void git_socket_stream_holi_cleanup(int change) { holi_cleanup_depth += change; }',
     'static _Thread_local void *holi_cancel_payload;',
-    'void git_socket_stream_set_holi_cancellation(int (*callback)(void *), void *payload) {',
+    'void git_socket_stream_set_holi_cancellation(int (*callback)(void *, int), void *payload) {',
+    '  holi_cleanup_depth = 0;',
     '  holi_cancel_callback = callback;',
     '  holi_cancel_payload = payload;',
     '}',
     'static int holi_cancelled(void) {',
-    '  if (!holi_cancel_callback || !holi_cancel_callback(holi_cancel_payload)) return 0;',
+    '  if (!holi_cancel_callback || !holi_cancel_callback(holi_cancel_payload, holi_cleanup_depth > 0)) return 0;',
     '  git_error_set(GIT_ERROR_NET, "Git operation cancelled");',
     '  return GIT_EUSER;',
     '}',
@@ -116,6 +119,17 @@ export async function patchCancellation(root) {
     'static int socket_close(git_stream *stream)',
     io + '\nstatic int socket_close(git_stream *stream)',
   )
+  const streamHeader = join(root, 'src/libgit2/stream.h')
+  const stream = await readFile(streamHeader, 'utf8')
+  const close = 'return st->close(st);'
+  if (stream.split(close).length !== 2) throw new Error('Unexpected libgit2 close wrapper')
+  await writeFile(
+    streamHeader,
+    stream.replace(
+      close,
+      'int result;\n\tgit_socket_stream_holi_cleanup(1);\n\tresult = st->close(st);\n\tgit_socket_stream_holi_cleanup(-1);\n\treturn result;',
+    ),
+  )
   await writeFile(path, source)
   const header = join(root, 'include/git2/sys/stream.h')
   const contents = await readFile(header, 'utf8')
@@ -126,7 +140,7 @@ export async function patchCancellation(root) {
     contents.replace(
       anchor,
       anchor +
-        '\nGIT_EXTERN(void) git_socket_stream_set_holi_cancellation(int (*callback)(void *), void *payload);',
+        '\nGIT_EXTERN(void) git_socket_stream_set_holi_cancellation(int (*callback)(void *, int), void *payload);\nGIT_EXTERN(void) git_socket_stream_holi_cleanup(int change);',
     ),
   )
 }

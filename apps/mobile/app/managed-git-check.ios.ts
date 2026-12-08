@@ -67,6 +67,7 @@ export async function runManagedGitCheck(
     holdPath?: string
     holdOccurrence?: number
     metadata?: WorkingCopyCommitMetadata
+    failPublicationAt?: 'before-rename' | 'after-rename'
     cancelAt?:
       | 'prepared'
       | 'fetched'
@@ -228,6 +229,8 @@ export async function runManagedGitCheck(
             },
             onPublicationCheckpoint(phase, path) {
               checkpoint(phase, path, acquisitionPaths)
+              if (request.failPublicationAt === phase)
+                throw new Error('Publication checkpoint failed')
               cancelAt(phase)
             },
           })

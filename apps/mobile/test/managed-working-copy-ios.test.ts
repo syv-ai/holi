@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -93,6 +93,7 @@ const plan = (oldPaths = ['note.md'], newPaths = ['note.md']) =>
   })
 
 let base: string
+let finishPublication: (() => void) | undefined
 let binding: ReturnType<typeof identity>
 let incoming: NativeDictionary
 let pending: NativeDictionary | undefined
@@ -144,6 +145,7 @@ function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
 }
 
 beforeEach(async () => {
+  finishPublication = undefined
   base = await mkdtemp('/tmp/holi-managed-ios-')
   await writeFile(join(base, 'note.md'), 'before')
   binding = identity()
@@ -164,15 +166,20 @@ beforeEach(async () => {
   vi.stubGlobal('NSMutableArray', NativeArray)
   vi.stubGlobal('NSNumber', NativeNumber)
   vi.stubGlobal('HoliGitCancellation', {
-    alloc: () => ({
-      init() {
-        return this
-      },
-      cancel() {},
-      isCancelled() {
-        return false
-      },
-    }),
+    alloc: () => {
+      let cancelled = false
+      return {
+        init() {
+          return this
+        },
+        cancel() {
+          cancelled = true
+        },
+        isCancelled() {
+          return cancelled
+        },
+      }
+    },
   })
   vi.stubGlobal('NSNull', { null: () => null })
   vi.stubGlobal('NSString', class {})
@@ -186,11 +193,23 @@ beforeEach(async () => {
     initWithOwnerRepositoryNameEndpointError() {
       return this
     },
-    canonicalRootError(root: string) {
+    canonicalRootError(root: string, error: ErrorReference) {
+      if (!existsSync(root)) {
+        error.value = { ...nativeError('Missing'), code: 2 }
+        return null
+      }
       return root
     },
-    managedIdentityError() {
+    managedIdentityError(root: string, error: ErrorReference) {
+      if (!existsSync(root)) {
+        error.value = { ...nativeError('Missing'), code: 2 }
+        return null
+      }
       return dict(binding)
+    },
+    materializeManagedPlanError(root: string) {
+      writeFileSync(join(root, 'note.md'), 'published')
+      return true
     },
     integrationRecoveryPendingError(_root: string, error: ErrorReference) {
       if (probeFailure) error.value = nativeError('Unsafe integration namespace')
@@ -250,16 +269,15 @@ beforeEach(async () => {
       return dict({ success: true })
     },
     acquireAtRootBranchUsernamePasswordCancellationCompletion(
-      _root: string,
+      root: string,
       _branch: string,
       _username: string,
       _password: string,
       _cancellation: unknown,
-      completion: (result: NativeDictionary, error: null) => void,
+      completion: (result: NativeDictionary | null, error: NativeError | null) => void,
     ) {
-      const finish = (result: NativeDictionary | null, error: NativeError | null) =>
-        completion(result, error)
-      queueMicrotask(() => finish(dict({ success: true }), null))
+      mkdirSync(root, { recursive: true })
+      queueMicrotask(() => completion(dict({ success: true }), null))
     },
     integrateManagedIdentityMetadataAuthorizeCheckpointError(
       root: string,
@@ -379,11 +397,11 @@ beforeEach(async () => {
         rootKeyAtTargetError: (root: string) => root,
         receiptsAtTargetError: () =>
           dict({ receipts: new NativeArray(), refusals: new NativeArray() }),
-        beginAtTargetRemoteBranchRunIdError: () =>
+        beginAtTargetRemoteBranchRunIdError: (root: string) =>
           dict({
             stagePath: join(base, '.stage'),
             containerPath: join(base, '.container'),
-            targetPath: base,
+            targetPath: root,
             receipt: dict({
               remote: 'holi/vault',
               branch: 'main',
@@ -393,11 +411,31 @@ beforeEach(async () => {
           }),
         checkpointReceiptNameError: () => true,
         finishReceiptCancellationCheckpointCompletion: (
-          _receipt: unknown,
-          _token: unknown,
-          _checkpoint: unknown,
-          completion: (result: NativeDictionary, error: null) => void,
-        ) => queueMicrotask(() => completion(dict({ success: true }), null)),
+          receipt: NativeDictionary,
+          token: { isCancelled(): boolean },
+          checkpoint: ((phase: string, path: string) => void) | null,
+          completion: (result: NativeDictionary | null, error: NativeError | null) => void,
+        ) => {
+          queueMicrotask(() => {
+            try {
+              const target = String(receipt.objectForKey('targetPath'))
+              checkpoint?.('before-rename', target)
+              if (token.isCancelled()) {
+                const error = {
+                  ...nativeError('Acquisition cancelled'),
+                  userInfo: dict({ HoliGitCancelled: true }),
+                }
+                finishPublication = () => completion(null, error)
+                return
+              }
+              renameSync(String(receipt.objectForKey('stagePath')), target)
+              checkpoint?.('after-rename', target)
+              finishPublication = () => completion(dict({ success: true }), null)
+            } catch (error) {
+              completion(null, nativeError(String(error)))
+            }
+          })
+        },
         finishReceiptError: () => dict({ success: true }),
       }),
     }),
@@ -408,10 +446,72 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   await rm(base, { recursive: true, force: true })
 })
-const copy = (checkpoint?: (phase: string, path: string) => void) =>
-  createManagedWorkingCopyIOS({ ...identity(), root: base }, 'token', {
+const copy = (
+  checkpoint?: (phase: string, path: string) => void,
+  onPublicationCheckpoint?: (phase: 'before-rename' | 'after-rename', path: string) => void,
+  root = base,
+) =>
+  createManagedWorkingCopyIOS({ ...identity(), root }, 'token', {
     onNativeIntegrationCheckpoint: checkpoint,
+    onPublicationCheckpoint,
   })
+
+it.each([
+  ['before-rename', new Error('checkpoint failed')],
+  ['after-rename', undefined],
+] as const)(
+  'reports a publication checkpoint throw at %s only after native completion',
+  async (phase, failure) => {
+    const target = join(base, 'acquired')
+    let reached!: () => void
+    const checkpoint = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const workingCopy = copy(
+      undefined,
+      (at) => {
+        if (at === phase) {
+          reached()
+          throw failure
+        }
+      },
+      target,
+    )
+    const operation = workingCopy.acquire()
+    let settled = false
+    void operation.then(
+      () => {
+        settled = true
+      },
+      () => {
+        settled = true
+      },
+    )
+    await checkpoint
+    let reopened = false
+    const queued = workingCopy.reopen().then(
+      () => {
+        reopened = true
+      },
+      () => {
+        reopened = true
+      },
+    )
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(reopened).toBe(false)
+    finishPublication!()
+    await expect(operation).rejects.toBe(failure)
+    await queued
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+    if (phase === 'after-rename')
+      expect(await readFile(join(target, 'note.md'), 'utf8')).toBe('published')
+    else {
+      expect(existsSync(target)).toBe(false)
+      expect(await readFile(join(base, '.stage/note.md'), 'utf8')).toBe('published')
+    }
+  },
+)
 
 it.each(['noop', 'already-contained', 'fast-forward', 'merged'] as const)(
   'accepts the native %s receipt through fetch-and-integrate',
