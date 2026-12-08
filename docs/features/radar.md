@@ -48,7 +48,7 @@ vault open; a failed sweep keeps what the source said last and records why.
 | Notes         | Open checkboxes (`openCheckboxes`, `packages/shared`) in notes changed in the last month, meetings' folders left out                                                                                                                         | Ticked (Done ticks it)                                   |
 | Meetings      | Each meeting of the last two weeks whose minutes are final, as one message for triage: its whole minutes (decisions, action points, open questions, discussion) and the mic's lines                                                          | Done                                                     |
 | Discord       | A bot in the person's server: mentions of them, and the bot's direct messages (a coworker handing something over, or a message the person forwarded)                                                                                         | They wrote in that channel after a mention; else Done    |
-| Connected     | A Claude Code run with the person's MCP config (AgentBase's server, say), once an hour                                                                                                                                                       | The run stops reporting it                               |
+| Connected     | A Claude Code run with the person's MCP config (their company's work tracker, say), once an hour                                                                                                                                             | The run stops reporting it                               |
 | Conversations | Claude Code transcripts under `~/.claude/projects/` (a terminal, the desktop app, Dash), read once quiet, live through a `Stop` hook (Conversations below)                                                                                   | Its next step is none, or it has not moved for two weeks |
 
 Google is read through the Google plugin's own capabilities (`ctx.call`), so Radar holds no
@@ -72,8 +72,8 @@ between two people never reaches a bot: Forward is the way.
 ### Connected tools
 
 Holi's agent sessions see neither `~/.claude` nor claude.ai's connectors, so a tool such as
-AgentBase is named in settings: an MCP config file, as `claude --mcp-config` takes it, and the
-permission rules that let the run use its tools unattended (`mcp__agentbase`). Once an hour a
+a work tracker is named in settings: an MCP config file, as `claude --mcp-config` takes it, and the
+permission rules that let the run use its tools unattended (`mcp__tracker`). Once an hour a
 background session reads them, answers with `holi radar report`, and is stopped
 (`shared/report.ts`). A server that signs in with OAuth needs that sign-in done once in the
 vault's own agent first.
@@ -626,9 +626,9 @@ an agent's question is answered from Radar.
   offer Undo. Done ticks a note's checkbox or completes a task file;
   for anything else it hides the item until something new happens there.
 - **Write to whom a chase waits on**: a follow-up, or an item waiting on someone, with no place of
-  its own (a conversation's "Waiting on Syddjurs") has Write to <who> in place of Open, with Google
+  its own (a conversation's "Waiting on Norddal") has Write to <who> in place of Open, with Google
   on. It finds the address in the person's own mail (`radar.contact`, `main/contact.ts`): the words
-  of who it waits on that name someone rather than a role ("the Syddjurs admin" is `syddjurs`,
+  of who it waits on that name someone rather than a role ("the Norddal admin" is `norddal`,
   `shared/contact.ts`), Gmail's threads to, from or copied to them, the addresses on their newest six
   counted, and the address book beside them. The address matching most of the words wins, then the
   one mailed most, never a no-reply. The system's mail app opens a new message to it, otherwise

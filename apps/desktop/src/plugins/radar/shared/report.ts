@@ -1,6 +1,6 @@
 /**
  * What a connected-tools sweep reports (docs/features/radar.md, Connected
- * tools): the open work a tool such as AgentBase knows of, as the run read it
+ * tools): the open work a tool such as a work tracker knows of, as the run read it
  * through the tool's MCP server, answered with `holi radar report`. Checked
  * field by field like triage's answer; anything malformed is dropped.
  */

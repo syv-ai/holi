@@ -49,7 +49,7 @@ export const RADAR_INFO: PluginInfo = {
       key: 'mcpConfig',
       label: 'Connected tools',
       explanation:
-        'An MCP config file, by its full path, as Claude Code’s --mcp-config takes it (AgentBase’s server, say). Read once an hour by a background Claude Code run.',
+        'An MCP config file, by its full path, as Claude Code’s --mcp-config takes it (the one for your company’s work tracker, say). Read once an hour by a background Claude Code run.',
       type: { kind: 'text' },
       default: '',
       target: 'local',
@@ -58,7 +58,7 @@ export const RADAR_INFO: PluginInfo = {
       key: 'mcpAllow',
       label: 'Tools the run may use',
       explanation:
-        'Claude Code permission rules for those servers’ tools, such as mcp__agentbase. The run is told to read only, and is stopped when it reports.',
+        'Claude Code permission rules for those servers’ tools, such as mcp__tracker. The run is told to read only, and is stopped when it reports.',
       type: { kind: 'list' },
       default: [],
       target: 'local',

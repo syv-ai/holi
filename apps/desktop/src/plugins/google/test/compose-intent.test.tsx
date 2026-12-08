@@ -34,10 +34,10 @@ describe('composeFrom — new', () => {
   })
 
   it('is to whom another app said, and nothing else', () => {
-    const to = mailtoAddresses('mailto:chris%40syddjurs.dk?name=Chris%20Holm')
-    expect(to).toEqual([{ name: 'Chris Holm', email: 'chris@syddjurs.dk' }])
+    const to = mailtoAddresses('mailto:chris%40norddal.example?name=Chris%20Holm')
+    expect(to).toEqual([{ name: 'Chris Holm', email: 'chris@norddal.example' }])
     expect(composeFrom({ kind: 'new', to: to! }, SELF)).toEqual({
-      to: [{ name: 'Chris Holm', email: 'chris@syddjurs.dk' }],
+      to: [{ name: 'Chris Holm', email: 'chris@norddal.example' }],
       cc: [],
       subject: '',
       body: '',
