@@ -33,7 +33,10 @@ export async function runExternalExecutionNativeAcceptance(
   { vault, source, isolation, ui, checks, report, saveImage, saveVideo },
   css = null,
 ) {
-  const rawRoutes = css?.rawRoutes ?? ['counter', 'counter-label']
+  const mediaRoutes = report.documentMedia
+    ? ['media-image', 'css-density-two', 'media-wav', 'media-mp3', 'media-webm', 'media-mp4']
+    : []
+  const rawRoutes = css?.rawRoutes ?? ['counter', 'counter-label', ...mediaRoutes]
   const upstreamRoutes = [...rawRoutes, 'redirect']
   const routes = [...upstreamRoutes, 'cdn', ...(css?.cdnRoutes ?? [])]
   const revokedOrigin = css ? cdn : raw
@@ -227,7 +230,11 @@ export async function runExternalExecutionNativeAcceptance(
     `document.querySelector('[aria-label="MDX resources"]')?.textContent`,
   )
   assert.match(purposeCopy, /external modules to execute[\s\S]*in MDX Preview/)
-  if (css) assert.match(purposeCopy, /stylesheets, fonts, and images[\s\S]*to load/)
+  if (css || report.documentMedia)
+    assert.match(
+      purposeCopy,
+      /stylesheets, fonts, images, and supported audio\/video[\s\S]*to load/,
+    )
   await frame(`${name}-consent.png`)
   await click(allow(raw))
   await openResources(allow(redirect))
