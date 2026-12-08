@@ -200,6 +200,7 @@ export async function runManagedGitCheck(
         if (request.cancelAt === phase) cancel()
       }
       let opened: ReturnType<typeof createManagedWorkingCopyIOS> | undefined
+      let acquisitionPaths: Record<string, string> | undefined
       const coordinator = createNativeVaultAcquisition({
         registry: {
           ...registry,
@@ -221,10 +222,12 @@ export async function runManagedGitCheck(
             username: request.username,
             runId,
             async onCheckpoint(phase, paths) {
+              acquisitionPaths = paths
               checkpoint(phase, '', paths)
               cancelAt(phase)
             },
-            onPublicationCheckpoint(phase) {
+            onPublicationCheckpoint(phase, path) {
+              checkpoint(phase, path, acquisitionPaths)
               cancelAt(phase)
             },
           })

@@ -11,6 +11,7 @@ import { expect, test } from 'vitest'
 
 const sourceDirectory = dirname(fileURLToPath(import.meta.url))
 const sourceScript = resolve(sourceDirectory, '../scripts/build-libgit2-ios.mjs')
+const cancellationPatch = resolve(sourceDirectory, '../scripts/libgit2-cancellation-patch.mjs')
 const preload = resolve(sourceDirectory, 'libgit2-cache-preload.mjs')
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const contents = new Map([
@@ -43,16 +44,18 @@ async function setup(t) {
   t.onTestFinished(() => rm(temporary, { recursive: true, force: true }))
   const mobile = join(temporary, 'mobile')
   const script = join(mobile, 'scripts/build-libgit2-ios.mjs')
+  const helper = join(dirname(script), 'libgit2-cancellation-patch.mjs')
   const install = join(mobile, '.native-deps/libgit2-1.9.7-iphonesimulator/install')
   await mkdir(dirname(script), { recursive: true })
   await writeFile(script, await readFile(sourceScript))
+  await writeFile(helper, await readFile(cancellationPatch))
   const env = {
     ...process.env,
     HOLI_IOS_SDK: 'iphonesimulator',
     TEST_SDK_PATH: '/fake/iphonesimulator',
     TEST_COMPILER_PATH: '/fake/toolchain/bin/clang',
   }
-  return { mobile, script, install, env }
+  return { mobile, script, helper, install, env }
 }
 
 async function seedInstall(script, install, env) {
@@ -73,7 +76,7 @@ async function seedInstall(script, install, env) {
 }
 
 test('the CLI keys the cache by builder, toolchain, SDK and host inputs', async (t) => {
-  const { script, env } = await setup(t)
+  const { script, helper, env } = await setup(t)
   const getKey = (overrides = {}, source = script) => {
     const result = runBuilder(source, ['--cache-key'], { ...env, ...overrides })
     expectSucceeded(result)
@@ -95,6 +98,9 @@ test('the CLI keys the cache by builder, toolchain, SDK and host inputs', async 
   const changedBuilder = join(dirname(script), 'changed-builder.mjs')
   await writeFile(changedBuilder, `${await readFile(script, 'utf8')}\n// builder revision\n`)
   expect(getKey({}, changedBuilder)).not.toBe(baseline)
+  const helperKey = getKey()
+  await writeFile(helper, `${await readFile(helper, 'utf8')}\n`)
+  expect(getKey()).not.toBe(helperKey)
   const toolchain = join(dirname(script), 'toolchain.cmake')
   await writeFile(toolchain, 'set(CMAKE_SYSTEM_NAME iOS)\n')
   const firstToolchainKey = getKey({ CMAKE_TOOLCHAIN_FILE: toolchain })
@@ -124,6 +130,17 @@ test('the CLI reuses only a validated install and rematerializes app resources',
   expect(await readFile(join(mobile, 'App_Resources/iOS/libgit2/libgit2.a'), 'utf8')).toBe(
     contents.get('lib/libgit2.a'),
   )
+})
+
+test('the CLI does not reuse an install after its cancellation helper changes', async (t) => {
+  const { script, helper, install, env } = await setup(t)
+  const { receiptPath } = await seedInstall(script, install, env)
+  await writeFile(helper, `${await readFile(helper, 'utf8')}\n`)
+
+  const result = runBuilder(script, [], env)
+  expectOfflineFailure(result)
+  expect(result.stdout).not.toContain('Reused validated libgit2 simulator install')
+  expect(await readFile(receiptPath, 'utf8').catch(() => null)).toBe(null)
 })
 
 test('the CLI invalidates missing, damaged, corrupt or mismatched cache data', async (t) => {
@@ -178,6 +195,23 @@ async function createSourceArchive(directory) {
       'src/libgit2/transports/http.c',
       'if (allow_replay && git_http_response_is_redirect(response)) {',
     ],
+    [
+      'src/libgit2/streams/socket.c',
+      [
+        '#include <time.h>',
+        'int git_socket_stream__connect_timeout = 0;',
+        'if (timeout && (error = set_nonblocking(socket)) < 0)',
+        'error = connect(socket, address, address_len);',
+        'error = p_poll(&fd, 1, timeout);',
+        'if (error == GIT_TIMEOUT)\n\t\t\tbreak;',
+        'if (s == INVALID_SOCKET) {\n\t\tif (error == GIT_TIMEOUT)',
+        'if (st->parent.timeout && !st->parent.connect_timeout &&',
+        'static ssize_t socket_write(',
+        'static ssize_t socket_read(',
+        'static int socket_close(git_stream *stream)',
+      ].join('\n'),
+    ],
+    ['include/git2/sys/stream.h', 'GIT_BEGIN_DECL'],
     ['include/git2.h', 'header'],
     ['COPYING', 'license'],
   ]) {

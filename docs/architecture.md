@@ -98,6 +98,18 @@ if preference persistence fails, the published clone remains available for a lat
 offline open. Roots are derived by the iOS adapter under Documents, not supplied
 by a screen. Existing diagnostic UI remains unchanged.
 
+Acquisition accepts an optional cancellation signal. Clone transport runs on a
+native worker; libgit2 progress and operation-local socket polling observe a
+thread-safe native token without calling JavaScript off the main thread. The
+canonical-root hold lasts until native completion, including cancellation.
+Publication uses the existing acquisition receipt on a native worker: cancellation
+before its exclusive rename retains the stage, while cancellation after rename
+cannot interrupt durable publication. Before selection activation, cancellation
+leaves the previous selection and any published clone intact. Successful selection
+persistence is the commit point; later cancellation does not change its success.
+DNS resolution remains OS-bounded on the worker. See the
+[cancellation decision](adr/0006-cancellable-mobile-vault-acquisition.md).
+
 ## 2. Build only what Claude Code does not do
 
 The agent is a coding agent's own CLI, unmodified: Claude Code or Codex, one **provider** each
