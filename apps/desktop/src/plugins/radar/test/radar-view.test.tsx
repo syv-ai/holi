@@ -529,8 +529,8 @@ test("A chase writes to whom it waits on in the system's mail app, the address f
     signalId: 'chats:s1',
     source: 'chats',
     kind: 'follow-up',
-    title: 'Written OK from Norddal before the move',
-    who: 'the Norddal admin',
+    title: 'Written OK from Syddjurs before the move',
+    who: 'the Syddjurs admin',
     stance: 'waiting',
   })
   render(
@@ -538,9 +538,9 @@ test("A chase writes to whom it waits on in the system's mail app, the address f
       <RadarView />
     </Provider>,
   )
-  run.mockResolvedValueOnce({ name: 'Chris Holm', email: 'chris@norddal.example' })
-  await userEvent.click(await screen.findByRole('button', { name: 'Write to the Norddal admin' }))
-  await waitFor(() => expect(shown).toHaveBeenCalledWith('mailto:chris%40norddal.example'))
+  run.mockResolvedValueOnce({ name: 'Chris Holm', email: 'chris@syddjurs.dk' })
+  await userEvent.click(await screen.findByRole('button', { name: 'Write to the Syddjurs admin' }))
+  await waitFor(() => expect(shown).toHaveBeenCalledWith('mailto:chris%40syddjurs.dk'))
   Object.assign(window, { holi })
   expect(run).toHaveBeenCalledWith({
     remote: 'syv/vault',
@@ -633,8 +633,8 @@ test('A chase from a conversation writes from its card, and its sheet opens the 
     signalId: 'chats:s1',
     source: 'chats',
     kind: 'follow-up',
-    title: 'Written OK from Norddal',
-    who: 'Norddal',
+    title: 'Written OK from Syddjurs',
+    who: 'Syddjurs',
     stance: 'waiting',
   })
   run.mockResolvedValueOnce(null)
@@ -643,10 +643,10 @@ test('A chase from a conversation writes from its card, and its sheet opens the 
       <RadarView />
     </Provider>,
   )
-  await userEvent.click(await screen.findByRole('button', { name: 'Written OK from Norddal' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Written OK from Syddjurs' }))
   const sheet = await screen.findByRole('dialog')
   expect(within(sheet).getByRole('button', { name: 'Open the conversation' })).toBeInTheDocument()
-  expect(within(sheet).getByRole('button', { name: 'Write to Norddal' })).toBeInTheDocument()
+  expect(within(sheet).getByRole('button', { name: 'Write to Syddjurs' })).toBeInTheDocument()
   capNames.mockReturnValue([])
 })
 

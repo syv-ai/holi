@@ -1,5 +1,5 @@
 /**
- * Connected tools (docs/features/radar.md, Connected tools): a work tracker, or
+ * Connected tools (docs/features/radar.md, Connected tools): AgentBase, or
  * any tool with an MCP server, read by a Claude Code background session
  * started with the person's MCP config. Holi's agent sessions see neither
  * `~/.claude` nor claude.ai's connectors, so the config is named in
@@ -33,7 +33,7 @@ const DENY = [
 interface McpConfig {
   /** An absolute path to an MCP config, as `claude --mcp-config` takes it. */
   path: string
-  /** Permission rules for its tools (`mcp__tracker`). */
+  /** Permission rules for its tools (`mcp__agentbase`). */
   allow: readonly string[]
 }
 

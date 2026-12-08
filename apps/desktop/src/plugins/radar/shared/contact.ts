@@ -1,7 +1,7 @@
 /**
  * Whom to write to about a chase (docs/features/radar.md, What the person
  * touches): a follow-up or waiting item names who it waits on in words ("the
- * Norddal admin", "Adam"), and the person's own mail says which address
+ * Syddjurs admin", "Adam"), and the person's own mail says which address
  * that is. Here: the words worth searching for, and the address the mail
  * found that answers to them best. Pure; main does the searching.
  */
@@ -61,7 +61,7 @@ const NOT_WHO = new Set([
 ])
 
 /** The words of a `who` worth searching mail for, lowercased: names and
- *  places, not roles. "the Norddal admin" is `norddal`. */
+ *  places, not roles. "the Syddjurs admin" is `syddjurs`. */
 export function whoWords(who: string): string[] {
   const words = who
     .toLowerCase()
