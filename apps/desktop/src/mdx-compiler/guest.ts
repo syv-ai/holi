@@ -24,6 +24,7 @@ interface Dependency {
   specifier: string
   line: number
   column: number
+  kind?: 'asset' | 'media'
 }
 
 interface Result {

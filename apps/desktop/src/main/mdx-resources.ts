@@ -36,6 +36,7 @@ interface MdxDependency {
   specifier: string
   line: number
   column: number
+  kind?: 'asset' | 'media'
 }
 
 export interface MdxInspectResult {

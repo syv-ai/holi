@@ -56,13 +56,13 @@ afterEach(async () => {
 })
 
 const fetchResource = (
-  kind: 'module' | 'css' | 'asset',
+  kind: 'module' | 'css' | 'asset' | 'media',
   overrides: Partial<Parameters<typeof fetchMdxExternalData>[0]> = {},
 ) =>
   fetchMdxExternalResourceData({
     url: network.entryURL.replace(
       '.js',
-      kind === 'css' ? '.css' : kind === 'asset' ? '.png' : '.js',
+      kind === 'css' ? '.css' : kind === 'asset' ? '.png' : kind === 'media' ? '.mp4' : '.js',
     ),
     signal: new AbortController().signal,
     assertAccess: () => true,
@@ -146,6 +146,23 @@ describe('fetchMdxExternalResourceData', () => {
       res.end('not css')
     }
     await expect(fetchResource('css')).rejects.toMatchObject({ code: 'unsupported-format' })
+  })
+
+  it('accepts only the media MIME associated with the requested suffix', async () => {
+    network.routes.respond = (_, res) => {
+      res.setHeader('Content-Type', 'video/mp4')
+      res.end(Buffer.from([0, 1, 2]))
+    }
+    await expect(fetchResource('media')).resolves.toMatchObject({
+      bytes: new Uint8Array([0, 1, 2]),
+      url: expect.stringContaining('.mp4'),
+    })
+
+    network.routes.respond = (_, res) => {
+      res.setHeader('Content-Type', 'video/x-unknown')
+      res.end(Buffer.from([0]))
+    }
+    await expect(fetchResource('media')).rejects.toMatchObject({ code: 'unsupported-format' })
   })
 
   it('revalidates redirected responses using the requested resource kind', async () => {
