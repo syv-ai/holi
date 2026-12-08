@@ -94,6 +94,8 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
     CFFIXED_USER_HOME: home,
     TMPDIR: tmp,
     CI: '1',
+    NPM_CONFIG_USERCONFIG: '/dev/null',
+    NPM_CONFIG_GLOBALCONFIG: '/dev/null',
     XDG_CACHE_HOME: cacheHome,
     COREPACK_HOME:
       COREPACK_HOME ?? (HOME && join(XDG_CACHE_HOME ?? join(HOME, '.cache'), 'node/corepack')),
@@ -102,6 +104,24 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
   const cwd = join(source, 'apps/mobile')
   const build = (stage, exe, args, options) =>
     run(stage, exe, args, { cwd, env, timeout: 600_000, ...options })
+  await build(
+    'registry-policy-inputs',
+    'pnpm',
+    [
+      '--filter',
+      '@holi/mobile...',
+      'install',
+      '--frozen-lockfile',
+      '--ignore-scripts',
+      '--lockfile-only',
+      '--registry',
+      'https://registry.npmjs.org',
+      '--store-dir',
+      store,
+    ],
+    { cwd: source },
+  )
+  assert.ok(lock.equals(await readFile(lockfile)), 'Registry policy priming changed the lockfile')
   await build(
     'dependencies',
     'pnpm',
