@@ -154,6 +154,17 @@ export function AppHeader({
               <Button
                 variant="secondary"
                 size="sm"
+                aria-label="Reply"
+                disabled={thread === null}
+                onClick={() => commands.reply(false)}
+                className="hidden sm:flex"
+              >
+                <CornerUpLeftIcon aria-hidden="true" />
+                Reply
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
                 aria-label="Reply all"
                 disabled={thread === null}
                 onClick={() => commands.reply(true)}

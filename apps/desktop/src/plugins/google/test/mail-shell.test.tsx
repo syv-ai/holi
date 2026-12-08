@@ -2955,6 +2955,18 @@ test('Mail reopens its saved layout and can restore split without remounting its
   expect(localStorage.getItem('holi.mail.single-column')).toBe('false')
 })
 
+test('sender-only Reply opens the composer with the sender as its only recipient', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  await screen.findByRole('textbox', { name: 'Message' })
+  const recipient = screen.getByRole('textbox', { name: 'To' }).parentElement!
+  expect(within(recipient).getByText('Jane Doe')).toBeVisible()
+  expect(within(recipient).queryByText('Ada')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Reply all' })).toBeVisible()
+})
+
 test('reply all opens the focused composer before the thread messages', async () => {
   const user = userEvent.setup()
   render(<MailShell />)
