@@ -77,21 +77,29 @@ it('returns a complete inert browser ESM graph with local and host-runtime impor
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 
-it('does not fetch executable external imports or offer executable consent, even with a saved data grant', async () => {
+it('publishes approved external ESM modules under canonical URL identities', async () => {
   const rig = await resourceRig()
   const owner = await rig.acquire()
-  const url = 'https://one.example/module.js'
-  const source = `import '${url}'\n`
+  const url = 'https://one.example/module.js?variant=one'
+  const source = `import { value } from '${url}'\nexport { value }\n`
   rig.routes.set(url, { text: 'export const value = 1' })
   await rig.mdx.compile({ ...owner, generation: 1, source })
   const pending = (await rig.mdx.externalResources(owner)).pending
   expect(pending).toHaveLength(1)
-  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
-  expect((await rig.mdx.externalResources(owner)).approved).toHaveLength(1)
-  const result = await rig.mdx.compileModules({ ...owner, generation: 2, source })
-  expect(result.diagnostics.length).toBeGreaterThan(0)
-  expect(result.artifact).toBeUndefined()
   expect(rig.contacts).toEqual([])
+  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+  const result = await rig.mdx.compileModules({ ...owner, generation: 2, source })
+  expect(result.diagnostics).toEqual([])
+  expect(result.artifact).toBeDefined()
+  const graph = await rig.mdx.acquireArtifact({ ...owner, ...result.artifact! })
+  expect(graph.modules.map(({ path }) => path).sort()).toEqual([
+    'https://one.example/module.js?variant=one',
+    'page.mdx',
+  ])
+  expect(graph.modules.find(({ path }) => path === 'page.mdx')!.imports[url]).toEqual({
+    path: url,
+  })
+  expect(rig.contacts).toContain(url)
   expect((await rig.mdx.externalResources(owner)).pending).toEqual([])
 })
 

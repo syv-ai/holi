@@ -21,12 +21,13 @@ Use the existing store, coordinator and controls with a new executable-module pu
 version-2 state. Read version-1 records only to validate their structure, then treat their
 grants as empty. A new approval writes version 2; unknown versions and malformed state
 remain fail-closed. Keep serialized writes, rollback, revocation draining and exact owner
-checks unchanged. This approval transition does not enable external ESM compilation or
-execution.
+checks unchanged. Fresh, purpose-specific approval enables external ESM modules to be fetched into the
+inert compiled graph. Publication and execution still require the complete graph to pass
+policy, ownership and currentness checks; approved bytes are not executed during compilation.
 
 ## Consequences
 
 Existing diagnostics-only grants no longer authorize external resources and require a
 person to approve again. The same revocation and ownership guarantees continue to apply.
-External ESM preview requires a separate implementation before the new consent purpose can
-be used to execute modules.
+External ESM preview uses the existing consent store and fetch path. The preview executes
+only a complete published graph in the isolated guest described in the architecture.

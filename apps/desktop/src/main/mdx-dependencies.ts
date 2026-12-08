@@ -79,9 +79,9 @@ export async function inspectMdxDependencies(
 }
 
 export function compileMdxDependencies(
-  options: Omit<MdxDependencyOptions, 'external'>,
+  options: MdxDependencyOptions,
 ): Promise<MdxCompiledDependencies> {
-  return inspectGraph({ ...options, external: undefined }, true)
+  return inspectGraph(options, true)
 }
 
 async function inspectGraph(
@@ -245,7 +245,7 @@ async function inspectGraph(
             artifactBytes += Buffer.byteLength(artifact, 'utf8')
             if (artifactBytes > MAX_MDX_ARTIFACT_BYTES)
               diagnostics.push(failure('Compiled module graph exceeds its size limit', 1))
-            else modules.push({ path: safe, code: artifact, imports })
+            else modules.push({ path: key, code: artifact, imports })
           }
         }
         for (const dep of result.dependencies) {
@@ -266,7 +266,7 @@ async function inspectGraph(
                   ? 'asset'
                   : 'module'
           const absolute = /^https:\/\//i.test(spec)
-          if (emitArtifacts && (absolute || kind !== 'module')) {
+          if (emitArtifacts && kind !== 'module') {
             diagnostics.push(
               failure(
                 'Only local ECMAScript modules are available for compilation',
@@ -292,6 +292,7 @@ async function inspectGraph(
             const resolved = redirects.get(target.href) ?? target.href
             const cycle = active.has(resolved)
             if (cycle || completed.has(resolved)) {
+              if (emitArtifacts) imports[spec] = { path: resolved }
               recordRemotePath(resolved, remote?.provenance)
               if (cycle)
                 diagnostics.push(
@@ -366,6 +367,7 @@ async function inspectGraph(
               continue
             }
             const { url: final } = destinationAfterRedirects
+            if (emitArtifacts) imports[spec] = { path: final.href }
             const childFormat =
               destinationAfterRedirects.kind === 'module'
                 ? destinationAfterRedirects.format

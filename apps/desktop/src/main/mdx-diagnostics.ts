@@ -843,8 +843,10 @@ export function createMdxDiagnostics(options: {
           lease.identity.remote === canonicalRemote &&
           (sameOrDescendant(lease.path.toLowerCase(), normalized) ||
             lease.controller?.emitArtifacts === true ||
-            lease.publication?.graph.modules.some((module) =>
-              sameOrDescendant(module.path.toLowerCase(), normalized),
+            lease.publication?.graph.modules.some(
+              (module) =>
+                !/^https:\/\//i.test(module.path) &&
+                sameOrDescendant(module.path.toLowerCase(), normalized),
             ))
         )
           drop(lease)

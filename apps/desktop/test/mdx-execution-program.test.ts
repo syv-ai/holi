@@ -138,6 +138,30 @@ describe('MDX execution program', () => {
     )
   })
 
+  it('maps canonical external module identities to distinct in-memory module URLs', () => {
+    const external = 'https://one.example/module.js?variant=one'
+    const result = createMdxExecutionProgram(
+      {
+        ...graph,
+        entry: 'main.mjs',
+        modules: [
+          {
+            path: 'main.mjs',
+            code: `import value from "${external}"; export default value`,
+            imports: { [external]: { path: external } },
+          },
+          { path: external, code: 'export default 1', imports: {} },
+        ],
+      },
+      Buffer.alloc(0),
+    )
+    const entryUrl = `${root}module/main.mjs`
+    const externalUrl = `${root}module/https%3A//one.example/module.js%3Fvariant%3Done`
+    const map = JSON.parse(importMapSource(result.bootstrap))
+    expect(map.scopes[entryUrl]).toEqual({ [external]: externalUrl })
+    expect(result.resources.get(externalUrl)?.bytes.toString()).toBe('export default 1')
+  })
+
   it('rejects conflicting imports that would share one browser resolution key', () => {
     const entry = 'main.mjs'
     expect(() =>
