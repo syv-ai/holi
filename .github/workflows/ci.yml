@@ -51,7 +51,11 @@ jobs:
         run: |
           TOOLS="$RUNNER_TEMP/holi-desktop-tools"
           mkdir -p "$TOOLS/packages" "$TOOLS/root"
-          apt-get download dbus-x11 dunst openbox xdotool xterm x11-utils libobt2v5 libobrender32v5 libstartup-notification0 libxcb-util1 libxdo3 libutempter0 libpcre3 libimlib2
+          PACKAGES=(dbus-x11 dunst openbox xdotool xterm x11-utils)
+          PLAN=$(apt-get --simulate --no-install-recommends install "${PACKAGES[@]}")
+          printf '%s\n' "$PLAN"
+          mapfile -t DEPENDENCIES < <(printf '%s\n' "$PLAN" | awk '/^Inst / {print $2}')
+          apt-get download "${PACKAGES[@]}" "${DEPENDENCIES[@]}"
           for package in ./*.deb; do
             dpkg-deb --extract "$package" "$TOOLS/root"
             mv "$package" "$TOOLS/packages/"
@@ -60,6 +64,11 @@ jobs:
           echo "LD_LIBRARY_PATH=$TOOLS/root/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
       - name: Verify staged native desktop binaries
         run: |
+          for command in openbox dunst xterm xdotool xprop; do
+            dependencies=$(ldd "$(command -v "$command")")
+            printf '%s\n' "$dependencies"
+            if grep -F 'not found' <<< "$dependencies"; then exit 1; fi
+          done
           openbox --version
           dunst --version
       - run: pnpm install --frozen-lockfile
