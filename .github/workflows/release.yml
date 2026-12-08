@@ -77,7 +77,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: Holi-mac-arm64
+          name: Holi-stable-mac-arm64
           path: |
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
@@ -103,7 +103,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: Holi-linux-x64
+          name: Holi-stable-linux-x64
           path: |
             apps/desktop/release/*.deb
             apps/desktop/release/*.AppImage
@@ -132,27 +132,22 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: Holi-windows-x64
+          name: Holi-stable-windows-x64
           path: |
             apps/desktop/release/*.exe
             apps/desktop/release/*.exe.blockmap
             apps/desktop/release/latest.yml
           if-no-files-found: error
 
-  build-prerelease-mac:
-    # Every main commit gets an isolated prerelease version and feed. Re-runs
-    # reuse the run number, tag and release, replacing the same release assets.
+  prerelease-version:
     if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
-    runs-on: macos-latest
-    permissions:
-      contents: write
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      next_patch: ${{ steps.version.outputs.next_patch }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
-
-      - uses: ./.github/actions/setup
 
       - name: Calculate prerelease version
         id: version
@@ -163,11 +158,18 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+  build-prerelease-mac:
+    needs: prerelease-version
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup
+
       - name: Package, sign and notarize
         working-directory: apps/desktop
-        # Apple requires numeric bundle versions; preserve the semver prerelease
-        # in package.json for electron-updater while using numeric macOS fields.
-        run: pnpm exec electron-builder --mac --arm64 --publish never --config.extraMetadata.version="${{ steps.version.outputs.version }}" --config.mac.bundleShortVersion="${{ steps.version.outputs.next_patch }}" --config.mac.bundleVersion="${{ github.run_number }}" --config.publish.channel=dev
+        run: pnpm exec electron-builder --mac --arm64 --publish never --config.extraMetadata.version="${{ needs.prerelease-version.outputs.version }}" --config.mac.bundleShortVersion="${{ needs.prerelease-version.outputs.next_patch }}" --config.mac.bundleVersion="${{ github.run_number }}" --config.publish.channel=dev
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -182,30 +184,91 @@ jobs:
           spctl --assess --type execute --verbose=2 release/mac-arm64/Holi.app
           xcrun stapler validate release/mac-arm64/Holi.app
 
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Holi-prerelease-mac
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/dev-mac.yml
+          if-no-files-found: error
+
+  build-prerelease-linux:
+    needs: prerelease-version
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup
+
+      - name: Package
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --linux --x64 --publish never --config.extraMetadata.version="${{ needs.prerelease-version.outputs.version }}" --config.publish.channel=dev
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Holi-prerelease-linux
+          path: |
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/dev-linux.yml
+          if-no-files-found: error
+
+  build-prerelease-win:
+    needs: prerelease-version
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup
+
+      - name: Package
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false --config.extraMetadata.version="${{ needs.prerelease-version.outputs.version }}" --config.publish.channel=dev
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Holi-prerelease-win
+          path: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.exe.blockmap
+            apps/desktop/release/dev.yml
+          if-no-files-found: error
+
+  publish-prerelease:
+    needs: [prerelease-version, build-prerelease-mac]
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          name: Holi-prerelease-mac
+          merge-multiple: true
+
       - name: Publish or update prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-        # The GitHub API sometimes answers 500 for a moment. Both commands are
-        # safe to repeat (an existing release is reused, assets are clobbered),
-        # so a failed attempt is retried before the build is thrown away. A new
-        # release starts as a draft and is published only once every asset is
-        # up, so dev clients never see a dev.N without its dev-mac.yml. gh finds
-        # a draft by its pending tag; publishing an already published release
-        # (a re-run) changes nothing.
+          TAG: ${{ needs.prerelease-version.outputs.tag }}
+          VERSION: ${{ needs.prerelease-version.outputs.version }}
         run: |
-          # `set -e` does not apply inside `if publish`, so each command returns.
           publish() {
             if ! gh release view "$TAG" >/dev/null 2>&1; then
               gh release create "$TAG" --target "$GITHUB_SHA" --title "Holi $VERSION" --prerelease --draft --generate-notes || return 1
             fi
-            gh release upload "$TAG" \
-              apps/desktop/release/*.dmg \
-              apps/desktop/release/*.zip \
-              apps/desktop/release/*.blockmap \
-              apps/desktop/release/dev-mac.yml \
-              --clobber || return 1
+            gh release upload "$TAG" artifacts/* --clobber || return 1
             gh release edit "$TAG" --draft=false
           }
           for attempt in 1 2 3 4; do
@@ -217,12 +280,8 @@ jobs:
           done
           exit 1
 
-  build-prerelease-linux:
-    # The mac job creates and publishes the dev prerelease; this one adds the
-    # Linux assets to it once it exists, so the two never race to create it.
-    # Until they are up, a Linux dev client's check finds no dev-linux.yml and
-    # tries again on the next one.
-    needs: build-prerelease-mac
+  publish-prerelease-linux:
+    needs: [prerelease-version, build-prerelease-linux, publish-prerelease]
     if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: ubuntu-24.04
     permissions:
@@ -230,25 +289,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: ./.github/actions/setup
-
-      - name: Package
-        working-directory: apps/desktop
-        run: pnpm exec electron-builder --linux --x64 --publish never --config.extraMetadata.version="${{ needs.build-prerelease-mac.outputs.version }}" --config.publish.channel=dev
+      - uses: actions/download-artifact@v8
+        with:
+          name: Holi-prerelease-linux
+          path: artifacts
 
       - name: Upload to the prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.build-prerelease-mac.outputs.tag }}
-        # Retried for the same reason as the mac job's publish; --clobber makes
-        # a re-run replace the same assets.
+          TAG: ${{ needs.prerelease-version.outputs.tag }}
         run: |
           for attempt in 1 2 3 4; do
-            if gh release upload "$TAG" \
-              apps/desktop/release/*.deb \
-              apps/desktop/release/*.AppImage \
-              apps/desktop/release/dev-linux.yml \
-              --clobber; then exit 0; fi
+            if gh release upload "$TAG" artifacts/* --clobber; then exit 0; fi
             if [ "$attempt" -lt 4 ]; then
               echo "Uploading failed (attempt $attempt); retrying in $((attempt * 30))s."
               sleep $((attempt * 30))
@@ -256,55 +308,27 @@ jobs:
           done
           exit 1
 
-  build-prerelease-win:
-    # Added to the same prerelease as the Linux assets, and for the same
-    # reason. Nothing `needs:` this job, so a Windows failure cannot fail or
-    # block the mac and Linux jobs, the stable release or the prerelease
-    # itself; a Windows dev client then finds no dev.yml for that build and
-    # tries again on the next one.
-    needs: build-prerelease-mac
+  publish-prerelease-win:
+    needs: [prerelease-version, build-prerelease-win, publish-prerelease]
     if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v5
 
-      - uses: ./.github/actions/setup
-
-      # Unsigned: SmartScreen warns on the first install ("More info", then
-      # "Run anyway"). To sign later, add Windows-only secrets to this step's
-      # env: WIN_CSC_LINK/WIN_CSC_KEY_PASSWORD, or the AZURE_* variables with
-      # win.azureSignOptions (Azure Trusted Signing). Never CSC_LINK: on Windows
-      # electron-builder falls back to it, and it is the Apple certificate. Set
-      # no publisherName while unsigned: installs that carry one reject every
-      # unsigned update. (CSC_IDENTITY_AUTO_DISCOVERY below only affects macOS.)
-      # --config.npmRebuild=false: node-pty ships a prebuilt win32-x64 N-API
-      # binary that loads in Electron (checked in the packaged app), so there is
-      # nothing to compile and no node-gyp or Visual Studio is needed.
-      - name: Package
-        working-directory: apps/desktop
-        run: pnpm exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false --config.extraMetadata.version="${{ needs.build-prerelease-mac.outputs.version }}" --config.publish.channel=dev
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/download-artifact@v8
+        with:
+          name: Holi-prerelease-win
+          path: artifacts
 
       - name: Upload to the prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.build-prerelease-mac.outputs.tag }}
-        # Retried for the same reason as the mac job's publish; --clobber makes
-        # a re-run replace the same assets. The feed is dev.yml: on Windows
-        # electron-updater names it after the channel, with no platform suffix.
+          TAG: ${{ needs.prerelease-version.outputs.tag }}
         run: |
           for attempt in 1 2 3 4; do
-            if gh release upload "$TAG" \
-              apps/desktop/release/*.exe \
-              apps/desktop/release/*.exe.blockmap \
-              apps/desktop/release/dev.yml \
-              --clobber; then exit 0; fi
+            if gh release upload "$TAG" artifacts/* --clobber; then exit 0; fi
             if [ "$attempt" -lt 4 ]; then
               echo "Uploading failed (attempt $attempt); retrying in $((attempt * 30))s."
               sleep $((attempt * 30))
@@ -329,6 +353,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+          pattern: Holi-stable-*
           merge-multiple: true
 
       - name: Publish the release
