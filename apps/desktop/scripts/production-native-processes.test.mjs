@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
   listNativeProcesses,
   listPtySession,
+  prepareClaudeProcessBinding,
   preparePiProcessBinding,
 } from './production-native-processes.mjs'
 
@@ -111,6 +112,98 @@ await new Promise((resolve) => process.stdin.once('data', resolve))
     }
   })
 }
+
+test(
+  'Claude binding observes owned config and refuses wrong cwd or config',
+  { skip, timeout: 15000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-claude-binding-'), { mode: 0o700 })
+    const profile = join(root, 'profile')
+    const workspace = join(root, 'workspace')
+    const config = join(profile, 'agent-config', 'vault')
+    const executable = join(root, 'node')
+    const fixture = join(root, 'fixture.mjs')
+    let child
+    let exited
+    try {
+      await mkdir(workspace)
+      await mkdir(config, { recursive: true, mode: 0o700 })
+      await copyFile(await realpath(process.execPath), executable)
+      const ready = join(root, 'ready.json')
+      await writeFile(
+        fixture,
+        `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid: process.pid, ppid: process.ppid})); await new Promise((resolve) => process.stdin.once('data', resolve))\n`,
+      )
+      const api = await prepareClaudeProcessBinding({ root, executable, profile })
+      const command = [executable, fixture]
+        .map((arg) => `'${arg.replaceAll("'", "'\\''")}'`)
+        .join(' ')
+      child = spawn('script', ['-q', '-e', '-c', `exec ${command}`, '/dev/null'], {
+        cwd: workspace,
+        env: { PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: config },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      exited = once(child, 'exit')
+      for (let attempt = 0; attempt < 100; attempt++) {
+        try {
+          const report = JSON.parse(await readFile(ready, 'utf8'))
+          assert.equal(report.ppid, child.pid)
+          break
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error
+          if (attempt === 99) throw new Error('Claude fixture did not become ready')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      }
+      await assert.rejects(
+        api.bind({ ppid: child.pid, cwd: root, signal: new AbortController().signal }),
+      )
+      const identity = await api.bind({
+        ppid: child.pid,
+        cwd: workspace,
+        signal: new AbortController().signal,
+      })
+      assert.equal(identity.ppid, child.pid)
+      assert.equal(identity.cwd, await realpath(workspace))
+      assert.equal(identity.CLAUDE_CONFIG_DIR, config)
+      assert.equal(identity.executable, await realpath(executable))
+      assert.deepEqual(
+        (await api.list({ binding: true })).find(({ pid }) => pid === identity.pid),
+        identity,
+      )
+      assert.deepEqual(
+        (await api.list({ binding: true })).find(({ pid }) => pid === identity.pid),
+        identity,
+      )
+      const wrongConfigRoot = join(root, 'other-profile')
+      await mkdir(join(wrongConfigRoot, 'agent-config'), { recursive: true })
+      const wrongApi = await prepareClaudeProcessBinding({
+        root,
+        executable,
+        profile: wrongConfigRoot,
+      })
+      assert.deepEqual(await wrongApi.list(), [])
+      await assert.rejects(
+        wrongApi.bind({ ppid: child.pid, cwd: workspace, signal: new AbortController().signal }),
+      )
+      assert(
+        (await listPtySession(identity.sid)).some(
+          ({ pid, startTicks }) => pid === identity.pid && startTicks === identity.startTicks,
+        ),
+      )
+      child.stdin.end('done\n')
+      await exited
+      assert.equal(
+        (await api.list({ binding: true })).some(({ pid }) => pid === identity.pid),
+        false,
+      )
+    } finally {
+      if (child && child.exitCode === null) child.kill('SIGTERM')
+      await exited?.catch(() => {})
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
 
 test(
   'binding rejects an unidentifiable process without signaling',
