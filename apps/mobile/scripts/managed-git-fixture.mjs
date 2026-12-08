@@ -12,6 +12,7 @@ import {
   lstat,
   copyFile,
   rename,
+  symlink,
 } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -137,12 +138,18 @@ export async function createManagedGitFixture(parent) {
     socket.on('close', () => collectorSockets.delete(socket))
   })
   await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve))
+  const additionalRemotes = new Map()
   const server = createServer(tls, (request, response) => {
     const url = new URL(request.url, 'https://127.0.0.1')
     if (url.pathname.startsWith('/fixture/drop.git/')) {
       request.socket.destroy()
       return
     }
+    const repositoryPath = url.pathname.replace(
+      /\/(?:info\/refs|git-upload-pack|git-receive-pack)$/,
+      '',
+    )
+    const additionalRemote = additionalRemotes.get(repositoryPath)
     const authenticated = request.headers.authorization === authorization
     requests.push({ path: url.pathname, method: request.method, authenticated })
     if (url.pathname.startsWith('/fixture/redirect.git/')) {
@@ -163,7 +170,10 @@ export async function createManagedGitFixture(parent) {
       return
     }
     if (
-      !/^\/fixture\/vault\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(url.pathname)
+      !/^\/fixture\/vault\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(
+        url.pathname,
+      ) &&
+      !additionalRemote
     ) {
       response.writeHead(404)
       response.end()
@@ -186,11 +196,22 @@ export async function createManagedGitFixture(parent) {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     children.add(child)
+    const truncate = additionalRemote?.partial && url.pathname.endsWith('/git-upload-pack')
+    let truncated = false
+    const send = (chunk) => {
+      if (!truncate) {
+        response.write(chunk)
+        return
+      }
+      if (truncated || !chunk.length) return
+      truncated = true
+      response.write(chunk.subarray(0, Math.min(8, chunk.length)), () => response.destroy())
+    }
     let headers = Buffer.alloc(0),
       sent = false
     child.stdout.on('data', (chunk) => {
       if (sent) {
-        response.write(chunk)
+        send(chunk)
         return
       }
       headers = Buffer.concat([headers, chunk])
@@ -211,7 +232,7 @@ export async function createManagedGitFixture(parent) {
         else fields[name] = value
       }
       response.writeHead(status, fields)
-      response.write(headers.subarray(boundary + 4))
+      send(headers.subarray(boundary + 4))
       sent = true
     })
     child.stderr.resume()
@@ -223,7 +244,8 @@ export async function createManagedGitFixture(parent) {
       children.delete(child)
       if (code !== 0) backendFailures++
       if (!sent && !response.headersSent) response.writeHead(502)
-      response.end()
+      if (!truncate) response.end()
+      else response.destroy()
     })
     child.stdin.on('error', () => {})
     request.pipe(child.stdin)
@@ -297,14 +319,26 @@ export async function createManagedGitFixture(parent) {
     env,
     git,
     gitBytes,
+    async addRemote(remote, { partial = false } = {}) {
+      if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(remote) || additionalRemotes.has(`/${remote}.git`))
+        throw new Error('Invalid disposable remote alias')
+      const target = join(root, 'repos', `${remote}.git`)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(bare, target)
+      additionalRemotes.set(`/${remote}.git`, { partial })
+      return `${origin}/${remote}.git`
+    },
     async withCanonicalOrigin({ root: checkout, remote }, action) {
+      const expectedEndpoint = additionalRemotes.has(`/${remote}.git`)
+        ? `${origin}/${remote}.git`
+        : endpoint
       const config = join(checkout, '.git/config')
       const info = await lstat(config)
       if (
         !info.isFile() ||
         info.nlink !== 1 ||
         (await git(checkout, 'config', '--file', config, '--get-all', 'remote.origin.url')) !==
-          endpoint
+          expectedEndpoint
       )
         throw new Error('Expected the disposable managed fixture origin')
       const scratch = await mkdtemp(join(dirname(checkout), '.holi-ordinary-origin-'))

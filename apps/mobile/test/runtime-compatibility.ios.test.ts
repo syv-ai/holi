@@ -38,6 +38,11 @@ vi.mock('../app/storage-restart.ios', () => ({ runRestartPhase: vi.fn() }))
 vi.mock('../app/move-restart.ios', () => ({ runMoveRestart: vi.fn() }))
 vi.mock('../app/compatibility-check.ios', () => ({ runGitCompatibilityCheck: vi.fn() }))
 vi.mock('../app/working-copy-check.ios', () => ({ runWorkingCopyCheck: vi.fn() }))
+vi.mock('../app/managed-git-check.ios', () => ({
+  runManagedGitCheck: () => {
+    throw new Error('Managed Git is outside this compatibility fixture')
+  },
+}))
 
 import { checkCompatibility } from '../app/runtime.ios'
 
