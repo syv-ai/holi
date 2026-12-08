@@ -527,19 +527,17 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   NSString *passwordCopy = [password copy];
   HoliGitCancellation *token = cancellation;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    NSError *error = nil;
-    NSDictionary *result = nil;
-    if ([token isCancelled]) {
-      error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
-    } else {
-      NSString *remote = [NSString stringWithFormat:@"https://github.com/%@/%@.git", self->_configuredOwner, self->_configuredRepositoryName];
-      result = [self runSelectedBranchOperation:@"clone" root:rootCopy remote:remote owner:self->_configuredOwner repositoryName:self->_configuredRepositoryName branch:branchCopy username:usernameCopy password:passwordCopy error:&error];
+    @autoreleasepool {
+      NSError *error = nil;
+      NSDictionary *result = nil;
       if ([token isCancelled]) {
-        result = nil;
         error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
+      } else {
+        NSString *remote = [self->_configuredEndpoint copy];
+        result = [self runSelectedBranchOperation:@"clone" root:rootCopy remote:remote owner:self->_configuredOwner repositoryName:self->_configuredRepositoryName branch:branchCopy username:usernameCopy password:passwordCopy error:&error];
       }
+      dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
     }
-    dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
   });
 }
 
