@@ -255,7 +255,7 @@ export async function runExternalExecutionNativeAcceptance(
   else if (saveVideo) await frame()
   const redirectDeadline = performance.now() + 30000
   await click(allow(redirect), redirectDeadline)
-  if (css) {
+  if (css || report.documentMedia) {
     await ui.waitFor(
       async () => {
         const { network } = await ui.windowStatus(page)
@@ -378,6 +378,11 @@ export async function runExternalExecutionNativeAcceptance(
       expectedMedia,
     )
     report.media = { images: images.images, controls: [] }
+    await frame('document-media-first-render.png', first)
+    if (saveVideo) {
+      await saveVideo('document-media-first-render.webm', frames)
+      capture.encoded = true
+    }
     for (let index = 0; index < expectedMedia.length; index += 1) {
       report.media.controls.push(await probe('media-control', { ...first, index }))
       const refreshed = await probe('media-observation', first)
