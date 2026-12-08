@@ -36,6 +36,7 @@ async function runShellSimulator() {
   let completed = false
   let cleanupResult
   let finalizationCommand
+  let dataContainer
   try {
     await runIOSLifecycle(
       {
@@ -48,6 +49,18 @@ async function runShellSimulator() {
         writeReceipt: (value) => receipt('whole-run-cleanup.json', value),
         finalize: async ({ cleanup, command }) => {
           finalizationCommand = command
+          if (dataContainer)
+            await cleanup('offline-probe', async () => {
+              try {
+                const probe = await readFile(
+                  join(dataContainer, 'Documents', 'shell-offline-probe.json'),
+                )
+                assert.ok(probe.length < 65536)
+                await writeFile(join(artifacts, 'offline-probe.json'), probe, { mode: 0o600 })
+              } catch (error) {
+                if (error.code !== 'ENOENT') throw error
+              }
+            })
           if (device) {
             await cleanup('owned-simulator', async () => {
               cleanupResult = await device.cleanup()
@@ -135,7 +148,7 @@ async function runShellSimulator() {
           metadata: { xcode, runtime: runtime.identifier, deviceType },
         })
         await command('xcrun', ['simctl', 'install', simulator, app], { drainProcessGroup: true })
-        const dataContainer = await command(
+        dataContainer = await command(
           'xcrun',
           ['simctl', 'get_app_container', simulator, bundleId, 'data'],
           { drainProcessGroup: true },
