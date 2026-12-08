@@ -124,7 +124,7 @@ async function clickMediaControl(contents: WebContents, selector: string, retire
     debug.sendCommand('DOM.getDocument', { depth: -1, pierce: true }),
   )
   const locateHost = (node: any): any => {
-    if (node.nodeName === selector.split(':')[0] && node.backendNodeId) {
+    if (node.nodeName.toLowerCase() === selector.split(':')[0] && node.backendNodeId) {
       const attrs = node.attributes ?? []
       if (attrs.includes('controls')) return node
     }
@@ -137,7 +137,8 @@ async function clickMediaControl(contents: WebContents, selector: string, retire
   const wanted = selector.match(/nth-of-type\((\d+)\)/)?.[1]
   const allHosts: any[] = []
   const collect = (node: any) => {
-    if (node.nodeName === selector.split(':')[0] && node.backendNodeId) allHosts.push(node)
+    if (node.nodeName.toLowerCase() === selector.split(':')[0] && node.backendNodeId)
+      allHosts.push(node)
     for (const child of node.children ?? []) collect(child)
   }
   collect(liveRoot)
@@ -176,7 +177,7 @@ async function clickMediaControl(contents: WebContents, selector: string, retire
     debug.sendCommand('DOM.getNodeForLocation', {
       x: Math.round(x),
       y: Math.round(y),
-      pierce: true,
+      includeUserAgentShadowDOM: true,
     }),
   )
   assert.equal(
@@ -1127,7 +1128,7 @@ export function createMdxExecutionProbes({
         return record.css.deny(variants)
       case 'media-observation':
         return contents.executeJavaScript(`(() => {
-          const images = [...document.querySelectorAll('picture img')].map((image) => ({
+          const images = [...document.querySelectorAll('img')].map((image) => ({
             alt: image.alt,
             complete: image.complete,
             naturalWidth: image.naturalWidth,

@@ -323,7 +323,17 @@ export async function runExternalExecutionNativeAcceptance(
   if (css) report.css = cssProof.evidence
   if (report.documentMedia) {
     report.stage = 'native document media'
-    const images = await probe('media-observation', first)
+    const images = await ui.waitFor(async () => {
+      const observed = await probe('media-observation', first)
+      report.lastMediaObservation = observed
+      return (
+        observed.images.length === 3 &&
+        observed.images.every((image) => image.complete && image.naturalWidth > 0) &&
+        observed.media.length === 4 &&
+        observed.media.every((media) => media.readyState >= 2 && Number.isFinite(media.duration)) &&
+        observed
+      )
+    }, 'published images and media metadata decode')
     assert.equal(images.images.length, 3)
     const [picture, inline, reference] = images.images
     for (const image of images.images) {
@@ -346,13 +356,23 @@ export async function runExternalExecutionNativeAcceptance(
     )
     assert.equal(inline.currentSrc, inline.src)
     assert.equal(reference.currentSrc, reference.src)
-    assert.notEqual(inline.src, reference.src)
+    assert.equal(inline.src, reference.src)
+    assert.equal(inline.src, picture.src)
+    const graph = await call('acquireArtifact', published, 'query')
+    const fixtureDirectory = 'apps/desktop/scripts/fixtures/mdx-external'
+    const audioBase = `${raw}/syv-ai/holi/${report.fixtureSha}/${fixtureDirectory}`
+    const videoBase = `${cdn}/gh/syv-ai/holi@${report.fixtureSha}/${fixtureDirectory}`
     const expectedMedia = [
-      `${base}/media-tone.wav`,
-      `${base}/media-tone.mp3`,
-      `${base}/media-motion.webm`,
-      `${base}/media-motion.mp4`,
-    ]
+      [`${audioBase}/media-tone.wav`, 'audio/wav'],
+      [`${audioBase}/media-tone.mp3`, 'audio/mpeg'],
+      [`${videoBase}/media-motion.webm`, 'video/webm'],
+      [`${videoBase}/media-motion.mp4`, 'video/mp4'],
+    ].map(([path, mime]) => {
+      const index = graph.resources.findIndex((resource) => resource.path === path)
+      assert(index >= 0, 'Declared media resource is absent from its publication')
+      assert.equal(graph.resources[index].mime, mime)
+      return `https://mdx-execution.invalid/publication-${encodeURIComponent(graph.id)}/${graph.generation}/resource/media/${index}`
+    })
     assert.deepEqual(
       images.media.map(({ src }) => src),
       expectedMedia,
@@ -376,12 +396,13 @@ export async function runExternalExecutionNativeAcceptance(
     await probe('media-scroll', { ...first, selector: 'video:nth-of-type(2)' })
     await frame(`${name}-media-light.png`, first, !!css)
     await evaluate('window.__mdxSmoke.theme("dark")')
-    assert.equal((await recordGuest(1, true)).id, first.id)
+    assert.equal((await recordGuest(0, true)).id, first.id)
     await probe('media-scroll', { ...first, selector: 'picture img' })
     await frame(`${name}-media-image-dark.png`, first, !!css)
     await probe('media-scroll', { ...first, selector: 'video:nth-of-type(2)' })
     await frame(`${name}-media-dark.png`, first, !!css)
     await evaluate('window.__mdxSmoke.theme("light")')
+    assert.equal((await recordGuest(0, false)).id, first.id)
     checks.push(
       'published-local image candidates and all four audio/video fixtures load; native controls play, advance, pause, seek and decode video frames before guest retirement',
     )
