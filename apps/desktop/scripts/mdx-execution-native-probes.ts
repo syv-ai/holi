@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { createServer } from 'node:http'
 import { createServer as createSocketServer } from 'node:net'
@@ -473,24 +474,69 @@ async function exercisePolicy(contents: WebContents, file: string) {
   }
 }
 
+async function captureGuest(view: WebContentsView, bounds: Rectangle) {
+  const contents = view.webContents
+  const deadline = new AbortController()
+  const timeout = delay(5000, undefined, { signal: deadline.signal }).then(() => {
+    throw new Error('Surface capture timed out')
+  })
+  const withinBudget = <T>(operation: Promise<T>) => Promise.race([operation, timeout])
+  let viewport
+  try {
+    assert(view.getVisible(), 'The execution view is attached but hidden')
+    assert.deepEqual(view.getBounds(), bounds, 'Guest placement changed before capture')
+    viewport = await withinBudget(
+      contents.executeJavaScript(`({
+      width: innerWidth, height: innerHeight, scale: devicePixelRatio,
+      visibility: document.visibilityState,
+    })`),
+    )
+    assert.equal(viewport.width, bounds.width, 'Guest viewport width differs from placement')
+    assert.equal(viewport.height, bounds.height, 'Guest viewport height differs from placement')
+    const { data } = await withinBudget(
+      contents.debugger.sendCommand('Page.captureScreenshot', {
+        format: 'png',
+        fromSurface: true,
+      }),
+    )
+    const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
+    assert(!image.isEmpty(), 'No native guest image was captured')
+    const size = image.getSize()
+    assert(
+      Math.abs(size.width - bounds.width * viewport.scale) <= 1,
+      'Guest capture width differs from its surface',
+    )
+    assert(
+      Math.abs(size.height - bounds.height * viewport.scale) <= 1,
+      'Guest capture height differs from its surface',
+    )
+    assert(view.getVisible(), 'The execution view became hidden during capture')
+    assert.deepEqual(view.getBounds(), bounds, 'Guest placement changed during capture')
+    return image
+  } catch (error) {
+    throw new Error(
+      `Native guest compositor capture at ${JSON.stringify({ bounds, viewport })}: ${error}`,
+      { cause: error },
+    )
+  } finally {
+    deadline.abort()
+  }
+}
+
 async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: WebContentsView) {
   const { width, height } = rect
-  const background = await owner.webContents.capturePage(rect)
+  const bounds = view?.getBounds()
+  const background = await owner.webContents.capturePage(rect).catch((error) => {
+    throw new Error(`Native owner capture at ${JSON.stringify(rect)}: ${error}`, { cause: error })
+  })
   assert(!background.isEmpty(), 'No native owner image was captured')
-  if (!view) return { png: background.resize({ width, height }).toPNG().toString('base64') }
+  const size = { width, height }
+  if (!view || !bounds) return { png: background.resize(size).toPNG().toString('base64'), size }
 
-  const bounds = view.getBounds()
   const left = bounds.x - rect.x
   const top = bounds.y - rect.y
   assert(left >= 0 && top >= 0 && left + bounds.width <= width && top + bounds.height <= height)
-  assert(view.getVisible(), 'The execution view is attached but hidden')
-  const guest = await view.webContents.capturePage({
-    x: 0,
-    y: 0,
-    width: bounds.width,
-    height: bounds.height,
-  })
-  assert(!guest.isEmpty(), 'No native guest image was captured')
+  const guest = await captureGuest(view, bounds)
   const surface = guest
     .resize({ width: bounds.width, height: bounds.height })
     .toBitmap({ scaleFactor: 1 })
@@ -513,6 +559,8 @@ async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: We
   return {
     png: nativeImage.createFromBitmap(canvas, { width, height }).toPNG().toString('base64'),
     sample,
+    size,
+    guestSha256: createHash('sha256').update(surface).digest('hex'),
   }
 }
 
