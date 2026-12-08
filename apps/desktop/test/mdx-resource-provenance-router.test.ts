@@ -33,7 +33,7 @@ it('requires separate consent for a static import, its redirect, and a transitiv
     const control = await mdx.externalResources(owner)
     expect(control).toMatchObject({
       generation,
-      pending: [{ origin, purpose: 'mdx-dependency-diagnostics' }],
+      pending: [{ origin, purpose: 'mdx-external-code-preview' }],
     })
     expect(control.approved).toHaveLength(index)
     expect(JSON.stringify(control)).not.toContain('opaque=value')
