@@ -64,6 +64,8 @@ jobs:
           done
           echo "$TOOLS/root/usr/bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$TOOLS/root/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu/pulseaudio" >> "$GITHUB_ENV"
+          echo "XDG_DATA_DIRS=$TOOLS/root/usr/share:/usr/local/share:/usr/share" >> "$GITHUB_ENV"
+          echo "XDG_CONFIG_DIRS=$TOOLS/root/etc/xdg:/etc/xdg" >> "$GITHUB_ENV"
       - name: Verify staged native desktop binaries
         run: |
           for command in dbus-daemon dbus-send dbus-monitor openbox dunst xterm xdotool xprop ffmpeg ffprobe; do

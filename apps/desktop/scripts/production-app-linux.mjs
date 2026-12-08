@@ -103,6 +103,8 @@ export async function runLinuxProductionWorker({
         environment: {
           PATH: process.env.PATH,
           ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
+          ...(process.env.XDG_DATA_DIRS ? { XDG_DATA_DIRS: process.env.XDG_DATA_DIRS } : {}),
+          ...(process.env.XDG_CONFIG_DIRS ? { XDG_CONFIG_DIRS: process.env.XDG_CONFIG_DIRS } : {}),
           HOME: home,
           USERPROFILE: home,
           LANG: 'C.UTF-8',
@@ -156,6 +158,10 @@ export async function runLinuxProductionWorker({
               PATH: process.env.PATH,
               ...(process.env.LD_LIBRARY_PATH
                 ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+                : {}),
+              ...(process.env.XDG_DATA_DIRS ? { XDG_DATA_DIRS: process.env.XDG_DATA_DIRS } : {}),
+              ...(process.env.XDG_CONFIG_DIRS
+                ? { XDG_CONFIG_DIRS: process.env.XDG_CONFIG_DIRS }
                 : {}),
               HOME: home,
               USERPROFILE: home,
