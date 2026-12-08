@@ -157,6 +157,24 @@ async function clickMediaControl(contents: WebContents, selector: string, retire
   }
   const control = (host.shadowRoots ?? []).map(findControl).find(Boolean)
   assert(control?.backendNodeId, 'Chromium did not expose the native media play button')
+  const resolved = await observeRetirement(
+    debug.sendCommand('DOM.resolveNode', { backendNodeId: control.backendNodeId }),
+  )
+  assert(resolved.object?.objectId, 'Native control could not be instrumented')
+  try {
+    await observeRetirement(
+      debug.sendCommand('Runtime.callFunctionOn', {
+        objectId: resolved.object.objectId,
+        functionDeclaration: `function () {
+          this.addEventListener('keydown', event => {
+            window.__holiMediaKeys.push({ key: event.key, trusted: event.isTrusted });
+          }, true);
+        }`,
+      }),
+    )
+  } finally {
+    await debug.sendCommand('Runtime.releaseObject', { objectId: resolved.object.objectId })
+  }
   const model = await observeRetirement(
     debug.sendCommand('DOM.getBoxModel', { backendNodeId: control.backendNodeId }),
   )
@@ -1295,12 +1313,14 @@ export function createMdxExecutionProbes({
           keyEvents.some(
             ({ key, trusted }: { key: string; trusted: boolean }) => key === ' ' && trusted,
           ),
+          'The native control did not receive a trusted Space key',
         )
         assert(
           keyEvents.some(
             ({ key, trusted }: { key: string; trusted: boolean }) =>
               key === 'ArrowRight' && trusted,
           ),
+          'The native control did not receive a trusted seek key',
         )
         return {
           index,

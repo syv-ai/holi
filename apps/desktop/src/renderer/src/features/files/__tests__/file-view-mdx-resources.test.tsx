@@ -193,7 +193,7 @@ test('MDX resource decisions are explicit and committed changes refresh both ope
   expect(await panel.findByRole('button', resourceButton('Allow'))).toBeEnabled()
   expect(
     panel.getByText(
-      /approval allows external modules to execute and stylesheets, fonts, and images to load/i,
+      /approval allows external modules to execute.*supported audio[/]video to load/i,
     ),
   ).toBeInTheDocument()
   expect(panel.getByText(/guest networking remains disabled/i)).toBeInTheDocument()
