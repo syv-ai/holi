@@ -24,7 +24,7 @@ const graph: MdxArtifactGraph = {
   ],
 }
 
-const root = 'https://mdx-execution.invalid/opaque/4/'
+const root = 'https://mdx-execution.invalid/publication-opaque/4/'
 
 function importMapSource(bootstrap: string) {
   const script = bootstrap.match(/<script type="importmap">([\s\S]*?)<\/script>/)?.[1]
@@ -66,24 +66,40 @@ describe('MDX execution program', () => {
       new Map([
         [
           entryUrl,
-          { bytes: Buffer.from(graph.modules[0]!.code), mime: 'text/javascript; charset=utf-8' },
+          {
+            bytes: Buffer.from(graph.modules[0]!.code),
+            mime: 'text/javascript; charset=utf-8',
+            requestClass: 'script',
+          },
         ],
         [
           `${root}module/other/main.mjs`,
-          { bytes: Buffer.from(graph.modules[1]!.code), mime: 'text/javascript; charset=utf-8' },
+          {
+            bytes: Buffer.from(graph.modules[1]!.code),
+            mime: 'text/javascript; charset=utf-8',
+            requestClass: 'script',
+          },
         ],
         [
           folderValue,
           {
             bytes: Buffer.from('export default "</script>"'),
             mime: 'text/javascript; charset=utf-8',
+            requestClass: 'script',
           },
         ],
         [
           otherValue,
-          { bytes: Buffer.from('export default 2'), mime: 'text/javascript; charset=utf-8' },
+          {
+            bytes: Buffer.from('export default 2'),
+            mime: 'text/javascript; charset=utf-8',
+            requestClass: 'script',
+          },
         ],
-        [runtimeUrl, { bytes: runtime, mime: 'text/javascript; charset=utf-8' }],
+        [
+          runtimeUrl,
+          { bytes: runtime, mime: 'text/javascript; charset=utf-8', requestClass: 'script' },
+        ],
         [launcherUrl, launcher],
       ]),
     )
@@ -91,7 +107,7 @@ describe('MDX execution program', () => {
     expect(result.bootstrap).not.toContain('export default')
     const hash = `'sha256-${createHash('sha256').update(importMap).digest('base64')}'`
     const directives = result.csp.split(';').map((directive) => directive.trim().split(/\s+/))
-    expect(directives).toContainEqual(['script-src', hash, 'https://mdx-execution.invalid'])
+    expect(directives).toContainEqual(['script-src', hash, ...result.resources.keys()])
     expect(result.csp.match(/'sha256-[^']+'/g)).toHaveLength(1)
     expect(result.csp).not.toContain('unsafe-inline')
     expect(directives).toContainEqual(['sandbox', 'allow-scripts'])
@@ -189,6 +205,126 @@ describe('MDX execution program', () => {
             },
             { path: 'value.js', code: 'export const first = 1', imports: {} },
             { path: '%2e/value.js', code: 'export const second = 2', imports: {} },
+          ],
+        },
+        Buffer.alloc(0),
+      ),
+    ).toThrow()
+  })
+})
+
+describe('MDX stylesheet publication', () => {
+  const entry = 'page.mdx'
+  const rootStyle = 'theme.css'
+  const nestedStyle = 'https://cdn.example/theme.css?variant=a/../theme.css'
+  const plainStyle = 'https://cdn.example/theme.css'
+  const image = 'icon name.png'
+  const encoded = 'icon%20name.png'
+  const font = 'https://fonts.example/typeface.woff2?revision=1'
+  const withStyles: MdxArtifactGraph = {
+    ...graph,
+    entry,
+    modules: [
+      {
+        path: entry,
+        code: 'import "./theme.css"; export default 1',
+        imports: { './theme.css': { path: rootStyle } },
+      },
+    ],
+    resources: [
+      {
+        path: rootStyle,
+        kind: 'stylesheet',
+        source:
+          '@import "./nested.css" layer(theme) supports(display: grid) screen;\n@import url("./plain.css");\n.hero { background-image: image-set("./icon name.png" 1x, url("./icon%20name.png") 2x); }',
+        imports: {
+          './nested.css': { path: nestedStyle },
+          './plain.css': { path: plainStyle },
+          './icon name.png': { path: image },
+          './icon%20name.png': { path: encoded },
+        },
+      },
+      {
+        path: nestedStyle,
+        kind: 'stylesheet',
+        source: '@font-face { font-family: Holi; src: url("./font.woff2") format("woff2"); }',
+        imports: { './font.woff2': { path: font } },
+      },
+      { path: plainStyle, kind: 'stylesheet', source: ':root { color: red; }', imports: {} },
+      { path: image, kind: 'binary', mime: 'image/png', base64: 'AAEC' },
+      { path: encoded, kind: 'binary', mime: 'image/png', base64: '/wAB' },
+      { path: font, kind: 'binary', mime: 'font/woff2', base64: 'd09GMg==' },
+    ],
+  }
+
+  it('serves rewritten CSS and original assets at distinct, class-scoped URLs', () => {
+    const result = createMdxExecutionProgram(withStyles, Buffer.alloc(0))
+    const byBytes = (bytes: Buffer) =>
+      [...result.resources].find(([, res]) => res.bytes.equals(bytes))!
+    const [imageUrl, imageRes] = byBytes(Buffer.from([0, 1, 2]))
+    const [encodedUrl] = byBytes(Buffer.from([255, 0, 1]))
+    const [fontUrl, fontRes] = byBytes(Buffer.from('wOF2'))
+    const [nestedUrl, nestedRes] = byBytes(
+      Buffer.from(`@font-face { font-family: Holi; src: url("${fontUrl}") format("woff2"); }`),
+    )
+    const [plainUrl] = byBytes(Buffer.from(':root { color: red; }'))
+    const [cssUrl, cssRes] = byBytes(
+      Buffer.from(
+        `@import "${nestedUrl}" layer(theme) supports(display: grid) screen;\n@import url("${plainUrl}");\n.hero { background-image: image-set("${imageUrl}" 1x, url("${encodedUrl}") 2x); }`,
+      ),
+    )
+    expect(imageRes).toMatchObject({ mime: 'image/png', requestClass: 'image' })
+    expect(fontRes).toMatchObject({ mime: 'font/woff2', requestClass: 'font' })
+    for (const style of [cssRes, nestedRes]) {
+      expect(style).toMatchObject({ mime: 'text/css; charset=utf-8', requestClass: 'stylesheet' })
+    }
+    const map = JSON.parse(importMapSource(result.bootstrap))
+    const entryUrl = `${root}module/page.mdx`
+    const shimUrl = map.scopes[entryUrl][new URL('./theme.css', entryUrl).href]
+    const shim = result.resources.get(shimUrl)!
+    expect(shim).toMatchObject({ mime: 'text/javascript; charset=utf-8', requestClass: 'script' })
+    expect(
+      parse(shim.bytes.toString(), { ecmaVersion: 'latest', sourceType: 'module' }).body.some(
+        ({ type }) => type.startsWith('Export'),
+      ),
+    ).toBe(false)
+    const urls = [imageUrl, encodedUrl, fontUrl, nestedUrl, plainUrl, cssUrl, shimUrl]
+    expect(new Set(urls).size).toBe(urls.length)
+    expect(urls.every((url) => new URL(url).href === url && url.startsWith(root))).toBe(true)
+    const directives = Object.fromEntries(
+      result.csp.split(';').map((rule) => {
+        const [name, ...sources] = rule.trim().split(/\s+/)
+        return [name, sources]
+      }),
+    )
+    expect(directives['style-src']).toEqual(expect.arrayContaining([cssUrl, nestedUrl, plainUrl]))
+    expect(directives['img-src']).toEqual(expect.arrayContaining([imageUrl, encodedUrl]))
+    expect(directives['font-src']).toEqual([fontUrl])
+    for (const type of ['style-src', 'img-src', 'font-src']) {
+      expect(directives[type]!.every((url) => result.resources.has(url))).toBe(true)
+    }
+    expect(directives['default-src']).toEqual(["'none'"])
+    expect(directives['connect-src']).toEqual(["'none'"])
+    expect(directives['frame-src']).toEqual(["'none'"])
+    expect(directives['worker-src']).toEqual(["'none'"])
+  })
+
+  it.each([
+    { source: 'a { color: red', imports: {} },
+    { source: 'a { background: url("./image.png"); }', imports: {} },
+    {
+      source: 'a { background: url("./image.png"); }',
+      imports: { './image.png': { path: 'unpublished.png' } },
+    },
+    { source: '@import "./image.png";', imports: { './image.png': { path: image } } },
+  ])('refuses to publish malformed, unmapped, or wrong-class CSS', ({ source, imports }) => {
+    expect(() =>
+      createMdxExecutionProgram(
+        {
+          ...withStyles,
+          resources: [
+            { path: rootStyle, kind: 'stylesheet', source, imports },
+            ...withStyles.resources!.slice(1),
           ],
         },
         Buffer.alloc(0),
