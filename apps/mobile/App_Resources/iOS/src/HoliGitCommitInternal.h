@@ -1,4 +1,5 @@
 #import "HoliGitIntegrationJournal.h"
+#import "HoliGitSnapshot.h"
 #import "HoliNativeGit.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -10,6 +11,11 @@ typedef NS_ENUM(NSInteger, HGCRetainedDisposition) {
 };
 
 BOOL HGCValidateRetainedCommit(NSDictionary *manifest);
+BOOL HGIIsPrivateJournalName(NSString *name);
+
+@interface HoliGitSnapshot (CommitObjects)
+- (nullable instancetype)initWithObjectsAtRoot:(NSString *)root error:(NSError **)error;
+@end
 NSDictionary * _Nullable HGCCompleteRetainedCommit(HoliNativeGit *native, HoliGitIntegrationJournal *journal,
     NSDictionary *ack, NSDictionary *metadata, NSData *index, NSDictionary *privateOwners,
     BOOL (^validate)(NSError **), NSError **error);

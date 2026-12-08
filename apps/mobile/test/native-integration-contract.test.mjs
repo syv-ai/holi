@@ -144,6 +144,7 @@ async function hold(root, action, checkpoint) {
     child.once('error', reject)
     child.once('exit', (code, signal) => resolve({ code, signal }))
   })
+  const closed = new Promise((resolve) => child.once('close', resolve))
   child.stderr.on('data', (bytes) => (stderr += bytes))
   try {
     const event = await new Promise((resolve, reject) => {
@@ -168,6 +169,12 @@ async function hold(root, action, checkpoint) {
     })
     return {
       event,
+      async resume() {
+        child.kill('SIGUSR1')
+        await closed
+        assert.deepEqual(await exited, { code: 0, signal: null }, stderr)
+        return JSON.parse(stdout.trim().split('\n').at(-1))
+      },
       async stop(signal = 'SIGKILL') {
         child.kill(signal)
         return exited
@@ -2626,5 +2633,192 @@ test.skipIf(!enabled)(
     assert.deepEqual(await userState(root), before)
     assert.deepEqual(await evidence(root), gitBefore)
     assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  },
+)
+test.skipIf(!enabled)(
+  'a long managed branch can recover and complete an acknowledged merge',
+  async () => {
+    const { root, ours, theirs, oursFiles } = await retainedFixture(
+      'completion-long-branch',
+      'text',
+    )
+    const branch = 'b'.repeat(221)
+    git(root, 'branch', '-m', branch)
+    git(root, 'update-ref', `refs/remotes/origin/${branch}`, theirs)
+    git(
+      root,
+      'config',
+      'remote.origin.fetch',
+      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+    )
+    const retained = invoke(root, 'integrate', 0, {
+      fixtureBranch: branch,
+      metadata: mergeMetadata,
+    })
+    assert.equal(retained.error, null)
+    const { mergeId } = retained.result
+    const ack = invoke(root, 'acknowledge', 0, {
+      mergeId,
+      resultEntries: await resolutionManifest(root, [...Object.keys(oursFiles), 'clean.md']),
+    })
+    assert.equal(ack.error, null)
+    const { acknowledgmentId, resultTreeOID } = ack.result
+    const request = { mergeId, acknowledgmentId, metadata: mergeMetadata }
+    const prior = await evidence(root)
+    assert.notEqual(invoke(root, 'complete', 0, { ...request, metadata: {} }).error, null)
+    assert.deepEqual(await evidence(root), prior)
+    assert.equal(invoke(root, 'merge-status').result.merge.id, mergeId)
+    interrupt(root, 'complete', { ...request, phase: 'commit-ref-published' })
+    const commit = git(root, 'rev-parse', 'HEAD')
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(git(root, 'symbolic-ref', 'HEAD'), `refs/heads/${branch}`)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), commit)
+    assert.equal(
+      git(root, 'show', '-s', '--format=%P%n%T', 'HEAD'),
+      `${ours} ${theirs}\n${resultTreeOID}`,
+    )
+    assert.equal(await resolutionIndexTree(root), resultTreeOID)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'pre-ref recovery leaves newer staging alone and retains the acknowledged abort',
+  async () => {
+    const { root, copy, mergeId, acknowledgmentId, metadata, ours } = await acknowledgedCompletion(
+      'completion-unlocked-index',
+    )
+    const request = { mergeId, acknowledgmentId, metadata }
+    interrupt(root, 'complete', { ...request, phase: 'artifact-ready' })
+    const lock = join(root, '.git/index.lock')
+    await absent(lock)
+    const newerFile = join(root, 'newer.md')
+    await writeFile(newerFile, 'new staged bytes\n')
+    git(root, 'add', '--', 'newer.md')
+    await writeFile(newerFile, 'newer working bytes\n')
+    const prior = await userState(root)
+    await writeFile(lock, 'foreign lock\n')
+    const owned = await evidence(root)
+    assert.notEqual(invoke(root, 'recover').error, null)
+    assert.deepEqual(await evidence(root), owned)
+    await rm(lock)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.deepEqual(await userState(root), prior)
+    assert.equal(invoke(root, 'pending').result, false)
+    assert.equal(invoke(root, 'merge-status').result.merge.id, mergeId)
+    const settled = await evidence(root)
+    await assert.rejects(copy.completeMerge(mergeId, acknowledgmentId, metadata))
+    assert.deepEqual(await evidence(root), settled)
+    await copy.abortMerge(mergeId)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.equal(git(root, 'show', ':newer.md'), 'new staged bytes')
+    assert.equal(await readFile(newerFile, 'utf8'), 'newer working bytes\n')
+    assert.equal(git(root, 'status', '--porcelain'), 'AM newer.md')
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['index', 'logs/HEAD', 'logs/refs/heads/main'])(
+  'cleanup refuses a replaced published %s while its lock is still owned',
+  async (path) => {
+    const { root, mergeId, acknowledgmentId, metadata, ours, theirs, resultTreeOID } =
+      await acknowledgedCompletion(`completion-replaced-${path.replaceAll('/', '-')}`)
+    interrupt(root, 'complete', { mergeId, acknowledgmentId, metadata, phase: 'commit-cleanup' })
+    const target = join(root, '.git', path)
+    const published = await readFile(target)
+    assert.equal(
+      git(root, 'show', '-s', '--format=%P%n%T', 'HEAD'),
+      `${ours} ${theirs}\n${resultTreeOID}`,
+    )
+    assert.equal(await resolutionIndexTree(root), resultTreeOID)
+    assert.equal((await lstat(`${target}.lock`)).isFile(), true)
+    const editedInPlace = path === 'logs/refs/heads/main'
+    const changed = Buffer.concat([published, Buffer.from('foreign bytes\n')])
+    if (!editedInPlace) await rename(target, `${target}.original`)
+    await writeFile(target, path === 'logs/HEAD' ? published : changed)
+    const owned = await evidence(root)
+    assert.notEqual(invoke(root, 'recover').error, null)
+    assert.deepEqual(await evidence(root), owned)
+    assert.equal(invoke(root, 'pending').result, true)
+    if (editedInPlace) await writeFile(target, published)
+    else await rename(`${target}.original`, target)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.deepEqual(await readFile(target), published)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'cleanup preserves newer staging after interrupted index lock retirement',
+  async () => {
+    const { root, mergeId, acknowledgmentId, metadata, ours, theirs, resultTreeOID } =
+      await acknowledgedCompletion('completion-retired-index-lock')
+    interrupt(root, 'complete', {
+      mergeId,
+      acknowledgmentId,
+      metadata,
+      phase: 'commit-lock-retired',
+      path: 'index.lock',
+    })
+    const lock = join(root, '.git/index.lock')
+    await absent(lock)
+    await writeFile(join(root, 'newer.md'), 'later stage\n')
+    git(root, 'add', '--', 'newer.md')
+    await writeFile(lock, 'next writer\n')
+    const prior = await userState(root)
+    const lockBefore = await namespace(lock)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.deepEqual(await userState(root), prior)
+    assert.deepEqual(await namespace(lock), lockBefore)
+    assert.equal(git(root, 'show', ':newer.md'), 'later stage')
+    assert.equal(
+      git(root, 'show', '-s', '--format=%P%n%T', 'HEAD'),
+      `${ours} ${theirs}\n${resultTreeOID}`,
+    )
+    await rm(lock)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'post-ref object verification never reads an unknown retained journal file',
+  async () => {
+    const { root, mergeId, acknowledgmentId, metadata, ours, theirs, resultTreeOID } =
+      await acknowledgedCompletion('completion-private-read')
+    const protectedPath = `${root}-sentinel`
+    await writeFile(protectedPath, 'foreign evidence\n')
+    const owner = await hold(root, 'complete', {
+      mergeId,
+      acknowledgmentId,
+      metadata,
+      protectedPath,
+      phase: 'commit-ref-published',
+    })
+    const journal = join(root, '.git/holi-integration')
+    const [directory] = await readdir(journal)
+    const sentinel = join(journal, directory, 'foreign')
+    let resumed, owned
+    try {
+      await rename(protectedPath, sentinel)
+      owned = await evidence(root)
+      resumed = await owner.resume()
+    } finally {
+      await owner.stop()
+    }
+    assert.notEqual(resumed.error, null)
+    assert.equal(resumed.protectedReads, 0)
+    assert.deepEqual(await evidence(root), owned)
+    assert.equal(
+      git(root, 'show', '-s', '--format=%P%n%T', 'HEAD'),
+      `${ours} ${theirs}\n${resultTreeOID}`,
+    )
+    const cold = invoke(root, 'recover', 0, { protectedPath: sentinel })
+    assert.notEqual(cold.error, null)
+    assert.equal(cold.protectedReads, 0)
+    assert.deepEqual(await evidence(root), owned)
+    await rm(sentinel)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(await resolutionIndexTree(root), resultTreeOID)
+    await reclaimed(root)
   },
 )

@@ -16,6 +16,11 @@ static const NSUInteger HGIManifestLimit = 8 * 1024 * 1024;
 static const NSUInteger HGIArtifactLimit = 16 * 1024 * 1024;
 static NSString *HGIBaseName(BOOL commit) { return commit ? @"holi-commit" : @"holi-integration"; }
 static NSString *HGIProofName(BOOL commit) { return commit ? @"holi-commit-reclaim.json" : @"holi-integration-reclaim.json"; }
+BOOL HGIIsPrivateJournalName(NSString *name) {
+  NSString *folded = name.lowercaseString;
+  return [folded isEqual:HGIBaseName(NO)] || [folded isEqual:HGIBaseName(YES)] ||
+         [folded isEqual:HGIProofName(NO)] || [folded isEqual:HGIProofName(YES)];
+}
 
 static BOOL HGIFail(NSError **error, int code, NSString *message) {
   if (error)
@@ -475,6 +480,10 @@ static BOOL HGIReserved(NSString *name) {
         !HNGParseUnsigned(identity[@"type"], S_IFMT, NULL))
       return HGIFail(error, EINVAL, @"Missing immutable journal owner");
   }
+  id coordinator = m[@"progress"][@"coordinator"];
+  if (!_commit && [coordinator isKindOfClass:NSDictionary.class] && [coordinator[@"phase"] isEqual:@"completing"] &&
+      !HGCValidateRetainedCommit(m))
+    return HGIFail(error, EINVAL, @"Invalid prospective retained completion");
   return YES;
 }
 - (BOOL)loadManifest:(NSError **)error {

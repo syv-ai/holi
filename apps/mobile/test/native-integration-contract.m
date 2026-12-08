@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
           if (!identity) {
             error = nil;
             identity = [store createIdentityAtRoot:root remote:@"fixture/vault"
-              branch:@"main" endpoint:endpoint error:&error];
+              branch:options[@"fixtureBranch"] ?: @"main" endpoint:endpoint error:&error];
           }
           if (!identity) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
           expected = @{
