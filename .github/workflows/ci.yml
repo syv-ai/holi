@@ -122,6 +122,11 @@ jobs:
       - name: Cancel with the native Pi trust prompt open
         if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
         run: pnpm smoke:production-app --scenario pi-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-cancellation-evidence"
+      - name: Run contained Pi native banner scenario
+        run: pnpm smoke:production-app --scenario pi-banner --evidence "$RUNNER_TEMP/holi-pi-banner-evidence"
+      - name: Cancel with the native Pi banner visible
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        run: pnpm smoke:production-app --scenario pi-banner --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-banner-cancellation-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -140,6 +145,8 @@ jobs:
             ${{ runner.temp }}/holi-codex-banner-cancellation-evidence/
             ${{ runner.temp }}/holi-pi-inbox-evidence/
             ${{ runner.temp }}/holi-pi-cancellation-evidence/
+            ${{ runner.temp }}/holi-pi-banner-evidence/
+            ${{ runner.temp }}/holi-pi-banner-cancellation-evidence/
           if-no-files-found: warn
 
   release-build:

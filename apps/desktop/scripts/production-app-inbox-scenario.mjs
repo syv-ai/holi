@@ -548,7 +548,7 @@ export async function runProductionInboxScenario({
           !(await evaluate(`document.querySelector(${JSON.stringify(surface)}) !== null`)),
       )
       const bannerTitle = `Banner ${randomUUID()}`
-      const bannerBody = 'Synthetic owned Codex notification'
+      const bannerBody = 'Synthetic owned native notification'
       result.banner = await desktop.interaction({
         title: bannerTitle,
         body: bannerBody,
@@ -583,6 +583,19 @@ export async function runProductionInboxScenario({
         'already in the inbox, not repeated',
       )
       await desktop.verifyNoRepeat()
+      const matchingEntries = (await cap('inbox')).entries.filter(
+        (entry) => entry.title === bannerTitle,
+      )
+      assert.equal(
+        matchingEntries.length,
+        1,
+        'Native banner notice must have exactly one Inbox entry',
+      )
+      assert.equal(
+        matchingEntries[0].session,
+        sessionId,
+        'Native banner Inbox entry must target the original session',
+      )
       await capture('banner-opened-terminal')
       await desktop.capture('banner-opened-desktop.png')
     }

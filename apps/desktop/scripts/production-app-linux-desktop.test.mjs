@@ -105,9 +105,12 @@ for (const outcome of [
   'changed-after-visible',
   'cancel-visible',
   'recorder-failure',
+  'success',
 ]) {
   test(
-    'native banner refuses ' + outcome + ' without a pointer click',
+    outcome === 'success'
+      ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
+      : 'native banner refuses ' + outcome + ' without a pointer click',
     {
       skip: process.platform !== 'linux',
       timeout: 5000,
@@ -125,7 +128,7 @@ for (const outcome of [
       let clicks = 0
       let ownerChanged = false
       const title = 'Banner 12345678-1234-1234-1234-123456789abc'
-      const body = 'Synthetic owned Codex notification'
+      const body = 'Synthetic owned native notification'
       const reason = new Error('cancel while the banner is visible')
       const owned = {
         start(command) {
@@ -140,7 +143,7 @@ for (const outcome of [
             return record
           }
           if (command === 'ffmpeg')
-            writeFileSync(join(evidence, 'codex-banner.webm'), 'video fixture')
+            writeFileSync(join(evidence, 'native-banner.webm'), 'video fixture')
           const failed = command === 'ffmpeg' && outcome === 'recorder-failure'
           const record = {
             child: { pid: ++nextPid, exitCode: failed ? 1 : null, signalCode: null, kill() {} },
@@ -202,6 +205,7 @@ for (const outcome of [
                     : '44\n',
               }
             if (args[0] === 'getactivewindow') return { stdout: '77\n' }
+            if (args[0] === 'getwindowpid') return { stdout: '200\n' }
             if (args[0] === 'getwindowgeometry')
               return { stdout: 'X=0\nY=0\nWIDTH=500\nHEIGHT=200\n' }
             if (args[0] === 'windowactivate') return { stdout: '' }
@@ -252,27 +256,40 @@ for (const outcome of [
             if (outcome === 'changed-after-visible') ownerChanged = true
             if (outcome === 'cancel-visible') controller.abort(reason)
           },
+          verifyOpened: async () => {},
         })
-        await assert.rejects(
-          operation,
-          outcome === 'wrong-sender'
-            ? /Notification sender is not production main/
-            : outcome === 'ambiguous-window'
-              ? /Expected one visible Dunst notification window/
-              : outcome === 'foreign-owner'
-                ? /XRes owner is not Dunst/
-                : outcome === 'missing-owner'
-                  ? /XRes client PID unavailable/
-                  : outcome === 'spoofed-property'
-                    ? /Window PID property disagrees with XRes/
-                    : outcome === 'changed-after-visible'
-                      ? /XRes owner is not Dunst/
-                      : outcome === 'recorder-failure'
-                        ? /Desktop recorder exited during native interaction/
-                        : (error) => error === reason,
-        )
-        assert.equal(clicks, 0)
+        if (outcome === 'success') {
+          const interaction = await operation
+          assert.equal(interaction.clicked, true)
+          assert.equal(interaction.nativeForeground, true)
+          assert.equal(interaction.windowOwner.method, 'XRes 1.2 kernel client PID')
+          assert.equal(clicks, 1)
+        } else
+          await assert.rejects(
+            operation,
+            outcome === 'wrong-sender'
+              ? /Notification sender is not production main/
+              : outcome === 'ambiguous-window'
+                ? /Expected one visible Dunst notification window/
+                : outcome === 'foreign-owner'
+                  ? /XRes owner is not Dunst/
+                  : outcome === 'missing-owner'
+                    ? /XRes client PID unavailable/
+                    : outcome === 'spoofed-property'
+                      ? /Window PID property disagrees with XRes/
+                      : outcome === 'changed-after-visible'
+                        ? /XRes owner is not Dunst/
+                        : outcome === 'recorder-failure'
+                          ? /Desktop recorder exited during native interaction/
+                          : (error) => error === reason,
+          )
+        if (outcome !== 'success') assert.equal(clicks, 0)
         if (records.has('xterm'))
+          assert(
+            stopped.has(records.get('xterm').child.pid),
+            'Owned neutral window was not drained',
+          )
+        if (outcome === 'success')
           assert(
             stopped.has(records.get('xterm').child.pid),
             'Owned neutral window was not drained',

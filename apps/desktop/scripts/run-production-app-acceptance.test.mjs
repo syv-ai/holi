@@ -60,6 +60,20 @@ test(
 )
 
 test(
+  'recognizes Pi banner activation and cancellation as a Linux-contained native scenario',
+  { skip: process.platform === 'linux' },
+  async () => {
+    const root = await temporaryRoot()
+    const evidence = join(root, 'evidence')
+    await assert.rejects(
+      runProductionAppAcceptance({ evidence, scenario: 'pi-banner', cancelWhenNativeReady: true }),
+      /requires Linux PID namespace and process identity proof/,
+    )
+    assert.deepEqual(await readdir(root), [])
+  },
+)
+
+test(
   'recognizes Pi inbox as a Linux-contained native scenario',
   { skip: process.platform === 'linux' },
   async () => {
