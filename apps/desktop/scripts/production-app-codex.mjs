@@ -1,8 +1,8 @@
-import { createServer } from 'node:http'
+import { prepareProductionModelTransport } from './production-model-transport.mjs'
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
-import { listNativeCodex, listPtySession } from './production-codex-processes.mjs'
+import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
 
 async function refuseSystemCodexConfiguration() {
   try {
@@ -14,18 +14,6 @@ async function refuseSystemCodexConfiguration() {
     })
   }
   throw new Error('Production Codex fixture refuses system configuration at /etc/codex')
-}
-
-function sanitizedRoute(target) {
-  try {
-    const pathname = target.startsWith('/') ? target.split(/[?#]/, 1)[0] : new URL(target).pathname
-    const route =
-      pathname.match(/(?:\/v1)?\/(?:responses|chat\/completions|generate(?:content)?)(?=\/|$)/i) ??
-      pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
-    return route?.[0].toLowerCase() ?? '<other>'
-  } catch {
-    return '<other>'
-  }
 }
 
 export async function stageProductionCodex({ root, run, signal, installation }) {
@@ -129,65 +117,27 @@ export async function prepareProductionCodex({
     `sandbox_mode = "read-only"\nmodel = "gpt-5.1-codex-mini"\nmodel_provider = "synthetic"\nweb_search = "disabled"\ncheck_for_update_on_startup = false\n\n[model_providers.synthetic]\nname = "Synthetic local fixture"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n\n[analytics]\nenabled = false\n`,
     { mode: 0o600, flag: 'wx' },
   )
-  const requests = []
-  let requestLogOverflow = false
-  const sockets = new Set()
-  const server = createServer((request, response) => {
-    const entry = {
-      method: request.method,
-      path: sanitizedRoute(request.url),
-      bytes: 0,
-      completion: 'incomplete',
-    }
-    if (requests.length < 32) requests.push(entry)
-    else requestLogOverflow = true
-    request.on('data', (chunk) => {
-      const bytes = entry.bytes + chunk.length
-      entry.bytes = Math.min(bytes, 65536)
-      if (bytes > 65536) {
-        entry.completion = 'oversized'
-        request.destroy()
-      }
-    })
-    request.on('end', () => {
-      entry.completion = 'complete'
-      response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
-      response.end(
-        '{"error":{"message":"Synthetic Codex endpoint does not serve model responses"}}',
-      )
-    })
-  })
-  server.on('connection', (socket) => {
-    socket.unref()
-    sockets.add(socket)
-    socket.once('close', () => sockets.delete(socket))
-  })
-  await new Promise((resolve, reject) =>
-    server.listen(port, '127.0.0.1', resolve).once('error', reject),
-  )
-  server.unref()
+  const transport = await prepareProductionModelTransport({ port })
   return {
+    provider: 'codex',
     provenance,
     executable: provenance.executable,
     config,
     installation: staged.installation,
-    endpoint: `http://127.0.0.1:${port}`,
-    port,
-    requests,
+    endpoint: transport.endpoint,
+    port: transport.port,
+    requests: transport.requests,
     get requestLogOverflow() {
-      return requestLogOverflow
+      return transport.requestLogOverflow
     },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
-        const native = await listNativeCodex(provenance.executable)
+        const native = await listNativeProcesses({ executable: provenance.executable })
         const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
         if (native.length || pty.length)
           throw new Error('Refusing to close Codex transport while native or PTY processes remain')
       }
-      await new Promise((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()))
-        for (const socket of sockets) socket.destroy()
-      })
+      await transport.close()
     },
   }
 }

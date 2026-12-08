@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'vitest'
 import { runCommand } from '../scripts/host-checks.mjs'
-import { createPhaseReceipts, phaseOutcomeForError } from '../scripts/ios-phase-receipts.mjs'
+import {
+  createPhaseReceipts,
+  phaseOutcomeForError,
+  validateManagedCheckpoint,
+} from '../scripts/ios-phase-receipts.mjs'
 
 const directories = []
 
@@ -151,4 +155,42 @@ test('phase receipts preserve timeout and interruption outcomes without error de
     { name: 'app-verification', status: 'failed', startedAt: 250, finishedAt: 260, durationMs: 10 },
   ])
   assert.equal(JSON.stringify(receipt).includes('private command'), false)
+})
+
+test('only a current held checkpoint from the owned merge and app generation authorizes interruption', () => {
+  const identity = {
+    runId: 'owned-run',
+    caseId: 'recover-completion',
+    pid: 1234,
+    generation: 3,
+    action: 'reopen',
+    root: '/fixture/checkout',
+    mergeId: 'owned-merge',
+    acknowledgmentId: 'owned-ack',
+    phase: 'merge-completion-recovering',
+  }
+  const expected = { ...identity, startedAt: 300 }
+  const marker = {
+    ...identity,
+    path: '',
+    held: true,
+    occurrence: 1,
+    observedAt: 400,
+    holdDeadline: 30_400,
+  }
+  assert.equal(validateManagedCheckpoint(marker, expected, 500), marker)
+  for (const change of [
+    { runId: 'other-run' },
+    { caseId: 'other-request' },
+    { pid: 4321 },
+    { generation: 2 },
+    { root: '/other/checkout' },
+    { mergeId: 'other-merge' },
+    { acknowledgmentId: 'stale-ack' },
+    { observedAt: 200 },
+    { holdDeadline: 499 },
+    { held: false },
+    { phase: 'commit-ref-published' },
+  ])
+    assert.throws(() => validateManagedCheckpoint({ ...marker, ...change }, expected, 500))
 })
