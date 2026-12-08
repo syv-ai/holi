@@ -77,6 +77,44 @@ it('returns a complete inert browser ESM graph with local and host-runtime impor
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 
+it('publishes a complete graph with redirect and transitive external module identities', async () => {
+  const rig = await resourceRig()
+  const owner = await rig.acquire()
+  const root = 'https://one.example/root.js?entry=one'
+  const redirected = 'https://two.example/root.js?entry=one'
+  const child = 'https://three.example/child.js?variant=a'
+  const childOther = 'https://three.example/child.js?variant=b'
+  const source = `import { value } from '${root}'\nexport { value }\n`
+  rig.routes.set(root, { redirect: redirected })
+  rig.routes.set(redirected, {
+    text: `import { child } from '${child}'\nimport { child as other } from '${childOther}'\nexport const value = child + other`,
+  })
+  rig.routes.set(child, { text: 'export const child = 20' })
+  rig.routes.set(childOther, { text: 'export const child = 22' })
+  await rig.mdx.compile({ ...owner, generation: 1, source })
+  expect(rig.contacts).toEqual([])
+  for (let count = 0; count < 3; count++) {
+    const pending = (await rig.mdx.externalResources(owner)).pending
+    expect(pending.length).toBeGreaterThan(0)
+    await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+    const result = await rig.mdx.compileModules({ ...owner, generation: count + 2, source })
+    if (count < 2) expect(result.artifact).toBeUndefined()
+  }
+  const result = await rig.mdx.compileModules({ ...owner, generation: 5, source })
+  expect(result.diagnostics).toEqual([])
+  expect(result.artifact).toBeDefined()
+  const graph = await rig.mdx.acquireArtifact({ ...owner, ...result.artifact! })
+  expect(graph.modules.map(({ path }) => path).sort()).toEqual(
+    [redirected, child, childOther, 'page.mdx'].sort(),
+  )
+  expect(graph.modules.find(({ path }) => path === 'page.mdx')!.imports[root]).toEqual({
+    path: redirected,
+  })
+  const redirectedModule = graph.modules.find(({ path }) => path === redirected)!
+  expect(redirectedModule.imports[child]).toEqual({ path: child })
+  expect(redirectedModule.imports[childOther]).toEqual({ path: childOther })
+})
+
 it('publishes approved external ESM modules under canonical URL identities', async () => {
   const rig = await resourceRig()
   const owner = await rig.acquire()
@@ -256,6 +294,24 @@ it.each([
     await rig.caller.vaults.open({ remote: 'syv-ai/other' })
     await rig.caller.vaults.open({ remote: REMOTE })
   }
+  await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
+})
+
+it('retires an externally-backed publication immediately after consent is revoked', async () => {
+  const rig = await resourceRig()
+  const owner = await rig.acquire()
+  const url = 'https://one.example/module.js?variant=one'
+  const source = `import { value } from '${url}'\nexport { value }\n`
+  rig.routes.set(url, { text: 'export const value = 1' })
+  await rig.mdx.compile({ ...owner, generation: 1, source })
+  const pending = (await rig.mdx.externalResources(owner)).pending
+  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+  const result = await rig.mdx.compileModules({ ...owner, generation: 2, source })
+  expect(result.artifact).toBeDefined()
+  const published = { ...owner, ...result.artifact! }
+  expect(await rig.mdx.acquireArtifact(published)).toBeDefined()
+  const status = await rig.mdx.status({ remote: REMOTE })
+  await rig.mdx.revoke({ remote: REMOTE, context: status.context! })
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 
