@@ -291,7 +291,10 @@ export async function startOwnedLinuxDesktop({
       const bounded = AbortSignal.any([signal, local, AbortSignal.timeout(30000)])
       monitor = owned.start(
         'dbus-monitor',
-        ["type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
+        [
+          "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+          "type='signal',interface='org.freedesktop.Notifications'",
+        ],
         { env, outputLimit: 65536 },
       )
       await poll(async () => {
@@ -454,7 +457,13 @@ export async function startOwnedLinuxDesktop({
         notificationCount = notifications().length
         return { ...receipt, clicked: true, nativeForeground: true }
       } finally {
-        await owned.stop(neutral)
+        try {
+          await writeFile(join(evidence, 'native-notification-bus.log'), monitor.stdout, {
+            flag: 'wx',
+          })
+        } finally {
+          await owned.stop(neutral)
+        }
       }
     },
   }
