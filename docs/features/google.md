@@ -68,8 +68,8 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
   Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
   header keeps its subject as the view's title and Star,
-  Archive and Trash on the row; Reply, Forward, Continue your draft, Mark as unread,
-  Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
+  Archive, Trash, Reply and Reply all on the row; Forward, Continue your draft,
+  Mark as unread, Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
   **More actions**. An open message lists From, To, Cc and Bcc, and each address
   opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
   (Gmail's `from:… OR to:…`), **New event with**, which opens the Calendar's
