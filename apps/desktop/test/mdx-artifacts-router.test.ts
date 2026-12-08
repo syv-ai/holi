@@ -310,8 +310,8 @@ it('retires an externally-backed publication immediately after consent is revoke
   expect(result.artifact).toBeDefined()
   const published = { ...owner, ...result.artifact! }
   expect(await rig.mdx.acquireArtifact(published)).toBeDefined()
-  const status = await rig.mdx.status({ remote: REMOTE })
-  await rig.mdx.revoke({ remote: REMOTE, context: status.context! })
+  const approval = (await rig.mdx.externalResources(owner)).approved[0]!
+  await rig.mdx.revokeExternalResource({ ...owner, grantId: approval.id })
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 
