@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import tls from 'node:tls'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
+import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, test } from 'vitest'
 
@@ -126,43 +126,10 @@ nativeTest('a dropped transport remains a transport error for a fresh token', as
 nativeTest(
   'a certificate failure remains a failure when cancellation arrives during TLS teardown',
   async () => {
-    const key = join(root, 'untrusted.key')
-    const cert = join(root, 'untrusted.pem')
-    execFileSync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-days',
-        '1',
-        '-subj',
-        '/CN=localhost',
-        '-keyout',
-        key,
-        '-out',
-        cert,
-      ],
-      { stdio: 'ignore' },
-    )
-    const sockets = new Set()
-    const server = tls.createServer({ key: await readFile(key), cert: await readFile(cert) })
-    server.on('connection', (socket) => {
-      sockets.add(socket)
-      socket.on('close', () => sockets.delete(socket))
-    })
-    server.on('tlsClientError', () => {})
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', resolve)
-    })
+    const fixture = await createManagedGitFixture(root)
     try {
-      const outcome = await run(
-        'latecancel',
-        `https://127.0.0.1:${server.address().port}/owner/repo.git`,
-      )
+      const endpoint = await fixture.addRemote('owner/repo')
+      const outcome = await run('latecancel', endpoint)
       assert.equal(Boolean(outcome.lateCancellationTriggered), true)
       assert.equal(Boolean(outcome.cancelled), false)
       assert.equal(Boolean(outcome.observed), false)
@@ -170,8 +137,7 @@ nativeTest(
       assert.notEqual(outcome.errorCode, 0)
       assert.notEqual(outcome.errorDomain, '')
     } finally {
-      for (const socket of sockets) socket.destroy()
-      await new Promise((resolve) => server.close(resolve))
+      await fixture.close()
     }
   },
 )
