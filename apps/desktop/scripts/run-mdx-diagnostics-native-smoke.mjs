@@ -64,20 +64,23 @@ const editorOnly = selection === '--editor-only'
 const navigationOnly = selection === '--navigation-only'
 const externalExecutionOnly = selection === '--external-execution-only'
 const cssResourcesOnly = selection === '--css-resources-only'
-const consentExecution = externalExecutionOnly || cssResourcesOnly
-const mode = cssResourcesOnly
-  ? 'css-resources'
-  : externalExecutionOnly
-    ? 'external-execution'
-    : navigationOnly
-      ? 'navigation'
-      : executionOnly
-        ? 'execution'
-        : artifactsOnly
-          ? 'artifacts'
-          : editorOnly
-            ? 'editor'
-            : 'external'
+const documentMediaOnly = selection === '--document-media-only'
+const consentExecution = externalExecutionOnly || cssResourcesOnly || documentMediaOnly
+const mode = documentMediaOnly
+  ? 'document-media'
+  : cssResourcesOnly
+    ? 'css-resources'
+    : externalExecutionOnly
+      ? 'external-execution'
+      : navigationOnly
+        ? 'navigation'
+        : executionOnly
+          ? 'execution'
+          : artifactsOnly
+            ? 'artifacts'
+            : editorOnly
+              ? 'editor'
+              : 'external'
 const usesExternalFixtures = mode === 'external' || consentExecution
 const fixtureSha = process.env.HOLI_MDX_SMOKE_FIXTURE_SHA
 const recordVideo = process.env.HOLI_MDX_SMOKE_VIDEO === '1'
@@ -210,6 +213,11 @@ try {
     executionSource = cssResourcesOnly
       ? cssExecutionSource(fixtureSha)
       : externalExecutionSource(fixtureSha)
+    if (documentMediaOnly) {
+      const base = `https://raw.githubusercontent.com/syv-ai/holi/${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
+      const videoBase = `https://cdn.jsdelivr.net/gh/syv-ai/holi@${fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
+      executionSource += `\n<picture><source media="(min-width: 700px)" srcSet="${base}/density-two.png 2x" /><img alt="Blue fixture" src="${base}/media-blue.png" srcSet="${base}/media-blue.png 1x, ${base}/density-two.png 2x" /></picture>\n![Blue fixture](${base}/media-blue.png)\n\n![Blue fixture][blue-image]\n\n[blue-image]: ${base}/media-blue.png\n\n<audio controls src="${base}/media-tone.wav" />\n<audio controls src="${base}/media-tone.mp3" />\n<video controls width={320} height={192} src="${videoBase}/media-motion.webm" />\n<video controls width={320} height={192} src="${videoBase}/media-motion.mp4" />\n`
+    }
   }
   await writeFile(join(vault, 'notes', 'fixture.mdx'), executionSource ?? '# fixture\n')
 
@@ -495,6 +503,7 @@ async function runNative(electron, artifact) {
     }
     if (consentExecution) {
       externalExecution = {
+        ...(documentMediaOnly ? { documentMedia: true } : {}),
         fixtureSha,
         observation: {
           ...external.observation,
@@ -690,44 +699,50 @@ async function finalize() {
     join(evidence, 'result.json'),
     JSON.stringify(
       {
-        issue: cssResourcesOnly
-          ? 1023
-          : externalExecutionOnly
-            ? 1022
-            : navigationOnly
-              ? 972
-              : editorOnly
-                ? 971
-                : executionOnly
-                  ? 970
-                  : artifactsOnly
-                    ? 783
-                    : 666,
+        issue: documentMediaOnly
+          ? 1024
+          : cssResourcesOnly
+            ? 1023
+            : externalExecutionOnly
+              ? 1022
+              : navigationOnly
+                ? 972
+                : editorOnly
+                  ? 971
+                  : executionOnly
+                    ? 970
+                    : artifactsOnly
+                      ? 783
+                      : 666,
         source,
-        scope: cssResourcesOnly
-          ? 'unsigned packaged production FileView with consent-gated public HTTPS compilation and offline native CSS, font and image rendering'
-          : externalExecutionOnly
-            ? 'unsigned packaged production FileView with consent-gated public HTTPS compilation in main and interactive offline native MDX execution'
-            : navigationOnly
-              ? 'unsigned packaged production FileView and native MDX navigation; Markdown delivery receipt only, not rich Markdown rendering; OS opener injected without network'
-              : editorOnly
-                ? 'packaged production FileView with isolated offline preview and independent source recovery'
-                : executionOnly
-                  ? 'packaged local MDX graph execution in a native child view'
-                  : artifactsOnly
-                    ? 'inert local artifacts; no preview execution or external data acceptance'
-                    : 'nested diagnostics, scoped resource consent and native egress acceptance',
+        scope: documentMediaOnly
+          ? 'unsigned packaged production FileView with consent-gated public HTTPS Markdown/JSX images, audio and video in the offline native guest'
+          : cssResourcesOnly
+            ? 'unsigned packaged production FileView with consent-gated public HTTPS compilation and offline native CSS, font and image rendering'
+            : externalExecutionOnly
+              ? 'unsigned packaged production FileView with consent-gated public HTTPS compilation in main and interactive offline native MDX execution'
+              : navigationOnly
+                ? 'unsigned packaged production FileView and native MDX navigation; Markdown delivery receipt only, not rich Markdown rendering; OS opener injected without network'
+                : editorOnly
+                  ? 'packaged production FileView with isolated offline preview and independent source recovery'
+                  : executionOnly
+                    ? 'packaged local MDX graph execution in a native child view'
+                    : artifactsOnly
+                      ? 'inert local artifacts; no preview execution or external data acceptance'
+                      : 'nested diagnostics, scoped resource consent and native egress acceptance',
         outcome,
         checks: { passed: checks.length, names: checks },
         nativeScenarios,
         artifactScenarios,
         executionScenarios,
         navigationScenarios,
-        ...(cssResourcesOnly
-          ? { cssExecution: externalExecution }
-          : externalExecutionOnly
-            ? { externalExecution }
-            : {}),
+        ...(documentMediaOnly
+          ? { documentMedia: externalExecution }
+          : cssResourcesOnly
+            ? { cssExecution: externalExecution }
+            : externalExecutionOnly
+              ? { externalExecution }
+              : {}),
         ...(mode === 'external'
           ? {
               external: { ...external, fixtureSha: fixtureSha ?? null },

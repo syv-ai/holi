@@ -213,6 +213,79 @@ describe('MDX execution program', () => {
   })
 })
 
+describe('MDX document media publication', () => {
+  it('publishes canonical image and media imports through one exact class-scoped URL', () => {
+    const path = 'assets/clip.mp4'
+    const imagePath = 'assets/poster.avif'
+    const artifact = {
+      ...graph,
+      entry: 'page.mdx',
+      modules: [
+        {
+          path: 'page.mdx',
+          code: 'import clip from "./assets/clip.mp4"; import alias from "./clip-alias.mp4"; import poster from "./assets/poster.avif"',
+          imports: {
+            './assets/clip.mp4': { resource: path },
+            './clip-alias.mp4': { resource: path },
+            './assets/poster.avif': { resource: imagePath },
+          },
+        },
+      ],
+      resources: [
+        { path, kind: 'binary', mime: 'video/mp4', base64: 'AAECAwQ=' },
+        { path: imagePath, kind: 'binary', mime: 'image/avif', base64: 'BQYH' },
+      ],
+    } as unknown as MdxArtifactGraph
+    const result = createMdxExecutionProgram(artifact, Buffer.alloc(0))
+    const entryUrl = `${root}module/page.mdx`
+    const map = JSON.parse(importMapSource(result.bootstrap))
+    const mediaUrl = `${root}resource/media/0`
+    const imageUrl = `${root}resource/image/1`
+    const mediaShim = map.scopes[entryUrl][new URL('./assets/clip.mp4', entryUrl).href]
+    const imageShim = map.scopes[entryUrl][new URL('./assets/poster.avif', entryUrl).href]
+    const aliasShim = map.scopes[entryUrl][new URL('./clip-alias.mp4', entryUrl).href]
+
+    expect(mediaShim).toBe(`${root}resource-module/0.js`)
+    expect(aliasShim).toBe(mediaShim)
+    expect(imageShim).toBe(`${root}resource-module/1.js`)
+    expect(result.resources.get(mediaShim)?.bytes.toString()).toBe(`export default "${mediaUrl}";`)
+    expect(result.resources.get(imageShim)?.bytes.toString()).toBe(`export default "${imageUrl}";`)
+    expect(result.resources.get(mediaUrl)).toMatchObject({
+      mime: 'video/mp4',
+      requestClass: 'media',
+    })
+    expect(result.resources.get(mediaUrl)?.bytes).toEqual(Buffer.from([0, 1, 2, 3, 4]))
+    expect(result.csp).toContain(`media-src ${mediaUrl}`)
+    expect(result.csp).toContain(`img-src ${imageUrl}`)
+    expect(result.csp).not.toContain('https://cdn')
+  })
+
+  it.each([
+    { resource: 'missing.mp4', expected: 'unavailable' },
+    { resource: 'font.woff2', expected: 'unavailable' },
+    { resource: 'style.css', expected: 'unavailable' },
+    { resource: 'script.js', expected: 'unavailable' },
+  ])('refuses document media target $resource when it is $expected', ({ resource }) => {
+    const artifact = {
+      ...graph,
+      entry: 'page.mdx',
+      modules: [
+        {
+          path: 'page.mdx',
+          code: 'import asset from "./asset"',
+          imports: { './asset': { resource } },
+        },
+      ],
+      resources: [
+        { path: 'font.woff2', kind: 'binary', mime: 'font/woff2', base64: 'AA==' },
+        { path: 'style.css', kind: 'stylesheet', source: '', imports: {} },
+        { path: 'script.js', kind: 'binary', mime: 'text/javascript', base64: 'AA==' },
+      ],
+    } as unknown as MdxArtifactGraph
+    expect(() => createMdxExecutionProgram(artifact, Buffer.alloc(0))).toThrow()
+  })
+})
+
 describe('MDX stylesheet publication', () => {
   const entry = 'page.mdx'
   const rootStyle = 'theme.css'

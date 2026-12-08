@@ -33,9 +33,17 @@ export async function runExternalExecutionNativeAcceptance(
   { vault, source, isolation, ui, checks, report, saveImage, saveVideo },
   css = null,
 ) {
-  const rawRoutes = css?.rawRoutes ?? ['counter', 'counter-label']
+  const mediaRoutes = report.documentMedia
+    ? ['media-image', 'css-density-two', 'media-wav', 'media-mp3']
+    : []
+  const rawRoutes = css?.rawRoutes ?? ['counter', 'counter-label', ...mediaRoutes]
   const upstreamRoutes = [...rawRoutes, 'redirect']
-  const routes = [...upstreamRoutes, 'cdn', ...(css?.cdnRoutes ?? [])]
+  const routes = [
+    ...upstreamRoutes,
+    'cdn',
+    ...(css?.cdnRoutes ?? []),
+    ...(report.documentMedia ? ['media-webm', 'media-mp4'] : []),
+  ]
   const revokedOrigin = css ? cdn : raw
   const remainingOrigins = fixtureOrigins.filter((origin) => origin !== revokedOrigin)
   const name = css ? 'css-execution' : 'external-execution'
@@ -227,7 +235,11 @@ export async function runExternalExecutionNativeAcceptance(
     `document.querySelector('[aria-label="MDX resources"]')?.textContent`,
   )
   assert.match(purposeCopy, /external modules to execute[\s\S]*in MDX Preview/)
-  if (css) assert.match(purposeCopy, /stylesheets, fonts, and images[\s\S]*to load/)
+  if (css || report.documentMedia)
+    assert.match(
+      purposeCopy,
+      /stylesheets, fonts, images, and supported audio\/video[\s\S]*to load/,
+    )
   await frame(`${name}-consent.png`)
   await click(allow(raw))
   await openResources(allow(redirect))
@@ -243,7 +255,7 @@ export async function runExternalExecutionNativeAcceptance(
   else if (saveVideo) await frame()
   const redirectDeadline = performance.now() + 30000
   await click(allow(redirect), redirectDeadline)
-  if (css) {
+  if (css || report.documentMedia) {
     await ui.waitFor(
       async () => {
         const { network } = await ui.windowStatus(page)
@@ -271,10 +283,10 @@ export async function runExternalExecutionNativeAcceptance(
   if (css) await frame(`${name}-redirect-target-pending.png`)
   else if (saveVideo) await frame()
   await click(allow(cdn))
-  await ui.waitFor(
-    () => ui.cleanDiagnostics(page),
-    'all approved imports pass FileView diagnostics',
-  )
+  await ui.waitFor(async () => {
+    report.lastDiagnostics = await evaluate('window.__mdxSmoke.diagnostics()')
+    return ui.cleanDiagnostics(page)
+  }, 'all approved imports pass FileView diagnostics')
   const approved = await captureNetwork('allApproved', 3)
   verifyFetches(approved, redirectApproved, fixtureOrigins, routes, 'all origins approved')
   assert(snapshots.allApproved.resourcePushes > snapshots.cdnPending.resourcePushes)
@@ -309,6 +321,97 @@ export async function runExternalExecutionNativeAcceptance(
   assert.deepEqual(Object.values(report.storage.denials), Array(10).fill('SecurityError'))
   const cssProof = css && (await css.inspect({ probe, call, wire, evaluate, published, first }))
   if (css) report.css = cssProof.evidence
+  if (report.documentMedia) {
+    report.stage = 'native document media'
+    const images = await ui.waitFor(async () => {
+      const observed = await probe('media-observation', first)
+      report.lastMediaObservation = observed
+      return (
+        observed.images.length === 3 &&
+        observed.images.every((image) => image.complete && image.naturalWidth > 0) &&
+        observed.media.length === 4 &&
+        observed.media.every((media) => media.readyState >= 2 && Number.isFinite(media.duration)) &&
+        observed
+      )
+    }, 'published images and media metadata decode')
+    assert.equal(images.images.length, 3)
+    const [picture, inline, reference] = images.images
+    for (const image of images.images) {
+      assert.equal(image.alt, 'Blue fixture')
+      assert.equal(image.complete, true)
+      assert(image.naturalWidth > 0)
+      const current = new URL(image.currentSrc)
+      const source = new URL(image.src)
+      assert.equal(current.origin, 'https://mdx-execution.invalid')
+      assert.equal(source.origin, 'https://mdx-execution.invalid')
+      assert.match(current.pathname, /^\/publication-[a-f0-9]{64}\/\d+\/resource\/image\/\d+$/)
+      assert.match(source.pathname, /^\/publication-[a-f0-9]{64}\/\d+\/resource\/image\/\d+$/)
+    }
+    assert.notEqual(picture.currentSrc, picture.src)
+    assert.equal(picture.sources.length, 1)
+    assert.equal(picture.currentSrc, picture.sources[0].split(/\s+/)[0])
+    assert.match(
+      picture.sources[0],
+      /mdx-execution\.invalid\/publication-[a-f0-9]{64}\/\d+\/resource\/image\/\d+ 2x/,
+    )
+    assert.equal(inline.currentSrc, inline.src)
+    assert.equal(reference.currentSrc, reference.src)
+    assert.equal(inline.src, reference.src)
+    assert.equal(inline.src, picture.src)
+    const graph = await call('acquireArtifact', published, 'query')
+    const fixtureDirectory = 'apps/desktop/scripts/fixtures/mdx-external'
+    const audioBase = `${raw}/syv-ai/holi/${report.fixtureSha}/${fixtureDirectory}`
+    const videoBase = `${cdn}/gh/syv-ai/holi@${report.fixtureSha}/${fixtureDirectory}`
+    const expectedMedia = [
+      [`${audioBase}/media-tone.wav`, 'audio/wav'],
+      [`${audioBase}/media-tone.mp3`, 'audio/mpeg'],
+      [`${videoBase}/media-motion.webm`, 'video/webm'],
+      [`${videoBase}/media-motion.mp4`, 'video/mp4'],
+    ].map(([path, mime]) => {
+      const index = graph.resources.findIndex((resource) => resource.path === path)
+      assert(index >= 0, 'Declared media resource is absent from its publication')
+      assert.equal(graph.resources[index].mime, mime)
+      return `https://mdx-execution.invalid/publication-${encodeURIComponent(graph.id)}/${graph.generation}/resource/media/${index}`
+    })
+    assert.deepEqual(
+      images.media.map(({ src }) => src),
+      expectedMedia,
+    )
+    report.media = { images: images.images, controls: [] }
+    await frame('document-media-first-render.png', first)
+    if (saveVideo) {
+      await saveVideo('document-media-first-render.webm', frames)
+      capture.encoded = true
+    }
+    for (let index = 0; index < expectedMedia.length; index += 1) {
+      report.media.controls.push(await probe('media-control', { ...first, index }))
+      const refreshed = await probe('media-observation', first)
+      const observed = refreshed.media[index]
+      assert.equal(observed.paused, index < 2 ? true : false)
+      assert(observed.currentTime > 0)
+      assert(Number.isFinite(observed.duration) && observed.duration > 0)
+      assert(observed.readyState >= 2)
+      assert(observed.trustedEvents.some(({ type, trusted }) => type === 'playing' && trusted))
+      assert(observed.trustedEvents.some(({ type, trusted }) => type === 'pause' && trusted))
+      assert(observed.trustedEvents.some(({ type, trusted }) => type === 'seeked' && trusted))
+      if (index >= 2) assert(observed.decodedFrames > 1)
+    }
+    await probe('media-scroll', { ...first, selector: 'picture img' })
+    await frame(`${name}-media-image-light.png`, first, !!css)
+    await probe('media-scroll', { ...first, selector: 'video:nth-of-type(2)' })
+    await frame(`${name}-media-light.png`, first, !!css)
+    await evaluate('window.__mdxSmoke.theme("dark")')
+    assert.equal((await recordGuest(0, true)).id, first.id)
+    await probe('media-scroll', { ...first, selector: 'picture img' })
+    await frame(`${name}-media-image-dark.png`, first, !!css)
+    await probe('media-scroll', { ...first, selector: 'video:nth-of-type(2)' })
+    await frame(`${name}-media-dark.png`, first, !!css)
+    await evaluate('window.__mdxSmoke.theme("light")')
+    assert.equal((await recordGuest(0, false)).id, first.id)
+    checks.push(
+      'published-local image candidates and all four audio/video fixtures load; native controls play, advance, pause, seek and decode video frames before guest retirement',
+    )
+  }
   const beforeClick = await frame(`${name}-before-click.png`, first, !!css)
   cssProof?.assertPixels('beforeClick', beforeClick.pixels, false)
   report.nativeClick = await probe('click', first)
@@ -360,6 +463,13 @@ export async function runExternalExecutionNativeAcceptance(
     () => probe('closed', first),
     'Source toggle destroys and detaches the hidden guest',
   )
+  if (report.documentMedia) {
+    report.media.retirement = {
+      destroyed: await probe('closed', first),
+      current: await probe('current'),
+    }
+    assert.deepEqual(report.media.retirement, { destroyed: true, current: null })
+  }
   assert(await evaluate('window.__mdxSmoke.originalEditor === window.__mdxSmoke.editor()'))
   assert.equal(await evaluate('window.__mdxSmoke.source()'), source)
   await ui.waitFor(() => ui.cleanDiagnostics(page), 'Source diagnostics settle before replacement')

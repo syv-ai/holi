@@ -4,6 +4,7 @@ import jsx from 'acorn-jsx'
 import { analyze } from 'eslint-scope'
 import { buildJsx } from 'estree-util-build-jsx'
 import { toJs } from 'estree-util-to-js'
+import { compileDocumentResources } from './document-resources'
 import {
   MAX_MDX_ARTIFACT_BYTES,
   MAX_MDX_DIAGNOSTIC_MESSAGE_LENGTH,
@@ -24,6 +25,8 @@ interface Dependency {
   specifier: string
   line: number
   column: number
+  kind?: 'asset' | 'media'
+  binding?: string
 }
 
 interface Result {
@@ -56,6 +59,7 @@ type ParserError = {
 }
 
 const commonJsGlobals = new Set(['exports', 'module', 'require'])
+const generatedBindings = new Set<string>()
 const unsupportedImportAttributes =
   'Unsupported import attributes; only plain ECMAScript modules are supported.'
 
@@ -157,6 +161,7 @@ root.__holiMdxReceive = (encoded) => {
     return
   }
   root.__holiMdxResult = undefined
+  generatedBindings.clear()
   const diagnostics: MdxDiagnostic[] = []
   const dependencies: Dependency[] = []
   const inspectDeclarations = (body: readonly unknown[], input: string) => {
@@ -175,6 +180,8 @@ root.__holiMdxReceive = (encoded) => {
         diagnostics.push({ message: unsupportedImportAttributes, ...position })
       } else if (source.value.length > MAX_MDX_SPECIFIER_LENGTH) {
         diagnostics.push({ message: 'Module specifier exceeds the length limit.', ...position })
+      } else if (generatedBindings.has(source.value)) {
+        continue
       } else if (
         /^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(source.value) ||
         ['react', 'react/jsx-runtime'].includes(source.value)
@@ -251,7 +258,11 @@ root.__holiMdxReceive = (encoded) => {
       dependencies.length = 0
       inspectDeclarations(output.body, code)
       inspectProgram(output as unknown as Program)
-      const unique = new Map([...original, ...dependencies].map((edge) => [edge.specifier, edge]))
+      const unique = new Map<string, Dependency>()
+      for (const edge of [...original, ...dependencies]) {
+        const key = edge.binding ? `${edge.specifier}\u0000${edge.binding}` : edge.specifier
+        if (!unique.has(key)) unique.set(key, edge)
+      }
       dependencies.splice(
         0,
         dependencies.length,
@@ -283,6 +294,11 @@ root.__holiMdxReceive = (encoded) => {
         ranges: true,
       })
       inspectDeclarations(tree.body, request.source)
+      const resources = compileDocumentResources(tree as unknown as Record<string, any>)
+      for (const edge of resources) {
+        generatedBindings.add(edge.binding)
+        dependencies.push(edge)
+      }
       inspectProgram(tree as unknown as Program)
       if (request.emitArtifact && diagnostics.length === 0) {
         buildJsx(tree as unknown as Parameters<typeof buildJsx>[0], {
@@ -329,7 +345,7 @@ root.__holiMdxReceive = (encoded) => {
     outputFormat: 'program',
     development: false,
     format: 'mdx',
-    jsx: request.emitArtifact ? false : true,
+    jsx: true,
     jsxImportSource: 'react',
     remarkPlugins: [
       () => (tree: MarkdownNode) => {
@@ -354,13 +370,38 @@ root.__holiMdxReceive = (encoded) => {
       },
     ],
     rehypePlugins: [],
+    recmaPlugins: [
+      () => (tree: Record<string, any>) => {
+        const edges = compileDocumentResources(tree)
+        for (const edge of edges) {
+          generatedBindings.add(edge.binding)
+          dependencies.push(edge)
+        }
+      },
+    ],
   }).then(
     (compiled) => {
       // The compiler runs in its isolated offline guest. Return generated code as
       // inert data; callers must not evaluate it in this process.
-      root.__holiMdxResult = request.emitArtifact
-        ? emittedResult(String(compiled))
-        : { id: request.id, diagnostics, dependencies }
+      if (!request.emitArtifact) {
+        root.__holiMdxResult = { id: request.id, diagnostics, dependencies }
+        return
+      }
+      const JavaScriptParser = Parser.extend(jsx())
+      const tree = JavaScriptParser.parse(String(compiled), {
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        locations: true,
+        ranges: true,
+      })
+      buildJsx(tree as unknown as Parameters<typeof buildJsx>[0], {
+        runtime: 'automatic',
+        development: false,
+        importSource: 'react',
+      })
+      root.__holiMdxResult = emittedResult(
+        toJs(tree as unknown as Parameters<typeof toJs>[0]).value,
+      )
     },
     (error: unknown) => {
       const candidate = (error ?? {}) as ParserError
