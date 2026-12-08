@@ -1,3 +1,7 @@
+import {
+  externalExecutionSource,
+  runExternalExecutionNativeAcceptance,
+} from './mdx-external-execution-native-smoke.mjs'
 import { runArtifactNativeAcceptance } from './mdx-artifacts-native-smoke.mjs'
 import { runLocalNativeAcceptance } from './mdx-local-native-smoke.mjs'
 import assert from 'node:assert/strict'
@@ -51,18 +55,22 @@ const artifactsOnly = process.argv[2] === '--artifacts-only'
 const executionOnly = process.argv[2] === '--execution-only'
 const editorOnly = process.argv[2] === '--editor-only'
 const navigationOnly = process.argv[2] === '--navigation-only'
-const mode = navigationOnly
-  ? 'navigation'
-  : executionOnly
-    ? 'execution'
-    : artifactsOnly
-      ? 'artifacts'
-      : editorOnly
-        ? 'editor'
-        : 'external'
+const externalExecutionOnly = process.argv[buildOnly ? 3 : 2] === '--external-execution-only'
+const mode = externalExecutionOnly
+  ? 'external-execution'
+  : navigationOnly
+    ? 'navigation'
+    : executionOnly
+      ? 'execution'
+      : artifactsOnly
+        ? 'artifacts'
+        : editorOnly
+          ? 'editor'
+          : 'external'
+const usesExternalFixtures = mode === 'external' || externalExecutionOnly
 const fixtureSha = process.env.HOLI_MDX_SMOKE_FIXTURE_SHA
 const recordVideo = process.env.HOLI_MDX_SMOKE_VIDEO === '1'
-if (!buildOnly && mode === 'external') {
+if (externalExecutionOnly || (!buildOnly && usesExternalFixtures)) {
   assert(
     /^[a-f0-9]{40}$/.test(fixtureSha ?? ''),
     'Set HOLI_MDX_SMOKE_FIXTURE_SHA to the public commit containing the synthetic ESM fixtures',
@@ -75,19 +83,23 @@ if (!buildOnly) {
   )
 }
 const evidenceArgument =
-  process.argv[buildOnly || artifactsOnly || executionOnly || editorOnly || navigationOnly ? 3 : 2]
+  process.argv[
+    buildOnly && externalExecutionOnly ? 4 : buildOnly || process.argv[2]?.endsWith('-only') ? 3 : 2
+  ]
 const evidence = evidenceArgument
   ? resolve(evidenceArgument)
   : await mkdtemp(
       join(
         tmpdir(),
-        navigationOnly
-          ? 'holi-972-evidence-'
-          : executionOnly
-            ? 'holi-970-evidence-'
-            : artifactsOnly
-              ? 'holi-783-evidence-'
-              : 'holi-665-evidence-',
+        externalExecutionOnly
+          ? 'holi-1022-evidence-'
+          : navigationOnly
+            ? 'holi-972-evidence-'
+            : executionOnly
+              ? 'holi-970-evidence-'
+              : artifactsOnly
+                ? 'holi-783-evidence-'
+                : 'holi-665-evidence-',
       ),
     )
 await mkdir(evidence, { recursive: true })
@@ -106,6 +118,7 @@ let outcome = 'failed'
 let nativeScenarios = null
 let artifactScenarios = null
 let executionScenarios = null
+let externalExecution = null
 let navigationScenarios = null
 let executionSource = null
 let packageIdentity = null
@@ -181,6 +194,10 @@ try {
   await mkdir(join(appDir, 'renderer'), { recursive: true })
   if (executionOnly || editorOnly) executionSource = await seedMdxExecutionFixture(vault)
   if (navigationOnly) executionSource = await seedMdxNavigationFixture(vault)
+  if (externalExecutionOnly) {
+    await seedMdxExecutionFixture(vault)
+    executionSource = externalExecutionSource(fixtureSha)
+  }
   await writeFile(join(vault, 'notes', 'fixture.mdx'), executionSource ?? '# fixture\n')
 
   await build({
@@ -240,11 +257,13 @@ try {
       for (const cb of subscribers) cb(message);
     });
     let denialReceipt = null;
+    ${externalExecutionOnly ? 'let lastPresentation = null;' : ''}
     contextBridge.exposeInMainWorld('holi', {
       vault: { onOpen: (cb) => { openSubscribers.add(cb); return () => { openSubscribers.delete(cb); }; } },
       trpc: async (op) => {
         const isDenial = op?.path === 'mdxTrust.rejectExternalResource';
         if (isDenial) denialReceipt = null;
+        ${externalExecutionOnly ? "if (op?.path === 'mdxTrust.presentExecution' && op.input?.bounds) lastPresentation = op.input;" : ''}
         const response = await ipcRenderer.invoke('holi:trpc', op);
         if (isDenial) denialReceipt = { ok: response?.ok === true && response?.data?.ok === true };
         return response;
@@ -257,8 +276,9 @@ try {
     });
     contextBridge.exposeInMainWorld('holiSmoke', {
       denialReceipt: () => denialReceipt,
+      ${externalExecutionOnly ? 'lastPresentation: () => lastPresentation,' : ''}
       call: (channel, input) => {
-        if (!['smoke:router-races', 'smoke:status', 'smoke:scenarios', 'smoke:other-document', 'smoke:hold-compiler', 'smoke:guest-healthy', 'smoke:public-guest-policy', 'smoke:arm-stream', 'smoke:stream-status', 'smoke:start-error-page-race', 'smoke:error-page-result', 'smoke:execution', 'smoke:subframe', 'smoke:navigation'].includes(channel))
+        if (!['smoke:router-races', 'smoke:status', 'smoke:scenarios', 'smoke:other-document', 'smoke:hold-compiler', 'smoke:guest-healthy', 'smoke:public-guest-policy', 'smoke:arm-stream', 'smoke:stream-status', 'smoke:start-error-page-race', 'smoke:error-page-result', 'smoke:execution', 'smoke:subframe', 'smoke:navigation'${externalExecutionOnly ? ", 'smoke:select-account'" : ''}].includes(channel))
           return Promise.reject(Error('Denied fixture operation'));
         return ipcRenderer.invoke(channel, input);
       },
@@ -324,7 +344,7 @@ async function runNative(electron, artifact) {
       artifact,
       `--remote-debugging-port=${port}`,
       '--disable-background-networking',
-      ...(executionOnly
+      ...(executionOnly || externalExecutionOnly
         ? [
             '--disable-crash-reporter',
             '--use-fake-device-for-media-stream',
@@ -339,7 +359,7 @@ async function runNative(electron, artifact) {
         HOLI_MDX_SMOKE_PROFILE: profile,
         HOLI_MDX_SMOKE_VAULT: vault,
         HOLI_MDX_SMOKE_MODE: mode,
-        ...(mode === 'external' ? { HOLI_MDX_SMOKE_FIXTURE_SHA: fixtureSha } : {}),
+        ...(usesExternalFixtures ? { HOLI_MDX_SMOKE_FIXTURE_SHA: fixtureSha } : {}),
       },
     },
   )
@@ -440,39 +460,69 @@ async function runNative(electron, artifact) {
     return
   }
 
-  if (executionOnly) {
+  if (executionOnly || externalExecutionOnly) {
     assert.deepEqual(
       isolation.executionAsset,
       packageIdentity.runtime,
       'Running runtime differs from packaged bytes',
     )
-    executionScenarios = {}
-    await runExecutionNativeAcceptance(page, {
-      vault,
-      source: executionSource,
-      checks,
-      ui,
-      report: executionScenarios,
-      reattach: async () => (await attachPage(target)).page,
-      saveImage: async (name, image) => {
-        await writeFile(join(evidence, name), image)
-        evidenceFiles.push(name)
-      },
-      saveVideo: async (filename, frames) => {
-        await encodeScreencast(frames, {
-          root,
-          evidence,
-          filename,
-          run: (file, args, options) => spawnSync(file, args, { ...options, env: childEnv }),
-        })
-        assert((await stat(join(evidence, filename))).size > 0)
-        evidenceFiles.push(filename)
-      },
-    })
+    const saveImage = async (name, image) => {
+      await writeFile(join(evidence, name), image)
+      evidenceFiles.push(name)
+    }
+    const saveVideo = async (filename, frames) => {
+      await encodeScreencast(frames, {
+        root,
+        evidence,
+        filename,
+        run: (file, args, options) => spawnSync(file, args, { ...options, env: childEnv }),
+      })
+      assert((await stat(join(evidence, filename))).size > 0)
+      evidenceFiles.push(filename)
+    }
+    if (externalExecutionOnly) {
+      externalExecution = {
+        fixtureSha,
+        observation: {
+          ...external.observation,
+          socket:
+            'Aggregate Node TCP/TLS async resources; unknown activity fails, except unattributed resources reconciled to matched loopback accepts during the Chromium policy probe',
+        },
+        stage: 'starting',
+      }
+      const encoder = spawnSync('ffmpeg', ['-version'], { env: childEnv, timeout: 5000 })
+      if (recordVideo) assert.equal(encoder.status, 0, 'Install ffmpeg to record native evidence')
+      await runExternalExecutionNativeAcceptance(page, {
+        vault,
+        source: executionSource,
+        isolation,
+        ui,
+        checks,
+        report: externalExecution,
+        saveImage,
+        saveVideo: encoder.status === 0 ? saveVideo : null,
+      })
+    } else {
+      executionScenarios = {}
+      await runExecutionNativeAcceptance(page, {
+        vault,
+        source: executionSource,
+        checks,
+        ui,
+        report: executionScenarios,
+        reattach: async () => (await attachPage(target)).page,
+        saveImage,
+        saveVideo,
+      })
+    }
     assert.deepEqual(await waitFor(() => exited, 'graceful execution fixture exit'), {
       code: 0,
       signal: null,
     })
+    if (externalExecution) {
+      externalExecution.gracefulExit = true
+      externalExecution.stage = 'complete'
+    }
     outcome = 'passed'
     return
   }
@@ -579,14 +629,17 @@ async function finalize() {
     (async () => {
       await owned.stopAll()
       cleanup.processGroupGone = true
-      const logDirectory = join(profile, 'userData')
-      for (const name of await readdir(logDirectory).catch(() => [])) {
-        if (executionOnly || !/^(guest|control)-network-[a-f0-9-]+\.json$/.test(name)) continue
-        await copyFile(join(logDirectory, name), join(evidence, name))
-        evidenceFiles.push(name)
+      try {
+        const logDirectory = join(profile, 'userData')
+        for (const name of await readdir(logDirectory).catch(() => [])) {
+          if (executionOnly || !/^(guest|control)-network-[a-f0-9-]+\.json$/.test(name)) continue
+          await copyFile(join(logDirectory, name), join(evidence, name))
+          evidenceFiles.push(name)
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true })
+        cleanup.temporaryRootRemoved = true
       }
-      await rm(root, { recursive: true, force: true })
-      cleanup.temporaryRootRemoved = true
     })(),
     (async () => {
       if (portServer.listening) {
@@ -602,12 +655,13 @@ async function finalize() {
     /ws:\/\/127\.0\.0\.1:\d+\/devtools\/\S+/g,
     '[local DevTools endpoint]',
   )
-  const sanitizedLog = executionOnly
-    ? diagnosticLog
-        .replaceAll(root, '[fixture-root]')
-        .replace(/https?:\/\/127\.0\.0\.1:\d+/g, '[loopback]')
-        .replace(/[a-f0-9]{64}/g, '[ephemeral id]')
-    : diagnosticLog
+  const sanitizedLog =
+    executionOnly || externalExecutionOnly
+      ? diagnosticLog
+          .replaceAll(root, '[fixture-root]')
+          .replace(/https?:\/\/127\.0\.0\.1:\d+/g, '[loopback]')
+          .replace(/[a-f0-9]{64}/g, '[ephemeral id]')
+      : diagnosticLog
   await writeFile(join(evidence, 'electron-smoke.log'), sanitizedLog)
   if (mode === 'external') {
     await writeFile(
@@ -620,31 +674,36 @@ async function finalize() {
     join(evidence, 'result.json'),
     JSON.stringify(
       {
-        issue: navigationOnly
-          ? 972
-          : editorOnly
-            ? 971
-            : executionOnly
-              ? 970
-              : artifactsOnly
-                ? 783
-                : 666,
+        issue: externalExecutionOnly
+          ? 1022
+          : navigationOnly
+            ? 972
+            : editorOnly
+              ? 971
+              : executionOnly
+                ? 970
+                : artifactsOnly
+                  ? 783
+                  : 666,
         source,
-        scope: navigationOnly
-          ? 'unsigned packaged production FileView and native MDX navigation; Markdown delivery receipt only, not rich Markdown rendering; OS opener injected without network'
-          : editorOnly
-            ? 'packaged production FileView with isolated offline preview and independent source recovery'
-            : executionOnly
-              ? 'packaged local MDX graph execution in a native child view'
-              : artifactsOnly
-                ? 'inert local artifacts; no preview execution or external data acceptance'
-                : 'nested diagnostics, scoped resource consent and native egress acceptance',
+        scope: externalExecutionOnly
+          ? 'unsigned packaged production FileView with consent-gated public HTTPS compilation in main and interactive offline native MDX execution'
+          : navigationOnly
+            ? 'unsigned packaged production FileView and native MDX navigation; Markdown delivery receipt only, not rich Markdown rendering; OS opener injected without network'
+            : editorOnly
+              ? 'packaged production FileView with isolated offline preview and independent source recovery'
+              : executionOnly
+                ? 'packaged local MDX graph execution in a native child view'
+                : artifactsOnly
+                  ? 'inert local artifacts; no preview execution or external data acceptance'
+                  : 'nested diagnostics, scoped resource consent and native egress acceptance',
         outcome,
         checks: { passed: checks.length, names: checks },
         nativeScenarios,
         artifactScenarios,
         executionScenarios,
         navigationScenarios,
+        ...(externalExecutionOnly ? { externalExecution } : {}),
         ...(mode === 'external'
           ? {
               external: { ...external, fixtureSha: fixtureSha ?? null },

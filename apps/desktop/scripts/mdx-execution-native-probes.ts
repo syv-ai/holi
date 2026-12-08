@@ -47,6 +47,9 @@ async function until<T>(probe: () => T | Promise<T>, name: string) {
 const guestState = `(() => ({
   theme:document.querySelector('[data-theme]')?.dataset.theme,
   counter:document.querySelector('#counter')?.textContent,
+  counterLabel:document.querySelector('#counter')?.getAttribute('aria-label'),
+  heading:document.querySelector('h1')?.textContent,
+  dark:matchMedia('(prefers-color-scheme: dark)').matches,
   label:document.querySelector('section p')?.textContent,
   child:document.querySelector('h2')?.textContent,
   x:document.querySelector('#animation')?.getBoundingClientRect().x,
@@ -96,6 +99,7 @@ async function click(contents: WebContents, selector = '#counter', retired?: Pro
       .catch((error) => ({ unavailable: String(error) })),
   )
   console.log('MDX_NATIVE_CLICK_RECEIPT:' + JSON.stringify(receipt))
+  return receipt.events
 }
 
 async function dropFile(contents: WebContents, canary: string) {
@@ -208,6 +212,7 @@ async function exerciseFileInputs(contents: WebContents, canary: string) {
 async function exercisePolicy(contents: WebContents, file: string) {
   let requests = 0
   let controlRequests = 0
+  let httpConnections = 0
   let datagrams = 0
   let preconnections = 0
   const dnsHost = 'dns-prefetch.mdx-native.localhost'
@@ -218,6 +223,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
       .writeHead(200, { 'content-type': 'text/html' })
       .end('<!doctype html><title>Local Chromium control</title>')
   })
+  server.on('connection', () => httpConnections++)
   server.on('upgrade', (_request, socket) => {
     requests++
     socket.destroy()
@@ -427,6 +433,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
       assert.deepEqual(policy.rtc, { locked: [true, true], denial: 'TypeError' })
       const fileInputs = await exerciseFileInputs(contents, canary)
       assert.equal(requests, 0, 'Guest reached the loopback HTTP or upgrade endpoint')
+      assert.equal(httpConnections, 0, 'Guest reached the loopback HTTP listener')
       const guestStunDatagrams = datagrams
       const guestPreconnections = preconnections
       assert.equal(guestStunDatagrams, 0, 'Guest reached the loopback STUN endpoint')
@@ -441,6 +448,7 @@ async function exercisePolicy(contents: WebContents, file: string) {
         fileInputs,
         guestStunDatagrams,
         guestPreconnections,
+        controlAcceptedTcp: httpConnections + preconnections,
         navigationPrevented: true,
         downloadBlocked: true,
         exactRequestRejections: [...denied].sort(),
@@ -789,8 +797,7 @@ export function createMdxExecutionProbes({
         return record.session === guests.get(priorId)?.session
       case 'click':
         owner.focus()
-        await click(contents, '#counter', record.retired)
-        return true
+        return click(contents, '#counter', record.retired)
       case 'policy':
         assert(
           record.chooserCancellationInstalled,
