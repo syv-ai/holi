@@ -1,4 +1,5 @@
 import {
+  authorizeMobileGitTree,
   mobileGitPathPolicy,
   isRemote,
   isValidWorkingCopyBranch,
@@ -23,6 +24,57 @@ type WorkingCopyMerge = {
   headOID: string
   incomingOID: string
   baseOID: string
+}
+
+export type MergeResultEntries = Readonly<
+  Record<string, { oid: string; mode: 0o100644 | 0o100755 }>
+>
+
+export type MergeAcknowledgment = {
+  acknowledgmentId: string
+  mergeId: string
+  resultTreeOID: string
+}
+
+const mergeUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const mergeOID = /^[0-9a-f]{40}$/
+
+function exactMatch(value: unknown, pattern: RegExp, length: number): value is string {
+  return typeof value === 'string' && value.length === length && pattern.test(value)
+}
+
+export function parseMergeAcknowledgment(
+  value: unknown,
+  expectedMergeId: string,
+): MergeAcknowledgment {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Object.keys(value).length !== 3 ||
+    !['acknowledgmentId', 'mergeId', 'resultTreeOID'].every((key) => Object.hasOwn(value, key))
+  )
+    throw new Error('Invalid native merge acknowledgment')
+  const { acknowledgmentId, mergeId, resultTreeOID } = value as Record<string, unknown>
+  if (
+    !exactMatch(acknowledgmentId, mergeUUID, 36) ||
+    mergeId !== expectedMergeId ||
+    !exactMatch(resultTreeOID, mergeOID, 40)
+  )
+    throw new Error('Invalid native merge acknowledgment')
+  return { acknowledgmentId, mergeId: expectedMergeId, resultTreeOID }
+}
+
+function captureMergeResult(entries: MergeResultEntries): MergeResultEntries {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries))
+    throw new Error('Invalid merge result inventory')
+  const captured = Object.entries(entries).map(([path, entry]) => {
+    const { oid, mode } = entry ?? {}
+    if (!exactMatch(oid, mergeOID, 40) || (mode !== 0o100644 && mode !== 0o100755))
+      throw new Error('Invalid merge result entry')
+    return [path, Object.freeze({ oid, mode })] as const
+  })
+  authorizeMobileGitTree(captured.map(([path]) => ({ path, kind: 'file' })))
+  return Object.freeze(Object.fromEntries(captured))
 }
 
 export type WorkingCopyStatus = {
@@ -77,6 +129,12 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     identity: ManagedWorkingCopyIdentity,
     metadata?: WorkingCopyCommitMetadata,
   ): Promise<void | WorkingCopyRefusal>
+  acknowledgeMerge(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+    resultEntries: MergeResultEntries,
+  ): Promise<MergeAcknowledgment | WorkingCopyRefusal>
   abortMerge(
     root: string,
     identity: ManagedWorkingCopyIdentity,
@@ -349,9 +407,21 @@ export function createManagedWorkingCopy(
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
       })
     },
+    async acknowledgeMerge(mergeId: string, resultEntries: MergeResultEntries) {
+      if (!exactMatch(mergeId, mergeUUID, 36)) throw new Error('Invalid merge identity')
+      const entries = captureMergeResult(resultEntries)
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const result = await native.acknowledgeMerge(root, identity, mergeId, entries)
+        if (result && typeof result === 'object' && 'code' in result)
+          throw Object.assign(new Error(result.message), { refusal: result })
+        return parseMergeAcknowledgment(result, mergeId)
+      })
+    },
     async abortMerge(mergeId: string) {
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mergeId))
-        throw new Error('Invalid merge identity')
+      if (!exactMatch(mergeId, mergeUUID, 36)) throw new Error('Invalid merge identity')
       const root = await rootPath()
       return withVaultLock(root, async () => {
         const identity = await native.binding(root)

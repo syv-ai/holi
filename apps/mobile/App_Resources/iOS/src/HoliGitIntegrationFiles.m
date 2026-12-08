@@ -80,7 +80,7 @@ static BOOL HGIValidState(id state) {
   return (mode == 33188 || mode == 33261) && git_oid_fromstr(&oid, [state[@"oid"] UTF8String]) == 0;
 }
 // A directory is reported separately, never mistaken for absent file bytes.
-static id HGIFileState(int directory, NSString *name, struct stat *identity, NSError **error) {
+static id HGIReadFileState(int directory, NSString *name, struct stat *identity, NSData **contents, NSError **error) {
   struct stat named, opened, final;
   if (fstatat(directory, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW)) {
     if (errno == ENOENT)
@@ -123,11 +123,10 @@ static id HGIFileState(int directory, NSString *name, struct stat *identity, NSE
     }
     [data appendBytes:buffer length:(NSUInteger)n];
   }
-  ok = ok && fstat(fd, &final) == 0 && HGISame(opened, final) && final.st_nlink == 1 &&
-       final.st_size == opened.st_size && final.st_mtimespec.tv_sec == opened.st_mtimespec.tv_sec &&
-       final.st_mtimespec.tv_nsec == opened.st_mtimespec.tv_nsec &&
+  ok = ok && fstat(fd, &final) == 0 && HGIUnchanged(opened, final) &&
+       data.length == (NSUInteger)final.st_size &&
        fstatat(directory, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
-       HGISame(final, named) && named.st_nlink == 1;
+       HGIUnchanged(final, named);
   close(fd);
   if (!ok) {
     HGIFail(error, EAGAIN, @"Publication entry changed while reading");
@@ -140,11 +139,117 @@ static id HGIFileState(int directory, NSString *name, struct stat *identity, NSE
   }
   if (identity)
     *identity = final;
+  if (contents) *contents = data;
   return @{
     @"oid" : [NSString stringWithUTF8String:git_oid_tostr_s(&oid)],
     @"mode" : @((final.st_mode & S_IXUSR) ? 33261 : 33188)
   };
 }
+static id HGIFileState(int directory, NSString *name, struct stat *identity, NSError **error) {
+  return HGIReadFileState(directory,name,identity,NULL,error);
+}
+
+static BOOL HGIConflictBlock(NSData *bytes) {
+  if (git_blob_data_is_binary(bytes.bytes,bytes.length)) return NO;
+  NSString *text = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+  if (!text) return NO;
+  NSUInteger width = 0;
+  BOOL separated = NO;
+  NSUInteger start = 0;
+  while (start < text.length) {
+    NSUInteger end = 0, contentEnd = 0;
+    [text getLineStart:NULL end:&end contentsEnd:&contentEnd forRange:NSMakeRange(start,0)];
+    unichar marker = [text characterAtIndex:start];
+    if (marker == '<' || marker == '=' || marker == '>') {
+      NSUInteger next = start;
+      while (next < contentEnd && [text characterAtIndex:next] == marker) next++;
+      NSUInteger count = next - start;
+      BOOL label = next == contentEnd || [text characterAtIndex:next] == ' ' || [text characterAtIndex:next] == '\t';
+      if (marker == '<' && count >= 7 && label) { width = count; separated = NO; }
+      if (marker == '=' && width && count == width && next == contentEnd) separated = YES;
+      if (marker == '>' && separated && count == width && label) return YES;
+    }
+    start = end;
+  }
+  return NO;
+}
+
+@interface HGIResolutionCapture : NSObject
+@property(nonatomic, strong) NSDictionary *entries;
+@property(nonatomic, strong) NSSet *witnessPaths;
+@property(nonatomic, strong) NSDictionary *expected;
+@property(nonatomic, strong) NSMutableDictionary *witnesses;
+@property(nonatomic, copy) NSInteger (^policy)(NSString *);
+@property(nonatomic, assign) git_repository *repo;
+@property(nonatomic, assign) NSUInteger visits;
+@property(nonatomic, assign) NSUInteger bytes;
+@property(nonatomic, assign) NSUInteger files;
+- (BOOL)scan:(int)fd prefix:(NSString *)prefix depth:(NSUInteger)depth error:(NSError **)error;
+@end
+
+@implementation HGIResolutionCapture
+- (BOOL)scan:(int)fd prefix:(NSString *)prefix depth:(NSUInteger)depth error:(NSError **)error {
+  struct stat before, after;
+  if (depth > 64 || fstat(fd,&before)) return HGIFail(error,EBUSY,@"Resolution directory exceeds bounds or changed");
+  int scanFD = openat(fd,".",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  DIR *scan = scanFD >= 0 ? fdopendir(scanFD) : NULL;
+  if (!scan) { if (scanFD >= 0) close(scanFD); return HGIFail(error,EBUSY,@"Cannot scan resolution directory"); }
+  BOOL ok = YES;
+  while (ok) {
+    errno = 0;
+    struct dirent *entry = readdir(scan);
+    if (!entry) { ok = errno == 0; break; }
+    if (!strcmp(entry->d_name,".") || !strcmp(entry->d_name,"..") || (!depth && !strcmp(entry->d_name,".git"))) continue;
+    NSString *part = [NSString stringWithUTF8String:entry->d_name];
+    NSString *path = part ? (depth ? [prefix stringByAppendingFormat:@"/%@",part] : part) : nil;
+    if (!path || ++_visits > 10000) { ok = NO; break; }
+    NSInteger decision = _policy(path);
+    if (decision == 0) continue;
+    if (decision != 1 || !HGIPath(path) || [part caseInsensitiveCompare:@".git"] == NSOrderedSame) { ok = NO; break; }
+    struct stat named, opened;
+    if (fstatat(fd,entry->d_name,&named,AT_SYMLINK_NOFOLLOW)) { ok = NO; break; }
+    if (_expected && [_witnessPaths containsObject:path] && !HGIMatches(named,_expected[path])) { ok = NO; break; }
+    if (S_ISDIR(named.st_mode) && !_entries[path]) {
+      int child = openat(fd,entry->d_name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      ok = child >= 0 && !fstat(child,&opened) && HGISame(opened,named) &&
+        [self scan:child prefix:path depth:depth + 1 error:error] &&
+        !fstatat(fd,entry->d_name,&opened,AT_SYMLINK_NOFOLLOW) && HGISame(opened,named);
+      if (child >= 0) close(child);
+      if (ok && [_witnessPaths containsObject:path]) _witnesses[path] = HGIIdentity(named);
+      continue;
+    }
+    if (!_entries[path] || !S_ISREG(named.st_mode) || named.st_nlink != 1) { ok = NO; break; }
+    NSData *bytes = nil;
+    id image = HGIReadFileState(fd,part,&opened,&bytes,error);
+    if (![image isEqual:_entries[path]] || !HGIUnchanged(named,opened) || _bytes + bytes.length > 128 * 1024 * 1024) { ok = NO; break; }
+    _bytes += bytes.length;
+    if (_repo) {
+      if (HGIConflictBlock(bytes)) { closedir(scan); return HGIFail(error,EINVAL,@"Resolution still contains a conflict block"); }
+      git_oid oid;
+      if (git_blob_create_frombuffer(&oid,_repo,bytes.bytes,bytes.length) || ![_entries[path][@"oid"] isEqual:[NSString stringWithUTF8String:git_oid_tostr_s(&oid)]]) { ok = NO; break; }
+    }
+    NSMutableDictionary *owner = [HGIIdentity(opened) mutableCopy]; owner[@"permissions"] = @(opened.st_mode & 0777);
+    _witnesses[path] = owner;
+    _files++;
+  }
+  closedir(scan);
+  ok = ok && !fstat(fd,&after) && HGISame(before,after) && before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
+    before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec && before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec && before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec;
+  return ok ? YES : HGIFail(error,EBUSY,@"Working resolution does not match the authorized inventory");
+}
+@end
+
+NSDictionary *HGICaptureResolutionFiles(HoliGitIntegrationJournal *journal, NSDictionary *entries, NSSet *witnessPaths,
+    NSDictionary *expected, NSInteger (^policy)(NSString *), git_repository *repo, NSError **error) {
+  if (![journal validateFence:error]) return nil;
+  HGIResolutionCapture *capture = [HGIResolutionCapture new];
+  capture.entries = entries; capture.witnessPaths = witnessPaths; capture.policy = policy; capture.repo = repo; capture.expected = expected;
+  capture.witnesses = [NSMutableDictionary dictionary];
+  if (![capture scan:journal.rootFD prefix:@"" depth:0 error:error] || ![journal validateFence:error]) return nil;
+  if (capture.files != entries.count) { HGIFail(error,EBUSY,@"Declared resolution file is missing or aliased"); return nil; }
+  return [capture.witnesses copy];
+}
+
 static NSDictionary *HGIProgress(HoliGitIntegrationJournal *journal, NSError **error) {
   NSDictionary *state = [journal readState:error];
   if (!state)
@@ -703,6 +808,10 @@ static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal, NSDictionary *c,
   NSDictionary *state = [journal readState:error];
   if ([state[@"progress"][@"fileDirection"] isEqual:@"inverse"]) {
     id original = state[@"progress"][@"files"][path][@"oldPermissions"];
+    if (!original && state[@"progress"][@"coordinator"][@"acknowledgment"]) {
+      id retained = state[@"progress"][@"retainedFiles"][path];
+      if ([retained isKindOfClass:NSDictionary.class]) original = retained[@"permissions"];
+    }
     unsigned long long parsed;
     if (original && (!HNGParseUnsigned(original,0777,&parsed) || ((parsed & S_IXUSR) != 0) != ([c[@"new"][@"mode"] intValue] == 33261))) ok = NO;
     else if (original) permissions = (mode_t)parsed;

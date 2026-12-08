@@ -1,8 +1,10 @@
-import { authorizeMobileGitTree } from '@holi/shared/mobile-path-safety'
-import type {
-  ManagedWorkingCopyIdentity,
-  WorkingCopyCommitMetadata,
-  WorkingCopyRefusal,
+import { authorizeMobileGitTree, mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
+import {
+  parseMergeAcknowledgment,
+  type MergeResultEntries,
+  type ManagedWorkingCopyIdentity,
+  type WorkingCopyCommitMetadata,
+  type WorkingCopyRefusal,
 } from './working-copy'
 
 /** Shared native error translation, including durable recovery evidence. */
@@ -274,4 +276,51 @@ export function abortNativeWorkingCopyMerge(
     ),
   )
   if (!result) throw new NativeGitFailure('rejected', 'Native merge abort refused')
+}
+
+export function acknowledgeNativeWorkingCopyMerge(
+  client: HoliNativeGit,
+  root: string,
+  identity: ManagedWorkingCopyIdentity,
+  mergeId: string,
+  resultEntries: MergeResultEntries,
+  checkpoint?: (phase: string, path: string) => void,
+) {
+  const expected = JSON.stringify({
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+  })
+  const result = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      client.acknowledgeRetainedMergeIdentityMergeIdResultEntriesPolicyAuthorizeCheckpointError(
+        root,
+        expected,
+        mergeId,
+        JSON.stringify(resultEntries),
+        mobileGitPathPolicy,
+        authorize,
+        checkpoint ?? null,
+        error,
+      ),
+    ),
+  )
+  try {
+    const receipt = dictionary(result)
+    const keys = array(receipt.allKeys)
+    const names = ['acknowledgmentId', 'mergeId', 'resultTreeOID']
+    if (keys.count !== names.length) throw new Error('Invalid acknowledgment keys')
+    const actual = new Set(
+      Array.from({ length: keys.count }, (_, i) => text(keys.objectAtIndex(i))),
+    )
+    if (names.some((name) => !actual.has(name))) throw new Error('Invalid acknowledgment keys')
+    return parseMergeAcknowledgment(
+      Object.fromEntries(names.map((name) => [name, text(receipt.objectForKey(name))])),
+      mergeId,
+    )
+  } catch (error) {
+    throw Object.assign(new NativeGitFailure('rejected', 'Invalid native merge acknowledgment'), {
+      cause: error,
+    })
+  }
 }

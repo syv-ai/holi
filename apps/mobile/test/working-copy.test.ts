@@ -45,6 +45,9 @@ describe('managed working copy transport', () => {
         calls.push({ method: 'fetch', credential })
       },
       integrate: async () => {},
+      acknowledgeMerge: async () => {
+        throw new Error('No active merge')
+      },
       abortMerge: async () => {},
       publish: async (_root, _identity, credential) => {
         calls.push({ method: 'publish', credential })
@@ -83,6 +86,72 @@ describe('managed working copy transport', () => {
     nativeId = 'replacement-checkout'
     await expect(copy.abortMerge(mergeId)).rejects.toBeInstanceOf(Error)
     expect(aborted).toEqual(['checkout-1'])
+  })
+
+  it('acknowledges an exact merge offline with a captured resolution inventory', async () => {
+    const mergeId = '00000000-0000-4000-8000-000000000001'
+    const acknowledgmentId = '00000000-0000-4000-8000-000000000002'
+    const entries = { 'note.md': { oid: 'a'.repeat(40), mode: 0o100644 as const } }
+    const receipt = { mergeId, acknowledgmentId, resultTreeOID: 'b'.repeat(40) }
+    const { native, calls } = transport({
+      canonicalRoot: async () => {
+        entries['note.md'].oid = 'c'.repeat(40)
+        return '/canonical'
+      },
+      acknowledgeMerge: async (root, binding, requested, resultEntries) => {
+        expect({ root, nativeId: binding.nativeId, requested, resultEntries }).toEqual({
+          root: '/canonical',
+          nativeId: 'checkout-1',
+          requested: mergeId,
+          resultEntries: { 'note.md': { oid: 'a'.repeat(40), mode: 0o100644 } },
+        })
+        return receipt
+      },
+    })
+    const copy = createManagedWorkingCopy(native, vault, 'token')
+    await expect(copy.acknowledgeMerge(mergeId, entries)).resolves.toEqual(receipt)
+    expect(calls).toEqual([])
+  })
+
+  it('serializes offline resolution and abort through two aliases of one checkout', async () => {
+    const mergeId = '00000000-0000-4000-8000-000000000001'
+    const acknowledgmentId = '00000000-0000-4000-8000-000000000002'
+    let acknowledged = false
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { native } = transport({
+      canonicalRoot: async () => '/canonical',
+      acknowledgeMerge: async () => {
+        entered()
+        await gate
+        acknowledged = true
+        return { mergeId, acknowledgmentId, resultTreeOID: 'a'.repeat(40) }
+      },
+      abortMerge: async () => {
+        if (!acknowledged) throw new Error('Merge resolution is still being published')
+        acknowledged = false
+      },
+    })
+    const alias = createManagedWorkingCopy(native, { ...vault, root: '/alias' }, 'offline')
+    await alias.reopen()
+    const copy = createManagedWorkingCopy(native, vault, 'offline')
+    await copy.reopen()
+    const pending = copy.acknowledgeMerge(mergeId, {})
+    await started
+    const settled = Promise.all([pending, alias.abortMerge(mergeId)])
+    const observed = expect(settled).resolves.toEqual([
+      { mergeId, acknowledgmentId, resultTreeOID: 'a'.repeat(40) },
+      undefined,
+    ])
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    release()
+    await observed
   })
 
   it('captures explicit merge metadata before asynchronous work', async () => {
