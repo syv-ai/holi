@@ -37,8 +37,10 @@ const {
   HOLI_MDX_SMOKE_MODE: mode,
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
-const executionOnly = mode === 'execution' || mode === 'editor' || mode === 'navigation'
-const external = mode === 'external'
+const externalExecution = mode === 'external-execution'
+const executionEnabled =
+  externalExecution || mode === 'execution' || mode === 'editor' || mode === 'navigation'
+const external = mode === 'external' || externalExecution
 assert(
   !external || (fixtureSha && /^[a-f0-9]{40}$/.test(fixtureSha)),
   'A pinned public fixture SHA is required',
@@ -76,7 +78,7 @@ let ambientCookieHosts = 0
 const blockedRequests: string[] = []
 const guestProbes: Array<{ url: string; result: Record<string, unknown> }> = []
 let adversaries: Awaited<ReturnType<typeof createGuestProbes>> | null = null
-const executionHost = executionOnly ? createMdxExecutionHost(() => win) : undefined
+const executionHost = executionEnabled ? createMdxExecutionHost(() => win) : undefined
 const compiler = createMdxResources(join(app.getAppPath(), 'out/mdx-compiler'))
 const trustStore = createMdxTrustStore(join(profile, 'mdx-trust.json'))
 const navigation =
@@ -148,7 +150,7 @@ const invoke = (channel: string, handler: (input: unknown) => unknown) =>
     return Promise.resolve()
       .then(() => handler(input))
       .catch((error: unknown) => {
-        if (executionOnly) console.error(channel, error)
+        if (executionEnabled) console.error(channel, error)
         throw error
       })
   })
@@ -180,7 +182,13 @@ invoke('smoke:status', async () => ({
   blockedRequests,
   guestProbes,
   ...legacyScenarios.status(),
-  executionAsset: executionOnly ? await identifyRuntime() : null,
+  executionAsset: executionEnabled ? await identifyRuntime() : null,
+  ...(externalExecution
+    ? {
+        consentVersion: JSON.parse(await readFile(join(profile, 'mdx-consent.json'), 'utf8'))
+          .version,
+      }
+    : {}),
   compilerAssets: await Promise.all(
     ['guest.html', 'guest.js'].map(async (name) => ({
       name,
@@ -193,7 +201,7 @@ invoke('smoke:status', async () => ({
 invoke('smoke:other-document', async (operation: unknown) => {
   const other = new BrowserWindow({ show: false, webPreferences })
   try {
-    await other.loadFile(executionOnly ? entry : otherDocument)
+    await other.loadFile(executionEnabled ? entry : otherDocument)
     return await other.webContents.executeJavaScript(
       `window.holi.trpc(${JSON.stringify(operation)})`,
     )
@@ -280,7 +288,7 @@ const webPreferences = {
   nodeIntegration: false,
   sandbox: true,
   webSecurity: true,
-  nodeIntegrationInSubFrames: executionOnly,
+  nodeIntegrationInSubFrames: executionEnabled && !externalExecution,
 }
 
 async function identifyRuntime() {
@@ -429,7 +437,7 @@ let fixtureCleanup: Promise<void> | null = null
 const cleanupFixture = () => {
   if (fixtureCleanup) return fixtureCleanup
   fixtureCleanup = (async () => {
-    if (!executionOnly) mdxDocumentReady = () => false
+    if (!executionEnabled) mdxDocumentReady = () => false
     inspectionHold?.release.resolve()
     navigation?.release()
     closeRouter()
@@ -447,11 +455,25 @@ const cleanupFixture = () => {
   return fixtureCleanup
 }
 
-if (executionOnly) app.on('window-all-closed', () => {})
+if (executionEnabled) app.on('window-all-closed', () => {})
 
 app
   .whenReady()
   .then(async () => {
+    if (externalExecution) {
+      await writeFile(
+        join(profile, 'mdx-consent.json'),
+        JSON.stringify({
+          version: 1,
+          grants: fixtureOrigins.map((origin) => ({
+            origin,
+            root: vault,
+            remote,
+            accountId: String(fixtureAccountId),
+          })),
+        }),
+      )
+    }
     const defaultSession = session.defaultSession
     defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     defaultSession.setPermissionCheckHandler(() => false)
@@ -492,7 +514,7 @@ app
         callback({ cancel: true })
       }
     })
-    if (executionOnly) {
+    if (executionEnabled) {
       await defaultSession.cookies.set({
         url: 'https://mdx-execution.invalid',
         name: 'holi-native-default-credential-507',
@@ -550,9 +572,9 @@ app
       })
       if ((await defaultSession.cookies.get({ url, name })).length === 1) ambientCookieHosts += 1
     }
-    if (!executionOnly) adversaries = await createGuestProbes()
+    if (!executionEnabled) adversaries = await createGuestProbes()
     await mkdir(join(vault, 'notes'), { recursive: true })
-    if (!executionOnly) await writeFile(file, '# Café 🪿\n\nCafé 🪿 {1 + }\n')
+    if (!executionEnabled) await writeFile(file, '# Café 🪿\n\nCafé 🪿 {1 + }\n')
     await writeFile(join(vault, 'notes/probe.mdx'), '# Isolated diagnostics ownership probe\n')
     const registry = new VaultRegistry(join(profile, 'vaults.json'))
     await registry.add({ remote, path: vault, name: 'isolated-mdx', lastOpenedAt: '2026-01-01' })
@@ -595,6 +617,16 @@ app
         throw new Error('Fixture GitHub API is offline for this request')
       },
     })
+    const selectAccount = async (id: unknown) => {
+      assert(id === 507 || id === 508)
+      syntheticAccount = id
+      const flow = await github.signIn()
+      const result = await flow.wait()
+      assert.equal(result.kind, 'granted')
+      assert.equal(github.viewer?.accountId, id)
+      return true
+    }
+    if (externalExecution) invoke('smoke:select-account', selectAccount)
     let navigationSnapshot =
       mode === 'navigation' ? await scanVault(vault, []) : emptyVaultSnapshot()
     const activeVault = {
@@ -699,12 +731,7 @@ app
           fixtureSha +
           "/apps/desktop/scripts/fixtures/mdx-external/entry.js'\n",
         selectAccount: async (id) => {
-          assert([507, 508].includes(id))
-          syntheticAccount = id
-          const flow = await github.signIn()
-          const result = await flow.wait()
-          assert.equal(result.kind, 'granted')
-          assert.equal(github.viewer?.accountId, id)
+          await selectAccount(id)
         },
         holdExternal: () => {
           assert.equal(inspectionHold, null)
