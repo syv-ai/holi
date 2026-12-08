@@ -259,7 +259,7 @@ async function fetchHop(
         rejectUnauthorized: true,
         port: 443,
         method: 'GET',
-        path: target.pathname + target.search,
+        path: target.href.slice(target.origin.length),
         headers: {
           Host: target.hostname,
           Accept: 'text/javascript, application/javascript, text/plain;q=0.9, */*;q=0.1',

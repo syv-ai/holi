@@ -252,8 +252,8 @@ async function inspectGraph(
           await check()
           const line = dep.line ?? 1,
             spec = dep.specifier
-          if (emitArtifacts && (spec === 'react' || spec === 'react/jsx-runtime')) {
-            imports[spec] = { runtime: spec }
+          if (format !== 'css' && (spec === 'react' || spec === 'react/jsx-runtime')) {
+            if (emitArtifacts) imports[spec] = { runtime: spec }
             continue
           }
           const resourcePath = spec.split(/[?#]/, 1)[0] ?? ''
