@@ -392,7 +392,7 @@ beforeEach(async () => {
             }),
           }),
         checkpointReceiptNameError: () => true,
-        finishReceiptCancellationCheckpointCompletionTokenCheckpointCompletion: (
+        finishReceiptCancellationCheckpointCompletion: (
           _receipt: unknown,
           _token: unknown,
           _checkpoint: unknown,

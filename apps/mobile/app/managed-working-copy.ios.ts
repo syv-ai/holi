@@ -152,7 +152,7 @@ export function createManagedWorkingCopyIOS(
     if (signal?.aborted) cancel()
     return new Promise<void>((resolve, reject) => {
       try {
-        acquisition.finishReceiptCancellationCheckpointCompletionTokenCheckpointCompletion(
+        acquisition.finishReceiptCancellationCheckpointCompletion(
           receipt,
           cancellation,
           options.onPublicationCheckpoint ?? null,

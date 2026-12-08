@@ -22,14 +22,11 @@ declare class HoliManagedAcquisition extends NSObject {
     receipt: NSDictionary<string, NSObject>,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null
-  finishReceiptCancellationCheckpointCompletionTokenCheckpointCompletion(
+  finishReceiptCancellationCheckpointCompletion(
     receipt: NSDictionary<string, NSObject>,
     token: HoliGitCancellation,
     checkpoint: ((phase: string, path: string) => void) | null,
-    completion: (
-      result: NSDictionary<string, NSObject> | null,
-      error: NSError | null,
-    ) => void,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
   ): void
   receiptsAtTargetError(
     target: string,
