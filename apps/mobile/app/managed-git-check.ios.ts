@@ -1,5 +1,6 @@
 import { File, knownFolders } from '@nativescript/core'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
+import { createCancellation } from './device-auth'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createVaultStorage } from './vault-storage'
@@ -65,6 +66,7 @@ export async function runManagedGitCheck(
     holdPath?: string
     holdOccurrence?: number
     metadata?: WorkingCopyCommitMetadata
+    cancelAt?: 'prepared' | 'fetched' | 'authorized' | 'before-publication' | 'after-publication' | 'before-rename' | 'after-rename' | 'after-selection-activation'
   }
   if (
     request.runId !== runId ||
@@ -95,7 +97,9 @@ export async function runManagedGitCheck(
     (request.holdOccurrence !== undefined &&
       (!Number.isSafeInteger(request.holdOccurrence) ||
         request.holdOccurrence < 1 ||
-        request.holdOccurrence > 1000))
+        request.holdOccurrence > 1000)) ||
+    (request.cancelAt !== undefined &&
+      !['prepared', 'fetched', 'authorized', 'before-publication', 'after-publication', 'before-rename', 'after-rename', 'after-selection-activation'].includes(request.cancelAt))
   )
     throw new Error('Invalid managed Git request identity')
   const credential = suppliedCredential ?? environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
@@ -109,6 +113,7 @@ export async function runManagedGitCheck(
     action: request.action,
   }
   const nativeCheckpoints: { phase: string; path: string }[] = []
+  let cancellationTimer: ReturnType<typeof setInterval> | undefined
   let matchingCheckpoints = 0
   const checkpoint = (phase: string, path: string, paths?: Record<string, string>) => {
     const matches =
@@ -150,6 +155,31 @@ export async function runManagedGitCheck(
       request.action === 'coordinator-list'
     ) {
       const registry = createNativeVaultSelectionRegistry()
+      const cancellation = createCancellation()
+      let heartbeatTicks = 0
+      let cancelled = false
+      const markerPath = `${documents}/managed-cancel-${runId}-${request.caseId}.json`
+      let polling = false
+      const cancel = () => {
+        if (cancelled) return
+        cancelled = true
+        cancellation.abort()
+      }
+      const timer = (cancellationTimer = setInterval(() => {
+        heartbeatTicks++
+        if (request.cancelAt === 'after-selection-activation') return
+        if (polling) return
+        polling = true
+        try {
+          const marker = File.fromPath(markerPath)
+          if (marker.exists) cancel()
+        } finally {
+          polling = false
+        }
+      }, 50))
+      const cancelAt = (phase: string) => {
+        if (request.cancelAt === phase) cancel()
+      }
       let opened: ReturnType<typeof createManagedWorkingCopyIOS> | undefined
       const coordinator = createNativeVaultAcquisition({
         registry: {
@@ -172,6 +202,10 @@ export async function runManagedGitCheck(
             runId,
             async onCheckpoint(phase, paths) {
               checkpoint(phase, '', paths)
+              cancelAt(phase)
+            },
+            onPublicationCheckpoint(phase) {
+              cancelAt(phase)
             },
           })
           return opened
@@ -179,14 +213,17 @@ export async function runManagedGitCheck(
       })
       const selection =
         request.action === 'coordinator-acquire'
-          ? await coordinator.acquire(request.target)
+          ? await coordinator.acquire(request.target, { signal: cancellation.signal })
           : request.action === 'coordinator-open'
             ? await coordinator.open(request.target)
             : request.action === 'coordinator-restore'
               ? await coordinator.restore()
               : registry.selected()
       const identity = opened ? await opened.reopen() : undefined
-      return { ...context, ok: true, selection, selections: coordinator.list(), identity }
+      if (request.cancelAt === 'after-selection-activation') cancel()
+      clearInterval(timer)
+      cancellationTimer = undefined
+      return { ...context, ok: true, selection, selections: coordinator.list(), identity, heartbeatTicks, cancelled }
     }
     if (request.action === 'readonly-status') {
       const status = await createManagedWorkingCopyIOS(request.target, credential, {
@@ -269,7 +306,10 @@ export async function runManagedGitCheck(
     }
     return { ...context, ok: true, nativeCheckpoints }
   } catch (error) {
+    if (cancellationTimer) clearInterval(cancellationTimer)
+    cancellationTimer = undefined
     const refusal = error instanceof Error && 'refusal' in error ? error.refusal : undefined
-    return { ...context, ok: false, message: String(error), ...(refusal ? { refusal } : {}) }
+    const cancelled = error instanceof Error && error.name === 'AcquisitionCancelled'
+    return { ...context, ok: false, ...(cancelled ? { cancelled: true } : {}), message: String(error), ...(refusal ? { refusal } : {}) }
   }
 }
