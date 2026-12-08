@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createOwnedProcesses } from './owned-processes.mjs'
+import { stageProductionClaude } from './production-app-claude.mjs'
 import { stageProductionCodex } from './production-app-codex.mjs'
 import { stageProductionPi } from './production-app-pi.mjs'
 import { listNativeProcesses, listPidNamespace } from './production-native-processes.mjs'
@@ -44,6 +45,7 @@ export async function runLinuxProductionWorker({
   const runtime = await mkdtemp(join(await realpath(tmpdir()), 'pa-'))
   const workerOwned = createOwnedProcesses()
   const workerTemp = join(runtime, 'w')
+  let claudeInstall
   let codexInstall
   let piInstall
   let workerStarted = false
@@ -59,7 +61,13 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (['pi-inbox', 'pi-banner'].includes(scenario)) {
+    if (scenario === 'claude-inbox') {
+      claudeInstall = await stageProductionClaude({
+        root: runtime,
+        run: (command, args, options) => owned.run(command, args, options),
+        signal: bounded,
+      })
+    } else if (['pi-inbox', 'pi-banner'].includes(scenario)) {
       piInstall = await stageProductionPi({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -164,7 +172,9 @@ export async function runLinuxProductionWorker({
             join(scriptsDir, 'run-production-app-acceptance.mjs'),
             '--evidence',
             resolve(evidence),
-            ...(['codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(scenario)
+            ...(['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(
+              scenario,
+            )
               ? ['--scenario', scenario]
               : []),
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
@@ -188,6 +198,7 @@ export async function runLinuxProductionWorker({
               ...(process.env.HOLI_XRES_HELPER
                 ? { HOLI_XRES_HELPER: process.env.HOLI_XRES_HELPER }
                 : {}),
+              ...(claudeInstall ? { HOLI_CLAUDE_INSTALL: claudeInstall.installation } : {}),
               ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
               ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
               TMPDIR: workerTemp,
@@ -240,8 +251,8 @@ export async function runLinuxProductionWorker({
         if (error.code === 'ENOENT') return null
         throw error
       })
-      if (!namespace && (codexInstall || piInstall) && workerStarted)
-        throw new Error('Cannot confirm Codex worker drainage without its PID namespace identity')
+      if (!namespace && (claudeInstall || codexInstall || piInstall) && workerStarted)
+        throw new Error('Cannot confirm native worker drainage without its PID namespace identity')
       if (namespace) {
         if (!/^pid:\[\d+\]$/.test(namespace) || namespace === (await readlink('/proc/self/ns/pid')))
           throw new Error('Worker PID namespace was not distinct from its parent')
@@ -249,8 +260,12 @@ export async function runLinuxProductionWorker({
         namespaceBackstop = { namespace, remaining }
         if (remaining.length) throw new Error('Owned PID namespace still has residents')
       }
-      if ((codexInstall || piInstall) && workerStarted) {
-        const executable = piInstall ? process.execPath : codexInstall.provenance.executable
+      if ((claudeInstall || codexInstall || piInstall) && workerStarted) {
+        const executable = piInstall
+          ? process.execPath
+          : claudeInstall
+            ? claudeInstall.executable
+            : codexInstall.provenance.executable
         const native = piInstall
           ? await listNativeProcesses({ executable, script: piInstall.provenance.executable })
           : await listNativeProcesses({ executable })
@@ -282,9 +297,11 @@ export async function runLinuxProductionWorker({
         return { schema: 1, status: 'failed' }
       })
       const orderlyTransport =
-        result.cleanup?.codexTransportClosed ?? result.cleanup?.piTransportClosed
+        result.cleanup?.claudeTransportClosed ??
+        result.cleanup?.codexTransportClosed ??
+        result.cleanup?.piTransportClosed
       const codexDrainage =
-        (codexInstall || piInstall) &&
+        (claudeInstall || codexInstall || piInstall) &&
         workerStarted &&
         (orderlyTransport !== undefined || !result.cleanup)
           ? !drained

@@ -91,7 +91,10 @@ export async function prepareClaudeProcessBinding({ root, executable, profile })
     throw new Error('Claude profile escaped its owned production root')
   let original
   const list = async ({ binding = false } = {}) => {
-    const rows = await listNativeProcesses({ executable: ownedExecutable }, { binding: true })
+    const rows = await listNativeProcesses(
+      { executable: ownedExecutable, configVariable: 'CLAUDE_CONFIG_DIR' },
+      { binding: true },
+    )
     const eligible = rows.filter((row) => {
       const config = row.CLAUDE_CONFIG_DIR
       return (
@@ -108,7 +111,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile })
     })
     if (!binding) return eligible
     if (!original) return []
-    return eligible.filter((row) => sameIdentity(row, original)).map((row) => ({ ...original }))
+    return eligible.map((row) => (sameIdentity(row, original) ? { ...original } : row))
   }
   const bind = async ({ ppid, cwd, signal }) => {
     signal?.throwIfAborted()
@@ -118,6 +121,8 @@ export async function prepareClaudeProcessBinding({ root, executable, profile })
     const candidates = (await list()).filter((row) => row.ppid === ppid && row.cwd === expectedCwd)
     if (candidates.length !== 1) throw new Error('Claude process identity is ambiguous')
     const candidate = candidates[0]
+    if (candidate.networkNamespace !== (await readlink('/proc/self/ns/net')))
+      throw new Error('Claude process is outside its admitted network namespace')
     const config = candidate.CLAUDE_CONFIG_DIR
     if (
       config !== `${ownedProfile}/agent-config` &&
@@ -128,6 +133,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile })
     if (
       !configInfo.isDirectory() ||
       configInfo.isSymbolicLink() ||
+      (await realpath(config)) !== config ||
       configInfo.uid !== process.getuid()
     )
       throw new Error('Claude config is not an owned directory')
@@ -393,5 +399,6 @@ function sameIdentity(a, b) {
     'cwd',
     'networkNamespace',
     'stdin',
+    'CLAUDE_CONFIG_DIR',
   ].every((key) => a[key] === b[key])
 }

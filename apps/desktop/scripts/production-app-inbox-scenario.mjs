@@ -218,6 +218,8 @@ export async function runProductionInboxScenario({
   const findTerminal = (terminals) =>
     terminals.find((terminal) => terminal.launchedFor === sessionId)
   const ensureSameNative = async () => {
+    if (native.provider === 'claude')
+      assert.equal(native.requests.length, 0, 'Claude sign-in prompt must remain unanswered')
     assert.deepEqual(
       await processes(),
       [nativeIdentity],
@@ -273,7 +275,9 @@ export async function runProductionInboxScenario({
                   native.processBinding.bind({
                     ppid: result.application.pid,
                     cwd: alpha.clone,
-                    conversation: result.sessionConversationId,
+                    ...(native.provider === 'claude'
+                      ? {}
+                      : { conversation: result.sessionConversationId }),
                     signal: cleanupSignal,
                   }),
                 'native startup identity before stop',
@@ -357,7 +361,9 @@ export async function runProductionInboxScenario({
       [native.provider],
     )
     assert(
-      providers.some(({ id, installed }) => id === 'claude' && !installed) &&
+      (native.provider === 'claude'
+        ? providers.some(({ id, installed }) => id === 'claude' && installed)
+        : providers.some(({ id, installed }) => id === 'claude' && !installed)) &&
         providers.some(({ id, installed }) => id !== native.provider && !installed),
     )
     result.providers = providers.map(({ id, installed }) => ({ id, installed }))
@@ -369,17 +375,36 @@ export async function runProductionInboxScenario({
       `(${observeAgent})(${JSON.stringify(alpha.remote)})`,
       'production agent event observer',
     )
-    await click(
-      'default agent session launcher',
-      { selector: '[data-agents-main="inbox"] button', text: 'New session' },
-      () => {
-        launchRequested = true
-        result.cleanup.launchRequested = true
-      },
-    )
-    const session = await wait(`ordinary ${native.provider} session`, async () =>
-      findSession(await cap('sessions')),
-    )
+    let session
+    if (native.provider === 'claude') {
+      launchRequested = true
+      result.cleanup.launchRequested = true
+      const opened = await cap('open', { login: true })
+      assert(opened?.ok, `Claude sign-in session refused: ${opened?.message ?? 'unknown reason'}`)
+      assert.match(opened.terminalId, /^t[0-9a-f]{12}$/)
+      const terminal = await wait('Claude sign-in terminal', async () =>
+        (await cap('terminals')).find(({ id }) => id === opened.terminalId),
+      )
+      session = await wait('Claude foreground sign-in session', async () => {
+        const sessions = await cap('sessions')
+        return sessions.find(
+          (row) => row.provider === 'claude' && !row.closed && row.id === terminal.launchedFor,
+        )
+      })
+      if ('signIn' in session) assert.equal(session.signIn, true)
+    } else {
+      await click(
+        'default agent session launcher',
+        { selector: '[data-agents-main="inbox"] button', text: 'New session' },
+        () => {
+          launchRequested = true
+          result.cleanup.launchRequested = true
+        },
+      )
+      session = await wait(`ordinary ${native.provider} session`, async () =>
+        findSession(await cap('sessions')),
+      )
+    }
     sessionId = session.id
     Object.assign(result, { sessionId, sessionConversationId: session.conversationId })
     assert.match(sessionId, /^p[0-9a-f]{12}$/)
@@ -392,7 +417,7 @@ export async function runProductionInboxScenario({
       nativeIdentity = await native.processBinding.bind({
         ppid: inspect.pid,
         cwd: alpha.clone,
-        conversation: session.conversationId,
+        ...(native.provider === 'claude' ? {} : { conversation: session.conversationId }),
         signal,
       })
       result.nativeIdentity = nativeIdentity
@@ -413,6 +438,11 @@ export async function runProductionInboxScenario({
         `[...document.querySelectorAll(${JSON.stringify(`${surface} .xterm-rows > div`)})].map(row => row.textContent)`,
       )
       const text = normalize(rows.join(' '))
+      if (native.provider === 'claude') {
+        const signInPrompt =
+          /claude code/iu.test(text) && /sign.?in|log.?in|welcome|onboard/iu.test(text)
+        return signInPrompt ? { kind: 'native-claude-sign-in', text } : null
+      }
       const pi = native.provider === 'pi'
       if (pi) {
         if (!text.includes('Trust project folder?')) return null
@@ -433,12 +463,18 @@ export async function runProductionInboxScenario({
       assert.equal(await countTabs(), 1, 'Expected exactly one canonical session tab')
       return start
     }
-    const trust = await canonical('visible native folder-trust prompt with focused xterm')
+    const trust = await canonical(
+      native.provider === 'claude'
+        ? 'visible native Claude sign-in prompt with focused xterm'
+        : 'visible native folder-trust prompt with focused xterm',
+    )
     nativeIdentity ??= await wait('pinned native agent process', async () =>
       (await processes()).find((process) =>
         native.provider === 'pi'
           ? process.conversation === session.conversationId
-          : process.HOLI_AGENT_SESSION === sessionId,
+          : native.provider === 'claude'
+            ? process.ppid === inspect.pid && process.cwd === alpha.clone
+            : process.HOLI_AGENT_SESSION === sessionId,
       ),
     )
     assert.equal(nativeIdentity.executable, native.executable)
@@ -450,6 +486,16 @@ export async function runProductionInboxScenario({
       const sessionArgument = nativeIdentity.args.indexOf('--session-id')
       assert(sessionArgument >= 0)
       assert.equal(nativeIdentity.args[sessionArgument + 1], session.conversationId)
+    } else if (native.provider === 'claude') {
+      assert.equal(nativeIdentity.ppid, inspect.pid)
+      assert.equal(nativeIdentity.cwd, await realpath(alpha.clone))
+      assert(
+        nativeIdentity.CLAUDE_CONFIG_DIR.startsWith(
+          `${join(await realpath(profile.profile), 'agent-config')}/`,
+        ),
+        'Claude must use its production vault-scoped configuration',
+      )
+      assert.equal(nativeIdentity.networkNamespace, await readlink('/proc/self/ns/net'))
     } else {
       assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)
       assert.equal(nativeIdentity.CODEX_HOME, native.config)
@@ -469,10 +515,12 @@ export async function runProductionInboxScenario({
       sessionConversationId: session.conversationId,
       terminalId,
       nativeIdentity,
-      trust,
+      ...(native.provider === 'claude' ? { nativePrompt: trust } : { trust }),
       canonicalTabs: { initial: 1 },
     })
-    await capture('trust-prompt')
+    if (native.provider === 'claude')
+      assert.equal(native.requests.length, 0, 'Claude sign-in prompt must remain unanswered')
+    await capture(native.provider === 'claude' ? 'claude-sign-in-prompt' : 'trust-prompt')
     await onNativeReady?.({ sessionId, terminalId, nativeIdentity })
     signal.throwIfAborted()
 
@@ -669,7 +717,7 @@ export async function runProductionInboxScenario({
         modelRequests: native.requests.length,
         redraw,
       }
-    } else {
+    } else if (native.provider !== 'claude') {
       for (const type of ['rawKeyDown', 'keyUp'])
         await ui.untilDeadline(
           () =>
@@ -695,33 +743,36 @@ export async function runProductionInboxScenario({
       result.selection = { key: 'ArrowDown', before, after, redraw }
     }
     await ensureSameNative()
-    await capture(native.provider === 'pi' ? 'trust-cancelled-editor' : 'quit-highlighted')
+    if (native.provider !== 'claude')
+      await capture(native.provider === 'pi' ? 'trust-cancelled-editor' : 'quit-highlighted')
 
-    const unavailableTitle = `Unavailable ${title}`
-    const unavailableId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
-    assert.match(
-      await notify(unavailableTitle, 'Unavailable target', unavailableId),
-      /^(notified|added to the inbox)$/,
-    )
-    const unavailable = await notice(unavailableTitle, unavailableId)
-    await openInbox()
-    await click('exact unavailable-session notice', unavailable)
-    const refusal = await wait('visible unavailable session refusal', () =>
-      evaluate(
-        `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
-      ),
-    )
-    await ensureSameNative()
-    assert.equal(await countTabs(), 1)
-    assert.equal(
-      await evaluate(
-        `document.querySelectorAll('[data-tab-key="holi:session:agent:session:${unavailableId}"]').length`,
-      ),
-      0,
-    )
-    result.unavailable = { sessionId: unavailableId, refusal }
-    result.notice = { title, sessionId, first, repeat }
-    await capture('unavailable-refused')
+    if (native.provider !== 'claude') {
+      const unavailableTitle = `Unavailable ${title}`
+      const unavailableId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
+      assert.match(
+        await notify(unavailableTitle, 'Unavailable target', unavailableId),
+        /^(notified|added to the inbox)$/,
+      )
+      const unavailable = await notice(unavailableTitle, unavailableId)
+      await openInbox()
+      await click('exact unavailable-session notice', unavailable)
+      const refusal = await wait('visible unavailable session refusal', () =>
+        evaluate(
+          `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+        ),
+      )
+      await ensureSameNative()
+      assert.equal(await countTabs(), 1)
+      assert.equal(
+        await evaluate(
+          `document.querySelectorAll('[data-tab-key="holi:session:agent:session:${unavailableId}"]').length`,
+        ),
+        0,
+      )
+      result.unavailable = { sessionId: unavailableId, refusal }
+      result.notice = { title, sessionId, first, repeat }
+      await capture('unavailable-refused')
+    }
   } catch (error) {
     primaryError = error
     result.nativeFailureMessage = String(error.message ?? error).slice(0, 2000)
