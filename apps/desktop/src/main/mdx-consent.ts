@@ -8,7 +8,7 @@ import { isRemote, MDX_RESOURCE_PURPOSE } from '@holi/shared'
 import { isMdxExternalOrigin } from './mdx-external-policy'
 import { canonicalGitHubRemote } from './mdx-trust'
 
-const VERSION = 1
+const VERSION = 2
 
 /** The trusted main caller supplies the canonical vault root, remote and verified account. */
 interface MdxConsentScope {
@@ -40,7 +40,7 @@ export interface MdxConsentStore {
   drain(): Promise<void>
 }
 
-type State = { version: 1; grants: MdxConsentScope[] }
+type State = { version: 2; grants: MdxConsentScope[] }
 type Revocation = { scope: MdxConsentScope; write?: Promise<void> }
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -169,13 +169,16 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
     if (
       !value ||
       typeof value !== 'object' ||
-      (value as State).version !== VERSION ||
+      ![1, VERSION].includes((value as State).version) ||
       !Array.isArray((value as State).grants)
     )
       throw new Error('MDX consent state version is unsupported')
     const grants = (value as State).grants
     if (!grants.every(validScope)) throw new Error('MDX consent state is corrupt')
-    return { version: VERSION, grants }
+    return {
+      version: VERSION,
+      grants: (value as State).version === VERSION ? grants : [],
+    }
   }
   const persist = async (
     state: State,

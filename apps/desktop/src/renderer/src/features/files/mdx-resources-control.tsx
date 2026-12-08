@@ -103,9 +103,10 @@ export function MdxResourcesControl({ resources, onRun }: Props) {
             <section className="flex flex-col gap-2">
               <h2 className="font-medium">Pending approvals</h2>
               <p className="text-muted-foreground">
-                Allowing an exact HTTPS origin lets it supply dependency module data for MDX
-                diagnostics in this vault for your signed-in account until revoked. It does not
-                allow guest networking or code evaluation.
+                This approval is for external modules to execute in MDX Preview for this vault and
+                signed-in account. External ESM Preview is not available yet; until then, approved
+                origins supply module data for dependency diagnostics. Guest networking remains
+                disabled.
               </p>
               <ul className="flex flex-col gap-3">
                 {pending.map(({ id, origin }) => (
@@ -142,8 +143,9 @@ export function MdxResourcesControl({ resources, onRun }: Props) {
             <section className="flex flex-col gap-2">
               <h2 className="font-medium">{queryError ? 'Known approvals' : 'Approved origins'}</h2>
               <p className="text-muted-foreground">
-                Manage which origins may supply module data for MDX dependency diagnostics in this
-                vault.
+                Manage which origins are approved for executable modules in MDX Preview. External
+                ESM Preview is not available yet; current use is limited to module data for
+                dependency diagnostics.
               </p>
               <ul className="flex flex-col gap-3">
                 {approved.map((grant) => {

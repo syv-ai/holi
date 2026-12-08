@@ -380,7 +380,10 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
 - **An html file's page** runs its scripts in the same opaque sandbox, on core's `holi-page://`,
   which sends no CORS header either; see [editor](features/editor.md).
 - **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a sandbox
-  and takes its diagnostics and generated module text as data. `mdx-execution` alone runs a
+  and takes its diagnostics and generated module text as data. Resource consent is scoped to the
+  exact vault, GitHub remote, signed-in account and origin. Its purpose now names executable
+  external modules; version-1 diagnostics-data grants are ignored, never upgraded, and require
+  fresh approval. External ESM preview is not enabled by this checkpoint. `mdx-execution` runs a
   current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
   preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher
   from memory, uses a hashed import map with importer-scoped mappings, and attaches the view only

@@ -61,7 +61,7 @@ export const MAX_MDX_INSPECTION_DEPENDENCIES = 64
 export const MAX_MDX_INSPECTION_DIAGNOSTICS = 32
 export const MAX_MDX_DIAGNOSTIC_MESSAGE_LENGTH = 512
 
-export const MDX_RESOURCE_PURPOSE = 'mdx-dependency-diagnostics'
+export const MDX_RESOURCE_PURPOSE = 'mdx-external-code-preview'
 
 export interface MdxExternalResourceRequest {
   id: string

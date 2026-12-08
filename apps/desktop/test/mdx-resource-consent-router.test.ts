@@ -1,5 +1,6 @@
 import { Resolver } from 'node:dns/promises'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { MDX_RESOURCE_PURPOSE } from '@holi/shared'
 import { expect, it, vi } from 'vitest'
 import { createMdxConsentStore } from '../src/main/mdx-consent'
 import { createMdxExternalNetworkFixture } from './fixtures/mdx-external-network'
@@ -8,6 +9,32 @@ import { REMOTE, gate, resourceRig } from './fixtures/mdx-router'
 
 const entry = 'https://one.example/entry.js'
 const externalSource = `import '${entry}?opaque=value'\n`
+
+it('requires a new purpose-specific approval after a legacy data grant', async () => {
+  const { mdx, acquire, consentFile, root } = await resourceRig()
+  const owner = await acquire()
+  const legacyScope = {
+    root: await realpath(root),
+    remote: REMOTE,
+    accountId: '42',
+    origin: new URL(entry).origin,
+  }
+  await writeFile(consentFile, JSON.stringify({ version: 1, grants: [legacyScope] }))
+  try {
+    await mdx.compile({ ...owner, generation: 1, source: externalSource })
+    const request = (await mdx.externalResources(owner)).pending[0]!
+    expect(request).toMatchObject({ origin: legacyScope.origin, purpose: MDX_RESOURCE_PURPOSE })
+    expect((await mdx.externalResources(owner)).approved).toEqual([])
+
+    await mdx.approveExternalResource({ ...owner, requestId: request.id })
+    const approval = (await mdx.externalResources(owner)).approved[0]!
+    expect(approval).toMatchObject({ origin: legacyScope.origin, purpose: MDX_RESOURCE_PURPOSE })
+    await mdx.revokeExternalResource({ ...owner, grantId: approval.id })
+    expect(await createMdxConsentStore(consentFile).allows(legacyScope)).toBe(false)
+  } finally {
+    await mdx.releaseDiagnosticsLease(owner)
+  }
+})
 
 it('opens a consent request for the production fetcher without resolving DNS', async () => {
   const { acquire, mdx } = await resourceRig(true)
