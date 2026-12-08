@@ -142,6 +142,46 @@ describe('isolated MDX compiler policy', () => {
     }
   })
 
+  it('accepts bare local resources generated from Markdown and JSX but rejects bare modules', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    try {
+      const markdown = await compiler.inspect(owner, '![cover](cover.png)')
+      expect(markdown.dependencies).toContainEqual(
+        expect.objectContaining({
+          specifier: 'cover.png',
+          binding: 'holi:document-resource:0',
+          kind: 'asset',
+        }),
+      )
+
+      const jsx = await compiler.inspect(
+        owner,
+        'export default () => <audio src="sound.wav" />',
+        undefined,
+        'jsx',
+      )
+      expect(jsx.dependencies).toContainEqual(
+        expect.objectContaining({
+          specifier: 'sound.wav',
+          binding: 'holi:document-resource:0',
+          kind: 'media',
+        }),
+      )
+
+      const bareModule = await compiler.inspect(
+        owner,
+        "import value from 'unavailable-module'",
+        undefined,
+        'js',
+      )
+      expect(bareModule.diagnostics.length).toBeGreaterThan(0)
+      expect(bareModule.dependencies).toEqual([])
+    } finally {
+      compiler.close()
+    }
+  })
+
   it('rewrites static JSX media sources into generated resource imports', async () => {
     const compiler = createMdxResources('/assets')
     const owner = compiler.createOwner(async () => true)
