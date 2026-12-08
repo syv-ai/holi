@@ -250,6 +250,111 @@ it.each([
   expect(JSON.stringify(result)).not.toContain(marker)
 })
 
+it.each(['malformed stylesheet', 'unsupported media', 'private image', 'direct binary import'])(
+  'refuses a publication containing %s',
+  async (kind) => {
+    const rig = await resourceRig()
+    await writeFile(join(rig.root, 'photo.png'), Buffer.from([0x89, 0x50, 0xff]))
+    await writeFile(join(rig.root, 'photo.local.png'), Buffer.from([0x89, 0x50, 0xff]))
+    await writeFile(join(rig.root, 'clip.webm'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+    const css =
+      kind === 'malformed stylesheet'
+        ? 'body { background: url(./photo.png)'
+        : kind === 'unsupported media'
+          ? 'body { background: url(./clip.webm) }'
+          : 'body { background: url(./photo.local.png) }'
+    await writeFile(join(rig.root, 'style.css'), css)
+    const owner = await rig.acquire()
+    const source = kind === 'direct binary import' ? "import './photo.png'" : "import './style.css'"
+    const result = await rig.mdx.compileModules({ ...owner, generation: 1, source })
+    expect(result.diagnostics.length).toBeGreaterThan(0)
+    expect(result.artifact).toBeUndefined()
+  },
+)
+
+it('shares the emitted payload budget between modules and stylesheet resources', async () => {
+  const rig = await resourceRig()
+  const body = `export default () => <>${'\u0001'.repeat(100 * 1024)}</>`
+  for (const letter of ['a', 'b', 'c']) await writeFile(join(rig.root, `${letter}.jsx`), body)
+  const binary = Buffer.alloc(160 * 1024, 0xff)
+  await writeFile(join(rig.root, 'photo.png'), binary)
+  await writeFile(join(rig.root, 'body.woff2'), binary)
+  await writeFile(join(rig.root, 'style.css'), 'body { background: url(./photo.png) }')
+  const source = "import './a.jsx'\nimport './b.jsx'\nimport './c.jsx'\nimport './style.css'"
+  const published = await publish(rig, source)
+  expect((await rig.mdx.acquireArtifact(published)).resources).toHaveLength(2)
+  await writeFile(
+    join(rig.root, 'style.css'),
+    'body { background: url(./photo.png) }\n@font-face { font-family: body; src: url(./body.woff2) }',
+  )
+  const oversized = await rig.mdx.compileModules({ ...published, generation: 2, source })
+  expect(oversized.diagnostics.length).toBeGreaterThan(0)
+  expect(oversized.artifact).toBeUndefined()
+})
+
+it('includes expanded stylesheet mappings in the transport budget', async () => {
+  const rig = await resourceRig()
+  const origin = 'https://one.example'
+  const directory = `${origin}/${'a'.repeat(3500)}`
+  const source = Array.from({ length: 20 }, (_, index) => {
+    const url = `${origin}/${index}.css`
+    const final = `${directory}/${index}.css`
+    rig.routes.set(url, { redirect: final })
+    rig.routes.set(final, {
+      text: Array.from({ length: 64 }, (_, edge) => `@import "nested.css#${edge}";`).join('\n'),
+    })
+    return `import '${url}'`
+  }).join('\n')
+  rig.routes.set(`${directory}/nested.css`, { text: 'body {}' })
+  const owner = await rig.acquire()
+  const single = source.split('\n')[0]!
+  await rig.mdx.compileModules({ ...owner, generation: 1, source: single })
+  const { pending } = await rig.mdx.externalResources(owner)
+  expect(pending).toMatchObject([{ origin }])
+  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+  const published = await publish(rig, single, 2, owner)
+  expect((await rig.mdx.acquireArtifact(published)).resources).toHaveLength(2)
+  const oversized = await rig.mdx.compileModules({ ...owner, generation: 3, source })
+  expect(oversized.diagnostics.length).toBeGreaterThan(0)
+  expect(oversized.artifact).toBeUndefined()
+})
+
+it.each(['style.css', 'photo.png'])(
+  'retires the diagnostics lease after a public write to %s',
+  async (path) => {
+    const rig = await resourceRig()
+    const css = 'body { background: url(./photo.png) }'
+    const image = Buffer.from([0x89, 0x50, 0xff])
+    await writeFile(join(rig.root, 'part.js'), "import './style.css'")
+    await writeFile(join(rig.root, 'style.css'), css)
+    await writeFile(join(rig.root, 'photo.png'), image)
+    const published = await publish(rig, "import './part.js'")
+    const graph = await rig.mdx.acquireArtifact(published)
+    expect(graph.modules.find((module) => module.path === 'part.js')?.imports).toEqual({
+      './style.css': { path: 'style.css' },
+    })
+    expect(graph.resources).toHaveLength(2)
+    expect(graph.resources).toEqual(
+      expect.arrayContaining([
+        {
+          kind: 'stylesheet',
+          path: 'style.css',
+          source: css,
+          imports: { './photo.png': { path: 'photo.png' } },
+        },
+        { kind: 'binary', path: 'photo.png', mime: 'image/png', base64: image.toString('base64') },
+      ]),
+    )
+    await rig.caller.files.write({
+      remote: REMOTE,
+      path,
+      bytes: path === 'style.css' ? Buffer.from('body {}') : image,
+    })
+    await expect(rig.mdx.externalResources(published)).rejects.toThrow()
+    await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
+  },
+)
+
 it('rejects forged ownership, generation, IDs, and oversized UTF-8 input', async () => {
   const rig = await resourceRig()
   const published = await publish(rig)

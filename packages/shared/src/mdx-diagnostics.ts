@@ -13,14 +13,14 @@ export interface MdxArtifactGraph {
   resources?: MdxArtifactResource[]
 }
 
-export interface MdxArtifactResource {
-  path: string
-  kind: 'stylesheet' | 'binary'
-  mime: string
-  base64: string
-  source?: string
-  imports?: Record<string, { path: string }>
-}
+export type MdxArtifactResource =
+  | {
+      path: string
+      kind: 'stylesheet'
+      source: string
+      imports: Record<string, { path: string }>
+    }
+  | { path: string; kind: 'binary'; mime: string; base64: string }
 
 export interface MdxArtifactModule {
   path: string
