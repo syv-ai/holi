@@ -51,7 +51,7 @@ jobs:
         run: |
           TOOLS="$RUNNER_TEMP/holi-desktop-tools"
           mkdir -p "$TOOLS/packages" "$TOOLS/root"
-          apt-get download dbus-x11 dunst openbox xdotool xterm libobt2v5 libobrender32v5 libstartup-notification0 libxcb-util1 libxdo3 libutempter0 libpcre3 libimlib2
+          apt-get download dbus-x11 dunst openbox xdotool xterm x11-utils libobt2v5 libobrender32v5 libstartup-notification0 libxcb-util1 libxdo3 libutempter0 libpcre3 libimlib2
           for package in ./*.deb; do
             dpkg-deb --extract "$package" "$TOOLS/root"
             mv "$package" "$TOOLS/packages/"
