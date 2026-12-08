@@ -9,13 +9,25 @@ import type { ShellDependencies } from './shell-model'
 export function createFixtureMobileShell() {
   const environment = NSProcessInfo.processInfo.environment
   const runId = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RUN_ID') as string
-  const credentials = () => createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
+  const credentials = () =>
+    createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
   const acquisition = createNativeVaultAcquisition()
+  let requestCount = 0
   const request: NativeRequest = async (options) => {
-    const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
-    if (mode === 'error') throw new Error('Disposable GitHub response failure')
+    const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as
+      string | undefined
+    requestCount += 1
+    if (mode === 'offline') throw new Error('Disposable GitHub response failure')
+    if (mode === 'error-once' && requestCount === 1)
+      throw new Error('Disposable GitHub response failure')
     const payload = options.url.endsWith('/login/device/code')
-      ? { device_code: 'fixture-device-code', user_code: 'HOLI-1034', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 }
+      ? {
+          device_code: 'fixture-device-code',
+          user_code: 'HOLI-1034',
+          verification_uri: 'https://github.com/login/device',
+          expires_in: 900,
+          interval: 5,
+        }
       : { access_token: 'fixture-acceptance-token', token_type: 'bearer', scope: 'repo' }
     return {
       statusCode: 200,
