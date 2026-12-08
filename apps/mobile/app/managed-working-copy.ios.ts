@@ -147,6 +147,17 @@ export function createManagedWorkingCopyIOS(
   }
   const finishReceipt = (receipt: NSDictionary<string, NSObject>, signal?: AcquisitionSignal) => {
     const cancellation = HoliGitCancellation.alloc().init()
+    let checkpointFailure: unknown
+    const checkpoint = options.onPublicationCheckpoint
+      ? (phase: string, path: string) => {
+          try {
+            options.onPublicationCheckpoint?.(phase as 'before-rename' | 'after-rename', path)
+          } catch (error) {
+            checkpointFailure ??= error
+            if (phase === 'before-rename') cancellation.cancel()
+          }
+        }
+      : null
     const cancel = () => cancellation.cancel()
     signal?.addEventListener('abort', cancel)
     if (signal?.aborted) cancel()
@@ -155,14 +166,15 @@ export function createManagedWorkingCopyIOS(
         acquisition.finishReceiptCancellationCheckpointCompletion(
           receipt,
           cancellation,
-          options.onPublicationCheckpoint ?? null,
+          checkpoint,
           (result, error) => {
             try {
               checked((ref) => {
                 if (error) ref.value = error
                 return result
               })
-              resolve()
+              if (checkpointFailure !== undefined) reject(checkpointFailure)
+              else resolve()
             } catch (failure) {
               reject(failure)
             }

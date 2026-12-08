@@ -247,8 +247,12 @@ static BOOL HMASyncTree(int directory, NSUInteger depth, NSUInteger *entries, NS
       NSDictionary *result = [self finishReceipt:receiptCopy token:tokenCopy checkpoint:checkpointCopy ? ^(NSString *phase, NSString *path) {
         dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_main_queue(), ^{
-          checkpointCopy(phase, path);
-          dispatch_semaphore_signal(semaphore);
+          @try {
+            checkpointCopy(phase, path);
+          } @catch (__unused NSException *exception) {
+          } @finally {
+            dispatch_semaphore_signal(semaphore);
+          }
         });
         dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
       } : nil error:&error];
