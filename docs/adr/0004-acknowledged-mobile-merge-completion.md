@@ -33,6 +33,16 @@ internal interface. It creates a commit with ordered parents [recorded ours,
 recorded theirs], including when the result tree equals ours. Integration remains
 the recovery authority; no second transaction namespace or publisher is created.
 
+Abort derives inverse working paths from the original tracked inventory and
+integration's captured working-path provenance, not from every path in
+acknowledgment. Acknowledgment must inventory the complete result, so it can
+include a pre-existing untracked draft that integration never published.
+Treating every acknowledged path as merge-owned would delete that draft during
+abort. The retained plan records existing untracked path names without reading
+file contents; paths created by merge resolution remain inverse-owned and are
+removed as before. Older plans without provenance preserve ambiguous added paths
+rather than risk deleting user content.
+
 Before ref publication, recovery unwinds only completion-owned preparation and
 keeps the acknowledged resolution available for retry or abort. After publication,
 it completes the exact recorded commit, index and reflogs without recapturing

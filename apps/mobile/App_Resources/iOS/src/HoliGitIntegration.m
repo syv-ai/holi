@@ -129,6 +129,7 @@ static NSDictionary *HGIAuthorizationPlan(NSDictionary *plan) {
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
   for (NSString *key in @[@"identity",@"outcome",@"headOid",@"targetOid",@"oldEntries",@"newEntries",@"requiredPaths",@"incomingOid",@"baseOid",@"baseEntries",@"incomingEntries",@"version",@"kind",@"conflicts",@"cleanEntries",@"stagedIndex"])
     if (plan[key]) result[key] = plan[key];
+  if ([plan[@"version"] isEqual:@2] && plan[@"preexistingPaths"]) result[@"preexistingPaths"] = plan[@"preexistingPaths"];
   return result;
 }
 static NSArray *HGIAuthorize(NSDictionary *plan, HoliGitIntegrationAuthorizer authorize, NSError **error) {
@@ -167,7 +168,9 @@ static BOOL HGIDurablePlan(id plan, NSDictionary *manifest) {
   BOOL retained = [plan[@"version"] isEqual:@2];
   if (retained) {
     NSSet *keys = [NSSet setWithArray:@[@"identity",@"outcome",@"headOid",@"targetOid",@"oldEntries",@"newEntries",@"requiredPaths",@"incomingOid",@"baseOid",@"baseEntries",@"incomingEntries",@"version",@"kind",@"conflicts",@"cleanEntries",@"stagedIndex"]];
-    if (![[NSSet setWithArray:a.allKeys] isEqual:keys] || [a[@"headOid"] isEqual:a[@"incomingOid"]]) return NO;
+    NSSet *actualKeys = [NSSet setWithArray:a.allKeys];
+    BOOL hasProvenance = a[@"preexistingPaths"] != nil;
+    if ((! [actualKeys isEqual:keys] && !(hasProvenance && [actualKeys isEqual:[keys setByAddingObject:@"preexistingPaths"]])) || [a[@"headOid"] isEqual:a[@"incomingOid"]]) return NO;
     for (NSString *key in @[@"oldEntries",@"newEntries",@"baseEntries",@"incomingEntries"]) if (![a[key] isKindOfClass:NSDictionary.class]) return NO;
     if (![a[@"version"] isEqual:@2] || ![a[@"kind"] isEqual:@"retained-conflict"] ||
         ![a[@"outcome"] isEqual:@"retained-conflict"] || ![a[@"targetOid"] isEqual:a[@"headOid"]] ||
@@ -212,6 +215,12 @@ static BOOL HGIDurablePlan(id plan, NSDictionary *manifest) {
   if (retained) for (id path in a[@"cleanEntries"]) {
     if (!HGIWorkingPath(path) || !HGIEntry(a[@"cleanEntries"][path]) || a[@"cleanEntries"][path] == NSNull.null) return NO;
     [required addObject:path];
+  }
+  if (a[@"preexistingPaths"]) {
+    id preexisting = a[@"preexistingPaths"];
+    if (!retained || ![preexisting isKindOfClass:NSArray.class]) return NO;
+    NSMutableSet *unique = [NSMutableSet set];
+    for (id path in preexisting) if (!HGIWorkingPath(path) || [unique containsObject:path]) return NO; else [unique addObject:path];
   }
   for (id path in a[@"requiredPaths"]) if (!HGIWorkingPath(path)) return NO;
   if (required.count != [a[@"requiredPaths"] count] || ![required isEqual:[NSSet setWithArray:a[@"requiredPaths"]]]) return NO;
@@ -320,7 +329,11 @@ static NSArray *HGIResolutionInverseChanges(NSDictionary *a, NSDictionary *ack) 
   NSDictionary *entries = ack[@"entries"];
   NSString *prefix = ack[@"inverseVersion"] ? [@"ack-inverse-" stringByAppendingFormat:@"%@-",ack[@"id"]] : @"ack-inverse-";
   NSMutableSet *paths = [NSMutableSet setWithArray:[a[@"oldEntries"] allKeys]];
-  [paths addObjectsFromArray:entries.allKeys];
+  NSSet *preexisting = [NSSet setWithArray:a[@"preexistingPaths"] ?: @[]];
+  for (NSString *path in entries) {
+    BOOL legacyOwned = !a[@"preexistingPaths"] && !a[@"oldEntries"][path] && !a[@"newEntries"][path];
+    if (![preexisting containsObject:path] && !legacyOwned) [paths addObject:path];
+  }
   NSMutableArray *inverse = [NSMutableArray array];
   for (NSString *path in [paths.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
     id old = entries[path] ?: NSNull.null, new = a[@"oldEntries"][path] ?: NSNull.null;

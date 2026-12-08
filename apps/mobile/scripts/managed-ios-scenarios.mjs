@@ -1851,6 +1851,46 @@ export async function runManagedIOSScenarios({
       refused(await complete(receiver, acknowledgmentId))
       assert.deepEqual(await snapshot(receiver.target.root), before)
     }
+    const draftReceiver = await freshRetained('ack-preexisting-draft')
+    const draftPath = join(draftReceiver.target.root, 'draft.md')
+    const draftBytes = Buffer.from('draft before integration\n')
+    await writeFile(draftPath, draftBytes, { mode: 0o640 })
+    const draftIntegration = await request(
+      'retain-preexisting-draft',
+      'integrate',
+      draftReceiver.target,
+      { metadata: mergeMetadata },
+    )
+    passed(draftIntegration)
+    const draftMerge = await assertRetained(draftReceiver)
+    await resolutions.mixed.apply(draftReceiver.target.root)
+    const draftEntries = {
+      ...resolutions.mixed.entries,
+      'draft.md': {
+        mode: 0o100644,
+        oid: await fixture.git(draftReceiver.target.root, 'hash-object', '-w', '--', draftPath),
+      },
+    }
+    await offline(async () => {
+      const answer = await request(
+        'ack-preexisting-draft',
+        'acknowledge-merge',
+        draftReceiver.target,
+        {
+          mergeId: draftMerge,
+          resultEntries: draftEntries,
+        },
+      )
+      passed(answer)
+      passed(
+        await request('abort-preexisting-draft', 'abort-merge', draftReceiver.target, {
+          mergeId: draftMerge,
+        }),
+      )
+      assert.deepEqual(await readFile(draftPath), draftBytes)
+      assert.equal((await stat(draftPath)).mode & 0o777, 0o640)
+      await assertAborted(draftReceiver)
+    })
     let completionCheckpoints
     for (const [name, variant] of [
       ['choices-edits-deletion-mode', 'mixed'],

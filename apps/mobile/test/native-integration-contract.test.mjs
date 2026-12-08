@@ -1919,6 +1919,27 @@ test
 })
 
 test.skipIf(!enabled)(
+  'abort preserves a pre-existing untracked file outside the merge inventory',
+  async () => {
+    const { root, ours } = await retainedFixture('ack-preexisting-draft', 'text')
+    const draft = Buffer.from('draft before integration\n')
+    const draftPath = join(root, 'draft.md')
+    await writeFile(draftPath, draft, { mode: 0o640 })
+    const indexBefore = await readFile(join(root, '.git/index'))
+    const result = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    const paths = ['note.md', 'merged.md', 'local.md', 'clean.md', 'draft.md']
+    const copy = workingCopy(root)
+    const entries = await resolutionManifest(root, paths)
+    await copy.acknowledgeMerge(result.mergeId, entries)
+    await copy.abortMerge(result.mergeId)
+    assert.deepEqual(await readFile(draftPath), draft)
+    assert.equal((await lstat(draftPath)).mode & 0o777, 0o640)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.deepEqual(await readFile(join(root, '.git/index')), indexBefore)
+  },
+)
+
+test.skipIf(!enabled)(
   'refuses incorrect, unconsented, or protected resolutions without changing working or Git state',
   async () => {
     const { root, oursFiles } = await retainedFixture('ack-refusal', 'text')

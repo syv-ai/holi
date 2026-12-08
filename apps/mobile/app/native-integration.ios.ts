@@ -130,6 +130,7 @@ function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<str
           'kind',
           'conflicts',
           'stagedIndex',
+          'preexistingPaths',
         ].includes(key),
     ) ||
     available.includes('baseEntries') !== available.includes('incomingEntries')
