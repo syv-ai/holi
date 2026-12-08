@@ -430,6 +430,7 @@ await runIOSLifecycle(
               SIMCTL_CHILD_HOLI_ACCEPTANCE_ROOT: root,
               SIMCTL_CHILD_HOLI_ACCEPTANCE_RUN_ID: acceptanceRunId,
               SIMCTL_CHILD_HOLI_ACCEPTANCE_GENERATION: String(generation),
+              SIMCTL_CHILD_HOLI_MOBILE_LAUNCH: 'compatibility',
             },
           })
           const pid = Number(output.match(/: (\d+)$/)?.[1])
