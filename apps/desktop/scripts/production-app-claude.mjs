@@ -19,8 +19,6 @@ export async function stageProductionClaude({
 }) {
   signal?.throwIfAborted()
   const base = resolve(root)
-  const target = resolve(installation ?? join(base, 'claude-install'))
-  if (!target.startsWith(base + sep)) throw new Error('Claude installation escaped its owned root')
   const rootInfo = await lstat(base)
   if (
     !rootInfo.isDirectory() ||
@@ -30,6 +28,12 @@ export async function stageProductionClaude({
   )
     throw new Error('Claude staging root is not an owned private directory')
   const rootReal = await realpath(base)
+  const requested = resolve(installation ?? join(rootReal, 'claude-install'))
+  const target = requested.startsWith(base + sep)
+    ? resolve(rootReal, relative(base, requested))
+    : requested
+  if (!target.startsWith(rootReal + sep))
+    throw new Error('Claude installation escaped its owned root')
   if (installation === undefined) {
     await lstat(target).then(
       () => {
@@ -81,7 +85,7 @@ export async function stageProductionClaude({
     )
   }
   signal?.throwIfAborted()
-  const installationPath = resolve(rootReal, relative(base, target))
+  const installationPath = target
   for (let path = installationPath; path !== rootReal; path = resolve(path, '..')) {
     const info = await lstat(path)
     if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o022)
