@@ -5,10 +5,11 @@
  * open, and a field for what Radar missed about it. A word there goes to
  * the Radar chat as a turn about that item, or, while the item's Dash task
  * waits on the person, to that task as its answer. The arrows step through
- * the queue: today's plan, then Now, then Next.
+ * the queue: today's plan, then Now, then Next. Above the card, the
+ * project it is in and its case, if any, which opens the case's sheet.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowUp, Briefcase, ChevronLeft, ChevronRight, FolderKanban } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,7 +25,7 @@ import { ballCounts, dashTaskToAnswer, nextQueue } from '../shared/next-up'
 import type { Item } from '../shared/rank'
 import { useRadarChat } from './chat-session'
 import { RadarRow } from './radar-row'
-import { newTaskAtom, radarAtom } from './state'
+import { newTaskAtom, radarAtom, shownCaseAtom } from './state'
 import { useStartDash } from './work-on'
 
 /** What the person says about the item: to its Dash task while that waits
@@ -78,6 +79,33 @@ function SayAbout({ item }: { item: Item }): React.JSX.Element {
         </InputGroupButton>
       </InputGroupAddon>
     </InputGroup>
+  )
+}
+
+/** The project the item is in and the open case it is part of, if any. */
+function WhereItBelongs({ item }: { item: Item }): React.JSX.Element {
+  const radar = useAtomValue(radarAtom)
+  const showCase = useSetAtom(shownCaseAtom)
+  const kase = radar?.cases.find((c) => !c.done && c.open.some((i) => i.id === item.id))
+  return (
+    <div role="group" aria-label="Where it belongs" className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
+        <FolderKanban aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">{item.project ?? 'No project'}</span>
+      </span>
+      {kase !== undefined && (
+        <Button
+          variant="text"
+          size="inline"
+          aria-label={`Case: ${kase.title}`}
+          onClick={() => showCase(kase.path)}
+          className="min-w-0 text-sm text-muted-foreground hover:text-primary"
+        >
+          <Briefcase aria-hidden />
+          <span className="truncate">{kase.title}</span>
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -150,6 +178,7 @@ export function NextUp(): React.JSX.Element | null {
         </div>
       ) : (
         <>
+          <WhereItBelongs item={item} />
           <ItemGroup role="list">
             <RadarRow key={item.id} item={item} card />
           </ItemGroup>

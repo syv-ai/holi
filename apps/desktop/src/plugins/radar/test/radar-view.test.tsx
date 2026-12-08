@@ -1212,6 +1212,35 @@ test('The chat shows what is next and where the ball is, and steps through the q
   )
 })
 
+test('The next item says which project and which case it is in', async () => {
+  openChat()
+  const a = item('a', { title: 'Answer Anna', project: 'Holi' })
+  const b = item('b', { title: 'Write the offer' })
+  const kase = caseViews(
+    [parseCase('Radar/cases/portal.md', '---\nproject: Holi\nitems: [a]\n---\n# Portal\n')],
+    [a],
+    [],
+  )
+  render(
+    <Provider store={store({ ...payload({ now: [a], next: [b] }), cases: kase }, 'time')}>
+      <RadarView />
+    </Provider>,
+  )
+  const next = screen.getByRole('region', { name: 'Next up' })
+  const where = within(next).getByRole('group', { name: 'Where it belongs' })
+  expect(where).toHaveTextContent('Holi')
+  await userEvent.click(within(where).getByRole('button', { name: 'Case: Portal' }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Portal')
+  await userEvent.keyboard('{Escape}')
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  await userEvent.click(within(next).getByRole('button', { name: 'The one after' }))
+  expect(within(next).getByRole('group', { name: 'Where it belongs' })).toHaveTextContent(
+    'No project',
+  )
+  expect(within(next).queryByRole('button', { name: /^Case:/ })).toBeNull()
+})
+
 test('The card keeps the item it shows when an earlier one closes', async () => {
   openChat()
   const a = item('a', { title: 'Answer Anna' })

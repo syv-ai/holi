@@ -22,14 +22,8 @@ import { broughtBack } from '../shared/merge'
 import type { Item, SetAside } from '../shared/rank'
 import { SOURCE_LABELS, type Closed } from '../shared/signal'
 import { CaseCard } from './case-card'
-import { CaseSheet } from './case-sheet'
 import { useOpenItem } from './open-item'
 import { FocusBlock } from './focus-block'
-import { DoneNoteDialog } from './done-note-dialog'
-import { ItemSheet } from './item-sheet'
-import { StartDialog } from './start-dialog'
-import { NewProjectDialog } from './new-project-dialog'
-import { NewTaskDialog } from './new-task-dialog'
 import { radarCap } from './radar-cap'
 import { ProjectsBoard } from './projects-board'
 import { RadarRow } from './radar-row'
@@ -40,7 +34,6 @@ import {
   newProjectAtom,
   newTaskAtom,
   overviewGroupAtom,
-  projectChoices,
   radarAtom,
   type OverviewGroup,
 } from './state'
@@ -277,12 +270,6 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
           </ul>
         </Folded>
       </div>
-      <NewTaskDialog projects={projectChoices(radar)} />
-      <NewProjectDialog />
-      <ItemSheet />
-      <DoneNoteDialog />
-      <CaseSheet />
-      <StartDialog />
     </div>
   )
 }

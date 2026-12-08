@@ -576,7 +576,8 @@ before each command. With no agent running, the chat is not there.
 
 Atop the chat stands the one item to take now (`renderer/next-up.tsx`, `shared/next-up.ts`), so
 there is always an answer to what is next: the first of today's plan, then Now, then Next, with
-arrows to step through that queue and its place in it. It is the item's own card, so everything
+arrows to step through that queue and its place in it. Above the card, the project the item is
+in, and the case it is part of when it is, which opens that case's sheet. It is the item's own card, so everything
 is one click from there: send it to an agent or a Dash task, snooze, close, close with a note,
 open it. Above it, where the ball is across everything open: how many are on the person, how
 many Dash tasks stopped and ask them, how many an agent is working on, how many are with others.

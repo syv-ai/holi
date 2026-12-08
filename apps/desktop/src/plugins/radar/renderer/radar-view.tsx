@@ -21,8 +21,21 @@ import { IconButton } from '@/composites/icon-button'
 import { ViewHeader, ViewHeaderTitle } from '@/composites/view-header'
 import { radarCap } from './radar-cap'
 import { OverviewPanel } from './overview-panel'
+import { CaseSheet } from './case-sheet'
+import { DoneNoteDialog } from './done-note-dialog'
+import { ItemSheet } from './item-sheet'
+import { StartDialog } from './start-dialog'
+import { NewProjectDialog } from './new-project-dialog'
+import { NewTaskDialog } from './new-task-dialog'
 import { RadarChat } from './radar-chat'
-import { loadRadarAtom, radarAtom, radarErrorAtom, radarTabAtom, type RadarTab } from './state'
+import {
+  loadRadarAtom,
+  projectChoices,
+  radarAtom,
+  radarErrorAtom,
+  radarTabAtom,
+  type RadarTab,
+} from './state'
 import { TimePanel } from './time-panel'
 
 function Loading(): React.JSX.Element {
@@ -131,6 +144,18 @@ export function RadarView(): React.JSX.Element {
         </div>
         <RadarChat />
       </div>
+      {/* The sheets and dialogs an item or case opens, from the board or the
+          chat's Next up, whichever tab is in front. */}
+      {radar !== null && (
+        <>
+          <NewTaskDialog projects={projectChoices(radar)} />
+          <NewProjectDialog />
+          <ItemSheet />
+          <DoneNoteDialog />
+          <CaseSheet />
+          <StartDialog />
+        </>
+      )}
     </div>
   )
 }
