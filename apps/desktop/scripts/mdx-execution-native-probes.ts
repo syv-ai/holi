@@ -103,6 +103,120 @@ async function click(contents: WebContents, selector = '#counter', retired?: Pro
   return receipt.events
 }
 
+async function clickMediaControl(contents: WebContents, selector: string, retired: Promise<void>) {
+  const debug = contents.debugger
+  const observeRetirement = <T>(operation: Promise<T>) => rejectOnRetirement(operation, retired)
+  await observeRetirement(debug.sendCommand('DOM.enable'))
+  const mediaHost = await observeRetirement(
+    contents.executeJavaScript(`(() => {
+    const host = document.querySelector(${JSON.stringify(selector)});
+    if (!host || !host.controls) throw Error('Native media control is absent');
+    host.scrollIntoView({ block: 'center' });
+    host.__holiMediaInput = [];
+    for (const type of ['play', 'playing', 'pause']) host.addEventListener(type, event =>
+      host.__holiMediaInput.push({ type, trusted: event.isTrusted,
+        active: navigator.userActivation.isActive }), { once: type === 'play' });
+    return true;
+  })()`),
+  )
+  assert(mediaHost)
+  const { root: liveRoot } = await observeRetirement(
+    debug.sendCommand('DOM.getDocument', { depth: -1, pierce: true }),
+  )
+  const locateHost = (node: any): any => {
+    if (node.nodeName === selector.split(':')[0] && node.backendNodeId) {
+      const attrs = node.attributes ?? []
+      if (attrs.includes('controls')) return node
+    }
+    for (const child of node.children ?? []) {
+      const found = locateHost(child)
+      if (found) return found
+    }
+    return null
+  }
+  const wanted = selector.match(/nth-of-type\((\d+)\)/)?.[1]
+  const allHosts: any[] = []
+  const collect = (node: any) => {
+    if (node.nodeName === selector.split(':')[0] && node.backendNodeId) allHosts.push(node)
+    for (const child of node.children ?? []) collect(child)
+  }
+  collect(liveRoot)
+  const host = allHosts[Number(wanted ?? 1) - 1] ?? locateHost(liveRoot)
+  assert(host, 'Native media host is absent from the live DOM')
+  const findControl = (node: any): any => {
+    if (
+      node.attributes?.some((value: string) => value.includes('-webkit-media-controls-play-button'))
+    )
+      return node
+    for (const child of node.children ?? []) {
+      const found = findControl(child)
+      if (found) return found
+    }
+    return null
+  }
+  const control = (host.shadowRoots ?? []).map(findControl).find(Boolean)
+  assert(control?.backendNodeId, 'Chromium did not expose the native media play button')
+  const model = await observeRetirement(
+    debug.sendCommand('DOM.getBoxModel', { backendNodeId: control.backendNodeId }),
+  )
+  const quad = model.model?.content
+  assert(quad?.length === 8, 'Native media play button has no live box model')
+  const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4
+  const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4
+  const hit = await observeRetirement(
+    contents.executeJavaScript(`(() => {
+    const host = document.querySelector(${JSON.stringify(selector)});
+    const box = host.getBoundingClientRect();
+    return { x: ${x}, y: ${y}, host: {x: box.x, y: box.y, width: box.width, height: box.height},
+      focused: document.hasFocus(), url: location.href };
+  })()`),
+  )
+  assert(hit.host.width > 0 && hit.host.height > 0)
+  const hitNode = await observeRetirement(
+    debug.sendCommand('DOM.getNodeForLocation', {
+      x: Math.round(x),
+      y: Math.round(y),
+      pierce: true,
+    }),
+  )
+  assert.equal(
+    hitNode.backendNodeId,
+    control.backendNodeId,
+    'Live point missed the native play button',
+  )
+  const receipt = {
+    layout: hit,
+    nativeControl: control.nodeName,
+    dispatched: [] as string[],
+    events: null as unknown,
+  }
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await observeRetirement(
+      debug.sendCommand('Input.dispatchMouseEvent', {
+        type,
+        x,
+        y,
+        ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }),
+      }),
+    )
+    receipt.dispatched.push(type)
+  }
+  await until(
+    () =>
+      contents.executeJavaScript(
+        `document.querySelector(${JSON.stringify(selector)}).__holiMediaInput.length > 0`,
+      ),
+    'trusted native media control activation',
+  )
+  receipt.events = await observeRetirement(
+    contents.executeJavaScript(
+      `document.querySelector(${JSON.stringify(selector)}).__holiMediaInput`,
+    ),
+  )
+  console.log('MDX_NATIVE_MEDIA_CONTROL:' + JSON.stringify(receipt))
+  return receipt
+}
+
 async function dropFile(contents: WebContents, canary: string) {
   await contents.executeJavaScript(`(() => {
     window.nativeDragEvents = [];
@@ -1061,15 +1175,31 @@ export function createMdxExecutionProbes({
         assert(Number.isSafeInteger(index) && index >= 0 && index < 4)
         const tags = ['audio', 'audio', 'video', 'video']
         const selector = `${tags[index]}:nth-of-type(${(index % 2) + 1})`
+        assert(nativeViews().some((view) => view.webContents === contents))
         const before = await contents.executeJavaScript(`(() => {
           const element = document.querySelector(${JSON.stringify(selector)});
           if (!element || !element.controls) throw Error('Native media control is absent');
           return { tag: element.tagName, paused: element.paused };
         })()`)
         owner.focus()
-        const clicked = await click(contents, selector, record.retired)
-        assert(Array.isArray(clicked) && clicked[0]?.trusted && clicked[0]?.active)
-        await new Promise((resolve) => setTimeout(resolve, 1200))
+        const clicked = await clickMediaControl(contents, selector, record.retired)
+        assert(
+          Array.isArray(clicked.events) &&
+            clicked.events.some(
+              (event: any) => event.type === 'play' && event.trusted && event.active,
+            ),
+          'Native control did not produce trusted, activated playback',
+        )
+        await until(
+          () =>
+            contents.executeJavaScript(`(() => {
+            const element = document.querySelector(${JSON.stringify(selector)});
+            return !element.paused && element.currentTime > 0 &&
+              (!(element instanceof HTMLVideoElement) ||
+                element.getVideoPlaybackQuality().totalVideoFrames > 0);
+          })()`),
+          'media playback and initial decoded frame',
+        )
         const playing = await contents.executeJavaScript(`(() => {
           const element = document.querySelector(${JSON.stringify(selector)});
           return { currentTime: element.currentTime, paused: element.paused,
@@ -1080,7 +1210,52 @@ export function createMdxExecutionProbes({
           !playing.paused && playing.currentTime > 0,
           'Trusted native input did not advance media',
         )
-        if (tags[index] === 'video') assert(playing.decodedFrames > 0, 'Video decoded no frames')
+        let videoPixels: string[] = []
+        if (tags[index] === 'video') {
+          await until(async () => {
+            const frames = await contents.executeJavaScript(
+              `document.querySelector(${JSON.stringify(selector)}).getVideoPlaybackQuality().totalVideoFrames`,
+            )
+            return frames > playing.decodedFrames ? frames : null
+          }, 'additional decoded video frames during playback')
+          assert(playing.decodedFrames > 0, 'Video decoded no frames')
+          const cropVideo = async () => {
+            const rect = await contents.executeJavaScript(`(() => {
+              const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+              return {x: box.x, y: box.y, width: box.width, height: box.height,
+                videoWidth: document.querySelector(${JSON.stringify(selector)}).videoWidth,
+                videoHeight: document.querySelector(${JSON.stringify(selector)}).videoHeight};
+            })()`)
+            const { data } = await contents.debugger.sendCommand('Page.captureScreenshot', {
+              format: 'png',
+              fromSurface: true,
+            })
+            const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
+            const scaleX = image.getSize().width / (await contents.executeJavaScript('innerWidth'))
+            const crop = image.crop({
+              x: Math.round(rect.x * scaleX),
+              y: Math.round(rect.y * scaleX),
+              width: Math.round(rect.width * scaleX),
+              height: Math.round(
+                Math.min(rect.height, (rect.width * rect.videoHeight) / rect.videoWidth - 48) *
+                  scaleX,
+              ),
+            })
+            return createHash('sha256').update(crop.toBitmap()).digest('hex')
+          }
+          videoPixels.push(await cropVideo())
+          await delay(350)
+          videoPixels.push(await cropVideo())
+          assert.notEqual(
+            videoPixels[0],
+            videoPixels[1],
+            'Video pixels did not change during playback',
+          )
+        }
+        const focusedMedia = await contents.executeJavaScript(
+          `document.activeElement === document.querySelector(${JSON.stringify(selector)})`,
+        )
+        assert(focusedMedia, 'Native media element did not retain UA-control keyboard focus')
         await contents.executeJavaScript('window.__holiMediaKeys = []')
         const key = async (type: 'keyDown' | 'keyUp', key: string, code: string, keyCode: number) =>
           contents.debugger.sendCommand('Input.dispatchKeyEvent', {
@@ -1091,15 +1266,23 @@ export function createMdxExecutionProbes({
           })
         await key('keyDown', ' ', 'Space', 32)
         await key('keyUp', ' ', 'Space', 32)
-        const paused = await contents.executeJavaScript(
-          `document.querySelector(${JSON.stringify(selector)}).paused`,
+        await until(
+          () =>
+            contents.executeJavaScript(
+              `document.querySelector(${JSON.stringify(selector)}).paused`,
+            ),
+          'native keyboard pause',
         )
+        const paused = true
         assert.equal(paused, true, 'Trusted native keyboard input did not pause media')
         await key('keyDown', 'ArrowRight', 'ArrowRight', 39)
         await key('keyUp', 'ArrowRight', 'ArrowRight', 39)
-        const sought = await contents.executeJavaScript(
-          `document.querySelector(${JSON.stringify(selector)}).currentTime`,
-        )
+        const sought = await until(async () => {
+          const time = await contents.executeJavaScript(
+            `document.querySelector(${JSON.stringify(selector)}).currentTime`,
+          )
+          return time > playing.currentTime ? time : null
+        }, 'native keyboard seek')
         assert(sought > playing.currentTime, 'Trusted native keyboard input did not seek')
         if (tags[index] === 'video') {
           await key('keyDown', ' ', 'Space', 32)
@@ -1118,7 +1301,17 @@ export function createMdxExecutionProbes({
               key === 'ArrowRight' && trusted,
           ),
         )
-        return { index, before, playing, paused, sought, trustedClick: clicked, keyEvents }
+        return {
+          index,
+          before,
+          playing,
+          paused,
+          sought,
+          focusedMedia,
+          trustedClick: clicked,
+          videoPixels,
+          keyEvents,
+        }
       }
       case 'state':
         return contents.executeJavaScript(guestState)
