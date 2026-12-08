@@ -163,6 +163,17 @@ beforeEach(async () => {
   vi.stubGlobal('NSArray', NativeArray)
   vi.stubGlobal('NSMutableArray', NativeArray)
   vi.stubGlobal('NSNumber', NativeNumber)
+  vi.stubGlobal('HoliGitCancellation', {
+    alloc: () => ({
+      init() {
+        return this
+      },
+      cancel() {},
+      isCancelled() {
+        return false
+      },
+    }),
+  })
   vi.stubGlobal('NSNull', { null: () => null })
   vi.stubGlobal('NSString', class {})
   vi.stubGlobal('NSUnderlyingErrorKey', 'NSUnderlyingError')
@@ -237,6 +248,18 @@ beforeEach(async () => {
     },
     runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError() {
       return dict({ success: true })
+    },
+    acquireAtRootBranchUsernamePasswordCancellationCompletion(
+      _root: string,
+      _branch: string,
+      _username: string,
+      _password: string,
+      _cancellation: unknown,
+      completion: (result: NativeDictionary, error: null) => void,
+    ) {
+      const finish = (result: NativeDictionary | null, error: NativeError | null) =>
+        completion(result, error)
+      queueMicrotask(() => finish(dict({ success: true }), null))
     },
     integrateManagedIdentityMetadataAuthorizeCheckpointError(
       root: string,
@@ -356,6 +379,26 @@ beforeEach(async () => {
         rootKeyAtTargetError: (root: string) => root,
         receiptsAtTargetError: () =>
           dict({ receipts: new NativeArray(), refusals: new NativeArray() }),
+        beginAtTargetRemoteBranchRunIdError: () =>
+          dict({
+            stagePath: join(base, '.stage'),
+            containerPath: join(base, '.container'),
+            targetPath: base,
+            receipt: dict({
+              remote: 'holi/vault',
+              branch: 'main',
+              nativeId: 'checkout-1',
+              phase: 'prepared',
+            }),
+          }),
+        checkpointReceiptNameError: () => true,
+        finishReceiptCancellationCheckpointCompletionTokenCheckpointCompletion: (
+          _receipt: unknown,
+          _token: unknown,
+          _checkpoint: unknown,
+          completion: (result: NativeDictionary, error: null) => void,
+        ) => queueMicrotask(() => completion(dict({ success: true }), null)),
+        finishReceiptError: () => dict({ success: true }),
       }),
     }),
   })
