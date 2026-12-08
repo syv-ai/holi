@@ -344,7 +344,10 @@ async function inspectGraph(
             }
             const cycle = active.has(resolved)
             if (cycle || completed.has(resolved)) {
-              if (emitArtifacts) targets[documentResource ? binding! : spec] = { path: resolved }
+              if (emitArtifacts)
+                targets[documentResource ? binding! : spec] = documentResource
+                  ? { resource: resolved }
+                  : { path: resolved }
               recordRemotePath(resolved, remote?.provenance)
               if (cycle)
                 diagnostics.push(
@@ -422,7 +425,10 @@ async function inspectGraph(
               continue
             }
             const { url: final } = destinationAfterRedirects
-            if (emitArtifacts) targets[documentResource ? binding! : spec] = { path: final.href }
+            if (emitArtifacts)
+              targets[documentResource ? binding! : spec] = documentResource
+                ? { resource: final.href }
+                : { path: final.href }
             const childFormat =
               destinationAfterRedirects.kind === 'module'
                 ? destinationAfterRedirects.format
@@ -482,7 +488,10 @@ async function inspectGraph(
             )
             continue
           }
-          if (emitArtifacts) targets[documentResource ? binding! : spec] = { path: child }
+          if (emitArtifacts)
+            targets[documentResource ? binding! : spec] = documentResource
+              ? { resource: child }
+              : { path: child }
           if (active.has(child)) {
             diagnostics.push(failure(`Dependency cycle involving ${child}`, line, dep.column))
             continue

@@ -258,7 +258,11 @@ root.__holiMdxReceive = (encoded) => {
       dependencies.length = 0
       inspectDeclarations(output.body, code)
       inspectProgram(output as unknown as Program)
-      const unique = new Map([...original, ...dependencies].map((edge) => [edge.specifier, edge]))
+      const unique = new Map<string, Dependency>()
+      for (const edge of [...original, ...dependencies]) {
+        const key = edge.binding ? `${edge.specifier}\u0000${edge.binding}` : edge.specifier
+        if (!unique.has(key)) unique.set(key, edge)
+      }
       dependencies.splice(
         0,
         dependencies.length,
