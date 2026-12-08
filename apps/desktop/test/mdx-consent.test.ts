@@ -176,9 +176,9 @@ it('denies missing, corrupt, and malformed state, even beside a valid entry', as
   ]
   for (const text of [
     '{',
-    JSON.stringify({ version: 2, grants: [scope] }),
+    JSON.stringify({ version: 3, grants: [scope] }),
     ...invalid.map((fields) =>
-      JSON.stringify({ version: 1, grants: [scope, { ...scope, ...fields }] }),
+      JSON.stringify({ version: 2, grants: [scope, { ...scope, ...fields }] }),
     ),
   ]) {
     await writeFile(file, text)
@@ -189,10 +189,22 @@ it('denies missing, corrupt, and malformed state, even beside a valid entry', as
   expect(saved).toEqual([])
 })
 
+it('requires fresh approval when reopening diagnostics-only grants', async () => {
+  await writeFile(file, JSON.stringify({ version: 1, grants: [scope] }))
+  const store = createMdxConsentStore(file)
+  expect(await store.allows(scope)).toBe(false)
+  expect(await store.listGrants(scope)).toEqual({ complete: true, grants: [] })
+
+  await store.grant(scope)
+  expect(await createMdxConsentStore(file).allows(scope)).toBe(true)
+  await store.revoke(scope)
+  expect(await createMdxConsentStore(file).allows(scope)).toBe(false)
+})
+
 it('denies every grant when one otherwise valid record contains malformed UTF-8', async () => {
   const store = createMdxConsentStore(file)
   const foreign = { ...scope, root: join(dir, 'bad-\ufffd-vault'), origin: 'https://cdn.example' }
-  const text = JSON.stringify({ version: 1, grants: [scope, foreign] })
+  const text = JSON.stringify({ version: 2, grants: [scope, foreign] })
   await writeFile(file, text)
   expect(await store.allows(scope)).toBe(true)
   expect(await store.allows(foreign)).toBe(true)
@@ -216,7 +228,7 @@ it('allows canonical Windows drive and UNC paths but denies mixed files with mal
     const store = createMdxConsentStore(file)
     const control = { ...scope, root: 'C:\\old\\vault' }
     const save = (grants: (typeof scope)[]) =>
-      writeFile(file, JSON.stringify({ version: 1, grants }))
+      writeFile(file, JSON.stringify({ version: 2, grants }))
     for (const root of [
       'C:\\',
       '\\\\server\\share\\',
