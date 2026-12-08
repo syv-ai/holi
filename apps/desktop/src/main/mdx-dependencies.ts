@@ -6,6 +6,7 @@ import {
   MAX_MDX_ARTIFACT_BYTES,
   MAX_MDX_ARTIFACT_GRAPH_BYTES,
   type MdxArtifactModule,
+  type MdxArtifactResource,
   isAgentSurfacePath,
   isLocalOnlyPath,
   isMachineStatePath,
@@ -15,7 +16,7 @@ import {
 } from '@holi/shared'
 import { MdxExternalDataError } from './mdx-external-data'
 import { resolveMdxExternalResource } from './mdx-external-policy'
-import { inspectMdxCssResources } from './mdx-css-resources'
+import { inspectMdxCssResources, rewriteMdxCssResources } from './mdx-css-resources'
 import type { MdxExternalResourceKind } from './mdx-external-policy'
 import type { MdxResourceOwner, MdxInspectResult } from './mdx-resources'
 
@@ -34,6 +35,28 @@ type RemoteProvenance = {
 
 // Explicit HTTPS is the only network entry point. Remote children can name
 // same-origin relative URLs, but never resolve to a vault path or a package.
+function assetMime(path: string): string | null {
+  const suffix = path.split(/[?#]/, 1)[0]?.split('.').pop()?.toLowerCase()
+  return (
+    (
+      {
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        gif: 'image/gif',
+        webp: 'image/webp',
+        avif: 'image/avif',
+        svg: 'image/svg+xml',
+        woff: 'font/woff',
+        woff2: 'font/woff2',
+        ttf: 'font/ttf',
+        otf: 'font/otf',
+        eot: 'application/vnd.ms-fontobject',
+      } as Record<string, string>
+    )[suffix ?? ''] ?? null
+  )
+}
+
 function relativeUrl(specifier: string): boolean {
   return /^(?:\.\.?\/|\/(?!\/))/.test(specifier)
 }
@@ -69,6 +92,7 @@ export interface MdxDependencyOptions {
 export interface MdxCompiledDependencies {
   diagnostics: MdxDiagnostic[]
   modules: MdxArtifactModule[]
+  resources: MdxArtifactResource[]
   current(): boolean
 }
 
@@ -122,6 +146,7 @@ async function inspectGraph(
       return node
     }
     const modules: MdxArtifactModule[] = []
+    const resources = new Map<string, MdxArtifactResource>()
     let artifactBytes = 0
     let remoteAttempts = 0
     let readBudget = TOTAL_LIMIT - Buffer.byteLength(options.source)
@@ -223,6 +248,16 @@ async function inspectGraph(
         await check()
         await validateRootAndAncestors()
         if (format === 'asset') {
+          if (emitArtifacts) {
+            const mime = assetMime(path)
+            if (!mime) return [failure(`Unsupported MDX asset format at ${safe}`, 1)]
+            resources.set(key, {
+              path: key,
+              kind: 'binary',
+              mime,
+              base64: Buffer.from(source).toString('base64'),
+            })
+          }
           completed.add(key)
           return []
         }
@@ -237,6 +272,18 @@ async function inspectGraph(
         await check()
         const diagnostics = [...result.diagnostics]
         const imports: MdxArtifactModule['imports'] = Object.create(null)
+        const cssResource =
+          emitArtifacts && format === 'css'
+            ? {
+                path: key,
+                kind: 'stylesheet' as const,
+                mime: 'text/css',
+                base64: '',
+                source,
+                imports: Object.create(null) as Record<string, { path: string }>,
+              }
+            : null
+        if (cssResource) resources.set(key, cssResource)
         if (emitArtifacts && diagnostics.length === 0) {
           const artifact = 'artifact' in result ? result.artifact : undefined
           if (typeof artifact !== 'string') {
@@ -266,9 +313,13 @@ async function inspectGraph(
                   ? 'asset'
                   : 'module'
           const absolute = /^https:\/\//i.test(spec)
-          if (emitArtifacts && kind !== 'module') {
+          if (emitArtifacts && kind !== 'module' && format !== 'css') {
             diagnostics.push(
-              failure('Only ECMAScript modules are available for compilation', line, dep.column),
+              failure(
+                'Direct CSS and asset imports are unavailable for compilation',
+                line,
+                dep.column,
+              ),
             )
             continue
           }
@@ -363,7 +414,12 @@ async function inspectGraph(
               continue
             }
             const { url: final } = destinationAfterRedirects
-            if (emitArtifacts) imports[spec] = { path: final.href }
+            if (emitArtifacts) {
+              if (format === 'css' && kind === 'css') {
+                const parent = resources.get(key)
+                if (parent) (parent.imports ??= Object.create(null))[spec] = { path: final.href }
+              } else imports[spec] = { path: final.href }
+            }
             const childFormat =
               destinationAfterRedirects.kind === 'module'
                 ? destinationAfterRedirects.format
@@ -410,7 +466,12 @@ async function inspectGraph(
             )
             continue
           }
-          if (emitArtifacts) imports[spec] = { path: child }
+          if (emitArtifacts) {
+            if (format === 'css' && kind === 'css') {
+              const parent = resources.get(key)
+              if (parent) (parent.imports ??= Object.create(null))[spec] = { path: child }
+            } else imports[spec] = { path: child }
+          }
           if (active.has(child)) {
             diagnostics.push(failure(`Dependency cycle involving ${child}`, line, dep.column))
             continue
@@ -510,6 +571,25 @@ async function inspectGraph(
             })),
           )
         }
+        if (cssResource && diagnostics.length === 0) {
+          const rewritten = rewriteMdxCssResources(
+            source,
+            new Map(
+              Object.entries(cssResource.imports ?? {}).map(([specifier, target]) => [
+                specifier,
+                target.path,
+              ]),
+            ),
+          )
+          diagnostics.push(...rewritten.diagnostics)
+          if (diagnostics.length === 0) {
+            cssResource.source = rewritten.source
+            cssResource.base64 = Buffer.from(rewritten.source).toString('base64')
+            artifactBytes += Buffer.byteLength(cssResource.base64, 'utf8')
+            if (artifactBytes > MAX_MDX_ARTIFACT_BYTES)
+              diagnostics.push(failure('Compiled module graph exceeds its size limit', 1))
+          }
+        }
         completed.add(key)
         return diagnostics
       } finally {
@@ -543,6 +623,7 @@ async function inspectGraph(
     return {
       diagnostics: result,
       modules: result.length === 0 ? modules : [],
+      resources: result.length === 0 ? [...resources.values()] : [],
       current: localTreeCurrent,
     }
   } finally {
