@@ -133,3 +133,40 @@ it('refuses identity mismatches and recovers serialized operations after failure
   })
   expect(calls).toBe(2)
 })
+
+it('snapshots requests and serializes restore with selection changes', async () => {
+  const registry = createVaultSelectionRegistry(new Store())
+  registry.activate({ remote: 'Owner/Repo', branch: 'main' })
+  const entered: string[] = []
+  let paused = false
+  let release: (() => void) | undefined
+  let signalEntered: (() => void) | undefined
+  const hasEntered = new Promise<void>((resolve) => (signalEntered = resolve))
+  const acquisition = createVaultAcquisition({
+    registry,
+    rootFor: (remote) => `/${remote}`,
+    credential: () => null,
+    workingCopy: (selection) => ({
+      reopen: async () => {
+        entered.push(selection.remote)
+        if (selection.remote === 'Owner/Repo' && !paused) {
+          paused = true
+          signalEntered?.()
+          await new Promise<void>((resolve) => (release = resolve))
+        }
+        return { ...selection, nativeId: 'native' }
+      },
+      acquire: async () => ({ ...selection, nativeId: 'native' }),
+    }),
+  })
+  const restoring = acquisition.restore()
+  await hasEntered
+  const request = { remote: 'owner/repo', branch: 'work' }
+  const opening = acquisition.open(request)
+  request.remote = 'mutated/remote'
+  release?.()
+  await restoring
+  await expect(opening).resolves.toEqual({ remote: 'Owner/Repo', branch: 'work' })
+  expect(entered).toEqual(['Owner/Repo', 'Owner/Repo'])
+  expect(registry.selected()).toEqual({ remote: 'Owner/Repo', branch: 'work' })
+})

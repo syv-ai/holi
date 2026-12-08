@@ -31,10 +31,16 @@ export function createVaultAcquisition(deps: Dependencies) {
       throw publicFailure()
     return { remote: selection.remote, branch: selection.branch }
   }
+  const canonicalize = (selection: VaultSelection) => {
+    const existing = deps.registry
+      .list()
+      .find((entry) => entry.remote.toLowerCase() === selection.remote.toLowerCase())
+    return { remote: existing?.remote ?? selection.remote, branch: selection.branch }
+  }
   const binding = (identity: Identity, selection: VaultSelection) => {
     if (
       !identity ||
-      identity.remote !== selection.remote ||
+      identity.remote.toLowerCase() !== selection.remote.toLowerCase() ||
       identity.branch !== selection.branch ||
       typeof identity.nativeId !== 'string' ||
       !identity.nativeId
@@ -53,35 +59,38 @@ export function createVaultAcquisition(deps: Dependencies) {
   return {
     list: () => deps.registry.list(),
     restore: () =>
-      safe(async () => {
-        const selection = deps.registry.selected()
-        if (!selection) return null
-        const valid = validate(selection)
-        binding(await copyFor(valid).reopen(), valid)
-        return valid
-      }),
-    open: (input: VaultSelection) =>
       serialize(() =>
         safe(async () => {
-          deps.registry.list()
-          const selection = validate(input)
+          const selection = deps.registry.selected()
+          if (!selection) return null
+          const valid = canonicalize(validate(selection))
+          binding(await copyFor(valid).reopen(), valid)
+          return valid
+        }),
+      ),
+    open: (input: VaultSelection) => {
+      const snapshot = input && { remote: input.remote, branch: input.branch }
+      return serialize(() =>
+        safe(async () => {
+          const selection = canonicalize(validate(snapshot))
           binding(await copyFor(selection).reopen(), selection)
           deps.registry.activate(selection)
           return selection
         }),
-      ),
-    acquire: (input: VaultSelection) =>
-      serialize(() =>
+      )
+    },
+    acquire: (input: VaultSelection) => {
+      const snapshot = input && { remote: input.remote, branch: input.branch }
+      return serialize(() =>
         safe(async () => {
-          deps.registry.list()
-          const selection = validate(input)
+          const selection = canonicalize(validate(snapshot))
           const token = deps.credential()
           if (!token) throw publicFailure()
-          const identity = await copyFor(selection, token).acquire()
-          binding(identity, selection)
+          binding(await copyFor(selection, token).acquire(), selection)
           deps.registry.activate(selection)
-          return identity
+          return selection
         }),
-      ),
+      )
+    },
   }
 }

@@ -85,13 +85,15 @@ retired only after durable publication and cleanup. See the
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
 The mobile vault-acquisition module composes this managed working copy with the
-existing versioned selection preferences. It restores and opens selected branches
-offline, validates the reopened remote and branch before activation, and requires
-credentials only when acquiring, fetching or publishing. Acquisition activates
-its selection only after native publication; if preference persistence fails,
-the published clone remains available for a later offline open. Roots are derived
-by the iOS adapter under Documents, not supplied by a screen. Existing diagnostic
-UI remains unchanged.
+existing versioned selection preferences. Restore, open and acquire are serialized
+in request order; inputs are snapshotted at invocation. Restore and open validate
+the reopened remote and branch offline before activation. A remembered remote's
+stored spelling supplies its canonical native path, matching the registry's
+case-insensitive identity. Credentials are required only when acquiring, fetching
+or publishing. Acquisition activates its selection only after native publication;
+if preference persistence fails, the published clone remains available for a later
+offline open. Roots are derived by the iOS adapter under Documents, not supplied
+by a screen. Existing diagnostic UI remains unchanged.
 
 ## 2. Build only what Claude Code does not do
 
