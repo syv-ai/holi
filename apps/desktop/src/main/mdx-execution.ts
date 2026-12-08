@@ -234,10 +234,9 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 documentState = 'admitted'
                 allow = true
               } else {
+                const resource = program.resources.get(details.url)
                 allow =
-                  documentState === 'served' &&
-                  details.resourceType === 'script' &&
-                  program.resources.has(details.url)
+                  documentState === 'served' && resource?.requestClass === details.resourceType
               }
             }
           } catch {

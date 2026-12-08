@@ -338,13 +338,34 @@ async function exercisePolicy(contents: WebContents, file: string) {
       if (event.url === endpoint + '/navigation') navigation.prevented = event.defaultPrevented
     }
     const denied = new Set<string>()
+    const missingUrl = new URL('./module/not-published.js', contents.getURL()).href
+    const queryUrl = new URL('./module/right/value.js?extra=1', contents.getURL()).href
+    const missingRequests = new Set<string>()
+    const missingCspDenials: { url: string; type?: string; blockedReason?: string }[] = []
+    const observeMissing = (
+      _event: Electron.Event,
+      method: string,
+      params: {
+        requestId: string
+        request?: { url: string }
+        type?: string
+        blockedReason?: string
+      },
+    ) => {
+      if (method === 'Network.requestWillBeSent' && params.request?.url === missingUrl)
+        missingRequests.add(params.requestId)
+      if (method === 'Network.loadingFailed' && missingRequests.has(params.requestId)) {
+        missingCspDenials.push({
+          url: missingUrl,
+          type: params.type,
+          blockedReason: params.blockedReason,
+        })
+      }
+    }
     const errors = (details: Electron.OnErrorOccurredListenerDetails) => {
       if (details.error !== 'net::ERR_BLOCKED_BY_CLIENT') return
       if (details.url === endpoint + '/native-download') denied.add('download')
-      if (details.url.startsWith(origin + '/')) {
-        if (details.url.endsWith('/not-published.js')) denied.add('missing')
-        if (details.url.endsWith('/value.js?extra=1')) denied.add('query')
-      }
+      if (details.url === queryUrl) denied.add('query')
     }
     let downloadCancelled = false
     const onDownload = (event: Electron.Event) => {
@@ -354,7 +375,9 @@ async function exercisePolicy(contents: WebContents, file: string) {
     contents.on('will-frame-navigate', navigate)
     guestSession.on('will-download', onDownload)
     guestSession.webRequest.onErrorOccurred(errors)
+    contents.debugger.on('message', observeMissing)
     try {
+      await contents.debugger.sendCommand('Network.enable')
       const work = contents.executeJavaScript(`window.runExecutionPolicy(${JSON.stringify(args)})`)
       void work.catch(() => {})
       await until(
@@ -377,10 +400,10 @@ async function exercisePolicy(contents: WebContents, file: string) {
       await until(() => denied.has('download') || downloadCancelled, 'native download cancellation')
       assert(navigation.prevented, 'Guest top-level navigation was not prevented by Electron')
       assert(policy.navigationDenied)
-      assert.deepEqual([...denied].filter((label) => label !== 'download').sort(), [
-        'missing',
-        'query',
+      assert.deepEqual(missingCspDenials, [
+        { url: missingUrl, type: 'Script', blockedReason: 'csp' },
       ])
+      assert(denied.has('query'), 'Electron did not block the query variant')
       for (const [resource, allowed] of Object.entries(policy.resources))
         assert.equal(allowed, true, `resource check failed: ${resource}`)
       assert.deepEqual(policy.attempted, [
@@ -453,10 +476,14 @@ async function exercisePolicy(contents: WebContents, file: string) {
         navigationPrevented: true,
         downloadBlocked: true,
         exactRequestRejections: [...denied].sort(),
+        missingScriptCspDenial: missingCspDenials[0],
       }
     } finally {
       if (netLog.currentlyLogging) await netLog.stopLogging()
-      if (!contents.isDestroyed()) contents.off('will-frame-navigate', navigate)
+      if (!contents.isDestroyed()) {
+        contents.off('will-frame-navigate', navigate)
+        contents.debugger.off('message', observeMissing)
+      }
       guestSession.off('will-download', onDownload)
       guestSession.webRequest.onErrorOccurred(null)
     }
@@ -523,7 +550,12 @@ async function captureGuest(view: WebContentsView, bounds: Rectangle) {
   }
 }
 
-async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: WebContentsView) {
+async function capturePlacement(
+  owner: BrowserWindow,
+  rect: Rectangle,
+  view?: WebContentsView,
+  cssPixels = false,
+) {
   const { width, height } = rect
   const bounds = view?.getBounds()
   const background = await owner.webContents.capturePage(rect).catch((error) => {
@@ -536,6 +568,14 @@ async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: We
   const left = bounds.x - rect.x
   const top = bounds.y - rect.y
   assert(left >= 0 && top >= 0 && left + bounds.width <= width && top + bounds.height <= height)
+  const points: { x: number; y: number }[] = cssPixels
+    ? await view.webContents.executeJavaScript(`(() => {
+      const card = document.querySelector('#css-card').getBoundingClientRect();
+      const image = document.querySelector('#css-image').getBoundingClientRect();
+      return [{x: card.x + 16, y: card.y + 16},
+        {x: Math.floor(image.x + image.width / 2), y: Math.floor(image.y + image.height / 2)}];
+    })()`)
+    : []
   const guest = await captureGuest(view, bounds)
   const surface = guest
     .resize({ width: bounds.width, height: bounds.height })
@@ -559,6 +599,13 @@ async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: We
   return {
     png: nativeImage.createFromBitmap(canvas, { width, height }).toPNG().toString('base64'),
     sample,
+    pixels: points.map(({ x, y }) => {
+      assert(Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0)
+      assert(x < bounds.width && y < bounds.height, 'CSS sample lies outside the native guest')
+      const offset = y * stride + x * 4
+      assert.equal(surface[offset + 3], 255)
+      return [...surface.subarray(offset, offset + 3)].reverse()
+    }),
     size,
     guestSha256: createHash('sha256').update(surface).digest('hex'),
   }
@@ -629,16 +676,123 @@ function watchNativeStartup(
   }
 }
 
+function observeCssResources(contents: WebContents) {
+  const debug = contents.debugger
+  const requests = new Map<string, { url: string; method: string; frameId: string }>()
+  const responses = new Map<string, { url: string; type: string; status: number; mime: string }>()
+  const finished = new Set<string>()
+  debug.on('message', (_event, method, params) => {
+    if (method === 'Network.requestWillBeSent') {
+      requests.set(params.requestId, {
+        url: params.request.url,
+        method: params.request.method,
+        frameId: params.frameId,
+      })
+    } else if (
+      method === 'Network.responseReceived' &&
+      ['Stylesheet', 'Image', 'Font'].includes(params.type)
+    ) {
+      responses.set(params.requestId, {
+        url: params.response.url,
+        type: params.type,
+        status: params.response.status,
+        mime: params.response.mimeType,
+      })
+    } else if (method === 'Network.loadingFinished') finished.add(params.requestId)
+  })
+  const inspect = async () => {
+    const layout = await contents.executeJavaScript(`(async () => {
+      await document.fonts.ready;
+      return {url: location.href, scale: devicePixelRatio,
+        background: getComputedStyle(document.querySelector('#css-image')).backgroundImage};
+    })()`)
+    await debug.sendCommand('DOM.enable')
+    await debug.sendCommand('CSS.enable')
+    const { root } = await debug.sendCommand('DOM.getDocument')
+    const { nodeId } = await debug.sendCommand('DOM.querySelector', {
+      nodeId: root.nodeId,
+      selector: '#css-glyphs',
+    })
+    assert(nodeId, 'Font evidence must come from the rendered CSS fixture heading')
+    const { fonts } = await debug.sendCommand('CSS.getPlatformFontsForNode', { nodeId })
+    const { frameTree } = await debug.sendCommand('Page.getFrameTree')
+    assert.equal(frameTree.frame.url, layout.url)
+    await until(
+      () => [...responses.keys()].filter((id) => finished.has(id)).length >= 4,
+      'finished CSS, font and selected image loads',
+    )
+    const loaded = await Promise.all(
+      [...responses].map(async ([requestId, response]) => {
+        if (!finished.has(requestId)) return null
+        const request = requests.get(requestId)
+        assert(request && request.url === response.url)
+        assert.equal(request.method, 'GET')
+        assert.equal(request.frameId, frameTree.frame.id)
+        const { body, base64Encoded } = await debug.sendCommand('Network.getResponseBody', {
+          requestId,
+        })
+        const bytes = Buffer.from(body, base64Encoded ? 'base64' : 'utf8')
+        return {
+          ...response,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          ...(response.type === 'Stylesheet' ? { css: bytes.toString('utf8') } : {}),
+        }
+      }),
+    )
+    return { ...layout, fonts, loaded: loaded.filter(Boolean) }
+  }
+  const deny = async (variants: unknown) => {
+    assert(Array.isArray(variants) && variants.length > 0 && variants.length <= 8)
+    for (const { url, kind } of variants) {
+      const target = new URL(url)
+      assert.equal(target.origin, origin)
+      assert.match(
+        target.pathname,
+        /^\/publication-[a-f0-9]{64}\/\d+\/resource\/(stylesheet|image|font)\/\d+$/,
+      )
+      assert(['stylesheet', 'image', 'font'].includes(kind))
+    }
+    const before = new Set(responses.keys())
+    const outcomes =
+      await contents.executeJavaScript(`Promise.all(${JSON.stringify(variants)}.map(({url, kind}) => {
+      if (kind === 'font') return new FontFace('Denied native font', 'url(' + JSON.stringify(url) + ')').load().then(() => false, () => true);
+      return new Promise(resolve => {
+        const element = document.createElement(kind === 'image' ? 'img' : 'link');
+        const done = denied => { element.remove(); resolve(denied); };
+        element.onload = () => done(false);
+        element.onerror = () => done(true);
+        if (kind === 'image') element.src = url;
+        else Object.assign(element, {rel: 'stylesheet', href: url, crossOrigin: 'anonymous'});
+        document.head.append(element);
+      });
+    }))`)
+    assert.deepEqual(
+      outcomes,
+      variants.map(() => true),
+    )
+    const served = [...responses].filter(
+      ([id, response]) => !before.has(id) && response.status === 200,
+    )
+    assert.deepEqual(served, [], 'A rejected CSS request received publication bytes')
+    return variants
+  }
+  return { inspect, deny }
+}
+
 export function createMdxExecutionProbes({
   getWindow,
   shutdown,
+  pauseQuit,
   replaceOwner,
   file,
+  observeCss,
 }: {
   getWindow: () => BrowserWindow | null
   shutdown: () => Promise<void>
+  pauseQuit: () => { drained: Promise<void>; resume: () => void }
   replaceOwner: () => Promise<void>
   file: string
+  observeCss: boolean
 }) {
   const guests = new Map<
     number,
@@ -650,11 +804,13 @@ export function createMdxExecutionProbes({
       crashed: boolean
       chooserCancellationInstalled: boolean
       acknowledgedTheme: string | null
+      css?: ReturnType<typeof observeCssResources>
     }
   >()
   let startup: ReturnType<typeof watchNativeStartup> | undefined
   let shutdownArmed = false
   let shutdownStarted: Promise<void> | null = null
+  let cssQuit: ReturnType<typeof pauseQuit> | undefined
   let pendingSourceExecuted = false
   const nativeViews = () =>
     getWindow()?.contentView.children.filter((view) => view instanceof WebContentsView) ?? []
@@ -672,11 +828,14 @@ export function createMdxExecutionProbes({
         crashed: false,
         chooserCancellationInstalled: false,
         acknowledgedTheme: null as string | null,
+        css: observeCss ? observeCssResources(contents) : undefined,
       }
       const debug = contents.debugger
       const send = debug.sendCommand.bind(debug)
       debug.sendCommand = (method, params, sessionId) => {
         const result = send(method, params, sessionId)
+        if (record.css && method === 'Page.enable' && !sessionId)
+          return Promise.all([result, send('Network.enable')]).then(([page]) => page)
         if (method === 'Page.setInterceptFileChooserDialog') {
           record.chooserCancellationInstalled = false
           return result.then((response) => {
@@ -718,12 +877,14 @@ export function createMdxExecutionProbes({
   app.on('web-contents-created', observe)
   app.once('will-quit', () => app.off('web-contents-created', observe))
   return async (input: unknown) => {
-    const { action, id, priorId, rect, outcome } = input as {
+    const { action, id, priorId, rect, outcome, cssPixels, variants } = input as {
       action: string
       id: number
       priorId: number
       rect: Rectangle
       outcome: unknown
+      cssPixels?: boolean
+      variants?: unknown
     }
     const owner = getWindow()
     assert(owner && !owner.isDestroyed())
@@ -737,12 +898,18 @@ export function createMdxExecutionProbes({
       assert(guests.has(contents.id), 'Native view is not an observed execution guest')
       return { id: contents.id, bounds: view.getBounds() }
     }
-    if (action === 'closed') {
-      return (
+    if (action === 'closed' || action === 'css-session') {
+      const closed =
         !!record?.destroyed &&
         !webContents.fromId(id) &&
         !nativeViews().some((view) => view.webContents.id === id)
-      )
+      if (action === 'closed') return closed
+      assert(record?.css)
+      return {
+        closed,
+        handlesHttps: record.session.protocol.isProtocolHandled('https'),
+        cookies: (await record.session.cookies.get({ name: priorExecution })).length,
+      }
     }
     if (action === 'owner') {
       setTimeout(
@@ -771,8 +938,24 @@ export function createMdxExecutionProbes({
         attachedViews: nativeViews().length,
       }
     }
-    if (action === 'quit') {
-      setTimeout(() => app.quit(), 50)
+    if (action === 'css-quit-drained') {
+      assert(cssQuit)
+      await cssQuit.drained
+      return true
+    }
+    if (action === 'quit' && observeCss) {
+      assert(!cssQuit && record?.css && !record.destroyed)
+      assert(nativeViews().some((view) => view.webContents === record.contents))
+      cssQuit = pauseQuit()
+      app.quit()
+      return true
+    }
+    if (action === 'quit' || action === 'finish-css-quit') {
+      if (action === 'finish-css-quit') assert(cssQuit)
+      setTimeout(() => {
+        if (action === 'quit') app.quit()
+        else cssQuit?.resume()
+      }, 50)
       return true
     }
     if (action === 'watch-startup') {
@@ -791,7 +974,7 @@ export function createMdxExecutionProbes({
     if (action === 'capture-placement') {
       const views = nativeViews()
       assert(views.length <= 1)
-      return capturePlacement(owner, rect, views[0])
+      return capturePlacement(owner, rect, views[0], observeCss && cssPixels)
     }
     if (action === 'capture') {
       assert(rect && rect.width > 0 && rect.height > 0)
@@ -819,6 +1002,15 @@ export function createMdxExecutionProbes({
     const contents = record.contents
     assert(!contents.isDestroyed())
     switch (action) {
+      case 'css-resources': {
+        const view = nativeViews().find((view) => view.webContents === contents)
+        assert(record.css && view)
+        await captureGuest(view, view.getBounds())
+        return record.css.inspect()
+      }
+      case 'css-denials':
+        assert(record.css && nativeViews().some((view) => view.webContents === contents))
+        return record.css.deny(variants)
       case 'state':
         return contents.executeJavaScript(guestState)
       case 'storage': {

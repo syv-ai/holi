@@ -6,3 +6,5 @@ tiny.wav: generated 80 silent mono PCM16 samples at 8000 Hz.
 tiny.woff2: unmodified @fontsource-variable/geist 5.3.0 files/geist-latin-wght-normal.woff2.
 Font license: SIL Open Font License 1.1, reproduced in font-license.txt.
 Font SHA-256: 19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1
+density-one.png and density-two.png: synthetic green 1x and blue 2x candidates.
+stream.woff2: tiny.woff2 with a synthetic WOFF2 private data block for multi-record stream cancellation; same license and glyphs.

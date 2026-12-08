@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http'
 import { BlockList, isIP } from 'node:net'
 import os from 'node:os'
 import {
+  mdxAssetMime,
   resolveMdxExternalModule,
   resolveMdxExternalResource,
   type MdxExternalResourceKind,
@@ -323,7 +324,12 @@ async function fetchHop(
             /^video\//.test(mediaType ?? '') ||
             mediaType === 'application/font-woff' ||
             mediaType === 'application/vnd.ms-fontobject'
-    if (!validType) throw new MdxExternalDataError('unsupported-format')
+    const publishedMime = kind === 'asset' && mdxAssetMime(decodeURIComponent(target.pathname))
+    const matchesPublishedMime =
+      !publishedMime ||
+      mediaType === publishedMime ||
+      (publishedMime === 'font/woff' && mediaType === 'application/font-woff')
+    if (!validType || !matchesPublishedMime) throw new MdxExternalDataError('unsupported-format')
     if (Number(response.headers['content-length']) > BODY_LIMIT)
       throw new MdxExternalDataError('too-large')
     const chunks: Buffer[] = []

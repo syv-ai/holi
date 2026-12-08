@@ -37,7 +37,8 @@ const {
   HOLI_MDX_SMOKE_MODE: mode,
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
-const externalExecution = mode === 'external-execution'
+const cssResources = mode === 'css-resources'
+const externalExecution = mode === 'external-execution' || cssResources
 const executionEnabled =
   externalExecution || mode === 'execution' || mode === 'editor' || mode === 'navigation'
 const external = mode === 'external' || externalExecution
@@ -161,8 +162,8 @@ const observedNetwork = observeMdxNativeNetwork(fixtureSha ?? '')
 const stopObservingApprovals = consent.onSavedApproval((scope) => {
   if (isFixtureScope(scope)) observedNetwork.savedApproval(scope.origin)
 })
-invoke('smoke:arm-stream', () => observedNetwork.armStream())
-invoke('smoke:stream-status', () => observedNetwork.streamStatus())
+invoke('smoke:arm-stream', (kind) => observedNetwork.armStream(kind))
+invoke('smoke:stream-status', (kind) => observedNetwork.streamStatus(kind))
 
 invoke('smoke:status', async () => ({
   runtime: process.versions,
@@ -433,6 +434,10 @@ async function exerciseErrorPage(
   }
 }
 
+let cssQuitInspection: {
+  drained: ReturnType<typeof gate>
+  inspected: ReturnType<typeof gate>
+} | null = null
 let fixtureCleanup: Promise<void> | null = null
 const cleanupFixture = () => {
   if (fixtureCleanup) return fixtureCleanup
@@ -533,12 +538,20 @@ app
         createMdxExecutionProbes({
           getWindow: () => win,
           shutdown: cleanupFixture,
+          pauseQuit: () => {
+            assert(cssResources && !cssQuitInspection)
+            const drained = gate()
+            const inspected = gate()
+            cssQuitInspection = { drained, inspected }
+            return { drained: drained.promise, resume: inspected.resolve }
+          },
           replaceOwner: async () => {
             assert(win && !win.isDestroyed())
             win.destroy()
             await createEditorWindow()
           },
           file: pathToFileURL(outside).href,
+          observeCss: cssResources,
         }),
       )
       invoke('smoke:subframe', async (operation) => {
@@ -771,7 +784,11 @@ app.on('before-quit', (event) => {
   if (quitReady) return
   event.preventDefault()
   void cleanupFixture().then(
-    () => {
+    async () => {
+      if (cssQuitInspection) {
+        cssQuitInspection.drained.resolve()
+        await cssQuitInspection.inspected.promise
+      }
       quitReady = true
       app.quit()
     },

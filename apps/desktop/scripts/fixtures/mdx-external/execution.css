@@ -1,0 +1,20 @@
+@import './execution-nested.css' screen;
+
+#css-card {
+  background: #e4effb;
+  color: #182b47;
+  padding: 28px;
+  border-radius: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  #css-card {
+    background: #172339;
+    color: #e5f1ff;
+  }
+}
+
+#counter {
+  font-size: 18px;
+  padding: 10px;
+}
