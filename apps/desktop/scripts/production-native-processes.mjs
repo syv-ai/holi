@@ -31,7 +31,10 @@ async function processRows(observe) {
   return rows.sort((a, b) => a.pid - b.pid)
 }
 
-export async function listNativeProcesses({ executable, script }, { binding = false } = {}) {
+export async function listNativeProcesses(
+  { executable, script, config, configVariable, expectedCwd },
+  { binding = false } = {},
+) {
   return processRows(async (directory, pid) => {
     const before = await processStat(directory)
     const path = await readlink(`${directory}/exe`).catch((error) => {
@@ -50,12 +53,15 @@ export async function listNativeProcesses({ executable, script }, { binding = fa
         'HOLI_AGENT_SESSION',
         'HOLI_AGENT_VAULT_ROOT',
         'CODEX_HOME',
+        ...(configVariable ? [configVariable] : []),
       ])
         identity[key] = env
           .split('\0')
           .find((item) => item.startsWith(`${key}=`))
           ?.slice(key.length + 1)
       identity.cwd = await readlink(`${directory}/cwd`)
+      if (expectedCwd && identity.cwd !== expectedCwd) return null
+      if (config && identity[configVariable] !== config) return null
       identity.networkNamespace = await readlink(`${directory}/ns/net`)
       identity.stdin = await readlink(`${directory}/fd/0`)
       identity.args = command.slice(2)
@@ -67,6 +73,13 @@ export async function listNativeProcesses({ executable, script }, { binding = fa
       ? identity
       : null
   })
+}
+
+export async function listClaudeProcesses({ executable, config, cwd }, { binding = false } = {}) {
+  return listNativeProcesses(
+    { executable, config, configVariable: 'CLAUDE_CONFIG_DIR', expectedCwd: cwd },
+    { binding },
+  )
 }
 
 export async function listPidNamespace(namespace) {
