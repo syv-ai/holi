@@ -35,6 +35,7 @@ export async function runShellSimulator() {
   let provenance
   let completed = false
   let cleanupResult
+  let finalizationCommand
   try {
     await runIOSLifecycle(
       {
@@ -45,7 +46,8 @@ export async function runShellSimulator() {
         finalizationBudgetMs: 2 * 60_000,
         artifacts,
         writeReceipt: (value) => receipt('whole-run-cleanup.json', value),
-        finalize: async ({ cleanup }) => {
+        finalize: async ({ cleanup, command }) => {
+          finalizationCommand = command
           if (device) {
             await cleanup('owned-simulator', async () => {
               cleanupResult = await device.cleanup()
@@ -54,7 +56,6 @@ export async function runShellSimulator() {
           }
           await cleanup('owned-build-and-project', async () => {
             await rm(buildRoot, { recursive: true, force: true })
-            assert.equal(projectRoot && projectRoot.startsWith(buildRoot), true)
           })
         },
       },
@@ -121,7 +122,7 @@ export async function runShellSimulator() {
           runtime: runtime.identifier,
           deviceType,
           command,
-          cleanupCommand: command,
+          cleanupCommand: (...args) => finalizationCommand(...args),
         })
         simulator = await device.create()
         await receipt('simulator.json', { simulator, runId })
@@ -144,7 +145,7 @@ export async function runShellSimulator() {
           `"${runId}"`,
         )
         await writeFile(join(projectRoot, 'ShellAcceptanceTests.swift'), swift)
-        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'com.apple.product-type.bundle.ui-testing', 'ShellAcceptance', 'ai.syv.holi.shell-acceptance', '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=p.new_scheme('ShellAcceptance'); s.add_build_target(t); s.add_test_target(t); s.save\np.save\n`
+        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
         await writeFile(join(projectRoot, 'generate.rb'), ruby)
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
         const resultBundle = join(artifacts, 'results.xcresult')
@@ -176,11 +177,25 @@ export async function runShellSimulator() {
             outputLimit: 256 * 1024,
           },
         )
+        await command(
+          'xcrun',
+          [
+            'xcresulttool',
+            'export',
+            'attachments',
+            '--path',
+            resultBundle,
+            '--output-path',
+            join(artifacts, 'captures'),
+          ],
+          { drainProcessGroup: true },
+        )
         completed = true
       },
     )
   } finally {
     process.removeListener('SIGINT', interrupt)
+    process.removeListener('SIGTERM', interrupt)
     if (!completed)
       await receipt('failure.json', { runId, provenance, cleanupResult, status: 'failed' })
   }
