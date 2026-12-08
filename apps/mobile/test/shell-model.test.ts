@@ -1,80 +1,215 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createMobileShell, safeVerificationUrl } from '../app/shell-model'
+import { createGitHubCredentials, type CredentialStore } from '../app/github-credentials'
+import { createMobileShell } from '../app/shell-model'
+import type { DeviceAuthHttp } from '../app/device-auth'
 
-const options = { clientId: 'public-client', fetch: vi.fn() }
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
-function dependencies(overrides: Record<string, unknown> = {}) {
-  const credentials = {
-    readToken: vi.fn(() => null),
-    authorize: vi.fn(),
-    signOut: vi.fn(),
+function memoryStore(initial: string | null = null) {
+  let token = initial
+  const store: CredentialStore = {
+    read: () => token,
+    write: (value) => {
+      token = value
+    },
+    remove: () => {
+      token = null
+    },
   }
-  return {
-    credentials: () => credentials,
-    authOptions: options,
-    openUrl: vi.fn(async () => true),
-    restoreVault: vi.fn(async () => ({ remote: 'owner/repo', branch: 'main' })),
-    openVault: vi.fn(async (selection) => selection),
-    credentialHandle: credentials,
-    ...overrides,
-  }
+  return store
+}
+
+const deviceReply = {
+  device_code: 'device-code',
+  user_code: 'ABCD-EFGH',
+  verification_uri: 'https://github.com/login/device',
+  expires_in: 600,
+  interval: 0,
+}
+
+function response(json: () => Promise<unknown>) {
+  return { ok: true, status: 200, json }
+}
+
+function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {}) {
+  const publish = vi.fn()
+  const shell = createMobileShell(
+    {
+      credentials: () => createGitHubCredentials(store),
+      authOptions: { clientId: 'public-client', fetch, wait: async () => {} },
+      openUrl: async () => true,
+      restoreVault: async () => ({ remote: 'owner/repo', branch: 'main' }),
+      ...overrides,
+    },
+    publish,
+  )
+  return { shell, publish }
 }
 
 describe('mobile shell model', () => {
-  it('accepts only the exact GitHub device verification endpoint', () => {
-    expect(safeVerificationUrl('https://github.com/login/device')).toBe(true)
-    expect(safeVerificationUrl('https://github.com.evil.example/login/device')).toBe(false)
-    expect(safeVerificationUrl('https://user@github.com/login/device')).toBe(false)
-    expect(safeVerificationUrl('https://github.com:444/login/device')).toBe(false)
-    expect(safeVerificationUrl('https://github.com/login/device?next=evil')).toBe(false)
-  })
-
-  it('restores a saved vault while Keychain is unavailable', async () => {
-    const deps = dependencies()
-    deps.credentialHandle.readToken.mockImplementation(() => {
-      throw new Error('unavailable')
-    })
-    const publish = vi.fn()
-    const shell = createMobileShell(deps, publish)
-    await shell.restore()
-    expect(shell.getState()).toMatchObject({
-      credentialAvailable: false,
-      credentialError: expect.any(String),
-      vault: { remote: 'owner/repo', branch: 'main' },
-    })
-  })
-
-  it('publishes the code before waiting and preserves it when browser opening fails', async () => {
-    let complete!: () => void
-    const deps = dependencies({ openUrl: vi.fn(async () => false) })
-    deps.credentialHandle.authorize.mockResolvedValue({
-      userCode: 'ABCD-EFGH',
-      verificationUri: 'https://github.com/login/device',
-      wait: () =>
-        new Promise<void>((resolve) => {
-          complete = resolve
-        }),
-    })
-    const shell = createMobileShell(deps, vi.fn())
+  it('cancels while the device-code response is pending', async () => {
+    const body = deferred<unknown>()
+    const store = memoryStore()
+    const { shell } = shellFor(store, async () => response(() => body.promise))
     const signingIn = shell.signIn()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(shell.getState()).toMatchObject({ auth: 'waiting', code: 'ABCD-EFGH' })
-    await shell.openVerification()
-    expect(shell.getState()).toMatchObject({ code: 'ABCD-EFGH', authError: expect.any(String) })
-    complete()
+    shell.cancel()
+    body.resolve(deviceReply)
     await signingIn
+    expect(shell.getState()).toMatchObject({ auth: 'idle' })
+    expect(shell.getState().code).toBeUndefined()
+    expect(store.read()).toBeNull()
   })
 
-  it('keeps sign-out failure visible for retry', async () => {
-    const deps = dependencies()
-    deps.credentialHandle.signOut.mockImplementation(() => {
-      throw new Error('keychain')
+  it.each(['cancel', 'dispose', 'signOut'] as const)(
+    'does not store a token or publish signed-in state after %s while token JSON is pending',
+    async (interruption) => {
+      const tokenBody = deferred<unknown>()
+      let calls = 0
+      const store = memoryStore()
+      const { shell, publish } = shellFor(store, async () => {
+        calls++
+        return response(() => (calls === 1 ? Promise.resolve(deviceReply) : tokenBody.promise))
+      })
+      const signingIn = shell.signIn()
+      await vi.waitFor(() => expect(shell.getState().auth).toBe('waiting'))
+      const stateStart = publish.mock.calls.length
+      const finish =
+        interruption === 'cancel'
+          ? () => shell.cancel()
+          : interruption === 'dispose'
+            ? () => shell.dispose()
+            : () => shell.signOut()
+      await finish()
+      tokenBody.resolve({ access_token: 'secret-token' })
+      await signingIn
+      expect(store.read()).toBeNull()
+      expect(
+        publish.mock.calls.slice(stateStart).some(([state]) => state.credentialAvailable),
+      ).toBe(false)
+    },
+  )
+
+  it('persists successful authorization across model construction and sign-out', async () => {
+    let calls = 0
+    const store = memoryStore()
+    const fetch: DeviceAuthHttp = async () => {
+      calls++
+      return response(async () => (calls === 1 ? deviceReply : { access_token: 'secret-token' }))
+    }
+    const first = shellFor(store, fetch)
+    await first.shell.signIn()
+    expect(first.shell.getState()).toMatchObject({ credentialAvailable: true, auth: 'idle' })
+    const second = shellFor(store, fetch)
+    await second.shell.restore()
+    expect(second.shell.getState().credentialAvailable).toBe(true)
+    await second.shell.signOut()
+    expect(store.read()).toBeNull()
+    const third = shellFor(store, fetch)
+    await third.shell.restore()
+    expect(third.shell.getState().credentialAvailable).toBe(false)
+  })
+
+  it('completes delayed offline restore when authorization is cancelled', async () => {
+    const restored = deferred<{ remote: string; branch: string }>()
+    const store = memoryStore()
+    const { shell } = shellFor(store, async () => response(async () => deviceReply), {
+      restoreVault: () => restored.promise,
     })
-    const shell = createMobileShell(deps, vi.fn())
-    await shell.signOut()
+    const restoring = shell.restore()
+    const signingIn = shell.signIn()
+    shell.cancel()
+    restored.resolve({ remote: 'owner/repo', branch: 'main' })
+    await Promise.all([restoring, signingIn])
     expect(shell.getState()).toMatchObject({
-      credentialAvailable: true,
-      credentialError: expect.any(String),
+      vault: { remote: 'owner/repo', branch: 'main' },
+      vaultLoading: false,
+      auth: 'idle',
     })
+  })
+
+  it('never opens an unsafe returned verification URL and retains the code on opener failure', async () => {
+    const opened: string[] = []
+    let calls = 0
+    const { shell } = shellFor(
+      memoryStore(),
+      async () => {
+        calls++
+        return response(async () => ({
+          ...deviceReply,
+          verification_uri:
+            calls === 1
+              ? 'https://github.com.evil.example/login/device'
+              : deviceReply.verification_uri,
+        }))
+      },
+      {
+        authOptions: {
+          clientId: 'public-client',
+          fetch: async () => {
+            calls++
+            return response(async () => ({
+              ...deviceReply,
+              verification_uri:
+                calls === 1
+                  ? 'https://github.com.evil.example/login/device'
+                  : deviceReply.verification_uri,
+            }))
+          },
+          wait: (
+            _milliseconds: number,
+            signal: { addEventListener(type: 'abort', listener: () => void): void },
+          ) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new Error('cancelled')))
+            }),
+        },
+        openUrl: async (url: string) => {
+          opened.push(url)
+          return false
+        },
+      },
+    )
+    const signingIn = shell.signIn()
+    await vi.waitFor(() => expect(shell.getState().auth).toBe('waiting'))
+    await shell.openVerification()
+    expect(opened).toEqual([])
+    expect(shell.getState().code).toBe('ABCD-EFGH')
+    shell.cancel()
+    await signingIn
+
+    const retry = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      authOptions: {
+        clientId: 'public-client',
+        fetch: async () => response(async () => deviceReply),
+        wait: (
+          _milliseconds: number,
+          signal: { addEventListener(type: 'abort', listener: () => void): void },
+        ) =>
+          new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('cancelled')))
+          }),
+      },
+      openUrl: async (url: string) => {
+        opened.push(url)
+        return false
+      },
+    })
+    const retrying = retry.shell.signIn()
+    await vi.waitFor(() => expect(retry.shell.getState().auth).toBe('waiting'))
+    await retry.shell.openVerification()
+    expect(retry.shell.getState()).toMatchObject({
+      code: 'ABCD-EFGH',
+      authError: expect.any(String),
+    })
+    retry.shell.cancel()
+    await retrying
   })
 })
