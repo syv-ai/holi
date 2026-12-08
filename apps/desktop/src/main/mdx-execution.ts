@@ -234,10 +234,18 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 documentState = 'admitted'
                 allow = true
               } else {
-                allow =
-                  documentState === 'served' &&
-                  details.resourceType === 'script' &&
-                  program.resources.has(details.url)
+                const resource = program.resources.get(details.url)
+                const resourceClass = resource?.mime.startsWith('text/javascript')
+                  ? details.resourceType === 'script'
+                  : resource?.mime.startsWith('text/css')
+                    ? details.resourceType === 'stylesheet'
+                    : resource?.mime.startsWith('font/') ||
+                        /(?:woff|ttf|otf|eot)/i.test(resource?.mime ?? '')
+                      ? details.resourceType === 'font'
+                      : resource?.mime.startsWith('image/')
+                        ? details.resourceType === 'image'
+                        : false
+                allow = documentState === 'served' && Boolean(resource && resourceClass)
               }
             }
           } catch {

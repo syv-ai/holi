@@ -10,6 +10,14 @@ export interface MdxArtifactGraph {
   generation: number
   entry: string
   modules: MdxArtifactModule[]
+  resources?: MdxArtifactResource[]
+}
+
+export interface MdxArtifactResource {
+  path: string
+  kind: 'stylesheet' | 'binary'
+  mime: string
+  base64: string
 }
 
 export interface MdxArtifactModule {
