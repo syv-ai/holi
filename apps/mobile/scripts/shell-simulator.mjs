@@ -175,12 +175,24 @@ async function runShellSimulator() {
         }
         await writeFile(join(fixture, 'README.md'), 'Disposable offline shell fixture.\n')
         await command('git', ['init', '--initial-branch=main'], { cwd: fixture, env: gitEnv })
-        await command('git', ['remote', 'add', 'origin', 'https://github.com/fixture/shell.git'], {
+        await command(
+          'git',
+          ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
+          {
+            cwd: fixture,
+            env: gitEnv,
+          },
+        )
+        await command('git', ['add', 'README.md'], { cwd: fixture, env: gitEnv })
+        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: fixture, env: gitEnv })
+        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
           cwd: fixture,
           env: gitEnv,
         })
-        await command('git', ['add', 'README.md'], { cwd: fixture, env: gitEnv })
-        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: fixture, env: gitEnv })
+        await command('git', ['branch', '--set-upstream-to=origin/main', 'main'], {
+          cwd: fixture,
+          env: gitEnv,
+        })
         projectRoot = join(buildRoot, 'ui-project')
         project = join(projectRoot, 'ShellAcceptance.xcodeproj')
         await mkdir(projectRoot)
@@ -191,7 +203,7 @@ async function runShellSimulator() {
           `"${runId}"`,
         )
         await writeFile(join(projectRoot, 'ShellAcceptanceTests.swift'), swift)
-        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
+        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
         await writeFile(join(projectRoot, 'generate.rb'), ruby)
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
         const resultBundle = join(artifacts, 'results.xcresult')
