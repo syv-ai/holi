@@ -181,11 +181,18 @@ static BOOL HNGValidateRetainedPlan(NSDictionary *plan) {
   NSSet *keys = [NSSet setWithArray:@[@"version", @"kind", @"outcome", @"headOid", @"targetOid", @"incomingOid", @"baseOid",
     @"identity", @"oldEntries", @"newEntries", @"incomingEntries", @"baseEntries", @"cleanEntries", @"conflicts",
     @"stagedIndex", @"requiredPaths", @"rootGuard", @"metadataImages"]];
-  if (![plan isKindOfClass:NSDictionary.class] || ![[NSSet setWithArray:plan.allKeys] isEqual:keys] ||
+  NSSet *actualKeys = [NSSet setWithArray:plan.allKeys];
+  BOOL hasProvenance = plan[@"preexistingPaths"] != nil;
+  if (![plan isKindOfClass:NSDictionary.class] || (! [actualKeys isEqual:keys] && !(hasProvenance && [actualKeys isEqual:[keys setByAddingObject:@"preexistingPaths"]])) ||
       ![plan[@"version"] isEqual:@2] || ![plan[@"kind"] isEqual:@"retained-conflict"] || ![plan[@"outcome"] isEqual:@"retained-conflict"] ||
       ![plan[@"headOid"] isEqual:plan[@"targetOid"]] || [plan[@"headOid"] isEqual:plan[@"incomingOid"]] ||
       ![plan[@"conflicts"] isKindOfClass:NSArray.class] || ![plan[@"conflicts"] count] ||
       ![plan[@"stagedIndex"] isKindOfClass:NSString.class] || ![plan[@"requiredPaths"] isKindOfClass:NSArray.class]) return NO;
+  if (hasProvenance) {
+    if (![plan[@"preexistingPaths"] isKindOfClass:NSArray.class]) return NO;
+    NSMutableSet *unique = [NSMutableSet set];
+    for (id path in plan[@"preexistingPaths"]) { NSArray *parts = nil; if (![path isKindOfClass:NSString.class] || !HNGPathParts(path, &parts) || [unique containsObject:path]) return NO; [unique addObject:path]; }
+  }
   for (NSString *key in @[@"headOid", @"targetOid", @"incomingOid", @"baseOid"]) {
     git_oid oid;
     if (![plan[key] isKindOfClass:NSString.class] || [plan[key] length] != GIT_OID_HEXSZ || git_oid_fromstr(&oid, [plan[key] UTF8String])) return NO;
@@ -293,8 +300,10 @@ static NSDictionary *HNGRetainedMerge(git_index *merged, NSDictionary *plan, NSS
   NSData *bytes = rc == 0 ? [NSData dataWithContentsOfFile:indexPath options:0 error:error] : nil;
   if (rc == 0 && (!bytes || bytes.length != (NSUInteger)indexStat.st_size)) rc = GIT_EINVALIDSPEC;
   if (rc != 0) { if (error && !*error) HNGError(error, rc); return nil; }
-  return @{ @"version":@2, @"kind":@"retained-conflict", @"conflicts":conflicts, @"cleanEntries":clean,
-    @"newEntries":layout, @"stagedIndex":[bytes base64EncodedStringWithOptions:0] };
+  NSMutableDictionary *result = [@{ @"version":@2, @"kind":@"retained-conflict", @"conflicts":conflicts, @"cleanEntries":clean,
+    @"newEntries":layout, @"stagedIndex":[bytes base64EncodedStringWithOptions:0] } mutableCopy];
+  if (plan[@"preexistingPaths"]) result[@"preexistingPaths"] = plan[@"preexistingPaths"];
+  return result;
 }
 static int HNGPlanEntry(const char *prefix, const git_tree_entry *entry, void *payload) {
   HNGTreePlan *plan = payload;
@@ -1204,8 +1213,20 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
     [paths addObjectsFromArray:newEntries.allKeys];
     [paths addObjectsFromArray:basePlan.entries.allKeys];
     NSMutableDictionary *payload = [@{@"metadataImages":metadataImages,@"rootGuard":rootGuard,@"identity":record,@"outcome":outcome,@"headOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(headCommit))],@"targetOid":[NSString stringWithUTF8String:git_oid_tostr_s(git_commit_id(targetCommit))],@"oldEntries":oldEntries,@"newEntries":newEntries,@"requiredPaths":[paths.allObjects sortedArrayUsingSelector:@selector(compare:)]} mutableCopy];
+    if ([outcome isEqual:@"needs-merge"]) {
+      int rootFD = open(root.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      NSMutableSet *workingPaths = [NSMutableSet set];
+      BOOL collected = rootFD >= 0 && HNGCollectNames(rootFD, @"", workingPaths, error);
+      if (rootFD >= 0) close(rootFD);
+      if (!collected || workingPaths.count > 10000) rc = GIT_EINVALIDSPEC;
+      else {
+        [workingPaths minusSet:[NSSet setWithArray:oldEntries.allKeys]];
+        for (NSString *path in workingPaths) { NSArray *parts = nil; if (!HNGPathParts(path, &parts)) { rc = GIT_EINVALIDSPEC; break; } }
+        if (rc == 0) payload[@"preexistingPaths"] = [workingPaths.allObjects sortedArrayUsingSelector:@selector(compare:)];
+      }
+    }
     if (baseTree) { payload[@"baseOid"] = [NSString stringWithUTF8String:git_oid_tostr_s(&mergeBaseOid)]; payload[@"baseEntries"] = basePlan.entries; payload[@"incomingEntries"] = newEntries; }
-    result = payload;
+    if (rc == 0) result = payload;
   }
   else if(error) HNGError(error,rc);
   git_tree_free(oldTree); git_tree_free(newTree); git_tree_free(baseTree); git_commit_free(headCommit); git_commit_free(targetCommit); git_reference_free(headRef); git_reference_free(targetRef); git_repository_free(repo);
