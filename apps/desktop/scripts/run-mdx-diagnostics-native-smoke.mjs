@@ -735,11 +735,13 @@ async function finalize() {
         artifactScenarios,
         executionScenarios,
         navigationScenarios,
-        ...(cssResourcesOnly
-          ? { cssExecution: externalExecution }
-          : externalExecutionOnly
-            ? { externalExecution }
-            : {}),
+        ...(documentMediaOnly
+          ? { documentMedia: externalExecution }
+          : cssResourcesOnly
+            ? { cssExecution: externalExecution }
+            : externalExecutionOnly
+              ? { externalExecution }
+              : {}),
         ...(mode === 'external'
           ? {
               external: { ...external, fixtureSha: fixtureSha ?? null },

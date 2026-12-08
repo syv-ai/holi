@@ -278,10 +278,10 @@ export async function runExternalExecutionNativeAcceptance(
   if (css) await frame(`${name}-redirect-target-pending.png`)
   else if (saveVideo) await frame()
   await click(allow(cdn))
-  await ui.waitFor(
-    () => ui.cleanDiagnostics(page),
-    'all approved imports pass FileView diagnostics',
-  )
+  await ui.waitFor(async () => {
+    report.lastDiagnostics = await evaluate('window.__mdxSmoke.diagnostics()')
+    return ui.cleanDiagnostics(page)
+  }, 'all approved imports pass FileView diagnostics')
   const approved = await captureNetwork('allApproved', 3)
   verifyFetches(approved, redirectApproved, fixtureOrigins, routes, 'all origins approved')
   assert(snapshots.allApproved.resourcePushes > snapshots.cdnPending.resourcePushes)

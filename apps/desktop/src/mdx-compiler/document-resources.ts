@@ -28,7 +28,7 @@ export function compileDocumentResources(tree: Node, sourceOffset = 0): Resource
     }
   }
   scanNames(tree)
-  const fail = (node: Node, message: string): never => {
+  function fail(node: Node, message: string): never {
     throw Object.assign(new SyntaxError(message), { loc: node.loc })
   }
   const freshName = (index: number) => {
