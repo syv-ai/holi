@@ -61,7 +61,7 @@ pauses and the turn is recorded.
 
 **Codex**, run as `codex -c notify=[…]`: a command-line override that installs Holi's hook for
 that run and writes nothing into `~/.codex`, whose sign-in and config stay the person's. The hook
-is one inline shell command, like Claude Code's status line: Codex runs it at each turn's end with
+is one inline command (a shell command on macOS and Linux, like Claude Code's status line): Codex runs it at each turn's end with
 the turn's JSON, and it posts that to the bridge's `/codex/turn-end` with the session's id, which
 the PTY's environment carries (`HOLI_AGENT_SESSION`). Holi takes the session's name from its first
 ask and its thread id for Resume, taken only when it is a UUID, since it goes on Codex's command
@@ -338,6 +338,14 @@ in the vault's root (`terminal-links.ts`), and the user agent for a file URL's d
   start that throws into the `error` event its callers already handle. Background starts pass
   `windowsHide`, and `detached` is dropped: a detached child has no console, so the console program
   behind a `.cmd` would open a window of its own.
+- _Codex's turn-end hook_ (`main/codex`). Codex's `notify` hook runs on Holi's bundled Node
+  (`node -e <script> <json>`, the runtime `holi.exe` also needs), not on `sh`. Git's `sh` re-parses
+  the command line a native program gives it and halves the backslashes in Codex's JSON (its `cwd`
+  is a Windows path), which then no longer parses, and a default Git for Windows install leaves `sh`
+  off `PATH` anyway. The hook posts to the bridge directly, never through a proxy the environment
+  names. A turn too long for Windows' command line still ends: Codex then leaves the messages out of
+  its JSON, so that turn names nothing. Without the runtime Codex starts without the hook, so its
+  turns are not reported, and Holi logs that once.
 - _Stopping it_ (`main/process-group.ts`). There are no process groups or signals. A live child Holi
   started is the root of a tree, and `killTree` stops the tree with `taskkill /PID <pid> /T /F`; a
   negative pid is never used. Windows has no gentle stop for a console program, so the first signal is

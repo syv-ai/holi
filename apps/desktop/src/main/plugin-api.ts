@@ -442,6 +442,7 @@ export { jsonFileStore, JsonFileUpdateCancelledError, type JsonFileStore } from 
 export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
+export { resolveBundledWindowsNode } from './windows-node-runtime'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'
 /** @public Node-only POSIX ownership seam for Provider owners. */
 export {

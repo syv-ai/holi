@@ -43,8 +43,9 @@
  *
  * No `electron` import: this loads under plain Node in the tests.
  */
+import { statSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { isRunnable, resolveBin } from '../../../../main/plugin-api'
+import { isRunnable, resolveBin, resolveBundledWindowsNode } from '../../../../main/plugin-api'
 import { buildAgentEnv } from '../claude/cli'
 import { personCodexHome, prepareCodexHome, releaseCodexHome } from './home'
 import { reconcileCodexSessionStart } from './hook-config'
@@ -110,6 +111,36 @@ export const NOTIFY_SCRIPT = [
  */
 export const notifyOverride = (): string =>
   `notify=${JSON.stringify(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])}`
+
+/** The hook on Windows, for Node's `-e`: `process.argv[1]` is the turn JSON.
+ *  What `NOTIFY_SCRIPT` does, line for line, without a shell: Git's `sh`
+ *  re-parses the command line it is given and halves the backslashes in the
+ *  JSON (Codex's `cwd` is a Windows path), and is not on a default `PATH`.
+ *  Its own agent, so a proxy Node reads from the environment never sees the
+ *  token. ASCII and short: it sits on a command line Windows caps in length.
+ * @public exported for its test
+ */
+export const NOTIFY_JS = [
+  'try{',
+  'const e=process.env,s=e.HOLI_AGENT_SESSION||"",r=e.HOLI_AGENT_VAULT_ROOT||"",fs=require("fs");',
+  'if(/^p[0-9a-fp]*$/.test(s)&&r&&fs.statSync(r+"/.holi/vault").isFile()){',
+  'const t=fs.readFileSync(r+"/.holi/state/bridge.local.env","utf8").split("\\n");',
+  'const g=n=>{const l=t.find(x=>x.startsWith(n+"="));return l?l.slice(n.length+1):""};',
+  'const p=g("HOLI_BRIDGE_PORT"),k=g("HOLI_BRIDGE_TOKEN");',
+  'if(p&&k&&/^[0-9a-f]*$/.test(p+k)){',
+  'setTimeout(()=>process.exit(0),2e3).unref();',
+  'const q=require("http").request("http://127.0.0.1:"+p+"/codex/turn-end?t="+k+"&session="+s+"&generation="+encodeURIComponent(e.HOLI_AGENT_GENERATION||""),',
+  '{method:"POST",agent:false,headers:{"content-type":"application/json"}},x=>x.resume());',
+  'q.on("error",()=>{});q.end(process.argv[1]||"")',
+  '}}',
+  '}catch(_){}',
+].join('')
+
+/** The `-c` override that installs the Windows hook: Holi's own Node runs it.
+ * @public exported for its test
+ */
+export const windowsNotifyOverride = (node: string): string =>
+  `notify=${JSON.stringify([node, '-e', NOTIFY_JS])}`
 
 /** What Codex's turn JSON says about the session: its first ask and its
  *  thread. Another program's output, so anything unrecognised is nothing.
@@ -361,6 +392,21 @@ export interface CodexProviderDeps {
   /** The environment its preset sets, which its jobs get too: the person
    *  set it on purpose (a key, a config folder). */
   env?: () => Record<string, string>
+  /** The OS to launch for. */
+  platform?: NodeJS.Platform
+  /** Holi's bundled Node on Windows, the runtime the Windows hook needs. */
+  windowsNode?: () => string | null
+}
+
+/** Holi's bundled Node, when its file is really there: an app that did not
+ *  unpack it still resolves the path. */
+function bundledNode(): string | null {
+  const node = resolveBundledWindowsNode()
+  try {
+    return node !== null && statSync(node).isFile() ? node : null
+  } catch {
+    return null
+  }
 }
 
 export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
@@ -369,6 +415,23 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
    *  preset's (a `CODEX_HOME` it sets). */
   const person = (): NodeJS.ProcessEnv => ({ ...base, ...deps.env?.() })
   const bin = deps.resolveBin ?? (() => resolveCodexBin(base))
+  const platform = deps.platform ?? process.platform
+  const windowsNode = deps.windowsNode ?? bundledNode
+  let warnedNoNode = false
+  /** The hook's `-c` override, or nothing on Windows without the runtime:
+   *  Codex then starts without its turn reports. */
+  const notifyArgs = (): string[] => {
+    if (platform !== 'win32') return ['-c', notifyOverride()]
+    const node = windowsNode()
+    if (node !== null) return ['-c', windowsNotifyOverride(node)]
+    if (!warnedNoNode) {
+      warnedNoNode = true
+      console.error(
+        "[codex] Holi's bundled Node was not found, so Codex starts without its turn-end hook.",
+      )
+    }
+    return []
+  }
   const provider: AgentProvider = {
     id: 'codex',
     label: 'Codex',
@@ -401,8 +464,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       return {
         bin: path,
         args: [
-          '-c',
-          notifyOverride(),
+          ...notifyArgs(),
           '-c',
           NOTIFICATIONS_OVERRIDE,
           ...(opts.fence === undefined ? [] : fenceArgs(opts.fence.dir)),
