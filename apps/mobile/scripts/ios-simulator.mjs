@@ -31,13 +31,10 @@ import { ownCredentialSimulator } from './credential-device.mjs'
 import { createPhaseReceipts, phaseOutcomeForError } from './ios-phase-receipts.mjs'
 import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
 import { createIOSAcceptanceSession } from './ios-acceptance-session.mjs'
-import {
-  IOS_COMMIT_DEATHS,
-  runWorkingCopyCommitIOSScenarios,
-} from './working-copy-commit-ios-scenarios.mjs'
+import { runWorkingCopyCommitIOSScenarios } from './working-copy-commit-ios-scenarios.mjs'
 import { createGitFixture } from './git-fixture.mjs'
 import { runManagedIOSScenarios } from './managed-ios-scenarios.mjs'
-import { IOS_RETAINED_DEATHS } from './ios-acceptance-plan.mjs'
+import { verifyIOSAcceptanceAccounting } from './ios-acceptance-plan.mjs'
 import { createWorkingCopyFixture, verifyWorkingCopyUnchanged } from './working-copy-fixture.mjs'
 import {
   createWorkingCopyTreeFixture,
@@ -74,8 +71,7 @@ const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
 const phaseReceipts = createPhaseReceipts({ artifacts, runId })
 const bundleId = 'ai.syv.holi.compatibility'
-const expectedDeaths = 21 + IOS_COMMIT_DEATHS + IOS_RETAINED_DEATHS
-const expectedLaunches = expectedDeaths + 1
+let acceptedDeaths
 const workingCopyOnly = process.env.HOLI_IOS_WORKING_COPY_ONLY === '1'
 const controller = new AbortController()
 let externalInterruption = false
@@ -161,12 +157,12 @@ await runIOSLifecycle(
       if (cleanupFailures.length) throw new Error('iOS finalization diagnostics were incomplete')
       if (acceptanceSession) {
         const summary = acceptanceSession.summary()
-        if (outcome === 'completed' && !workingCopyOnly) {
-          assert.equal(summary.launchAttempts, expectedLaunches)
-          assert.equal(summary.confirmedLaunches, expectedLaunches)
-          assert.equal(summary.verifiedDeaths, expectedDeaths)
-        }
-        await writeFile(join(artifacts, 'ios-session-proof.json'), JSON.stringify(summary, null, 2))
+        if (outcome === 'completed' && !workingCopyOnly)
+          verifyIOSAcceptanceAccounting(summary, acceptedDeaths)
+        await writeFile(
+          join(artifacts, 'ios-session-proof.json'),
+          JSON.stringify({ ...summary, acceptedDeaths }, null, 2),
+        )
       }
     },
   },
@@ -416,7 +412,7 @@ await runIOSLifecycle(
       acceptanceSession = createIOSAcceptanceSession({
         root: acceptanceRoot,
         runId,
-        maxLaunches: workingCopyOnly ? 1 : expectedLaunches,
+        ...(workingCopyOnly ? { maxLaunches: 1 } : {}),
         signal: (pid) => {
           try {
             process.kill(pid, 0)
@@ -1098,13 +1094,17 @@ await runIOSLifecycle(
           session: acceptanceSession,
         })
         const sessionSummary = acceptanceSession.summary()
-        assert.equal(sessionSummary.launchAttempts, expectedLaunches)
-        assert.equal(sessionSummary.confirmedLaunches, expectedLaunches)
-        assert.equal(sessionSummary.verifiedDeaths, expectedDeaths)
+        acceptedDeaths = {
+          workingCopyCommit: commit.physicalDeaths,
+          stagedStorage: Number(staged.pid !== recoveryProcess.pid),
+          storageMoves: moveEvidence.filter(({ interruption }) => interruption === 'os-death')
+            .length,
+          managedGit: managed.iosPhysicalDeaths - managed.mergeCompletionDeaths,
+          mergeCompletion: managed.mergeCompletionDeaths,
+        }
+        verifyIOSAcceptanceAccounting(sessionSummary, acceptedDeaths)
         assert.equal(managed.integrationInterruptionCases, 8)
         assert.equal(managed.reclamationCases, 4)
-        assert.equal(managed.iosPhysicalDeaths, 16 + IOS_RETAINED_DEATHS)
-        assert.equal(managed.retainedMergeDeaths, IOS_RETAINED_DEATHS)
         assert.equal(moveEvidence.filter(({ interruption }) => interruption === 'warm').length, 9)
         assert.equal(
           moveEvidence.filter(({ interruption }) => interruption === 'os-death').length,
@@ -1124,6 +1124,9 @@ await runIOSLifecycle(
               managedGitCases: managed.cases,
               retainedMergeCases: managed.retainedMergeCases,
               retainedMergeDeaths: managed.retainedMergeDeaths,
+              mergeCompletionCases: managed.mergeCompletionCases,
+              mergeCompletionDeaths: managed.mergeCompletionDeaths,
+              acceptedDeaths,
               workingCopyCommit: commit,
               verifiedDeaths: sessionSummary.verifiedDeaths,
               integrationInterruptionCases: managed.integrationInterruptionCases,

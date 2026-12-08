@@ -1,5 +1,6 @@
 #import "HoliGitIntegrationJournal.h"
 #import <Foundation/Foundation.h>
+#import <git2.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -27,5 +28,12 @@ FOUNDATION_EXPORT BOOL HGIPreflightAbortIntegrationFiles(HoliGitIntegrationJourn
 FOUNDATION_EXPORT BOOL HGIPrepareAbortIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **error);
 FOUNDATION_EXPORT BOOL HGIApplyAbortIntegrationFiles(HoliGitIntegrationJournal *journal, HoliGitIntegrationFilesObserver _Nullable observer, NSError **error);
 FOUNDATION_EXPORT BOOL HGICleanupAbortedIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **error);
+
+FOUNDATION_EXPORT BOOL HGIFenceRetainedWorkingPaths(int root, NSSet<NSString *> *paths, NSError **error);
+FOUNDATION_EXPORT NSDictionary * _Nullable HGICapturePremergePermissions(int root, NSDictionary *entries, NSError **error);
+FOUNDATION_EXPORT BOOL HGIVerifyAcknowledgedInversePermissions(NSDictionary *state, NSArray *changes, NSError **error);
+
+FOUNDATION_EXPORT NSDictionary * _Nullable HGICaptureResolutionFiles(HoliGitIntegrationJournal *journal,
+    NSDictionary *entries, NSSet *witnessPaths, NSDictionary * _Nullable expected, NSInteger (^policy)(NSString *), git_repository * _Nullable repo, NSError **error);
 
 NS_ASSUME_NONNULL_END

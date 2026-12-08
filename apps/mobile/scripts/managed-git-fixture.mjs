@@ -2,8 +2,18 @@ import { createServer } from 'node:https'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
-import { mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  chmod,
+  rm,
+  lstat,
+  copyFile,
+  rename,
+} from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 const exec = promisify(execFile)
 
@@ -250,6 +260,7 @@ export async function createManagedGitFixture(parent) {
   }
   const port = server.address().port
   const origin = `https://127.0.0.1:${port}`
+  const endpoint = `${origin}/fixture/vault.git`
   let available = true
   const offline = async () => {
     if (!available) return
@@ -286,6 +297,44 @@ export async function createManagedGitFixture(parent) {
     env,
     git,
     gitBytes,
+    async withCanonicalOrigin({ root: checkout, remote }, action) {
+      const config = join(checkout, '.git/config')
+      const info = await lstat(config)
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        (await git(checkout, 'config', '--file', config, '--get-all', 'remote.origin.url')) !==
+          endpoint
+      )
+        throw new Error('Expected the disposable managed fixture origin')
+      const scratch = await mkdtemp(join(dirname(checkout), '.holi-ordinary-origin-'))
+      const previous = join(scratch, 'original')
+      const edited = join(scratch, 'config')
+      let originalMoved = false
+      try {
+        await copyFile(config, edited)
+        await git(
+          checkout,
+          'config',
+          '--file',
+          edited,
+          'remote.origin.url',
+          `https://github.com/${remote}.git`,
+        )
+        await chmod(edited, info.mode & 0o7777)
+        await rename(config, previous)
+        originalMoved = true
+        try {
+          await rename(edited, config)
+          return await action()
+        } finally {
+          await rename(previous, config)
+          originalMoved = false
+        }
+      } finally {
+        if (!originalMoved) await rm(scratch, { recursive: true, force: true })
+      }
+    },
     offline,
     online,
     get available() {
@@ -398,6 +447,114 @@ export async function createManagedGitFixture(parent) {
         .sort()
       return { branch, base, ours, incoming, stages, index, oursEntries: trees[1] }
     },
+    async retainedRenameHistory() {
+      const branch = 'review/retained-renames'
+      await git(seed, 'checkout', '-B', branch, selectedHead)
+      await writeFile(join(seed, 'original-name.md'), 'same contents through the rename\n')
+      await git(seed, 'add', 'original-name.md')
+      await git(seed, 'commit', '-m', 'rename baseline')
+      const base = await git(seed, 'rev-parse', 'HEAD')
+      await git(seed, 'mv', 'original-name.md', 'ours-name.md')
+      await git(seed, 'commit', '-m', 'ours rename')
+      const ours = await git(seed, 'rev-parse', 'HEAD')
+      await git(seed, 'checkout', '--detach', base)
+      await git(seed, 'mv', 'original-name.md', 'theirs-name.md')
+      await git(seed, 'commit', '-m', 'peer rename')
+      const incoming = await git(seed, 'rev-parse', 'HEAD')
+      await git(
+        seed,
+        'push',
+        bare,
+        `${ours}:refs/heads/${branch}`,
+        `${incoming}:refs/heads/rename-peer`,
+      )
+      return { branch, base, ours, incoming }
+    },
+    async retainedResolution(history, variant) {
+      const oracle = await mkdtemp(join(root, 'resolution-oracle-'))
+      try {
+        await git(oracle, 'clone', '--no-hardlinks', '--no-checkout', bare, '.')
+        await git(oracle, 'checkout', '--detach', history.ours)
+        const replacements = []
+        const select = async (path, side) => {
+          const bytes = await gitBytes(oracle, 'show', `${side}:${path}`)
+          const mode = (await git(oracle, 'ls-tree', side, '--', path)).split(' ')[0]
+          replacements.push({ path, bytes, mode: Number.parseInt(mode, 8) })
+        }
+        let deleted
+        switch (variant) {
+          case 'mixed':
+            deleted = ['deleted.md', 'shape-dir', 'shape-file']
+            replacements.push({
+              path: 'note.md',
+              bytes: Buffer.from('edited resolution\n'),
+              mode: 0o100644,
+            })
+            for (const path of [
+              'conflict.bin',
+              'absent.md',
+              'shape-dir',
+              'shape-file/base.md',
+              'clean.md',
+            ])
+              await select(path, history.incoming)
+            break
+          case 'rename':
+            deleted = ['ours-name.md', 'theirs-name.md']
+            replacements.push({
+              path: 'chosen-name.md',
+              bytes: Buffer.from('chosen rename\n'),
+              mode: 0o100644,
+            })
+            break
+          case 'empty':
+            deleted = [
+              'ours-name.md',
+              'theirs-name.md',
+              'main.md',
+              'selected.md',
+              'assets/binary.bin',
+              'run.sh',
+            ]
+            break
+          default:
+            throw new Error(`Unknown retained resolution: ${variant}`)
+        }
+        const apply = async (checkout) => {
+          for (const path of deleted)
+            await rm(join(checkout, path), { recursive: true, force: true })
+          for (const { path, bytes, mode } of replacements) {
+            const leaf = join(checkout, path)
+            await mkdir(dirname(leaf), { recursive: true })
+            await writeFile(leaf, bytes)
+            await chmod(leaf, mode & 0o777)
+          }
+        }
+        await apply(oracle)
+        await git(oracle, 'add', '-A')
+        const treeOID = await git(oracle, 'write-tree')
+        const treeRecords = (await gitBytes(oracle, 'ls-tree', '-rz', treeOID))
+          .toString()
+          .split('\0')
+          .filter(Boolean)
+        const entries = Object.fromEntries(
+          treeRecords.map((record) => {
+            const [, mode, oid, path] = record.match(
+              /^(100(?:644|755)) blob ([0-9a-f]{40})\t(.*)$/s,
+            )
+            return [path, { oid, mode: Number.parseInt(mode, 8) }]
+          }),
+        )
+        const bytes = Object.fromEntries(
+          await Promise.all(
+            Object.keys(entries).map(async (path) => [path, await readFile(join(oracle, path))]),
+          ),
+        )
+        return { apply, entries, treeOID, treeRecords, bytes }
+      } finally {
+        await rm(oracle, { recursive: true, force: true })
+      }
+    },
     async integrationHistory() {
       const branch = 'review/interruption'
       await git(seed, 'checkout', '-B', branch, selectedHead)
@@ -430,7 +587,7 @@ export async function createManagedGitFixture(parent) {
     selectedHead,
     protectedBranches,
     requests,
-    endpoint: `${origin}/fixture/vault.git`,
+    endpoint,
     origin,
     get collectorConnections() {
       return collectorConnections

@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
           if (!identity) {
             error = nil;
             identity = [store createIdentityAtRoot:root remote:@"fixture/vault"
-              branch:@"main" endpoint:endpoint error:&error];
+              branch:options[@"fixtureBranch"] ?: @"main" endpoint:endpoint error:&error];
           }
           if (!identity) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
           expected = @{
@@ -119,7 +119,19 @@ int main(int argc, char **argv) {
         NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
         // Do not open a Snapshot before integrateManaged: it owns recovery/GC
         // before Snapshot acquisition, including on dirty or rebound roots.
-        if ([action isEqual:@"abort"]) {
+        if ([action isEqual:@"acknowledge"]) {
+          NSData *manifest = [NSJSONSerialization dataWithJSONObject:options[@"resultEntries"] ?: @{} options:0 error:&error];
+          NSString *entries = [[NSString alloc] initWithData:manifest encoding:NSUTF8StringEncoding];
+          result = [native acknowledgeRetainedMerge:root identity:json mergeId:options[@"mergeId"] resultEntries:entries policy:^NSInteger(NSString *path) {
+            return [path.lowercaseString isEqual:@".env"] ? 0 : 1;
+          } authorize:authorize checkpoint:checkpoint error:&error];
+        } else if ([action isEqual:@"complete"]) {
+          NSData *bytes = [NSJSONSerialization dataWithJSONObject:options[@"metadata"] ?: @{} options:0 error:&error];
+          NSString *metadata = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+          result = [native completeRetainedMerge:root identity:json mergeId:options[@"mergeId"] acknowledgmentId:options[@"acknowledgmentId"] metadata:metadata policy:^NSInteger(NSString *path) {
+            return [path.lowercaseString isEqual:@".env"] ? 0 : 1;
+          } authorize:authorize checkpoint:checkpoint error:&error];
+        } else if ([action isEqual:@"abort"]) {
           result = @([native abortRetainedMerge:root identity:json mergeId:options[@"mergeId"] authorize:authorize checkpoint:checkpoint error:&error]);
         } else if ([action isEqual:@"tree"]) {
           result = [native prepareWorkingCopyTree:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } error:&error];
