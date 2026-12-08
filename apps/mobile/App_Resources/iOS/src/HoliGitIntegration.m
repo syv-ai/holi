@@ -81,7 +81,13 @@ static int HGIRoot(NSString *root, NSError **error) {
   return fd;
 }
 // Returns NSNull for absence, NSData for a stable bounded single-link file.
-static id HGIRead(int parent, NSString *name, NSDictionary **identity, NSError **error) {
+static BOOL HGIMetadataGeneration(struct stat a, struct stat b) {
+  return S_ISREG(a.st_mode) && a.st_nlink == 1 && HGIMatches(a,HGIIdentity(b)) &&
+    a.st_size == b.st_size && a.st_mode == b.st_mode && a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec &&
+    a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec &&
+    a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec;
+}
+static id HGIReadGeneration(int parent, NSString *name, NSDictionary **identity, struct stat *generation, NSError **error) {
   struct stat named, before, after;
   if (fstatat(parent,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW)) {
     if (errno == ENOENT) { if (identity) *identity = (id)NSNull.null; return NSNull.null; }
@@ -99,18 +105,16 @@ static id HGIRead(int parent, NSString *name, NSDictionary **identity, NSError *
     if (data.length + (NSUInteger)n > HGIMetadataLimit) { ok = NO; break; }
     [data appendBytes:buffer length:(NSUInteger)n];
   }
-  ok = ok && fstat(fd,&after) == 0 && HGIMatches(after,HGIIdentity(before)) &&
-    after.st_nlink == 1 && after.st_size == before.st_size && data.length == (NSUInteger)before.st_size &&
-    after.st_mode == before.st_mode && after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec && after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec &&
-    after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec && after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec &&
-    fstatat(parent,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW) == 0 && HGIMatches(named,HGIIdentity(after)) &&
-    named.st_nlink == 1 && named.st_size == after.st_size && named.st_mode == after.st_mode &&
-    named.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec && named.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec &&
-    named.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec && named.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec;
+  ok = ok && !fstat(fd,&after) && HGIMetadataGeneration(after,before) && data.length == (NSUInteger)before.st_size &&
+    !fstatat(parent,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW) && HGIMetadataGeneration(named,after);
   close(fd);
   if (!ok) { HGIFailure(error,@"Metadata changed while reading"); return nil; }
   if (identity) *identity = HGIIdentity(after);
+  if (generation) *generation = after;
   return data;
+}
+static id HGIRead(int parent, NSString *name, NSDictionary **identity, NSError **error) {
+  return HGIReadGeneration(parent,name,identity,NULL,error);
 }
 static NSData *HGIJSON(id object, NSError **error) {
   return [NSJSONSerialization dataWithJSONObject:object options:NSJSONWritingSortedKeys error:error];
@@ -223,6 +227,17 @@ static BOOL HGIDurablePlan(id plan, NSDictionary *manifest) {
     [changed removeObject:change[@"path"]]; i++;
   }
   if (changed.count) return NO;
+  id permissions = plan[@"premergePermissions"];
+  if (permissions) {
+    NSDictionary *old = a[@"oldEntries"];
+    if (!retained || ![permissions isKindOfClass:NSDictionary.class] || [permissions count] != old.count) return NO;
+    for (NSString *path in old) {
+      id value = permissions[path];
+      unsigned long long parsed;
+      if (![value isKindOfClass:NSNumber.class] || !HNGParseUnsigned(value,0777,&parsed) ||
+          ((parsed & S_IXUSR) != 0) != [old[path][@"mode"] isEqual:@(GIT_FILEMODE_BLOB_EXECUTABLE)]) return NO;
+    }
+  }
   NSString *branch = manifest[@"branch"];
   if (!HGIPath(branch)) return NO;
   int validRef = 0; NSString *local = [@"refs/heads/" stringByAppendingString:branch];
@@ -284,7 +299,8 @@ static NSDictionary *HGIResolutionReceipt(NSDictionary *ack) {
 }
 static BOOL HGIResolutionEvidence(NSDictionary *manifest, id ack) {
   NSDictionary *a = manifest[@"plan"][@"authorization"];
-  if (![manifest[@"plan"][@"version"] isEqual:@2] || ![ack isKindOfClass:NSDictionary.class] || [ack count] != 11 ||
+  if (![manifest[@"plan"][@"version"] isEqual:@2] || ![ack isKindOfClass:NSDictionary.class] ||
+      (ack[@"inverseVersion"] ? (![ack[@"inverseVersion"] isEqual:@2] || [ack count] != 12) : [ack count] != 11) ||
       !HGIString(ack[@"id"]) || ![[NSUUID alloc] initWithUUIDString:ack[@"id"]] || ![ack[@"mergeId"] isEqual:manifest[@"uuid"]] ||
       !HGIOid(ack[@"treeOid"]) || !HGIResolutionEntries(ack[@"entries"]) || !HGIInode(ack[@"indexIdentity"],S_IFREG) ||
       ![ack[@"witnesses"] isKindOfClass:NSDictionary.class]) return NO;
@@ -300,7 +316,9 @@ static BOOL HGIResolutionEvidence(NSDictionary *manifest, id ack) {
   for (id path in ack[@"entries"]) if (!ack[@"witnesses"][path]) return NO;
   return YES;
 }
-static NSArray *HGIResolutionInverseChanges(NSDictionary *a, NSDictionary *entries) {
+static NSArray *HGIResolutionInverseChanges(NSDictionary *a, NSDictionary *ack) {
+  NSDictionary *entries = ack[@"entries"];
+  NSString *prefix = ack[@"inverseVersion"] ? [@"ack-inverse-" stringByAppendingFormat:@"%@-",ack[@"id"]] : @"ack-inverse-";
   NSMutableSet *paths = [NSMutableSet setWithArray:[a[@"oldEntries"] allKeys]];
   [paths addObjectsFromArray:entries.allKeys];
   NSMutableArray *inverse = [NSMutableArray array];
@@ -309,8 +327,8 @@ static NSArray *HGIResolutionInverseChanges(NSDictionary *a, NSDictionary *entri
     if ([old isEqual:new]) continue;
     NSUInteger i = inverse.count;
     [inverse addObject:@{@"path":path,@"old":old,@"new":new,
-      @"newArtifact":[NSString stringWithFormat:@"ack-inverse-new-%lu",(unsigned long)i],
-      @"oldSlot":[NSString stringWithFormat:@"ack-inverse-old-%lu",(unsigned long)i]}];
+      @"newArtifact":[NSString stringWithFormat:@"%@new-%lu",prefix,(unsigned long)i],
+      @"oldSlot":[NSString stringWithFormat:@"%@old-%lu",prefix,(unsigned long)i]}];
   }
   return inverse;
 }
@@ -407,7 +425,7 @@ static BOOL HGIProgressForPlan(NSDictionary *manifest) {
   if (progress[@"inverseChanges"]) {
     if (!retained || ![progress[@"inverseChanges"] isKindOfClass:NSArray.class]) return NO;
     if (ack) {
-      if (![progress[@"inverseChanges"] isEqual:HGIResolutionInverseChanges(plan[@"authorization"],ack[@"entries"])]) return NO;
+      if (![progress[@"inverseChanges"] isEqual:HGIResolutionInverseChanges(plan[@"authorization"],ack)]) return NO;
     } else if ([progress[@"inverseChanges"] count] != [plan[@"changes"] count]) return NO;
     NSUInteger number = 0;
     for (NSDictionary *original in (ack ? @[] : plan[@"changes"])) {
@@ -618,7 +636,7 @@ static BOOL HGIOverlaps(NSString *a, NSString *b) {
 static NSArray *HGIResolutionOwnedPaths(NSDictionary *plan, NSDictionary *ack) {
   NSDictionary *a = plan[@"authorization"];
   NSMutableSet *paths = [NSMutableSet set];
-  for (NSDictionary *change in HGIResolutionInverseChanges(a,ack[@"entries"])) [paths addObject:change[@"path"]];
+  for (NSDictionary *change in HGIResolutionInverseChanges(a,ack)) [paths addObject:change[@"path"]];
   for (NSDictionary *change in plan[@"changes"]) [paths addObject:change[@"path"]];
   for (NSDictionary *conflict in a[@"conflicts"]) for (NSString *side in @[@"base",@"ours",@"theirs"]) {
     NSDictionary *entry = conflict[side];
@@ -756,18 +774,19 @@ static BOOL HGIResolutionInverseArtifacts(HoliGitIntegrationJournal *journal, gi
 }
 
 static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliGitSnapshot *snapshot, git_repository *repo,
-    NSDictionary *entries, NSData *before, NSString **treeOid, NSError **error) {
+    NSDictionary *entries, NSData *before, NSDictionary *previous, NSString **treeOid, NSError **error) {
   git_index *index = NULL, *retained = NULL;
   NSString *indexPath = [snapshot.path stringByAppendingPathComponent:@".git/index"];
   if (![[NSData dataWithContentsOfFile:indexPath] isEqual:before]) {
     HGIFailure(error,@"Current index changed during snapshot capture"); return nil;
   }
   int rc = git_index_open(&index,indexPath.fileSystemRepresentation);
-  if (!rc) rc = git_index_open(&retained,[[journal.transactionPath stringByAppendingPathComponent:@"target-index"] fileSystemRepresentation]);
-  NSDictionary *actual = !rc ? HGIIndexEntries(index) : nil, *staged = !rc ? HGIIndexEntries(retained) : nil;
+  if (!rc && !previous) rc = git_index_open(&retained,[[journal.transactionPath stringByAppendingPathComponent:@"target-index"] fileSystemRepresentation]);
+  NSDictionary *actual = !rc ? HGIIndexEntries(index) : nil;
+  NSDictionary *staged = !rc ? (previous ? HGIStageZeroEntries(previous) : HGIIndexEntries(retained)) : nil;
   NSDictionary *resolved = HGIStageZeroEntries(entries);
   NSMutableSet *paths = [NSMutableSet setWithArray:staged.allKeys]; [paths addObjectsFromArray:actual.allKeys];
-  if (!rc && (!actual || !staged)) rc = GIT_EINVALIDSPEC;
+  if (!rc && (!actual || !staged || (previous && ![actual isEqual:staged]))) rc = GIT_EINVALIDSPEC;
   for (NSString *path in paths) {
     NSArray *current = actual[path] ?: @[];
     if (![current isEqual:staged[path] ?: @[]] && ![current isEqual:resolved[path] ?: @[]]) {
@@ -1315,16 +1334,19 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
 }
 - (BOOL)prepareAcknowledgment:(HoliNativeGit *)native root:(NSString *)root entries:(NSDictionary *)entries
     policy:(NSInteger (^)(NSString *))policy error:(NSError **)error {
-  if (![self validateOwnership:error] || ![self retainedGuards:error] || ![self noForeignLocks:error] ||
-      ![self resetInversePreparation:error] || ![self discardIndexPreparation:error]) return NO;
+  if (![self validateOwnership:error] || ![self retainedGuards:error] || ![self noForeignLocks:error]) return NO;
   NSDictionary *state = [_journal readState:error], *a = state[@"plan"][@"authorization"];
+  NSDictionary *coordinator = state[@"progress"][@"coordinator"], *previous = coordinator[@"acknowledgment"];
   if (!state || !HGIVerifyRetainedIndex(_journal,a,error) || !HGIVerifyMergedPublication(native,root,a,error)) return NO;
   NSDictionary *identity = nil;
   id before = [self metadata:@"index" identity:&identity error:error];
   if (![before isKindOfClass:NSData.class]) return HGIFailure(error,@"Acknowledgment requires a valid current index");
-  NSData *retained = [_journal readArtifactNamed:@"target-index" error:error];
-  if (!retained || ([before isEqual:retained] && ![identity isEqual:state[@"progress"][@"coordinator"][@"publications"][@"index"][@"sourceIdentity"]]))
-    return HGIFailure(error,@"Retained index inode was replaced");
+  NSData *accepted = [_journal readArtifactNamed:previous[@"resultIndex"] ?: @"target-index" error:error];
+  if (!accepted) return NO;
+  BOOL sameIndex = [before isEqual:accepted];
+  if (previous ? (!sameIndex || ![identity isEqual:previous[@"indexIdentity"]]) :
+      (sameIndex && ![identity isEqual:coordinator[@"publications"][@"index"][@"sourceIdentity"]]))
+    return HGIFailure(error,@"Retained index changed since consent");
   NSSet *scope = HGIResolutionScope(a[@"requiredPaths"],entries);
   NSMutableDictionary *spellings = [NSMutableDictionary dictionary];
   for (NSString *path in scope) {
@@ -1338,24 +1360,35 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   NSString *tree = nil;
   NSSet *objects = HNGLooseObjects(snapshot.path);
   NSDictionary *witnesses = git_repository_state(repo) == GIT_REPOSITORY_STATE_NONE ? HGICaptureResolutionFiles(_journal,entries,scope,nil,policy,repo,error) : nil;
-  NSData *after = witnesses ? HGIBuildResolutionIndex(_journal,snapshot,repo,entries,before,&tree,error) : nil;
+  if ([entries isEqual:previous[@"entries"]] && [witnesses isEqual:previous[@"witnesses"]]) {
+    git_repository_free(repo);
+    if (![snapshot closeWithError:error] || !HGIVerifyResolutionObjects(native,root,_journal,previous,error)) return NO;
+    NSDictionary *currentIdentity = nil;
+    id current = [self metadata:@"index" identity:&currentIdentity error:error];
+    return ([current isEqual:accepted] && [currentIdentity isEqual:identity] && [self retainedGuards:error] && [self noForeignLocks:error] &&
+      [HGICaptureResolutionFiles(_journal,entries,scope,witnesses,policy,NULL,error) isEqual:witnesses]) ||
+      HGIFailure(error,@"Resolution changed before acknowledgment replay");
+  }
+  NSData *after = witnesses ? HGIBuildResolutionIndex(_journal,snapshot,repo,entries,before,previous[@"entries"],&tree,error) : nil;
+  NSString *attempt = NSUUID.UUID.UUIDString;
+  NSMutableDictionary *ack = after ? [@{@"id":attempt,@"mergeId":state[@"uuid"],@"headOid":a[@"headOid"],@"incomingOid":a[@"incomingOid"],
+    @"baseOid":a[@"baseOid"],@"treeOid":tree,@"entries":entries,@"witnesses":witnesses,@"inverseVersion":@2,
+    @"beforeIndex":[@"abort-before-" stringByAppendingString:attempt],@"resultIndex":[@"abort-after-" stringByAppendingString:attempt]} mutableCopy] : nil;
   NSUInteger budget = [before length] + after.length, records = [state[@"artifacts"] count] + 4;
   for (NSDictionary *artifact in state[@"artifacts"]) budget += [artifact[@"size"] unsignedIntegerValue];
-  NSArray *inverse = HGIResolutionInverseChanges(a,entries);
-  BOOL ok = after && records <= 1000 && budget <= 128 * 1024 * 1024 &&
+  NSArray *inverse = ack ? HGIResolutionInverseChanges(a,ack) : nil;
+  BOOL ok = ack && records <= 1000 && budget <= 128 * 1024 * 1024 &&
+    HGIVerifyAcknowledgedInversePermissions(state,inverse,error) &&
     HGIResolutionInverseArtifacts(_journal,repo,inverse,&budget,&records,NO,error) &&
-    HNGVerifyResultTree(repo,tree,entries,error) && [_journal validateFence:error] &&
-    HNGInstallTreeObjects(snapshot.path,objects,_journal.rootFD,_journal.gitFD,repo,error);
+    HNGVerifyResultTree(repo,tree,entries,error);
+  NSUInteger manifestBudget = HGIJSON(state,error).length + (ack ? HGIJSON(ack,error).length : 0) + 8192 + inverse.count * 3072 + records * 256;
+  if (ok && manifestBudget > 65536) ok = HGIFailure(error,@"Acknowledgment exceeds durable evidence bounds");
+  ok = ok && [_journal validateFence:error] && HNGInstallTreeObjects(snapshot.path,objects,_journal.rootFD,_journal.gitFD,repo,error);
   git_repository_free(repo);
   if (![snapshot closeWithError:error]) return NO;
   if (!ok) return (error && *error) ? NO : HGIFailure(error,@"Cannot prepare the authorized merge resolution");
-  NSString *attempt = NSUUID.UUID.UUIDString;
-  NSMutableDictionary *ack = [@{@"id":attempt,@"mergeId":state[@"uuid"],@"headOid":a[@"headOid"],@"incomingOid":a[@"incomingOid"],
-    @"baseOid":a[@"baseOid"],@"treeOid":tree,@"entries":entries,@"witnesses":witnesses,
-    @"beforeIndex":[@"abort-before-" stringByAppendingString:attempt],@"resultIndex":[@"abort-after-" stringByAppendingString:attempt]} mutableCopy];
-  NSUInteger manifestBudget = HGIJSON(state,error).length + HGIJSON(ack,error).length + 8192 + inverse.count * 3072 + records * 256;
-  if (manifestBudget > 65536) return HGIFailure(error,@"Acknowledgment exceeds durable evidence bounds");
-  if (![self stageIndexReplacementFrom:before identity:identity to:after absent:NO attempt:attempt error:error]) return NO;
+  if (![self resetInversePreparation:error] || ![self discardIndexPreparation:error] ||
+      ![self stageIndexReplacementFrom:before identity:identity to:after absent:NO attempt:attempt error:error]) return NO;
   NSMutableDictionary *c = [[self coordinator:error] mutableCopy];
   if (!c) return NO;
   ack[@"indexIdentity"] = c[@"abortSourceIdentity"];
@@ -1376,6 +1409,12 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   NSDictionary *c = [self coordinator:error]; if (!c) return NO;
   if ([c[@"phase"] isEqual:@"acknowledging"] &&
       (![self replaceWitnessedIndexUndoingFiles:NO event:@"acknowledgment" error:error] || ![self phase:@"acknowledgment-cleanup" error:error])) return NO;
+  NSDictionary *displacedIdentity = nil;
+  id displaced = HGIRead(_journal.transactionFD,@"abort-displaced-index",&displacedIdentity,error);
+  NSData *original = [_journal readArtifactNamed:c[@"acknowledgment"][@"beforeIndex"] error:error];
+  if (!displaced || !original || (displaced != NSNull.null &&
+      (![displacedIdentity isEqual:c[@"abortIndexIdentity"]] || ![displaced isEqual:original])))
+    return HGIFailure(error,@"Acknowledgment displaced index changed before cleanup");
   if (![self removePrivate:@"abort-displaced-index" identity:c[@"abortIndexIdentity"] error:error] || ![self releaseLocks:error]) return NO;
   NSMutableDictionary *settled = [[self coordinator:error] mutableCopy]; if (!settled) return NO;
   for (NSString *key in settled.allKeys) if ([key hasPrefix:@"abort"]) [settled removeObjectForKey:key];
@@ -1402,7 +1441,7 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   state = [_journal readState:error]; if (!state) return NO;
   NSUInteger bytesBudget = [current length] + inverse.length, recordsBudget = [state[@"artifacts"] count] + 2;
   for (NSDictionary *artifact in state[@"artifacts"]) bytesBudget += [artifact[@"size"] unsignedIntegerValue];
-  NSArray *changes = ack ? HGIResolutionInverseChanges(state[@"plan"][@"authorization"],ack[@"entries"]) : state[@"plan"][@"changes"];
+  NSArray *changes = ack ? HGIResolutionInverseChanges(state[@"plan"][@"authorization"],ack) : state[@"plan"][@"changes"];
   for (NSDictionary *change in (ack ? @[] : changes)) if (change[@"old"] != NSNull.null) {
     struct stat st;
     if (fstatat(_journal.transactionFD,[change[@"oldSlot"] fileSystemRepresentation],&st,AT_SYMLINK_NOFOLLOW) || st.st_size < 0) return HGIFailure(error,@"Abort preimage unavailable");
@@ -1411,6 +1450,7 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   NSUInteger manifestBudget = HGIJSON(state,error).length + 8192 + changes.count * 3072 + recordsBudget * 256;
   if (bytesBudget > 128 * 1024 * 1024 || recordsBudget > 1000 || manifestBudget > 65536) return HGIFailure(error,@"Abort exceeds durable evidence bounds");
   if (ack) {
+    if (!HGIVerifyAcknowledgedInversePermissions(state,changes,error)) return NO;
     HoliGitSnapshot *snapshot = nil;
     git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error];
     if (!repo) return NO;
@@ -1473,10 +1513,17 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
     NSDictionary *displacedIdentity = nil;
     id displacedBytes = HGIRead(_journal.transactionFD,@"abort-displaced-index",&displacedIdentity,error);
     if (![displacedIdentity isEqual:c[@"abortIndexIdentity"]] || ![displacedBytes isEqual:before]) return HGIFailure(error,@"Displacement captured a different index");
-    if (![self locks:NO cleaning:NO error:error]) return NO;
-    if (![c[@"abortIndexAbsent"] boolValue] &&
-        (![self checkPrivate:c[@"abortSourceName"] identity:c[@"abortSourceIdentity"] allowAbsent:NO error:error] || ![_journal validateFence:error] ||
-        renameatx_np(_journal.transactionFD,[c[@"abortSourceName"] fileSystemRepresentation],_journal.gitFD,"index",RENAME_EXCL) || fsync(_journal.gitFD) || fsync(_journal.transactionFD))) return HGIFailure(error,@"Witnessed index publication failed");
+    if (![self locks:NO cleaning:NO error:error] || ![self retainedGuards:error]) return NO;
+    if (![c[@"abortIndexAbsent"] boolValue]) {
+      NSDictionary *identity = nil;
+      struct stat verified, named;
+      NSString *name = c[@"abortSourceName"];
+      id source = HGIReadGeneration(_journal.transactionFD,name,&identity,&verified,error);
+      if (![source isEqual:after] || ![identity isEqual:c[@"abortSourceIdentity"]] || ![_journal validateFence:error] ||
+          fstatat(_journal.transactionFD,name.fileSystemRepresentation,&named,AT_SYMLINK_NOFOLLOW) || !HGIMetadataGeneration(named,verified) ||
+          renameatx_np(_journal.transactionFD,name.fileSystemRepresentation,_journal.gitFD,"index",RENAME_EXCL) ||
+          fsync(_journal.gitFD) || fsync(_journal.transactionFD)) return HGIFailure(error,@"Witnessed index publication failed");
+    }
     if (_checkpoint) _checkpoint([event stringByAppendingString:@"-index-published"],@"index");
   }
   NSDictionary *publishedIdentity = nil; id publishedBytes = [self metadata:@"index" identity:&publishedIdentity error:error];
@@ -1488,6 +1535,7 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   NSDictionary *state = [_journal readState:error], *c = [self coordinator:error]; if (!state || !c) return NO;
   if (![self retainedGuards:error]) return NO;
   if (![c[@"phase"] isEqual:@"aborted"]) {
+    if (c[@"acknowledgment"] && !HGIVerifyAcknowledgedInversePermissions(state,state[@"progress"][@"inverseChanges"],error)) return NO;
     if (![self replaceWitnessedIndexUndoingFiles:YES event:@"abort" error:error]) return NO;
     if (![self phase:@"aborted" error:error]) return NO;
   }
@@ -1533,6 +1581,9 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   if ([phase isEqual:@"staged"] || [phase isEqual:@"locked"] || [phase isEqual:@"files"]) {
     // Recheck unchanged tracked paths too, without interpreting the file module's
     // private progress schema. Changed paths are exclusively its responsibility.
+    if (![phase isEqual:@"files"] && plan[@"premergePermissions"] &&
+        ![HGICapturePremergePermissions(_journal.rootFD,plan[@"authorization"][@"oldEntries"],error) isEqual:plan[@"premergePermissions"]])
+      return HGIFailure(error,@"Original working permissions changed before publication");
     NSMutableDictionary *unchanged = [plan[@"authorization"][@"oldEntries"] mutableCopy];
     for (NSDictionary *change in plan[@"changes"]) [unchanged removeObjectForKey:change[@"path"]];
     if (!HNGVerifyTrackedIntegrationFiles(state[@"root"],unchanged,error) || !HGIPreflightIntegrationFiles(_journal,plan[@"changes"],error)) return NO;
@@ -1801,7 +1852,15 @@ NSDictionary *HGIIntegrateManagedWithMetadata(HoliNativeGit *native, NSString *r
     @{@"path":branchLog,@"newArtifact":@"target-branch-log",@"scratch":@"publish-branch-log",@"oldSlot":@"displaced-branch-log"},
     @{@"path":@"logs/HEAD",@"newArtifact":@"target-head-log",@"scratch":@"publish-head-log",@"oldSlot":@"displaced-head-log"}];
   if (retained) publications = @[publications[0]];
-  NSDictionary *durablePlan = @{@"version":retained ? @2 : @1,@"authorization":authorization,@"changes":prepared[@"changes"],@"metadata":guards,@"lockPaths":lockPaths,@"publications":publications};
+  NSMutableDictionary *durablePlan = [@{@"version":retained ? @2 : @1,@"authorization":authorization,@"changes":prepared[@"changes"],@"metadata":guards,@"lockPaths":lockPaths,@"publications":publications} mutableCopy];
+  if (retained) {
+    int directory = HGIRoot(root,error);
+    if (directory < 0) return nil;
+    NSDictionary *permissions = HGICapturePremergePermissions(directory,authorization[@"oldEntries"],error);
+    close(directory);
+    if (!permissions) return nil;
+    durablePlan[@"premergePermissions"] = permissions;
+  }
   if (!HGIDurablePlan(durablePlan,identity)) { HGIFailure(error,@"Invalid durable integration plan"); return nil; }
   NSData *planBytes = HGIJSON(durablePlan,error);
   for (NSData *image in [prepared[@"images"] allValues]) total += image.length;
@@ -1864,7 +1923,21 @@ NSDictionary *HGIRetainedMergeStatus(NSString *root, NSError **error) {
   if (unfinished.count > 1) { HGIFailure(error,@"Multiple active integrations"); return nil; }
   for (NSDictionary *record in unfinished) {
     NSDictionary *manifest = record[@"manifest"], *plan = manifest[@"plan"], *a = plan[@"authorization"];
-    if ([plan[@"version"] isEqual:@2]) return @{@"merge":@{@"id":manifest[@"uuid"],@"headOID":a[@"headOid"],@"incomingOID":a[@"incomingOid"],@"baseOID":a[@"baseOid"]}};
+    if ([plan[@"version"] isEqual:@2]) {
+      int directory = HGIRoot(root,error);
+      if (directory < 0) return nil;
+      NSDictionary *ack = manifest[@"progress"][@"coordinator"][@"acknowledgment"];
+      NSSet *paths = HGIResolutionScope(a[@"requiredPaths"],ack[@"entries"] ?: @{});
+      struct stat held, named;
+      BOOL safe = !fstat(directory,&held) && HNGUnsignedMatches(manifest[@"rootDev"],(unsigned long long)held.st_dev) &&
+        HNGUnsignedMatches(manifest[@"rootIno"],held.st_ino) && HGIFenceRetainedWorkingPaths(directory,paths,error);
+      int current = safe ? HGIRoot(root,error) : -1;
+      safe = safe && current >= 0 && !fstat(current,&named) && HGIDirectoryGeneration(held,named);
+      if (current >= 0) close(current);
+      close(directory);
+      if (!safe) { HGIFailure(error,@"Unsafe or changed retained working paths"); return nil; }
+      return @{@"merge":@{@"id":manifest[@"uuid"],@"headOID":a[@"headOid"],@"incomingOID":a[@"incomingOid"],@"baseOID":a[@"baseOid"]}};
+    }
   }
   return @{@"merge":NSNull.null};
 }
@@ -1896,11 +1969,21 @@ NSDictionary *HGIAcknowledgeRetainedMerge(HoliNativeGit *native, NSString *root,
   NSString *phase = c[@"phase"];
   BOOL ok = [state isEqual:manifest] && [transaction validateOwnership:error];
   BOOL settled = [phase isEqual:@"settled"], replay = [@[@"acknowledging",@"acknowledgment-cleanup"] containsObject:phase];
-  if (ok && ((!settled && !replay) || (ack && ![ack[@"entries"] isEqual:entries]))) ok = HGIFailure(error,@"Merge cannot accept a different acknowledgment");
-  if (ok && ack) ok = [transaction retainedGuards:error] &&
-    (settled ? [transaction noForeignLocks:error] : [transaction replacementLocksAreOwnedOrAbsent:error]) && HGIVerifyRetainedIndex(journal,a,error) &&
-    HGIVerifyMergedPublication(native,root,a,error) && HGIVerifyResolutionObjects(native,root,journal,ack,error);
-  if (ok && !ack) ok = [transaction prepareAcknowledgment:native root:root entries:entries policy:policy error:error];
+  if (ok && !settled && !replay) ok = HGIFailure(error,@"Merge cannot accept an acknowledgment in its current state");
+  if (ok && replay) {
+    NSSet *scope = HGIResolutionScope(a[@"requiredPaths"],entries);
+    NSDictionary *witnesses = ack[@"witnesses"];
+    ok = [ack[@"entries"] isEqual:entries] && [transaction retainedGuards:error] &&
+      [transaction replacementLocksAreOwnedOrAbsent:error] && HGIVerifyRetainedIndex(journal,a,error) &&
+      HGIVerifyMergedPublication(native,root,a,error) && HGIVerifyResolutionObjects(native,root,journal,ack,error) &&
+      [HGICaptureResolutionFiles(journal,entries,scope,witnesses,policy,NULL,error) isEqual:witnesses];
+    if (ok && [phase isEqual:@"acknowledgment-cleanup"]) {
+      NSDictionary *identity = nil;
+      id current = [transaction metadata:@"index" identity:&identity error:error];
+      ok = [current isEqual:[journal readArtifactNamed:ack[@"resultIndex"] error:error]] && [identity isEqual:ack[@"indexIdentity"]];
+    }
+  }
+  if (ok && settled) ok = [transaction prepareAcknowledgment:native root:root entries:entries policy:policy error:error];
   if (ok) ok = [transaction resume:error];
   state = [journal readState:nil]; c = state[@"progress"][@"coordinator"];
   ack = c[@"acknowledgment"];
