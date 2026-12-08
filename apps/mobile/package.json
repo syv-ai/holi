@@ -8,6 +8,7 @@
     "archive:ios": "node --import tsx scripts/archive-ios.mjs",
     "test:ios": "node --import tsx scripts/ios-simulator.mjs",
     "test:ios:credentials": "node --import tsx scripts/credential-simulator.mjs",
+    "test:ios:shell": "node --import tsx scripts/shell-simulator.mjs",
     "test:native-host": "node scripts/test-native-host.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

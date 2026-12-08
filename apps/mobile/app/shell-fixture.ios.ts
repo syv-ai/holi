@@ -1,0 +1,35 @@
+import { Utils } from '@nativescript/core'
+import { createGitHubCredentials } from './github-credentials'
+import { createGitHubHttp, type NativeRequest } from './github-http'
+import { createNativeCredentialStore } from './native-credentials.ios'
+import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
+import { createShellView } from './shell'
+import type { ShellDependencies } from './shell-model'
+
+export function createFixtureMobileShell() {
+  const environment = NSProcessInfo.processInfo.environment
+  const runId = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RUN_ID') as string
+  const credentials = () => createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
+  const acquisition = createNativeVaultAcquisition()
+  const request: NativeRequest = async (options) => {
+    const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
+    if (mode === 'error') throw new Error('Disposable GitHub response failure')
+    const payload = options.url.endsWith('/login/device/code')
+      ? { device_code: 'fixture-device-code', user_code: 'HOLI-1034', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 }
+      : { access_token: 'fixture-acceptance-token', token_type: 'bearer', scope: 'repo' }
+    return {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      content: { toJSON: () => payload },
+    } as Awaited<ReturnType<NativeRequest>>
+  }
+  const http = createGitHubHttp(request)
+  const dependencies: ShellDependencies = {
+    credentials,
+    authOptions: { clientId: 'fixture-client-id', fetch: http.deviceAuth },
+    openUrl: async (url) => Boolean(await Utils.openUrl(url)),
+    restoreVault: () => acquisition.restore(),
+    openVault: (selection) => acquisition.open(selection),
+  }
+  return createShellView(dependencies)
+}
