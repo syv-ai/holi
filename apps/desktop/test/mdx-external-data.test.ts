@@ -56,13 +56,19 @@ afterEach(async () => {
 })
 
 const fetchResource = (
-  kind: 'module' | 'css' | 'asset' | 'media',
+  kind: 'module' | 'css' | 'asset' | 'image' | 'media',
   overrides: Partial<Parameters<typeof fetchMdxExternalData>[0]> = {},
 ) =>
   fetchMdxExternalResourceData({
     url: network.entryURL.replace(
       '.js',
-      kind === 'css' ? '.css' : kind === 'asset' ? '.png' : kind === 'media' ? '.mp4' : '.js',
+      kind === 'css'
+        ? '.css'
+        : kind === 'asset' || kind === 'image'
+          ? '.png'
+          : kind === 'media'
+            ? '.mp4'
+            : '.js',
     ),
     signal: new AbortController().signal,
     assertAccess: () => true,
@@ -146,6 +152,24 @@ describe('fetchMdxExternalResourceData', () => {
       res.end('not css')
     }
     await expect(fetchResource('css')).rejects.toMatchObject({ code: 'unsupported-format' })
+  })
+
+  it('fetches document images as images without allowing stylesheet assets', async () => {
+    network.routes.respond = (_, res) => {
+      res.setHeader('Content-Type', 'image/png')
+      res.end(Buffer.from([0, 255, 128]))
+    }
+    await expect(fetchResource('image')).resolves.toMatchObject({
+      bytes: new Uint8Array([0, 255, 128]),
+    })
+    await expect(
+      fetchMdxExternalResourceData({
+        url: network.entryURL.replace('.js', '.woff2'),
+        signal: new AbortController().signal,
+        assertAccess: () => true,
+        kind: 'image',
+      }),
+    ).rejects.toMatchObject({ code: 'unsupported-format' })
   })
 
   it('accepts only the media MIME associated with the requested suffix', async () => {

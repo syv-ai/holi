@@ -53,10 +53,11 @@ export function isMdxExternalOrigin(value: unknown): value is string {
 /** Validate a raw import or redirect before authorization or canonical graph deduplication.
  * A relative destination requires the already vetted URL of the enclosing module or hop.
  */
-export type MdxExternalResourceKind = 'module' | 'css' | 'asset' | 'media'
+export type MdxExternalResourceKind = 'module' | 'css' | 'asset' | 'image' | 'media'
 
 export type ResolvedMdxExternalResource =
-  { url: URL; kind: 'module'; format: 'js' | 'jsx' } | { url: URL; kind: 'css' | 'asset' | 'media' }
+  | { url: URL; kind: 'module'; format: 'js' | 'jsx' }
+  | { url: URL; kind: 'css' | 'asset' | 'image' | 'media' }
 
 /** Resolve only explicitly supported resource kinds. Relative URLs are checked against
  * the already-vetted final URL of their parent response.
@@ -80,7 +81,9 @@ export function resolveMdxExternalResource(
       ? extension === '.css'
       : kind === 'asset'
         ? /\.(?:woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|svg)$/i.test(path)
-        : /\.(?:mp4|webm|mp3|wav)$/i.test(path)
+        : kind === 'image'
+          ? /\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(path)
+          : /\.(?:mp4|webm|mp3|wav)$/i.test(path)
   return allowed ? { url, kind } : { error: 'unsupported-format' }
 }
 

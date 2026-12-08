@@ -27,7 +27,7 @@ const DEPTH_LIMIT = 16
 const REQUEST_LIMIT = 10_000
 const ASSET_SUFFIX = /\.(?:png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i
 
-type ModuleFormat = 'mdx' | 'jsx' | 'js' | 'css' | 'asset' | 'media'
+type ModuleFormat = 'mdx' | 'jsx' | 'js' | 'css' | 'asset' | 'image' | 'media'
 type RemoteProvenance = {
   hops: Set<string>
   parents: Set<RemoteProvenance>
@@ -230,7 +230,7 @@ async function inspectGraph(
       try {
         await check()
         await validateRootAndAncestors()
-        if (format === 'asset' || format === 'media') {
+        if (format === 'asset' || format === 'image' || format === 'media') {
           if (emitArtifacts) {
             const mime =
               format === 'media'
@@ -282,20 +282,31 @@ async function inspectGraph(
             continue
           }
           const resourcePath = spec.split(/[?#]/, 1)[0] ?? ''
+          const binding =
+            'binding' in dep && typeof dep.binding === 'string' ? dep.binding : undefined
+          const documentResource = Boolean(binding?.startsWith('holi:document-resource:'))
           const kind: MdxExternalResourceKind =
-            'kind' in dep && (dep.kind === 'css' || dep.kind === 'asset' || dep.kind === 'media')
-              ? dep.kind
-              : /\.css$/i.test(resourcePath)
-                ? 'css'
-                : 'kind' in dep && dep.kind === 'media'
-                  ? 'media'
-                  : /\.(?:mp4|webm|mp3|wav)$/i.test(resourcePath)
+            documentResource && dep.kind === 'asset'
+              ? 'image'
+              : 'kind' in dep &&
+                  (dep.kind === 'css' || dep.kind === 'asset' || dep.kind === 'media')
+                ? dep.kind
+                : /\.css$/i.test(resourcePath)
+                  ? 'css'
+                  : 'kind' in dep && dep.kind === 'media'
                     ? 'media'
-                    : ASSET_SUFFIX.test(resourcePath)
-                      ? 'asset'
-                      : 'module'
+                    : /\.(?:mp4|webm|mp3|wav)$/i.test(resourcePath)
+                      ? 'media'
+                      : ASSET_SUFFIX.test(resourcePath)
+                        ? 'asset'
+                        : 'module'
           const absolute = /^https:\/\//i.test(spec)
-          if (emitArtifacts && (kind === 'asset' || kind === 'media') && format !== 'css') {
+          if (
+            emitArtifacts &&
+            (kind === 'asset' || kind === 'image' || kind === 'media') &&
+            format !== 'css' &&
+            !documentResource
+          ) {
             diagnostics.push(
               failure('Direct asset imports are unavailable for compilation', line, dep.column),
             )
@@ -304,7 +315,7 @@ async function inspectGraph(
           if (remote || absolute) {
             // Validate the raw spelling before consulting either canonical graph cache.
             const destination =
-              absolute || (remote && (format === 'css' || relativeUrl(spec)))
+              absolute || (remote && (format === 'css' || relativeUrl(spec) || documentResource))
                 ? resolveMdxExternalResource(spec, kind, remote?.url)
                 : null
             if (!destination || 'error' in destination) {
@@ -316,18 +327,24 @@ async function inspectGraph(
             const target = destination.url
             if (
               emitArtifacts &&
-              (kind === 'asset' || kind === 'media') &&
+              (kind === 'asset' || kind === 'image' || kind === 'media') &&
               !(kind === 'media'
                 ? mdxMediaMime(decodeURIComponent(target.pathname))
-                : mdxAssetMime(decodeURIComponent(target.pathname)))
+                : kind === 'image'
+                  ? /\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(decodeURIComponent(target.pathname))
+                  : mdxAssetMime(decodeURIComponent(target.pathname)))
             ) {
               diagnostics.push(failure('Unsupported external MDX asset format', line, dep.column))
               continue
             }
             const resolved = redirects.get(target.href) ?? target.href
+            if (documentResource && kind !== 'image' && kind !== 'media') {
+              diagnostics.push(failure('Unsupported document resource format', line, dep.column))
+              continue
+            }
             const cycle = active.has(resolved)
             if (cycle || completed.has(resolved)) {
-              if (emitArtifacts) targets[spec] = { path: resolved }
+              if (emitArtifacts) targets[documentResource ? binding! : spec] = { path: resolved }
               recordRemotePath(resolved, remote?.provenance)
               if (cycle)
                 diagnostics.push(
@@ -383,7 +400,10 @@ async function inspectGraph(
             }
             await check()
             const destinationAfterRedirects = resolveMdxExternalResource(fetched.url, kind)
-            const data = kind === 'asset' || kind === 'media' ? fetched.bytes : fetched.text
+            const data =
+              kind === 'asset' || kind === 'image' || kind === 'media'
+                ? fetched.bytes
+                : fetched.text
             if (data === undefined) {
               readBudget -= FILE_LIMIT
               diagnostics.push(
@@ -402,7 +422,7 @@ async function inspectGraph(
               continue
             }
             const { url: final } = destinationAfterRedirects
-            if (emitArtifacts) targets[spec] = { path: final.href }
+            if (emitArtifacts) targets[documentResource ? binding! : spec] = { path: final.href }
             const childFormat =
               destinationAfterRedirects.kind === 'module'
                 ? destinationAfterRedirects.format
@@ -425,13 +445,19 @@ async function inspectGraph(
           }
           const ext = kind === 'module' ? spec.match(/\.(mdx|jsx|js)$/i)?.[1]?.toLowerCase() : kind
           if (
-            (format !== 'css' && !spec.startsWith('./') && !spec.startsWith('../')) ||
+            (format !== 'css' &&
+              !documentResource &&
+              !spec.startsWith('./') &&
+              !spec.startsWith('../')) ||
             spec.startsWith('/') ||
             /[\\?#]/.test(spec) ||
             /^[a-z][a-z\d+.-]*:/i.test(spec) ||
             (kind === 'asset' && emitArtifacts && !mdxAssetMime(spec)) ||
+            (kind === 'image' &&
+              emitArtifacts &&
+              !/\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(spec)) ||
             (kind === 'media' && emitArtifacts && !mdxMediaMime(spec)) ||
-            ((kind === 'asset' || kind === 'media') &&
+            ((kind === 'asset' || kind === 'image' || kind === 'media') &&
               !emitArtifacts &&
               !ASSET_SUFFIX.test(spec)) ||
             (kind === 'css' && !/\.css$/i.test(spec)) ||
@@ -442,7 +468,10 @@ async function inspectGraph(
           }
           let child: string
           try {
-            child = vaultRelPath(posix.normalize(posix.join(posix.dirname(safe), spec)))
+            const decoded = decodeURIComponent(spec)
+            if (/[\\\u0000-\u001f\u007f]/u.test(decoded) || /%2f/i.test(spec))
+              throw new Error('unsafe')
+            child = vaultRelPath(posix.normalize(posix.join(posix.dirname(safe), decoded)))
           } catch {
             diagnostics.push(failure('Unsupported local MDX module specifier', line, dep.column))
             continue
@@ -453,7 +482,7 @@ async function inspectGraph(
             )
             continue
           }
-          if (emitArtifacts) targets[spec] = { path: child }
+          if (emitArtifacts) targets[documentResource ? binding! : spec] = { path: child }
           if (active.has(child)) {
             diagnostics.push(failure(`Dependency cycle involving ${child}`, line, dep.column))
             continue
@@ -532,7 +561,7 @@ async function inspectGraph(
                 throw new Error('changed')
               const body = Buffer.concat(chunks)
               data =
-                kind === 'asset' || kind === 'media'
+                kind === 'asset' || kind === 'image' || kind === 'media'
                   ? body
                   : new TextDecoder('utf-8', { fatal: true }).decode(body)
               await check()

@@ -99,7 +99,7 @@ export async function fetchMdxExternalResourceData(options: {
       const result = await fetchHop(target, first, check, signal, options.kind)
       await check()
       if ('bytes' in result) {
-        if (options.kind === 'asset' || options.kind === 'media')
+        if (options.kind === 'asset' || options.kind === 'image' || options.kind === 'media')
           return { url: target.href, bytes: result.bytes }
         try {
           return {
@@ -316,7 +316,9 @@ async function fetchHop(
     const expectedMime =
       kind === 'media'
         ? mdxMediaMime(decodeURIComponent(target.pathname))
-        : (kind === 'asset' && mdxAssetMime(decodeURIComponent(target.pathname))) || undefined
+        : ((kind === 'asset' || kind === 'image') &&
+            mdxAssetMime(decodeURIComponent(target.pathname))) ||
+          undefined
     const validType =
       kind === 'module'
         ? MODULE_MEDIA_TYPES.has(mediaType ?? '') ||
