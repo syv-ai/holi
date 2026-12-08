@@ -1297,7 +1297,7 @@ export function createRouter(deps: RouterDeps) {
           if (!isSeenRevisionPath(change.path)) continue
           const prior = revisions.get(change.path)
           const tip = result.tip
-          if (tip && (!prior || (await repo.isAncestor(prior, tip))))
+          if (tip && (!prior || prior === tip || (await repo.isAncestor(prior, tip))))
             revisions.set(change.path, tip)
         }
       }

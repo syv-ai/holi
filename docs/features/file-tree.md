@@ -82,6 +82,17 @@ only a proved committed revision actually displayed in a visible, unlocked view.
 Subscriptions and retained seen revisions are machine-local main-process state,
 keyed by vault remote; the shell-mounted unread projection follows the active vault.
 
+Subscribed history uses bulk local Git traversal rather than a recent-commit window
+or endpoint net diff. It retains early edits, reverts, deletions and changes against
+every merge parent, deduplicating only identical commit/path pairs. Seen revisions
+suppress only their own ancestors, not incomparable sibling edits. Queries share a
+five-second, 8 MiB cumulative Git-output budget, with explicit incomplete outcomes
+rather than truncated success or a reset baseline. The history warning stays visible
+while background retries are pending in the same context; a complete response clears
+it, and changing vault, account or subscriptions retires it. Commit and path-pair
+counts are not limits. Replacement objects and lazy fetching are disabled; historical
+symlink and gitlink records are excluded without reading their content.
+
 **Catch up.** Files → More file actions → Catch up opens a guided tab, also available
 in the command menu. Previous file and Next file traverse a captured queue of
 subscribed unread paths. Eligible changes are labelled Source unknown, not attributed
