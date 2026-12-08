@@ -1,13 +1,19 @@
 /**
- * The Radar app (docs/features/radar.md) in two tabs:
+ * The Radar app (docs/features/radar.md) in three tabs, the one in front
+ * kept on this machine:
  *
  * - Overview: every project side by side with its work, each card saying
  *   who it is for and how urgent it is; adding a task or a project; the
  *   focus block while one runs; what Radar suggests tidying, and how far to
  *   trust it (each source's health).
+ * - Focus: only what needs the person now, a few tasks at a time, what came
+ *   back from the agents, and a chat for changing the tasks
+ *   (`focus/focus-tab.tsx`).
  * - Time: where the day and the week went, per project.
  *
- * Beside both, on the right, the Radar chat (`radar-chat.tsx`).
+ * Beside the Overview and Time, on the right, the Radar chat
+ * (`radar-chat.tsx`); Focus has its own. The conversations and the commands
+ * are kept in step with the agent's sessions here, whichever tab is in front.
  */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { RefreshCw } from 'lucide-react'
@@ -27,6 +33,8 @@ import { ItemSheet } from './item-sheet'
 import { StartDialog } from './start-dialog'
 import { NewProjectDialog } from './new-project-dialog'
 import { NewTaskDialog } from './new-task-dialog'
+import { useCommandUpkeep } from './commands'
+import { FocusTab } from './focus/focus-tab'
 import { RadarChat } from './radar-chat'
 import {
   loadRadarAtom,
@@ -36,6 +44,7 @@ import {
   radarTabAtom,
   type RadarTab,
 } from './state'
+import { useThreadUpkeep } from './threads'
 import { TimePanel } from './time-panel'
 
 function Loading(): React.JSX.Element {
@@ -73,7 +82,10 @@ export function RadarView(): React.JSX.Element {
   const reload = useSetAtom(loadRadarAtom)
   const setRadar = useSetAtom(radarAtom)
   const [tab, setTab] = useAtom(radarTabAtom)
+  const focus = tab === 'focus'
   const [sweeping, setSweeping] = useState(false)
+  useThreadUpkeep()
+  useCommandUpkeep()
 
   const sweep = async () => {
     if (remote === null) return
@@ -97,17 +109,18 @@ export function RadarView(): React.JSX.Element {
           <RefreshCw aria-hidden className={sweeping ? 'motion-pulse' : undefined} />
         </IconButton>
       </ViewHeader>
-      {/* The board on the left, the Radar chat on the right, folded or open. */}
+      {/* The board or the week on the left, the Radar chat on the right,
+          folded or open; Focus across the whole surface with its own. */}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {error !== null && radar === null ? (
+          {!focus && error !== null && radar === null ? (
             <EmptyState
               role="alert"
               title="Radar could not be read"
               description={error}
               action={{ label: 'Retry', onClick: () => void reload() }}
             />
-          ) : radar === null ? (
+          ) : !focus && radar === null ? (
             <Loading />
           ) : (
             <Tabs
@@ -119,33 +132,44 @@ export function RadarView(): React.JSX.Element {
                 <TabsList>
                   <TabsTrigger value="overview">
                     Overview
-                    <span className="tabular-nums text-muted-foreground">
-                      {radar.view.now.length + radar.view.next.length}
-                    </span>
+                    {radar !== null && (
+                      <span className="tabular-nums text-muted-foreground">
+                        {radar.view.now.length + radar.view.next.length}
+                      </span>
+                    )}
                   </TabsTrigger>
+                  <TabsTrigger value="focus">Focus</TabsTrigger>
                   <TabsTrigger value="time">Time</TabsTrigger>
                 </TabsList>
               </div>
-              <ScrollArea className="min-h-0 flex-1">
-                {/* The board takes the pane's width; the rest reads in a column. */}
-                <div className="flex w-full flex-col p-4">
-                  <TabsContent value="overview">
-                    <OverviewPanel radar={radar} />
-                  </TabsContent>
-                  <TabsContent value="time">
-                    <div className="mx-auto w-full max-w-3xl">
-                      <TimePanel radar={radar} />
+              {focus ? (
+                <TabsContent value="focus" className="flex min-h-0 flex-1">
+                  <FocusTab />
+                </TabsContent>
+              ) : (
+                radar !== null && (
+                  <ScrollArea className="min-h-0 flex-1">
+                    {/* The board takes the pane's width; the rest reads in a column. */}
+                    <div className="flex w-full flex-col p-4">
+                      <TabsContent value="overview">
+                        <OverviewPanel radar={radar} />
+                      </TabsContent>
+                      <TabsContent value="time">
+                        <div className="mx-auto w-full max-w-3xl">
+                          <TimePanel radar={radar} />
+                        </div>
+                      </TabsContent>
                     </div>
-                  </TabsContent>
-                </div>
-              </ScrollArea>
+                  </ScrollArea>
+                )
+              )}
             </Tabs>
           )}
         </div>
-        <RadarChat />
+        {!focus && <RadarChat />}
       </div>
       {/* The sheets and dialogs an item or case opens, from the board or the
-          chat's Next up, whichever tab is in front. */}
+          chat's Next up or Focus, whichever tab is in front. */}
       {radar !== null && (
         <>
           <NewTaskDialog projects={projectChoices(radar)} />

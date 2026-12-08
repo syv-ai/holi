@@ -18,6 +18,7 @@ import type {
   Signal,
   SourceId,
   Verdict,
+  WaitFor,
 } from './signal'
 import { signalIdOf } from './signal'
 
@@ -77,12 +78,18 @@ function prune(state: RadarState, now: number): RadarState {
       return live.get(key.slice(0, at))?.version === key.slice(at + 1)
     }),
   )
+  // The person's word on an item outlives it a month, in case it comes back.
+  const kept = (id: string, at: string): boolean =>
+    live.has(signalIdOf(id)) || now - Date.parse(at) < OVERRIDE_KEEP_MS
   const overrides = Object.fromEntries(
-    Object.entries(state.overrides).filter(
-      ([id, o]) => live.has(signalIdOf(id)) || now - Date.parse(o.at) < OVERRIDE_KEEP_MS,
-    ),
+    Object.entries(state.overrides).filter(([id, o]) => kept(id, o.at)),
   )
-  return { ...state, verdicts, triageTries, overrides }
+  const corrections = Object.fromEntries(
+    Object.entries(state.corrections).filter(([id, c]) => kept(id, c.at)),
+  )
+  // A question about no one item stands until it is answered.
+  const asks = state.asks.filter((a) => a.itemId === undefined || kept(a.itemId, a.at))
+  return { ...state, verdicts, triageTries, overrides, corrections, asks }
 }
 
 /** A message's text is kept only until triage has read that version. */
@@ -195,6 +202,10 @@ export type OverrideChange =
       settled?: { into?: string }
     }
   | { kind: 'snooze'; until: string }
+  /** Snoozed until something happens rather than until a time. */
+  | { kind: 'wait'; on: WaitFor }
+  /** Back now from a snooze of either kind. */
+  | { kind: 'wake' }
   | { kind: 'drop' }
   | { kind: 'pin'; pinned: boolean }
   | { kind: 'restore' }
@@ -237,9 +248,21 @@ export function applyOverride(
         )
       }
       break
-    case 'snooze':
-      next = { ...before, snoozedUntil: change.until, at }
+    case 'snooze': {
+      const { waitFor: _w, woke: _k, ...rest } = before
+      next = { ...rest, snoozedUntil: change.until, at }
       break
+    }
+    case 'wait': {
+      const { snoozedUntil: _s, woke: _k, ...rest } = before
+      next = { ...rest, waitFor: change.on, at }
+      break
+    }
+    case 'wake': {
+      const { snoozedUntil: _s, waitFor: _w, woke: _k, ...rest } = before
+      next = { ...rest, at }
+      break
+    }
     case 'drop':
       next = { ...before, dropped: true, at }
       break

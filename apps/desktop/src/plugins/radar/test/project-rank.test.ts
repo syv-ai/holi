@@ -24,6 +24,8 @@ const view = (over: Partial<RadarView>): RadarView => ({
   now: [],
   next: [],
   waiting: [],
+  agentAsks: [],
+  asks: [],
   followUps: [],
   later: [],
   blocked: [],

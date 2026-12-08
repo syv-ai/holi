@@ -10,7 +10,7 @@ import { watch } from 'node:fs'
 import { access, mkdir, readFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { pluginSettingValue, vaultRelPath } from '@holi/shared'
+import { pluginSettingValue, snapshotTasks, vaultRelPath } from '@holi/shared'
 import {
   completionStatuses,
   lockPath,
@@ -19,6 +19,8 @@ import {
   resolveBin,
   runGit,
   toolPath,
+  withFileLock,
+  writeAtomic,
   type MainPlugin,
   type PluginCtx,
 } from '../../../main/plugin-api'
@@ -39,7 +41,7 @@ import { mcpCollector } from './collectors/mcp'
 import { sessionsCollector } from './collectors/sessions'
 import { meetingsCollector, notesCollector, tasksCollector } from './collectors/vault'
 import { RADAR_NAMESPACES, radarCapabilities } from './capabilities'
-import { taskAdder } from './add-task'
+import { taskAdder, withFrontmatter } from './add-task'
 import { caseFiles } from './case-files'
 import { createConversations, lastTurns } from './conversations'
 import { createKeeper } from './case-keeper'
@@ -242,6 +244,13 @@ async function activate(ctx: PluginCtx) {
   const addTask = taskAdder({
     createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
     taskFolder: async () => (await setting<string>(ctx.root, 'taskFolder')).trim(),
+    async annotate(path, fields) {
+      const rel = vaultRelPath(path)
+      const abs = await lockPath(ctx.root, rel)
+      await withFileLock(abs, async () => {
+        await writeAtomic(ctx.root, rel, withFrontmatter(await readFile(abs, 'utf8'), fields))
+      })
+    },
     place: (itemId, project) => radar!.place(itemId, project),
     sweep: () => void radar?.sweep('tasks'),
   })
@@ -386,8 +395,20 @@ async function activate(ctx: PluginCtx) {
         (await ctx.call('google.messageIds', { id: thread })) as string[],
       createTask: async (args) => (await ctx.call('tasks.create', args)) as { path: string },
       completeTask: async (path) => {
+        const was =
+          (snapshot === null
+            ? undefined
+            : snapshotTasks(snapshot).items.find((t) => t.path === path)
+          )?.status ?? 'todo'
         const { done } = completionStatuses(await readVaultStatuses(ctx.root))
         await ctx.call('tasks.update', { path, patch: { status: done } })
+        return { was, set: done }
+      },
+      setTaskStatus: async (path, status) => {
+        await ctx.call('tasks.update', { path, patch: { status } })
+      },
+      deleteTask: async (path) => {
+        await ctx.call('tasks.delete', { path })
       },
       taskFolder: async () => (await setting<string>(ctx.root, 'taskFolder')).trim(),
       discord: {

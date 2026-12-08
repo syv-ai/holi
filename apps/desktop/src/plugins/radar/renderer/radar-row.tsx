@@ -4,7 +4,8 @@
  * closing it with a note on the left, and on the right opening it where it
  * lives, sending it to an agent, snoozing it, the rest in a menu, and Done
  * last. Done, snooze and drop say so in a toast
- * with Undo.
+ * with Undo. "This is wrong" points the chat's input at the item with a
+ * correction begun.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
@@ -68,6 +69,9 @@ import { useOpenItem } from './open-item'
 import { radarCap } from './radar-cap'
 import { SourceMark } from './source-mark'
 import {
+  chatSizeAtom,
+  chatPrefillAtom,
+  chatTargetAtom,
   doneNoteAtom,
   message,
   projectChoices,
@@ -149,6 +153,21 @@ function useAct(): (item: RadarItem, act: Act) => Promise<void> {
     } catch (e) {
       toast(`Could not do that: ${message(e)}`)
     }
+  }
+}
+
+/** Say Radar has an item wrong: the chat's input, opened if it was folded,
+ *  is about the item with `/correct ` written in, for whose turn it is or
+ *  its next step. */
+export function useSayWrong(): (item: RadarItem) => void {
+  const setTarget = useSetAtom(chatTargetAtom)
+  const setPrefill = useSetAtom(chatPrefillAtom)
+  const setSize = useSetAtom(chatSizeAtom)
+  const size = useAtomValue(chatSizeAtom)
+  return (item) => {
+    if (size === 'folded') setSize('open')
+    setTarget({ to: 'item', itemId: item.id })
+    setPrefill('/correct ')
   }
 }
 
@@ -334,14 +353,17 @@ function Badges({ item }: { item: RadarItem }): React.JSX.Element | null {
   )
 }
 
-/** Why it stands there, who it is for, what state it is in, each once, and
- *  how long ago it last moved. */
+/** Why it stands there (and why it waits, when that says more), who it is
+ *  for, what state it is in, each once, and where the fact came from and
+ *  when ("Mail · 2h ago"), else how long ago it last moved. */
 function subline(item: RadarItem, now: number): string {
   const parts = [item.reason]
+  const waits = item.waitingOn?.reason
+  if (waits !== undefined && !item.reason.includes(waits)) parts.push(waits)
   if (item.who !== undefined && !item.reason.includes(item.who)) parts.push(item.who)
   if (item.next !== undefined && !item.reason.includes(item.next)) parts.push(`Next: ${item.next}`)
   if (item.detail !== undefined && item.detail !== item.reason) parts.push(item.detail)
-  parts.push(ago(Date.parse(item.at), now))
+  parts.push(item.origin ?? ago(Date.parse(item.at), now))
   return parts.filter((p) => p !== '').join(' · ')
 }
 
@@ -384,6 +406,7 @@ export function CloseWithNote({ item }: { item: RadarItem }): React.JSX.Element 
 export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element {
   const act = useAct()
   const focus = useStartFocus()
+  const sayWrong = useSayWrong()
   return (
     <>
       {item.kind !== 'dash-task' && (
@@ -424,6 +447,7 @@ export function ItemActionBar({ item }: { item: RadarItem }): React.JSX.Element 
           <DropdownMenuItem onSelect={() => void act(item, { verb: 'pin', off: item.pinned })}>
             {item.pinned ? 'Unpin' : 'Pin to the top'}
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => sayWrong(item)}>This is wrong…</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => void act(item, { verb: 'drop' })}>
             Not mine: never show it

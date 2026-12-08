@@ -149,6 +149,7 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
   const open =
     view.now.length +
     view.next.length +
+    view.agentAsks.length +
     view.followUps.length +
     view.waiting.length +
     view.later.length +
@@ -225,6 +226,7 @@ export function OverviewPanel({ radar }: { radar: RadarPayload }): React.JSX.Ele
             )}
             <Band title="Now" items={view.now} />
             <Band title="Next" items={view.next} />
+            <Band title="Your agent chats ask" items={view.agentAsks} />
             <Band title="Follow up" items={view.followUps} />
             <Band title="Waiting on others" items={view.waiting} />
             <Folded title="Later" count={view.later.length}>

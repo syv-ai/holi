@@ -14,6 +14,7 @@
  */
 import type { CloseNote } from './done-log'
 import type { Progress } from './progress'
+import type { Action, Ask as RadarAsk } from './receipts'
 
 /** Where a signal came from. */
 export type SourceId =
@@ -190,6 +191,26 @@ export interface Override {
   dropped?: true
   /** First in Now, until unpinned. */
   pinned?: true
+  /** Hidden until this happens, rather than until a time: listed as waiting
+   *  on it, and back when it does (`rank.ts`) or when the person wakes it. */
+  waitFor?: WaitFor
+  /** What woke a snooze that waited for something, once Radar saw it
+   *  happen: kept, so it stays awake when that goes again. */
+  woke?: { at: string; by: string }
+  at: string
+}
+
+/** What a snooze waits for in place of a time: another item to close, a
+ *  person to write, or an event only the person can say happened. */
+export type WaitFor = { item: string } | { person: string } | { event: string }
+
+/** The person's correction of what Radar derived about an item: whose turn
+ *  it is (`me`, or a name) and its next step. It holds for the version of
+ *  the item it was made on, so something new there outranks it again. */
+export interface Correction {
+  ball?: string
+  next?: string
+  version: string
   at: string
 }
 
@@ -381,6 +402,13 @@ export interface RadarState {
   /** What the person said as they closed items, newest first
    *  (`shared/done-log.ts`). */
   closeNotes: CloseNote[]
+  /** The person's corrections, by item id (`radar.correct`). */
+  corrections: Record<string, Correction>
+  /** Questions Radar asked the person that are not answered yet. */
+  asks: RadarAsk[]
+  /** What Radar changed, oldest first, with how to undo it
+   *  (`shared/receipts.ts`). */
+  actions: Action[]
 }
 
 export const EMPTY_STATE: RadarState = {
@@ -406,6 +434,9 @@ export const EMPTY_STATE: RadarState = {
   progress: {},
   progressRead: {},
   closeNotes: [],
+  corrections: {},
+  asks: [],
+  actions: [],
 }
 
 /** A short, stable hash of text, for a signal's id or version. FNV-1a, so it

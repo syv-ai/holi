@@ -15,9 +15,12 @@
  * 5. The rest.
  *
  * Now holds at most three, from the first four tiers, and only what fits
- * before the next meeting; Next holds seven; Later is counted. What I wait on
- * others for is a band of its own, out of the way, and so is what cannot
- * move before another open item (`afterOf`).
+ * before the next meeting; Next holds seven; Later is counted. In the rest,
+ * the newest comes first and what lay untouched two weeks is marked stale,
+ * after the fresh. What I wait on others for is a band of its own, out of
+ * the way, and so is what cannot move before another open item (`afterOf`)
+ * and what the person snoozed until something happens. A step from one of
+ * the person's own agent chats is listed on its own, never in Now.
  */
 import {
   needsTriage,
@@ -26,17 +29,20 @@ import {
   type DashLink,
   type DashState,
   type NextMeeting,
+  type Correction,
   type Override,
   type RadarState,
   type Signal,
   type SignalKind,
   type SourceId,
   type Urgency,
+  type WaitFor,
 } from './signal'
 import { EMPTY_CONFIG, personOf, projectOf, type RadarConfig } from './projects'
+import type { Ask, WaitingOn } from './receipts'
 
 const NOW_SIZE = 3
-const NEXT_SIZE = 7
+export const NEXT_SIZE = 7
 
 /** How long a message may wait for triage before it shows unread, so a
  *  triage that never runs hides nothing. */
@@ -52,6 +58,10 @@ const DAY_MS = 24 * 60 * 60_000
 
 /** How long I wait on somebody before it is time to follow up. */
 const FOLLOW_UP_MS = 2 * DAY_MS
+
+/** How long the rest may lie untouched before it reads as a stale leftover
+ *  rather than a fresh ask. */
+const STALE_MS = 14 * DAY_MS
 
 /** What the Dash task started for an item is doing: Dash's own state, or
  *  `starting` until Dash lists it, `finished` once Dash no longer does
@@ -109,6 +119,18 @@ export interface Item {
   unlocks?: ItemRef[]
   /** What it waited for closed lately: it can move since `at`. */
   released?: { at: string; by: string }
+  /** Untouched so long, with nothing pressing it, that it is likely stale:
+   *  Radar offers to tidy it up. */
+  stale?: true
+  /** A step or decision from one of the person's own agent chats: listed on
+   *  its own (`RadarView.agentAsks`), never in Now. */
+  agentAsk?: true
+  /** Where the fact it stands on came from, and when, in words: "mail ·
+   *  2h ago", "your word in chat · today 12:19", "case keeper". (`source`
+   *  is the collector it came through.) */
+  origin?: string
+  /** Why it waits, and since when: set on every item of the `waiting` band. */
+  waitingOn?: WaitingOn
 }
 
 /** Another item, named. */
@@ -144,7 +166,14 @@ export interface SetAside {
 export interface RadarView {
   now: Item[]
   next: Item[]
+  /** What waits on somebody or something else: on another person, or snoozed
+   *  until an item closes, a person writes or an event. Each says why in
+   *  `waitingOn`. */
   waiting: Item[]
+  /** Steps and decisions from the person's own agent chats, kept out of Now. */
+  agentAsks: Item[]
+  /** Questions Radar asked the person and nobody answered yet. */
+  asks: Ask[]
   /** What I have waited on long enough to chase. */
   followUps: Item[]
   later: Item[]
@@ -166,6 +195,7 @@ export interface RadarView {
 /** Every open item of a view, in band order. */
 export const viewItems = (view: RadarView): Item[] => [
   ...view.now,
+  ...view.agentAsks,
   ...view.next,
   ...view.followUps,
   ...view.waiting,
@@ -180,6 +210,17 @@ function dueMs(due: string): number {
   return /^\d{4}-\d{2}-\d{2}$/.test(due)
     ? new Date(`${due}T23:59:59`).getTime()
     : new Date(due).getTime()
+}
+
+/** "just now", "5m ago", "3h ago", "2d ago": how long since, for a fact's
+ *  origin. */
+function ago(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
 }
 
 /** "3 days", "5 hours", "20 minutes". */
@@ -201,6 +242,10 @@ interface Draft extends Omit<Item, 'tier' | 'reason' | 'pinned'> {
   channel?: string
   /** What its source says it comes after, as ids. */
   afterIds?: string[]
+  /** Its step is mine because a conversation with my own agent says so. */
+  chatStep?: true
+  /** Snoozed until something happens that has not: why, and since when. */
+  onHold?: WaitingOn
 }
 
 function tierOf(d: Draft, pinned: boolean, now: number): { tier: number; reason: string } {
@@ -323,7 +368,7 @@ function withNext<T extends Draft>(d: T, c: Signal): T {
     version: `${d.version}|${c.version}`,
     ...(c.next === undefined ? {} : { next: c.next }),
     ...(c.stuck === true
-      ? { stuck: true, waiting: false }
+      ? { stuck: true, waiting: false, ...(d.stuck ? {} : { chatStep: true as const }) }
       : c.waiting === true && !d.stuck
         ? { waiting: true }
         : {}),
@@ -426,6 +471,11 @@ function compare(a: Item & Draft, b: Item & Draft): number {
   const au = a.urgency === undefined ? 4 : URGENCY_ORDER[a.urgency]
   const bu = b.urgency === undefined ? 4 : URGENCY_ORDER[b.urgency]
   if (au !== bu) return au - bu
+  // The rest: fresh asks before stale leftovers, the newest first.
+  if (a.tier === 5 && b.tier === 5 && !a.waiting && !b.waiting) {
+    const stale = Number(a.stale === true) - Number(b.stale === true)
+    return stale !== 0 ? stale : Date.parse(b.at) - Date.parse(a.at)
+  }
   // Whoever has waited longest first.
   return Date.parse(a.at) - Date.parse(b.at)
 }
@@ -438,8 +488,77 @@ const strip = ({
   email: _e,
   channel: _c,
   afterIds: _a,
+  chatStep: _cs,
+  onHold: _h,
   ...item
 }: Item & Draft): Item => item
+
+/** An item with the person's correction: whose turn it is and its next
+ *  step, which beat what its source and Radar's readings say. */
+function corrected<T extends Draft>(d: T, c: Correction): T {
+  const ball =
+    c.ball === undefined
+      ? {}
+      : c.ball.toLowerCase() === 'me'
+        ? { waiting: false, chatStep: undefined }
+        : { waiting: true, blocking: false, stuck: false, who: c.ball, chatStep: undefined }
+  return { ...d, ...ball, ...(c.next === undefined ? {} : { next: c.next }) }
+}
+
+/** The words of a name or an address, to tell whether a signal is from a
+ *  person: every word the person was named by is among its sender's. */
+const words = (s: string): string[] =>
+  s
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w !== '')
+
+/** Whether a signal is the person writing: not a meeting they are in, nor
+ *  a mail I sent them that waits for an answer, whose `who` is them too. */
+const wroteBy = (s: Signal, person: string): boolean =>
+  s.source !== 'calendar' && !s.id.startsWith('mail:sent:') && fromPerson(s, person)
+
+function fromPerson(s: Signal, person: string): boolean {
+  const want = words(person)
+  const have = new Set(words(`${s.who ?? ''} ${s.email ?? ''}`))
+  return want.length > 0 && want.every((w) => have.has(w))
+}
+
+/**
+ * Whether what an item was snoozed until has happened (docs/features/radar.md,
+ * Snooze): the item it waited for is no longer open, or the person it waited
+ * for wrote after the snooze. An event only the person can say happened, by
+ * waking it. Null while it still waits.
+ */
+function wokeBy(
+  on: WaitFor,
+  since: string,
+  state: RadarState,
+  open: ReadonlySet<string>,
+  heard: readonly Signal[],
+): { at: string; by: string } | null {
+  if ('item' in on) {
+    if (open.has(on.item)) return null
+    const gone = state.closed
+      .filter((c) => c.id === on.item || signalIdOf(c.id) === on.item)
+      .sort((a, b) => b.at.localeCompare(a.at))[0]
+    return { at: gone?.at ?? since, by: gone?.title ?? on.item }
+  }
+  if ('person' in on) {
+    const word = heard
+      .filter((s) => Date.parse(s.at) > Date.parse(since) && wroteBy(s, on.person))
+      .sort((a, b) => a.at.localeCompare(b.at))[0]
+    return word === undefined ? null : { at: word.at, by: `${on.person} wrote` }
+  }
+  return null
+}
+
+/** Why an item snoozed until something waits, in words. */
+function holdReason(on: WaitFor, titles: ReadonlyMap<string, string>): string {
+  if ('item' in on) return `Until “${titles.get(on.item) ?? on.item}” closes`
+  if ('person' in on) return `Until ${on.person} writes`
+  return `Until ${on.event}`
+}
 
 /** Whether I have waited on it long enough to chase it: since it last
  *  moved, or since what it waited for closed. */
@@ -582,40 +701,102 @@ function kinPlaces(state: RadarState): Map<string, string> {
   return out
 }
 
-export function rank(
-  state: RadarState,
-  now: number,
-  config: RadarConfig = EMPTY_CONFIG,
-): RadarView {
-  const { drafts: all, setAside, unread, unreadable, hosted } = drafts(state, now)
-  const planned = new Set(state.today?.ids ?? [])
+/**
+ * Every item as it is told, with what decides whether it is open: the Dash
+ * task Radar started for an item takes its conversation with it, and the
+ * item's version is then the pair's, the version Done records. So whether an
+ * item is closed, folded or open is read off that one version everywhere.
+ */
+function toldDrafts(state: RadarState, now: number) {
+  const made = drafts(state, now)
+  const { hosted } = made
+  const all = made.drafts.map((d) => {
+    const linked = state.dashLinks[d.id]
+    const talk = linked === undefined ? undefined : hosted.get(`dash:${linked.task}`)
+    return talk === undefined ? d : withNext(d, talk)
+  })
+  const why = (d: Draft) => hidden(state.overrides[d.id], d.version, now)
   // A Dash task Radar started for an item shows on that item while it is
   // listed, not as an item of its own.
-  const shown = new Set(
-    all.filter((d) => hidden(state.overrides[d.id], d.version, now) === null).map((d) => d.id),
-  )
+  const shown = new Set(all.filter((d) => why(d) === null).map((d) => d.id))
   const folded = new Set(
     Object.entries(state.dashLinks)
       .filter(([id]) => shown.has(id))
       .map(([, l]) => `dash:${l.task}`),
   )
+  // What is open, snoozed included, by item and message id, for a snooze
+  // until another item closes; and every title, to name it.
+  const open = new Set(all.filter((d) => why(d) !== 'done').flatMap((d) => [d.id, d.signalId]))
+  const titles = new Map(
+    all.flatMap((d) => [[d.signalId, d.title] as const, [d.id, d.title] as const]),
+  )
+  return { ...made, drafts: all, folded, open, titles }
+}
+
+/**
+ * The state with every snooze whose condition happened marked woken
+ * (docs/features/radar.md, Snooze): what woke it is kept in the item's
+ * override (`woke`), once, so the item stays awake when what woke it goes (a
+ * mail read and archived, the waited-for item brought back). The same state
+ * when nothing woke.
+ */
+export function withWakes(state: RadarState, now: number): RadarState {
+  const waits = Object.entries(state.overrides).filter(
+    ([, o]) => o.waitFor !== undefined && o.woke === undefined,
+  )
+  if (waits.length === 0) return state
+  const { open } = toldDrafts(state, now)
+  const heard = Object.values(state.signals).flat()
+  let overrides = state.overrides
+  for (const [id, o] of waits) {
+    const woke = wokeBy(o.waitFor!, o.at, state, open, heard)
+    if (woke !== null) overrides = { ...overrides, [id]: { ...o, woke } }
+  }
+  return overrides === state.overrides ? state : { ...state, overrides }
+}
+
+export function rank(
+  state: RadarState,
+  now: number,
+  config: RadarConfig = EMPTY_CONFIG,
+): RadarView {
+  const {
+    drafts: all,
+    setAside,
+    unread,
+    unreadable,
+    hosted,
+    folded,
+    open,
+    titles,
+  } = toldDrafts(state, now)
+  const planned = new Set(state.today?.ids ?? [])
   const kin = kinPlaces(state)
+  const heard = Object.values(state.signals).flat()
   let snoozed = 0
   const asleep: Draft[] = []
   const live: (Item & Draft)[] = []
-  for (const drafted of all) {
-    if (drafted.kind === 'dash-task' && folded.has(drafted.id)) continue
-    // The Dash task folded into this item takes its conversation with it.
-    const linked = state.dashLinks[drafted.id]
-    const talk = linked === undefined ? undefined : hosted.get(`dash:${linked.task}`)
-    const d = talk === undefined ? drafted : withNext(drafted, talk)
-    const o = state.overrides[d.id]
-    const why = hidden(o, d.version, now)
+  for (const told of all) {
+    if (told.kind === 'dash-task' && folded.has(told.id)) continue
+    const linked = state.dashLinks[told.id]
+    const o = state.overrides[told.id]
+    const why = hidden(o, told.version, now)
     if (why === 'snoozed') {
       snoozed++
-      asleep.push(d)
+      asleep.push(told)
     }
     if (why !== null) continue
+    // The person's word on whose turn it is and what is next, while nothing
+    // new happened there since they gave it.
+    const fix = state.corrections[told.id]
+    const word = fix !== undefined && fix.version === told.version ? fix : undefined
+    const d = word === undefined ? told : corrected(told, word)
+    const wait = o?.waitFor
+    const woke = wait === undefined ? null : (o!.woke ?? wokeBy(wait, o!.at, state, open, heard))
+    const onHold =
+      wait !== undefined && woke === null
+        ? { reason: holdReason(wait, titles), since: o!.at }
+        : undefined
     const pinned = o?.pinned === true
     const project = projectOf(config, {
       ...(d.repo === undefined ? {} : { repo: d.repo }),
@@ -644,19 +825,39 @@ export function rank(
     const dashStuck =
       dash !== undefined &&
       (dash.state === 'waiting' || dash.state === 'error' || dash.state === 'needs-trust')
+    const ranked = tierOf(
+      {
+        ...d,
+        ...(who === undefined ? {} : { who }),
+        // What its Dash task asks now beats a conversation's last step.
+        ...(dashStuck ? { stuck: true, detail: dashReason(dash), next: undefined } : {}),
+      },
+      pinned,
+      now,
+    )
+    // A step of mine that only my own agent chat says is mine waits beside
+    // the queue, unless something more pressing puts it there or the person
+    // said whose turn it is.
+    const agentAsk =
+      ranked.tier === 3 &&
+      !dashStuck &&
+      word?.ball === undefined &&
+      d.stuck &&
+      (d.source === 'chats' || d.chatStep === true)
+    const stale =
+      ranked.tier === 5 && d.due === undefined && now - Date.parse(d.at) > STALE_MS && !d.waiting
     live.push({
       ...d,
       pinned,
-      ...tierOf(
-        {
-          ...d,
-          ...(who === undefined ? {} : { who }),
-          // What its Dash task asks now beats a conversation's last step.
-          ...(dashStuck ? { stuck: true, detail: dashReason(dash), next: undefined } : {}),
-        },
-        pinned,
-        now,
-      ),
+      ...ranked,
+      ...(onHold === undefined ? {} : { onHold, reason: onHold.reason }),
+      origin:
+        word === undefined
+          ? `${SOURCE_LABELS[d.source]} · ${ago(now - Date.parse(d.at))}`
+          : `your word · ${ago(now - Date.parse(word.at))}`,
+      ...(agentAsk ? { agentAsk: true as const } : {}),
+      ...(stale ? { stale: true as const } : {}),
+      ...(woke !== null && now - Date.parse(woke.at) < RELEASED_MS ? { released: woke } : {}),
       ...(dash === undefined ? {} : { dash }),
       ...(who === undefined ? {} : { who }),
       ...(placed === null ? {} : { project: placed }),
@@ -686,8 +887,10 @@ export function rank(
         : {}),
     }
   })
-  const blocked = linked.filter(isBlocked)
-  const free = linked.filter((i) => !isBlocked(i))
+  // Snoozed until something happens: waiting on it, whatever else it is.
+  const held = linked.filter((i) => i.onHold !== undefined)
+  const blocked = linked.filter((i) => i.onHold === undefined && isBlocked(i))
+  const free = linked.filter((i) => i.onHold === undefined && !isBlocked(i))
   const freedAt = (i: Item): number | undefined => {
     const f = links.freed.get(i.id)
     return f === undefined ? undefined : Date.parse(f.at)
@@ -696,7 +899,8 @@ export function rank(
   const waitingAll = free.filter((i) => i.waiting && i.tier > 1)
   const followUps = waitingAll.filter((i) => chase(i, now, freedAt(i)))
   const waiting = waitingAll.filter((i) => !chase(i, now, freedAt(i)))
-  const rest = free.filter((i) => !(i.waiting && i.tier > 1))
+  const agentAsks = free.filter((i) => i.agentAsk === true && !(i.waiting && i.tier > 1))
+  const rest = free.filter((i) => !(i.waiting && i.tier > 1) && i.agentAsk !== true)
 
   const meeting = state.nextMeeting
   const before = meeting === null ? Infinity : (Date.parse(meeting.start) - now) / 60_000
@@ -721,7 +925,18 @@ export function rank(
     now: nowBand.map(strip),
     next: queue.slice(0, NEXT_SIZE).map(strip),
     later: queue.slice(NEXT_SIZE).map(strip),
-    waiting: waiting.map(strip),
+    waiting: [
+      ...held.map((i) => ({ ...strip(i), waitingOn: i.onHold! })),
+      ...waiting.map((i) => ({
+        ...strip(i),
+        waitingOn: {
+          reason: i.reason,
+          since: new Date(Math.max(Date.parse(i.at), freedAt(i) ?? -Infinity)).toISOString(),
+        },
+      })),
+    ],
+    agentAsks: agentAsks.map(strip),
+    asks: state.asks,
     followUps: followUps.map((i) => ({
       ...strip(i),
       reason: `Waiting ${span(now - Math.max(Date.parse(i.at), freedAt(i) ?? -Infinity))}${i.who === undefined ? '' : ` on ${i.who}`}`,

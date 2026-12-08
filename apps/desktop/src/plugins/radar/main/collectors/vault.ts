@@ -35,6 +35,11 @@ import { MINUTE, why, type Collector } from './types'
 
 const DAY = 24 * 60 * MINUTE
 
+/** The frontmatter key of a task that names who waits on me for it, which
+ *  `radar add --who` writes (`add-task.ts`): its item is somebody held up
+ *  until I act. */
+export const TASK_WHO = 'who'
+
 export interface VaultDeps {
   root: string
   snapshot(): VaultSnapshot | null
@@ -71,7 +76,18 @@ export function tasksCollector(deps: VaultDeps): Collector {
           .items.filter((t) => !isClosedStatus(statuses, t.status) && isMine(t, viewer, now))
           .map((t): Signal => {
             const id = `tasks:${t.path}`
-            const version = shortHash([t.title, t.status, t.due, t.priority, t.estimate].join('|'))
+            const said = t.extra?.[TASK_WHO]
+            const who = typeof said === 'string' && said.trim() !== '' ? said.trim() : undefined
+            const version = shortHash(
+              [
+                t.title,
+                t.status,
+                t.due,
+                t.priority,
+                t.estimate,
+                ...(who === undefined ? [] : [who]),
+              ].join('|'),
+            )
             const minutes = estimateMinutes(t.estimate)
             // A task tagged waiting is something I wait for: "Waiting on
             // Anna: the numbers", which a blocked focus block makes.
@@ -101,6 +117,7 @@ export function tasksCollector(deps: VaultDeps): Collector {
               at: previous.find((p) => p.id === id)?.at ?? new Date(now).toISOString(),
               version,
               detail: t.status === 'todo' ? 'A task' : `A task, ${t.status}`,
+              ...(who === undefined ? {} : { who, blocking: true }),
               ...(t.due === undefined ? {} : { due: t.due }),
               ...(t.priority === undefined ? {} : { urgency: t.priority as Urgency }),
               ...(minutes === null ? {} : { minutes }),

@@ -5,7 +5,7 @@
  * and placed in its project.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { taskAdder } from '../main/add-task'
+import { taskAdder, withFrontmatter } from '../main/add-task'
 import { createTaskWriter, type TaskWriterDeps } from '../main/task-writer'
 import { NO_PROJECT, withNamed, type ProjectRow } from '../shared/project-rank'
 import { draftOfNote, parseTaskDraft, type TaskDraft } from '../shared/task-note'
@@ -139,6 +139,7 @@ describe('making the task', () => {
   it('tags it, marks what is urgent and due, and places it in its project', async () => {
     const created: unknown[] = []
     const placed: [string, string][] = []
+    const annotated: [string, Record<string, string>][] = []
     let swept = 0
     const add = taskAdder({
       createTask: async (args) => {
@@ -146,6 +147,7 @@ describe('making the task', () => {
         return { path: 'Tasks/call.md' }
       },
       taskFolder: async () => 'Tasks',
+      annotate: async (path, fields) => void annotated.push([path, fields]),
       place: async (id, project) => placed.push([id, project]),
       sweep: () => void swept++,
     })
@@ -159,8 +161,11 @@ describe('making the task', () => {
       },
     ])
     expect(placed).toEqual([['tasks:Tasks/call.md', 'Holi']])
+    // Who waits is the task's own, where the tasks source reads it.
+    expect(annotated).toEqual([['Tasks/call.md', { who: 'Anna' }]])
     await add({ title: 'Loose', urgent: false }, undefined)
     expect(placed).toHaveLength(1)
+    expect(annotated).toHaveLength(1)
     expect(swept).toBe(2)
   })
 })
@@ -180,5 +185,15 @@ describe('a named project with nothing open', () => {
     expect(
       withNamed([row('Holi')], ['holi', 'Memoctopus', 'Memoctopus', NO_PROJECT]).map((r) => r.name),
     ).toEqual(['Holi', 'Memoctopus', NO_PROJECT])
+  })
+})
+
+describe('a key set in a task file', () => {
+  it('goes into its frontmatter, the rest kept as written', () => {
+    const text = '---\nstatus: todo # mine\ntags:\n  - radar\n---\n\n# Call Anna\n\nBody.\n'
+    expect(withFrontmatter(text, { who: 'Anna' })).toBe(
+      '---\nstatus: todo # mine\ntags:\n  - radar\nwho: Anna\n---\n\n# Call Anna\n\nBody.\n',
+    )
+    expect(withFrontmatter('# Bare\n', { who: 'Anna' })).toBe('---\nwho: Anna\n---\n# Bare\n')
   })
 })

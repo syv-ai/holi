@@ -502,6 +502,47 @@ describe('vault collectors', () => {
       ['task.me.md', undefined, undefined],
     ])
   })
+
+  it('reads who waits on a task, so it ranks as them waiting', async () => {
+    const snapshot = {
+      ...emptyVaultSnapshot(),
+      claimed: {
+        tasks: {
+          items: [
+            {
+              path: 'svar.local.md',
+              title: 'Svar Simon',
+              status: 'todo',
+              tags: ['radar'],
+              assignees: [],
+              description: '',
+              extra: { who: ' Simon ' },
+            },
+            {
+              path: 'plain.local.md',
+              title: 'Plain',
+              status: 'todo',
+              tags: [],
+              assignees: [],
+              description: '',
+            },
+          ],
+          errors: [],
+        },
+      },
+    } as unknown as VaultSnapshot
+    const res = await tasksCollector({
+      root: '/',
+      snapshot: () => snapshot,
+      statuses: async () => parseStatusesFile(null).statuses,
+      viewer: () => 'me',
+    }).sweep(input)
+    if (!res.ok) throw new Error('failed')
+    expect(res.signals.map((s) => [s.title, s.who, s.blocking])).toEqual([
+      ['Svar Simon', 'Simon', true],
+      ['Plain', undefined, undefined],
+    ])
+  })
 })
 
 describe('discord and connected tools', () => {

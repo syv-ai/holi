@@ -184,12 +184,38 @@ the source strip.
 5. Work in flight with no next step yet (a branch with no pull request).
 6. The rest.
 
-Within a tier: earliest due, then priority, then whoever has waited longest. Now takes the first
-three from tiers 1 to 4, leaving for Next what is longer than the time before the next meeting.
-What I wait on others for (CI running, a review requested of someone else, a Dash agent working)
-is its own band. A follow-up (something somebody owes me) that has waited two days, or whose due
-date has passed, moves to Follow up: mine to chase. One piece of work is one item: a branch goes when a pull request or Dash task
-stands for it, and a Dash task with nothing to ask goes when a pull request does.
+Within a tier: earliest due, then priority, then whoever has waited longest; but in the rest
+(tier 6) fresh asks come before stale leftovers, the newest first, and an item there with no due
+date that nothing has touched for fourteen days is marked `stale`, so Radar can offer to tidy
+it up. Now takes the first three from tiers 1 to 4, leaving for Next what is longer than the time
+before the next meeting. What I wait on others for (CI running, a review requested of someone
+else, a Dash agent working) is its own band, and each item in it says why and since when
+(`waitingOn`). A follow-up (something somebody owes me) that has waited two days, or whose due
+date has passed, moves to Follow up: mine to chase. One piece of work is one item: a branch goes
+when a pull request or Dash task stands for it, and a Dash task with nothing to ask goes when a
+pull request does.
+
+A step that is mine only because one of the person's own agent chats says so (a conversation's
+next step, on the conversation or on the pull request it hosts) would otherwise be tier 4 and
+fill Now above work somebody else waits for. It is marked `agentAsk` and listed on its own
+(`agentAsks`, a band of their own on the Overview), never in Now; something more pressing (a due
+date, urgent, a pin) or the person's word on whose turn it is puts it back in the queue. A Dash
+task that stopped for the person is not such a step: it ranks as before.
+
+A task can say who waits on it: `holi radar add --who Simon` writes `who: Simon` into the task's
+frontmatter (`main/add-task.ts`; `tasks.create` writes only the fields the tasks plugin knows), and
+the tasks source reads it back (`collectors/vault.ts`), so the item ranks as "Simon is waiting".
+
+Every item says where the fact it stands on came from and when (`origin`: "Mail · 2h ago", or
+"your word · just now" for a correction), beside its reason.
+
+**Corrections.** `radar.correct` (`holi radar correct <id> --ball me|<name> --next "<text>"`)
+keeps the person's word on an item in the state (`corrections`): `--ball me` takes it out of
+Waiting, `--ball <name>` puts it there with that person, `--next` is its next step. It holds for
+the version of the item it was made on, so it outranks every derived fact until something new
+happens there; a second word on the same version adds to the first. On a case, by its file,
+`--ball` writes the case's ball as the keeper does (`why: Your word`), which holds until an item in
+the case moves.
 
 ## After
 
@@ -214,6 +240,63 @@ The links come from three places, and Radar's own apply at once, since they hide
   tick each, and "Nothing: it can move now" (`radar.after`, also `holi radar after <id> <other>`,
   `""` for nothing, `--auto` to take the word back). The person's word on an item replaces both
   other sources for it.
+
+## Snooze
+
+A snooze hides an item until a time (`shared/snooze.ts`: `3h`, `2d`, `tomorrow`, `monday`,
+`next-week`, a date) and counts it as snoozed. Work often waits on something that has no date
+("until we have a signed contract", "until I get the material"), so a snooze can wait on that
+instead (`Override.waitFor`, `applyOverride` kinds `wait` and `wake` in `shared/merge.ts`):
+
+- `--until-item <id>`: until that item closes, however it closes;
+- `--until-person <name>`: until that person writes, that is a signal dated after the snooze whose
+  sender's name or address holds every word of the name; a meeting with them (the calendar) and a
+  mail I sent them that waits for an answer (`mail:sent:…`) name them too, and are not them
+  writing;
+- `--until "<what happens>"`: an event only the person can say happened. Words that name no time
+  are read as an event; a single word that is no time is refused as a likely typo.
+
+Such an item leaves Now, Next and Later and stands in Waiting, its reason the condition ("Until
+“Get the contract signed” closes", "Until Simon writes") and `waitingOn.since` the moment it was
+snoozed; it is not counted as snoozed. It wakes by itself when the item closes or the person
+writes (`wokeBy` in `shared/rank.ts`; the item closes as Done recorded it, with the conversation
+of its Dash task when it has one), and says what woke it for three days as Unlocked does
+(`released`). The wake is kept in the item's override (`woke`, written by `withWakes` with the
+change that caused it), so the item stays awake when what woke it goes again (the mail read and
+archived, the item brought back); a new snooze starts over; any snooze wakes at once with `radar.wake` (`holi radar wake <id>`). A snooze of
+one kind replaces the other.
+
+## Receipts
+
+Every change a capability makes when called with `by` (`you` or `chat`) is kept as a receipt
+(`shared/receipts.ts`, the `actions` in the state, the newest two hundred): who asked, the verb,
+what happened in words ("Snoozed “Svar Simon” until monday"), the item and the scope it was asked
+in (`--scope all|project:<name>|case:<file>`). A call without `by` keeps none, so the board's own
+buttons, which have Undo of their own, add nothing. `radar.log` (`holi radar log`) reads them
+back, newest first, each with its id.
+
+`radar.undo` (`holi radar undo <id>`) puts the item back exactly as it was before the change:
+Radar's whole record of it (its override, closes, link, placement and correction) is taken before
+the change and restored; and what the change did outside the state is taken back too, each only
+while the file is as Radar left it (else it refuses with a conflict, the person's edit kept): a
+task's status set again while it is still the status Radar set (`completeTask` says what it was
+and what it set), a ticked checkbox unticked while the note still has the fingerprint it had once
+ticked (the log keeps that hash and the one line as it was, never a copy of the note), a task
+Radar added removed with its placement while it hashes as made (one already gone leaves only the
+placement to take back), a Dash task archived restored, a Dash task that Bring it back restored
+archived again, a case edited back. Since an undo puts the item back as it was before, undoing an
+older change would revert a later one to the same item or file; so while a later receipt that can
+be undone touches the same item or file and is not undone, the older one waits (`blockerOf`):
+`radar.log` gives it `blockedBy` ("Undo the later change first: …", naming the newest such
+change), and `radar.undo` refuses with it. Undoable: snooze and wake, done, drop, pin, restore, after (`link`), place, add, correct,
+caseItem and caseDone. The rest (focus, focusEnd, plan, dash, addProject, accept and decline) are
+kept and say they cannot be undone; accept and decline keep theirs only once the yes or the no
+happened.
+
+**Questions.** A chat that needs the person's answer records it with `radar.ask`
+(`holi radar ask <scope> "<question>" [--itemId <id>]`): it stands on the view (`asks`) and comes
+back in [Focus](#focus) until `radar.answered <id>`, rather than only at the end of a chat nobody
+reopens.
 
 ## Projects and people
 
@@ -397,7 +480,10 @@ task or a conversation through main, `radar.reveal`), To chase (what you wait on
 agent at work included; shown when there is any), each item one line with its own place and how
 long ago it last moved. Yours and To chase list strands, not items (`threadsOf`): only what can
 move now has a line, and under it, nearest first, what waits for it (After), so a chain of five
-steps reads as one line and four to come. What waits for something outside the case has a list of
+steps reads as one line and four to come. The strand whose front unlocks the most of the case,
+counting what waits for it through another, comes first, then Radar's order: a step a chain waits
+for goes before one nothing waits for, wherever a case's fronts are listed (here, Next up and
+Focus). What waits for something outside the case has a list of
 its own. Then Done when, folded to its progress until opened
 to tick; then
 Open the note, Mark done and Read it again now. An item's menu has Add to case, a tick per open
@@ -552,77 +638,204 @@ It reports; it does not judge.
 - **Who waits**: each card says it (Answer Anna, Review for Bo, Chase Adam, Waiting on Anna), and
   `holi radar people` lists it per person.
 
+## Focus
+
+Radar's second tab, between the Overview and Time (`radarTabAtom`, the tab in front kept on this
+machine), answers one question: what needs me right now. It shows a few tasks at a time and
+nothing else, so the person sends one off, then the next, while the agents they sent work to run
+in parallel and come back on their own. The rules are pure (`shared/focus.ts`, read from the
+payload the window already has); the parts are in `renderer/focus/`, laid out in
+`focus-tab.tsx`. Overview and Time keep the docked chat ([Ask Radar](#ask-radar)); Focus has its
+own.
+
+- **The rail** (`project-rail.tsx`, `scopesOf` in `shared/scopes.ts`): Everything, then each
+  project by name with its open cases nested under it, then the cases in no project. A project the
+  projects file names is listed even while nothing in it is open (`projectNames`), so its
+  conversation is kept. Each row says where the ball is (on the person, an agent of theirs at
+  work, with somebody else, or nobody's, the person first) and how many items are open in it.
+  Choosing a row is the scope (`scopeAtom`, kept per vault on this machine,
+  `holi:radar:deskScope`): the open tasks and the chat keep to it, and the chat's scope chip sets
+  the same choice. A scope that went away (a case closed, a project renamed) reads as Everything
+  (`knownScope`).
+- **The open tasks** (`open-tasks.tsx`, `openTasksOf`): the queue Next up works down (today's
+  plan, Now, then Next, which starts with every case's step that is the person's turn), then what
+  waited on somebody long enough to chase (Follow up, two days), each once, in that order, in the
+  chosen scope. Left out: what an agent is at (a Dash task working or starting, a command running
+  on it), what the person sent and has not had back, and what stands as a return (below). What is
+  on hold or waits for another item is not in the queue to begin with. At most four show
+  (`OPEN_SLOTS`), and one quiet line says how many more wait for a slot; a task leaving frees its
+  slot, and the next rises into it (`motion-in-rise`, the view's one entrance). A card
+  (`task-card.tsx`) shows the title, which opens the task where it lives without sending it, one
+  line of why it is open (its reason: whose turn, who waits, for how long), and its project and
+  case. Send, an arrow at its top right, is the card's one primary button; snooze, Done, Close
+  with a note, This is wrong, Everything about it and Not mine are behind one menu. The first card
+  is expanded with a field, "Add a word for it, optional"; clicking or tabbing to another card
+  expands that one instead. Enter in the field sends. Nothing open says so in one line, with New
+  task; loading is skeleton cards; Radar not read is an error with Retry.
+- **Send** (`use-send.ts`, `sendRouteOf`) hands the task to the program it belongs in, with the
+  person's word, and the card leaves its slot at once; it comes back if the send fails, and until
+  then is hidden while its version is the one sent (`useSent`, this run only). Where it goes:
+
+  | The task                                                           | Send                                                                                                                                                    |
+  | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Its Dash task waits on the person (`dashTaskToAnswer`)             | The word is that task's answer (`radar.dash` with `task`); with no word, Dash opens on the task                                                         |
+  | It has a Dash task, or is one                                      | Dash opens on it; a word goes to that task as its next turn                                                                                             |
+  | A review, pull request, issue, branch or coding conversation       | A new Dash task in the project Dash suggests for it, told the word and Radar's brief; with none suggested, the start dialog asks, and the card stays    |
+  | Anything else: a mail, a task, a checkbox, a meeting, a chase, ... | It opens where it lives (`useOpenItem`: a mail in Mail, a note in its tab, a chase as a message to whom it waits on); a word runs as a command about it |
+
+  Radar has no reply-draft path of its own, so a mail opens on its thread and a word ("say yes to
+  Thursday") is a command, whose agent may draft but asks before anything leaves the machine. A
+  send that is only an opening says so in a toast with Show it again. Dash is told once per press;
+  a second press while one is under way does nothing, and main never sends a failed message twice.
+
+- **What came back** (`returns.tsx`, `returnsOf`), at the top right: small cards, newest first,
+  for what needs the person: an item's Dash task that finished its turn, is done in Dash, stopped,
+  stopped on an error, needs the folder trusted or asks (a Dash task of its own only when it asks
+  or is stuck), a command that finished or asks a permission, and a question Radar asked
+  (`view.asks`). Each says what happened in one line, with an arrow that opens it in its program
+  (Dash on the task, or the item's sheet once Dash no longer lists it; the command's terminal in
+  the chat; the question in the chat's input, focused to answer) and a dismiss. Three show
+  (`RETURN_SLOTS`), the rest counted under them, shown on asking. A returned task takes no open
+  slot until its card is opened or dismissed; then it is an ordinary open task again if the ball
+  is on the person. Each return has a key (the item, its Dash task's state and since when; the
+  command's session and state; the question), and what is opened or dismissed is kept per vault
+  on this machine (`holi:radar:focusDismissed`, the newest three hundred), so the same return does
+  not stand again while the next one for the same item does. A command that came back is known
+  to this run only (`commandsDoneAtom`); what it did is a receipt.
+- **The chat**, at the bottom right, about 360 pixels wide like the rest of that column: the
+  scope's conversation (`conversation.tsx`, the agent's own terminal) and its input
+  (`chat-input.tsx`), for adding, changing, splitting, snoozing, closing and correcting tasks and
+  cases. It stands folded to its header while the scope has no conversation, until the person
+  opens it; a word with no item goes to the conversation, and a slash command acts on the task
+  that is expanded. [Ask Radar](#ask-radar) describes both.
+- **Undo**: a change made from Focus (a snooze, Done or Not mine from a card's menu, a slash
+  command in the chat) is the person's own (`by: 'you'`, with its scope), so it leaves a receipt;
+  a toast says what happened and, while the receipt can be undone, offers Undo (`radar.undo`,
+  `renderer/undo-toast.ts`).
+
 ## Ask Radar
 
-Radar has one chat with its assistant, on its right (`renderer/radar-chat.tsx`): one session of the
-vault's agent per vault, which stays whatever is asked of it, so a conversation about the work is
-never lost behind another. It is the session's own terminal (the agent service's `Window`), folded
-to a rail, open, or wide, kept on this machine with the session's id. New chat starts a fresh one
-and shows it, and a chat whose session ended offers to start again. Beside it stand the chats about
-one item each ([Next up](#next-up)); folded, the rail says when any chat, the Radar chat or an
-item's, needs the person, and opens the panel on the first that does, the Radar chat before the
-items'.
+The Radar chat is where the person tells Radar things. Beside the Overview and Time it is docked on
+Radar's right (`renderer/radar-chat.tsx`, `RadarChat`, its size `chatSizeAtom`, kept on this
+machine), folded to a rail, open, or wide: top to bottom, [Next up](#next-up) for the chosen
+scope, the scope's conversation, and one input. Folded, the rail says when a conversation or a
+command waits on the person and opens on it. Its regions stack and never overlap, however short
+the window: Next up keeps its size, the conversation the rest and never less than a few lines (its
+header alone while folded), the input pinned at the bottom. In [Focus](#focus) the same
+conversation and input stand at the bottom right, without Next up, for adding and changing tasks.
 
-The chat is where the person types. With no session yet, a field at its foot starts one
-(`renderer/ask-radar.tsx`, `AgentService.begin`), its first turn the question with what the
-assistant may run (`renderer/assistant.ts`); Enter on an empty field asks for an overview. Once a
-session runs, its own terminal is the field: Holi draws no second one beside the agent's, which
-fought it when it was tried (`agent-sessions.md`). The assistant reads `holi radar list` and
-`holi radar cases`, answers briefly, and proposes what to tidy (items already settled, duplicates,
-an item in the wrong project or missing from its case, a finished case) as a numbered list with
-each id and why, then waits for the person's yes before it runs `done`, `snooze`, `pin`, `place`,
-`after`, `caseItem`, `caseDone`, `drop` or `dash`; the agent's own permission prompts still ask
-before each command. With no agent running, the chat is not there.
+**Scopes and conversations.** A conversation belongs to a scope (`ScopeId`): Everything, a
+project, or a case. There is one per scope (`renderer/threads.ts`, `shared/threads.ts`), a
+background session of the vault's agent (`AgentService.begin`) kept on this machine per vault by
+scope (`holi:radar:threads`, checked as it is read back). Longer talk is about a case or a project,
+not one item, so a conversation follows the scope rather than the item. Its first turn is a brief
+(`threadPrompt` in `renderer/assistant.ts`) that names the scope and lists its open items compactly
+(id, title, why), then the commands and the rules below, then the person's word. A word while it
+runs is its next turn (`AgentService.message`). Its own terminal shows above the input (the agent
+service's `Window`, `renderer/conversation.tsx`), folding to its header; Holi draws around it and never redraws it. A
+conversation is forgotten when its session ends (the next word starts a new one), and forgotten
+when its scope goes (a case closed, a project gone), its session stopped only while idle: one
+mid-turn is left to finish. A session counts as ended only when this window saw it run in this
+vault (`sessionWatchAtom`, per vault) and the agent, having listed the vault's sessions since it
+opened (`sessionsLoadedAtom`, set by `radarVault`), lists it no more: until that list comes, after
+a vault switch or a reload, every session looks ended. Everything's conversation is never
+forgotten for an ended session; its next word starts a new one in its place. The older chats fold
+in once Radar is read and the agent has listed the sessions: the one Radar chat
+(`holi:radar:chatSessions`) becomes Everything's, and a chat about one item
+(`holi:radar:itemChats`) becomes the conversation of the project or case the item is in when that
+scope has none; the rest have nowhere to go, so their sessions are stopped while idle and they are
+forgotten. One still mid-turn is left running and stays kept, to fold again once it is idle.
+
+**One input** (`renderer/chat-input.tsx`), with a scope chip that reads and sets the scope Focus's
+rail chooses (`scopeAtom`; ⇧⌘O opens it) and what it is about, shown above the field: docked,
+Next up's item; in Focus, the scope's conversation; either way an item "This is wrong" points it
+at, or a question Radar asked that came back. What is typed goes, first match wins:
+
+- A slash command goes straight to the capability as the person's own (`by: 'you'`), with no agent
+  run: `/snooze <when>` or `/snooze until <item id | @person | event>`, `/wake`,
+  `/done [why | note]`, `/correct ball <me | name>` or `/correct next <step>` (`radar.correct`),
+  `/dash [what it should know]` (with words, to the item's Dash task as its answer when it waits on
+  the person, as below), `/next` (`shared/slash.ts`). A menu (the stock `Command`) offers
+  them while only the verb is typed; Enter on a bare verb runs it, except `/snooze` and
+  `/correct`, which it completes for what follows. In Focus, with no item picked, it acts on the
+  open task that is expanded. A toast says what it did, with Undo while it can be taken back.
+- With a question picked, its answer: to the conversation of the question's scope, as "Your
+  question … My answer …", after which the question goes (`radar.answered`) and the input is
+  about Next up again.
+- About an item whose Dash task waits on the person (it asked, or finished its turn), the answer to
+  that task (`radar.dash` with `task`).
+- About any other item, a **command** (`renderer/commands.ts`): a background session of its own
+  that opens no tab, briefed with that item alone and the word last (`commandPrompt`). It acts and
+  stops; once its turn is over (it worked, then went idle; its run settled; or it stands idle a
+  minute after it was sent, `COMMAND_GRACE_MS`, which is how a turn that ran unwatched ends) the
+  session is stopped and forgotten, and one the agent no longer lists is forgotten. The commands
+  are kept on this machine per vault (`holi:radar:commands`, checked as read back), so one left
+  running by a reload, a vault switch or Radar closed is stopped once Radar is back. While it runs
+  its item is no open task in Focus; one that asks a permission comes back there, and the
+  conversation's header offers it (A command asks your permission), opening its terminal in the
+  conversation's place. One whose turn is over comes back in Focus too. Burst triage is one-line
+  words about many items, each wanting an action, not a chat to revisit, so a word about an item
+  is a command.
+- With no item, the scope's conversation; Enter on an empty field asks it for an overview.
+
+**What the briefs say.** An imperative is acted on at once, without asking, when `holi radar undo`
+can take it back; the assistant asks first only before something leaves the machine (a mail, a
+message to a Dash task or anyone, anything outward). People leave "Should I run it?" unanswered,
+and expect their word to be the yes. The briefs list the verbs with their arguments, the
+`--why` values (`finished`, `not-mine`, `not-a-task`, `elsewhere`, `instead`), the conditional
+snooze (`--until-item`, `--until-person`, `--until`), `wake`, `correct`, `undo`, `ask`, `help`, and
+say to read with `holi radar list --brief`, never the full list. Every change carries
+`--by chat --scope '<scope>'`, the scope one shell word in single quotes whatever a project is
+called, so it leaves a receipt the person can undo. A question only the person can answer is
+recorded with `holi radar ask '<scope>' "<question>" [--itemId <id>]`, which brings it back in
+Focus, and the run stops instead of waiting at the end of a chat nobody reads. A conversation's
+brief opens by saying what the chat is for: adding, changing, splitting, snoozing, closing and
+correcting Radar's tasks and cases, `holi radar add` among its verbs. The agent's own permission
+prompts still ask before each command.
+
+**Keys** (`renderer/use-chat-keys.ts`), live while the input is on screen: / puts the cursor in
+the input, outside a text field and the terminal; ⇧⌘O opens the scope picker. Neither is in the
+shell's table or the menu ([keyboard shortcuts](keyboard-shortcuts.md)); the scope chip names its
+key in its tooltip.
 
 ### Next up
 
-Atop the chat stands the one item to take now (`renderer/next-up.tsx`, `shared/next-up.ts`), so
+Atop the docked chat stands the one item to take now (`renderer/next-up.tsx`, `shared/next-up.ts`), so
 there is always an answer to what is next: the first of today's plan, then Now, then Next, with
-arrows to step through that queue and its place in it. Above the card, the project the item is
+arrows to step through that queue and its place in it. Next starts with the front of every open
+case whose turn is the person's (`withCaseFronts` in `shared/cases.ts`, applied as main builds the
+payload, so the board and `holi radar list` agree): of each strand (`threadsOf`, the one that
+unlocks the most first), the step that
+can move now and waits on the person, taken out of Next, Later or the agent asks, once, its reason
+"Your turn in <case>: <who> is waiting". A case knows whose turn it is where its item alone does
+not: a reply owed with no due date would otherwise sit among the leftovers. Next grows to hold
+every front; what no longer fits goes first in Later. Above the card, the project the item is
 in, and the case it is part of when it is, which opens that case's sheet. It is the item's own card, so everything
 is one click from there: send it to an agent or a Dash task, snooze, close, close with a note,
-open it. Above it, where the ball is across everything open: how many are on the person, how
-many Dash tasks stopped and ask them, how many an agent is working on, how many are with others.
+open it. Above it, where the ball is across everything open in the chosen scope: how many are on the person (all of
+Now and Next, case fronts and the rest included, less what an agent is at), how many Dash tasks
+stopped and ask them, how many an agent is working on, how many are with others.
 
-Under the card a field takes what Radar missed about the item, and it goes to a chat about that
-item alone (`renderer/item-chats.ts`, `shared/item-chats.ts`). The first word starts it: a new
-background session (`AgentService.begin`) whose first turn is a brief with only that item (its id,
-title, reason, project, case, who, next step, link or file), the same `holi radar` commands the
-Radar chat has, and the person's word last (`itemPrompt` in `renderer/assistant.ts`). The brief
-says the word is the person's yes for that one item: when the ball moved to someone else or the
-item must wait, the assistant snoozes it or sets what it waits for; when it is settled, closes it
-with `--why` and `--note`; when it is work, does it or sends it to Dash; anything that would
-change other items it proposes first and waits. A second word while that chat runs is its next
-turn (`AgentService.message`); a word about another item starts that item's own chat. Three
-reasons for a chat per item rather than one: each starts on a clean context, not diluted by every
-item asked about before; the chats run side by side instead of queueing behind a turn in flight;
-and a session takes its first turn as the person's own, where a turn relayed into a running
-session reads to the agent as coming from another session, which it rightly distrusts. While
-the item's Dash task waits on the person (it asked, or finished its turn), the field answers that
-task instead (`radar.dash` with `task`) and starts no chat, so an agent's question is answered
-from Radar.
-
-While any item has a chat, a row of chips over the terminal picks the chat shown: Radar's first,
-then one per item with its title and its session's state (Working, Needs you, Ready), as the
-header's badge says for the chat shown. With none, there is no row: the header already names the
-Radar chat. An item's chip has a close, which stops its session (`AgentService.stop`) and forgets
-it. Starting or messaging an item's chat from Next up opens the panel on it; stepping Next up to
-an item that has a chat shows it, and stepping to one without leaves the chat shown as it is.
-A chat goes by itself too: when its item is no longer open in Radar its session is stopped and
-the chat forgotten, and when its session ends it is forgotten, so the next word starts a new one.
-Each item's chat session is kept on this machine per vault, beside the Radar chat's
-(`holi:radar:itemChats`, checked as it is read back); which chat is shown is not kept. A chat
-kept from an earlier run whose session is not running has no chip.
+Next up keeps to the chosen scope: only the queue's items placed in it (by `scopeOfItem`) are
+stepped through. The card's item is what the chat's input is about until another is picked
+([Ask Radar](#ask-radar)); an item picked otherwise shows here, at its place in the queue or,
+outside it, in the queue's place as Picked. Beside where it belongs, "This is
+wrong" points the input at the item with `/correct ` written in, for whose turn it is or its next
+step, a fact the person otherwise corrects again and again.
 
 ## What the person touches
 
-- **The Radar app** in the dock, in two tabs, the chat on its right. Overview: New task and New project, the source
+- **The Radar app** in the dock, in three tabs, Overview, [Focus](#focus) and Time; the Radar chat
+  on the right of the Overview and Time. Overview: New task and New project, the source
   strip, the focus block while one runs, the curator's suggestions, then the projects in order or
-  every item by priority, Later, Closed this week and Set aside. Time: the week (Time and the week).
+  every item by priority (the agent chats' asks a band of their own), Later, Closed this week and
+  Set aside. Time: the week (Time and the week).
 - **Each card** says at a glance how urgent it is and who it is between, one badge of each at most
   (`renderer/item-badges.ts`): Overdue, Due today, Due tomorrow, Due on a day, Urgent or Pinned; and
-  Answer, Review for, a person waits, Chase or Waiting on, by name. Its line under the title ends
-  with how long ago the item last moved ("2h ago", "on 26 Nov").
+  Answer, Review for, a person waits, Chase or Waiting on, by name; and Stale, quietly, for what
+  lay untouched two weeks. Its line under the title says why it stands there, why it waits when
+  that says more (the snooze condition), and ends with where the fact came from and when (its
+  `origin`, "Mail · 2h ago"; else how long ago the item last moved).
 - **An item opened whole**: its title opens a side sheet (`renderer/item-sheet.tsx`) with the title
   uncut, its badges, why it stands there, and at its top a button that opens where it came from
   (`useOpenSource`: the place the card's Open goes, except that a chase opens what it was read
@@ -648,8 +861,9 @@ kept from an earlier run whose session is not running has no chip.
   branch, otherwise the Claude app on the session (`claude://resume?session=<id>`, which takes in a
   session that ran in a terminal), never an agent of Holi's). Along the card's bottom, Close with a
   note on the left, and on the right that open, Send to an agent, Snooze (3 hours,
-  tomorrow, Monday, next week), a menu with Focus on this, Move to project, Add to case, Pin and
-  Drop ("not mine"), and Done last; the sheet's footer has the same. Done, Snooze and Drop each
+  tomorrow, Monday, next week), a menu with Focus on this, Move to project, Add to case, Waits
+  for, Pin, This is wrong (the chat's input on it with `/correct ` written in, the docked column
+  opened if it was folded) and Drop ("not mine"), and Done last; the sheet's footer has the same. Done, Snooze and Drop each
   offer Undo. Done ticks a note's checkbox or completes a task file;
   for anything else it hides the item until something new happens there.
 - **Write to whom a chase waits on**: a follow-up, or an item waiting on someone, with no place of
@@ -668,8 +882,13 @@ kept from an earlier run whose session is not running has no chip.
   someone handed over (a mail, a Discord message, a task) the moment it arrives. A native
   notification while Holi is not in front; in front, a toast in the window with Open.
 - **The agent**: the shipped `radar` skill and `holi radar list | cases | add | addProject | done
-| snooze | drop | pin | place | caseItem | caseDone | focus | focusEnd | plan | week | people`. `list` is allowed unasked; the rest ask, as any
-  command does.
+| snooze | wake | correct | drop | pin | place | after | caseItem | caseDone | focus | focusEnd |
+plan | week | people | log | undo | ask | answered | help`. `holi radar help` lists every verb
+  with its arguments and the values they take (`done --why`, the snooze forms, `--by`, `--scope`),
+  from the capabilities' own CLI specs, so an agent need not discover them. `holi radar list
+--brief` is the same order in under 8 KB, one short line per item with its id, each band capped
+  and what it leaves out counted; the full `list` also shows the agent asks and the open questions.
+  `list` is allowed unasked; the rest ask, as any command does.
 
 ## State
 
@@ -678,7 +897,9 @@ triage's verdicts and tries, the person's overrides, the last eight days' attent
 transcript was read, the week's meetings, the focus block and its log, today's plan, and the
 month's closed items (the record of everything closed is in the vault, under Finished work), the
 curator's placements, the order it gave items (After), waiting suggestions and the ones declined (a declined case with its items), the
-person's own placements and their word on what an item waits for, and what each case's items were when the keeper last read it. Local by its name and inside machine
+person's own placements and their word on what an item waits for, their corrections, the questions
+asked of them (a correction, and a question about one item, kept a month after the item went, as
+an override is), the receipts of what Radar changed with how to undo each (Receipts), and what each case's items were when the keeper last read it. Local by its name and inside machine
 state, where no vault app may read it, since it holds message text until triage has read it. A
 broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and
 pins. The newest notes the person left as they closed items stay for the tidy-up. Conversations keep their last reading by session and how far each transcript was read, in

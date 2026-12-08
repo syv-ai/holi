@@ -27,7 +27,15 @@ const item = (over: Partial<Item> = {}): Item => ({
 function setup(it: Item, onBranch: string | null = null, others: Item[] = [], tellFails = false) {
   const calls: unknown[][] = []
   const payload = {
-    view: { now: [it], next: others, waiting: [], followUps: [], later: [], blocked: [] },
+    view: {
+      now: [it],
+      next: others,
+      waiting: [],
+      agentAsks: [],
+      followUps: [],
+      later: [],
+      blocked: [],
+    },
   }
   const caps = radarCapabilities({
     radar: {

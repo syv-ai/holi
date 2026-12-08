@@ -7,7 +7,8 @@ import type { Item, RadarView } from './rank'
 import type { DashState } from './signal'
 
 /** The items to take in order: today's plan as the person ordered it, then
- *  Now, then Next, each once. */
+ *  Now, then Next (which starts with the front of every case whose turn is
+ *  mine, `withCaseFronts`), each once. */
 export function nextQueue(
   today: readonly Item[] | null,
   view: Pick<RadarView, 'now' | 'next'>,
@@ -30,7 +31,8 @@ const ASKS: readonly string[] = ['waiting', 'error', 'needs-trust']
 const AT_WORK: readonly string[] = ['working', 'starting']
 
 export interface BallCounts {
-  /** In Now: mine to move. */
+  /** In Now and Next, case fronts and the rest included: mine to move,
+   *  unless an agent is at it. */
   onMe: number
   /** Of everything open: a Dash task stopped and asks me. */
   asked: number
@@ -40,16 +42,23 @@ export interface BallCounts {
   others: number
 }
 
-/** Where the ball is, across everything open. */
-export function ballCounts(view: RadarView): BallCounts {
-  const open = [...view.now, ...view.next, ...view.followUps, ...view.waiting, ...view.later]
+/** Where the ball is, across everything open, or only what `keep` keeps
+ *  (the chosen scope). */
+export function ballCounts(view: RadarView, keep: (i: Item) => boolean = () => true): BallCounts {
+  const only = (items: readonly Item[]): Item[] => items.filter(keep)
+  const now = only(view.now)
+  const next = only(view.next)
+  const followUps = only(view.followUps)
+  const waiting = only(view.waiting)
+  const later = only(view.later)
+  const open = [...now, ...next, ...followUps, ...waiting, ...later]
   const state = (i: Item): string => dashStateOf(i) ?? ''
   const withAgent = (i: Item): boolean => AT_WORK.includes(state(i))
   return {
-    onMe: view.now.length,
+    onMe: [...now, ...next].filter((i) => !withAgent(i)).length,
     asked: open.filter((i) => ASKS.includes(state(i))).length,
     agents: open.filter(withAgent).length,
-    others: [...view.waiting, ...view.followUps].filter((i) => !withAgent(i)).length,
+    others: [...waiting, ...followUps].filter((i) => !withAgent(i)).length,
   }
 }
 

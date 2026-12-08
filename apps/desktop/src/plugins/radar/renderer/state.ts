@@ -4,12 +4,13 @@
  * and the few things the window itself decides (whether the quick add has
  * focus asked of it).
  */
-import { atom } from 'jotai'
+import { atom, type SetStateAction } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
 import { Plus, Radar } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   activeRemoteAtom,
+  agentSessionRowsAtom,
   openPathAtom,
   openTabAtom,
   type CommandMenuEntry,
@@ -17,8 +18,15 @@ import {
   type PluginStore,
 } from '@/plugin-api'
 import type { RadarPayload } from '../main/radar'
-import { RADAR_CHAT, itemChatsFrom, type ChatWatch, type ItemChats } from '../shared/item-chats'
+import {
+  commandsFrom,
+  threadsFrom,
+  type Command,
+  type SessionWatch,
+  type Threads,
+} from '../shared/threads'
 import type { HeldOrder } from '../shared/project-rank'
+import { isScopeId, type ScopeId } from '../shared/receipts'
 import type { Item } from '../shared/rank'
 import { radarCap } from './radar-cap'
 
@@ -28,10 +36,21 @@ export const RADAR_APP = 'radar'
 export const radarAtom = atom<RadarPayload | null>(null)
 export const radarErrorAtom = atom<string | null>(null)
 
-export type RadarTab = 'overview' | 'time'
+export type RadarTab = 'overview' | 'focus' | 'time'
 
-/** The window's tab. */
-export const radarTabAtom = atom<RadarTab>('overview')
+const TABS: readonly unknown[] = ['overview', 'focus', 'time']
+
+/** As kept: read only through `radarTabAtom`, which checks it. */
+const storedTabAtom = atomWithStorage<unknown>('holi:radar:tab', 'overview')
+
+/** The window's tab: the board, Focus, or the week. Kept on this machine. */
+export const radarTabAtom = atom(
+  (get): RadarTab => {
+    const tab = get(storedTabAtom)
+    return TABS.includes(tab) ? (tab as RadarTab) : 'overview'
+  },
+  (_get, set, tab: RadarTab): void => set(storedTabAtom, tab),
+)
 
 export type OverviewGroup = 'priority' | 'project'
 
@@ -91,38 +110,149 @@ export const boardZoomAtom = atomWithStorage('holi:radar:boardZoom', 1)
  *  closed. */
 export const doneNoteAtom = atom<Item | null>(null)
 
-/** The Radar chat on Radar's right (`radar-chat.tsx`): folded to a rail,
- *  open, or wide. Kept on this machine. */
+/** The Radar chat docked on the right of the Overview and Time
+ *  (`radar-chat.tsx`): folded to a rail, open, or wide. Kept on this
+ *  machine; a size an older Holi kept that is none of these reads as open. */
 export type ChatSize = 'folded' | 'open' | 'wide'
-export const chatSizeAtom = atomWithStorage<ChatSize>('holi:radar:chatSize', 'open')
-
-/** The Radar assistant's session in each vault, by remote: one chat that
- *  stays, whatever is asked of it, until the person starts a new one. Kept
- *  on this machine, since the session runs here. */
-export const chatSessionsAtom = atomWithStorage<Readonly<Record<string, string>>>(
-  'holi:radar:chatSessions',
-  {},
+const storedChatSizeAtom = atomWithStorage<unknown>('holi:radar:chatSize', 'open')
+export const chatSizeAtom = atom(
+  (get): ChatSize => {
+    const size = get(storedChatSizeAtom)
+    return size === 'folded' || size === 'wide' ? size : 'open'
+  },
+  (_get, set, size: ChatSize): void => set(storedChatSizeAtom, size),
 )
 
-/** As kept: read only through `itemChatsAtom`, which checks it. */
-const storedItemChatsAtom = atomWithStorage<unknown>('holi:radar:itemChats', {})
+/** As kept: read only through `scopeAtom`, which checks it. */
+const storedScopeAtom = atomWithStorage<unknown>('holi:radar:deskScope', {})
 
-/** The chats about one item each (`item-chats.ts`), per vault by remote,
- *  then by item id. Kept on this machine, like the Radar chat's session. */
-export const itemChatsAtom = atom(
-  (get) => itemChatsFrom(get(storedItemChatsAtom)),
-  (get, set, remote: string, update: (chats: ItemChats) => ItemChats): void => {
-    const all = get(itemChatsAtom)
-    set(storedItemChatsAtom, { ...all, [remote]: update(all[remote] ?? {}) })
+const asRecord = (v: unknown): Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+
+/** The scope chosen in the open vault (Focus's rail, the chat's scope
+ *  chip); everything until one is chosen. Kept on this machine per vault,
+ *  by remote: it is how this person looks at Radar, nothing about the work.
+ *  A scope that no longer exists is the reader's to fall back from
+ *  (`knownScope`). */
+export const scopeAtom = atom(
+  (get): ScopeId => {
+    const remote = get(activeRemoteAtom)
+    const kept = remote === null ? undefined : asRecord(get(storedScopeAtom))[remote]
+    return typeof kept === 'string' && isScopeId(kept) ? kept : 'all'
+  },
+  (get, set, scope: ScopeId): void => {
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return
+    set(storedScopeAtom, { ...asRecord(get(storedScopeAtom)), [remote]: scope })
   },
 )
 
-/** Which chat the panel shows: `RADAR_CHAT` or an item's id. */
-export const shownChatAtom = atom<string>(RADAR_CHAT)
+/** As kept: read only through `threadsAtom`, which checks it. */
+const storedThreadsAtom = atomWithStorage<unknown>('holi:radar:threads', {})
 
-/** The item chats' sessions this window began or saw run, so one that ended
- *  is told from one the agent does not list yet. */
-export const chatWatchAtom = atom<ChatWatch>({})
+/** The conversations, one per scope (`threads.ts`), per vault by remote,
+ *  then by scope. Kept on this machine, since the sessions run here. */
+export const threadsAtom = atom(
+  (get) => threadsFrom(get(storedThreadsAtom)),
+  (get, set, remote: string, update: (threads: Threads) => Threads): void => {
+    const all = get(threadsAtom)
+    set(storedThreadsAtom, { ...all, [remote]: update(all[remote] ?? {}) })
+  },
+)
+
+/** What an older Holi kept, read once to fold into the threads and then
+ *  cleared (`threads.ts`): the one Radar chat's session per vault, and one
+ *  chat per item. */
+export const legacyChatSessionsAtom = atomWithStorage<unknown>('holi:radar:chatSessions', {})
+export const legacyItemChatsAtom = atomWithStorage<unknown>('holi:radar:itemChats', {})
+
+/** The sessions this window began or saw run, per vault by remote, so one
+ *  that ended is told from one the agent does not list yet. */
+export const sessionWatchAtom = atom(
+  (get): Readonly<Record<string, SessionWatch>> => get(watchesAtom),
+  (get, set, remote: string, update: (watch: SessionWatch) => SessionWatch): void => {
+    const all = get(watchesAtom)
+    set(watchesAtom, { ...all, [remote]: update(all[remote] ?? {}) })
+  },
+)
+const watchesAtom = atom<Readonly<Record<string, SessionWatch>>>({})
+
+/** The vault whose sessions the agent has listed since it opened; null
+ *  until it has (`radarVault`). Until then its list is empty or another
+ *  vault's, and a session missing from it says nothing. */
+export const sessionsLoadedAtom = atom<string | null>(null)
+
+/** As kept: read only through `commandsAtom`, which checks it. */
+const storedCommandsAtom = atomWithStorage<unknown>('holi:radar:commands', {})
+
+const NO_COMMANDS: readonly Command[] = []
+
+/** The commands in flight in the open vault (`commands.ts`): one-line words
+ *  about an item, each run in a background session until its turn is over.
+ *  Kept on this machine per vault by remote, so one still running after a
+ *  reload, a vault switch or Radar closed is stopped once its turn is over;
+ *  what one did is in the receipts. Set for `remote`, else the open vault. */
+export const commandsAtom = atom(
+  (get): readonly Command[] => {
+    const remote = get(activeRemoteAtom)
+    return remote === null
+      ? NO_COMMANDS
+      : (commandsFrom(get(storedCommandsAtom))[remote] ?? NO_COMMANDS)
+  },
+  (get, set, update: SetStateAction<readonly Command[]>, remote?: string): void => {
+    const vault = remote ?? get(activeRemoteAtom)
+    if (vault === null) return
+    const all = commandsFrom(get(storedCommandsAtom))
+    const old = all[vault] ?? NO_COMMANDS
+    const next = typeof update === 'function' ? update(old) : update
+    const { [vault]: _old, ...rest } = all
+    set(storedCommandsAtom, next.length === 0 ? rest : { ...rest, [vault]: next })
+  },
+)
+
+/** The commands that came back this run, per vault by remote, newest
+ *  last: each finished its turn and was stopped (`commands.ts`), for Focus
+ *  to say so until dismissed. Not kept: a reload forgets them, as what each
+ *  did is in the receipts. */
+export const commandsDoneAtom = atom<Readonly<Record<string, readonly CommandDone[]>>>({})
+
+export interface CommandDone {
+  /** Its session. */
+  session: string
+  itemId?: string
+  /** The word it was sent. */
+  text: string
+  /** When its turn was over, ISO. */
+  at: string
+}
+
+/** What the chat's input is about: by default the item Next up shows
+ *  beside the board, and in Focus the scope's conversation (`next`); an
+ *  item picked, by "This is wrong" say (`item`); a question Radar asked,
+ *  which the word answers (`ask`); or no item, so a word goes to the
+ *  scope's conversation (`thread`). */
+export type ChatTarget =
+  { to: 'next' } | { to: 'item'; itemId: string } | { to: 'ask'; askId: string } | { to: 'thread' }
+export const chatTargetAtom = atom<ChatTarget>({ to: 'next' })
+
+/** The item Next up was stepped to, by id; null for the first. */
+export const nextUpShownAtom = atom<string | null>(null)
+
+/** A command's session the person opened to see (it asked for a
+ *  permission), shown in place of the conversation; null for the
+ *  conversation. */
+export const shownSessionAtom = atom<string | null>(null)
+
+/** Text to put in the chat's input, which takes it, focuses and clears it
+ *  here: "This is wrong" on an item writes `/correct ` there. */
+export const chatPrefillAtom = atom<string | null>(null)
+
+/** Whether the input's scope picker is open (its chip, or the shortcut). */
+export const scopePickerAtom = atom(false)
+
+/** Whether the scope's conversation stands open in the docked chat. Kept
+ *  on this machine. */
+export const conversationOpenAtom = atomWithStorage('holi:radar:conversationOpen', true)
 
 /** Whether New project's dialog is open. */
 export const newProjectAtom = atom(false)
@@ -184,9 +314,30 @@ export const radarEvents: Readonly<Record<string, PluginEventHandler>> = {
 }
 
 /** While `remote` is open: its Radar, forgotten when it closes. */
-export function radarVault(_remote: string, store: PluginStore): () => void {
+export function radarVault(remote: string, store: PluginStore): () => void {
   void store.set(loadRadarAtom)
+  // The agent clears its session list as a vault closes and asks for the
+  // next one's; the first new list after this turn is this vault's, and so
+  // is one already there by then (the cleared list is empty). What changes
+  // while the vaults switch, in this same turn, is not.
+  let off: (() => void) | null = null
+  let gone = false
+  void Promise.resolve().then(() => {
+    if (gone) return
+    if (store.get(agentSessionRowsAtom).length > 0) {
+      store.set(sessionsLoadedAtom, remote)
+      return
+    }
+    off = store.sub(agentSessionRowsAtom, () => {
+      store.set(sessionsLoadedAtom, remote)
+      off?.()
+      off = null
+    })
+  })
   return () => {
+    gone = true
+    off?.()
+    if (store.get(sessionsLoadedAtom) === remote) store.set(sessionsLoadedAtom, null)
     store.set(radarAtom, null)
     store.set(radarErrorAtom, null)
   }

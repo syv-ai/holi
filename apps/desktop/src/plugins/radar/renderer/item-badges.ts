@@ -1,7 +1,8 @@
 /**
  * What a card says at a glance (docs/features/radar.md, What the person
- * touches): how urgent it is, who it is between me and, and what it holds
- * up or was held up by. One of each at most. What its Dash task is doing has a panel of its own (`dash-status.tsx`).
+ * touches): how urgent it is, who it is between me and, what it holds up
+ * or was held up by, and whether it lies untouched so long it is likely
+ * stale. One of each at most. What its Dash task is doing has a panel of its own (`dash-status.tsx`).
  */
 import { isBlocked, type Item } from '../shared/rank'
 
@@ -66,8 +67,12 @@ function linkOf(item: Item): ItemBadge | null {
   return n === 0 ? null : { text: `Unlocks ${n}`, variant: 'secondary' }
 }
 
+/** Untouched so long it is likely a leftover to tidy up: said quietly. */
+const staleOf = (item: Item): ItemBadge | null =>
+  item.stale === true ? { text: 'Stale', variant: 'secondary' } : null
+
 export function badgesOf(item: Item, now: number): ItemBadge[] {
-  return [urgencyOf(item, now), personOf(item), linkOf(item)].filter(
+  return [urgencyOf(item, now), personOf(item), linkOf(item), staleOf(item)].filter(
     (b): b is ItemBadge => b !== null,
   )
 }

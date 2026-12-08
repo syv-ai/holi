@@ -12,6 +12,7 @@
  *
  * No `electron` import: this runs under plain Node in the tests.
  */
+import { randomUUID } from 'node:crypto'
 import type { JsonFileStore } from '../../../main/plugin-api'
 import {
   answerProposal,
@@ -24,16 +25,30 @@ import {
   sameWork,
   type OverrideChange,
 } from '../shared/merge'
-import { caseViews, type CaseFile, type CaseView } from '../shared/cases'
+import { caseViews, withCaseFronts, type CaseFile, type CaseView } from '../shared/cases'
 import { finishedCloses } from '../shared/progress'
 import { EMPTY_CONFIG, projectOf, type RadarConfig } from '../shared/projects'
-import { rank, type Item, type RadarView } from '../shared/rank'
+import { rank, viewItems, withWakes, type Item, type RadarView } from '../shared/rank'
+import {
+  ACTIONS_KEPT,
+  blockedText,
+  blockerOf,
+  printOf,
+  receiptOf,
+  receiptsOf,
+  restorePrint,
+  type Action,
+  type Ask,
+  type ItemPrint,
+  type Receipt,
+} from '../shared/receipts'
 import { review, type Review } from '../shared/review'
 import {
   signalIdOf,
   SOURCE_LABELS,
   type AttentionEvent,
   type Closed,
+  type Correction,
   type DayPlan,
   type Focus,
   type FocusOutcome,
@@ -197,10 +212,33 @@ export interface Radar {
   /** Close items of Radar's own reading that later work settled (the
    *  tidy-up), each with its evidence and the item it goes on as. */
   overtaken(closes: readonly { item: Item; reason: string; into?: string }[]): Promise<RadarPayload>
+  /** What an item is in Radar's own state now, to put back on undo. */
+  print(itemId: string): Promise<ItemPrint>
+  /** An item's title as Radar would show it, snoozed or not. */
+  titleOf(itemId: string): Promise<string | undefined>
+  /** The person's correction of an item, or null to take it back. */
+  correct(itemId: string, correction: Correction | null): Promise<RadarPayload>
+  /** Keep a receipt of a change (docs/features/radar.md, Receipts). */
+  record(action: Omit<Action, 'id' | 'at'>): Promise<Receipt>
+  /** The newest receipts, newest first, each saying when a later change
+   *  blocks its undo (`blockedBy`). */
+  receipts(limit: number): Promise<Receipt[]>
+  action(id: string): Promise<Action | undefined>
+  /** Why an action cannot be undone before a later one is, or undefined. */
+  blockedBy(id: string): Promise<string | undefined>
+  /** Put the item of an action back as it was before it, and mark the
+   *  action undone. What it changed outside the state the caller undoes. */
+  undo(id: string): Promise<RadarPayload>
+  /** A question for the person, open until answered. */
+  ask(ask: Omit<Ask, 'id' | 'at'>): Promise<Ask>
+  answered(id: string): Promise<RadarPayload>
   /** Something outside a sweep changed (a verdict, triage's state). */
   changed(): void
   dispose(): void
 }
+
+/** A short id for a receipt or a question. */
+const shortId = (): string => randomUUID().slice(0, 8)
 
 /** The local date, `YYYY-MM-DD`. */
 const localDate = (ms: number): string => {
@@ -225,14 +263,7 @@ export function stateOf(
 const handedUrgent = (i: Item): boolean =>
   i.tier === 1 && (i.source === 'discord' || i.source === 'mail' || i.kind === 'task')
 
-const allItems = (v: RadarView): Item[] => [
-  ...v.now,
-  ...v.next,
-  ...v.followUps,
-  ...v.waiting,
-  ...v.later,
-  ...v.blocked,
-]
+const allItems = viewItems
 
 export function createRadar(deps: RadarDeps): Radar {
   const timers = new Map<SourceId, ReturnType<typeof setTimeout>>()
@@ -252,10 +283,13 @@ export function createRadar(deps: RadarDeps): Radar {
   async function payloadOf(state: RadarState): Promise<RadarPayload> {
     const now = deps.now()
     const cfg = await config()
-    const view = rank(state, now, cfg)
-    const items = allItems(view)
+    const ranked = rank(state, now, cfg)
+    const items = allItems(ranked)
     const byItem = new Map(items.map((i) => [i.id, i]))
     const files = deps.cases === undefined ? [] : await deps.cases()
+    const cases = caseViews(files, items, state.closed)
+    // A case knows whose turn it is where its items alone do not.
+    const view = withCaseFronts(ranked, cases)
     const kept = new Set(files.map((f) => `case:${f.path}`))
     const inCases = new Set(files.flatMap((f) => f.items.map((l) => l.id)))
     const focus: FocusView | null =
@@ -316,7 +350,7 @@ export function createRadar(deps: RadarDeps): Radar {
             !state.curation.proposals.some((q) => q.key === p.key),
         ),
       ],
-      cases: caseViews(files, items, state.closed),
+      cases,
       keeper: {
         ...(deps.keeper?.status() ?? { state: 'idle' }),
         ...(state.keptAt === undefined ? {} : { at: state.keptAt }),
@@ -507,12 +541,14 @@ export function createRadar(deps: RadarDeps): Radar {
 
   /** Change the state, and add what the change closed, or brought back, to
    *  the record of finished work. Before the change the items are still
-   *  there, so each line says what its item was. */
+   *  there, so each line says what its item was. A snooze the change woke
+   *  (the item it waited for closed, the person it waited for wrote) is
+   *  marked woken in the same write. */
   async function logged(change: (s: RadarState) => RadarState): Promise<Closed[]> {
     let before: RadarState | undefined
     const after = await deps.store.update((s) => {
       before = s
-      return change(s)
+      return withWakes(change(s), deps.now())
     })
     if (before === undefined) return []
     const was = before
@@ -709,6 +745,48 @@ export function createRadar(deps: RadarDeps): Radar {
         )
       })
     },
+    print: async (itemId) => printOf(await deps.store.read(), itemId),
+    async titleOf(itemId) {
+      const state = await deps.store.read()
+      // Unsnoozed for the look: a snoozed item is not in the view.
+      const { [itemId]: _o, ...overrides } = state.overrides
+      const items = allItems(rank({ ...state, overrides }, deps.now(), await config()))
+      return items.find((i) => i.id === itemId)?.title
+    },
+    correct: (itemId, correction) =>
+      update((s) => {
+        const { [itemId]: _old, ...rest } = s.corrections
+        return { ...s, corrections: correction === null ? rest : { ...rest, [itemId]: correction } }
+      }),
+    async record(action) {
+      const kept: Action = { ...action, id: shortId(), at: new Date(deps.now()).toISOString() }
+      await deps.store.update((s) => ({ ...s, actions: [...s.actions, kept].slice(-ACTIONS_KEPT) }))
+      changed()
+      return receiptOf(kept)
+    },
+    receipts: async (limit) => receiptsOf((await deps.store.read()).actions, limit),
+    action: async (id) => (await deps.store.read()).actions.find((a) => a.id === id),
+    async blockedBy(id) {
+      const later = blockerOf((await deps.store.read()).actions, id)
+      return later === undefined ? undefined : blockedText(later)
+    },
+    undo: (id) =>
+      update((s) => {
+        const action = s.actions.find((a) => a.id === id)
+        if (action === undefined || action.undone === true) return s
+        const back = action.print === undefined ? s : restorePrint(s, action.print)
+        return {
+          ...back,
+          actions: s.actions.map((a) => (a.id === id ? { ...a, undone: true } : a)),
+        }
+      }),
+    async ask(question) {
+      const kept: Ask = { ...question, id: shortId(), at: new Date(deps.now()).toISOString() }
+      await deps.store.update((s) => ({ ...s, asks: [...s.asks, kept] }))
+      changed()
+      return kept
+    },
+    answered: (id) => update((s) => ({ ...s, asks: s.asks.filter((a) => a.id !== id) })),
     plan(ids) {
       const plan: DayPlan = { date: localDate(deps.now()), ids: [...new Set(ids)] }
       return update((s) => ({ ...s, today: plan }))

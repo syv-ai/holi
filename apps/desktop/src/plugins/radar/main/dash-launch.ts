@@ -208,11 +208,14 @@ export function dashLauncher(deps: DashLaunchDeps) {
     },
 
     /** Bring an archived Dash task back to Dash's list; one still there is
-     *  left as it is (it was closed in Radar before Done reached Dash). */
-    async restore(itemId: string): Promise<void> {
+     *  left as it is (it was closed in Radar before Done reached Dash). True
+     *  when it was archived and this brought it back. */
+    async restore(itemId: string): Promise<boolean> {
       const id = itemId.replace(/^dash:/, '')
       const task = json(await deps.run(['tasks', 'get', id])) as { archived?: unknown } | null
-      if (task?.archived === true) installed(await deps.run(['tasks', 'restore', id]))
+      if (task?.archived !== true) return false
+      installed(await deps.run(['tasks', 'restore', id]))
+      return true
     },
 
     /** Dash's projects to choose from for `item`, the one it belongs in

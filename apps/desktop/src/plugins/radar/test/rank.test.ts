@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyOverride, applySweep, applyVerdict, countTries, triageQueue } from '../shared/merge'
-import { rank, TRIAGE_TRIES } from '../shared/rank'
+import { rank, TRIAGE_TRIES, viewItems } from '../shared/rank'
 import { EMPTY_STATE, type RadarState, type Signal } from '../shared/signal'
 
 const NOW = Date.parse('2026-12-01T10:00:00Z')
@@ -242,6 +242,33 @@ describe('applySweep', () => {
     s = applySweep(s, 'mail', { ok: true, signals: [] }, NOW)
     expect(s.verdicts).toEqual({})
   })
+
+  it('forgets corrections and questions about items gone a month, keeping the rest', () => {
+    const DAY = 24 * HOUR
+    const old = new Date(NOW - 40 * DAY).toISOString()
+    const fresh = new Date(NOW - DAY).toISOString()
+    let s = state([signal({ id: 'tasks:here' }), signal({ id: 'mail:2', source: 'mail' })], {
+      corrections: {
+        'mail:1#0': { ball: 'me', version: 'v1', at: old },
+        'mail:2#0': { ball: 'me', version: 'v1', at: old },
+        'tasks:new': { next: 'call', version: 'v1', at: fresh },
+      },
+      asks: [
+        { id: 'a1', at: old, scope: 'all', question: 'Gone?', itemId: 'mail:1#0' },
+        { id: 'a2', at: old, scope: 'all', question: 'Still here?', itemId: 'tasks:here' },
+        { id: 'a3', at: old, scope: 'all', question: 'About nothing in particular?' },
+        { id: 'a4', at: fresh, scope: 'all', question: 'Lately?', itemId: 'tasks:new' },
+      ],
+    })
+    s = applySweep(
+      s,
+      'mail',
+      { ok: true, signals: [signal({ id: 'mail:2', source: 'mail' })] },
+      NOW,
+    )
+    expect(Object.keys(s.corrections)).toEqual(['mail:2#0', 'tasks:new'])
+    expect(s.asks.map((a) => a.id)).toEqual(['a2', 'a3', 'a4'])
+  })
 })
 
 describe('a Dash task Radar started for an item', () => {
@@ -292,5 +319,145 @@ describe('a Dash task Radar started for an item', () => {
       overrides: { 'mail:t1': { doneVersion: 'v1', at: new Date(NOW).toISOString() } },
     }
     expect(all(done).map((i) => i.id)).toEqual(['dash:d1'])
+  })
+})
+
+describe('the rest, fresh before stale', () => {
+  const DAY = 24 * HOUR
+  const ago = (ms: number) => new Date(NOW - ms).toISOString()
+
+  it('puts the newest first and a leftover untouched two weeks last, marked stale', () => {
+    const view = rank(
+      state([
+        signal({ id: 'old', at: ago(40 * DAY) }),
+        signal({ id: 'week', at: ago(7 * DAY) }),
+        signal({ id: 'fresh', at: ago(2 * HOUR) }),
+        signal({ id: 'older', at: ago(20 * DAY) }),
+      ]),
+      NOW,
+    )
+    expect(view.next.map((i) => [i.id, i.stale ?? false])).toEqual([
+      ['fresh', false],
+      ['week', false],
+      ['older', true],
+      ['old', true],
+    ])
+  })
+
+  it('never calls stale what has a due date or waits on somebody', () => {
+    const view = rank(
+      state([
+        signal({ id: 'due', at: ago(30 * DAY), due: '2026-12-20' }),
+        signal({ id: 'owed', kind: 'follow-up', waiting: true, at: ago(30 * DAY) }),
+      ]),
+      NOW,
+    )
+    expect(viewItems(view).filter((i) => i.stale === true)).toEqual([])
+  })
+})
+
+describe("a step from the person's own agent chat", () => {
+  const chat = (over: Partial<Signal> & Pick<Signal, 'id'>) =>
+    signal({ source: 'chats', kind: 'conversation', stuck: true, next: 'Decide X', ...over })
+
+  it('is listed on its own, never in Now, while customer work takes Now', () => {
+    const view = rank(
+      state([
+        chat({ id: 'chats:s1' }),
+        chat({ id: 'chats:s2' }),
+        signal({ id: 'review', source: 'github', kind: 'review', blocking: true, who: 'Simon' }),
+      ]),
+      NOW,
+    )
+    expect(view.now.map((i) => i.id)).toEqual(['review'])
+    expect(view.agentAsks.map((i) => [i.id, i.agentAsk])).toEqual([
+      ['chats:s1', true],
+      ['chats:s2', true],
+    ])
+    expect(viewItems(view).map((i) => i.id)).toContain('chats:s1')
+  })
+
+  it('goes to Now when something more pressing than the chat says so', () => {
+    const view = rank(state([chat({ id: 'chats:s1', due: '2026-12-01' })]), NOW)
+    expect(view.now.map((i) => i.id)).toEqual(['chats:s1'])
+    expect(view.agentAsks).toEqual([])
+  })
+
+  it('counts on a pull request only when the step came from the conversation', () => {
+    const pr = signal({
+      id: 'pr',
+      source: 'github',
+      kind: 'pull-request',
+      branch: 'b1',
+      repo: 'o/r',
+    })
+    const talk = chat({ id: 'chats:s3', branch: 'b1', repo: 'o/r' })
+    expect(rank(state([pr, talk]), NOW).agentAsks.map((i) => i.id)).toEqual(['pr'])
+    const failing = { ...pr, stuck: true, detail: 'CI failing' }
+    const own = rank(state([failing, talk]), NOW)
+    expect(own.now.map((i) => i.id)).toEqual(['pr'])
+    expect(own.agentAsks).toEqual([])
+  })
+})
+
+describe("the person's correction", () => {
+  const at = new Date(NOW).toISOString()
+
+  it('puts the ball with somebody else: waiting on them, said to be the person’s word', () => {
+    const view = rank(
+      state([signal({ id: 't', blocking: true, who: 'anna' })], {
+        corrections: { t: { ball: 'Simon', version: 'v1', at } },
+      }),
+      NOW,
+    )
+    expect(view.now).toEqual([])
+    expect(view.waiting.map((i) => [i.id, i.who, i.stance, i.origin])).toEqual([
+      ['t', 'Simon', 'waiting', 'your word · just now'],
+    ])
+  })
+
+  it('puts the ball on me and gives the next step', () => {
+    const view = rank(
+      state([signal({ id: 'f', kind: 'follow-up', waiting: true, who: 'Lars' })], {
+        corrections: { f: { ball: 'me', next: 'Send the contract', version: 'v1', at } },
+      }),
+      NOW,
+    )
+    expect(view.waiting).toEqual([])
+    expect(view.next.map((i) => [i.id, i.reason])).toEqual([['f', 'Send the contract']])
+  })
+
+  it('holds only until something new happens there', () => {
+    const view = rank(
+      state([signal({ id: 't', version: 'v2', blocking: true, who: 'anna' })], {
+        corrections: { t: { ball: 'Simon', version: 'v1', at } },
+      }),
+      NOW,
+    )
+    expect(view.now.map((i) => [i.id, i.who])).toEqual([['t', 'anna']])
+    expect(view.now[0]!.origin).toBe('Tasks · 1h ago')
+  })
+})
+
+describe('the waiting band', () => {
+  it('says why each item waits, and since when', () => {
+    const view = rank(
+      state([signal({ id: 'w', kind: 'follow-up', waiting: true, who: 'Lars', detail: 'x' })]),
+      NOW,
+    )
+    expect(view.waiting[0]!.waitingOn).toEqual({
+      reason: view.waiting[0]!.reason,
+      since: new Date(NOW - HOUR).toISOString(),
+    })
+  })
+
+  it('carries the questions Radar asked the person', () => {
+    const ask = {
+      id: 'q1',
+      at: new Date(NOW).toISOString(),
+      scope: 'all' as const,
+      question: 'Which offer?',
+    }
+    expect(rank(state([], { asks: [ask] }), NOW).asks).toEqual([ask])
   })
 })

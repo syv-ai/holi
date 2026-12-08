@@ -46,6 +46,7 @@ export function projectRows(view: RadarView): ProjectRow[] {
   const bands: [Item[], 'act' | 'chase' | 'wait'][] = [
     [view.now, 'act'],
     [view.next, 'act'],
+    [view.agentAsks, 'act'],
     [view.followUps, 'chase'],
     [view.waiting, 'wait'],
     [view.later, 'act'],

@@ -45,7 +45,7 @@
  */
 import { editYamlMapping, fileSlug, readYamlMapping } from '@holi/shared'
 import { placeText, splitPlace, type LogPlace } from './log-place'
-import { isBlocked, type Item } from './rank'
+import { isBlocked, NEXT_SIZE, type Item, type RadarView } from './rank'
 import { signalIdOf } from './signal'
 
 export const CASES_FOLDER = 'Radar/cases'
@@ -64,7 +64,7 @@ export type BallOn = 'me' | 'them' | 'none'
 /** The ball as the keeper last read it, kept in the file: whose turn it is
  *  (`on`, and `who` when it is someone else's) and who passed it there
  *  (`from`: a name, or `me`). */
-interface KeptBall {
+export interface KeptBall {
   on: BallOn
   who?: string
   from?: string
@@ -244,7 +244,8 @@ export function newCaseText(c: {
 export interface CaseChange {
   add?: readonly CaseLink[]
   remove?: readonly string[]
-  ball?: KeptBall
+  /** The ball as written, or null to take it out (an undone correction). */
+  ball?: KeptBall | null
   /** Steps ticked or unticked, by their text. */
   tick?: readonly string[]
   untick?: readonly string[]
@@ -309,7 +310,8 @@ export function editCase(text: string, change: CaseChange): string {
     for (const l of change.add ?? []) if (!kept.some((k) => k.id === l.id)) kept.push(l)
     fm['items'] = kept.map((l) => ({ id: l.id, title: l.title }))
   }
-  if (change.ball !== undefined) fm['ball'] = { ...change.ball }
+  // `undefined` takes the key out (`editYamlMapping`).
+  if (change.ball !== undefined) fm['ball'] = change.ball === null ? undefined : { ...change.ball }
   const nextYaml = Object.keys(fm).length === 0 ? yaml : editYamlMapping(yaml, fm)
 
   let lines = body.split('\n')
@@ -490,14 +492,35 @@ export interface Thread {
   then: Item[]
 }
 
+/** How many of `open` wait for `id`, directly or through another of them. */
+function unlockCount(open: readonly Item[], id: string): number {
+  const reached = new Set<string>([id])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const i of open) {
+      if (reached.has(i.id) || !(i.after ?? []).some((a) => reached.has(a.id))) continue
+      reached.add(i.id)
+      grew = true
+    }
+  }
+  return reached.size - 1
+}
+
 /**
  * A case's open items as its strands (docs/features/radar.md, After): each
  * item that can move now with everything in the case that waits for it,
  * directly or through another, and `held`, what waits for something outside
- * the case. An item that waits for two strands stands under the first.
+ * the case. An item that waits for two strands stands under the first. The
+ * strand whose front unlocks the most of the case comes first, then Radar's
+ * order: of two steps free to take, the one a chain waits for goes before
+ * the one nothing waits for.
  */
 export function threadsOf(open: readonly Item[]): { threads: Thread[]; held: Item[] } {
-  const threads = open.filter((i) => !isBlocked(i)).map((front): Thread => ({ front, then: [] }))
+  const free = open.filter((i) => !isBlocked(i))
+  const unlocks = new Map(free.map((i) => [i.id, unlockCount(open, i.id)]))
+  const threads = free
+    .sort((a, b) => unlocks.get(b.id)! - unlocks.get(a.id)!)
+    .map((front): Thread => ({ front, then: [] }))
   const placed = new Map(threads.map((t) => [t.front.id, t]))
   let left = open.filter(isBlocked)
   for (let grew = true; grew && left.length > 0;) {
@@ -564,4 +587,38 @@ export function caseViews(
         ORDER[a.turn.on] - ORDER[b.turn.on] ||
         a.title.localeCompare(b.title),
     )
+}
+
+/**
+ * Next up's case fronts (docs/features/radar.md, Next up): in every open case
+ * whose turn is mine, the step that can move now and waits on me comes right
+ * after Now, before the rest of Next, whatever its tier. A case knows whose
+ * turn it is where an item alone does not (a reply owed with no due date
+ * would sit among the leftovers), so its front is taken out of Next, Later or
+ * the agent asks and put there, once, saying which case it moves. Next grows
+ * to hold every front; what no longer fits goes first in Later.
+ */
+export function withCaseFronts(view: RadarView, cases: readonly CaseView[]): RadarView {
+  const movable = new Set([...view.next, ...view.later, ...view.agentAsks].map((i) => i.id))
+  const fronts = new Map<string, Item>()
+  for (const c of cases) {
+    if (c.done || c.turn.on !== 'me') continue
+    const from =
+      c.turn.from === undefined || c.turn.from === 'me' ? '' : `: ${c.turn.from} is waiting`
+    for (const { front } of threadsOf(c.open).threads) {
+      if (!movable.has(front.id) || fronts.has(front.id) || !waitsOnMe(front)) continue
+      const { stale: _s, agentAsk: _a, ...item } = front
+      fronts.set(front.id, { ...item, reason: `Your turn in ${c.title}${from}` })
+    }
+  }
+  if (fronts.size === 0) return view
+  const out = (list: readonly Item[]): Item[] => list.filter((i) => !fronts.has(i.id))
+  const queue = [...fronts.values(), ...out(view.next)]
+  const size = Math.max(NEXT_SIZE, fronts.size)
+  return {
+    ...view,
+    next: queue.slice(0, size),
+    later: [...queue.slice(size), ...out(view.later)],
+    agentAsks: out(view.agentAsks),
+  }
 }
