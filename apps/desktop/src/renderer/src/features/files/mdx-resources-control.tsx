@@ -103,9 +103,9 @@ export function MdxResourcesControl({ resources, onRun }: Props) {
             <section className="flex flex-col gap-2">
               <h2 className="font-medium">Pending approvals</h2>
               <p className="text-muted-foreground">
-                This approval is for external modules to execute in MDX Preview for this vault and
-                signed-in account until revoked. Holi fetches the modules for the isolated preview;
-                guest networking remains disabled.
+                This approval is for external modules, stylesheets, fonts, and images used in MDX
+                Preview for this vault and signed-in account until revoked. Holi fetches approved
+                resources for the isolated preview; guest networking remains disabled.
               </p>
               <ul className="flex flex-col gap-3">
                 {pending.map(({ id, origin }) => (
@@ -142,8 +142,8 @@ export function MdxResourcesControl({ resources, onRun }: Props) {
             <section className="flex flex-col gap-2">
               <h2 className="font-medium">{queryError ? 'Known approvals' : 'Approved origins'}</h2>
               <p className="text-muted-foreground">
-                Manage which origins may supply executable modules for MDX Preview in this vault for
-                your signed-in account.
+                Manage which origins may supply executable modules and preview styles, fonts, and
+                images in this vault for your signed-in account.
               </p>
               <ul className="flex flex-col gap-3">
                 {approved.map((grant) => {

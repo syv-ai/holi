@@ -30,6 +30,11 @@ export function createMdxExecutionProgram(
   }
   const resources = new Map<string, { bytes: Buffer; mime: string }>()
   const scopes: Record<string, Record<string, string>> = {}
+  for (const resource of graph.resources ?? []) {
+    const url = `${root}resource/${resource.kind}/${resource.path.split('/').map(encodeURIComponent).join('/')}`
+    const bytes = Buffer.from(resource.base64, 'base64')
+    resources.set(url, { bytes, mime: resource.mime })
+  }
   for (const module of graph.modules) {
     const url = moduleUrl(module.path)
     resources.set(url, { bytes: Buffer.from(module.code), mime: 'text/javascript; charset=utf-8' })
@@ -52,7 +57,7 @@ export const launch = (root) => mount(Graph, root);`),
   })
   const importMap = scriptJson({ imports: { 'holi:runtime': runtimeUrl }, scopes })
   const importMapHash = createHash('sha256').update(importMap).digest('base64')
-  const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' ${origin}; style-src 'none'; img-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
+  const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' ${origin}; style-src ${origin}; img-src ${origin}; font-src ${origin}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
   const bootstrap = `<!doctype html><html><head><meta charset="utf-8"><script type="importmap">${importMap}</script></head><body><div id="root"></div></body></html>`
   const launchExpression = `(async () => {
     if (location.href !== ${scriptJson(documentUrl)} || self.origin !== 'null' ||
