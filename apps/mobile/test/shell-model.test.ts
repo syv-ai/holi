@@ -55,6 +55,24 @@ function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {})
 }
 
 describe('mobile shell model', () => {
+  it('finishes local reopening and reports its failure even when GitHub is cancelled', async () => {
+    const reopened = deferred<{ remote: string; branch: string }>()
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault: () => reopened.promise,
+    })
+    await shell.restore()
+    const opening = shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    shell.cancel()
+    reopened.reject(new Error('Checkout unavailable'))
+    await opening
+    expect(shell.getState()).toMatchObject({
+      vault: { remote: 'owner/repo', branch: 'main' },
+      vaultLoading: false,
+      vaultError: expect.any(String),
+      auth: 'idle',
+    })
+  })
+
   it('restores a saved vault while Keychain reading fails', async () => {
     const store = memoryStore()
     store.read = () => {

@@ -167,17 +167,20 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const openVault = async (selection: VaultSelection) => {
     if (!deps.openVault) return
-    const request = generation
+    const request = ++restoreGeneration
+    state = { ...state, vaultLoading: true, vaultError: undefined }
+    emit()
     try {
       const vault = await deps.openVault(selection)
-      if (request === generation) state = { ...state, vault, vaultError: undefined }
+      if (request === restoreGeneration) state = { ...state, vault, vaultError: undefined }
     } catch {
-      if (request === generation)
+      if (request === restoreGeneration)
         state = {
           ...state,
           vaultError: 'Vault could not be opened. Retry to reopen the saved checkout.',
         }
     }
+    if (request === restoreGeneration) state = { ...state, vaultLoading: false }
     emit()
   }
   return {
