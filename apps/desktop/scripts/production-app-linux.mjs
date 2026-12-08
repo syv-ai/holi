@@ -59,7 +59,7 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (scenario === 'pi-inbox') {
+    if (['pi-inbox', 'pi-banner'].includes(scenario)) {
       piInstall = await stageProductionPi({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -90,7 +90,7 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = ['codex-banner', 'desktop-bootstrap'].includes(scenario)
+    const display = ['codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(scenario)
       ? null
       : await startOwnedLinuxDisplay({
           runtime,
@@ -164,7 +164,7 @@ export async function runLinuxProductionWorker({
             join(scriptsDir, 'run-production-app-acceptance.mjs'),
             '--evidence',
             resolve(evidence),
-            ...(['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario)
+            ...(['codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(scenario)
               ? ['--scenario', scenario]
               : []),
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),

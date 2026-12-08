@@ -246,12 +246,26 @@ export async function runProductionAppAcceptance({
   scenario = 'notes',
   cancelWhenNativeReady = false,
 } = {}) {
-  if (!['notes', 'codex-inbox', 'pi-inbox', 'codex-banner', 'desktop-bootstrap'].includes(scenario))
+  if (
+    ![
+      'notes',
+      'codex-inbox',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario)
+  )
     throw new TypeError('unknown production scenario')
-  if (cancelWhenNativeReady && !['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario))
+  if (
+    cancelWhenNativeReady &&
+    !['codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(scenario)
+  )
     throw new TypeError('live native cancellation requires a native inbox scenario')
   if (
-    ['codex-inbox', 'pi-inbox', 'codex-banner', 'desktop-bootstrap'].includes(scenario) &&
+    ['codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(
+      scenario,
+    ) &&
     process.platform !== 'linux'
   )
     throw new Error(
@@ -362,14 +376,19 @@ export async function runProductionAppAcceptance({
     while (rendererPort === bridgePort)
     if (scenario !== 'notes') {
       const stageRoot = dirname(await realpath(tmpdir()))
-      const installation = join(stageRoot, scenario === 'pi-inbox' ? 'pi-install' : 'codex-install')
-      const installVariable = scenario === 'pi-inbox' ? 'HOLI_PI_INSTALL' : 'HOLI_CODEX_INSTALL'
+      const installation = join(
+        stageRoot,
+        ['pi-inbox', 'pi-banner'].includes(scenario) ? 'pi-install' : 'codex-install',
+      )
+      const installVariable = ['pi-inbox', 'pi-banner'].includes(scenario)
+        ? 'HOLI_PI_INSTALL'
+        : 'HOLI_CODEX_INSTALL'
       if (process.env[installVariable] !== installation)
         throw new Error('staged native installation is outside its owned worker runtime')
       let port
       do port = await reservePort()
       while (port === bridgePort || port === rendererPort)
-      if (scenario === 'pi-inbox') {
+      if (['pi-inbox', 'pi-banner'].includes(scenario)) {
         const nodeBin = join(runtime, 'pi-node-bin')
         await mkdir(nodeBin, { mode: 0o700 })
         await symlink(process.execPath, join(nodeBin, 'node'))
@@ -432,7 +451,7 @@ export async function runProductionAppAcceptance({
         `agentProvider: ${pi ? 'pi' : 'codex'}\n`,
       )
     }
-    if (scenario === 'codex-banner') {
+    if (['codex-banner', 'pi-banner'].includes(scenario)) {
       desktop = await startOwnedLinuxDesktop({
         owned,
         signal: runSignal,
@@ -737,10 +756,17 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   if (
     !evidence ||
     !isAbsolute(evidence) ||
-    !['notes', 'codex-inbox', 'pi-inbox', 'codex-banner', 'desktop-bootstrap'].includes(scenario)
+    ![
+      'notes',
+      'codex-inbox',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|codex-inbox|pi-inbox|codex-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|codex-inbox|pi-inbox|codex-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

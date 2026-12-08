@@ -227,7 +227,7 @@ export async function startOwnedLinuxDesktop({
             exit && exit.signal === null && [0, 255].includes(exit.code),
             'Desktop recorder failed',
           )
-          const video = join(evidence, 'codex-banner.webm')
+          const video = join(evidence, 'native-banner.webm')
           const info = await lstat(video)
           assert(
             info.isFile() && info.size > 0 && info.size <= 8000000,
@@ -286,7 +286,7 @@ export async function startOwnedLinuxDesktop({
       signal: local = signal,
     }) {
       assert.match(title, /^Banner [a-f0-9-]+$/u)
-      assert.equal(body, 'Synthetic owned Codex notification')
+      assert.equal(body, 'Synthetic owned native notification')
       assert(Number.isInteger(appPid) && appPid > 0)
       const bounded = AbortSignal.any([signal, local, AbortSignal.timeout(30000)])
       monitor = owned.start(
@@ -327,7 +327,7 @@ export async function startOwnedLinuxDesktop({
           '800k',
           '-fs',
           '8000000',
-          join(evidence, 'codex-banner.webm'),
+          join(evidence, 'native-banner.webm'),
         ],
         { env, outputLimit: 65536 },
       )
@@ -394,7 +394,7 @@ export async function startOwnedLinuxDesktop({
           displayPidNamespace: display.pidNamespace,
           daemonPidNamespace,
           screenshot: 'banner-visible.png',
-          video: 'codex-banner.webm',
+          video: 'native-banner.webm',
           nativePointer: true,
         }
         await writeFile(join(evidence, 'banner-visible.json'), JSON.stringify(receipt, null, 2), {
