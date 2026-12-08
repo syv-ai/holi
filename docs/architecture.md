@@ -420,8 +420,9 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   and takes its diagnostics and generated module text as data. Resource consent is scoped to the
   exact vault, GitHub remote, signed-in account and origin. Its purpose now names executable
   external modules; version-1 diagnostics-data grants are ignored, never upgraded, and require
-  fresh approval. Approved external ESM modules, stylesheets and their font and image dependencies
-  may be fetched into the inert compiled graph. Canonical URLs remain graph identities; publication
+  fresh approval. Approved external ESM modules, stylesheets, font and image dependencies, and supported document media
+  may be fetched into the inert compiled graph. Every declared media candidate must be approved and fetched
+  before publication; only rewritten in-memory URLs are available to native selection. Canonical URLs remain graph identities; publication
   requires the complete graph to pass policy and ownership checks. `mdx-execution` runs a
   current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
   preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher

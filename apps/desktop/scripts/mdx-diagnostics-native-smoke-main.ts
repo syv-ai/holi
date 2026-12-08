@@ -38,7 +38,8 @@ const {
 } = process.env
 assert(HOLI_MDX_SMOKE_PROFILE && HOLI_MDX_SMOKE_VAULT, 'Dedicated fixture paths are required')
 const cssResources = mode === 'css-resources'
-const externalExecution = mode === 'external-execution' || cssResources
+const documentMedia = mode === 'document-media'
+const externalExecution = mode === 'external-execution' || cssResources || documentMedia
 const executionEnabled =
   externalExecution || mode === 'execution' || mode === 'editor' || mode === 'navigation'
 const external = mode === 'external' || externalExecution

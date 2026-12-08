@@ -30,6 +30,11 @@ type Route =
   | 'css-font'
   | 'css-density-one'
   | 'css-density-two'
+  | 'media-image'
+  | 'media-wav'
+  | 'media-mp3'
+  | 'media-webm'
+  | 'media-mp4'
   | 'entry'
   | 'relative'
   | 'counter'
@@ -91,6 +96,11 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     [`${fixturePath}/execution-nested.css`, 'css-nested'],
     [`${fixturePath}/density-one.png`, 'css-density-one'],
     [`${fixturePath}/density-two.png`, 'css-density-two'],
+    [`${fixturePath}/media-blue.png`, 'media-image'],
+    [`${fixturePath}/media-tone.wav`, 'media-wav'],
+    [`${fixturePath}/media-tone.mp3`, 'media-mp3'],
+    [`${fixturePath}/media-motion.webm`, 'media-webm'],
+    [`${fixturePath}/media-motion.mp4`, 'media-mp4'],
   ])
   const streamPaths: Record<StreamRoute, string> = {
     stream: streamPath,
