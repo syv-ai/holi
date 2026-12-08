@@ -166,7 +166,7 @@ async function clickMediaControl(contents: WebContents, selector: string, retire
       debug.sendCommand('Runtime.callFunctionOn', {
         objectId: resolved.object.objectId,
         functionDeclaration: `function () {
-          this.addEventListener('keydown', event => {
+          this.getRootNode().addEventListener('keydown', event => {
             window.__holiMediaKeys.push({ key: event.key, trusted: event.isTrusted });
           }, true);
         }`,
@@ -1288,21 +1288,32 @@ export function createMdxExecutionProbes({
         await until(
           () =>
             contents.executeJavaScript(
-              `document.querySelector(${JSON.stringify(selector)}).paused`,
+              `(() => {
+                const element = document.querySelector(${JSON.stringify(selector)});
+                return element.paused && element.__holiMediaEvents.some(
+                  event => event.type === 'pause' && event.trusted);
+              })()`,
             ),
-          'native keyboard pause',
+          'trusted native keyboard pause event',
         )
-        const paused = true
+        const paused = await contents.executeJavaScript(
+          `document.querySelector(${JSON.stringify(selector)}).paused`,
+        )
+        const pausedTime = await contents.executeJavaScript(
+          `document.querySelector(${JSON.stringify(selector)}).currentTime`,
+        )
         assert.equal(paused, true, 'Trusted native keyboard input did not pause media')
+        await key('keyDown', 'Tab', 'Tab', 9)
+        await key('keyUp', 'Tab', 'Tab', 9)
         await key('keyDown', 'ArrowRight', 'ArrowRight', 39)
         await key('keyUp', 'ArrowRight', 'ArrowRight', 39)
         const sought = await until(async () => {
           const time = await contents.executeJavaScript(
             `document.querySelector(${JSON.stringify(selector)}).currentTime`,
           )
-          return time > playing.currentTime ? time : null
+          return time > pausedTime ? time : null
         }, 'native keyboard seek')
-        assert(sought > playing.currentTime, 'Trusted native keyboard input did not seek')
+        assert(sought > pausedTime, 'Trusted native keyboard input did not seek')
         if (tags[index] === 'video') {
           await key('keyDown', ' ', 'Space', 32)
           await key('keyUp', ' ', 'Space', 32)
