@@ -316,6 +316,64 @@ export async function runExternalExecutionNativeAcceptance(
   assert.deepEqual(Object.values(report.storage.denials), Array(10).fill('SecurityError'))
   const cssProof = css && (await css.inspect({ probe, call, wire, evaluate, published, first }))
   if (css) report.css = cssProof.evidence
+  if (report.documentMedia) {
+    report.stage = 'native document media'
+    const base = `https://raw.githubusercontent.com/syv-ai/holi/${report.fixtureSha}/apps/desktop/scripts/fixtures/mdx-external`
+    const images = await probe('media-observation', first)
+    assert.equal(images.images.length, 1)
+    const image = images.images[0]
+    assert.equal(image.alt, 'Blue fixture')
+    assert.equal(image.complete, true)
+    assert(image.naturalWidth > 0)
+    assert.equal(image.currentSrc, `${base}/density-two.png`)
+    assert.deepEqual(image.sources, [`${base}/density-two.png 2x`])
+    assert.equal(image.src, `${base}/media-blue.png`)
+    assert(
+      images.images.every(
+        ({ currentSrc, src }) =>
+          [`${base}/media-blue.png`, `${base}/density-two.png`].includes(currentSrc) &&
+          [`${base}/media-blue.png`, `${base}/density-two.png`].includes(src),
+      ),
+    )
+    const expectedMedia = [
+      `${base}/media-tone.wav`,
+      `${base}/media-tone.mp3`,
+      `${base}/media-motion.webm`,
+      `${base}/media-motion.mp4`,
+    ]
+    assert.deepEqual(
+      images.media.map(({ src }) => src),
+      expectedMedia,
+    )
+    report.media = { images: images.images, controls: [] }
+    for (let index = 0; index < expectedMedia.length; index += 1) {
+      report.media.controls.push(await probe('media-control', { ...first, index }))
+      const refreshed = await probe('media-observation', first)
+      const observed = refreshed.media[index]
+      assert.equal(observed.paused, index < 2 ? true : false)
+      assert(observed.currentTime > 0)
+      assert(Number.isFinite(observed.duration) && observed.duration > 0)
+      assert(observed.readyState >= 2)
+      assert(observed.trustedEvents.some(({ type, trusted }) => type === 'playing' && trusted))
+      assert(observed.trustedEvents.some(({ type, trusted }) => type === 'pause' && trusted))
+      assert(observed.trustedEvents.some(({ type, trusted }) => type === 'seeked' && trusted))
+      if (index >= 2) assert(observed.decodedFrames > 0)
+    }
+    await probe('media-scroll', { ...first, selector: 'picture img' })
+    await frame(`${name}-media-image-light.png`, first, !!css)
+    await probe('media-scroll', { ...first, selector: 'video:nth-of-type(2)' })
+    await frame(`${name}-media-light.png`, first, !!css)
+    await evaluate('window.__mdxSmoke.theme("dark")')
+    assert.equal((await recordGuest(1, true)).id, first.id)
+    await probe('media-scroll', { ...first, selector: 'picture img' })
+    await frame(`${name}-media-image-dark.png`, first, !!css)
+    await probe('media-scroll', { ...first, selector: 'video:nth-of-type(2)' })
+    await frame(`${name}-media-dark.png`, first, !!css)
+    await evaluate('window.__mdxSmoke.theme("light")')
+    checks.push(
+      'published-local image candidates and all four audio/video fixtures load; native controls play, advance, pause, seek and decode video frames before guest retirement',
+    )
+  }
   const beforeClick = await frame(`${name}-before-click.png`, first, !!css)
   cssProof?.assertPixels('beforeClick', beforeClick.pixels, false)
   report.nativeClick = await probe('click', first)
@@ -367,6 +425,13 @@ export async function runExternalExecutionNativeAcceptance(
     () => probe('closed', first),
     'Source toggle destroys and detaches the hidden guest',
   )
+  if (report.documentMedia) {
+    report.media.retirement = {
+      destroyed: await probe('closed', first),
+      current: await probe('current'),
+    }
+    assert.deepEqual(report.media.retirement, { destroyed: true, current: null })
+  }
   assert(await evaluate('window.__mdxSmoke.originalEditor === window.__mdxSmoke.editor()'))
   assert.equal(await evaluate('window.__mdxSmoke.source()'), source)
   await ui.waitFor(() => ui.cleanDiagnostics(page), 'Source diagnostics settle before replacement')

@@ -1011,6 +1011,115 @@ export function createMdxExecutionProbes({
       case 'css-denials':
         assert(record.css && nativeViews().some((view) => view.webContents === contents))
         return record.css.deny(variants)
+      case 'media-observation':
+        return contents.executeJavaScript(`(() => {
+          const images = [...document.querySelectorAll('picture img')].map((image) => ({
+            alt: image.alt,
+            complete: image.complete,
+            naturalWidth: image.naturalWidth,
+            currentSrc: image.currentSrc,
+            src: image.src,
+            sources: [...image.parentElement.querySelectorAll('source')].map((source) => source.srcset),
+          }));
+          const media = [...document.querySelectorAll('audio, video')].map((element) => ({
+            tag: element.tagName.toLowerCase(),
+            src: element.currentSrc,
+            duration: element.duration,
+            currentTime: element.currentTime,
+            paused: element.paused,
+            readyState: element.readyState,
+            decodedFrames: element instanceof HTMLVideoElement
+              ? element.getVideoPlaybackQuality().totalVideoFrames : null,
+            trustedEvents: element.__holiMediaEvents ?? [],
+          }));
+          if (!window.__holiMediaKeys) {
+            window.__holiMediaKeys = [];
+            document.addEventListener('keydown', event => window.__holiMediaKeys.push({
+              key: event.key, trusted: event.isTrusted,
+            }), true);
+          }
+          for (const element of document.querySelectorAll('audio, video')) {
+            if (element.__holiMediaObserved) continue;
+            element.__holiMediaObserved = true;
+            element.__holiMediaEvents = [];
+            for (const type of ['play', 'playing', 'pause', 'seeked', 'timeupdate'])
+              element.addEventListener(type, event => element.__holiMediaEvents.push({
+                type, trusted: event.isTrusted,
+              }));
+          }
+          return { images, media };
+        })()`)
+      case 'media-scroll':
+        return contents.executeJavaScript(`(() => {
+          const element = document.querySelector(${JSON.stringify((input as { selector?: string }).selector)});
+          if (!element) throw Error('Native media capture target is absent');
+          element.scrollIntoView({ block: 'center' });
+          return element.getBoundingClientRect().toJSON();
+        })()`)
+      case 'media-control': {
+        const index = Number((input as { index?: number }).index)
+        assert(Number.isSafeInteger(index) && index >= 0 && index < 4)
+        const tags = ['audio', 'audio', 'video', 'video']
+        const selector = `${tags[index]}:nth-of-type(${(index % 2) + 1})`
+        const before = await contents.executeJavaScript(`(() => {
+          const element = document.querySelector(${JSON.stringify(selector)});
+          if (!element || !element.controls) throw Error('Native media control is absent');
+          return { tag: element.tagName, paused: element.paused };
+        })()`)
+        owner.focus()
+        const clicked = await click(contents, selector, record.retired)
+        assert(Array.isArray(clicked) && clicked[0]?.trusted && clicked[0]?.active)
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+        const playing = await contents.executeJavaScript(`(() => {
+          const element = document.querySelector(${JSON.stringify(selector)});
+          return { currentTime: element.currentTime, paused: element.paused,
+            decodedFrames: element instanceof HTMLVideoElement
+              ? element.getVideoPlaybackQuality().totalVideoFrames : null };
+        })()`)
+        assert(
+          !playing.paused && playing.currentTime > 0,
+          'Trusted native input did not advance media',
+        )
+        if (tags[index] === 'video') assert(playing.decodedFrames > 0, 'Video decoded no frames')
+        await contents.executeJavaScript('window.__holiMediaKeys = []')
+        const key = async (type: 'keyDown' | 'keyUp', key: string, code: string, keyCode: number) =>
+          contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type,
+            key,
+            code,
+            windowsVirtualKeyCode: keyCode,
+          })
+        await key('keyDown', ' ', 'Space', 32)
+        await key('keyUp', ' ', 'Space', 32)
+        const paused = await contents.executeJavaScript(
+          `document.querySelector(${JSON.stringify(selector)}).paused`,
+        )
+        assert.equal(paused, true, 'Trusted native keyboard input did not pause media')
+        await key('keyDown', 'ArrowRight', 'ArrowRight', 39)
+        await key('keyUp', 'ArrowRight', 'ArrowRight', 39)
+        const sought = await contents.executeJavaScript(
+          `document.querySelector(${JSON.stringify(selector)}).currentTime`,
+        )
+        assert(sought > playing.currentTime, 'Trusted native keyboard input did not seek')
+        if (tags[index] === 'video') {
+          await key('keyDown', ' ', 'Space', 32)
+          await key('keyUp', ' ', 'Space', 32)
+          await new Promise((resolve) => setTimeout(resolve, 500))
+        }
+        const keyEvents = await contents.executeJavaScript('window.__holiMediaKeys')
+        assert(
+          keyEvents.some(
+            ({ key, trusted }: { key: string; trusted: boolean }) => key === ' ' && trusted,
+          ),
+        )
+        assert(
+          keyEvents.some(
+            ({ key, trusted }: { key: string; trusted: boolean }) =>
+              key === 'ArrowRight' && trusted,
+          ),
+        )
+        return { index, before, playing, paused, sought, trustedClick: clicked, keyEvents }
+      }
       case 'state':
         return contents.executeJavaScript(guestState)
       case 'storage': {
