@@ -37,6 +37,7 @@ interface MdxDependency {
   line: number
   column: number
   kind?: 'asset' | 'media'
+  binding?: string
 }
 
 export interface MdxInspectResult {
@@ -456,7 +457,14 @@ export function createMdxResources(assetDirectory: string): MdxResources {
             const dependencies = envelope.dependencies.map((item): MdxDependency => {
               if (!item || typeof item !== 'object') throw makeError('Invalid MDX dependency')
               const value = item as MdxDependency
+              const generatedBinding = typeof value.binding === 'string'
               if (
+                (generatedBinding &&
+                  (!/^holi:document-resource:(?:0|[1-9][0-9]{0,2})$/.test(value.binding!) ||
+                    value.kind !== 'media' ||
+                    !/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier))) ||
+                (!generatedBinding && value.specifier.startsWith('holi:')) ||
+                (value.kind !== undefined && value.kind !== 'asset' && value.kind !== 'media') ||
                 typeof value.specifier !== 'string' ||
                 value.specifier.length > MAX_MDX_SPECIFIER_LENGTH ||
                 (!['react', 'react/jsx-runtime'].includes(value.specifier) &&
@@ -467,7 +475,13 @@ export function createMdxResources(assetDirectory: string): MdxResources {
                 value.column < 1
               )
                 throw makeError('Invalid MDX dependency')
-              return { specifier: value.specifier, line: value.line, column: value.column }
+              return {
+                specifier: value.specifier,
+                line: value.line,
+                column: value.column,
+                ...(value.kind ? { kind: value.kind } : {}),
+                ...(generatedBinding ? { binding: value.binding } : {}),
+              }
             })
             if (
               envelope.artifact !== undefined &&
