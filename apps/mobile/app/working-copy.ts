@@ -371,10 +371,10 @@ export async function prepareWorkingCopyTree(
 export function createManagedWorkingCopy(
   native: ManagedWorkingCopyNative,
   vault: { remote: string; root: string; branch: string },
-  credential: string,
+  credential?: string,
 ) {
   const { remote, root, branch } = vault
-  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch) || !credential)
+  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch))
     throw new Error('Invalid working copy request')
   let canonical: Promise<string> | undefined
   let acquiredNativeId: string | undefined
@@ -397,22 +397,28 @@ export function createManagedWorkingCopy(
       throw new Error('Working copy identity does not match vault')
     acquiredNativeId ??= identity.nativeId
   }
+  const requireCredential = () => {
+    if (!credential) throw new Error('GitHub credential is required')
+    return credential
+  }
   const operate = async (action: 'fetch' | 'publish') => {
+    const token = requireCredential()
     const root = await rootPath()
     return withVaultLock(root, async () => {
       await recover(root)
       const identity = await native.reopen(root)
       assertIdentity(identity)
-      const result = await native[action](root, identity, credential)
+      const result = await native[action](root, identity, token)
       if (result) throw Object.assign(new Error(result.message), { refusal: result })
     })
   }
   return {
     async acquire() {
+      const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
         await recover(root)
-        const identity = await native.prepare(root, remote, branch, credential)
+        const identity = await native.prepare(root, remote, branch, token)
         assertIdentity(identity)
         return identity
       })
@@ -445,12 +451,13 @@ export function createManagedWorkingCopy(
       const frozenRequest =
         request &&
         Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
+      const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
         await recover(root)
         const identity = await native.reopen(root)
         assertIdentity(identity)
-        const fetched = await native.fetch(root, identity, credential)
+        const fetched = await native.fetch(root, identity, token)
         if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
         const integrated = await native.integrate(root, identity, frozenRequest)
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })

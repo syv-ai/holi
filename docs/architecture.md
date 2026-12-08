@@ -84,6 +84,15 @@ retired only after durable publication and cleanup. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
+The mobile vault-acquisition module composes this managed working copy with the
+existing versioned selection preferences. It restores and opens selected branches
+offline, validates the reopened remote and branch before activation, and requires
+credentials only when acquiring, fetching or publishing. Acquisition activates
+its selection only after native publication; if preference persistence fails,
+the published clone remains available for a later offline open. Roots are derived
+by the iOS adapter under Documents, not supplied by a screen. Existing diagnostic
+UI remains unchanged.
+
 ## 2. Build only what Claude Code does not do
 
 The agent is a coding agent's own CLI, unmodified: Claude Code or Codex, one **provider** each

@@ -1,4 +1,4 @@
-import { isRemote } from '@holi/shared/mobile-path-safety'
+import { isRemote, isValidWorkingCopyBranch } from '@holi/shared/mobile-path-safety'
 import {
   NativeGitFailure as TransportFailure,
   checkedNativeGit as checked,
@@ -44,10 +44,12 @@ function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIden
 /** Composes the portable working-copy interface with the embedded iOS implementation. */
 export function createManagedWorkingCopyIOS(
   target: { remote: string; root: string; branch: string },
-  credential: string,
+  credential?: string,
   options: Options = {},
 ) {
   const { remote, root, branch } = target
+  if (!isValidWorkingCopyBranch(branch))
+    throw new TransportFailure('rejected', 'Invalid vault branch')
   if (!isRemote(remote)) throw new TransportFailure('rejected', 'Invalid vault identity')
   const separator = remote.indexOf('/')
   const owner = remote.slice(0, separator)
@@ -106,8 +108,9 @@ export function createManagedWorkingCopyIOS(
         target: String(receipt.objectForKey('targetPath')),
       })
   }
-  const run = (operation: 'clone' | 'fetch', path: string, selected: string, token: string) =>
-    checked((error) =>
+  const run = (operation: 'clone' | 'fetch', path: string, selected: string, token: string) => {
+    if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
+    return checked((error) =>
       client.runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError(
         operation,
         path,
@@ -120,6 +123,7 @@ export function createManagedWorkingCopyIOS(
         error,
       ),
     )
+  }
   const native: ManagedWorkingCopyNative = {
     ...nativeWorkingCopy,
     async canonicalRoot(path) {
@@ -155,6 +159,7 @@ export function createManagedWorkingCopyIOS(
       return { remotes: [binding.remote], branch: binding.branch, attached: true }
     },
     async prepare(path, requestedRemote, selected, token) {
+      if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (requestedRemote !== remote)
         throw new TransportFailure('rejected', 'Acquisition remote mismatch')
       const previous = receipts(path)
@@ -223,6 +228,7 @@ export function createManagedWorkingCopyIOS(
       return reopen(path)
     },
     async fetch(path, binding, token) {
+      if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (binding.remote !== remote) throw new TransportFailure('rejected', 'Fetch remote mismatch')
       run('fetch', path, binding.branch, token)
     },
@@ -266,6 +272,7 @@ export function createManagedWorkingCopyIOS(
       )
     },
     async publish(path, binding, token) {
+      if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (binding.remote !== remote)
         throw new TransportFailure('rejected', 'Publication remote mismatch')
       const plan = checked((error) => client.committedEntriesHistoryError(path, true, error))

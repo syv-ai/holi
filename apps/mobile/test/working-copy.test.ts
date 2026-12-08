@@ -327,12 +327,18 @@ describe('managed working copy transport', () => {
     expect(calls.map(({ method }) => method)).toEqual(['fetch'])
   })
 
-  it('rejects invalid vault credentials before native preparation', () => {
-    const { native } = transport()
+  it('allows offline construction without credentials and refuses network operations', async () => {
+    const { native, calls } = transport()
     expect(() =>
       createManagedWorkingCopy(native, { ...vault, remote: 'not a remote' }, 'token'),
     ).toThrow()
-    expect(() => createManagedWorkingCopy(native, vault, '')).toThrow()
+    const copy = createManagedWorkingCopy(native, vault)
+    await expect(copy.reopen()).resolves.toMatchObject({ remote: vault.remote })
+    await expect(copy.fetch()).rejects.toThrow('GitHub credential is required')
+    await expect(copy.publish()).rejects.toThrow('GitHub credential is required')
+    await expect(copy.acquire()).rejects.toThrow('GitHub credential is required')
+    await expect(copy.fetchAndIntegrate()).rejects.toThrow('GitHub credential is required')
+    expect(calls).toEqual([])
   })
 })
 
