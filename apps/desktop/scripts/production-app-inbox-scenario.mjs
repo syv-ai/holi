@@ -439,9 +439,11 @@ export async function runProductionInboxScenario({
       )
       const text = normalize(rows.join(' '))
       if (native.provider === 'claude') {
-        const signInPrompt =
-          /claude code/iu.test(text) && /sign.?in|log.?in|welcome|onboard/iu.test(text)
-        return signInPrompt ? { kind: 'native-claude-sign-in', text } : null
+        const onboarding = /choose the text style|select (?:a )?(?:text style|theme)/iu.test(text)
+        const signIn = /select (?:a )?login method|log in to claude|sign in to claude/iu.test(text)
+        const nativeHeading = /welcome to claude code/iu.test(text)
+        if (!nativeHeading || (!onboarding && !signIn)) return null
+        return { kind: onboarding ? 'native-claude-onboarding' : 'native-claude-sign-in', text }
       }
       const pi = native.provider === 'pi'
       if (pi) {
