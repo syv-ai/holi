@@ -547,9 +547,6 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
           git_socket_stream_set_holi_cancellation(NULL, NULL);
           HNGActiveCancellation = NULL;
         }
-        if (!result && [token wasObserved]) {
-          error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
-        }
       }
       dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
     }
