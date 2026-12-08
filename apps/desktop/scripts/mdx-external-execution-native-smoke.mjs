@@ -83,6 +83,7 @@ export async function runExternalExecutionNativeAcceptance(
     )
   const history = fixtureOrigins.map((origin) => ['approval', origin])
   history.push(['revocation', revokedOrigin])
+  if (css) history.push(['approval', revokedOrigin])
   const snapshots = (report.snapshots = {})
   const captureNetwork = async (label, approvals) => {
     const { network, resourcePushes, consentVersion } = await ui.windowStatus(page)
@@ -219,8 +220,24 @@ export async function runExternalExecutionNativeAcceptance(
   verifyFetches(rawApproved, baseline, [raw], rawRoutes, 'raw origin only')
   if (css) await frame(`${name}-transitive-pending.png`)
   else if (saveVideo) await frame()
-  await click(allow(redirect))
-  await openResources(allow(cdn))
+  const redirectDeadline = performance.now() + 30000
+  await click(allow(redirect), redirectDeadline)
+  if (css) {
+    await ui.waitFor(
+      async () => {
+        const { network } = await ui.windowStatus(page)
+        return (
+          network.events.some(({ kind, origin }) => kind === 'approval' && origin === redirect) &&
+          network.responses
+            .slice(rawApproved.responses.length)
+            .some(({ route }) => route === 'redirect')
+        )
+      },
+      'saved redirect-origin approval and public redirect response',
+      { deadline: redirectDeadline },
+    )
+  }
+  await openResources(allow(cdn), css ? redirectDeadline : undefined)
   await pendingConsent()
   const redirectApproved = await captureNetwork('cdnPending', 2)
   verifyFetches(
@@ -485,7 +502,170 @@ export async function runExternalExecutionNativeAcceptance(
   report.stage = 'account and vault ownership'
   const localIntent = await evaluate('window.holiSmoke.lastPresentation()')
   const selectAccount = (id) => evaluate(`window.holiSmoke.call('smoke:select-account', ${id})`)
+  const alternate = 'fixture/isolated-mdx-b'
+  const openVault = async (remote) =>
+    assert((await rpc({ path: 'vaults.open', type: 'mutation', input: { remote } })).ok)
+  const acquireOwner = async () => {
+    const owner = await status()
+    assert(owner.trusted && owner.context)
+    return call('acquireDiagnosticsLease', {
+      remote,
+      path: 'notes/probe.mdx',
+      context: owner.context,
+    })
+  }
+  const requireGrants = async (lease, expected) => {
+    const { approved } = await call('externalResources', lease, 'query')
+    assert.deepEqual(approved.map(({ origin }) => origin).sort(), [...expected].sort())
+  }
   assert.deepEqual(await call('executionState', localIntent, 'query'), { kind: 'ready' })
+  if (css) {
+    await click('Source')
+    await ui.waitFor(
+      () => probe('closed', local),
+      'local recovery guest detached before CSS ownership proof',
+    )
+    await stalePlacement(localIntent)
+    const afterRecovery = await captureNetwork('afterRecovery', 4)
+    idleNetwork(afterRecovery, blockedAgain, 'local recovery adds no transport')
+    const lifetimes = (report.css.ownership = {})
+    const retiredGraphs = []
+    const compileCss = (lease, generation) =>
+      call('compileModules', { ...lease, generation, source })
+    const mountCss = async (lease, { artifact, diagnostics }, phase) => {
+      assert.deepEqual(diagnostics, [])
+      assert(artifact, `${phase}: no complete CSS publication`)
+      const presentation = {
+        ...lease,
+        ...artifact,
+        epoch: 1,
+        revision: 1,
+        bounds: localIntent.bounds,
+        theme: localIntent.theme,
+      }
+      assert.deepEqual(await call('presentExecution', presentation), { kind: 'loading' })
+      const native = await recordGuest(0, presentation.theme === 'dark')
+      assert.deepEqual(await call('executionState', presentation, 'query'), { kind: 'ready' })
+      const proof = await css.inspect({
+        probe,
+        call,
+        wire,
+        evaluate,
+        published: presentation,
+        first: native,
+      })
+      const evidence = (lifetimes[phase] = { guestId: native.id, ...proof.evidence })
+      evidence.staleRequests = []
+      for (const prior of retiredGraphs) {
+        assert.notEqual(proof.evidence.publication, prior.evidence.publication)
+        evidence.staleRequests.push(...(await prior.rejectInReplacement(native)))
+      }
+      assert.equal(await probe('seed-storage', native), 1)
+      evidence.liveSession = await probe('css-session', native)
+      assert.deepEqual(evidence.liveSession, { closed: false, handlesHttps: true, cookies: 1 })
+      assert.equal((await probe('current'))?.id, native.id)
+      return { native, presentation, proof, evidence }
+    }
+    const retireCss = async ({ native, presentation, evidence, proof }, phase) => {
+      await ui.waitFor(() => probe('closed', native), `${phase}: CSS guest destruction and detach`)
+      await stalePlacement(presentation)
+      await refuse(
+        rpc(wire('externalResources', presentation, 'query')),
+        `${phase}: retired CSS resource lease survived`,
+        retired,
+      )
+      assert.deepEqual(await call('releaseDiagnosticsLease', presentation), { ok: true })
+      evidence.retiredSession = await probe('css-session', native)
+      assert.deepEqual(evidence.retiredSession, { closed: true, handlesHttps: false, cookies: 0 })
+      retiredGraphs.push(proof)
+    }
+    const accountLease = await acquireOwner()
+    await requireGrants(accountLease, remainingOrigins)
+    const pending = await compileCss(accountLease, 1)
+    assert(
+      !pending.artifact &&
+        pending.diagnostics.some(({ message }) => /requires consent/i.test(message)),
+    )
+    const awaitingConsent = await captureNetwork('ownershipConsentPending', 4)
+    verifyFetches(
+      awaitingConsent,
+      afterRecovery,
+      remainingOrigins,
+      upstreamRoutes,
+      'ownership graph requires fresh CDN consent',
+    )
+    const offers = await call('externalResources', accountLease, 'query')
+    assert.deepEqual(
+      offers.pending.map(({ origin }) => origin),
+      [cdn],
+    )
+    assert.deepEqual(
+      await call('approveExternalResource', { ...accountLease, requestId: offers.pending[0].id }),
+      { ok: true },
+    )
+    const account = await mountCss(accountLease, await compileCss(accountLease, 2), 'account')
+    const beforeAccount = await captureNetwork('beforeAccountSwitch', 5)
+    verifyFetches(
+      beforeAccount,
+      awaitingConsent,
+      fixtureOrigins,
+      routes,
+      'CSS graph before account switch',
+    )
+    assert.equal((await probe('current'))?.id, account.native.id)
+    assert.equal(await selectAccount(508), true)
+    await retireCss(account, 'account switch')
+    assert.equal((await status()).trusted, false)
+    assert.equal(await selectAccount(507), true)
+    idleNetwork(
+      await captureNetwork('afterAccountSwitch', 5),
+      beforeAccount,
+      'account switches add no transport',
+    )
+
+    const vaultLease = await acquireOwner()
+    await requireGrants(vaultLease, fixtureOrigins)
+    const vaultGraph = await mountCss(vaultLease, await compileCss(vaultLease, 1), 'vault')
+    const beforeVault = await captureNetwork('beforeVaultSwitch', 5)
+    verifyFetches(
+      beforeVault,
+      beforeAccount,
+      fixtureOrigins,
+      routes,
+      'CSS graph before vault switch',
+    )
+    assert.equal((await probe('current'))?.id, vaultGraph.native.id)
+    await openVault(alternate)
+    await retireCss(vaultGraph, 'vault switch')
+    assert.equal((await call('status', { remote: alternate }, 'query')).trusted, false)
+    await openVault(remote)
+    idleNetwork(
+      await captureNetwork('afterVaultSwitch', 5),
+      beforeVault,
+      'vault switches add no transport',
+    )
+
+    const quitLease = await acquireOwner()
+    const quitting = await mountCss(quitLease, await compileCss(quitLease, 1), 'quit')
+    verifyFetches(
+      await captureNetwork('beforeQuit', 5),
+      beforeVault,
+      fixtureOrigins,
+      routes,
+      'CSS graph before quit',
+    )
+    report.rendererErrors = await evaluate('window.__mdxSmoke.errors')
+    assert.deepEqual(report.rendererErrors, [])
+    report.stage = 'graceful quit with a live CSS publication'
+    assert.equal(await probe('quit', quitting.native), true)
+    assert.equal(await probe('css-quit-drained'), true)
+    await retireCss(quitting, 'app quit')
+    checks.push(
+      'account switch, vault switch and app quit each retire a live CSS graph, refuse stale publications and leases, and drain the native guest and session',
+    )
+    assert.equal(await probe('finish-css-quit'), true)
+    return
+  }
   assert.equal(await selectAccount(508), true)
   await ui.waitFor(
     () => probe('closed', local),
@@ -494,18 +674,10 @@ export async function runExternalExecutionNativeAcceptance(
   await stalePlacement(localIntent)
   assert.equal((await status()).trusted, false)
   assert.equal(await selectAccount(507), true)
-  const returnedOwner = await status()
-  assert(returnedOwner.trusted && returnedOwner.context)
-  const priorVault = await call('acquireDiagnosticsLease', {
-    remote,
-    path: 'notes/probe.mdx',
-    context: returnedOwner.context,
-  })
+  const priorVault = await acquireOwner()
   try {
-    const { approved: remaining } = await call('externalResources', priorVault, 'query')
-    assert.deepEqual(remaining.map(({ origin }) => origin).sort(), [...remainingOrigins].sort())
-    const alternate = 'fixture/isolated-mdx-b'
-    assert((await rpc({ path: 'vaults.open', type: 'mutation', input: { remote: alternate } })).ok)
+    await requireGrants(priorVault, remainingOrigins)
+    await openVault(alternate)
     await refuse(
       rpc(wire('externalResources', priorVault, 'query')),
       'Previous vault retained a resource lease',

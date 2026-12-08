@@ -434,6 +434,10 @@ async function exerciseErrorPage(
   }
 }
 
+let cssQuitInspection: {
+  drained: ReturnType<typeof gate>
+  inspected: ReturnType<typeof gate>
+} | null = null
 let fixtureCleanup: Promise<void> | null = null
 const cleanupFixture = () => {
   if (fixtureCleanup) return fixtureCleanup
@@ -534,6 +538,13 @@ app
         createMdxExecutionProbes({
           getWindow: () => win,
           shutdown: cleanupFixture,
+          pauseQuit: () => {
+            assert(cssResources && !cssQuitInspection)
+            const drained = gate()
+            const inspected = gate()
+            cssQuitInspection = { drained, inspected }
+            return { drained: drained.promise, resume: inspected.resolve }
+          },
           replaceOwner: async () => {
             assert(win && !win.isDestroyed())
             win.destroy()
@@ -773,7 +784,11 @@ app.on('before-quit', (event) => {
   if (quitReady) return
   event.preventDefault()
   void cleanupFixture().then(
-    () => {
+    async () => {
+      if (cssQuitInspection) {
+        cssQuitInspection.drained.resolve()
+        await cssQuitInspection.inspected.promise
+      }
       quitReady = true
       app.quit()
     },

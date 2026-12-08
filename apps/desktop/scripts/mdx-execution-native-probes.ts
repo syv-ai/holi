@@ -338,13 +338,34 @@ async function exercisePolicy(contents: WebContents, file: string) {
       if (event.url === endpoint + '/navigation') navigation.prevented = event.defaultPrevented
     }
     const denied = new Set<string>()
+    const missingUrl = new URL('./module/not-published.js', contents.getURL()).href
+    const queryUrl = new URL('./module/right/value.js?extra=1', contents.getURL()).href
+    const missingRequests = new Set<string>()
+    const missingCspDenials: { url: string; type?: string; blockedReason?: string }[] = []
+    const observeMissing = (
+      _event: Electron.Event,
+      method: string,
+      params: {
+        requestId: string
+        request?: { url: string }
+        type?: string
+        blockedReason?: string
+      },
+    ) => {
+      if (method === 'Network.requestWillBeSent' && params.request?.url === missingUrl)
+        missingRequests.add(params.requestId)
+      if (method === 'Network.loadingFailed' && missingRequests.has(params.requestId)) {
+        missingCspDenials.push({
+          url: missingUrl,
+          type: params.type,
+          blockedReason: params.blockedReason,
+        })
+      }
+    }
     const errors = (details: Electron.OnErrorOccurredListenerDetails) => {
       if (details.error !== 'net::ERR_BLOCKED_BY_CLIENT') return
       if (details.url === endpoint + '/native-download') denied.add('download')
-      if (details.url.startsWith(origin + '/')) {
-        if (details.url.endsWith('/not-published.js')) denied.add('missing')
-        if (details.url.endsWith('/value.js?extra=1')) denied.add('query')
-      }
+      if (details.url === queryUrl) denied.add('query')
     }
     let downloadCancelled = false
     const onDownload = (event: Electron.Event) => {
@@ -354,7 +375,9 @@ async function exercisePolicy(contents: WebContents, file: string) {
     contents.on('will-frame-navigate', navigate)
     guestSession.on('will-download', onDownload)
     guestSession.webRequest.onErrorOccurred(errors)
+    contents.debugger.on('message', observeMissing)
     try {
+      await contents.debugger.sendCommand('Network.enable')
       const work = contents.executeJavaScript(`window.runExecutionPolicy(${JSON.stringify(args)})`)
       void work.catch(() => {})
       await until(
@@ -377,10 +400,10 @@ async function exercisePolicy(contents: WebContents, file: string) {
       await until(() => denied.has('download') || downloadCancelled, 'native download cancellation')
       assert(navigation.prevented, 'Guest top-level navigation was not prevented by Electron')
       assert(policy.navigationDenied)
-      assert.deepEqual([...denied].filter((label) => label !== 'download').sort(), [
-        'missing',
-        'query',
+      assert.deepEqual(missingCspDenials, [
+        { url: missingUrl, type: 'Script', blockedReason: 'csp' },
       ])
+      assert(denied.has('query'), 'Electron did not block the query variant')
       for (const [resource, allowed] of Object.entries(policy.resources))
         assert.equal(allowed, true, `resource check failed: ${resource}`)
       assert.deepEqual(policy.attempted, [
@@ -453,10 +476,14 @@ async function exercisePolicy(contents: WebContents, file: string) {
         navigationPrevented: true,
         downloadBlocked: true,
         exactRequestRejections: [...denied].sort(),
+        missingScriptCspDenial: missingCspDenials[0],
       }
     } finally {
       if (netLog.currentlyLogging) await netLog.stopLogging()
-      if (!contents.isDestroyed()) contents.off('will-frame-navigate', navigate)
+      if (!contents.isDestroyed()) {
+        contents.off('will-frame-navigate', navigate)
+        contents.debugger.off('message', observeMissing)
+      }
       guestSession.off('will-download', onDownload)
       guestSession.webRequest.onErrorOccurred(null)
     }
@@ -757,12 +784,14 @@ function observeCssResources(contents: WebContents) {
 export function createMdxExecutionProbes({
   getWindow,
   shutdown,
+  pauseQuit,
   replaceOwner,
   file,
   observeCss,
 }: {
   getWindow: () => BrowserWindow | null
   shutdown: () => Promise<void>
+  pauseQuit: () => { drained: Promise<void>; resume: () => void }
   replaceOwner: () => Promise<void>
   file: string
   observeCss: boolean
@@ -783,6 +812,7 @@ export function createMdxExecutionProbes({
   let startup: ReturnType<typeof watchNativeStartup> | undefined
   let shutdownArmed = false
   let shutdownStarted: Promise<void> | null = null
+  let cssQuit: ReturnType<typeof pauseQuit> | undefined
   let pendingSourceExecuted = false
   const nativeViews = () =>
     getWindow()?.contentView.children.filter((view) => view instanceof WebContentsView) ?? []
@@ -870,12 +900,18 @@ export function createMdxExecutionProbes({
       assert(guests.has(contents.id), 'Native view is not an observed execution guest')
       return { id: contents.id, bounds: view.getBounds() }
     }
-    if (action === 'closed') {
-      return (
+    if (action === 'closed' || action === 'css-session') {
+      const closed =
         !!record?.destroyed &&
         !webContents.fromId(id) &&
         !nativeViews().some((view) => view.webContents.id === id)
-      )
+      if (action === 'closed') return closed
+      assert(record?.css)
+      return {
+        closed,
+        handlesHttps: record.session.protocol.isProtocolHandled('https'),
+        cookies: (await record.session.cookies.get({ name: priorExecution })).length,
+      }
     }
     if (action === 'owner') {
       setTimeout(
@@ -904,8 +940,24 @@ export function createMdxExecutionProbes({
         attachedViews: nativeViews().length,
       }
     }
-    if (action === 'quit') {
-      setTimeout(() => app.quit(), 50)
+    if (action === 'css-quit-drained') {
+      assert(cssQuit)
+      await cssQuit.drained
+      return true
+    }
+    if (action === 'quit' && observeCss) {
+      assert(!cssQuit && record?.css && !record.destroyed)
+      assert(nativeViews().some((view) => view.webContents === record.contents))
+      cssQuit = pauseQuit()
+      app.quit()
+      return true
+    }
+    if (action === 'quit' || action === 'finish-css-quit') {
+      if (action === 'finish-css-quit') assert(cssQuit)
+      setTimeout(() => {
+        if (action === 'quit') app.quit()
+        else cssQuit?.resume()
+      }, 50)
       return true
     }
     if (action === 'watch-startup') {
