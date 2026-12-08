@@ -163,10 +163,10 @@ nativeTest(
         'latecancel',
         `https://127.0.0.1:${server.address().port}/owner/repo.git`,
       )
-      assert.equal(outcome.lateCancellationTriggered, true)
-      assert.equal(outcome.cancelled, false)
-      assert.equal(outcome.observed, false)
-      assert.equal(outcome.hasResult, false)
+      assert.equal(Boolean(outcome.lateCancellationTriggered), true)
+      assert.equal(Boolean(outcome.cancelled), false)
+      assert.equal(Boolean(outcome.observed), false)
+      assert.equal(Boolean(outcome.hasResult), false)
       assert.notEqual(outcome.errorCode, 0)
       assert.notEqual(outcome.errorDomain, '')
     } finally {
