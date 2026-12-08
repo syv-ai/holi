@@ -18,6 +18,7 @@ import {
   createWorkingCopy,
   type ManagedWorkingCopyIdentity,
   type ManagedWorkingCopyNative,
+  type AcquisitionSignal,
 } from './working-copy'
 
 type Checkpoint = 'prepared' | 'fetched' | 'authorized' | 'before-publication' | 'after-publication'
@@ -27,6 +28,7 @@ type Options = {
   runId?: string
   /** Synchronous native checkpoint; never reenter the checkout from this callback. */
   onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
+  onPublicationCheckpoint?: (phase: string, path: string) => void
   onCheckpoint?: (
     phase: Checkpoint,
     paths: { stage: string; container: string; target: string },
@@ -108,6 +110,69 @@ export function createManagedWorkingCopyIOS(
         target: String(receipt.objectForKey('targetPath')),
       })
   }
+  const acquireStage = (
+    path: string,
+    selected: string,
+    token: string,
+    signal?: AcquisitionSignal,
+  ) => {
+    const cancellation = HoliGitCancellation.alloc().init()
+    const cancel = () => cancellation.cancel()
+    signal?.addEventListener('abort', cancel)
+    if (signal?.aborted) cancel()
+    return new Promise<void>((resolve, reject) => {
+      try {
+        client.acquireAtRootBranchUsernamePasswordCancellationCompletion(
+          path,
+          selected,
+          username,
+          token,
+          cancellation,
+          (result, error) => {
+            try {
+              checked((ref) => {
+                if (error) ref.value = error
+                return result
+              })
+              resolve()
+            } catch (failure) {
+              reject(failure)
+            }
+          },
+        )
+      } catch (error) {
+        reject(error)
+      }
+    }).finally(() => signal?.removeEventListener('abort', cancel))
+  }
+  const finishReceipt = (receipt: NSDictionary<string, NSObject>, signal?: AcquisitionSignal) => {
+    const cancellation = HoliGitCancellation.alloc().init()
+    const cancel = () => cancellation.cancel()
+    signal?.addEventListener('abort', cancel)
+    if (signal?.aborted) cancel()
+    return new Promise<void>((resolve, reject) => {
+      try {
+        acquisition.finishReceiptCancellationCheckpointCompletionTokenCheckpointCompletion(
+          receipt,
+          cancellation,
+          options.onPublicationCheckpoint ?? null,
+          (result, error) => {
+            try {
+              checked((ref) => {
+                if (error) ref.value = error
+                return result
+              })
+              resolve()
+            } catch (failure) {
+              reject(failure)
+            }
+          },
+        )
+      } catch (error) {
+        reject(error)
+      }
+    }).finally(() => signal?.removeEventListener('abort', cancel))
+  }
   const run = (operation: 'clone' | 'fetch', path: string, selected: string, token: string) => {
     if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
     return checked((error) =>
@@ -158,7 +223,7 @@ export function createManagedWorkingCopyIOS(
       const binding = reopen(path)
       return { remotes: [binding.remote], branch: binding.branch, attached: true }
     },
-    async prepare(path, requestedRemote, selected, token) {
+    async prepare(path, requestedRemote, selected, token, signal?: AcquisitionSignal) {
       if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (requestedRemote !== remote)
         throw new TransportFailure('rejected', 'Acquisition remote mismatch')
@@ -199,7 +264,7 @@ export function createManagedWorkingCopyIOS(
           acquisition.beginAtTargetRemoteBranchRunIdError(path, remote, selected, runId, error),
         )
         await checkpoint('prepared', receipt)
-        run('clone', String(receipt.objectForKey('stagePath')), selected, token)
+        await acquireStage(String(receipt.objectForKey('stagePath')), selected, token, signal)
       }
       const stage = String(receipt.objectForKey('stagePath'))
       await checkpoint('fetched', receipt)
@@ -217,7 +282,7 @@ export function createManagedWorkingCopyIOS(
           throw new TransportFailure('rejected', 'Acquisition checkpoint refused')
         await checkpoint('before-publication', receipt)
       }
-      checked((error) => acquisition.finishReceiptError(receipt, error))
+      await finishReceipt(receipt, signal)
       await checkpoint('after-publication', receipt)
       return reopen(path)
     },
