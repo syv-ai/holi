@@ -16,7 +16,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { stageProductionCodex } from './production-app-codex.mjs'
-import { listNativeCodex, listPidNamespace } from './production-codex-processes.mjs'
+import { stageProductionPi } from './production-app-pi.mjs'
+import { listNativeProcesses, listPidNamespace } from './production-native-processes.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
 
@@ -43,6 +44,7 @@ export async function runLinuxProductionWorker({
   const workerOwned = createOwnedProcesses()
   const workerTemp = join(runtime, 'w')
   let codexInstall
+  let piInstall
   let workerStarted = false
   let nativeBackstop
   let namespaceBackstop
@@ -55,7 +57,13 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (scenario === 'codex-inbox') {
+    if (scenario === 'pi-inbox') {
+      piInstall = await stageProductionPi({
+        root: runtime,
+        run: (command, args, options) => owned.run(command, args, options),
+        signal: bounded,
+      })
+    } else if (scenario === 'codex-inbox') {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -116,7 +124,7 @@ export async function runLinuxProductionWorker({
           join(scriptsDir, 'run-production-app-acceptance.mjs'),
           '--evidence',
           resolve(evidence),
-          ...(scenario === 'codex-inbox' ? ['--scenario', 'codex-inbox'] : []),
+          ...(['codex-inbox', 'pi-inbox'].includes(scenario) ? ['--scenario', scenario] : []),
           ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
         ],
         {
@@ -129,6 +137,7 @@ export async function runLinuxProductionWorker({
             HOLI_LINUX_POLICY: policy,
             HOLI_LINUX_EVIDENCE_PREPARED: '1',
             ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
+            ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
             TMPDIR: workerTemp,
             DISPLAY: display.name,
             XAUTHORITY: display.auth,
@@ -153,11 +162,12 @@ export async function runLinuxProductionWorker({
       result.status !== 'passed' ||
       !result.cleanup?.confirmed ||
       !result.cleanup.runtimeRemovalDeferred ||
-      (codexInstall && !result.cleanup.codexTransportClosed)
+      (codexInstall && !result.cleanup.codexTransportClosed) ||
+      (piInstall && !result.cleanup.piTransportClosed)
     )
       throw new Error('Linux worker did not confirm acceptance and deferred runtime cleanup')
     if (cancelWhenNativeReady && (!result.cancellation || !result.interaction?.cleanup?.confirmed))
-      throw new Error('Linux worker did not confirm live Codex cancellation and PTY drainage')
+      throw new Error('Linux worker did not confirm live native cancellation and PTY drainage')
   } catch (error) {
     primary = error
   } finally {
@@ -176,7 +186,7 @@ export async function runLinuxProductionWorker({
         if (error.code === 'ENOENT') return null
         throw error
       })
-      if (!namespace && codexInstall && workerStarted)
+      if (!namespace && (codexInstall || piInstall) && workerStarted)
         throw new Error('Cannot confirm Codex worker drainage without its PID namespace identity')
       if (namespace) {
         if (!/^pid:\[\d+\]$/.test(namespace) || namespace === (await readlink('/proc/self/ns/pid')))
@@ -185,10 +195,13 @@ export async function runLinuxProductionWorker({
         namespaceBackstop = { namespace, remaining }
         if (remaining.length) throw new Error('Owned PID namespace still has residents')
       }
-      if (codexInstall && workerStarted) {
-        const native = await listNativeCodex(codexInstall.provenance.executable)
-        nativeBackstop = { executable: codexInstall.provenance.executable, remaining: native }
-        if (native.length) throw new Error('Pinned Codex process survived the owned PID namespace')
+      if ((codexInstall || piInstall) && workerStarted) {
+        const executable = piInstall ? process.execPath : codexInstall.provenance.executable
+        const native = piInstall
+          ? await listNativeProcesses({ executable, script: piInstall.provenance.executable })
+          : await listNativeProcesses({ executable })
+        nativeBackstop = { executable, remaining: native }
+        if (native.length) throw new Error('Pinned native agent survived the owned PID namespace')
       }
       drained = true
       await rm(runtime, { recursive: true, force: false })
@@ -214,9 +227,12 @@ export async function runLinuxProductionWorker({
         if (error.code !== 'ENOENT') throw error
         return { schema: 1, status: 'failed' }
       })
-      const orderlyTransport = result.cleanup?.codexTransportClosed
+      const orderlyTransport =
+        result.cleanup?.codexTransportClosed ?? result.cleanup?.piTransportClosed
       const codexDrainage =
-        codexInstall && workerStarted && (orderlyTransport !== undefined || !result.cleanup)
+        (codexInstall || piInstall) &&
+        workerStarted &&
+        (orderlyTransport !== undefined || !result.cleanup)
           ? !drained
             ? 'unconfirmed'
             : orderlyTransport
@@ -225,7 +241,12 @@ export async function runLinuxProductionWorker({
           : undefined
       result.workerCleanup = {
         confirmed: drained,
-        ...(codexDrainage ? { codexDrainage } : {}),
+        ...(codexDrainage
+          ? {
+              codexDrainage: codexInstall ? codexDrainage : undefined,
+              piDrainage: piInstall ? codexDrainage : undefined,
+            }
+          : {}),
         runtimeRemoved: removed,
         remainingPids: [...owned.remainingPids, ...workerOwned.remainingPids],
         ...(nativeBackstop ? { nativeBackstop } : {}),
