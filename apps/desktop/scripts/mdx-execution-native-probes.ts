@@ -569,8 +569,7 @@ async function capturePlacement(
   const top = bounds.y - rect.y
   assert(left >= 0 && top >= 0 && left + bounds.width <= width && top + bounds.height <= height)
   const points: { x: number; y: number }[] = cssPixels
-    ? await view.webContents.executeJavaScript(`(async () => {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    ? await view.webContents.executeJavaScript(`(() => {
       const card = document.querySelector('#css-card').getBoundingClientRect();
       const image = document.querySelector('#css-image').getBoundingClientRect();
       return [{x: card.x + 16, y: card.y + 16},
@@ -704,7 +703,6 @@ function observeCssResources(contents: WebContents) {
   const inspect = async () => {
     const layout = await contents.executeJavaScript(`(async () => {
       await document.fonts.ready;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return {url: location.href, scale: devicePixelRatio,
         background: getComputedStyle(document.querySelector('#css-image')).backgroundImage};
     })()`)
@@ -1004,9 +1002,12 @@ export function createMdxExecutionProbes({
     const contents = record.contents
     assert(!contents.isDestroyed())
     switch (action) {
-      case 'css-resources':
-        assert(record.css && nativeViews().some((view) => view.webContents === contents))
+      case 'css-resources': {
+        const view = nativeViews().find((view) => view.webContents === contents)
+        assert(record.css && view)
+        await captureGuest(view, view.getBounds())
         return record.css.inspect()
+      }
       case 'css-denials':
         assert(record.css && nativeViews().some((view) => view.webContents === contents))
         return record.css.deny(variants)
