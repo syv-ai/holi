@@ -31,9 +31,9 @@ it('publishes local document images and media through compiler-generated resourc
     { path: 'sound.wav', mime: 'audio/wav' },
   ])
   expect(graph.modules.find(({ path }) => path === 'view.jsx')?.imports).toMatchObject({
-    'holi:document-resource:0': { path: 'cover.png' },
-    'holi:document-resource:1': { path: 'clip.mp4' },
-    'holi:document-resource:2': { path: 'sound.wav' },
+    'holi:document-resource:0': { resource: 'cover.png' },
+    'holi:document-resource:1': { resource: 'clip.mp4' },
+    'holi:document-resource:2': { resource: 'sound.wav' },
   })
 })
 

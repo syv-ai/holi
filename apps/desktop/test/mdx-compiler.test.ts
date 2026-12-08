@@ -148,7 +148,7 @@ describe('isolated MDX compiler policy', () => {
     try {
       const result = await compiler.inspect(
         owner,
-        'export default () => <img src="./photo.png" />',
+        'export default () => <img src="./photo.png" srcSet="./photo.png 1x, ./wide.png 2x" />',
         undefined,
         'jsx',
         { emitArtifact: true },
@@ -157,11 +157,14 @@ describe('isolated MDX compiler policy', () => {
       expect(result.dependencies).toContainEqual(
         expect.objectContaining({
           specifier: './photo.png',
-          binding: 'holi:document-resource:0',
+          binding: 'holi:document-resource:1',
           kind: 'asset',
         }),
       )
       expect(result.artifact).toEqual(expect.any(String))
+      expect(
+        result.dependencies.filter(({ specifier }) => specifier === './photo.png'),
+      ).toHaveLength(2)
     } finally {
       compiler.close()
     }
