@@ -268,11 +268,7 @@ async function inspectGraph(
           const absolute = /^https:\/\//i.test(spec)
           if (emitArtifacts && kind !== 'module') {
             diagnostics.push(
-              failure(
-                'Only local ECMAScript modules are available for compilation',
-                line,
-                dep.column,
-              ),
+              failure('Only ECMAScript modules are available for compilation', line, dep.column),
             )
             continue
           }

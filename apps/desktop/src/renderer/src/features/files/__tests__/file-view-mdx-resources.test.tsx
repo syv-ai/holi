@@ -192,7 +192,6 @@ test('MDX resource decisions are explicit and committed changes refresh both ope
   let panel = await openResources(left.container)
   expect(await panel.findByRole('button', resourceButton('Allow'))).toBeEnabled()
   expect(panel.getByText(/approval is for external modules to execute/i)).toBeInTheDocument()
-  expect(panel.getByText(/external ESM Preview is not available yet/i)).toBeInTheDocument()
   expect(panel.getByText(/guest networking remains disabled/i)).toBeInTheDocument()
   expect(panel.queryByRole('button', resourceButton('Revoke'))).not.toBeInTheDocument()
 

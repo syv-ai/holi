@@ -15,7 +15,6 @@ export interface MdxArtifactGraph {
 export interface MdxArtifactModule {
   path: string
   code: string
-  /** Original module specifier to canonical vault path or explicit React runtime reference. */
   imports: Record<string, { path: string } | { runtime: 'react' | 'react/jsx-runtime' }>
 }
 
