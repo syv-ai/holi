@@ -246,17 +246,19 @@ export async function runProductionAppAcceptance({
   scenario = 'notes',
   cancelWhenNativeReady = false,
 } = {}) {
-  if (!['notes', 'codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario))
+  if (!['notes', 'codex-inbox', 'pi-inbox', 'codex-banner', 'desktop-bootstrap'].includes(scenario))
     throw new TypeError('unknown production scenario')
   if (cancelWhenNativeReady && !['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario))
     throw new TypeError('live native cancellation requires a native inbox scenario')
   if (
-    ['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario) &&
+    ['codex-inbox', 'pi-inbox', 'codex-banner', 'desktop-bootstrap'].includes(scenario) &&
     process.platform !== 'linux'
   )
     throw new Error(
       'Native agent acceptance requires Linux PID namespace and process identity proof',
     )
+  if (scenario === 'desktop-bootstrap' && process.env.HOLI_LINUX_WORKER === '1')
+    throw new Error('Desktop bootstrap requires the outer Linux worker')
   if (process.platform === 'linux' && process.env.HOLI_LINUX_WORKER !== '1') {
     if (typeof evidence !== 'string' || !isAbsolute(evidence))
       throw new TypeError('evidence must be an absolute directory path')
@@ -729,10 +731,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   if (
     !evidence ||
     !isAbsolute(evidence) ||
-    !['notes', 'codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario)
+    !['notes', 'codex-inbox', 'pi-inbox', 'codex-banner', 'desktop-bootstrap'].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario codex-inbox|pi-inbox|codex-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|codex-inbox|pi-inbox|codex-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

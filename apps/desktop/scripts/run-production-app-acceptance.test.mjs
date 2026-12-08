@@ -44,6 +44,22 @@ test(
 )
 
 test(
+  'rejects the Linux desktop probe on other platforms before creating evidence',
+  { skip: process.platform === 'linux' },
+  async () => {
+    const root = await temporaryRoot()
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence: join(root, 'evidence'),
+        scenario: 'desktop-bootstrap',
+      }),
+      /requires Linux/,
+    )
+    assert.deepEqual(await readdir(root), [])
+  },
+)
+
+test(
   'recognizes Pi inbox as a Linux-contained native scenario',
   { skip: process.platform === 'linux' },
   async () => {

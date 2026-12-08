@@ -77,6 +77,8 @@ jobs:
           ffmpeg -hide_banner -encoders | grep -F libvpx-vp9
           ffmpeg -hide_banner -devices | grep -F x11grab
           ffprobe -version
+      - name: Probe owned Linux desktop bootstrap
+        run: node apps/desktop/scripts/run-production-app-acceptance.mjs --scenario desktop-bootstrap --evidence "$RUNNER_TEMP/holi-desktop-bootstrap-evidence"
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
       - run: pnpm --filter @holi/desktop run rebuild:natives
@@ -111,6 +113,7 @@ jobs:
         with:
           name: production-native-agent-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/holi-desktop-bootstrap-evidence/
             ${{ runner.temp }}/holi-codex-inbox-evidence/
             ${{ runner.temp }}/holi-codex-cancellation-evidence/
             ${{ runner.temp }}/holi-codex-banner-evidence/

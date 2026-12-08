@@ -3,11 +3,19 @@ import { lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-export async function startOwnedLinuxDesktop({ owned, signal, display, auth, runtime, evidence }) {
+export async function startOwnedLinuxDesktop({
+  owned,
+  signal,
+  display,
+  auth,
+  runtime,
+  evidence,
+  environment = process.env,
+}) {
   if (process.platform !== 'linux') throw new Error('Owned desktop requires Linux')
   if (!owned || !display || !auth || !runtime || !evidence)
     throw new TypeError('Owned desktop inputs are required')
-  const env = { ...process.env, DISPLAY: display, XAUTHORITY: auth, XDG_RUNTIME_DIR: runtime }
+  const env = { ...environment, DISPLAY: display, XAUTHORITY: auth, XDG_RUNTIME_DIR: runtime }
   const execute = async (command, args, localSignal = signal) =>
     owned.run(command, args, {
       env,
@@ -70,7 +78,9 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
         ['dunst', daemon],
       ]) {
         if (service.child.exitCode !== null || service.child.signalCode !== null)
-          throw new Error(name + ' exited: ' + service.stderr.slice(-4096))
+          throw new Error(
+            `${name} exited (code=${service.child.exitCode ?? 'none'}, signal=${service.child.signalCode ?? 'none'}): stdout=${service.stdout.slice(-4096) || '<empty>'}; stderr=${service.stderr.slice(-4096) || '<empty>'}`,
+          )
       }
       const wm = await execute('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'])
       if (!wm.stdout.includes('window id')) return false

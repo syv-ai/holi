@@ -18,6 +18,7 @@ import { createOwnedProcesses } from './owned-processes.mjs'
 import { stageProductionCodex } from './production-app-codex.mjs'
 import { stageProductionPi } from './production-app-pi.mjs'
 import { listNativeProcesses, listPidNamespace } from './production-native-processes.mjs'
+import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
 
@@ -51,6 +52,7 @@ export async function runLinuxProductionWorker({
   let primary
   let result
   let evidenceOwned = false
+  let desktopProbe
   let drained = false
   let removed = false
   try {
@@ -90,85 +92,108 @@ export async function runLinuxProductionWorker({
     await chmod(policy, 0o700)
     const display = await startDisplay(runtime, owned, bounded)
     bounded.throwIfAborted()
-    const emergency = new AbortController()
-    let timer
-    let forward
-    const abort = () => {
-      forward = writeFile(join(workerTemp, 'cancel'), '', { mode: 0o600, flag: 'wx' }).catch(
-        (error) => emergency.abort(error),
-      )
-      timer = setTimeout(
-        () => emergency.abort(new Error('worker cancellation grace expired')),
-        55_000,
-      )
-    }
-    bounded.addEventListener('abort', abort, { once: true })
-    workerStarted = true
-    try {
-      await workerOwned.run(
-        'unshare',
-        [
-          '--user',
-          '--map-current-user',
-          '--net',
-          '--pid',
-          '--fork',
-          '--kill-child=KILL',
-          '--mount-proc',
-          '--keep-caps',
-          '/bin/bash',
-          '-c',
-          'ip link set lo up && { "$@" & child=$!; wait "$child"; }; exit "$?"',
-          'holi-worker',
-          process.execPath,
-          join(scriptsDir, 'run-production-app-acceptance.mjs'),
-          '--evidence',
-          resolve(evidence),
-          ...(['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario)
-            ? ['--scenario', scenario]
-            : []),
-          ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
-        ],
-        {
-          env: {
-            PATH: process.env.PATH,
-            ...(process.env.LD_LIBRARY_PATH
-              ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
-              : {}),
-            HOME: home,
-            USERPROFILE: home,
-            LANG: 'C.UTF-8',
-            HOLI_LINUX_WORKER: '1',
-            HOLI_LINUX_POLICY: policy,
-            HOLI_LINUX_EVIDENCE_PREPARED: '1',
-            ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
-            ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
-            TMPDIR: workerTemp,
-            DISPLAY: display.name,
-            XAUTHORITY: display.auth,
-          },
-          signal: emergency.signal,
-          timeoutMs: timeoutMs + 55_000,
-          outputLimit: 65536,
-          failOnOutputLimit: true,
-          label: 'contained Linux acceptance',
-          stopGraceMs: 10000,
-          killGraceMs: 5000,
+    if (scenario === 'desktop-bootstrap') {
+      desktopProbe = await startOwnedLinuxDesktop({
+        owned,
+        signal: bounded,
+        display: display.name,
+        auth: display.auth,
+        runtime,
+        evidence: resolve(evidence),
+        environment: {
+          PATH: process.env.PATH,
+          ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
+          HOME: home,
+          USERPROFILE: home,
+          LANG: 'C.UTF-8',
+          TMPDIR: workerTemp,
         },
-      )
-    } finally {
-      bounded.removeEventListener('abort', abort)
-      clearTimeout(timer)
-      await forward
+      })
+      await desktopProbe.close()
+      result = { schema: 1, scenario, status: 'passed', desktop: { ready: desktopProbe.ready } }
+    } else {
+      const emergency = new AbortController()
+      let timer
+      let forward
+      const abort = () => {
+        forward = writeFile(join(workerTemp, 'cancel'), '', { mode: 0o600, flag: 'wx' }).catch(
+          (error) => emergency.abort(error),
+        )
+        timer = setTimeout(
+          () => emergency.abort(new Error('worker cancellation grace expired')),
+          55_000,
+        )
+      }
+      bounded.addEventListener('abort', abort, { once: true })
+      workerStarted = true
+      try {
+        await workerOwned.run(
+          'unshare',
+          [
+            '--user',
+            '--map-current-user',
+            '--net',
+            '--pid',
+            '--fork',
+            '--kill-child=KILL',
+            '--mount-proc',
+            '--keep-caps',
+            '/bin/bash',
+            '-c',
+            'ip link set lo up && { "$@" & child=$!; wait "$child"; }; exit "$?"',
+            'holi-worker',
+            process.execPath,
+            join(scriptsDir, 'run-production-app-acceptance.mjs'),
+            '--evidence',
+            resolve(evidence),
+            ...(['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario)
+              ? ['--scenario', scenario]
+              : []),
+            ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
+          ],
+          {
+            env: {
+              PATH: process.env.PATH,
+              ...(process.env.LD_LIBRARY_PATH
+                ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+                : {}),
+              HOME: home,
+              USERPROFILE: home,
+              LANG: 'C.UTF-8',
+              HOLI_LINUX_WORKER: '1',
+              HOLI_LINUX_POLICY: policy,
+              HOLI_LINUX_EVIDENCE_PREPARED: '1',
+              ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
+              ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
+              TMPDIR: workerTemp,
+              DISPLAY: display.name,
+              XAUTHORITY: display.auth,
+            },
+            signal: emergency.signal,
+            timeoutMs: timeoutMs + 55_000,
+            outputLimit: 65536,
+            failOnOutputLimit: true,
+            label: 'contained Linux acceptance',
+            stopGraceMs: 10000,
+            killGraceMs: 5000,
+          },
+        )
+      } finally {
+        bounded.removeEventListener('abort', abort)
+        clearTimeout(timer)
+        await forward
+      }
     }
     bounded.throwIfAborted()
-    result = JSON.parse(await readFile(join(evidence, 'receipt.json'), 'utf8'))
+    if (scenario !== 'desktop-bootstrap')
+      result = JSON.parse(await readFile(join(evidence, 'receipt.json'), 'utf8'))
     if (
-      result.status !== 'passed' ||
-      !result.cleanup?.confirmed ||
-      !result.cleanup.runtimeRemovalDeferred ||
-      (codexInstall && !result.cleanup.codexTransportClosed) ||
-      (piInstall && !result.cleanup.piTransportClosed)
+      scenario !== 'desktop-bootstrap' &&
+      (result.status !== 'passed' ||
+        !result.cleanup?.confirmed ||
+        !result.cleanup.runtimeRemovalDeferred ||
+        (codexInstall && !result.cleanup.codexTransportClosed) ||
+        (piInstall && !result.cleanup.piTransportClosed))
     )
       throw new Error('Linux worker did not confirm acceptance and deferred runtime cleanup')
     if (cancelWhenNativeReady && (!result.cancellation || !result.interaction?.cleanup?.confirmed))

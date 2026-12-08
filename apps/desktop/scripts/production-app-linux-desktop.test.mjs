@@ -10,6 +10,48 @@ test('requires explicit owned Linux desktop resources', async () => {
   await assert.rejects(startOwnedLinuxDesktop({}), /requires Linux|inputs are required/)
 })
 
+test(
+  'reports bounded window manager exit details',
+  { skip: process.platform !== 'linux' },
+  async () => {
+    const owned = {
+      start(command) {
+        return command === 'dbus-daemon'
+          ? {
+              child: { exitCode: null, signalCode: null },
+              stdout: 'unix:path=/owned\n',
+              stderr: '',
+            }
+          : {
+              child: { exitCode: 7, signalCode: null },
+              stdout: 'startup output',
+              stderr: 'openbox diagnostic',
+            }
+      },
+    }
+    const root = await mkdtemp(join(tmpdir(), 'holi-linux-desktop-test-'))
+    const runtime = join(root, 'runtime')
+    const evidence = join(root, 'evidence')
+    await mkdir(runtime)
+    await mkdir(evidence)
+    try {
+      await assert.rejects(
+        startOwnedLinuxDesktop({
+          owned,
+          signal: new AbortController().signal,
+          display: ':owned',
+          auth: join(root, 'auth'),
+          runtime,
+          evidence,
+        }),
+        /openbox exited \(code=7, signal=none\): stdout=startup output; stderr=openbox diagnostic/,
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
 test('reports the owned bus startup failure', { skip: process.platform !== 'linux' }, async () => {
   const owned = {
     start() {
