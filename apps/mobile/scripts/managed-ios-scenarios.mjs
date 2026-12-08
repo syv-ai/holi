@@ -515,6 +515,12 @@ export async function runManagedIOSScenarios({
   const refs = async () => fixture.git(fixture.bare, 'show-ref', '--heads')
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
+  const requestOrdinary = (name, action, target, options) =>
+    fixture.withCanonicalOrigin(target, () => request(name, action, target, options))
+  const refusedByRetainedMerge = (result) => {
+    refused(result)
+    assert.match(result.message, /retained merge/i)
+  }
   try {
     fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
@@ -1380,8 +1386,8 @@ export async function runManagedIOSScenarios({
       assert.equal(savedStatus.status.merge.id, pilotMergeId)
       await fixture.git(retainedPilot.target.root, 'add', 'selected.md')
       await writeFile(join(retainedPilot.target.root, 'selected.md'), 'newer unstaged save\n')
-      refused(
-        await request('retained-ordinary-commit', 'commit', retainedPilot.target, {
+      refusedByRetainedMerge(
+        await requestOrdinary('retained-ordinary-commit', 'commit', retainedPilot.target, {
           metadata: mergeMetadata,
         }),
       )
@@ -1506,8 +1512,10 @@ export async function runManagedIOSScenarios({
       const traffic = fixture.requests.length
       try {
         if (mutation === 'external-staging')
-          refused(
-            await request('retained-staged-commit', 'commit', target, { metadata: mergeMetadata }),
+          refusedByRetainedMerge(
+            await requestOrdinary('retained-staged-commit', 'commit', target, {
+              metadata: mergeMetadata,
+            }),
           )
         else
           for (let repeat = 0; repeat < 2; repeat++)
@@ -1870,9 +1878,11 @@ export async function runManagedIOSScenarios({
           await recordCompletion('changed-head-refusal', receiver, { headOID: history.base })
           await writeFile(ref, original)
           await assertRetainedGuards(receiver)
-          refused(await request('acknowledged-ordinary-tree', 'prepare-tree', target))
-          refused(
-            await request('acknowledged-ordinary-commit', 'commit', target, {
+          refusedByRetainedMerge(
+            await requestOrdinary('acknowledged-ordinary-tree', 'prepare-tree', target),
+          )
+          refusedByRetainedMerge(
+            await requestOrdinary('acknowledged-ordinary-commit', 'commit', target, {
               metadata: completionMetadata,
             }),
           )
@@ -1894,7 +1904,11 @@ export async function runManagedIOSScenarios({
         const result = await assertCompleted(receiver, answer.result.commitOID, working)
         assert.deepEqual(answer.result, result)
         if (variant === 'mixed') {
-          const ordinaryTree = await request('completed-ordinary-tree', 'prepare-tree', target)
+          const ordinaryTree = await requestOrdinary(
+            'completed-ordinary-tree',
+            'prepare-tree',
+            target,
+          )
           passed(ordinaryTree)
           assert.deepEqual(ordinaryTree.result, {
             treeOID: result.treeOID,

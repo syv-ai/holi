@@ -2,7 +2,17 @@ import { createServer } from 'node:https'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, writeFile, readFile, chmod, rm } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  chmod,
+  rm,
+  lstat,
+  copyFile,
+  rename,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 const exec = promisify(execFile)
@@ -250,6 +260,7 @@ export async function createManagedGitFixture(parent) {
   }
   const port = server.address().port
   const origin = `https://127.0.0.1:${port}`
+  const endpoint = `${origin}/fixture/vault.git`
   let available = true
   const offline = async () => {
     if (!available) return
@@ -286,6 +297,44 @@ export async function createManagedGitFixture(parent) {
     env,
     git,
     gitBytes,
+    async withCanonicalOrigin({ root: checkout, remote }, action) {
+      const config = join(checkout, '.git/config')
+      const info = await lstat(config)
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        (await git(checkout, 'config', '--file', config, '--get-all', 'remote.origin.url')) !==
+          endpoint
+      )
+        throw new Error('Expected the disposable managed fixture origin')
+      const scratch = await mkdtemp(join(dirname(checkout), '.holi-ordinary-origin-'))
+      const previous = join(scratch, 'original')
+      const edited = join(scratch, 'config')
+      let originalMoved = false
+      try {
+        await copyFile(config, edited)
+        await git(
+          checkout,
+          'config',
+          '--file',
+          edited,
+          'remote.origin.url',
+          `https://github.com/${remote}.git`,
+        )
+        await chmod(edited, info.mode & 0o7777)
+        await rename(config, previous)
+        originalMoved = true
+        try {
+          await rename(edited, config)
+          return await action()
+        } finally {
+          await rename(previous, config)
+          originalMoved = false
+        }
+      } finally {
+        if (!originalMoved) await rm(scratch, { recursive: true, force: true })
+      }
+    },
     offline,
     online,
     get available() {
@@ -538,7 +587,7 @@ export async function createManagedGitFixture(parent) {
     selectedHead,
     protectedBranches,
     requests,
-    endpoint: `${origin}/fixture/vault.git`,
+    endpoint,
     origin,
     get collectorConnections() {
       return collectorConnections
