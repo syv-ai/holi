@@ -407,6 +407,7 @@ export async function runProductionAppAcceptance({
           root: runtime,
           stageRoot,
           installation,
+          baselineSha256: process.env.HOLI_CLAUDE_BASELINE_SHA256,
           port,
           profile,
           signal: runSignal,

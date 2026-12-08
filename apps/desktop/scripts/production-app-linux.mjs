@@ -198,7 +198,12 @@ export async function runLinuxProductionWorker({
               ...(process.env.HOLI_XRES_HELPER
                 ? { HOLI_XRES_HELPER: process.env.HOLI_XRES_HELPER }
                 : {}),
-              ...(claudeInstall ? { HOLI_CLAUDE_INSTALL: claudeInstall.installation } : {}),
+              ...(claudeInstall
+                ? {
+                    HOLI_CLAUDE_INSTALL: claudeInstall.installation,
+                    HOLI_CLAUDE_BASELINE_SHA256: claudeInstall.baselineSha256,
+                  }
+                : {}),
               ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
               ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
               TMPDIR: workerTemp,

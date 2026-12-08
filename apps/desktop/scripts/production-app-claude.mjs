@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, mkdir, realpath, writeFile, readFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import {
@@ -7,7 +8,15 @@ import {
 import { listPtySession, prepareClaudeProcessBinding } from './production-native-processes.mjs'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
-export async function stageProductionClaude({ root, run, signal, installation, os, cpu }) {
+export async function stageProductionClaude({
+  root,
+  run,
+  signal,
+  installation,
+  os,
+  cpu,
+  baselineSha256,
+}) {
   signal?.throwIfAborted()
   const base = resolve(root)
   const target = resolve(installation ?? join(base, 'claude-install'))
@@ -86,8 +95,11 @@ export async function stageProductionClaude({ root, run, signal, installation, o
     requireRegistryLock: true,
   })
   const baselinePath = join(rootReal, 'claude-provenance-baseline.json')
+  const provenanceBytes = JSON.stringify(provenance)
+  const provenanceSha256 = createHash('sha256').update(provenanceBytes).digest('hex')
   if (installation === undefined) {
-    await writeFile(baselinePath, JSON.stringify(provenance), { flag: 'wx', mode: 0o600 })
+    await writeFile(baselinePath, provenanceBytes, { flag: 'wx', mode: 0o600 })
+    baselineSha256 = provenanceSha256
   } else {
     const baselineInfo = await lstat(baselinePath)
     if (
@@ -97,8 +109,12 @@ export async function stageProductionClaude({ root, run, signal, installation, o
       (baselineInfo.mode & 0o777) !== 0o600
     )
       throw new Error('Claude provenance baseline is not an owned private file')
-    const baseline = JSON.parse(await readFile(baselinePath, 'utf8'))
-    if (JSON.stringify(baseline) !== JSON.stringify(provenance))
+    if (!/^[a-f0-9]{64}$/.test(baselineSha256 ?? ''))
+      throw new Error('Original Claude provenance digest is required')
+    const baselineBytes = await readFile(baselinePath)
+    if (createHash('sha256').update(baselineBytes).digest('hex') !== baselineSha256)
+      throw new Error('Claude provenance baseline differs from original digest')
+    if (provenanceSha256 !== baselineSha256)
       throw new Error('Claude staged provenance differs from original baseline')
   }
   for (
@@ -110,7 +126,12 @@ export async function stageProductionClaude({ root, run, signal, installation, o
     if (info.uid !== process.getuid() || info.mode & 0o022)
       throw new Error('Claude executable is not owned by the fixture user')
   }
-  return { installation: installationPath, executable: provenance.executable.path, provenance }
+  return {
+    installation: installationPath,
+    executable: provenance.executable.path,
+    provenance,
+    baselineSha256: provenanceSha256,
+  }
 }
 
 export async function prepareProductionClaude({
@@ -118,13 +139,19 @@ export async function prepareProductionClaude({
   stageRoot = root,
   signal,
   installation,
+  baselineSha256,
   port,
   profile,
 }) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Claude must be staged before preparing the fixture')
   if (!profile?.profile) throw new Error('Claude production profile is required')
-  const staged = await stageProductionClaude({ root: stageRoot, signal, installation })
+  const staged = await stageProductionClaude({
+    root: stageRoot,
+    signal,
+    installation,
+    baselineSha256,
+  })
   const config = join(
     await realpath(profile.profile),
     'agent-config',
@@ -165,11 +192,15 @@ export async function prepareProductionClaude({
       }
       let verificationError
       try {
-        await stageProductionClaude({ root: stageRoot, installation })
+        await stageProductionClaude({ root: stageRoot, installation, baselineSha256 })
       } catch (error) {
         verificationError = error
       }
-      await transport.close()
+      try {
+        await transport.close()
+      } catch (error) {
+        verificationError ??= error
+      }
       if (verificationError) throw verificationError
     },
   }
