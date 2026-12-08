@@ -74,7 +74,7 @@ export async function startOwnedLinuxDesktop({
     { mode: 0o600, flag: 'wx' },
   )
   const windowManager = owned.start('openbox', ['--sm-disable'], { env, outputLimit: 8192 })
-  const daemon = owned.start('dunst', ['--config', config], { env, outputLimit: 16384 })
+  const daemon = owned.start('dunst', ['-config', config], { env, outputLimit: 16384 })
   await poll(
     async () => {
       for (const [name, service] of [
