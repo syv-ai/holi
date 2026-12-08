@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { MdxArtifactGraph } from '@holi/shared'
 import { rewriteMdxCssResources } from './mdx-css-resources'
 
-type RequestClass = 'script' | 'stylesheet' | 'image' | 'font'
+type RequestClass = 'script' | 'stylesheet' | 'image' | 'font' | 'media'
 type PublishedResource = { bytes: Buffer; mime: string; requestClass: RequestClass }
 
 export interface MdxExecutionProgram {
@@ -17,10 +17,15 @@ const origin = 'https://mdx-execution.invalid'
 const javascriptMime = 'text/javascript; charset=utf-8'
 const scriptJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
 
-function binaryClass(mime: string): 'image' | 'font' {
-  if (mime.startsWith('image/')) return 'image'
+function binaryClass(mime: string): 'image' | 'font' | 'media' {
+  if (/^image\/(?:png|jpeg|gif|webp|avif|svg\+xml)$/.test(mime)) return 'image'
   if (mime.startsWith('font/') || mime === 'application/vnd.ms-fontobject') return 'font'
+  if (/^(?:audio\/(?:wav|x-wav|mpeg)|video\/(?:webm|mp4))$/.test(mime)) return 'media'
   throw new Error('Unsupported MDX binary resource type')
+}
+
+function resourceShim(url: string) {
+  return `export default ${scriptJson(url)};`
 }
 
 function stylesheetShim(url: string) {
@@ -113,6 +118,7 @@ export function createMdxExecutionProgram(
   }
   const scopes: Record<string, Record<string, string>> = {}
   let shimCount = 0
+  const resourceShims = new Map<string, string>()
   for (const module of graph.modules) {
     const { url } = paths.get(module.path)!
     const mappings = new Map<string, string>()
@@ -121,7 +127,20 @@ export function createMdxExecutionProgram(
         ? new URL(specifier, url).href
         : specifier
       let destination = runtimeUrl
-      if ('path' in target) {
+      if ('resource' in target) {
+        if (typeof target.resource !== 'string')
+          throw new Error('MDX module resource identity is invalid')
+        const resolved = paths.get(target.resource)
+        if (resolved?.requestClass !== 'image' && resolved?.requestClass !== 'media')
+          throw new Error('MDX module resource target is unavailable')
+        let shim = resourceShims.get(target.resource)
+        if (!shim) {
+          shim = `${root}resource-module/${shimCount++}.js`
+          resourceShims.set(target.resource, shim)
+          publishScript(shim, Buffer.from(resourceShim(resolved.url)))
+        }
+        destination = shim
+      } else if ('path' in target) {
         const resolved = paths.get(target.path)
         if (resolved?.requestClass === 'stylesheet') {
           if (!resolved.shim) {
@@ -153,7 +172,7 @@ export const launch = (root) => mount(Graph, root);`),
     [...resources]
       .flatMap(([url, resource]) => (resource.requestClass === requestClass ? [url] : []))
       .join(' ') || "'none'"
-  const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' ${sourceList('script')}; style-src ${sourceList('stylesheet')}; img-src ${sourceList('image')}; font-src ${sourceList('font')}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
+  const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' ${sourceList('script')}; style-src ${sourceList('stylesheet')}; img-src ${sourceList('image')}; media-src ${sourceList('media')}; font-src ${sourceList('font')}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
   const bootstrap = `<!doctype html><html><head><meta charset="utf-8"><script type="importmap">${importMap}</script></head><body><div id="root"></div></body></html>`
   const launchExpression = `(async () => {
     if (location.href !== ${scriptJson(documentUrl)} || self.origin !== 'null' ||
