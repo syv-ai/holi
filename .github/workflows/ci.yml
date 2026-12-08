@@ -66,11 +66,12 @@ jobs:
           echo "LD_LIBRARY_PATH=$TOOLS/root/usr/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu/pulseaudio" >> "$GITHUB_ENV"
       - name: Verify staged native desktop binaries
         run: |
-          for command in openbox dunst xterm xdotool xprop ffmpeg ffprobe; do
+          for command in dbus-daemon dbus-send dbus-monitor openbox dunst xterm xdotool xprop ffmpeg ffprobe; do
             dependencies=$(ldd "$(command -v "$command")")
             printf '%s\n' "$dependencies"
             if grep -F 'not found' <<< "$dependencies"; then exit 1; fi
           done
+          dbus-daemon --version
           openbox --version
           dunst --version
           ffmpeg -hide_banner -encoders | grep -F libvpx-vp9

@@ -10,6 +10,28 @@ test('requires explicit owned Linux desktop resources', async () => {
   await assert.rejects(startOwnedLinuxDesktop({}), /requires Linux|inputs are required/)
 })
 
+test('reports the owned bus startup failure', { skip: process.platform !== 'linux' }, async () => {
+  const owned = {
+    start() {
+      return {
+        child: { exitCode: 1, signalCode: null },
+        stderr: 'native bus startup diagnostic',
+      }
+    },
+  }
+  await assert.rejects(
+    startOwnedLinuxDesktop({
+      owned,
+      signal: new AbortController().signal,
+      display: ':owned',
+      auth: '/owned/auth',
+      runtime: '/owned/runtime',
+      evidence: '/owned/evidence',
+    }),
+    /Private D-Bus exited: native bus startup diagnostic/,
+  )
+})
+
 for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 'recorder-failure']) {
   test(
     'native banner refuses ' + outcome + ' without a pointer click',

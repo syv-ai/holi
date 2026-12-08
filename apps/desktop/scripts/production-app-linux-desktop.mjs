@@ -31,7 +31,7 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
   const address = await poll(
     async () => {
       if (bus.child.exitCode !== null || bus.child.signalCode !== null)
-        throw new Error('Private D-Bus exited')
+        throw new Error('Private D-Bus exited: ' + bus.stderr.slice(-4096))
       return bus.stdout.split(/\r?\n/u).find((line) => line.startsWith('unix:'))
     },
     AbortSignal.any([signal, AbortSignal.timeout(10000)]),
