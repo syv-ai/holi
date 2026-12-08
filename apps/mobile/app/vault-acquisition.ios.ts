@@ -32,6 +32,10 @@ export function createNativeVaultAcquisition(overrides: NativeDependencies = {})
         nativeIO.mkdir(next)
       } else if (kind !== 'directory') throw new Error('Vault directory is unsafe')
       if (nativeIO.canonical(next) !== next) throw new Error('Vault directory is unsafe')
+      if (acquiring && index < segments.length - 1) {
+        nativeIO.syncDirectory(next)
+        nativeIO.syncDirectory(current)
+      }
       current = next
     }
     return current

@@ -15,7 +15,12 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createVaultSelectionRegistry } from '../app/vault-selection-registry'
 
-const sandbox = vi.hoisted(() => ({ documents: '', denyCredentialConstruction: false }))
+const sandbox = vi.hoisted(() => ({
+  documents: '',
+  denyCredentialConstruction: false,
+  syncFailure: '',
+  denySync: false,
+}))
 vi.mock('@nativescript/core', async () => ({
   knownFolders: { documents: () => ({ path: sandbox.documents }) },
   path: await import('node:path'),
@@ -36,6 +41,16 @@ vi.mock('../app/native-posix.ios', async () => {
         }
       },
       mkdir: fs.mkdirSync,
+      syncDirectory: (path: string) => {
+        if (sandbox.denySync || path === sandbox.syncFailure)
+          throw new Error('Directory sync failed')
+        const descriptor = fs.openSync(path, 'r')
+        try {
+          fs.fsyncSync(descriptor)
+        } finally {
+          fs.closeSync(descriptor)
+        }
+      },
     },
   }
 })
@@ -68,10 +83,18 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 function fixture() {
+  sandbox.syncFailure = ''
+  sandbox.denySync = false
   sandbox.denyCredentialConstruction = false
   sandbox.documents = realpathSync(mkdtempSync(join(tmpdir(), 'holi-composition-')))
   roots.push(sandbox.documents)
-  const registry = createVaultSelectionRegistry({ get: () => undefined, set: () => undefined })
+  const preferences = new Map<string, string>()
+  const registry = createVaultSelectionRegistry({
+    get: (key) => preferences.get(key),
+    set: (key, value) => {
+      preferences.set(key, value)
+    },
+  })
   const workingCopy = ((selection: { root: string; remote: string; branch: string }) => ({
     acquire: async () => {
       if (existsSync(selection.root)) throw new Error('acquisition leaf must be absent')
@@ -90,7 +113,7 @@ function fixture() {
       return binding
     },
   })) as unknown as NonNullable<Parameters<typeof createNativeVaultAcquisition>[0]>['workingCopy']
-  return { registry, workingCopy }
+  return { registry, workingCopy, preferences }
 }
 
 it('leaves the native publication leaf absent and resolves both owner and repository case on a fresh handle', async () => {
@@ -167,3 +190,46 @@ it('constructs offline handles without constructing a Keychain adapter', async (
   const acquisition = createNativeVaultAcquisition(deps)
   await expect(acquisition.restore()).resolves.toBeNull()
 })
+
+it.each(['', 'vaults', 'vaults/owner'])(
+  'preserves the prior vault when hierarchy sync fails at %s and retries existing directories safely',
+  async (parent) => {
+    const deps = fixture()
+    const previous = { remote: 'previous/repo', branch: 'main' }
+    await createNativeVaultAcquisition({ ...deps, credential: () => 'token' }).acquire(previous)
+    const priorRoot = join(sandbox.documents, 'vaults/previous/repo')
+    const priorBytes = readFileSync(join(priorRoot, 'binding.json'))
+    const priorPreferences = [...deps.preferences]
+    const selection = { remote: 'owner/repo', branch: 'main' }
+    const leaf = join(sandbox.documents, 'vaults/owner/repo')
+    sandbox.syncFailure = join(sandbox.documents, parent)
+
+    await expect(
+      createNativeVaultAcquisition({ ...deps, credential: () => 'token' }).acquire(selection),
+    ).rejects.toThrow()
+    const owned = ['vaults', 'vaults/owner']
+      .map((path) => join(sandbox.documents, path))
+      .filter(existsSync)
+      .map((path) => ({ path, inode: lstatSync(path).ino }))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        createNativeVaultAcquisition({ ...deps, credential: () => 'token' }).acquire(selection),
+      ).rejects.toThrow()
+      expect(existsSync(leaf)).toBe(false)
+      expect(deps.registry.selected()).toEqual(previous)
+      expect([...deps.preferences]).toEqual(priorPreferences)
+      expect(readFileSync(join(priorRoot, 'binding.json'))).toEqual(priorBytes)
+    }
+
+    sandbox.syncFailure = ''
+    await expect(
+      createNativeVaultAcquisition({ ...deps, credential: () => 'token' }).acquire(selection),
+    ).resolves.toEqual(selection)
+    for (const { path, inode } of owned) expect(lstatSync(path).ino).toBe(inode)
+    expect(deps.registry.selected()).toEqual(selection)
+    expect(readFileSync(join(priorRoot, 'binding.json'))).toEqual(priorBytes)
+    sandbox.denySync = true
+    sandbox.denyCredentialConstruction = true
+    await expect(createNativeVaultAcquisition(deps).open(selection)).resolves.toEqual(selection)
+  },
+)
