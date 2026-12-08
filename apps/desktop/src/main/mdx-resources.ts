@@ -454,25 +454,33 @@ export function createMdxResources(assetDirectory: string): MdxResources {
               (!request.emitArtifact && envelope.artifact !== undefined)
             )
               throw makeError('Invalid MDX compiler artifact response')
+            const bindings = new Set<string>()
             const dependencies = envelope.dependencies.map((item): MdxDependency => {
               if (!item || typeof item !== 'object') throw makeError('Invalid MDX dependency')
               const value = item as MdxDependency
-              const generatedBinding = typeof value.binding === 'string'
               if (
-                (generatedBinding &&
-                  (!/^holi:document-resource:(?:0|[1-9][0-9]{0,2})$/.test(value.binding!) ||
-                    value.kind !== 'media' ||
-                    !/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier))) ||
-                (!generatedBinding && value.specifier.startsWith('holi:')) ||
-                (value.kind !== undefined && value.kind !== 'asset' && value.kind !== 'media') ||
                 typeof value.specifier !== 'string' ||
                 value.specifier.length > MAX_MDX_SPECIFIER_LENGTH ||
-                (!['react', 'react/jsx-runtime'].includes(value.specifier) &&
-                  !/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier)) ||
                 !Number.isSafeInteger(value.line) ||
                 value.line < 1 ||
                 !Number.isSafeInteger(value.column) ||
-                value.column < 1
+                value.column < 1 ||
+                (value.kind !== undefined && value.kind !== 'asset' && value.kind !== 'media') ||
+                (value.binding !== undefined && typeof value.binding !== 'string')
+              )
+                throw makeError('Invalid MDX dependency')
+              const generatedBinding = value.binding !== undefined
+              if (generatedBinding && bindings.has(value.binding!))
+                throw makeError('Invalid MDX dependency')
+              if (generatedBinding) bindings.add(value.binding!)
+              if (
+                (generatedBinding &&
+                  (!/^holi:document-resource:(?:0|[1-9][0-9]{0,2})$/.test(value.binding!) ||
+                    (value.kind !== 'asset' && value.kind !== 'media') ||
+                    !/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier))) ||
+                (!generatedBinding && value.specifier.startsWith('holi:')) ||
+                (!['react', 'react/jsx-runtime'].includes(value.specifier) &&
+                  !/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier))
               )
                 throw makeError('Invalid MDX dependency')
               return {
