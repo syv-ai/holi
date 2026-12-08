@@ -190,6 +190,83 @@ it.each([
   expect((await mdx.externalResources(owner)).pending).toEqual([])
 })
 
+it('refuses to publish a nested stylesheet with an unhandled escaped import', async () => {
+  const { mdx, owner, network, compile, approve } = await fixture()
+  network.routes.respond = (_, res) => {
+    res.setHeader('Content-Type', 'text/css')
+    res.end(String.raw`@i\6d port "https://two.example/leaf.css";`)
+  }
+  await compile(1)
+  await approve('https://one.example')
+  const result = await mdx.compileModules({ ...owner, generation: 2, source })
+  expect(result.diagnostics).not.toEqual([])
+  expect(result.artifact).toBeUndefined()
+  expect(network.requests.map((req) => req.headers.host)).toEqual(['one.example'])
+})
+
+it.each([
+  ['video/mp4', '00000018667479706d703432000000006d70343269736f6d'],
+  ['image/jpeg', 'ffd8ff'],
+])('refuses a redirected PNG served as %s instead of relabeling it', async (contentType, body) => {
+  const { mdx, owner, network, compile, approve } = await fixture()
+  network.routes.respond = (req, res) => {
+    switch (req.url) {
+      case '/start.css':
+        res.setHeader('Content-Type', 'text/css')
+        res.end('a { background: url(./photo.png) }')
+        break
+      case '/photo.png':
+        res.writeHead(302, { Location: '/final.png', 'Content-Type': 'image/png' })
+        res.end()
+        break
+      case '/final.png':
+        res.setHeader('Content-Type', contentType)
+        res.end(Buffer.from(body, 'hex'))
+        break
+      default:
+        res.writeHead(404)
+        res.end()
+    }
+  }
+  await compile(1)
+  await approve('https://one.example')
+  const result = await mdx.compileModules({ ...owner, generation: 2, source })
+  expect(network.requests.map((req) => req.url)).toEqual(['/start.css', '/photo.png', '/final.png'])
+  expect(result.diagnostics).not.toEqual([])
+  expect(result.artifact).toBeUndefined()
+})
+
+it.each(['reference', 'redirect'])(
+  'refuses a publication with a fragment in an external SVG %s',
+  async (location) => {
+    const { mdx, owner, network, compile, approve } = await fixture()
+    network.routes.respond = (req, res) => {
+      if (req.url === '/start.css') {
+        res.setHeader('Content-Type', 'text/css')
+        const asset = location === 'reference' ? './icon.svg#detail' : './alias.svg'
+        res.end(`a { background: url("${asset}") }`)
+      } else if (req.url === '/alias.svg') {
+        res.writeHead(302, { Location: './icon.svg#detail' })
+        res.end()
+      } else if (req.url === '/icon.svg') {
+        res.setHeader('Content-Type', 'image/svg+xml')
+        res.end('<svg xmlns="http://www.w3.org/2000/svg"><view id="detail"/></svg>')
+      } else {
+        res.writeHead(404)
+        res.end()
+      }
+    }
+    await compile(1)
+    await approve('https://one.example')
+    const result = await mdx.compileModules({ ...owner, generation: 2, source })
+    expect(result.diagnostics).not.toEqual([])
+    expect(result.artifact).toBeUndefined()
+    expect(network.requests.map((req) => req.url)).toEqual(
+      location === 'reference' ? ['/start.css'] : ['/start.css', '/alias.svg'],
+    )
+  },
+)
+
 it('revoking consent cancels a streaming font discovered through the expanded CSS graph', async () => {
   const { mdx, owner, network, compile, approve } = await fixture()
   const receiving = gate()

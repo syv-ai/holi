@@ -15,7 +15,7 @@ import {
   type MdxDiagnostic,
 } from '@holi/shared'
 import { MdxExternalDataError } from './mdx-external-data'
-import { resolveMdxExternalResource } from './mdx-external-policy'
+import { mdxAssetMime, resolveMdxExternalResource } from './mdx-external-policy'
 import { inspectMdxCssResources } from './mdx-css-resources'
 import type { MdxExternalResourceKind } from './mdx-external-policy'
 import type { MdxResourceOwner, MdxInspectResult } from './mdx-resources'
@@ -26,29 +26,11 @@ const MODULE_LIMIT = 64
 const DEPTH_LIMIT = 16
 const REQUEST_LIMIT = 10_000
 const ASSET_SUFFIX = /\.(?:png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i
-const PUBLISHED_ASSET_MIME = new Map([
-  ['png', 'image/png'],
-  ['jpg', 'image/jpeg'],
-  ['jpeg', 'image/jpeg'],
-  ['gif', 'image/gif'],
-  ['webp', 'image/webp'],
-  ['avif', 'image/avif'],
-  ['svg', 'image/svg+xml'],
-  ['woff', 'font/woff'],
-  ['woff2', 'font/woff2'],
-  ['ttf', 'font/ttf'],
-  ['otf', 'font/otf'],
-  ['eot', 'application/vnd.ms-fontobject'],
-])
 
 type ModuleFormat = 'mdx' | 'jsx' | 'js' | 'css' | 'asset'
 type RemoteProvenance = {
   hops: Set<string>
   parents: Set<RemoteProvenance>
-}
-
-function assetMime(path: string): string | undefined {
-  return PUBLISHED_ASSET_MIME.get(posix.extname(path).slice(1).toLowerCase())
 }
 
 // Explicit HTTPS is the only network entry point. Remote children can name
@@ -250,7 +232,7 @@ async function inspectGraph(
         await validateRootAndAncestors()
         if (format === 'asset') {
           if (emitArtifacts) {
-            const mime = assetMime(remote ? decodeURIComponent(remote.url.pathname) : path)
+            const mime = mdxAssetMime(remote ? decodeURIComponent(remote.url.pathname) : path)
             if (!mime || typeof source === 'string')
               return [failure(`Unsupported MDX asset format at ${safe}`, 1)]
             const base64 = Buffer.from(source).toString('base64')
@@ -328,7 +310,7 @@ async function inspectGraph(
             if (
               emitArtifacts &&
               kind === 'asset' &&
-              !assetMime(decodeURIComponent(target.pathname))
+              !mdxAssetMime(decodeURIComponent(target.pathname))
             ) {
               diagnostics.push(failure('Unsupported external MDX asset format', line, dep.column))
               continue
@@ -438,7 +420,8 @@ async function inspectGraph(
             spec.startsWith('/') ||
             /[\\?#]/.test(spec) ||
             /^[a-z][a-z\d+.-]*:/i.test(spec) ||
-            (kind === 'asset' && (emitArtifacts ? !assetMime(spec) : !ASSET_SUFFIX.test(spec))) ||
+            (kind === 'asset' &&
+              (emitArtifacts ? !mdxAssetMime(spec) : !ASSET_SUFFIX.test(spec))) ||
             (kind === 'css' && !/\.css$/i.test(spec)) ||
             !ext
           ) {

@@ -96,9 +96,11 @@ function analyzeMdxCssResources(source: string): {
     // Bound parser work and recursion using CSS tokens, never characters in strings/comments.
     const stack: number[] = []
     let tokens = 0
-    tokenize(source, (type, start) => {
+    tokenize(source, (type, start, end) => {
       offset = start
       if (++tokens > 10_000) throw new Error('CSS inspection work limit reached.')
+      if (type === tokenTypes.AtKeyword && source.slice(start, end).includes('\\'))
+        throw new Error('Escaped CSS at-rule names are unsupported.')
       if (type === tokenTypes.BadString || type === tokenTypes.BadUrl)
         throw new Error('Malformed CSS string or URL.')
       if (type === tokenTypes.Function || type === tokenTypes.LeftParenthesis)
@@ -131,6 +133,8 @@ function analyzeMdxCssResources(source: string): {
         /[\u0000-\u001f\u007f]/.test(specifier)
       ) {
         report('Unsupported CSS resource URL.', at)
+      } else if (kind === 'asset' && /#.+/s.test(specifier)) {
+        report('CSS asset fragments are unsupported.', at)
       } else if (specifier.length > MAX_MDX_SPECIFIER_LENGTH) {
         report('CSS resource specifier exceeds the length limit.', at)
       } else if (dependencies.length >= MAX_MDX_INSPECTION_DEPENDENCIES) {
