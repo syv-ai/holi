@@ -466,6 +466,8 @@ export async function runProductionAppAcceptance({
       )
       await writeFile(harnessPath, JSON.stringify(harnesses, null, 2))
       const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+      if (claude && alpha.remote !== 'holi-production/alpha')
+        throw new Error('Claude acceptance fixture requires the pinned alpha remote')
       await mkdir(join(alpha.clone, '.holi', 'settings'), { recursive: true })
       if (pi) {
         const extensionDir = join(alpha.clone, '.pi', 'extensions')
@@ -503,6 +505,7 @@ export async function runProductionAppAcceptance({
         ...(desktop ? desktop.env : {}),
         HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
         ...(pi ? { PATH: `${piNodePath}:${profile.env.PATH}` } : {}),
+        ...(claude ? { PATH: `${dirname(claude.executable)}:${profile.env.PATH}` } : {}),
         ...(claude || codex || pi ? { LANG: 'C.UTF-8' } : {}),
         ...(claude ? claude.fixtureEnv : {}),
         ...(desktop

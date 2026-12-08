@@ -1,7 +1,7 @@
 import { open, readFile, readdir, readlink, realpath, mkdir, lstat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 async function processStat(directory) {
@@ -82,53 +82,49 @@ export async function listClaudeProcesses({ executable, config, cwd }, { binding
   )
 }
 
-export async function prepareClaudeProcessBinding({ root, executable, profile }) {
+export async function prepareClaudeProcessBinding({ root, executable, profile, config }) {
   if (process.platform !== 'linux') throw new Error('Claude process binding requires Linux')
   const ownedRoot = await realpath(root)
   const ownedExecutable = await realpath(executable)
   const ownedProfile = await realpath(profile)
   if (!ownedProfile.startsWith(`${ownedRoot}/`))
     throw new Error('Claude profile escaped its owned production root')
+  if (!config) throw new Error('Claude expected config directory is required')
+  const expectedConfig = resolve(config)
+  if (!expectedConfig.startsWith(`${ownedProfile}/agent-config/`))
+    throw new Error('Claude expected config escaped its owned production profile')
   let original
   const list = async ({ binding = false } = {}) => {
     const rows = await listNativeProcesses(
       { executable: ownedExecutable, configVariable: 'CLAUDE_CONFIG_DIR' },
       { binding: true },
     )
-    const eligible = rows.filter((row) => {
-      const config = row.CLAUDE_CONFIG_DIR
-      return (
-        config &&
-        (config === `${ownedProfile}/agent-config` ||
-          config.startsWith(`${ownedProfile}/agent-config/`)) &&
-        row.cwd &&
-        row.executable === ownedExecutable &&
-        row.sid === row.pid &&
-        row.group === row.pid &&
-        row.stdin?.startsWith('/dev/pts/') &&
-        row.networkNamespace
-      )
-    })
-    if (!binding) return eligible
-    if (!original) return []
-    return eligible.map((row) => (sameIdentity(row, original) ? { ...original } : row))
+    if (!binding) return rows
+    if (!original) return rows
+    return rows.map((row) => (sameIdentity(row, original) ? { ...original } : row))
   }
+  const eligible = (row) =>
+    row.CLAUDE_CONFIG_DIR === expectedConfig &&
+    row.cwd &&
+    row.executable === ownedExecutable &&
+    row.sid === row.pid &&
+    row.group === row.pid &&
+    row.stdin?.startsWith('/dev/pts/') &&
+    row.networkNamespace
   const bind = async ({ ppid, cwd, signal }) => {
     signal?.throwIfAborted()
     const expectedCwd = await realpath(cwd)
     if (!expectedCwd.startsWith(`${ownedRoot}/`))
       throw new Error('Claude workspace escaped its owned production root')
-    const candidates = (await list()).filter((row) => row.ppid === ppid && row.cwd === expectedCwd)
+    const candidates = (await list()).filter(
+      (row) => eligible(row) && row.ppid === ppid && row.cwd === expectedCwd,
+    )
     if (candidates.length !== 1) throw new Error('Claude process identity is ambiguous')
     const candidate = candidates[0]
     if (candidate.networkNamespace !== (await readlink('/proc/self/ns/net')))
       throw new Error('Claude process is outside its admitted network namespace')
     const config = candidate.CLAUDE_CONFIG_DIR
-    if (
-      config !== `${ownedProfile}/agent-config` &&
-      !config.startsWith(`${ownedProfile}/agent-config/`)
-    )
-      throw new Error('Claude config is outside its owned production profile')
+    if (config !== expectedConfig) throw new Error('Claude config does not match expected alpha')
     const configInfo = await lstat(config)
     if (
       !configInfo.isDirectory() ||

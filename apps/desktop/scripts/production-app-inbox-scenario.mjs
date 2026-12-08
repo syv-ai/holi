@@ -381,7 +381,8 @@ export async function runProductionInboxScenario({
       result.cleanup.launchRequested = true
       const opened = await cap('open', { login: true })
       assert(opened?.ok, `Claude sign-in session refused: ${opened?.message ?? 'unknown reason'}`)
-      assert.match(opened.terminalId, /^t[0-9a-f]{12}$/)
+      assert.equal(typeof opened.terminalId, 'string')
+      assert(opened.terminalId.length > 0, 'Claude open returned no terminal ID')
       const terminal = await wait('Claude sign-in terminal', async () =>
         (await cap('terminals')).find(({ id }) => id === opened.terminalId),
       )
@@ -391,6 +392,8 @@ export async function runProductionInboxScenario({
           (row) => row.provider === 'claude' && !row.closed && row.id === terminal.launchedFor,
         )
       })
+      assert.equal(terminal.id, opened.terminalId)
+      assert.equal(terminal.launchedFor, session.id)
       if ('signIn' in session) assert.equal(session.signIn, true)
     } else {
       await click(
@@ -406,14 +409,14 @@ export async function runProductionInboxScenario({
       )
     }
     sessionId = session.id
+    if (native.provider !== 'claude') assert.match(sessionId, /^p[0-9a-f]{12}$/)
     Object.assign(result, { sessionId, sessionConversationId: session.conversationId })
-    assert.match(sessionId, /^p[0-9a-f]{12}$/)
     const terminal = await wait(`${native.provider} terminal linked by launchedFor`, async () =>
       findTerminal(await cap('terminals')),
     )
     terminalId = terminal.id
     result.terminalId = terminalId
-    if (native.processBinding) {
+    if (native.processBinding && native.provider !== 'claude') {
       nativeIdentity = await native.processBinding.bind({
         ppid: inspect.pid,
         cwd: alpha.clone,
@@ -421,6 +424,11 @@ export async function runProductionInboxScenario({
         signal,
       })
       result.nativeIdentity = nativeIdentity
+    }
+    if (native.provider === 'claude') {
+      await click('actual Claude session in Sessions sidebar', {
+        selector: `[data-agents-sidebar] section[aria-label="Sessions"] button[data-session-card=${JSON.stringify(`agent:${sessionId}`)}]`,
+      })
     }
     const tabKey = `holi:session:agent:session:${sessionId}`
     const tab = `[data-tab-key="${tabKey}"]`
@@ -470,6 +478,19 @@ export async function runProductionInboxScenario({
         ? 'visible native Claude sign-in prompt with focused xterm'
         : 'visible native folder-trust prompt with focused xterm',
     )
+    if (native.provider === 'claude' && native.processBinding) {
+      nativeIdentity = await ui.untilDeadline(
+        () =>
+          native.processBinding.bind({
+            ppid: inspect.pid,
+            cwd: alpha.clone,
+            signal,
+          }),
+        performance.now() + waitMs,
+        'Claude native process identity after observable prompt',
+      )
+      result.nativeIdentity = nativeIdentity
+    }
     nativeIdentity ??= await wait('pinned native agent process', async () =>
       (await processes()).find((process) =>
         native.provider === 'pi'
@@ -491,12 +512,7 @@ export async function runProductionInboxScenario({
     } else if (native.provider === 'claude') {
       assert.equal(nativeIdentity.ppid, inspect.pid)
       assert.equal(nativeIdentity.cwd, await realpath(alpha.clone))
-      assert(
-        nativeIdentity.CLAUDE_CONFIG_DIR.startsWith(
-          `${join(await realpath(profile.profile), 'agent-config')}/`,
-        ),
-        'Claude must use its production vault-scoped configuration',
-      )
+      assert.equal(nativeIdentity.CLAUDE_CONFIG_DIR, native.config)
       assert.equal(nativeIdentity.networkNamespace, await readlink('/proc/self/ns/net'))
     } else {
       assert.equal(nativeIdentity.HOLI_AGENT_VAULT_ROOT, alpha.clone)

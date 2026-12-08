@@ -120,7 +120,7 @@ test(
     const root = await mkdtemp(join(tmpdir(), 'holi-claude-binding-'), { mode: 0o700 })
     const profile = join(root, 'profile')
     const workspace = join(root, 'workspace')
-    const config = join(profile, 'agent-config', 'vault')
+    const config = join(profile, 'agent-config', 'holi-production-alpha-1741b2e0')
     const executable = join(root, 'node')
     const fixture = join(root, 'fixture.mjs')
     let child
@@ -134,7 +134,7 @@ test(
         fixture,
         `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid: process.pid, ppid: process.ppid})); await new Promise((resolve) => process.stdin.once('data', resolve))\n`,
       )
-      const api = await prepareClaudeProcessBinding({ root, executable, profile })
+      const api = await prepareClaudeProcessBinding({ root, executable, profile, config })
       const command = [executable, fixture]
         .map((arg) => `'${arg.replaceAll("'", "'\\''")}'`)
         .join(' ')
@@ -176,13 +176,15 @@ test(
         identity,
       )
       const wrongConfigRoot = join(root, 'other-profile')
-      await mkdir(join(wrongConfigRoot, 'agent-config'), { recursive: true })
+      const wrongConfig = join(wrongConfigRoot, 'agent-config', 'holi-production-alpha-1741b2e0')
+      await mkdir(wrongConfig, { recursive: true })
       const wrongApi = await prepareClaudeProcessBinding({
         root,
         executable,
         profile: wrongConfigRoot,
+        config: wrongConfig,
       })
-      assert.deepEqual(await wrongApi.list(), [])
+      assert.equal((await wrongApi.list()).length, 1)
       await assert.rejects(
         wrongApi.bind({ ppid: child.pid, cwd: workspace, signal: new AbortController().signal }),
       )

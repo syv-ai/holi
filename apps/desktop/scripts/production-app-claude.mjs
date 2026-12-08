@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, realpath, writeFile, readFile } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import {
   claudeNativeTuiProvenance,
@@ -85,6 +85,22 @@ export async function stageProductionClaude({ root, run, signal, installation, o
     ...(cpu ? { cpu } : {}),
     requireRegistryLock: true,
   })
+  const baselinePath = join(rootReal, 'claude-provenance-baseline.json')
+  if (installation === undefined) {
+    await writeFile(baselinePath, JSON.stringify(provenance), { flag: 'wx', mode: 0o600 })
+  } else {
+    const baselineInfo = await lstat(baselinePath)
+    if (
+      !baselineInfo.isFile() ||
+      baselineInfo.isSymbolicLink() ||
+      baselineInfo.uid !== process.getuid() ||
+      (baselineInfo.mode & 0o777) !== 0o600
+    )
+      throw new Error('Claude provenance baseline is not an owned private file')
+    const baseline = JSON.parse(await readFile(baselinePath, 'utf8'))
+    if (JSON.stringify(baseline) !== JSON.stringify(provenance))
+      throw new Error('Claude staged provenance differs from original baseline')
+  }
   for (
     let path = provenance.executable.path;
     path !== installationPath;
@@ -109,10 +125,16 @@ export async function prepareProductionClaude({
   if (!installation) throw new Error('Claude must be staged before preparing the fixture')
   if (!profile?.profile) throw new Error('Claude production profile is required')
   const staged = await stageProductionClaude({ root: stageRoot, signal, installation })
+  const config = join(
+    await realpath(profile.profile),
+    'agent-config',
+    'holi-production-alpha-1741b2e0',
+  )
   const processBinding = await prepareClaudeProcessBinding({
     root,
     executable: staged.executable,
     profile: profile.profile,
+    config,
   })
   const transport = await prepareProductionModelTransport({ port })
   const fixtureEnv = {
@@ -122,6 +144,7 @@ export async function prepareProductionClaude({
   }
   return {
     provider: 'claude',
+    config,
     executable: staged.executable,
     provenance: staged.provenance,
     installation: staged.installation,
@@ -140,7 +163,14 @@ export async function prepareProductionClaude({
         if (native.length || pty.length)
           throw new Error('Refusing to close Claude transport while native or PTY processes remain')
       }
+      let verificationError
+      try {
+        await stageProductionClaude({ root: stageRoot, installation })
+      } catch (error) {
+        verificationError = error
+      }
       await transport.close()
+      if (verificationError) throw verificationError
     },
   }
 }
