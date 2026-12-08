@@ -40,6 +40,7 @@ vi.mock('@/lib/trpc', () => ({
 const startAgent = vi.hoisted(() => vi.fn())
 const beginAgent = vi.hoisted(() => vi.fn())
 const messageAgent = vi.hoisted(() => vi.fn())
+const stopAgent = vi.hoisted(() => vi.fn())
 /** The agent's live sessions, set by a test. */
 const agentRows = vi.hoisted(() => ({ atom: null as unknown }))
 vi.mock('@/state/agent-service', async (original) => {
@@ -56,6 +57,7 @@ vi.mock('@/state/agent-service', async (original) => {
     start: (args: unknown) => startAgent(args),
     begin: (args: unknown) => beginAgent(args),
     message: (args: unknown) => messageAgent(args),
+    stop: (args: unknown) => stopAgent(args),
     Window: ({ session }: { session: string }) => (
       <div role="log" aria-label={`Session ${session}`} />
     ),
@@ -153,6 +155,7 @@ beforeEach(() => {
   startAgent.mockReset()
   beginAgent.mockReset()
   messageAgent.mockReset()
+  stopAgent.mockReset()
   // The chat's size and session are kept on this machine. Folded unless a
   // test opens it: open, it shows the next item a second time.
   localStorage.clear()
@@ -1260,12 +1263,26 @@ test('The card keeps the item it shows when an earlier one closes', async () => 
   expect(next).toHaveTextContent('1 of 2')
 })
 
-test('A word about the next item goes to the chat, naming the item', async () => {
-  openChat()
-  messageAgent.mockResolvedValue({ ok: true })
+/** The Radar chat r1 and the chats about items, as they are kept on this
+ *  machine. */
+const keepChats = (items: Record<string, { session: string; title: string }> = {}) => {
   localStorage.setItem('holi:radar:chatSessions', JSON.stringify({ 'syv/vault': 'r1' }))
-  const s = store(payload({ now: [item('a', { title: 'Answer Anna' })] }), 'time')
-  s.set(agentRows.atom as never, [{ id: 'r1', name: 'Radar chat', state: 'idle' }])
+  localStorage.setItem('holi:radar:itemChats', JSON.stringify({ 'syv/vault': items }))
+}
+
+type Row = { id: string; state: 'needs-you' | 'working' | 'idle' }
+const rows = (s: ReturnType<typeof store>, list: Row[]) =>
+  act(() => s.set(agentRows.atom as never, list.map((r) => ({ name: 'Radar', ...r })) as never))
+
+const anna = item('a', { title: 'Answer Anna', who: 'anna', project: 'Holi' })
+const offer = item('b', { title: 'Write the offer' })
+
+test('A word about the next item starts a chat of its own, briefed on that item only', async () => {
+  openChat()
+  keepChats()
+  beginAgent.mockResolvedValue({ ok: true, session: 'i1' })
+  const s = store(payload({ now: [anna], next: [offer] }), 'time')
+  rows(s, [{ id: 'r1', state: 'idle' }])
   render(
     <Provider store={s}>
       <RadarView />
@@ -1275,11 +1292,222 @@ test('A word about the next item goes to the chat, naming the item', async () =>
     screen.getByRole('textbox', { name: 'Tell the chat about this' }),
     'Anna said Bo takes it{Enter}',
   )
-  expect(messageAgent).toHaveBeenCalledWith({
-    session: 'r1',
-    text: 'About a (Answer Anna): Anna said Bo takes it',
-  })
+  expect(beginAgent).toHaveBeenCalledTimes(1)
+  const { prompt } = beginAgent.mock.calls[0]![0] as { prompt: string }
+  expect(prompt).toContain('`a`')
+  expect(prompt).toContain('Answer Anna')
+  expect(prompt).toContain('holi radar snooze <id>')
+  expect(prompt).not.toContain('Write the offer')
+  expect(prompt.endsWith('Anna said Bo takes it')).toBe(true)
+  expect(messageAgent).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
+  // Its chat is the one shown, once the agent lists it.
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'working' },
+  ])
+  expect(screen.getByRole('log', { name: 'Session i1' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: /Answer Anna/ })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('A second word about the same item goes to its chat', async () => {
+  openChat()
+  keepChats({ a: { session: 'i1', title: 'Answer Anna' } })
+  messageAgent.mockResolvedValue({ ok: true })
+  const s = store(payload({ now: [anna] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'idle' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Tell the chat about this' }),
+    'Bo said yes{Enter}',
+  )
+  expect(messageAgent).toHaveBeenCalledWith({ session: 'i1', text: 'Bo said yes' })
+  expect(beginAgent).not.toHaveBeenCalled()
+  expect(screen.getByRole('log', { name: 'Session i1' })).toBeInTheDocument()
+})
+
+test('A word about another item starts a second chat, and each has its chip and state', async () => {
+  openChat()
+  keepChats({ a: { session: 'i1', title: 'Answer Anna' } })
+  beginAgent.mockResolvedValue({ ok: true, session: 'i2' })
+  const s = store(payload({ now: [anna], next: [offer] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'working' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  const next = screen.getByRole('region', { name: 'Next up' })
+  await userEvent.click(within(next).getByRole('button', { name: 'The one after' }))
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Tell the chat about this' }),
+    'Draft it for Friday{Enter}',
+  )
+  expect(beginAgent).toHaveBeenCalledTimes(1)
+  expect(messageAgent).not.toHaveBeenCalled()
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'working' },
+    { id: 'i2', state: 'needs-you' },
+  ])
+  const chips = screen.getByRole('tablist', { name: 'Chats' })
+  expect(
+    within(chips)
+      .getAllByRole('tab')
+      .map((t) => t.textContent),
+  ).toEqual(['RadarReady', 'Answer AnnaWorking', 'Write the offerNeeds you'])
+  expect(screen.getByRole('log', { name: 'Session i2' })).toBeInTheDocument()
+})
+
+test('A chip shows its chat, and the header says that chat’s state', async () => {
+  openChat()
+  keepChats({
+    a: { session: 'i1', title: 'Answer Anna' },
+    b: { session: 'i2', title: 'Write the offer' },
+  })
+  const s = store(payload({ now: [anna], next: [offer] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'working' },
+    { id: 'i2', state: 'needs-you' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  const chat = screen.getByRole('complementary', { name: 'Radar chat' })
+  await userEvent.click(screen.getByRole('tab', { name: /^Radar/ }))
+  expect(screen.getByRole('log', { name: 'Session r1' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', { name: /Write the offer/ }))
+  expect(screen.getByRole('log', { name: 'Session i2' })).toBeInTheDocument()
+  expect(screen.queryByRole('log', { name: 'Session r1' })).toBeNull()
+  expect(within(chat).getByRole('status', { name: 'Chat state' })).toHaveTextContent('Needs you')
+})
+
+test('Closing a chip stops its chat and takes the chip away', async () => {
+  openChat()
+  keepChats({ a: { session: 'i1', title: 'Answer Anna' } })
+  stopAgent.mockResolvedValue({ ok: true })
+  const s = store(payload({ now: [anna] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'idle' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Close the chat about Answer Anna' }))
+  expect(stopAgent).toHaveBeenCalledWith({ session: 'i1' })
+  expect(screen.queryByRole('tab', { name: /Answer Anna/ })).toBeNull()
+  expect(screen.getByRole('log', { name: 'Session r1' })).toBeInTheDocument()
+  expect(JSON.parse(localStorage.getItem('holi:radar:itemChats')!)).toEqual({ 'syv/vault': {} })
+})
+
+test('An item that leaves Radar has its chat stopped and its chip taken away', async () => {
+  openChat()
+  keepChats({
+    a: { session: 'i1', title: 'Answer Anna' },
+    b: { session: 'i2', title: 'Write the offer' },
+  })
+  stopAgent.mockResolvedValue({ ok: true })
+  const s = store(payload({ now: [anna], next: [offer] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'idle' },
+    { id: 'i2', state: 'idle' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByRole('tab', { name: /Answer Anna/ })).toBeInTheDocument()
+  act(() => s.set(radarAtom, payload({ now: [offer] })))
+  await vi.waitFor(() => expect(stopAgent).toHaveBeenCalledWith({ session: 'i1' }))
+  expect(stopAgent).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('tab', { name: /Answer Anna/ })).toBeNull()
+  expect(screen.getByRole('tab', { name: /Write the offer/ })).toBeInTheDocument()
+})
+
+test('A chat whose session ended is forgotten, and the next word starts a new one', async () => {
+  openChat()
+  keepChats({ a: { session: 'i1', title: 'Answer Anna' } })
+  beginAgent.mockResolvedValue({ ok: true, session: 'i3' })
+  const s = store(payload({ now: [anna] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'idle' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByRole('tab', { name: /Answer Anna/ })).toBeInTheDocument()
+  rows(s, [{ id: 'r1', state: 'idle' }])
+  expect(screen.queryByRole('tab', { name: /Answer Anna/ })).toBeNull()
+  expect(stopAgent).not.toHaveBeenCalled()
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Tell the chat about this' }),
+    'Still on me{Enter}',
+  )
+  expect(beginAgent).toHaveBeenCalledTimes(1)
+  expect(messageAgent).not.toHaveBeenCalled()
+})
+
+test('The folded rail flags an item’s chat that needs you, and opens on it', async () => {
+  keepChats({ a: { session: 'i1', title: 'Answer Anna' } })
+  const s = store(payload({ now: [anna], next: [offer] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i1', state: 'needs-you' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.queryByRole('log')).toBeNull()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'The chat about Answer Anna needs you' }),
+  )
+  expect(screen.getByRole('log', { name: 'Session i1' })).toBeInTheDocument()
+})
+
+test('Stepping Next up to an item with a chat shows that chat, and to one without leaves it', async () => {
+  openChat()
+  keepChats({ b: { session: 'i2', title: 'Write the offer' } })
+  const c = item('c', { title: 'Call Bo' })
+  const s = store(payload({ now: [anna], next: [offer, c] }), 'time')
+  rows(s, [
+    { id: 'r1', state: 'idle' },
+    { id: 'i2', state: 'idle' },
+  ])
+  render(
+    <Provider store={s}>
+      <RadarView />
+    </Provider>,
+  )
+  expect(screen.getByRole('log', { name: 'Session r1' })).toBeInTheDocument()
+  const next = screen.getByRole('region', { name: 'Next up' })
+  await userEvent.click(within(next).getByRole('button', { name: 'The one after' }))
+  expect(screen.getByRole('log', { name: 'Session i2' })).toBeInTheDocument()
+  await userEvent.click(within(next).getByRole('button', { name: 'The one after' }))
+  expect(within(next).getByRole('listitem')).toHaveTextContent('Call Bo')
+  expect(screen.getByRole('log', { name: 'Session i2' })).toBeInTheDocument()
 })
 
 test('A word about an item whose Dash task waits on the person answers that task', async () => {

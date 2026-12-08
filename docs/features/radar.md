@@ -557,9 +557,11 @@ It reports; it does not judge.
 Radar has one chat with its assistant, on its right (`renderer/radar-chat.tsx`): one session of the
 vault's agent per vault, which stays whatever is asked of it, so a conversation about the work is
 never lost behind another. It is the session's own terminal (the agent service's `Window`), folded
-to a rail, open, or wide, kept on this machine with the session's id; folded, the rail says when
-the session needs the person. New chat starts a fresh one, and a chat whose session ended offers
-to start again.
+to a rail, open, or wide, kept on this machine with the session's id. New chat starts a fresh one
+and shows it, and a chat whose session ended offers to start again. Beside it stand the chats about
+one item each ([Next up](#next-up)); folded, the rail says when any chat, the Radar chat or an
+item's, needs the person, and opens the panel on the first that does, the Radar chat before the
+items'.
 
 The chat is where the person types. With no session yet, a field at its foot starts one
 (`renderer/ask-radar.tsx`, `AgentService.begin`), its first turn the question with what the
@@ -582,11 +584,35 @@ is one click from there: send it to an agent or a Dash task, snooze, close, clos
 open it. Above it, where the ball is across everything open: how many are on the person, how
 many Dash tasks stopped and ask them, how many an agent is working on, how many are with others.
 
-Under the card a field takes what Radar missed about the item. It goes to the chat as a turn
-that names the item ("About <id> (<title>): …"), which the assistant acts on: the ball moved to
-someone else, it must wait, it is settled. While the item's Dash task waits on the person (it
-asked, or finished its turn), the field answers that task instead (`radar.dash` with `task`), so
-an agent's question is answered from Radar.
+Under the card a field takes what Radar missed about the item, and it goes to a chat about that
+item alone (`renderer/item-chats.ts`, `shared/item-chats.ts`). The first word starts it: a new
+background session (`AgentService.begin`) whose first turn is a brief with only that item (its id,
+title, reason, project, case, who, next step, link or file), the same `holi radar` commands the
+Radar chat has, and the person's word last (`itemPrompt` in `renderer/assistant.ts`). The brief
+says the word is the person's yes for that one item: when the ball moved to someone else or the
+item must wait, the assistant snoozes it or sets what it waits for; when it is settled, closes it
+with `--why` and `--note`; when it is work, does it or sends it to Dash; anything that would
+change other items it proposes first and waits. A second word while that chat runs is its next
+turn (`AgentService.message`); a word about another item starts that item's own chat. Three
+reasons for a chat per item rather than one: each starts on a clean context, not diluted by every
+item asked about before; the chats run side by side instead of queueing behind a turn in flight;
+and a session takes its first turn as the person's own, where a turn relayed into a running
+session reads to the agent as coming from another session, which it rightly distrusts. While
+the item's Dash task waits on the person (it asked, or finished its turn), the field answers that
+task instead (`radar.dash` with `task`) and starts no chat, so an agent's question is answered
+from Radar.
+
+While any item has a chat, a row of chips over the terminal picks the chat shown: Radar's first,
+then one per item with its title and its session's state (Working, Needs you, Ready), as the
+header's badge says for the chat shown. With none, there is no row: the header already names the
+Radar chat. An item's chip has a close, which stops its session (`AgentService.stop`) and forgets
+it. Starting or messaging an item's chat from Next up opens the panel on it; stepping Next up to
+an item that has a chat shows it, and stepping to one without leaves the chat shown as it is.
+A chat goes by itself too: when its item is no longer open in Radar its session is stopped and
+the chat forgotten, and when its session ends it is forgotten, so the next word starts a new one.
+Each item's chat session is kept on this machine per vault, beside the Radar chat's
+(`holi:radar:itemChats`, checked as it is read back); which chat is shown is not kept. A chat
+kept from an earlier run whose session is not running has no chip.
 
 ## What the person touches
 

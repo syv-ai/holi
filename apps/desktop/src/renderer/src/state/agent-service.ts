@@ -24,6 +24,7 @@ export function useAgentService(): AgentService | null {
             show: (args) => store.set(source.show, args),
             begin: (args) => store.set(source.begin, args),
             message: (args) => store.set(source.message, args),
+            stop: (args) => store.set(source.stop, args),
             Window: source.Window,
           },
     [source, store],

@@ -7,10 +7,12 @@
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
 import { activeRemoteAtom, useAgentService, type AgentSessionRow } from '@/plugin-api'
+import { RADAR_CHAT } from '../shared/item-chats'
 import { assistantPrompt, OVERVIEW } from './assistant'
-import { chatSessionsAtom, chatSizeAtom } from './state'
+import { chatSessionsAtom, chatSizeAtom, shownChatAtom } from './state'
 
-const NO_ROWS = atom<readonly AgentSessionRow[]>([])
+/** The sessions while there is no agent. */
+export const NO_ROWS = atom<readonly AgentSessionRow[]>([])
 
 /** The chat's session in this vault while it runs, and how to send to it. */
 export function useRadarChat(): {
@@ -26,6 +28,7 @@ export function useRadarChat(): {
   const remote = useAtomValue(activeRemoteAtom)
   const [sessions, setSessions] = useAtom(chatSessionsAtom)
   const setSize = useSetAtom(chatSizeAtom)
+  const setShown = useSetAtom(shownChatAtom)
   const rows = useAtomValue(agent?.sessions ?? NO_ROWS)
   const id = remote === null ? undefined : sessions[remote]
   const session = rows.find((r) => r.id === id) ?? null
@@ -38,6 +41,7 @@ export function useRadarChat(): {
       return false
     }
     setSessions((s) => ({ ...s, [remote]: res.session }))
+    setShown(RADAR_CHAT)
     setSize((s) => (s === 'folded' ? 'open' : s))
     return true
   }

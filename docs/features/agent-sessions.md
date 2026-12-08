@@ -367,9 +367,10 @@ the palette and the recents read each terminal's label and status dot), its nav 
 palette's session rows, the leave question, and the agent service every "Ask" goes through
 (`useAgentService`). Besides asking and starting, the service lets another plugin keep a session in
 its own view: `begin` starts one in the background (nothing brought forward) and gives its id,
-`message` sends it a turn, and `Window` is that session's terminal for the plugin to place
+`message` sends it a turn, `stop` stops it (its conversation stays in the agent's history), and
+`Window` is that session's terminal for the plugin to place
 (`renderer/session-window.tsx`, a window of its own onto the session, as the dock's is), so the
-agent's session UI is drawn around and never re-drawn (Radar's chat). Its main side starts with the vault and attaches to it (`activate`), and its disposer stops the vault's sessions and terminals. The
+agent's session UI is drawn around and never re-drawn (Radar's chat and its chats about one item). Its main side starts with the vault and attaches to it (`activate`), and its disposer stops the vault's sessions and terminals. The
 renderer reaches it through the `agent.*` capabilities (sessions, terminals, open, start, send,
 message, stop, respawn, duplicate, attach, detach, and the turn review's turns, turnFiles, turnDiff and
 revert, which deletes a file the turn created rather than leaving it empty). Main tells it the session and terminal lists and each terminal's bytes as the events

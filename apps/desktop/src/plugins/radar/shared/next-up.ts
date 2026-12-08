@@ -55,7 +55,7 @@ export function ballCounts(view: RadarView): BallCounts {
 
 /** The Dash task that takes what the person says about an item: the task
  *  the item is, or its own, while it is the person's turn there. Null while
- *  an agent works or with no task, when a word goes to the Radar chat. */
+ *  an agent works or with no task, when a word goes to the item's own chat. */
 export function dashTaskToAnswer(item: Item): string | null {
   const state = dashStateOf(item)
   if (state === undefined || !['waiting', 'idle'].includes(state)) return null

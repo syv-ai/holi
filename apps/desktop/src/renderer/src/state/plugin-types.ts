@@ -372,6 +372,8 @@ export interface AgentService {
   /** The session's next turn, sent; read after the step in flight when it
    *  is working. */
   message(args: { session: string; text: string }): Promise<AskResult>
+  /** Stop a session; its conversation stays in the agent's history. */
+  stop(args: { session: string }): Promise<AskResult>
   /** A window onto a session, its terminal, for a plugin's own view: the
    *  agent's session UI, drawn around and never re-drawn. */
   Window: ComponentType<{ session: string }>
@@ -390,6 +392,7 @@ export interface AgentServiceSource {
   show: WritableAtom<null, [{ session: string; live: boolean }], Promise<AskResult>>
   begin: WritableAtom<null, [{ name?: string; prompt: string }], Promise<BeginResult>>
   message: WritableAtom<null, [{ session: string; text: string }], Promise<AskResult>>
+  stop: WritableAtom<null, [{ session: string }], Promise<AskResult>>
   Window: ComponentType<{ session: string }>
   runs: AgentRunsSource
 }

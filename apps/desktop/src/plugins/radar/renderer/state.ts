@@ -17,6 +17,7 @@ import {
   type PluginStore,
 } from '@/plugin-api'
 import type { RadarPayload } from '../main/radar'
+import { RADAR_CHAT, itemChatsFrom, type ChatWatch, type ItemChats } from '../shared/item-chats'
 import type { HeldOrder } from '../shared/project-rank'
 import type { Item } from '../shared/rank'
 import { radarCap } from './radar-cap'
@@ -102,6 +103,26 @@ export const chatSessionsAtom = atomWithStorage<Readonly<Record<string, string>>
   'holi:radar:chatSessions',
   {},
 )
+
+/** As kept: read only through `itemChatsAtom`, which checks it. */
+const storedItemChatsAtom = atomWithStorage<unknown>('holi:radar:itemChats', {})
+
+/** The chats about one item each (`item-chats.ts`), per vault by remote,
+ *  then by item id. Kept on this machine, like the Radar chat's session. */
+export const itemChatsAtom = atom(
+  (get) => itemChatsFrom(get(storedItemChatsAtom)),
+  (get, set, remote: string, update: (chats: ItemChats) => ItemChats): void => {
+    const all = get(itemChatsAtom)
+    set(storedItemChatsAtom, { ...all, [remote]: update(all[remote] ?? {}) })
+  },
+)
+
+/** Which chat the panel shows: `RADAR_CHAT` or an item's id. */
+export const shownChatAtom = atom<string>(RADAR_CHAT)
+
+/** The item chats' sessions this window began or saw run, so one that ended
+ *  is told from one the agent does not list yet. */
+export const chatWatchAtom = atom<ChatWatch>({})
 
 /** Whether New project's dialog is open. */
 export const newProjectAtom = atom(false)

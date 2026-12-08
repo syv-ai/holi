@@ -3,10 +3,12 @@
  * item to take now with everything that can be done to it (send it to an
  * agent or a Dash task, snooze, close), where the ball is across everything
  * open, and a field for what Radar missed about it. A word there goes to
- * the Radar chat as a turn about that item, or, while the item's Dash task
- * waits on the person, to that task as its answer. The arrows step through
+ * the item's own chat (`item-chats.ts`), which the first word starts, or,
+ * while the item's Dash task waits on the person, to that task as its
+ * answer. The arrows step through
  * the queue: today's plan, then Now, then Next. Above the card, the
  * project it is in and its case, if any, which opens the case's sheet.
+ * Stepping to an item that has a chat of its own shows that chat.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowUp, Briefcase, ChevronLeft, ChevronRight, FolderKanban } from 'lucide-react'
@@ -23,15 +25,15 @@ import { ItemGroup } from '@/components/ui/item'
 import { IconButton } from '@/composites/icon-button'
 import { ballCounts, dashTaskToAnswer, nextQueue } from '../shared/next-up'
 import type { Item } from '../shared/rank'
-import { useRadarChat } from './chat-session'
+import { useItemChats } from './item-chats'
 import { RadarRow } from './radar-row'
-import { newTaskAtom, radarAtom, shownCaseAtom } from './state'
+import { newTaskAtom, radarAtom, shownCaseAtom, shownChatAtom } from './state'
 import { useStartDash } from './work-on'
 
 /** What the person says about the item: to its Dash task while that waits
- *  on them, else to the Radar chat. */
+ *  on them, else to the item's own chat. */
 function SayAbout({ item }: { item: Item }): React.JSX.Element {
-  const chat = useRadarChat()
+  const chats = useItemChats()
   const tellDash = useStartDash()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -42,9 +44,7 @@ function SayAbout({ item }: { item: Item }): React.JSX.Element {
     setBusy(true)
     try {
       const ok =
-        task === null
-          ? await chat.ask(`About ${item.id} (${item.title}): ${said}`)
-          : await tellDash(item, { task, prompt: said })
+        task === null ? await chats.say(item, said) : await tellDash(item, { task, prompt: said })
       if (ok) setText('')
     } finally {
       setBusy(false)
@@ -56,7 +56,7 @@ function SayAbout({ item }: { item: Item }): React.JSX.Element {
       <InputGroupInput
         aria-label={label}
         placeholder={
-          task === null ? 'Something Radar missed? Tell the chat' : 'Answer its Dash task'
+          task === null ? 'Something Radar missed? Tell its chat' : 'Answer its Dash task'
         }
         value={text}
         disabled={busy}
@@ -112,6 +112,8 @@ function WhereItBelongs({ item }: { item: Item }): React.JSX.Element {
 export function NextUp(): React.JSX.Element | null {
   const radar = useAtomValue(radarAtom)
   const newTask = useSetAtom(newTaskAtom)
+  const showChat = useSetAtom(shownChatAtom)
+  const { chats } = useItemChats()
   // The item the person stepped to (null: the first), so a closed item above
   // it does not move the card to another; once it is gone itself, the card
   // stays at the place it had.
@@ -123,8 +125,13 @@ export function NextUp(): React.JSX.Element | null {
   useEffect(() => {
     lastAt.current = at
   })
-  if (radar === null) return null
   const item = queue[at]
+  const itemId = item?.id
+  const hasChat = chats.some((c) => c.id === itemId)
+  useEffect(() => {
+    if (itemId !== undefined && hasChat) showChat(itemId)
+  }, [itemId, hasChat, showChat])
+  if (radar === null) return null
   const ball = ballCounts(radar.view)
   return (
     <section

@@ -20,6 +20,7 @@ import {
   messageSessionAtom,
   sendToAgentAtom,
   startSessionAtom,
+  stopSessionAtom,
 } from './state/send'
 import { SessionWindow } from './session-window'
 import { showSessionAtom } from './state/session-view'
@@ -36,6 +37,7 @@ export const AGENT_SERVICE: AgentServiceSource = {
   show: showSessionAtom,
   begin: beginSessionAtom,
   message: messageSessionAtom,
+  stop: atom(null, (_get, set, args: { session: string }) => set(stopSessionAtom, args.session)),
   Window: SessionWindow,
   runs: {
     files: runFilesAtom,
