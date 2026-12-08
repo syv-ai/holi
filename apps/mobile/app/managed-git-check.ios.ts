@@ -1,4 +1,6 @@
 import { File, knownFolders } from '@nativescript/core'
+import { createNativeVaultAcquisition } from './vault-acquisition.ios'
+import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createVaultStorage } from './vault-storage'
 import { nativeFiles } from './native-files.ios'
@@ -31,6 +33,10 @@ export async function runManagedGitCheck(
     runId: string
     caseId: string
     action:
+      | 'coordinator-acquire'
+      | 'coordinator-open'
+      | 'coordinator-restore'
+      | 'coordinator-list'
       | 'acquire'
       | 'reopen'
       | 'fetch'
@@ -46,6 +52,8 @@ export async function runManagedGitCheck(
       | 'prepare-tree'
       | 'commit'
     target: { remote: string; root: string; branch: string }
+    offlineCredential?: boolean
+    failActivation?: boolean
     endpoint: string
     username: string
     mergeId?: string
@@ -62,6 +70,10 @@ export async function runManagedGitCheck(
     request.runId !== runId ||
     !/^[a-z0-9-]{1,80}$/.test(request.caseId) ||
     ![
+      'coordinator-acquire',
+      'coordinator-open',
+      'coordinator-restore',
+      'coordinator-list',
       'acquire',
       'reopen',
       'fetch',
@@ -131,6 +143,51 @@ export async function runManagedGitCheck(
     }
   }
   try {
+    if (
+      request.action === 'coordinator-acquire' ||
+      request.action === 'coordinator-open' ||
+      request.action === 'coordinator-restore' ||
+      request.action === 'coordinator-list'
+    ) {
+      const registry = createNativeVaultSelectionRegistry()
+      let opened: ReturnType<typeof createManagedWorkingCopyIOS> | undefined
+      const coordinator = createNativeVaultAcquisition({
+        registry: {
+          ...registry,
+          activate(selection) {
+            if (request.failActivation) throw new Error('Controlled preference failure')
+            registry.activate(selection)
+          },
+        },
+        credential() {
+          if (request.offlineCredential) throw new Error('Offline credential lookup refused')
+          return credential
+        },
+        workingCopy(selection, token) {
+          if (selection.root !== request.target.root)
+            throw new Error('Unexpected native sandbox mapping')
+          opened = createManagedWorkingCopyIOS(selection, token, {
+            endpoint: request.endpoint,
+            username: request.username,
+            runId,
+            async onCheckpoint(phase, paths) {
+              checkpoint(phase, '', paths)
+            },
+          })
+          return opened
+        },
+      })
+      const selection =
+        request.action === 'coordinator-acquire'
+          ? await coordinator.acquire(request.target)
+          : request.action === 'coordinator-open'
+            ? await coordinator.open(request.target)
+            : request.action === 'coordinator-restore'
+              ? await coordinator.restore()
+              : registry.selected()
+      const identity = opened ? await opened.reopen() : undefined
+      return { ...context, ok: true, selection, selections: coordinator.list(), identity }
+    }
     if (request.action === 'readonly-status') {
       const status = await createManagedWorkingCopyIOS(request.target, credential, {
         endpoint: request.endpoint,

@@ -87,10 +87,13 @@ retired only after durable publication and cleanup. See the
 The mobile vault-acquisition module composes this managed working copy with the
 existing versioned selection preferences. Restore, open and acquire are serialized
 in request order; inputs are snapshotted at invocation. Restore and open validate
-the reopened remote and branch offline before activation. A remembered remote's
-stored spelling supplies its canonical native path, matching the registry's
-case-insensitive identity. Credentials are required only when acquiring, fetching
-or publishing. Acquisition activates its selection only after native publication;
+the reopened remote and branch offline before activation. New remote identities
+and sandbox paths use lowercase; existing selections retain their stored spelling.
+Native path discovery resolves a single existing owner/repository spelling and
+refuses ambiguous aliases, symlinks and non-directories. Offline opens never
+create missing folders, and acquisition leaves the checkout leaf absent for native
+publication. Credentials are constructed and read only for network operations.
+Acquisition activates its selection only after native publication;
 if preference persistence fails, the published clone remains available for a later
 offline open. Roots are derived by the iOS adapter under Documents, not supplied
 by a screen. Existing diagnostic UI remains unchanged.
