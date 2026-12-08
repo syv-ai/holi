@@ -157,11 +157,10 @@ async function inspectCss(sha, { probe, call, wire, evaluate, published, first }
     async rejectInReplacement(replacement) {
       return probe('css-denials', {
         ...replacement,
-        variants: [
-          { url: stylesUrl, kind: 'stylesheet' },
-          { url: fontUrl, kind: 'font' },
-          { url: imageUrl, kind: 'image' },
-        ],
+        variants: [...resources.values()].map(({ url, requestClass }) => ({
+          url,
+          kind: requestClass,
+        })),
       })
     },
     assertPixels(phase, pixels, dark) {
