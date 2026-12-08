@@ -149,27 +149,90 @@ static id HGIFileState(int directory, NSString *name, struct stat *identity, NSE
   return HGIReadFileState(directory,name,identity,NULL,error);
 }
 
+static BOOL HGIInspectWorkingPath(int directory, NSArray *parts, NSUInteger index, struct stat *leaf) {
+  const char *name = [parts[index] fileSystemRepresentation];
+  struct stat named, opened, current;
+  if (fstatat(directory,name,&named,AT_SYMLINK_NOFOLLOW)) return !leaf && errno == ENOENT;
+  if (S_ISREG(named.st_mode) && named.st_nlink == 1) {
+    if (leaf && index + 1 != parts.count) return NO;
+    if (leaf) *leaf = named;
+    return YES;
+  }
+  if (!S_ISDIR(named.st_mode)) return NO;
+  if (index + 1 == parts.count) return !leaf;
+  int fd = openat(directory,name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  BOOL ok = fd >= 0 && !fstat(fd,&opened) && HGISame(named,opened) &&
+    HGIInspectWorkingPath(fd,parts,index + 1,leaf) &&
+    !fstatat(directory,name,&current,AT_SYMLINK_NOFOLLOW) && HGISame(opened,current);
+  if (fd >= 0) close(fd);
+  return ok;
+}
+
+BOOL HGIFenceRetainedWorkingPaths(int root, NSSet<NSString *> *paths, NSError **error) {
+  for (NSString *path in paths)
+    if (!HGIPath(path) || !HGIInspectWorkingPath(root,[path componentsSeparatedByString:@"/"],0,NULL))
+      return HGIFail(error,EBUSY,@"Unsafe retained working path");
+  return YES;
+}
+
+NSDictionary *HGICapturePremergePermissions(int root, NSDictionary *entries, NSError **error) {
+  NSMutableDictionary *permissions = [NSMutableDictionary dictionary];
+  for (NSString *path in entries) {
+    struct stat leaf;
+    if (!HGIPath(path) || !HGIInspectWorkingPath(root,[path componentsSeparatedByString:@"/"],0,&leaf) ||
+        ((leaf.st_mode & S_IXUSR) != 0) != [entries[path][@"mode"] isEqual:@(GIT_FILEMODE_BLOB_EXECUTABLE)]) {
+      HGIFail(error,EBUSY,@"Cannot witness original working permissions");
+      return nil;
+    }
+    permissions[path] = @(leaf.st_mode & 0777);
+  }
+  return [permissions copy];
+}
+
+static BOOL HGIOriginalPermissions(NSDictionary *state, NSDictionary *change, unsigned long long *permissions) {
+  NSString *path = change[@"path"];
+  NSDictionary *plan = state[@"plan"], *progress = state[@"progress"];
+  id original = plan[@"premergePermissions"][path];
+  if (!original && !plan[@"premergePermissions"]) {
+    id w = [progress[@"files"] isKindOfClass:NSDictionary.class] ? progress[@"files"][path] : nil;
+    if ([w isKindOfClass:NSDictionary.class] && HGIValidIdentity(w[@"oldIdentity"]) && [w[@"oldIdentity"][@"type"] isEqual:@(S_IFREG)]) original = w[@"oldPermissions"];
+    id retained = [progress[@"retainedFiles"] isKindOfClass:NSDictionary.class] ? progress[@"retainedFiles"][path] : nil;
+    if (!original && HGIValidIdentity(retained) && [retained[@"type"] isEqual:@(S_IFREG)]) original = retained[@"permissions"];
+  }
+  return [original isKindOfClass:NSNumber.class] && HNGParseUnsigned(original,0777,permissions) &&
+    ((*permissions & S_IXUSR) != 0) == [change[@"new"][@"mode"] isEqual:@(GIT_FILEMODE_BLOB_EXECUTABLE)];
+}
+
+BOOL HGIVerifyAcknowledgedInversePermissions(NSDictionary *state, NSArray *changes, NSError **error) {
+  for (NSDictionary *change in changes) {
+    if (change[@"new"] == NSNull.null) continue;
+    unsigned long long permissions;
+    if (!HGIOriginalPermissions(state,change,&permissions))
+      return HGIFail(error,EBUSY,@"Acknowledged inverse lacks original working permissions");
+  }
+  return YES;
+}
+
 static BOOL HGIConflictBlock(NSData *bytes) {
   if (git_blob_data_is_binary(bytes.bytes,bytes.length)) return NO;
-  NSString *text = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-  if (!text) return NO;
+  const uint8_t *text = bytes.bytes;
   NSUInteger width = 0;
   BOOL separated = NO;
   NSUInteger start = 0;
-  while (start < text.length) {
-    NSUInteger end = 0, contentEnd = 0;
-    [text getLineStart:NULL end:&end contentsEnd:&contentEnd forRange:NSMakeRange(start,0)];
-    unichar marker = [text characterAtIndex:start];
+  while (start < bytes.length) {
+    NSUInteger end = start;
+    while (end < bytes.length && text[end] != '\n' && text[end] != '\r') end++;
+    uint8_t marker = text[start];
     if (marker == '<' || marker == '=' || marker == '>') {
       NSUInteger next = start;
-      while (next < contentEnd && [text characterAtIndex:next] == marker) next++;
+      while (next < end && text[next] == marker) next++;
       NSUInteger count = next - start;
-      BOOL label = next == contentEnd || [text characterAtIndex:next] == ' ' || [text characterAtIndex:next] == '\t';
+      BOOL label = next == end || text[next] == ' ' || text[next] == '\t';
       if (marker == '<' && count >= 7 && label) { width = count; separated = NO; }
-      if (marker == '=' && width && count == width && next == contentEnd) separated = YES;
+      if (marker == '=' && width && count == width && next == end) separated = YES;
       if (marker == '>' && separated && count == width && label) return YES;
     }
-    start = end;
+    start = end + 1;
   }
   return NO;
 }
@@ -807,14 +870,15 @@ static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal, NSDictionary *c,
   mode_t permissions = [c[@"new"][@"mode"] intValue] == 33261 ? 0755 : 0644;
   NSDictionary *state = [journal readState:error];
   if ([state[@"progress"][@"fileDirection"] isEqual:@"inverse"]) {
-    id original = state[@"progress"][@"files"][path][@"oldPermissions"];
-    if (!original && state[@"progress"][@"coordinator"][@"acknowledgment"]) {
-      id retained = state[@"progress"][@"retainedFiles"][path];
-      if ([retained isKindOfClass:NSDictionary.class]) original = retained[@"permissions"];
-    }
     unsigned long long parsed;
-    if (original && (!HNGParseUnsigned(original,0777,&parsed) || ((parsed & S_IXUSR) != 0) != ([c[@"new"][@"mode"] intValue] == 33261))) ok = NO;
-    else if (original) permissions = (mode_t)parsed;
+    if (state[@"progress"][@"coordinator"][@"acknowledgment"]) {
+      if (HGIOriginalPermissions(state,c,&parsed)) permissions = (mode_t)parsed;
+      else ok = NO;
+    } else {
+      id original = state[@"progress"][@"files"][path][@"oldPermissions"];
+      if (original && (!HNGParseUnsigned(original,0777,&parsed) || ((parsed & S_IXUSR) != 0) != ([c[@"new"][@"mode"] intValue] == 33261))) ok = NO;
+      else if (original) permissions = (mode_t)parsed;
+    }
   }
   w[@"newPermissions"] = @(permissions); files[path] = w;
   ok = ok && HGIStore(journal,progress,files,dirs,error) && fchmod(fd,permissions) == 0 && fsync(fd) == 0;

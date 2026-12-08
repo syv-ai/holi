@@ -43,16 +43,19 @@ of tree paths is not a tree when one side replaces a directory with a file.
 
 Version-2 retained-conflict transactions persist commit identities,
 base/ours/theirs path/blob/mode stages, the real conflicted index, clean merge
-entries, premerge index bytes and witnessed preimages. The coordinator publishes
-an ours-based unresolved layout and the conflicted index without advancing HEAD,
+entries, premerge index bytes, original tracked-file permissions and witnessed
+preimages. The coordinator publishes an ours-based unresolved layout and the
+conflicted index without advancing HEAD,
 then releases its Git locks. A settled retained merge is semantic state, not
 pending crash recovery: storage remains usable and cold recovery never republishes
 its working files. Native tree preparation and ordinary commits remain held even
 if an external writer clears the conflict stages.
 
 Working-copy status includes nullable merge metadata (`id`, `headOID`,
-`incomingOID`, `baseOID`). Managed `abortMerge(id)` is offline, serialized and
-identity-checked, including its no-active idempotent result. Before inverse
+`incomingOID`, `baseOID`). Its retained path fence refuses aliases without reading
+working bytes; ordinary edits and deletions remain visible. Managed `abortMerge(id)`
+is offline, serialized and identity-checked, including its no-active idempotent
+result. Before inverse
 publication it checks working images, inode ownership, structural overlap,
 guarded metadata and foreign locks. It restores exact premerge index bytes when
 unchanged, or inverses only merge-owned entries while preserving unrelated newer
@@ -65,8 +68,12 @@ are retired. Version-1 completed integration recovery remains separate.
 `acknowledgeMerge(id, resultEntries)` verifies a complete path/blob/mode inventory
 against the working files and durably publishes its conflict-free index without
 changing HEAD or those files. Consent is bound to the exact retained merge and
-result; clearing stages or markers alone is not consent. The acknowledged state
-stays settled, preserves ordinary commit holds and remains safely abortable.
+result; clearing stages or markers alone is not consent. An exact repeat returns
+the existing receipt only if the live result and index still match. A fresh
+complete declaration can replace settled consent through the same witnessed
+index publication, invalidating the old receipt without changing premerge
+evidence or overwriting newer staging. The acknowledged state stays settled,
+preserves ordinary commit holds and remains safely abortable.
 `completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and uses
 `HoliGitCommit` to publish an offline commit with ordered parents [ours, theirs].
 Completion progress belongs to the same retained journal, not a competing commit

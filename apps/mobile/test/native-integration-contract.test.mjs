@@ -1722,8 +1722,7 @@ test.skipIf(!enabled).each(['directory-file-ours', 'directory-file-theirs'])(
       await writeFile(join(outside, 'added.md'), 'outside private bytes\n')
       await rename(join(root, 'shape'), join(root, 'original-shape'))
       await symlink(outside, join(root, 'shape'))
-      const aliased = await copy.status()
-      assert.ok(!aliased.changes.some((change) => change.path.startsWith('shape/')))
+      await assert.rejects(copy.status())
       await rm(join(root, 'shape'))
       await rename(join(root, 'original-shape'), join(root, 'shape'))
     }
@@ -2007,14 +2006,16 @@ test
   assert.equal(git(root, 'show', ':note.md'), 'chosen resolution')
   assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'later user work\n')
   const copy = workingCopy(root)
+  const newer = await evidence(root)
+  await assert.rejects(copy.acknowledgeMerge(mergeId, resultEntries))
+  assert.deepEqual(await evidence(root), newer)
+  await assert.rejects(copy.abortMerge(mergeId))
+  assert.deepEqual(await evidence(root), newer)
+  await writeFile(join(root, 'note.md'), 'chosen resolution\n')
   assert.equal(
     (await copy.acknowledgeMerge(mergeId, resultEntries)).resultTreeOID,
     await resolutionIndexTree(root),
   )
-  const newer = await evidence(root)
-  await assert.rejects(copy.abortMerge(mergeId))
-  assert.deepEqual(await evidence(root), newer)
-  await writeFile(join(root, 'note.md'), 'chosen resolution\n')
   await copy.abortMerge(mergeId)
   assert.equal(git(root, 'status', '--porcelain'), '')
 })
@@ -2393,5 +2394,237 @@ test.skipIf(!enabled)(
     assert.deepEqual(await userState(root), prior)
     assert.deepEqual(await evidence(root), owned)
     assert.equal(invoke(root, 'pending').result, true)
+  },
+)
+
+test.skipIf(!enabled).each([false, true])(
+  'acknowledgment refuses an in-place source edit after displacement (renewal: %s)',
+  async (renewal) => {
+    const { root, ours, oursFiles } = await retainedFixture(`ack-source-edit-${renewal}`, 'text')
+    const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    const paths = [...Object.keys(oursFiles), 'clean.md']
+    const copy = workingCopy(root)
+    if (renewal) await copy.acknowledgeMerge(mergeId, await resolutionManifest(root, paths))
+    const index = await readFile(join(root, '.git/index'))
+    await writeFile(join(root, 'note.md'), 'new choice\n')
+    const resultEntries = await resolutionManifest(root, paths)
+    const owner = await hold(root, 'acknowledge', {
+      phase: 'acknowledgment-index-displaced',
+      mergeId,
+      resultEntries,
+    })
+    try {
+      const area = join(root, '.git/holi-integration', `txn-${mergeId}`)
+      const source = (await readdir(area)).find((name) => name.startsWith('abort-source-'))
+      assert.ok(source)
+      const image = await readFile(join(area, source))
+      await writeFile(join(area, source), Buffer.alloc(image.length, 0x58))
+      assert.equal((await owner.stop('SIGUSR1')).code, 0)
+      await absent(join(root, '.git/index'))
+      assert.equal(invoke(root, 'pending').result, true)
+      assert.notEqual(invoke(root, 'recover').error, null)
+      await absent(join(root, '.git/index'))
+      assert.deepEqual(await readFile(join(area, 'abort-displaced-index')), index)
+      await writeFile(join(area, source), image)
+      assert.equal(invoke(root, 'recover').error, null)
+      assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+      assert.equal(git(root, 'show', ':note.md'), 'new choice')
+      await copy.abortMerge(mergeId)
+      await reclaimed(root)
+    } finally {
+      await owner.stop()
+    }
+  },
+)
+
+test.skipIf(!enabled)(
+  'fresh full consent can replace bytes, modes, paths and deletions',
+  async () => {
+    const { root, ours, mergeId, acknowledgmentId, metadata, copy, oursFiles } =
+      await acknowledgedCompletion('renew-resolution')
+    const paths = [...Object.keys(oursFiles), 'clean.md']
+    const original = await resolutionManifest(root, paths)
+    await writeFile(join(root, 'note.md'), 'renewed\n')
+    await chmod(join(root, 'note.md'), 0o644)
+    await rename(join(root, 'local.md'), join(root, 'renamed.md'))
+    await rm(join(root, 'clean.md'))
+    const declared = await resolutionManifest(root, ['merged.md', 'note.md', 'renamed.md'])
+    const before = await userState(root)
+    const oldEvidence = await evidence(root)
+    await assert.rejects(copy.acknowledgeMerge(mergeId, original))
+    await assert.rejects(copy.acknowledgeMerge(mergeId, { 'note.md': declared['note.md'] }))
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), oldEvidence)
+    const renewed = await copy.acknowledgeMerge(mergeId, declared)
+    assert.notEqual(renewed.acknowledgmentId, acknowledgmentId)
+    assert.notEqual(renewed.resultTreeOID, null)
+    assert.equal(await resolutionIndexTree(root), renewed.resultTreeOID)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    assert.equal(git(root, 'ls-files'), 'merged.md\nnote.md\nrenamed.md')
+    assert.match(git(root, 'ls-files', '--stage', '--', 'note.md'), /^100644 /)
+    await assert.rejects(copy.completeMerge(mergeId, acknowledgmentId, metadata))
+    assert.deepEqual(await copy.acknowledgeMerge(mergeId, declared), renewed)
+    await copy.abortMerge(mergeId)
+    assert.equal(git(root, 'status', '--porcelain'), '')
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled).each(['artifact-ready', 'acknowledgment-index-displaced', 'lock-retired'])(
+  'renewal interrupted at %s retains witnessed consent and does not overwrite external staging',
+  async (phase) => {
+    const { root, mergeId, acknowledgmentId, metadata, copy, oursFiles } =
+      await acknowledgedCompletion(`renew-recovery-${phase}`)
+    const paths = [...Object.keys(oursFiles), 'clean.md']
+    const original = await resolutionManifest(root, paths)
+    const acceptedIndex = await readFile(join(root, '.git/index'))
+    await writeFile(join(root, 'note.md'), 'renewed before death\n')
+    const resultEntries = await resolutionManifest(root, paths)
+    interrupt(root, 'acknowledge', {
+      mergeId,
+      resultEntries,
+      phase,
+      ...(phase === 'lock-retired' ? { path: 'index.lock' } : {}),
+    })
+    if (phase === 'lock-retired') {
+      assert.equal(git(root, 'show', ':note.md'), 'renewed before death')
+      await writeFile(join(root, 'note.md'), 'staging after publication\n')
+      git(root, 'add', '--', 'note.md')
+      const external = await userState(root)
+      assert.equal(invoke(root, 'recover').error, null)
+      assert.equal(invoke(root, 'pending').result, false)
+      await assert.rejects(copy.acknowledgeMerge(mergeId, resultEntries))
+      await assert.rejects(copy.completeMerge(mergeId, acknowledgmentId, metadata))
+      assert.deepEqual(await userState(root), external)
+      return
+    }
+    if (phase === 'acknowledgment-index-displaced') {
+      const scratch = await mkdtemp(join(base, 'renewed-foreign-index-'))
+      const index = join(scratch, 'index')
+      await writeFile(index, acceptedIndex)
+      await writeFile(join(root, 'note.md'), 'external choice during recovery\n')
+      execFileSync('git', ['-C', root, 'add', '--', 'note.md'], {
+        env: { ...env, GIT_INDEX_FILE: index },
+      })
+      await rename(index, join(root, '.git/index'))
+      const external = await userState(root)
+      assert.notEqual(invoke(root, 'recover').error, null)
+      assert.deepEqual(await userState(root), external)
+      assert.equal(git(root, 'show', ':note.md'), 'external choice during recovery')
+      await rename(join(root, '.git/index'), index)
+      await writeFile(join(root, 'note.md'), 'renewed before death\n')
+    }
+    assert.equal(invoke(root, 'recover').error, null)
+    if (phase === 'artifact-ready') {
+      assert.equal(git(root, 'show', ':note.md'), 'ours')
+      await writeFile(join(root, 'note.md'), 'ours\n')
+      assert.equal(
+        (await copy.acknowledgeMerge(mergeId, original)).acknowledgmentId,
+        acknowledgmentId,
+      )
+      await writeFile(join(root, 'note.md'), 'renewed before death\n')
+    } else {
+      assert.equal(git(root, 'show', ':note.md'), 'renewed before death')
+      await assert.rejects(copy.completeMerge(mergeId, acknowledgmentId, metadata))
+    }
+    const accepted = await copy.acknowledgeMerge(mergeId, resultEntries)
+    assert.notEqual(accepted.acknowledgmentId, acknowledgmentId)
+    await writeFile(join(root, 'note.md'), 'externally staged\n')
+    git(root, 'add', '--', 'note.md')
+    await writeFile(join(root, 'note.md'), 'later working choice\n')
+    const before = await userState(root)
+    await assert.rejects(copy.acknowledgeMerge(mergeId, resultEntries))
+    await assert.rejects(copy.acknowledgeMerge(mergeId, await resolutionManifest(root, paths)))
+    assert.deepEqual(await userState(root), before)
+    assert.equal(git(root, 'show', ':note.md'), 'externally staged')
+  },
+)
+
+test.skipIf(!enabled)(
+  'Git text with non-UTF8 conflict blocks still requires resolution',
+  async () => {
+    const { root, oursFiles } = await retainedFixture('ack-marker-encoding', 'text')
+    const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    const paths = [...Object.keys(oursFiles), 'clean.md']
+    const copy = workingCopy(root)
+    const markers = Buffer.from(
+      '<<<<<<< ours\r\nol\xe9\r\n=======\r\nright\r\n>>>>>>> theirs\r\n',
+      'latin1',
+    )
+    await writeFile(join(root, 'note.md'), markers)
+    const text = await resolutionManifest(root, paths)
+    assert.match(
+      git(root, 'diff', '--textconv', '--no-ext-diff', 'HEAD', '--', 'note.md'),
+      /<<<<<<< ours/,
+    )
+    const before = await userState(root)
+    await assert.rejects(copy.acknowledgeMerge(mergeId, text))
+    assert.deepEqual(await userState(root), before)
+    await writeFile(join(root, 'note.md'), Buffer.concat([markers, Buffer.from([0])]))
+    const binary = await resolutionManifest(root, paths)
+    const accepted = await copy.acknowledgeMerge(mergeId, binary)
+    assert.equal(git(root, 'rev-parse', ':note.md'), binary['note.md'].oid)
+    assert.equal(await resolutionIndexTree(root), accepted.resultTreeOID)
+    await copy.abortMerge(mergeId)
+  },
+)
+
+test.skipIf(!enabled)(
+  'acknowledged inverse restores untouched tracked permissions from premerge',
+  async () => {
+    const { root, oursFiles } = await retainedFixture('ack-premerge-permissions', 'text')
+    await chmod(join(root, 'local.md'), 0o600)
+    await chmod(join(root, 'note.md'), 0o701)
+    const originalIndex = await readFile(join(root, '.git/index'))
+    const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    await writeFile(join(root, 'local.md'), 'new private-file bytes\n')
+    await chmod(join(root, 'local.md'), 0o640)
+    await writeFile(join(root, 'note.md'), 'new executable-file bytes\n')
+    await chmod(join(root, 'note.md'), 0o644)
+    const copy = workingCopy(root)
+    await copy.acknowledgeMerge(
+      mergeId,
+      await resolutionManifest(root, [...Object.keys(oursFiles), 'clean.md']),
+    )
+    const unrelated = join(root, 'later.md')
+    await writeFile(unrelated, 'preserve\n', { mode: 0o600 })
+    const unrelatedBefore = await namespace(unrelated)
+    await copy.abortMerge(mergeId)
+    assert.deepEqual(await readFile(join(root, '.git/index')), originalIndex)
+    for (const [path, mode] of [
+      ['local.md', 0o600],
+      ['note.md', 0o701],
+    ]) {
+      assert.equal(
+        await readFile(join(root, path), 'utf8'),
+        `${git(root, 'show', `HEAD:${path}`)}\n`,
+      )
+      assert.equal((await lstat(join(root, path))).mode & 0o777, mode)
+    }
+    assert.deepEqual(await namespace(unrelated), unrelatedBefore)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'retained public status refuses an exact leaf alias without reading its target',
+  async () => {
+    const { root, ours } = await retainedFixture('retained-leaf-status-alias', 'text')
+    const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    const copy = workingCopy(root)
+    const clean = join(root, 'clean.md')
+    const held = join(root, 'clean.md.retained')
+    await rename(clean, held)
+    assert.equal((await copy.status()).merge.id, mergeId)
+    await writeFile(clean, 'ordinary modification\n')
+    assert.equal((await copy.status()).merge.id, mergeId)
+    await rm(clean)
+    await symlink(held, clean)
+    const before = await userState(root)
+    const gitBefore = await evidence(root)
+    await assert.rejects(workingCopy(root, held).status())
+    assert.deepEqual(await userState(root), before)
+    assert.deepEqual(await evidence(root), gitBefore)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
   },
 )
