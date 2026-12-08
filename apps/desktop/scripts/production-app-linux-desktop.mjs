@@ -65,8 +65,13 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
   const daemon = owned.start('dunst', ['--config', config], { env, outputLimit: 16384 })
   await poll(
     async () => {
-      if (windowManager.child.exitCode !== null || daemon.child.exitCode !== null)
-        throw new Error('Owned desktop service exited')
+      for (const [name, service] of [
+        ['openbox', windowManager],
+        ['dunst', daemon],
+      ]) {
+        if (service.child.exitCode !== null || service.child.signalCode !== null)
+          throw new Error(name + ' exited: ' + service.stderr.slice(-4096))
+      }
       const wm = await execute('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'])
       if (!wm.stdout.includes('window id')) return false
       try {
