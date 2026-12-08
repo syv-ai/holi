@@ -398,6 +398,7 @@ export function createMdxDiagnostics(options: {
           generation: input.generation,
           entry: lease.path,
           modules: compiled.modules,
+          resources: compiled.resources,
         }
         if (Buffer.byteLength(JSON.stringify(graph), 'utf8') > MAX_MDX_ARTIFACT_GRAPH_BYTES)
           fail('MDX artifact graph exceeds its transport limit')
