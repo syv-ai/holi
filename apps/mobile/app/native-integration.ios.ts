@@ -56,6 +56,15 @@ export function checkedNativeGit<T>(operation: (error: interop.Reference<NSError
                       ? 'rejected'
                       : 'transport'
     const transaction = value.userInfo?.objectForKey('transactionPath')
+    const cancelled = value.userInfo?.objectForKey('HoliGitCancelled')
+    if (
+      cancelled === true ||
+      cancelled === 1 ||
+      (cancelled instanceof NSNumber && cancelled.boolValue)
+    )
+      throw Object.assign(new NativeGitFailure('cancelled', String(value.localizedDescription)), {
+        cancelled: true,
+      })
     throw new NativeGitFailure(code, String(value.localizedDescription), {
       nativeError: nativeErrorDetails(value),
       ...(recoveryNeeded ? { recoveryNeeded: true } : {}),
