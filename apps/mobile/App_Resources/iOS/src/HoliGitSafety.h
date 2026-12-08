@@ -53,4 +53,5 @@ NSSet<NSString *> *HNGLooseObjects(NSString *snapshot);
 BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gitFD, git_repository *repo, NSError **error);
 NSDictionary *HNGCommitMetadata(id json);
 
+BOOL HNGVerifyResultTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error);
 BOOL HNGVerifyCommitTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error);

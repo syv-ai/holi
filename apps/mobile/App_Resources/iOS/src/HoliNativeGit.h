@@ -23,6 +23,7 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 /// Read-only; absent storage/.git/transaction directory is not pending.
 /// NO with a nonnil error means unsafe/unreadable, never an all-clear.
 - (nullable NSDictionary<NSString *, id> *)retainedMergeStatus:(NSString *)root error:(NSError *_Nullable __autoreleasing *)error;
+- (nullable NSDictionary<NSString *, id> *)acknowledgeRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId resultEntries:(NSString *)resultEntries policy:(NSInteger (^)(NSString *))policy authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint error:(NSError *_Nullable __autoreleasing *)error;
 - (BOOL)abortRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint error:(NSError *_Nullable __autoreleasing *)error;
 - (BOOL)integrationRecoveryPending:(NSString *)root error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable instancetype)initWithOwner:(NSString *)owner

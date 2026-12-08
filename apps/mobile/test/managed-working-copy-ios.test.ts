@@ -101,6 +101,14 @@ let commitPending: boolean
 let retainCommitOnRecovery: boolean
 let published: string[]
 
+const mergeId = '00000000-0000-4000-8000-000000000001'
+const acknowledgment = {
+  acknowledgmentId: '00000000-0000-4000-8000-000000000002',
+  mergeId,
+  resultTreeOID: 'e'.repeat(40),
+}
+let nativeAcknowledgment: Record<string, unknown> | undefined
+
 function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
   const paths = authorize(metadata)
   const required = metadata.objectForKey('requiredPaths') as NativeArray
@@ -125,6 +133,7 @@ beforeEach(async () => {
   commitPending = false
   retainCommitOnRecovery = false
   published = []
+  nativeAcknowledgment = acknowledgment
   vi.stubGlobal('NSDictionary', NativeDictionary)
   vi.stubGlobal('NSArray', NativeArray)
   vi.stubGlobal('NSMutableArray', NativeArray)
@@ -229,6 +238,37 @@ beforeEach(async () => {
         writeFileSync(join(root, 'note.md'), 'integrated')
       }
       return dict({ outcome })
+    },
+    acknowledgeRetainedMergeIdentityMergeIdResultEntriesPolicyAuthorizeCheckpointError(
+      _root: string,
+      expectedJSON: string,
+      requested: string,
+      resultJSON: string,
+      policy: (path: string) => number,
+      authorize: Authorize,
+      _checkpoint: Checkpoint,
+      error: ErrorReference,
+    ) {
+      const expected = JSON.parse(expectedJSON) as Record<string, unknown>
+      const entries = JSON.parse(resultJSON) as Record<string, { oid: string; mode: number }>
+      const names = Object.keys(entries)
+      const result = dict({
+        oldEntries: tree([]),
+        newEntries: dict(Object.fromEntries(names.map((path) => [path, dict(entries[path])]))),
+        requiredPaths: new NativeArray(names),
+      })
+      if (
+        Object.entries(binding).some(([key, value]) => expected[key] !== value) ||
+        requested !== mergeId ||
+        !names.every((path) => policy(path) === 1) ||
+        !authorized(incoming, authorize) ||
+        !authorized(result, authorize) ||
+        !nativeAcknowledgment
+      ) {
+        error.value = nativeError('Merge acknowledgment refused')
+        return null
+      }
+      return dict(nativeAcknowledgment)
     },
     committedEntriesHistoryError() {
       const entries = incoming.objectForKey('newEntries') as NativeDictionary
@@ -429,3 +469,31 @@ it.each(['baseEntries', 'incomingEntries'])(
     expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
   },
 )
+
+it('accepts a strict native acknowledgment of a directory/file choice, separately authorizing its result', async () => {
+  incoming = plan(['shape'], ['shape/child.md'])
+  await expect(
+    copy().acknowledgeMerge(mergeId, {
+      'shape/child.md': { mode: 0o100755, oid: 'a'.repeat(40) },
+    }),
+  ).resolves.toEqual(acknowledgment)
+  await expect(
+    copy().acknowledgeMerge(mergeId, {
+      shape: { mode: 0o100644, oid: 'a'.repeat(40) },
+      'shape/child.md': { mode: 0o100755, oid: 'a'.repeat(40) },
+    }),
+  ).rejects.toBeInstanceOf(Error)
+})
+
+it.each([
+  { acknowledgmentId: new NativeNumber(1) },
+  { mergeId: acknowledgment.acknowledgmentId },
+  { resultTreeOID: `${'e'.repeat(40)}\n` },
+  { resultTreeOID: { toString: () => acknowledgment.resultTreeOID } },
+  { extra: 'unexpected' },
+])('rejects malformed or misbound Foundation acknowledgment %j', async (invalid) => {
+  nativeAcknowledgment = { ...acknowledgment, ...invalid }
+  await expect(copy().acknowledgeMerge(mergeId, {})).rejects.toMatchObject({
+    refusal: { code: 'rejected' },
+  })
+})
