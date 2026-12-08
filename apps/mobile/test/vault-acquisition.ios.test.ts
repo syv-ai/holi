@@ -76,7 +76,7 @@ vi.mock('../app/managed-working-copy.ios', () => ({
     throw new Error('unexpected native Git')
   },
 }))
-import { createNativeVaultAcquisition } from '../app/vault-acquisition.ios'
+import { createNativeVaultAcquisition } from '../app/native-vault-acquisition.ios'
 
 const roots: string[] = []
 afterEach(() => {

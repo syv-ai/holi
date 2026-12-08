@@ -1,5 +1,5 @@
 import { File, knownFolders } from '@nativescript/core'
-import { createNativeVaultAcquisition } from './vault-acquisition.ios'
+import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createVaultStorage } from './vault-storage'
