@@ -213,6 +213,60 @@ describe('isolated MDX compiler policy', () => {
     }
   })
 
+  it('rewrites Markdown and MDX media resources into approved imports', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    try {
+      const result = await compiler.inspect(
+        owner,
+        '![photo][hero]\n\n[hero]: ./photo.png\n\n<img src="./inline.png" srcSet="./wide.png 2x, ./small.png 1x" />\n<picture><source srcSet="./picture.png" /></picture>\n<audio><source src="./sound.ogg" /></audio>\n<video src="./movie.mp4" poster="./poster.png"><source src="./alternate.mp4" /></video>',
+        undefined,
+        'mdx',
+        { emitArtifact: true },
+      )
+      expect(result.diagnostics).toEqual([])
+      expect(
+        result.dependencies
+          .filter(({ binding }) => binding?.startsWith('holi:document-resource:'))
+          .map(({ specifier, kind }) => ({ specifier, kind })),
+      ).toEqual([
+        { specifier: './photo.png', kind: 'asset' },
+        { specifier: './inline.png', kind: 'asset' },
+        { specifier: './wide.png', kind: 'asset' },
+        { specifier: './small.png', kind: 'asset' },
+        { specifier: './picture.png', kind: 'asset' },
+        { specifier: './sound.ogg', kind: 'media' },
+        { specifier: './movie.mp4', kind: 'media' },
+        { specifier: './poster.png', kind: 'asset' },
+        { specifier: './alternate.mp4', kind: 'media' },
+      ])
+      expect(result.artifact).toEqual(expect.any(String))
+    } finally {
+      compiler.close()
+    }
+  })
+
+  it('rejects malformed MDX resource forms without partial dependencies or artifact', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    try {
+      const result = await compiler.inspect(
+        owner,
+        '<img {...props} src="./photo.png" />',
+        undefined,
+        'mdx',
+        { emitArtifact: true },
+      )
+      expect(result.diagnostics).not.toEqual([])
+      expect(
+        result.dependencies.filter(({ binding }) => binding?.startsWith('holi:document-resource:')),
+      ).toEqual([])
+      expect(result).not.toHaveProperty('artifact')
+    } finally {
+      compiler.close()
+    }
+  })
+
   it('rechecks owner freshness when queued work starts', async () => {
     let current = true
     let releaseAssets!: (value: Buffer) => void

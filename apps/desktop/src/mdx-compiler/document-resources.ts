@@ -70,7 +70,16 @@ export function compileDocumentResources(tree: Node, sourceOffset = 0): Resource
     }
   }
   const process = (opening: Node, context: string[]): void => {
-    const tag = opening.name?.name
+    const tagNode = opening.name
+    const tag =
+      tagNode?.type === 'JSXIdentifier'
+        ? tagNode.name
+        : tagNode?.type === 'JSXMemberExpression' &&
+            tagNode.object?.type === 'JSXIdentifier' &&
+            tagNode.object.name === '_components' &&
+            tagNode.property?.type === 'JSXIdentifier'
+          ? tagNode.property.name
+          : undefined
     if (unsupportedResourceTags.has(tag)) {
       const attrs = tag === 'object' ? new Set(['data']) : new Set(['src'])
       for (const attribute of opening.attributes ?? [])
@@ -181,7 +190,16 @@ export function compileDocumentResources(tree: Node, sourceOffset = 0): Resource
           ? node.openingElement
           : undefined
     if (opening) {
-      const tag = opening.name?.name
+      const name = opening.name
+      const tag =
+        name?.type === 'JSXIdentifier'
+          ? name.name
+          : name?.type === 'JSXMemberExpression' &&
+              name.object?.type === 'JSXIdentifier' &&
+              name.object.name === '_components' &&
+              name.property?.type === 'JSXIdentifier'
+            ? name.property.name
+            : undefined
       const context = [...ancestors, ...(typeof tag === 'string' ? [tag] : [])]
       process(opening, ancestors)
       for (const [key, value] of Object.entries(node)) {

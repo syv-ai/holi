@@ -341,7 +341,7 @@ root.__holiMdxReceive = (encoded) => {
     outputFormat: 'program',
     development: false,
     format: 'mdx',
-    jsx: request.emitArtifact ? false : true,
+    jsx: true,
     jsxImportSource: 'react',
     remarkPlugins: [
       () => (tree: MarkdownNode) => {
@@ -366,13 +366,38 @@ root.__holiMdxReceive = (encoded) => {
       },
     ],
     rehypePlugins: [],
+    recmaPlugins: [
+      () => (tree: Record<string, any>) => {
+        const edges = compileDocumentResources(tree)
+        for (const edge of edges) {
+          generatedBindings.add(edge.binding)
+          dependencies.push(edge)
+        }
+      },
+    ],
   }).then(
     (compiled) => {
       // The compiler runs in its isolated offline guest. Return generated code as
       // inert data; callers must not evaluate it in this process.
-      root.__holiMdxResult = request.emitArtifact
-        ? emittedResult(String(compiled))
-        : { id: request.id, diagnostics, dependencies }
+      if (!request.emitArtifact) {
+        root.__holiMdxResult = { id: request.id, diagnostics, dependencies }
+        return
+      }
+      const JavaScriptParser = Parser.extend(jsx())
+      const tree = JavaScriptParser.parse(String(compiled), {
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        locations: true,
+        ranges: true,
+      })
+      buildJsx(tree as unknown as Parameters<typeof buildJsx>[0], {
+        runtime: 'automatic',
+        development: false,
+        importSource: 'react',
+      })
+      root.__holiMdxResult = emittedResult(
+        toJs(tree as unknown as Parameters<typeof toJs>[0]).value,
+      )
     },
     (error: unknown) => {
       const candidate = (error ?? {}) as ParserError
