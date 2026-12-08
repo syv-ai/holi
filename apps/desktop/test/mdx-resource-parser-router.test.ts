@@ -15,7 +15,7 @@ it('requires origin consent for an empty MDX re-export and diagnoses its depende
     expect(await diagnose(1)).toMatchObject([{ line: 3 }])
     const { pending } = await mdx.externalResources(owner)
     expect(pending).toMatchObject([
-      { origin: 'https://one.example', purpose: 'mdx-dependency-diagnostics' },
+      { origin: 'https://one.example', purpose: 'mdx-external-code-preview' },
     ])
     expect(contacts).toEqual([])
 

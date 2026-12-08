@@ -635,6 +635,12 @@ jobs:
       - name: Exercise packaged mdx native navigation and relocation
         if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
         run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --navigation-only "$RUNNER_TEMP/holi-972-evidence"
+      - name: Execute the packaged consent-gated external mdx graph
+        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
+        env:
+          HOLI_MDX_SMOKE_FIXTURE_SHA: ${{ github.sha }}
+          HOLI_MDX_SMOKE_VIDEO: '1'
+        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --external-execution-only "$RUNNER_TEMP/holi-1022-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -643,6 +649,7 @@ jobs:
             ${{ runner.temp }}/holi-970-evidence/
             ${{ runner.temp }}/holi-971-evidence/
             ${{ runner.temp }}/holi-972-evidence/
+            ${{ runner.temp }}/holi-1022-evidence/
           if-no-files-found: error
 
   test:

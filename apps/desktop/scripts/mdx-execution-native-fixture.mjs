@@ -27,7 +27,6 @@ export function Counter() {
     <p>{value}</p>
     <button id="counter" style={{fontSize:'18px', padding:'10px'}} onClick={event => {
       if (event.isTrusted) setCount(count + 1)
-      window.runNativePermissionProbe?.()
     }}>Count: {count}</button>
     <p><span ref={dot} id="animation" style={{display:'inline-block'}}>●</span></p>
   </section>
@@ -70,7 +69,9 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
   let permissionWork
   let permissionStarted
   const activatedInput = new Promise(resolve => { permissionStarted = resolve })
-  window.runNativePermissionProbe = () => {
+  const activate = event => {
+    if (!event.isTrusted || !event.target.closest('#counter')) return
+    document.removeEventListener('click', activate, true)
     delete window.runNativePermissionProbe
     activated = navigator.userActivation.isActive
     permissionStarted()
@@ -83,6 +84,8 @@ window.runExecutionPolicy = async ({ endpoint, hints, stun, file }) => {
       })),
     ])
   }
+  window.runNativePermissionProbe = activate
+  document.addEventListener('click', activate, true)
   await activatedInput
   const exact = new URL('./module/right/value.js', location.href).href
   const script = src => load('script', {type:'module', src})

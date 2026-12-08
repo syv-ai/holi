@@ -1,0 +1,434 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { MDX_RESOURCE_PURPOSE } from '../../../packages/shared/src/mdx-diagnostics.ts'
+import { assertMdxNativeApprovalOrder } from './mdx-native-approval-receipt.mts'
+import { fixtureOrigins } from './mdx-native-fixture-constants.mts'
+import {
+  requireOnlyDestinations,
+  requireResponse,
+  requireRoutes,
+  requireTransport,
+} from './mdx-native-network-assertions.mjs'
+import { createMdxNativeResourceControls } from './mdx-native-resource-controls.mjs'
+import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
+
+const [raw, redirect, cdn] = fixtureOrigins
+const remote = 'fixture/isolated-mdx'
+const path = 'notes/fixture.mdx'
+const routes = ['counter', 'counter-label', 'redirect', 'cdn']
+const allow = (origin) => `Allow ${origin}`
+const retired = /MDX (?:artifact|execution|lease) unavailable|MDX context changed/i
+
+function entryUrl(sha) {
+  return `${raw}/syv-ai/holi/${sha}/apps/desktop/scripts/fixtures/mdx-external/counter.jsx`
+}
+
+export function externalExecutionSource(sha) {
+  return `import { Counter } from '${entryUrl(sha)}'\nimport './policy.js'\n\n<Counter />\n`
+}
+
+export async function runExternalExecutionNativeAcceptance(
+  page,
+  { vault, source, isolation, ui, checks, report, saveImage, saveVideo },
+) {
+  const { call, wire, rpc, refuse } = createMdxSmokeClient(page)
+  const { button, click, openResources } = createMdxNativeResourceControls(page, ui)
+  const { evaluate } = page
+  const probe = (action, input = {}) =>
+    evaluate(`window.holiSmoke.call('smoke:execution', ${JSON.stringify({ action, ...input })})`)
+  const status = () => call('status', { remote }, 'query')
+  const previewError = () =>
+    ui.waitFor(
+      () =>
+        evaluate(`Array.from(document.querySelectorAll('[data-mdx-preview] [role="alert"]')).some(
+          element => /requires consent/i.test(element.textContent))`),
+      'Preview refuses to execute without origin consent',
+    )
+  const recordGuest = (count, dark) =>
+    ui.waitFor(
+      async () => {
+        const guest = await probe('current')
+        if (
+          !guest ||
+          (await evaluate(`!!document.querySelector('[aria-label="Loading preview"]')`))
+        )
+          return null
+        const state = await probe('state', guest)
+        return state.dark === dark &&
+          state.counter === `External counter ${count} usean` &&
+          state.counterLabel === 'External counter'
+          ? guest
+          : null
+      },
+      `external counter ${count}, ${dark ? 'dark' : 'light'}, in attached native guest`,
+    )
+  const history = fixtureOrigins.map((origin) => ['approval', origin])
+  history.push(['revocation', raw])
+  const snapshots = (report.snapshots = {})
+  const captureNetwork = async (label, approvals) => {
+    const { network, resourcePushes, consentVersion } = await ui.windowStatus(page)
+    snapshots[label] = { network, resourcePushes, consentVersion }
+    assert.deepEqual(assertMdxNativeApprovalOrder(network), history.slice(0, approvals), label)
+    return network
+  }
+  const verifyFetches = (now, before, allowed, sent, label) => {
+    requireOnlyDestinations(now, before, allowed, label)
+    requireTransport(now, before, allowed)
+    requireRoutes(now, before, sent)
+    for (const route of sent)
+      requireResponse(
+        { responses: now.responses.slice(before.responses.length) },
+        route,
+        route === 'redirect'
+          ? (status) => [301, 302, 303, 307, 308].includes(status)
+          : (status) => status === 200,
+      )
+  }
+  const idleNetwork = (now, before, label) => {
+    requireOnlyDestinations(now, before, [], label)
+    assert.deepEqual(now.requests, before.requests, label)
+    assert.deepEqual(now.responses, before.responses, label)
+  }
+  const frames = []
+  const capture = (report.capture = {
+    source:
+      'current native owner capturePage, composited with native guest CDP surface screenshot when attached',
+    frames: 0,
+    encoded: false,
+    images: [],
+  })
+  let started
+  const frame = async (filename, guest = null) => {
+    await ui.settledPaint(page)
+    const placement = await probe('current')
+    assert.equal(placement?.id ?? null, guest?.id ?? null)
+    const state = guest && (await probe('state', guest))
+    const rect = await evaluate('({x:0,y:0,width:innerWidth,height:innerHeight})')
+    const { png, size, guestSha256 } = await ui.untilDeadline(
+      () => probe('capture-placement', { rect }),
+      performance.now() + 10000,
+      'native owner and guest capture',
+    )
+    assert.deepEqual(await probe('current'), placement, 'Native placement changed during capture')
+    if (guest)
+      assert.deepEqual(await probe('state', guest), state, 'Guest state changed during capture')
+    assert.equal(!!guestSha256, !!guest, 'Capture does not match the observed native surfaces')
+    capture.size ??= size
+    assert.deepEqual(size, capture.size, 'Native capture dimensions changed')
+    const image = Buffer.from(png, 'base64')
+    const time = performance.now()
+    started ??= time
+    if (saveVideo) capture.frames = frames.push({ image, timestamp: (time - started) / 1000 })
+    if (filename) {
+      await saveImage(filename, image)
+      capture.images.push({ filename, guestBounds: placement?.bounds ?? null })
+    }
+    return { image, guestSha256 }
+  }
+  const stalePlacement = async (intent) => {
+    await refuse(
+      rpc(wire('executionState', intent, 'query')),
+      'Retired execution state survived',
+      retired,
+    )
+    await refuse(
+      rpc(wire('acquireArtifact', intent, 'query')),
+      'Retired graph was readable',
+      retired,
+    )
+    await refuse(
+      rpc(wire('presentExecution', { ...intent, epoch: intent.epoch + 1, revision: 1 })),
+      'Retired graph could start a new guest',
+      retired,
+    )
+    assert.equal(await probe('current'), null)
+  }
+
+  report.source = {
+    path,
+    url: entryUrl(report.fixtureSha),
+    sha256: createHash('sha256').update(source).digest('hex'),
+  }
+  report.stage = 'legacy consent and vault trust'
+  assert.equal(isolation.ambientCookieHosts, fixtureOrigins.length)
+  assert.equal(await evaluate('window.__mdxSmoke.source()'), source)
+  assert.equal((await status()).trusted, false)
+  const baseline = await captureNetwork('beforeVaultTrust', 0)
+  requireOnlyDestinations(baseline, baseline, [], 'initial aggregate accounting')
+  assert.equal(baseline.sequence, 0, 'Main transport was active before approval')
+  assert.equal(snapshots.beforeVaultTrust.consentVersion, 1)
+  await evaluate(
+    `window.__mdxSmoke.theme('light'); window.__mdxSmoke.originalEditor = window.__mdxSmoke.editor(); true`,
+  )
+  await click('Review MDX trust')
+  await click('Approve vault')
+
+  report.stage = 'fresh approvals'
+  await openResources(allow(raw))
+  idleNetwork(
+    await captureNetwork('rawPending', 0),
+    baseline,
+    'legacy approvals cannot authorize code',
+  )
+  assert.equal(await probe('current'), null)
+  assert(
+    await evaluate(
+      `document.querySelector('[aria-label="MDX resources"]')?.textContent.includes('execute in MDX Preview')`,
+    ),
+  )
+  await frame('external-execution-consent.png')
+  await click(allow(raw))
+  await openResources(allow(redirect))
+  const rawApproved = await captureNetwork('redirectPending', 1)
+  assert.equal(snapshots.redirectPending.consentVersion, 2)
+  verifyFetches(rawApproved, baseline, [raw], routes.slice(0, 2), 'raw origin only')
+  if (saveVideo) await frame()
+  await click(allow(redirect))
+  await openResources(allow(cdn))
+  const redirectApproved = await captureNetwork('cdnPending', 2)
+  verifyFetches(
+    redirectApproved,
+    rawApproved,
+    [raw, redirect],
+    routes.slice(0, 3),
+    'no CDN before approval',
+  )
+  if (saveVideo) await frame()
+  await click(allow(cdn))
+  await ui.waitFor(
+    () => ui.cleanDiagnostics(page),
+    'all approved imports pass FileView diagnostics',
+  )
+  const approved = await captureNetwork('allApproved', 3)
+  verifyFetches(approved, redirectApproved, fixtureOrigins, routes, 'all origins approved')
+  assert(snapshots.allApproved.resourcePushes > snapshots.cdnPending.resourcePushes)
+  checks.push(
+    'legacy grants cannot authorize code; three fresh native approvals gate each DNS, TLS and HTTP route, including the query-bearing helper and verified redirect',
+  )
+
+  report.stage = 'external native input and themes'
+  if (!(await button('Preview'))) {
+    for (const type of ['keyDown', 'keyUp'])
+      await page.call('Input.dispatchKeyEvent', {
+        type,
+        key: 'Escape',
+        code: 'Escape',
+        windowsVirtualKeyCode: 27,
+      })
+  }
+  await click('Preview')
+  const first = await recordGuest(0, false)
+  const published = await evaluate('window.holiSmoke.lastPresentation()')
+  assert.deepEqual(await call('executionState', published, 'query'), { kind: 'ready' })
+  const ready = await captureNetwork('executableGraphReady', 3)
+  verifyFetches(ready, approved, fixtureOrigins, routes, 'FileView executable compilation')
+  const state = await probe('state', first)
+  assert.deepEqual(state.globals, Array(8).fill('undefined'))
+  assert(state.independentWindow)
+  report.storage = await probe('storage', first)
+  assert.equal(report.storage.origin, 'null')
+  assert.equal(report.storage.cookies, 0)
+  assert.deepEqual(Object.values(report.storage.denials), Array(10).fill('SecurityError'))
+  const beforeClick = await frame('external-execution-before-click.png', first)
+  report.nativeClick = await probe('click', first)
+  assert.deepEqual(report.nativeClick, [{ trusted: true, active: true }])
+  assert.equal((await recordGuest(1, false)).id, first.id)
+  const light = await frame('external-execution-light.png', first)
+  assert.notEqual(
+    beforeClick.guestSha256,
+    light.guestSha256,
+    'Native guest pixels did not change after the counter click',
+  )
+  await evaluate('window.__mdxSmoke.theme("dark")')
+  assert.equal((await recordGuest(1, true)).id, first.id)
+  const dark = await frame('external-execution-dark.png', first)
+  assert(!light.image.equals(dark.image), 'Light and dark native captures were identical')
+  checks.push(
+    'the native external counter receives pointer input, increments, and retains state across live theme changes in an opaque memory-only guest',
+  )
+
+  report.stage = 'offline guest policy'
+  const beforePolicy = await captureNetwork('beforeGuestPolicy', 3)
+  idleNetwork(beforePolicy, ready, 'guest interaction must not use main transport')
+  report.policy = await probe('policy', first)
+  assert.equal((await recordGuest(2, true)).id, first.id)
+  const policyDone = await captureNetwork('afterGuestPolicy', 3)
+  const controlAccepted = report.policy.controlAcceptedTcp
+  assert(Number.isSafeInteger(controlAccepted) && controlAccepted >= 2)
+  const withLocalControls = structuredClone(beforePolicy)
+  withLocalControls.destinations.unattributed.socketResources += controlAccepted
+  withLocalControls.socket += controlAccepted
+  idleNetwork(
+    policyDone,
+    withLocalControls,
+    'policy window accounts for matched loopback accepts only',
+  )
+  checks.push(
+    'external guest denies egress and privileged browser capabilities under the existing Chromium NetLog, listener and matched controls',
+  )
+
+  report.stage = 'source retention and replacement'
+  await click('Source')
+  await ui.waitFor(
+    () => probe('closed', first),
+    'Source toggle destroys and detaches the hidden guest',
+  )
+  assert(await evaluate('window.__mdxSmoke.originalEditor === window.__mdxSmoke.editor()'))
+  assert.equal(await evaluate('window.__mdxSmoke.source()'), source)
+  await ui.waitFor(() => ui.cleanDiagnostics(page), 'Source diagnostics settle before replacement')
+  await stalePlacement(published)
+  await click('Preview')
+  const guest = await recordGuest(0, true)
+  assert.notEqual(guest.id, first.id)
+  const intent = await evaluate('window.holiSmoke.lastPresentation()')
+  assert.notEqual(intent.id, published.id)
+  assert.deepEqual(await call('executionState', intent, 'query'), { kind: 'ready' })
+  const beforeRevoke = await captureNetwork('beforeRevocation', 3)
+  verifyFetches(
+    beforeRevoke,
+    policyDone,
+    fixtureOrigins,
+    routes,
+    'replacement after Source roundtrip',
+  )
+  await frame(null, guest)
+  checks.push(
+    'switching to retained Source cancels and retires the external publication; Preview creates a fresh native guest',
+  )
+
+  report.stage = 'live origin revocation'
+  const owner = await status()
+  assert(owner.trusted && owner.context)
+  const sibling = await call('acquireDiagnosticsLease', {
+    remote,
+    path: 'notes/probe.mdx',
+    context: owner.context,
+  })
+  try {
+    const { approved: grants } = await call('externalResources', sibling, 'query')
+    assert.deepEqual(grants.map(({ origin }) => origin).sort(), [...fixtureOrigins].sort())
+    assert(grants.every(({ purpose }) => purpose === MDX_RESOURCE_PURPOSE))
+    const grant = grants.find(({ origin }) => origin === raw)
+    assert.equal((await probe('current')).id, guest.id)
+    assert.deepEqual(await call('revokeExternalResource', { ...sibling, grantId: grant.id }), {
+      ok: true,
+    })
+    await ui.waitFor(
+      () => probe('closed', guest),
+      'origin revocation destroys and detaches the live guest',
+    )
+    const remaining = await call('externalResources', sibling, 'query')
+    assert.deepEqual(remaining.approved.map(({ origin }) => origin).sort(), [redirect, cdn].sort())
+  } finally {
+    await call('releaseDiagnosticsLease', sibling)
+  }
+  assert.equal((await status()).trusted, true, 'Origin revocation withdrew vault trust')
+  await stalePlacement(intent)
+  await previewError()
+  const inspected = (await ui.windowStatus(page)).inspectedSources
+  await click('Retry')
+  await ui.waitFor(
+    async () => (await ui.windowStatus(page)).inspectedSources > inspected,
+    'Retry recompiles without stale access',
+  )
+  await previewError()
+  await frame('external-execution-revoked.png')
+  await click('Source')
+  await openResources(allow(raw))
+  const blockedAgain = await captureNetwork('newConsentRequired', 4)
+  idleNetwork(
+    blockedAgain,
+    beforeRevoke,
+    'revocation and fresh consent request do not use stale traffic',
+  )
+  await frame('external-execution-consent-required-again.png')
+  checks.push(
+    'revoking only the raw origin through a second owned lease retires the live guest across leases, denies stale reads and placements, and requires fresh consent without traffic',
+  )
+
+  report.stage = 'editable Source and local recovery'
+  await click('MDX resources')
+  assert(await evaluate('window.__mdxSmoke.originalEditor === window.__mdxSmoke.editor()'))
+  await ui.findInFile(page, '<Counter />')
+  for (const type of ['keyDown', 'keyUp'])
+    await page.call('Input.dispatchKeyEvent', {
+      type,
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+      modifiers: process.platform === 'darwin' ? 4 : 2,
+    })
+  const recovery = '# Local preview recovered\n'
+  await page.call('Input.insertText', { text: recovery })
+  await ui.waitFor(
+    async () => (await readFile(join(vault, path), 'utf8')) === recovery,
+    'native Source edit saved to isolated vault',
+  )
+  assert.equal(await evaluate('window.__mdxSmoke.source()'), recovery)
+  await click('Preview')
+  const local = await ui.waitFor(async () => {
+    const guest = await probe('current')
+    if (!guest) return null
+    const state = await probe('state', guest)
+    return state.heading === 'Local preview recovered' && !state.counter && guest
+  }, 'local Preview renders after editing the retained editor')
+  assert.notEqual(local.id, guest.id)
+  await frame('external-execution-recovered.png', local)
+  if (saveVideo) {
+    await ui.delay(500)
+    await frame(null, local)
+    await saveVideo('external-execution.webm', frames)
+    capture.encoded = true
+  }
+  checks.push(
+    'trusted Source input saves the repair and local Preview recovers with no public transport',
+  )
+
+  report.stage = 'account and vault ownership'
+  const localIntent = await evaluate('window.holiSmoke.lastPresentation()')
+  const selectAccount = (id) => evaluate(`window.holiSmoke.call('smoke:select-account', ${id})`)
+  assert.deepEqual(await call('executionState', localIntent, 'query'), { kind: 'ready' })
+  assert.equal(await selectAccount(508), true)
+  await ui.waitFor(
+    () => probe('closed', local),
+    'account change destroys and detaches the recovery guest',
+  )
+  await stalePlacement(localIntent)
+  assert.equal((await status()).trusted, false)
+  assert.equal(await selectAccount(507), true)
+  const returnedOwner = await status()
+  assert(returnedOwner.trusted && returnedOwner.context)
+  const priorVault = await call('acquireDiagnosticsLease', {
+    remote,
+    path: 'notes/probe.mdx',
+    context: returnedOwner.context,
+  })
+  try {
+    const { approved: remaining } = await call('externalResources', priorVault, 'query')
+    assert.deepEqual(remaining.map(({ origin }) => origin).sort(), [redirect, cdn].sort())
+    const alternate = 'fixture/isolated-mdx-b'
+    assert((await rpc({ path: 'vaults.open', type: 'mutation', input: { remote: alternate } })).ok)
+    await refuse(
+      rpc(wire('externalResources', priorVault, 'query')),
+      'Previous vault retained a resource lease',
+      retired,
+    )
+    assert.equal((await call('status', { remote: alternate }, 'query')).trusted, false)
+  } finally {
+    await call('releaseDiagnosticsLease', priorVault)
+  }
+  checks.push(
+    'account replacement destroys the local guest, switching back preserves only unrevoked grants, and vault switching invalidates the old resource lease',
+  )
+  idleNetwork(
+    await captureNetwork('beforeQuit', 4),
+    blockedAgain,
+    'recovery and ownership switches add no transport',
+  )
+  report.rendererErrors = await evaluate('window.__mdxSmoke.errors')
+  assert.deepEqual(report.rendererErrors, [])
+  report.stage = 'graceful quit after ownership and guest retirement'
+  assert.equal(await probe('quit'), true)
+}

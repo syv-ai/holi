@@ -437,6 +437,12 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
 - (NSDictionary *)retainedMergeStatus:(NSString *)root error:(NSError **)error {
   return HGIRetainedMergeStatus(root,error);
 }
+- (NSDictionary *)acknowledgeRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId resultEntries:(NSString *)resultEntries policy:(NSInteger (^)(NSString *))policy authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
+  return HGIAcknowledgeRetainedMerge(self,root,identity,mergeId,resultEntries,policy,authorize,checkpoint,error);
+}
+- (NSDictionary *)completeRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId acknowledgmentId:(NSString *)acknowledgmentId metadata:(NSString *)metadata policy:(NSInteger (^)(NSString *))policy authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
+  return HGICompleteRetainedMerge(self,root,identity,mergeId,acknowledgmentId,metadata,policy,authorize,checkpoint,error);
+}
 - (BOOL)abortRetainedMerge:(NSString *)root identity:(NSString *)identity mergeId:(NSString *)mergeId authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIAbortRetainedMerge(self,root,identity,mergeId,authorize,checkpoint,error);
 }

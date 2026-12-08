@@ -1,4 +1,4 @@
-#import "HoliGitIntegrationJournal.h"
+#import "HoliGitCommitInternal.h"
 #import "HoliManagedIdentity.h"
 #import "HoliGitSafety.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -16,6 +16,11 @@ static const NSUInteger HGIManifestLimit = 8 * 1024 * 1024;
 static const NSUInteger HGIArtifactLimit = 16 * 1024 * 1024;
 static NSString *HGIBaseName(BOOL commit) { return commit ? @"holi-commit" : @"holi-integration"; }
 static NSString *HGIProofName(BOOL commit) { return commit ? @"holi-commit-reclaim.json" : @"holi-integration-reclaim.json"; }
+BOOL HGIIsPrivateJournalName(NSString *name) {
+  NSString *folded = name.lowercaseString;
+  return [folded isEqual:HGIBaseName(NO)] || [folded isEqual:HGIBaseName(YES)] ||
+         [folded isEqual:HGIProofName(NO)] || [folded isEqual:HGIProofName(YES)];
+}
 
 static BOOL HGIFail(NSError **error, int code, NSString *message) {
   if (error)
@@ -475,6 +480,10 @@ static BOOL HGIReserved(NSString *name) {
         !HNGParseUnsigned(identity[@"type"], S_IFMT, NULL))
       return HGIFail(error, EINVAL, @"Missing immutable journal owner");
   }
+  id coordinator = m[@"progress"][@"coordinator"];
+  if (!_commit && [coordinator isKindOfClass:NSDictionary.class] && [coordinator[@"phase"] isEqual:@"completing"] &&
+      !HGCValidateRetainedCommit(m))
+    return HGIFail(error, EINVAL, @"Invalid prospective retained completion");
   return YES;
 }
 - (BOOL)loadManifest:(NSError **)error {
@@ -785,6 +794,7 @@ static BOOL HGIReserved(NSString *name) {
   owned[@"lease"] = owners[@"lease"];
   for (NSDictionary *artifact in state[@"artifacts"]) {
     unsigned long long device, inode;
+    if ([state[@"artifactProgress"][artifact[@"name"]] isEqual:@"cleaned"]) continue;
     if (!HNGParseUnsigned(artifact[@"dev"], ULLONG_MAX, &device) ||
         !HNGParseUnsigned(artifact[@"ino"], ULLONG_MAX, &inode))
       return HGIFail(error, EINVAL, @"Invalid artifact ownership");
@@ -1064,7 +1074,30 @@ static BOOL HGIReserved(NSString *name) {
   }
   return data;
 }
+- (BOOL)replaceProgress:(NSDictionary *)progress forgettingCleanedArtifactsWithPrefix:(NSString *)prefix error:(NSError **)error {
+  if (_commit || ![prefix hasPrefix:@"completion-"] || ![self readState:error]) return NO;
+  NSMutableDictionary *m = [_manifest mutableCopy], *phases = [m[@"artifactProgress"] mutableCopy],
+    *cleanup = [m[@"artifactCleanup"] mutableCopy];
+  NSMutableArray *kept = [NSMutableArray array];
+  for (NSDictionary *record in m[@"artifacts"]) {
+    NSString *name = record[@"name"];
+    if (![name hasPrefix:prefix]) { [kept addObject:record]; continue; }
+    struct stat st;
+    if (![phases[name] isEqual:@"cleaned"] || fstatat(_directoryFD,name.fileSystemRepresentation,&st,AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
+      return HGIFail(error,EPERM,@"Unretired completion evidence retained");
+    [phases removeObjectForKey:name];
+    [cleanup removeObjectForKey:name];
+  }
+  m[@"artifacts"] = kept;
+  m[@"artifactProgress"] = phases;
+  m[@"artifactCleanup"] = cleanup;
+  m[@"progress"] = progress;
+  return [self publish:m error:error];
+}
 - (BOOL)cleanupRecordedArtifacts:(NSError **)error {
+  return [self cleanupRecordedArtifactsWithPrefix:nil error:error];
+}
+- (BOOL)cleanupRecordedArtifactsWithPrefix:(NSString *)prefix error:(NSError **)error {
   if (![self readState:error])
     return NO;
   // Keep immutable owner records after unlink. Only the per-artifact phase
@@ -1072,6 +1105,7 @@ static BOOL HGIReserved(NSString *name) {
   NSArray *records = [_manifest[@"artifacts"] copy];
   for (NSDictionary *record in records) {
     NSString *name = record[@"name"], *phase = _manifest[@"artifactProgress"][name];
+    if (prefix && ![name hasPrefix:prefix]) continue;
     struct stat st;
     BOOL exists =
         fstatat(_directoryFD, name.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) == 0;

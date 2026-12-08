@@ -43,16 +43,19 @@ of tree paths is not a tree when one side replaces a directory with a file.
 
 Version-2 retained-conflict transactions persist commit identities,
 base/ours/theirs path/blob/mode stages, the real conflicted index, clean merge
-entries, premerge index bytes and witnessed preimages. The coordinator publishes
-an ours-based unresolved layout and the conflicted index without advancing HEAD,
+entries, premerge index bytes, original tracked-file permissions and witnessed
+preimages. The coordinator publishes an ours-based unresolved layout and the
+conflicted index without advancing HEAD,
 then releases its Git locks. A settled retained merge is semantic state, not
 pending crash recovery: storage remains usable and cold recovery never republishes
 its working files. Native tree preparation and ordinary commits remain held even
 if an external writer clears the conflict stages.
 
 Working-copy status includes nullable merge metadata (`id`, `headOID`,
-`incomingOID`, `baseOID`). Managed `abortMerge(id)` is offline, serialized and
-identity-checked, including its no-active idempotent result. Before inverse
+`incomingOID`, `baseOID`). Its retained path fence refuses aliases without reading
+working bytes; ordinary edits and deletions remain visible. Managed `abortMerge(id)`
+is offline, serialized and identity-checked, including its no-active idempotent
+result. Before inverse
 publication it checks working images, inode ownership, structural overlap,
 guarded metadata and foreign locks. It restores exact premerge index bytes when
 unchanged, or inverses only merge-owned entries while preserving unrelated newer
@@ -60,9 +63,26 @@ staging. Overlapping newer working or staged changes refuse without turning a
 settled merge into pending recovery. Inverse files use the same witnessed
 publisher with separate progress, and interrupted destructive aborts replay from
 the existing journal. Only owned artifacts, locks and empty created directories
-are retired. Version-1 completed integration recovery remains separate. Completion
-and resolution acknowledgment are not implemented. See
-[the retained lifecycle decision](adr/0002-retained-mobile-merge-lifecycle.md).
+are retired. Version-1 completed integration recovery remains separate.
+
+`acknowledgeMerge(id, resultEntries)` verifies a complete path/blob/mode inventory
+against the working files and durably publishes its conflict-free index without
+changing HEAD or those files. Consent is bound to the exact retained merge and
+result; clearing stages or markers alone is not consent. An exact repeat returns
+the existing receipt only if the live result and index still match. A fresh
+complete declaration can replace settled consent through the same witnessed
+index publication, invalidating the old receipt without changing premerge
+evidence or overwriting newer staging. The acknowledged state stays settled,
+preserves ordinary commit holds and remains safely abortable.
+`completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and uses
+`HoliGitCommit` to publish an offline commit with ordered parents [ours, theirs].
+Completion progress belongs to the same retained journal, not a competing commit
+transaction. Before-ref recovery abandons only completion preparation, retaining
+the resolution for retry or abort. After-ref recovery finishes the recorded
+commit, index and reflogs without recapturing working content. Owned evidence is
+retired only after durable publication and cleanup. See the
+[retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
+[acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
 ## 2. Build only what Claude Code does not do
 
@@ -380,7 +400,10 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
 - **An html file's page** runs its scripts in the same opaque sandbox, on core's `holi-page://`,
   which sends no CORS header either; see [editor](features/editor.md).
 - **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a sandbox
-  and takes its diagnostics and generated module text as data. `mdx-execution` alone runs a
+  and takes its diagnostics and generated module text as data. Resource consent is scoped to the
+  exact vault, GitHub remote, signed-in account and origin. Its purpose now names executable
+  external modules; version-1 diagnostics-data grants are ignored, never upgraded, and require
+  fresh approval. Approved external ESM modules may be fetched into the inert compiled graph; their canonical URLs remain module identities and are published only after the complete graph passes policy and ownership checks. `mdx-execution` runs a
   current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
   preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher
   from memory, uses a hashed import map with importer-scoped mappings, and attaches the view only

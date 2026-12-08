@@ -1,5 +1,11 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import '../src/mdx-compiler/guest'
+
+const compilerGuest = globalThis as typeof globalThis & {
+  __holiMdxReceive(encoded: string): void
+  __holiMdxTakeResult(): unknown
+}
 
 const state = vi.hoisted(() => ({
   sessions: [] as FakeSession[],
@@ -39,19 +45,14 @@ class FakeGuest extends EventEmitter {
           id: string
           source: string
         }
-        this.result = { id: payload.id, diagnostics: [], dependencies: [] }
         this.receivedSource = true
         this.source = payload.source
+        compilerGuest.__holiMdxReceive(encoded)
       }
-      if (script === 'window.__holiMdxTakeResult()') {
-        const result = this.result
-        this.result = null
-        return result
-      }
+      if (script === 'window.__holiMdxTakeResult()') return compilerGuest.__holiMdxTakeResult()
       return undefined
     }),
   })
-  result: unknown = null
   receivedSource = false
   source = ''
   destroyed = false
@@ -120,6 +121,27 @@ beforeEach(() => {
 })
 
 describe('isolated MDX compiler policy', () => {
+  it('returns both bundled React dependencies without emitting an artifact for diagnostics', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    const source = [
+      "import { Fragment } from 'react'",
+      "import { jsx } from 'react/jsx-runtime'",
+      "export default jsx(Fragment, { children: 'Ready' })",
+    ].join('\n')
+    try {
+      const inspection = await compiler.inspect(owner, source, undefined, 'js')
+      expect(inspection.diagnostics).toEqual([])
+      expect(inspection.dependencies.map(({ specifier }) => specifier)).toEqual([
+        'react',
+        'react/jsx-runtime',
+      ])
+      expect(inspection).not.toHaveProperty('artifact')
+    } finally {
+      compiler.close()
+    }
+  })
+
   it('rechecks owner freshness when queued work starts', async () => {
     let current = true
     let releaseAssets!: (value: Buffer) => void

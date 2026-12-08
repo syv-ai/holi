@@ -15,7 +15,6 @@ export interface MdxArtifactGraph {
 export interface MdxArtifactModule {
   path: string
   code: string
-  /** Original module specifier to canonical vault path or explicit React runtime reference. */
   imports: Record<string, { path: string } | { runtime: 'react' | 'react/jsx-runtime' }>
 }
 
@@ -61,7 +60,7 @@ export const MAX_MDX_INSPECTION_DEPENDENCIES = 64
 export const MAX_MDX_INSPECTION_DIAGNOSTICS = 32
 export const MAX_MDX_DIAGNOSTIC_MESSAGE_LENGTH = 512
 
-export const MDX_RESOURCE_PURPOSE = 'mdx-dependency-diagnostics'
+export const MDX_RESOURCE_PURPOSE = 'mdx-external-code-preview'
 
 export interface MdxExternalResourceRequest {
   id: string

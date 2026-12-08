@@ -190,6 +190,11 @@ static BOOL HNGTreeVerifyPlan(git_repository *repo, const git_oid *oid, NSString
   git_tree_free(tree);
   return ok ? YES : HNGTreeFail(error, @"Prepared tree differs from captured bytes and modes");
 }
+BOOL HNGVerifyResultTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error) {
+  git_oid oid;
+  NSMutableSet *seen = [NSMutableSet set];
+  return !git_oid_fromstr(&oid,oidText.UTF8String) && HNGTreeVerifyPlan(repo,&oid,@"",entries,seen,0,error) && seen.count == entries.count;
+}
 BOOL HNGVerifyCommitTree(git_repository *repo, NSString *oidText, NSDictionary *entries, NSError **error) {
   git_oid oid;
   git_commit *commit = NULL;

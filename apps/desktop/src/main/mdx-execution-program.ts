@@ -20,8 +20,14 @@ export function createMdxExecutionProgram(
   const documentUrl = `${root}index.html`
   const runtimeUrl = `${root}runtime.js`
   const launcherUrl = `${root}launch.js`
-  const moduleUrl = (path: string) =>
-    `${root}module/${path.split('/').map(encodeURIComponent).join('/')}`
+  const moduleUrl = (path: string) => {
+    const external = path.startsWith('https://')
+    const queryStart = external ? path.indexOf('?') : -1
+    const modulePath = queryStart === -1 ? path : path.slice(0, queryStart)
+    const query = queryStart === -1 ? '' : encodeURIComponent(path.slice(queryStart))
+    const encodedPath = modulePath.split('/').map(encodeURIComponent).join('/')
+    return `${root}${external ? 'external' : 'module'}/${encodedPath}${query}`
+  }
   const resources = new Map<string, { bytes: Buffer; mime: string }>()
   const scopes: Record<string, Record<string, string>> = {}
   for (const module of graph.modules) {

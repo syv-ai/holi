@@ -1,3 +1,9 @@
+import {
+  requireOnlyDestinations,
+  requireTransport,
+  requireRoutes,
+  requireResponse,
+} from './mdx-native-network-assertions.mjs'
 import { createMdxNativeResourceControls } from './mdx-native-resource-controls.mjs'
 import { assertMdxNativeApprovalOrder } from './mdx-native-approval-receipt.mts'
 import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
@@ -72,25 +78,6 @@ export async function runExternalNativeAcceptance(
     )
     requireOnlyDestinations(after, before, [], label)
   }
-  const requireRoutes = (snapshot, start, allowed) => {
-    const sent = snapshot.requests.slice(start.requests.length)
-    assert(
-      sent.every(({ route, get, credentials }) => allowed.includes(route) && get && !credentials),
-      'An unapproved route or credential-bearing/non-GET request reached Node HTTPS',
-    )
-    assert.deepEqual(
-      [...new Set(sent.map(({ route }) => route))].sort(),
-      [...allowed].sort(),
-      'Expected production HTTPS requests were not observed',
-    )
-  }
-  const requireResponse = (snapshot, route, test) => {
-    assert(
-      snapshot.responses.some((entry) => entry.route === route && test(entry.status)),
-      `No expected public HTTPS response for ${route}`,
-    )
-  }
-
   let finished = false
   try {
     external.stage = 'pre-consent and denial'
@@ -432,58 +419,6 @@ export async function runExternalNativeAcceptance(
     'every observed Node DNS, TLS and HTTP contact followed durable approval for its own origin in the main-process sequence',
   )
   external.stage = 'complete'
-}
-
-function requireOnlyDestinations(current, baseline, allowed, label) {
-  const destinations = [...fixtureOrigins, 'unexpected', 'unattributed']
-  for (const destination of destinations) {
-    assert(current.destinations?.[destination], `${label}: destination observation unavailable`)
-    if (!allowed.includes(destination)) {
-      assert.deepEqual(
-        current.destinations[destination],
-        baseline.destinations[destination],
-        `${label}: unexpected Node network activity for ${destination}`,
-      )
-    }
-  }
-  for (const [field, total] of [
-    ['dnsResources', current.dns],
-    ['socketResources', current.socket],
-    ['httpStarted', current.requests.length],
-  ]) {
-    assert.equal(
-      destinations.reduce((sum, origin) => sum + current.destinations[origin][field], 0),
-      total,
-      `${label}: ${field} observations do not account for the aggregate`,
-    )
-  }
-}
-
-function requireTransport(current, baseline, origins) {
-  for (const origin of origins) {
-    for (const field of [
-      'resolve4',
-      'resolve6',
-      'dnsResources',
-      'socketResources',
-      'tls',
-      'verifiedPeer',
-      'httpCreated',
-      'httpStarted',
-    ]) {
-      assert(
-        current.destinations[origin]?.[field] > baseline.destinations[origin]?.[field],
-        `Actual ${field} observation unavailable for ${origin}`,
-      )
-    }
-    const now = current.destinations[origin]
-    const before = baseline.destinations[origin]
-    assert.equal(
-      now.verifiedPeer - before.verifiedPeer,
-      now.tls - before.tls,
-      `Not all TLS connections for ${origin} had a verified matching peer`,
-    )
-  }
 }
 
 /** Runs only after the original five-event consent receipt has been finalized. */
