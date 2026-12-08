@@ -155,6 +155,15 @@ describe('isolated MDX compiler policy', () => {
         }),
       )
 
+      const nested = await compiler.inspect(owner, '![cover](assets/cover.png)')
+      expect(nested.dependencies).toContainEqual(
+        expect.objectContaining({
+          specifier: 'assets/cover.png',
+          binding: 'holi:document-resource:0',
+          kind: 'asset',
+        }),
+      )
+
       const jsx = await compiler.inspect(
         owner,
         'export default () => <audio src="sound.wav" />',
