@@ -219,8 +219,8 @@ export const agentMain: MainPlugin = {
               return
             if (!ctx.activationSignal.aborted)
               ctx.emit(ctx.remote, 'history', [...backgroundPast, ...ownPast])
-          })(),
-        ).catch((error: unknown) => console.error('[agent] history:', error))
+          })().catch((error: unknown) => console.error('[agent] history:', error)),
+        )
       }
       const pushSessions = (): void => {
         if (ctx.activationSignal.aborted) return
