@@ -87,7 +87,6 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
         if (remoteAtStart === null) continue
         const token = store.get(generationsAtom).get(remoteAtStart) ?? 0
         const request = requestToken
-        store.set(unreadErrorAtom, null)
         try {
           const value = (await trpc.files.unread.query({ remote: remoteAtStart })) as UnreadResponse
           if (
@@ -97,9 +96,13 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             (store.get(generationsAtom).get(remoteAtStart) ?? 0) === token
           ) {
             store.set(putAtom, remoteAtStart, value)
+            store.set(
+              unreadErrorAtom,
+              value.histories.some((entry) => !entry.complete)
+                ? 'Some change history is unavailable.'
+                : null,
+            )
             store.set(unreadLoadingAtom, false)
-            if (value.histories.some((entry) => !entry.complete))
-              store.set(unreadErrorAtom, 'Some change history is unavailable.')
           }
         } catch (error) {
           if (!stopped && request === requestToken && store.get(activeRemoteAtom) === remoteAtStart)
@@ -113,7 +116,12 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
       running = false
     })()
   }
-  const offRemote = store.sub(activeRemoteAtom, refresh)
+  const retire = () => {
+    store.set(unreadLoadingAtom, true)
+    store.set(unreadErrorAtom, null)
+    refresh()
+  }
+  const offRemote = store.sub(activeRemoteAtom, retire)
   const offSignal = store.sub(refreshSignalAtom, refresh)
   const offSnapshot = window.holi.vault.onSnapshot(({ remote }) => {
     if (store.get(activeRemoteAtom) === remote) refresh()
@@ -123,9 +131,9 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
   })
   const offRevision = store.sub(activeRemoteRevisionValueAtom, refresh)
   const offHistory = store.sub(historyEpochsAtom, refresh)
-  const offSubscription = store.sub(subscriptionEpochAtom, refresh)
-  const offSession = store.sub(sessionAtom, refresh)
-  refresh()
+  const offSubscription = store.sub(subscriptionEpochAtom, retire)
+  const offSession = store.sub(sessionAtom, retire)
+  retire()
   return () => {
     stopped = true
     offRemote()
