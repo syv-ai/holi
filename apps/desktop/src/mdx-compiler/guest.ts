@@ -177,7 +177,7 @@ root.__holiMdxReceive = (encoded) => {
         diagnostics.push({ message: 'Module specifier exceeds the length limit.', ...position })
       } else if (
         /^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(source.value) ||
-        (request.emitArtifact && ['react', 'react/jsx-runtime'].includes(source.value))
+        ['react', 'react/jsx-runtime'].includes(source.value)
       ) {
         // Keep one extra edge so main rejects an over-limit graph rather than using a partial one.
         if (dependencies.length <= MAX_MDX_INSPECTION_DEPENDENCIES)

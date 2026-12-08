@@ -15,7 +15,11 @@ import {
   typeInto,
   write,
 } from '@/test/file-view-fixture'
-import { MDX_RESOURCE_EVENTS, type MdxExternalResourceState } from '@holi/shared'
+import {
+  MDX_RESOURCE_EVENTS,
+  MDX_RESOURCE_PURPOSE,
+  type MdxExternalResourceState,
+} from '@holi/shared'
 import { Provider } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
@@ -94,7 +98,7 @@ function setupMdxResources({
   const grantIdFor = (lease: string, origin: string) => `${lease}-grant-${origin}`
   const snapshot = ({ lease }: { lease: string }): MdxExternalResourceState => {
     const request = requests.get(lease)
-    const purpose = 'mdx-dependency-diagnostics' as const
+    const purpose = MDX_RESOURCE_PURPOSE
     return {
       generation: compiledGeneration.get(lease) ?? 0,
       pending: request ? [{ ...request, purpose }] : [],
@@ -187,9 +191,8 @@ test('MDX resource decisions are explicit and committed changes refresh both ope
   )
   let panel = await openResources(left.container)
   expect(await panel.findByRole('button', resourceButton('Allow'))).toBeEnabled()
-  expect(panel.getByText(/exact HTTPS origin.*module data/)).toHaveTextContent(
-    /vault.*signed-in account/,
-  )
+  expect(panel.getByText(/approval is for external modules to execute/i)).toBeInTheDocument()
+  expect(panel.getByText(/guest networking remains disabled/i)).toBeInTheDocument()
   expect(panel.queryByRole('button', resourceButton('Revoke'))).not.toBeInTheDocument()
 
   await userEvent.click(panel.getByRole('button', resourceButton('Deny')))

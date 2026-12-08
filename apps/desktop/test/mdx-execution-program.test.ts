@@ -138,6 +138,39 @@ describe('MDX execution program', () => {
     )
   })
 
+  it('links distinct external module bytes even when a query contains URL path segments', () => {
+    const sources = [
+      ['https://cdn.example/pkg.js?data=/../other.js', 'export default 1'],
+      ['https://cdn.example/other.js', 'export default 2'],
+      ['https://cdn.example/pkg.js?data=another', 'export default 3'],
+    ] as const
+    const result = createMdxExecutionProgram(
+      {
+        ...graph,
+        entry: 'main.mjs',
+        modules: [
+          {
+            path: 'main.mjs',
+            code: sources.map(([url]) => `import ${JSON.stringify(url)}`).join('\n'),
+            imports: Object.fromEntries(sources.map(([path]) => [path, { path }])),
+          },
+          ...sources.map(([path, code]) => ({ path, code, imports: {} })),
+        ],
+      },
+      Buffer.alloc(0),
+    )
+    const entryUrl = `${root}module/main.mjs`
+    const map = JSON.parse(importMapSource(result.bootstrap))
+    const requestUrls = sources.map(
+      ([specifier]) =>
+        new URL(map.scopes[entryUrl][new URL(specifier).href], result.documentUrl).href,
+    )
+    expect(requestUrls.map((url) => result.resources.get(url)?.bytes.toString())).toEqual(
+      sources.map(([, code]) => code),
+    )
+    expect(new Set(requestUrls).size).toBe(sources.length)
+  })
+
   it('rejects conflicting imports that would share one browser resolution key', () => {
     const entry = 'main.mjs'
     expect(() =>

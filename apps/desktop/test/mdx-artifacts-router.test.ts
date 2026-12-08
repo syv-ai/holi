@@ -71,34 +71,93 @@ it('returns a complete inert browser ESM graph with local and host-runtime impor
   const ordinary = await rig.mdx.compile({
     ...published,
     generation: 3,
-    source: "import React from 'react'\n\n# Ordinary inspection policy",
+    source:
+      "import { Fragment } from 'react'\nimport { jsx } from 'react/jsx-runtime'\n\n{jsx(Fragment, { children: 'Ready' })}",
   })
-  expect(ordinary.length).toBeGreaterThan(0)
+  expect(ordinary).toEqual([])
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 
-it('does not fetch executable external imports or offer executable consent, even with a saved data grant', async () => {
+it('publishes a complete graph with redirect and transitive external module identities', async () => {
   const rig = await resourceRig()
   const owner = await rig.acquire()
-  const url = 'https://one.example/module.js'
-  const source = `import '${url}'\n`
-  rig.routes.set(url, { text: 'export const value = 1' })
+  const root = 'https://one.example/root.js?entry=one'
+  const redirected = 'https://two.example/root.js?entry=one'
+  const child = 'https://three.example/child.js?variant=a'
+  const childOther = 'https://three.example/child.js?variant=b'
+  const source = `import { value } from '${root}'\nexport { value }\n`
+  rig.routes.set(root, { redirect: redirected })
+  rig.routes.set(redirected, {
+    text: `import { child } from '${child}'\nimport { child as other } from '${childOther}'\nexport const value = child + other`,
+  })
+  rig.routes.set(child, { text: 'export const child = 20' })
+  rig.routes.set(childOther, { text: 'export const child = 22' })
+  await rig.mdx.compile({ ...owner, generation: 1, source })
+  expect(rig.contacts).toEqual([])
+  for (let count = 0; count < 3; count++) {
+    const pending = (await rig.mdx.externalResources(owner)).pending
+    expect(pending.length).toBeGreaterThan(0)
+    await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+    const result = await rig.mdx.compileModules({ ...owner, generation: count + 2, source })
+    if (count < 2) expect(result.artifact).toBeUndefined()
+  }
+  const result = await rig.mdx.compileModules({ ...owner, generation: 5, source })
+  expect(result.diagnostics).toEqual([])
+  expect(result.artifact).toBeDefined()
+  const graph = await rig.mdx.acquireArtifact({ ...owner, ...result.artifact! })
+  expect(graph.modules.map(({ path }) => path).sort()).toEqual(
+    [redirected, child, childOther, 'page.mdx'].sort(),
+  )
+  expect(graph.modules.find(({ path }) => path === 'page.mdx')!.imports[root]).toEqual({
+    path: redirected,
+  })
+  const redirectedModule = graph.modules.find(({ path }) => path === redirected)!
+  expect(redirectedModule.imports[child]).toEqual({ path: child })
+  expect(redirectedModule.imports[childOther]).toEqual({ path: childOther })
+})
+
+it('supports bundled React imports in Source and Preview for approved external ESM', async () => {
+  const rig = await resourceRig()
+  const owner = await rig.acquire()
+  const url = 'https://one.example/module.js?variant=one'
+  const source = `import { value } from '${url}'\nexport { value }\n`
+  rig.routes.set(url, {
+    text: [
+      "import { Fragment } from 'react'",
+      "import { jsx } from 'react/jsx-runtime'",
+      "export const value = jsx(Fragment, { children: 'Ready' })",
+    ].join('\n'),
+  })
   await rig.mdx.compile({ ...owner, generation: 1, source })
   const pending = (await rig.mdx.externalResources(owner)).pending
   expect(pending).toHaveLength(1)
-  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
-  expect((await rig.mdx.externalResources(owner)).approved).toHaveLength(1)
-  const result = await rig.mdx.compileModules({ ...owner, generation: 2, source })
-  expect(result.diagnostics.length).toBeGreaterThan(0)
-  expect(result.artifact).toBeUndefined()
   expect(rig.contacts).toEqual([])
+  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+  const result = await rig.mdx.compileModules({ ...owner, generation: 2, source })
+  expect(result.diagnostics).toEqual([])
+  expect(result.artifact).toBeDefined()
+  const graph = await rig.mdx.acquireArtifact({ ...owner, ...result.artifact! })
+  expect(graph.modules.map(({ path }) => path).sort()).toEqual([
+    'https://one.example/module.js?variant=one',
+    'page.mdx',
+  ])
+  expect(graph.modules.find(({ path }) => path === 'page.mdx')!.imports[url]).toEqual({
+    path: url,
+  })
+  expect(graph.modules.find(({ path }) => path === url)!.imports).toEqual({
+    react: { runtime: 'react' },
+    'react/jsx-runtime': { runtime: 'react/jsx-runtime' },
+  })
+  await expect(rig.mdx.compile({ ...owner, generation: 3, source })).resolves.toEqual([])
+  expect(new Set(rig.contacts)).toEqual(new Set([url]))
   expect((await rig.mdx.externalResources(owner)).pending).toEqual([])
 })
 
 it.each([
   'missing',
   'unsupported',
-  'bare package',
+  'node built-in',
+  'unbundled react subpath',
   'dynamic import',
   'commonjs',
   'protected',
@@ -114,7 +173,8 @@ it.each([
   const marker = 'PRIVATE_ARTIFACT_INPUT_MUST_NOT_APPEAR_IN_DIAGNOSTICS'
   let source = "import './missing.js'\n"
   if (kind === 'unsupported') source = "import './data.json'\n"
-  if (kind === 'bare package') source = "import 'node:fs'\n"
+  if (kind === 'node built-in') source = "import 'node:fs'\n"
+  if (kind === 'unbundled react subpath') source = "import 'react/jsx-dev-runtime'\n"
   if (kind === 'dynamic import') source = "{import('./part.js')}\n"
   if (kind === 'commonjs') source = "{require('./part.js')}\n"
   if (kind === 'protected') {
@@ -248,6 +308,24 @@ it.each([
     await rig.caller.vaults.open({ remote: 'syv-ai/other' })
     await rig.caller.vaults.open({ remote: REMOTE })
   }
+  await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
+})
+
+it('retires an externally-backed publication immediately after consent is revoked', async () => {
+  const rig = await resourceRig()
+  const owner = await rig.acquire()
+  const url = 'https://one.example/module.js?variant=one'
+  const source = `import { value } from '${url}'\nexport { value }\n`
+  rig.routes.set(url, { text: 'export const value = 1' })
+  await rig.mdx.compile({ ...owner, generation: 1, source })
+  const pending = (await rig.mdx.externalResources(owner)).pending
+  await rig.mdx.approveExternalResource({ ...owner, requestId: pending[0]!.id })
+  const result = await rig.mdx.compileModules({ ...owner, generation: 2, source })
+  expect(result.artifact).toBeDefined()
+  const published = { ...owner, ...result.artifact! }
+  expect(await rig.mdx.acquireArtifact(published)).toBeDefined()
+  const approval = (await rig.mdx.externalResources(owner)).approved[0]!
+  await rig.mdx.revokeExternalResource({ ...owner, grantId: approval.id })
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 

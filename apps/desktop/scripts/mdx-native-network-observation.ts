@@ -23,6 +23,8 @@ const eventLimit = 2048
 type Route =
   | 'entry'
   | 'relative'
+  | 'counter'
+  | 'counter-label'
   | 'redirect'
   | 'cdn'
   | 'stream'
@@ -88,6 +90,8 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
       case rawOrigin:
         if (request.path === `${fixturePath}/entry.js`) return 'entry'
         if (request.path === `${fixturePath}/relative.js`) return 'relative'
+        if (request.path === `${fixturePath}/counter.jsx`) return 'counter'
+        if (request.path === `${fixturePath}/counter-label.js?copy=one`) return 'counter-label'
         if (nestedRoutes.has(request.path)) return nestedRoutes.get(request.path)!
         break
       case redirectOrigin:
