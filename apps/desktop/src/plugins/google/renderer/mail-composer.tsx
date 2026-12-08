@@ -214,6 +214,7 @@ export function MailComposer({
   useLayoutEffect(() => {
     const section = sectionRef.current
     const origin = originRef.current
+    if (intent.kind !== 'new') section?.scrollIntoView({ block: 'start' })
     if (draftId === undefined && intent.kind === 'new') {
       section?.querySelector<HTMLElement>('[aria-label="To"]')?.focus()
     }
