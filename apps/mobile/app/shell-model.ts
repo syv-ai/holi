@@ -123,7 +123,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     try {
       const opened = await deps.openUrl(uri)
       if (!opened) throw new Error()
-      if (request === generation) state = { ...state, authError: undefined }
+      if (request === generation) {
+        state = { ...state, authError: undefined }
+        emit()
+      }
     } catch {
       if (request !== generation || disposed) return
       state = {

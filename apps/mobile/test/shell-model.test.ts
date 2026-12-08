@@ -190,6 +190,7 @@ describe('mobile shell model', () => {
 
   it('never opens an unsafe returned verification URL and retains the code on opener failure', async () => {
     const opened: string[] = []
+    let browserCanOpen = false
     let calls = 0
     const { shell } = shellFor(
       memoryStore(),
@@ -252,7 +253,7 @@ describe('mobile shell model', () => {
       },
       openUrl: async (url: string) => {
         opened.push(url)
-        return false
+        return browserCanOpen
       },
     })
     const retrying = retry.shell.signIn()
@@ -262,6 +263,9 @@ describe('mobile shell model', () => {
       code: 'ABCD-EFGH',
       authError: expect.any(String),
     })
+    browserCanOpen = true
+    await retry.shell.openVerification()
+    expect(retry.publish.mock.lastCall?.[0].authError).toBeUndefined()
     retry.shell.cancel()
     await retrying
   })
