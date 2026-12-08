@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MDX_RESOURCE_PURPOSE } from '../../../packages/shared/src/mdx-diagnostics.ts'
 import { assertMdxNativeApprovalOrder } from './mdx-native-approval-receipt.mts'
@@ -63,24 +63,45 @@ export async function runExternalExecutionNativeAcceptance(
     )
     assert.equal(await probe('current'), null)
   }
-  const recordGuest = (count, dark) =>
-    ui.waitFor(
-      async () => {
-        const guest = await probe('current')
-        if (
-          !guest ||
-          (await evaluate(`!!document.querySelector('[aria-label="Loading preview"]')`))
-        )
-          return null
-        const state = await probe('state', guest)
-        return state.dark === dark &&
-          state.counter === `External counter ${count} usean` &&
-          state.counterLabel === 'External counter'
-          ? guest
-          : null
-      },
-      `external counter ${count}, ${dark ? 'dark' : 'light'}, in attached native guest`,
-    )
+  const recordGuest = async (count, dark, mount) => {
+    try {
+      return await ui.waitFor(
+        async () => {
+          try {
+            if (mount) {
+              const result = await rpc(wire('executionState', mount.presentation, 'query'))
+              mount.last.executionState = result.ok ? result.data : { refused: result.message }
+            }
+            const guest = await probe('current')
+            if (mount) mount.last.guest = guest
+            if (!guest && !mount) return null
+            const loading = await evaluate(
+              `!!document.querySelector('[aria-label="Loading preview"]')`,
+            )
+            if (mount) mount.last.fileViewLoading = loading
+            if (!guest || (loading && !mount)) return null
+            const state = await probe('state', guest)
+            if (mount) mount.last.guestState = state
+            return !loading &&
+              state.dark === dark &&
+              state.counter === `External counter ${count} usean` &&
+              state.counterLabel === 'External counter'
+              ? guest
+              : null
+          } catch (error) {
+            if (mount) mount.last.probeError = String(error)
+            throw error
+          }
+        },
+        `external counter ${count}, ${dark ? 'dark' : 'light'}, in attached native guest`,
+      )
+    } catch (error) {
+      if (!mount) throw error
+      throw new Error(`${mount.phase}: ${error.message}; observed=${JSON.stringify(mount.last)}`, {
+        cause: error,
+      })
+    }
+  }
   const history = fixtureOrigins.map((origin) => ['approval', origin])
   history.push(['revocation', revokedOrigin])
   if (css) history.push(['approval', revokedOrigin])
@@ -505,12 +526,13 @@ export async function runExternalExecutionNativeAcceptance(
   const alternate = 'fixture/isolated-mdx-b'
   const openVault = async (remote) =>
     assert((await rpc({ path: 'vaults.open', type: 'mutation', input: { remote } })).ok)
+  const ownershipPath = 'notes/probe.mdx'
   const acquireOwner = async () => {
     const owner = await status()
     assert(owner.trusted && owner.context)
     return call('acquireDiagnosticsLease', {
       remote,
-      path: 'notes/probe.mdx',
+      path: ownershipPath,
       context: owner.context,
     })
   }
@@ -526,12 +548,28 @@ export async function runExternalExecutionNativeAcceptance(
       'local recovery guest detached before CSS ownership proof',
     )
     await stalePlacement(localIntent)
+    const placementPath = 'notes/native-css-placement.txt'
+    await writeFile(join(vault, placementPath), '')
+    await evaluate(`window.__mdxSmoke.open(${JSON.stringify(placementPath)})`)
+    await ui.waitFor(async () => {
+      const parked = await evaluate(`window.__mdxSmoke.path === ${JSON.stringify(placementPath)} &&
+        !!document.querySelector('[data-file-editor="${placementPath}"] .cm-editor') &&
+        !document.querySelector('[data-mdx-preview]')`)
+      if (!parked) return false
+      const resources = await rpc(wire('externalResources', localIntent, 'query'))
+      return resources.ok === false && retired.test(resources.message)
+    }, 'FileView releases the recovery lease and opens a blank non-MDX placement surface')
+    assert.deepEqual(await call('releaseDiagnosticsLease', localIntent), { ok: true })
+    assert.equal(await probe('current'), null)
     const afterRecovery = await captureNetwork('afterRecovery', 4)
     idleNetwork(afterRecovery, blockedAgain, 'local recovery adds no transport')
+    await writeFile(join(vault, ownershipPath), source)
+    const ownershipSource = await readFile(join(vault, ownershipPath), 'utf8')
+    assert.equal(ownershipSource, source)
     const lifetimes = (report.css.ownership = {})
     const retiredGraphs = []
     const compileCss = (lease, generation) =>
-      call('compileModules', { ...lease, generation, source })
+      call('compileModules', { ...lease, generation, source: ownershipSource })
     const mountCss = async (lease, { artifact, diagnostics }, phase) => {
       assert.deepEqual(diagnostics, [])
       assert(artifact, `${phase}: no complete CSS publication`)
@@ -543,8 +581,15 @@ export async function runExternalExecutionNativeAcceptance(
         bounds: localIntent.bounds,
         theme: localIntent.theme,
       }
-      assert.deepEqual(await call('presentExecution', presentation), { kind: 'loading' })
-      const native = await recordGuest(0, presentation.theme === 'dark')
+      const evidence = (lifetimes[phase] = { mount: {} })
+      assert.equal(await probe('current'), null, `${phase}: competing native placement`)
+      evidence.mount.presented = await call('presentExecution', presentation)
+      assert.deepEqual(evidence.mount.presented, { kind: 'loading' })
+      const native = await recordGuest(0, presentation.theme === 'dark', {
+        phase,
+        presentation,
+        last: evidence.mount,
+      })
       assert.deepEqual(await call('executionState', presentation, 'query'), { kind: 'ready' })
       const proof = await css.inspect({
         probe,
@@ -554,7 +599,7 @@ export async function runExternalExecutionNativeAcceptance(
         published: presentation,
         first: native,
       })
-      const evidence = (lifetimes[phase] = { guestId: native.id, ...proof.evidence })
+      Object.assign(evidence, { guestId: native.id, ...proof.evidence })
       evidence.staleRequests = []
       for (const prior of retiredGraphs) {
         assert.notEqual(proof.evidence.publication, prior.evidence.publication)
