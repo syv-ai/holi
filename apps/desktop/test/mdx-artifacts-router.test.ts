@@ -71,9 +71,10 @@ it('returns a complete inert browser ESM graph with local and host-runtime impor
   const ordinary = await rig.mdx.compile({
     ...published,
     generation: 3,
-    source: "import React from 'react'\n\n# Ordinary inspection policy",
+    source:
+      "import { Fragment } from 'react'\nimport { jsx } from 'react/jsx-runtime'\n\n{jsx(Fragment, { children: 'Ready' })}",
   })
-  expect(ordinary.length).toBeGreaterThan(0)
+  expect(ordinary).toEqual([])
   await expect(rig.mdx.acquireArtifact(published)).rejects.toThrow()
 })
 
@@ -115,12 +116,18 @@ it('publishes a complete graph with redirect and transitive external module iden
   expect(redirectedModule.imports[childOther]).toEqual({ path: childOther })
 })
 
-it('publishes approved external ESM modules under canonical URL identities', async () => {
+it('supports bundled React imports in Source and Preview for approved external ESM', async () => {
   const rig = await resourceRig()
   const owner = await rig.acquire()
   const url = 'https://one.example/module.js?variant=one'
   const source = `import { value } from '${url}'\nexport { value }\n`
-  rig.routes.set(url, { text: 'export const value = 1' })
+  rig.routes.set(url, {
+    text: [
+      "import { Fragment } from 'react'",
+      "import { jsx } from 'react/jsx-runtime'",
+      "export const value = jsx(Fragment, { children: 'Ready' })",
+    ].join('\n'),
+  })
   await rig.mdx.compile({ ...owner, generation: 1, source })
   const pending = (await rig.mdx.externalResources(owner)).pending
   expect(pending).toHaveLength(1)
@@ -137,14 +144,20 @@ it('publishes approved external ESM modules under canonical URL identities', asy
   expect(graph.modules.find(({ path }) => path === 'page.mdx')!.imports[url]).toEqual({
     path: url,
   })
-  expect(rig.contacts).toContain(url)
+  expect(graph.modules.find(({ path }) => path === url)!.imports).toEqual({
+    react: { runtime: 'react' },
+    'react/jsx-runtime': { runtime: 'react/jsx-runtime' },
+  })
+  await expect(rig.mdx.compile({ ...owner, generation: 3, source })).resolves.toEqual([])
+  expect(new Set(rig.contacts)).toEqual(new Set([url]))
   expect((await rig.mdx.externalResources(owner)).pending).toEqual([])
 })
 
 it.each([
   'missing',
   'unsupported',
-  'bare package',
+  'node built-in',
+  'unbundled react subpath',
   'dynamic import',
   'commonjs',
   'protected',
@@ -160,7 +173,8 @@ it.each([
   const marker = 'PRIVATE_ARTIFACT_INPUT_MUST_NOT_APPEAR_IN_DIAGNOSTICS'
   let source = "import './missing.js'\n"
   if (kind === 'unsupported') source = "import './data.json'\n"
-  if (kind === 'bare package') source = "import 'node:fs'\n"
+  if (kind === 'node built-in') source = "import 'node:fs'\n"
+  if (kind === 'unbundled react subpath') source = "import 'react/jsx-dev-runtime'\n"
   if (kind === 'dynamic import') source = "{import('./part.js')}\n"
   if (kind === 'commonjs') source = "{require('./part.js')}\n"
   if (kind === 'protected') {

@@ -458,9 +458,7 @@ export function createMdxResources(assetDirectory: string): MdxResources {
               if (
                 typeof value.specifier !== 'string' ||
                 value.specifier.length > MAX_MDX_SPECIFIER_LENGTH ||
-                (!(
-                  request.emitArtifact && ['react', 'react/jsx-runtime'].includes(value.specifier)
-                ) &&
+                (!['react', 'react/jsx-runtime'].includes(value.specifier) &&
                   !/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier)) ||
                 !Number.isSafeInteger(value.line) ||
                 value.line < 1 ||

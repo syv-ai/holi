@@ -111,6 +111,21 @@ function expectNoContact() {
 }
 
 describe('fetchMdxExternalResourceData', () => {
+  it('sends an explicit empty query over TLS without including the fragment', async () => {
+    const url = 'https://one.example/module.js'
+    network.routes.respond = (req, res) => {
+      res.end(req.url === '/module.js?' ? 'export default 1' : 'export default 2')
+    }
+    const withQuery = await fetchResource('module', { url: `${url}?#fragment` })
+    const withoutQuery = await fetchResource('module', { url })
+
+    expect(network.requests.map((req) => req.url)).toEqual(['/module.js?', '/module.js'])
+    expect(withQuery.url).toBe(`${url}?`)
+    expect(Buffer.from(withQuery.bytes).toString()).toBe('export default 1')
+    expect(withoutQuery.url).toBe(url)
+    expect(Buffer.from(withoutQuery.bytes).toString()).toBe('export default 2')
+  })
+
   it('returns CSS text and exact non-UTF8 asset bytes, rejecting mismatched MIME', async () => {
     network.routes.respond = (_, res) => {
       res.setHeader('Content-Type', 'text/css')
