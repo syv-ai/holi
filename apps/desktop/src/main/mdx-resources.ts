@@ -478,7 +478,7 @@ export function createMdxResources(assetDirectory: string): MdxResources {
                   (!/^holi:document-resource:(?:0|[1-9][0-9]{0,2})$/.test(value.binding!) ||
                     (value.kind !== 'asset' && value.kind !== 'media') ||
                     (!/^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(value.specifier) &&
-                      !/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(value.specifier)))) ||
+                      !/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(value.specifier)))) ||
                 (!generatedBinding && value.specifier.startsWith('holi:')) ||
                 (!generatedBinding &&
                   !['react', 'react/jsx-runtime'].includes(value.specifier) &&
