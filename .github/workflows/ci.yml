@@ -47,11 +47,22 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Stage private desktop tools without privilege elevation
+        run: |
+          TOOLS="$RUNNER_TEMP/holi-desktop-tools"
+          mkdir -p "$TOOLS/packages" "$TOOLS/root"
+          apt-get download dbus-x11 dunst openbox xdotool xterm libobt2v5 libobrender32v5 libstartup-notification0 libxcb-util1 libxdo3 libutempter0 libpcre3 libimlib2
+          for package in ./*.deb; do
+            dpkg-deb --extract "$package" "$TOOLS/root"
+            mv "$package" "$TOOLS/packages/"
+          done
+          echo "$TOOLS/root/usr/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$TOOLS/root/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
       - run: pnpm --filter @holi/desktop run rebuild:natives
       - name: Verify native containment outcomes
-        run: node --test --test-concurrency=1 scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
+        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-desktop.test.mjs scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
       - name: Run contained production application
         id: production-notes
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
@@ -60,6 +71,11 @@ jobs:
       - name: Cancel with the native Codex trust prompt open
         if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
         run: pnpm smoke:production-app --scenario codex-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-cancellation-evidence"
+      - name: Run contained Codex native banner scenario
+        run: pnpm smoke:production-app --scenario codex-banner --evidence "$RUNNER_TEMP/holi-codex-banner-evidence"
+      - name: Cancel with the native Codex banner visible
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        run: pnpm smoke:production-app --scenario codex-banner --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-banner-cancellation-evidence"
       - name: Run contained Pi inbox scenario
         run: pnpm smoke:production-app --scenario pi-inbox --evidence "$RUNNER_TEMP/holi-pi-inbox-evidence"
       - name: Cancel with the native Pi trust prompt open
@@ -78,6 +94,8 @@ jobs:
           path: |
             ${{ runner.temp }}/holi-codex-inbox-evidence/
             ${{ runner.temp }}/holi-codex-cancellation-evidence/
+            ${{ runner.temp }}/holi-codex-banner-evidence/
+            ${{ runner.temp }}/holi-codex-banner-cancellation-evidence/
             ${{ runner.temp }}/holi-pi-inbox-evidence/
             ${{ runner.temp }}/holi-pi-cancellation-evidence/
           if-no-files-found: warn

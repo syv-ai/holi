@@ -24,6 +24,7 @@ import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
 import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
+import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
@@ -245,11 +246,14 @@ export async function runProductionAppAcceptance({
   scenario = 'notes',
   cancelWhenNativeReady = false,
 } = {}) {
-  if (!['notes', 'codex-inbox', 'pi-inbox'].includes(scenario))
+  if (!['notes', 'codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario))
     throw new TypeError('unknown production scenario')
-  if (cancelWhenNativeReady && !['codex-inbox', 'pi-inbox'].includes(scenario))
+  if (cancelWhenNativeReady && !['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario))
     throw new TypeError('live native cancellation requires a native inbox scenario')
-  if (['codex-inbox', 'pi-inbox'].includes(scenario) && process.platform !== 'linux')
+  if (
+    ['codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario) &&
+    process.platform !== 'linux'
+  )
     throw new Error(
       'Native agent acceptance requires Linux PID namespace and process identity proof',
     )
@@ -300,6 +304,7 @@ export async function runProductionAppAcceptance({
   let codex
   let pi
   let piNodePath
+  let desktop
   let nativeCancellation
   const liveCancellation = new AbortController()
   let primaryError
@@ -353,7 +358,7 @@ export async function runProductionAppAcceptance({
     let rendererPort
     do rendererPort = await reservePort()
     while (rendererPort === bridgePort)
-    if (scenario === 'codex-inbox' || scenario === 'pi-inbox') {
+    if (scenario !== 'notes') {
       const stageRoot = dirname(await realpath(tmpdir()))
       const installation = join(stageRoot, scenario === 'pi-inbox' ? 'pi-install' : 'codex-install')
       const installVariable = scenario === 'pi-inbox' ? 'HOLI_PI_INSTALL' : 'HOLI_CODEX_INSTALL'
@@ -425,11 +430,23 @@ export async function runProductionAppAcceptance({
         `agentProvider: ${pi ? 'pi' : 'codex'}\n`,
       )
     }
+    if (scenario === 'codex-banner') {
+      desktop = await startOwnedLinuxDesktop({
+        owned,
+        signal: runSignal,
+        display: process.env.DISPLAY,
+        auth: process.env.XAUTHORITY,
+        runtime,
+        evidence: destination,
+      })
+      receipt.desktop = { processes: desktop.processes, ready: desktop.ready }
+    }
     const launched = await launchContainedProductionApp({
       executable,
       appDir,
       fixtureEnv: {
         ...profile.env,
+        ...(desktop ? desktop.env : {}),
         HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
         ...(pi ? { PATH: `${piNodePath}:${profile.env.PATH}` } : {}),
         ...(codex || pi ? { LANG: 'C.UTF-8' } : {}),
@@ -502,7 +519,15 @@ export async function runProductionAppAcceptance({
           root: runtime,
           run: processRun(owned),
           result: receipt.interaction,
+          desktop,
+          onBannerVisible(visible) {
+            if (!cancelWhenNativeReady) return
+            receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
+            nativeCancellation = new Error('intentional cancellation with a visible native banner')
+            liveCancellation.abort(nativeCancellation)
+          },
           onNativeReady(ready) {
+            if (desktop) return
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'live-native-trust-prompt', ...ready }
             receipt.interaction.capture.fallback =
@@ -585,6 +610,7 @@ export async function runProductionAppAcceptance({
     }
     let drained = false
     try {
+      await desktop?.close()
       await owned.stopAll()
       drained = owned.size === 0
       if (!drained) throw new Error('owned processes remain after cleanup')
@@ -699,10 +725,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   if (
     !evidence ||
     !isAbsolute(evidence) ||
-    !['notes', 'codex-inbox', 'pi-inbox'].includes(scenario)
+    !['notes', 'codex-inbox', 'pi-inbox', 'codex-banner'].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario codex-inbox|pi-inbox [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario codex-inbox|pi-inbox|codex-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

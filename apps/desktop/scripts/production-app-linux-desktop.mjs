@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+export async function startOwnedLinuxDesktop({ owned, signal, display, auth, runtime, evidence }) {
+  if (process.platform !== 'linux') throw new Error('Owned desktop requires Linux')
+  if (!owned || !display || !auth || !runtime || !evidence)
+    throw new TypeError('Owned desktop inputs are required')
+  const env = { ...process.env, DISPLAY: display, XAUTHORITY: auth, XDG_RUNTIME_DIR: runtime }
+  const execute = async (command, args, localSignal = signal) =>
+    owned.run(command, args, {
+      env,
+      signal: localSignal,
+      timeoutMs: 10000,
+      failOnOutputLimit: true,
+      outputLimit: 65536,
+    })
+  const poll = async (observe, localSignal) => {
+    for (;;) {
+      localSignal.throwIfAborted()
+      const value = await observe()
+      if (value) return value
+      await sleep(50, undefined, { signal: localSignal })
+    }
+  }
+  const bus = owned.start('dbus-daemon', ['--session', '--nofork', '--print-address=1'], {
+    env,
+    outputLimit: 4096,
+  })
+  const address = await poll(
+    async () => {
+      if (bus.child.exitCode !== null || bus.child.signalCode !== null)
+        throw new Error('Private D-Bus exited')
+      return bus.stdout.split(/\r?\n/u).find((line) => line.startsWith('unix:'))
+    },
+    AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  )
+  env.DBUS_SESSION_BUS_ADDRESS = address
+  env.DBUS_SYSTEM_BUS_ADDRESS = address
+  const busPid = async (name, localSignal) => {
+    const reply = await execute(
+      'dbus-send',
+      [
+        '--session',
+        '--print-reply',
+        '--dest=org.freedesktop.DBus',
+        '/org/freedesktop/DBus',
+        'org.freedesktop.DBus.GetConnectionUnixProcessID',
+        'string:' + name,
+      ],
+      localSignal,
+    )
+    const match = reply.stdout.match(/^\s*uint32 (\d+)\s*$/mu)
+    assert(match, 'D-Bus did not return a process identity')
+    return Number(match[1])
+  }
+  const config = join(runtime, 'dunstrc')
+  await writeFile(
+    config,
+    '[global]\nfollow = none\nwidth = 500\nheight = 200\nmonitor = 0\nmouse_left_click = do_action, close_current\nnotification_limit = 1\ntimeout = 0\n',
+    { mode: 0o600, flag: 'wx' },
+  )
+  const windowManager = owned.start('openbox', ['--sm-disable'], { env, outputLimit: 8192 })
+  const daemon = owned.start('dunst', ['--config', config], { env, outputLimit: 16384 })
+  await poll(
+    async () => {
+      if (windowManager.child.exitCode !== null || daemon.child.exitCode !== null)
+        throw new Error('Owned desktop service exited')
+      const wm = await execute('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'])
+      if (!wm.stdout.includes('window id')) return false
+      try {
+        return (await busPid('org.freedesktop.Notifications')) === daemon.child.pid
+      } catch (error) {
+        signal.throwIfAborted()
+        return false
+      }
+    },
+    AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  )
+  let monitor
+  let recorder
+  let notificationCount
+  const capture = async (filename, localSignal = signal) => {
+    assert.match(filename, /^[a-z-]+\.png$/u)
+    await execute(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-loglevel',
+        'error',
+        '-f',
+        'x11grab',
+        '-video_size',
+        '1280x900',
+        '-i',
+        display,
+        '-frames:v',
+        '1',
+        join(evidence, filename),
+      ],
+      localSignal,
+    )
+  }
+  const notifications = () => {
+    assert(!monitor?.truncated, 'Notification monitor overflowed')
+    return (
+      monitor?.stdout
+        .split(/(?=method call time=)/u)
+        .slice(1)
+        .filter((part) => part.includes('member=Notify')) ?? []
+    )
+  }
+  const target = async (localSignal) => {
+    const reply = await execute(
+      'xdotool',
+      ['search', '--onlyvisible', '--pid', String(daemon.child.pid)],
+      localSignal,
+    )
+    const windows = reply.stdout.trim().split(/\s+/u).filter(Boolean)
+    assert.equal(windows.length, 1, 'Expected one visible owned notification window')
+    assert.match(windows[0], /^\d+$/u)
+    const window = windows[0]
+    const properties = await execute(
+      'xprop',
+      ['-id', window, 'WM_CLASS', '_NET_WM_PID'],
+      localSignal,
+    )
+    assert(/"[Dd]unst"/u.test(properties.stdout), 'Visible notification is not Dunst')
+    const pid = properties.stdout.match(/_NET_WM_PID\(CARDINAL\) = (\d+)/u)
+    assert.equal(Number(pid?.[1]), daemon.child.pid)
+    const dimensions = await execute(
+      'xdotool',
+      ['getwindowgeometry', '--shell', window],
+      localSignal,
+    )
+    const fields = Object.fromEntries(
+      dimensions.stdout
+        .trim()
+        .split(/\r?\n/u)
+        .map((line) => line.split('=')),
+    )
+    const geometry = Object.fromEntries(
+      ['X', 'Y', 'WIDTH', 'HEIGHT'].map((key) => [key, Number(fields[key])]),
+    )
+    assert(Object.values(geometry).every(Number.isFinite), 'Invalid banner geometry')
+    assert(
+      geometry.X >= 0 &&
+        geometry.Y >= 0 &&
+        geometry.WIDTH > 0 &&
+        geometry.HEIGHT > 0 &&
+        geometry.X + geometry.WIDTH <= 1280 &&
+        geometry.Y + geometry.HEIGHT <= 900,
+      'Banner outside owned display',
+    )
+    return { window, geometry }
+  }
+  return {
+    env,
+    processes: {
+      bus: bus.child.pid,
+      windowManager: windowManager.child.pid,
+      daemon: daemon.child.pid,
+    },
+    ready: true,
+    capture,
+    async close() {
+      if (recorder) {
+        recorder.child.kill('SIGINT')
+        await owned.stop(recorder, 3000, 2000)
+        recorder = undefined
+      }
+    },
+    async verifyNoRepeat() {
+      await sleep(250, undefined, { signal })
+      assert.equal(
+        notifications().length,
+        notificationCount,
+        'Duplicate notice raised another native notification',
+      )
+    },
+    async interaction({ title, body, publish, appPid, onVisible, signal: local = signal }) {
+      assert.match(title, /^Banner [a-f0-9-]+$/u)
+      assert.equal(body, 'Synthetic owned Codex notification')
+      assert(Number.isInteger(appPid) && appPid > 0)
+      const bounded = AbortSignal.any([signal, local, AbortSignal.timeout(30000)])
+      monitor = owned.start(
+        'dbus-monitor',
+        ["type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
+        { env, outputLimit: 65536 },
+      )
+      await poll(async () => {
+        if (monitor.child.exitCode !== null) throw new Error('D-Bus monitor exited')
+        return monitor.stdout.includes('member=NameAcquired')
+      }, bounded)
+      recorder = owned.start(
+        'ffmpeg',
+        [
+          '-nostdin',
+          '-loglevel',
+          'error',
+          '-f',
+          'x11grab',
+          '-framerate',
+          '10',
+          '-video_size',
+          '1280x900',
+          '-i',
+          display,
+          '-t',
+          '45',
+          '-c:v',
+          'libvpx-vp9',
+          '-b:v',
+          '800k',
+          '-fs',
+          '8000000',
+          join(evidence, 'codex-banner.webm'),
+        ],
+        { env, outputLimit: 8192 },
+      )
+      const neutral = owned.start(
+        'xterm',
+        ['-T', 'Holi owned neutral desktop', '-e', '/bin/sleep', '60'],
+        { env, outputLimit: 4096 },
+      )
+      try {
+        const neutralWindow = await poll(async () => {
+          try {
+            const found = await execute(
+              'xdotool',
+              ['search', '--onlyvisible', '--pid', String(neutral.child.pid)],
+              bounded,
+            )
+            const ids = found.stdout.trim().split(/\s+/u).filter(Boolean)
+            assert.equal(ids.length, 1)
+            return ids[0]
+          } catch (error) {
+            bounded.throwIfAborted()
+            return false
+          }
+        }, bounded)
+        await execute('xdotool', ['windowactivate', '--sync', neutralWindow], bounded)
+        const active = await execute('xdotool', ['getactivewindow'], bounded)
+        assert.equal(active.stdout.trim(), neutralWindow, 'Owned neutral window did not take focus')
+        const published = await publish()
+        const message = await poll(async () => {
+          const matches = notifications().filter(
+            (part) =>
+              part.includes('string "' + title + '"') && part.includes('string "' + body + '"'),
+          )
+          assert(matches.length <= 1, 'Ambiguous notification on private bus')
+          return matches[0]
+        }, bounded)
+        const sender = message.match(/sender=(:[\d.]+)/u)?.[1]
+        assert(sender, 'Notification sender was not captured')
+        assert.equal(
+          await busPid(sender, bounded),
+          appPid,
+          'Notification sender is not production main',
+        )
+        assert.equal(await busPid('org.freedesktop.Notifications', bounded), daemon.child.pid)
+        assert(message.includes('string "default"'), 'Notification has no default click action')
+        const current = await target(bounded)
+        await capture('banner-visible.png', bounded)
+        const receipt = {
+          ...current,
+          title,
+          body,
+          published,
+          senderPid: appPid,
+          daemonPid: daemon.child.pid,
+          screenshot: 'banner-visible.png',
+          video: 'codex-banner.webm',
+          nativePointer: true,
+        }
+        await writeFile(join(evidence, 'banner-visible.json'), JSON.stringify(receipt, null, 2), {
+          flag: 'wx',
+        })
+        await onVisible?.(receipt)
+        bounded.throwIfAborted()
+        assert.deepEqual(await target(bounded), current, 'Native banner moved before click')
+        const { X, Y, WIDTH, HEIGHT } = current.geometry
+        await execute(
+          'xdotool',
+          [
+            'mousemove',
+            '--sync',
+            String(X + Math.floor(WIDTH / 2)),
+            String(Y + Math.floor(HEIGHT / 2)),
+            'click',
+            '1',
+          ],
+          bounded,
+        )
+        notificationCount = notifications().length
+        return { ...receipt, clicked: true }
+      } finally {
+        await owned.stop(neutral)
+      }
+    },
+  }
+}
