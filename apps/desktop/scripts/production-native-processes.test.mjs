@@ -127,7 +127,7 @@ test(
     let exited
     try {
       await mkdir(workspace)
-      await mkdir(config, { recursive: true, mode: 0o700 })
+      await mkdir(join(profile, 'agent-config'), { recursive: true, mode: 0o700 })
       await copyFile(await realpath(process.execPath), executable)
       const ready = join(root, 'ready.json')
       await writeFile(
@@ -135,6 +135,8 @@ test(
         `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid: process.pid, ppid: process.ppid})); await new Promise((resolve) => process.stdin.once('data', resolve))\n`,
       )
       const api = await prepareClaudeProcessBinding({ root, executable, profile, config })
+      await assert.rejects(readFile(config), { code: 'ENOENT' })
+      await mkdir(config, { mode: 0o700 })
       const command = [executable, fixture]
         .map((arg) => `'${arg.replaceAll("'", "'\\''")}'`)
         .join(' ')
@@ -175,13 +177,12 @@ test(
         (await api.list({ binding: true })).find(({ pid }) => pid === identity.pid),
         identity,
       )
-      const wrongConfigRoot = join(root, 'other-profile')
-      const wrongConfig = join(wrongConfigRoot, 'agent-config', 'holi-production-alpha-1741b2e0')
+      const wrongConfig = join(profile, 'agent-config', 'holi-production-beta-169a8e9c')
       await mkdir(wrongConfig, { recursive: true })
       const wrongApi = await prepareClaudeProcessBinding({
         root,
         executable,
-        profile: wrongConfigRoot,
+        profile,
         config: wrongConfig,
       })
       assert.equal((await wrongApi.list()).length, 1)

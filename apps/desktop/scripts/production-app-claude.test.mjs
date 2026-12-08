@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -74,7 +75,108 @@ test('stages the pinned native Claude package without lifecycle scripts and veri
   assert.equal(invocation.options.env.npm_config_ignore_scripts, 'true')
   assert.equal(staged.provenance.version, '2.1.319')
   assert.equal(staged.provenance.origin.verified, false)
+  assert.match(staged.baselineSha256, /^[a-f0-9]{64}$/)
   assert(staged.executable.endsWith(process.platform === 'win32' ? 'claude.exe' : 'claude'))
+  const reused = await stageProductionClaude({
+    root,
+    installation: staged.installation,
+    baselineSha256: staged.baselineSha256,
+  })
+  assert.equal(reused.baselineSha256, staged.baselineSha256)
+  await assert.rejects(
+    stageProductionClaude({ root, installation: staged.installation }),
+    /digest is required/,
+  )
+})
+
+test('rejects a replaced provenance baseline even when it matches the changed installation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-acceptance-'))
+  roots.push(root)
+  await chmod(root, 0o700)
+  const nativeName = `claude-code-${nativePlatform()}`
+  const staged = await stageProductionClaude({
+    root,
+    run: async () => {
+      const wrapper = join(root, 'claude-install', 'node_modules', '@anthropic-ai', 'claude-code')
+      const native = join(root, 'claude-install', 'node_modules', '@anthropic-ai', nativeName)
+      await mkdir(join(wrapper, 'bin'), { recursive: true })
+      await mkdir(native, { recursive: true })
+      await writeFile(
+        join(wrapper, 'package.json'),
+        JSON.stringify({
+          name: '@anthropic-ai/claude-code',
+          version: '2.1.319',
+          bin: { claude: 'bin/claude.exe' },
+        }),
+      )
+      await writeFile(
+        join(native, 'package.json'),
+        JSON.stringify({
+          name: `@anthropic-ai/${nativeName}`,
+          version: '2.1.319',
+          os: [process.platform],
+          cpu: [process.arch],
+        }),
+      )
+      await writeFile(
+        join(native, process.platform === 'win32' ? 'claude.exe' : 'claude'),
+        'fixture',
+        { mode: 0o700 },
+      )
+      await writeFile(
+        join(root, 'claude-install', 'package-lock.json'),
+        JSON.stringify({
+          packages: {
+            'node_modules/@anthropic-ai/claude-code': {
+              version: '2.1.319',
+              resolved:
+                'https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.319.tgz',
+              integrity: 'sha512-YQ==',
+            },
+            [`node_modules/@anthropic-ai/${nativeName}`]: {
+              version: '2.1.319',
+              resolved: `https://registry.npmjs.org/@anthropic-ai/${nativeName}/-/${nativeName}-2.1.319.tgz`,
+              integrity: 'sha512-YQ==',
+            },
+          },
+        }),
+      )
+    },
+  })
+  const manifest = join(
+    staged.installation,
+    'node_modules',
+    '@anthropic-ai',
+    'claude-code',
+    'package.json',
+  )
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      name: '@anthropic-ai/claude-code',
+      version: '2.1.319',
+      bin: { claude: 'bin/claude.exe' },
+      changed: true,
+    }),
+  )
+  const baselinePath = join(root, 'claude-provenance-baseline.json')
+  const current = await stageProductionClaude({
+    root,
+    installation: staged.installation,
+    baselineSha256: staged.baselineSha256,
+  }).catch(() => null)
+  assert.equal(current, null)
+  const replacementBaseline = Buffer.from('{"replacement":true}')
+  await writeFile(baselinePath, replacementBaseline, { mode: 0o600 })
+  const forgedDigest = createHash('sha256').update(replacementBaseline).digest('hex')
+  await assert.rejects(
+    stageProductionClaude({
+      root,
+      installation: staged.installation,
+      baselineSha256: forgedDigest,
+    }),
+    /differs from original digest/,
+  )
 })
 
 test('rejects a Claude package whose installation is absent', async () => {
