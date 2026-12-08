@@ -608,9 +608,13 @@ export async function runProductionAppAcceptance({
     } catch (error) {
       cleanupError = error
     }
-    let drained = false
     try {
       await desktop?.close()
+    } catch (error) {
+      cleanupError ??= error
+    }
+    let drained = false
+    try {
       await owned.stopAll()
       drained = owned.size === 0
       if (!drained) throw new Error('owned processes remain after cleanup')

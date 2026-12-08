@@ -563,6 +563,10 @@ export async function runProductionInboxScenario({
           assert.equal(sent, 'notified')
           return sent
         },
+        verifyOpened: async () => {
+          await canonical('native banner foregrounds and reopens the same terminal')
+          await ensureSameNative()
+        },
         onVisible: async (visible) => {
           result.banner = { ...visible, title: bannerTitle, body: bannerBody, clicked: false }
           await onBannerVisible?.(result.banner)

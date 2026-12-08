@@ -29,6 +29,21 @@ test('rejects invalid acceptance arguments before filesystem changes', async () 
 })
 
 test(
+  'recognizes Codex banner cancellation as a Linux-contained native scenario',
+  { skip: process.platform === 'linux' },
+  async () => {
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence: '/tmp/not-created',
+        scenario: 'codex-banner',
+        cancelWhenNativeReady: true,
+      }),
+      /requires Linux PID namespace and process identity proof/,
+    )
+  },
+)
+
+test(
   'recognizes Pi inbox as a Linux-contained native scenario',
   { skip: process.platform === 'linux' },
   async () => {

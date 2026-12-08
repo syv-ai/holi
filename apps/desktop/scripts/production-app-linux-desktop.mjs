@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -81,6 +81,13 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
   let monitor
   let recorder
   let notificationCount
+  const recorderAlive = () => {
+    assert(
+      recorder && recorder.child.exitCode === null && recorder.child.signalCode === null,
+      'Desktop recorder exited during native interaction',
+    )
+    assert(!recorder.truncated, 'Desktop recorder output overflowed')
+  }
   const capture = async (filename, localSignal = signal) => {
     assert.match(filename, /^[a-z-]+\.png$/u)
     await execute(
@@ -166,9 +173,59 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
     capture,
     async close() {
       if (recorder) {
-        recorder.child.kill('SIGINT')
-        await owned.stop(recorder, 3000, 2000)
-        recorder = undefined
+        if (recorder.child.exitCode === null && recorder.child.signalCode === null)
+          recorder.child.kill('SIGINT')
+        let timer
+        try {
+          const exit = await Promise.race([
+            recorder.exited,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error('Desktop recorder did not finalize')), 5000)
+            }),
+          ])
+          assert(
+            exit && exit.signal === null && [0, 255].includes(exit.code),
+            'Desktop recorder failed',
+          )
+          const video = join(evidence, 'codex-banner.webm')
+          const info = await lstat(video)
+          assert(
+            info.isFile() && info.size > 0 && info.size <= 8000000,
+            'Invalid desktop video artifact',
+          )
+          const probe = JSON.parse(
+            (
+              await execute('ffprobe', [
+                '-v',
+                'error',
+                '-select_streams',
+                'v:0',
+                '-show_entries',
+                'stream=codec_name,width,height',
+                '-of',
+                'json',
+                video,
+              ])
+            ).stdout,
+          )
+          assert.equal(probe.streams?.length, 1, 'Desktop recording has no unique video stream')
+          assert.deepEqual(probe.streams[0], { codec_name: 'vp9', width: 1280, height: 900 })
+          await execute('ffmpeg', [
+            '-nostdin',
+            '-v',
+            'error',
+            '-xerror',
+            '-i',
+            video,
+            '-f',
+            'null',
+            '-',
+          ])
+        } finally {
+          clearTimeout(timer)
+          await owned.stop(recorder, 3000, 2000)
+          recorder = undefined
+        }
       }
     },
     async verifyNoRepeat() {
@@ -179,7 +236,15 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
         'Duplicate notice raised another native notification',
       )
     },
-    async interaction({ title, body, publish, appPid, onVisible, signal: local = signal }) {
+    async interaction({
+      title,
+      body,
+      publish,
+      appPid,
+      onVisible,
+      verifyOpened,
+      signal: local = signal,
+    }) {
       assert.match(title, /^Banner [a-f0-9-]+$/u)
       assert.equal(body, 'Synthetic owned Codex notification')
       assert(Number.isInteger(appPid) && appPid > 0)
@@ -207,6 +272,10 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
           '1280x900',
           '-i',
           display,
+          '-progress',
+          'pipe:1',
+          '-stats_period',
+          '0.1',
           '-t',
           '45',
           '-c:v',
@@ -217,8 +286,14 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
           '8000000',
           join(evidence, 'codex-banner.webm'),
         ],
-        { env, outputLimit: 8192 },
+        { env, outputLimit: 65536 },
       )
+      await poll(async () => {
+        recorderAlive()
+        return [...recorder.stdout.matchAll(/^frame=(\d+)$/gmu)].some(
+          (match) => Number(match[1]) > 0,
+        )
+      }, bounded)
       const neutral = owned.start(
         'xterm',
         ['-T', 'Holi owned neutral desktop', '-e', '/bin/sleep', '60'],
@@ -261,6 +336,7 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
         )
         assert.equal(await busPid('org.freedesktop.Notifications', bounded), daemon.child.pid)
         assert(message.includes('string "default"'), 'Notification has no default click action')
+        recorderAlive()
         const current = await target(bounded)
         await capture('banner-visible.png', bounded)
         const receipt = {
@@ -279,6 +355,7 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
         })
         await onVisible?.(receipt)
         bounded.throwIfAborted()
+        recorderAlive()
         assert.deepEqual(await target(bounded), current, 'Native banner moved before click')
         const { X, Y, WIDTH, HEIGHT } = current.geometry
         await execute(
@@ -293,8 +370,23 @@ export async function startOwnedLinuxDesktop({ owned, signal, display, auth, run
           ],
           bounded,
         )
+        assert.equal(typeof verifyOpened, 'function', 'Foreground verification is required')
+        await verifyOpened()
+        const foregroundWindow = await execute('xdotool', ['getactivewindow'], bounded)
+        const activePid = await execute(
+          'xdotool',
+          ['getwindowpid', foregroundWindow.stdout.trim()],
+          bounded,
+        )
+        assert.equal(
+          Number(activePid.stdout.trim()),
+          appPid,
+          'Production app did not become the native active window',
+        )
+        assert.equal(neutral.child.exitCode, null, 'Neutral window exited before foreground proof')
+        recorderAlive()
         notificationCount = notifications().length
-        return { ...receipt, clicked: true }
+        return { ...receipt, clicked: true, nativeForeground: true }
       } finally {
         await owned.stop(neutral)
       }
