@@ -1,9 +1,8 @@
-import { File, knownFolders, Utils } from '@nativescript/core'
+import { knownFolders, Utils } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { createGitHubHttp, type NativeRequest } from './github-http'
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
-import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
 import { createShellView } from './shell'
 import type { ShellDependencies } from './shell-model'
@@ -38,49 +37,7 @@ export function createFixtureMobileShell() {
     throw new Error('Could not bind the shell checkout identity')
   const registry = createNativeVaultSelectionRegistry()
   registry.activate({ remote: 'fixture/shell', branch: 'main' })
-  const reportFailure = (error: unknown) => {
-    const failure = error as Error & {
-      refusal?: { code: string; nativeError?: { domain: string; code: number } }
-    }
-    File.fromPath(`${knownFolders.documents().path}/shell-offline-probe.json`).writeTextSync(
-      JSON.stringify({
-        name: failure.name,
-        code: failure.refusal?.code,
-        native: failure.refusal?.nativeError
-          ? { domain: failure.refusal.nativeError.domain, code: failure.refusal.nativeError.code }
-          : undefined,
-        frames: failure.stack
-          ?.split('\n')
-          .filter((line) => /^\s*at /.test(line))
-          .slice(0, 5),
-      }),
-    )
-  }
-  const acquisition = createNativeVaultAcquisition({
-    registry,
-    workingCopy: (...args) => {
-      File.fromPath(`${knownFolders.documents().path}/shell-offline-probe.json`).writeTextSync(
-        '{"stage":"creating-working-copy"}',
-      )
-      try {
-        const copy = createManagedWorkingCopyIOS(...args)
-        return {
-          ...copy,
-          reopen: async () => {
-            try {
-              return await copy.reopen()
-            } catch (error) {
-              reportFailure(error)
-              throw error
-            }
-          },
-        }
-      } catch (error) {
-        reportFailure(error)
-        throw error
-      }
-    },
-  })
+  const acquisition = createNativeVaultAcquisition({ registry })
   let requestCount = 0
   const request: NativeRequest = async (options) => {
     const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as
