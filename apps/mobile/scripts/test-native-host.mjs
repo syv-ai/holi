@@ -61,6 +61,7 @@ function compileHost(contract, name) {
 }
 const host = compileHost('native-commit-contract.m', 'working-copy-commit-host')
 const integration = compileHost('native-integration-contract.m', 'working-copy-integration-host')
+const acquisition = compileHost('native-acquisition-contract.m', 'working-copy-acquisition-host')
 const result = spawnSync(
   'pnpm',
   // A case can run several real Git/native processes; the five-second unit default
@@ -72,6 +73,7 @@ const result = spawnSync(
     'test/native-integration-contract.test.mjs',
     'test/native-commit-contract.test.mjs',
     'test/native-commit-safety.test.mjs',
+    'test/native-acquisition-contract.test.mjs',
     '--testTimeout',
     '15000',
   ],
@@ -84,6 +86,7 @@ const result = spawnSync(
       HOLI_NATIVE_CONTRACT_HEADERS: join(generated, 'include'),
       HOLI_NATIVE_HOST: host,
       HOLI_NATIVE_INTEGRATION_HOST: integration,
+      HOLI_NATIVE_ACQUISITION_HOST: acquisition,
     },
     stdio: 'inherit',
   },
