@@ -420,11 +420,16 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   and takes its diagnostics and generated module text as data. Resource consent is scoped to the
   exact vault, GitHub remote, signed-in account and origin. Its purpose now names executable
   external modules; version-1 diagnostics-data grants are ignored, never upgraded, and require
-  fresh approval. Approved external ESM modules may be fetched into the inert compiled graph; their canonical URLs remain module identities and are published only after the complete graph passes policy and ownership checks. `mdx-execution` runs a
+  fresh approval. Approved external ESM modules, stylesheets and their font and image dependencies
+  may be fetched into the inert compiled graph. Canonical URLs remain graph identities; publication
+  requires the complete graph to pass policy and ownership checks. `mdx-execution` runs a
   current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
   preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher
-  from memory, uses a hashed import map with importer-scoped mappings, and attaches the view only
-  after module linking and the first React commit. Readiness comes from the host, not a document
+  from memory, uses a hashed import map with importer-scoped mappings, and rewrites CSS references
+  to exact in-memory URLs. A module that imports CSS waits for the stylesheet link to load; the
+  browser applies nested imports and their qualifiers. CSP and the offline session admit only the
+  current publication’s exact URLs for their designated request classes. The host attaches the view
+  only after module linking and the first React commit. Readiness comes from the host, not a document
   marker or message from vault code. The diagnostics lease owns `presentExecution` and
   `executionState` for the exact publication. Epochs increase across the lease; revisions order
   intents in one epoch. A hidden intent retires that epoch even during startup, and retrying an
