@@ -523,7 +523,12 @@ async function captureGuest(view: WebContentsView, bounds: Rectangle) {
   }
 }
 
-async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: WebContentsView) {
+async function capturePlacement(
+  owner: BrowserWindow,
+  rect: Rectangle,
+  view?: WebContentsView,
+  cssPixels = false,
+) {
   const { width, height } = rect
   const bounds = view?.getBounds()
   const background = await owner.webContents.capturePage(rect).catch((error) => {
@@ -536,6 +541,15 @@ async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: We
   const left = bounds.x - rect.x
   const top = bounds.y - rect.y
   assert(left >= 0 && top >= 0 && left + bounds.width <= width && top + bounds.height <= height)
+  const points: { x: number; y: number }[] = cssPixels
+    ? await view.webContents.executeJavaScript(`(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const card = document.querySelector('#css-card').getBoundingClientRect();
+      const image = document.querySelector('#css-image').getBoundingClientRect();
+      return [{x: card.x + 16, y: card.y + 16},
+        {x: Math.floor(image.x + image.width / 2), y: Math.floor(image.y + image.height / 2)}];
+    })()`)
+    : []
   const guest = await captureGuest(view, bounds)
   const surface = guest
     .resize({ width: bounds.width, height: bounds.height })
@@ -559,6 +573,13 @@ async function capturePlacement(owner: BrowserWindow, rect: Rectangle, view?: We
   return {
     png: nativeImage.createFromBitmap(canvas, { width, height }).toPNG().toString('base64'),
     sample,
+    pixels: points.map(({ x, y }) => {
+      assert(Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0)
+      assert(x < bounds.width && y < bounds.height, 'CSS sample lies outside the native guest')
+      const offset = y * stride + x * 4
+      assert.equal(surface[offset + 3], 255)
+      return [...surface.subarray(offset, offset + 3)].reverse()
+    }),
     size,
     guestSha256: createHash('sha256').update(surface).digest('hex'),
   }
@@ -629,16 +650,122 @@ function watchNativeStartup(
   }
 }
 
+function observeCssResources(contents: WebContents) {
+  const debug = contents.debugger
+  const requests = new Map<string, { url: string; method: string; frameId: string }>()
+  const responses = new Map<string, { url: string; type: string; status: number; mime: string }>()
+  const finished = new Set<string>()
+  debug.on('message', (_event, method, params) => {
+    if (method === 'Network.requestWillBeSent') {
+      requests.set(params.requestId, {
+        url: params.request.url,
+        method: params.request.method,
+        frameId: params.frameId,
+      })
+    } else if (
+      method === 'Network.responseReceived' &&
+      ['Stylesheet', 'Image', 'Font'].includes(params.type)
+    ) {
+      responses.set(params.requestId, {
+        url: params.response.url,
+        type: params.type,
+        status: params.response.status,
+        mime: params.response.mimeType,
+      })
+    } else if (method === 'Network.loadingFinished') finished.add(params.requestId)
+  })
+  const inspect = async () => {
+    const layout = await contents.executeJavaScript(`(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return {url: location.href, scale: devicePixelRatio,
+        background: getComputedStyle(document.querySelector('#css-image')).backgroundImage};
+    })()`)
+    await debug.sendCommand('DOM.enable')
+    await debug.sendCommand('CSS.enable')
+    const { root } = await debug.sendCommand('DOM.getDocument')
+    const { nodeId } = await debug.sendCommand('DOM.querySelector', {
+      nodeId: root.nodeId,
+      selector: '#css-glyphs',
+    })
+    assert(nodeId, 'Font evidence must come from the rendered CSS fixture heading')
+    const { fonts } = await debug.sendCommand('CSS.getPlatformFontsForNode', { nodeId })
+    const { frameTree } = await debug.sendCommand('Page.getFrameTree')
+    assert.equal(frameTree.frame.url, layout.url)
+    await until(
+      () => [...responses.keys()].filter((id) => finished.has(id)).length >= 4,
+      'finished CSS, font and selected image loads',
+    )
+    const loaded = await Promise.all(
+      [...responses].map(async ([requestId, response]) => {
+        if (!finished.has(requestId)) return null
+        const request = requests.get(requestId)
+        assert(request && request.url === response.url)
+        assert.equal(request.method, 'GET')
+        assert.equal(request.frameId, frameTree.frame.id)
+        const { body, base64Encoded } = await debug.sendCommand('Network.getResponseBody', {
+          requestId,
+        })
+        const bytes = Buffer.from(body, base64Encoded ? 'base64' : 'utf8')
+        return {
+          ...response,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          ...(response.type === 'Stylesheet' ? { css: bytes.toString('utf8') } : {}),
+        }
+      }),
+    )
+    return { ...layout, fonts, loaded: loaded.filter(Boolean) }
+  }
+  const deny = async (variants: unknown) => {
+    assert(Array.isArray(variants) && variants.length > 0 && variants.length <= 8)
+    for (const { url, kind } of variants) {
+      const target = new URL(url)
+      assert.equal(target.origin, origin)
+      assert.match(
+        target.pathname,
+        /^\/publication-[a-f0-9]{64}\/\d+\/resource\/(stylesheet|image|font)\/\d+$/,
+      )
+      assert(['stylesheet', 'image', 'font'].includes(kind))
+    }
+    const before = new Set(responses.keys())
+    const outcomes =
+      await contents.executeJavaScript(`Promise.all(${JSON.stringify(variants)}.map(({url, kind}) => {
+      if (kind === 'font') return new FontFace('Denied native font', 'url(' + JSON.stringify(url) + ')').load().then(() => false, () => true);
+      return new Promise(resolve => {
+        const element = document.createElement(kind === 'image' ? 'img' : 'link');
+        const done = denied => { element.remove(); resolve(denied); };
+        element.onload = () => done(false);
+        element.onerror = () => done(true);
+        if (kind === 'image') element.src = url;
+        else Object.assign(element, {rel: 'stylesheet', href: url, crossOrigin: 'anonymous'});
+        document.head.append(element);
+      });
+    }))`)
+    assert.deepEqual(
+      outcomes,
+      variants.map(() => true),
+    )
+    const served = [...responses].filter(
+      ([id, response]) => !before.has(id) && response.status === 200,
+    )
+    assert.deepEqual(served, [], 'A rejected CSS request received publication bytes')
+    return variants
+  }
+  return { inspect, deny }
+}
+
 export function createMdxExecutionProbes({
   getWindow,
   shutdown,
   replaceOwner,
   file,
+  observeCss,
 }: {
   getWindow: () => BrowserWindow | null
   shutdown: () => Promise<void>
   replaceOwner: () => Promise<void>
   file: string
+  observeCss: boolean
 }) {
   const guests = new Map<
     number,
@@ -650,6 +777,7 @@ export function createMdxExecutionProbes({
       crashed: boolean
       chooserCancellationInstalled: boolean
       acknowledgedTheme: string | null
+      css?: ReturnType<typeof observeCssResources>
     }
   >()
   let startup: ReturnType<typeof watchNativeStartup> | undefined
@@ -672,11 +800,14 @@ export function createMdxExecutionProbes({
         crashed: false,
         chooserCancellationInstalled: false,
         acknowledgedTheme: null as string | null,
+        css: observeCss ? observeCssResources(contents) : undefined,
       }
       const debug = contents.debugger
       const send = debug.sendCommand.bind(debug)
       debug.sendCommand = (method, params, sessionId) => {
         const result = send(method, params, sessionId)
+        if (record.css && method === 'Page.enable' && !sessionId)
+          return Promise.all([result, send('Network.enable')]).then(([page]) => page)
         if (method === 'Page.setInterceptFileChooserDialog') {
           record.chooserCancellationInstalled = false
           return result.then((response) => {
@@ -718,12 +849,14 @@ export function createMdxExecutionProbes({
   app.on('web-contents-created', observe)
   app.once('will-quit', () => app.off('web-contents-created', observe))
   return async (input: unknown) => {
-    const { action, id, priorId, rect, outcome } = input as {
+    const { action, id, priorId, rect, outcome, cssPixels, variants } = input as {
       action: string
       id: number
       priorId: number
       rect: Rectangle
       outcome: unknown
+      cssPixels?: boolean
+      variants?: unknown
     }
     const owner = getWindow()
     assert(owner && !owner.isDestroyed())
@@ -791,7 +924,7 @@ export function createMdxExecutionProbes({
     if (action === 'capture-placement') {
       const views = nativeViews()
       assert(views.length <= 1)
-      return capturePlacement(owner, rect, views[0])
+      return capturePlacement(owner, rect, views[0], observeCss && cssPixels)
     }
     if (action === 'capture') {
       assert(rect && rect.width > 0 && rect.height > 0)
@@ -819,6 +952,12 @@ export function createMdxExecutionProbes({
     const contents = record.contents
     assert(!contents.isDestroyed())
     switch (action) {
+      case 'css-resources':
+        assert(record.css && nativeViews().some((view) => view.webContents === contents))
+        return record.css.inspect()
+      case 'css-denials':
+        assert(record.css && nativeViews().some((view) => view.webContents === contents))
+        return record.css.deny(variants)
       case 'state':
         return contents.executeJavaScript(guestState)
       case 'storage': {

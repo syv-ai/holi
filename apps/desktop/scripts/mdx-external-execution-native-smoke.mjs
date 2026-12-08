@@ -17,7 +17,6 @@ import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
 const [raw, redirect, cdn] = fixtureOrigins
 const remote = 'fixture/isolated-mdx'
 const path = 'notes/fixture.mdx'
-const routes = ['counter', 'counter-label', 'redirect', 'cdn']
 const allow = (origin) => `Allow ${origin}`
 const retired = /MDX (?:artifact|execution|lease) unavailable|MDX context changed/i
 
@@ -32,7 +31,14 @@ export function externalExecutionSource(sha) {
 export async function runExternalExecutionNativeAcceptance(
   page,
   { vault, source, isolation, ui, checks, report, saveImage, saveVideo },
+  css = null,
 ) {
+  const rawRoutes = css?.rawRoutes ?? ['counter', 'counter-label']
+  const upstreamRoutes = [...rawRoutes, 'redirect']
+  const routes = [...upstreamRoutes, 'cdn', ...(css?.cdnRoutes ?? [])]
+  const revokedOrigin = css ? cdn : raw
+  const remainingOrigins = fixtureOrigins.filter((origin) => origin !== revokedOrigin)
+  const name = css ? 'css-execution' : 'external-execution'
   const { call, wire, rpc, refuse } = createMdxSmokeClient(page)
   const { button, click, openResources } = createMdxNativeResourceControls(page, ui)
   const { evaluate } = page
@@ -46,6 +52,17 @@ export async function runExternalExecutionNativeAcceptance(
           element => /requires consent/i.test(element.textContent))`),
       'Preview refuses to execute without origin consent',
     )
+  const pendingConsent = async () => {
+    if (!css) return
+    await ui.waitFor(
+      () =>
+        evaluate(
+          'window.__mdxSmoke.diagnostics().some(({ message }) => /requires consent/i.test(message))',
+        ),
+      'Source diagnostics report pending resource consent',
+    )
+    assert.equal(await probe('current'), null)
+  }
   const recordGuest = (count, dark) =>
     ui.waitFor(
       async () => {
@@ -65,7 +82,7 @@ export async function runExternalExecutionNativeAcceptance(
       `external counter ${count}, ${dark ? 'dark' : 'light'}, in attached native guest`,
     )
   const history = fixtureOrigins.map((origin) => ['approval', origin])
-  history.push(['revocation', raw])
+  history.push(['revocation', revokedOrigin])
   const snapshots = (report.snapshots = {})
   const captureNetwork = async (label, approvals) => {
     const { network, resourcePushes, consentVersion } = await ui.windowStatus(page)
@@ -100,14 +117,14 @@ export async function runExternalExecutionNativeAcceptance(
     images: [],
   })
   let started
-  const frame = async (filename, guest = null) => {
+  const frame = async (filename, guest = null, cssPixels = false) => {
     await ui.settledPaint(page)
     const placement = await probe('current')
     assert.equal(placement?.id ?? null, guest?.id ?? null)
     const state = guest && (await probe('state', guest))
     const rect = await evaluate('({x:0,y:0,width:innerWidth,height:innerHeight})')
-    const { png, size, guestSha256 } = await ui.untilDeadline(
-      () => probe('capture-placement', { rect }),
+    const { png, size, guestSha256, pixels } = await ui.untilDeadline(
+      () => probe('capture-placement', { rect, cssPixels }),
       performance.now() + 10000,
       'native owner and guest capture',
     )
@@ -123,9 +140,19 @@ export async function runExternalExecutionNativeAcceptance(
     if (saveVideo) capture.frames = frames.push({ image, timestamp: (time - started) / 1000 })
     if (filename) {
       await saveImage(filename, image)
-      capture.images.push({ filename, guestBounds: placement?.bounds ?? null })
+      capture.images.push({
+        filename,
+        guestBounds: placement?.bounds ?? null,
+        ...(css &&
+          state && {
+            guestSha256,
+            dark: state.dark,
+            counter: state.counter,
+            heading: state.heading,
+          }),
+      })
     }
-    return { image, guestSha256 }
+    return { image, guestSha256, pixels }
   }
   const stalePlacement = async (intent) => {
     await refuse(
@@ -148,7 +175,7 @@ export async function runExternalExecutionNativeAcceptance(
 
   report.source = {
     path,
-    url: entryUrl(report.fixtureSha),
+    url: css?.url ?? entryUrl(report.fixtureSha),
     sha256: createHash('sha256').update(source).digest('hex'),
   }
   report.stage = 'legacy consent and vault trust'
@@ -167,35 +194,44 @@ export async function runExternalExecutionNativeAcceptance(
 
   report.stage = 'fresh approvals'
   await openResources(allow(raw))
+  await pendingConsent()
   idleNetwork(
     await captureNetwork('rawPending', 0),
     baseline,
     'legacy approvals cannot authorize code',
   )
   assert.equal(await probe('current'), null)
-  assert(
-    await evaluate(
-      `document.querySelector('[aria-label="MDX resources"]')?.textContent.includes('execute in MDX Preview')`,
-    ),
+  const purposeCopy = await evaluate(
+    `document.querySelector('[aria-label="MDX resources"]')?.textContent`,
   )
-  await frame('external-execution-consent.png')
+  assert.match(purposeCopy, /external modules to execute[\s\S]*in MDX Preview/)
+  if (css) assert.match(purposeCopy, /stylesheets, fonts, and images[\s\S]*to load/)
+  await frame(`${name}-consent.png`)
   await click(allow(raw))
   await openResources(allow(redirect))
+  if (css) {
+    await openResources(allow(cdn))
+    await openResources(allow(redirect))
+  }
+  await pendingConsent()
   const rawApproved = await captureNetwork('redirectPending', 1)
   assert.equal(snapshots.redirectPending.consentVersion, 2)
-  verifyFetches(rawApproved, baseline, [raw], routes.slice(0, 2), 'raw origin only')
-  if (saveVideo) await frame()
+  verifyFetches(rawApproved, baseline, [raw], rawRoutes, 'raw origin only')
+  if (css) await frame(`${name}-transitive-pending.png`)
+  else if (saveVideo) await frame()
   await click(allow(redirect))
   await openResources(allow(cdn))
+  await pendingConsent()
   const redirectApproved = await captureNetwork('cdnPending', 2)
   verifyFetches(
     redirectApproved,
     rawApproved,
     [raw, redirect],
-    routes.slice(0, 3),
+    upstreamRoutes,
     'no CDN before approval',
   )
-  if (saveVideo) await frame()
+  if (css) await frame(`${name}-redirect-target-pending.png`)
+  else if (saveVideo) await frame()
   await click(allow(cdn))
   await ui.waitFor(
     () => ui.cleanDiagnostics(page),
@@ -205,7 +241,9 @@ export async function runExternalExecutionNativeAcceptance(
   verifyFetches(approved, redirectApproved, fixtureOrigins, routes, 'all origins approved')
   assert(snapshots.allApproved.resourcePushes > snapshots.cdnPending.resourcePushes)
   checks.push(
-    'legacy grants cannot authorize code; three fresh native approvals gate each DNS, TLS and HTTP route, including the query-bearing helper and verified redirect',
+    css
+      ? 'the nested stylesheet independently discovers the CDN while the redirect is still blocked; saved approvals gate all observed DNS, TLS and HTTP transport'
+      : 'legacy grants cannot authorize code; three fresh native approvals gate each DNS, TLS and HTTP route, including the query-bearing helper and verified redirect',
   )
 
   report.stage = 'external native input and themes'
@@ -231,11 +269,15 @@ export async function runExternalExecutionNativeAcceptance(
   assert.equal(report.storage.origin, 'null')
   assert.equal(report.storage.cookies, 0)
   assert.deepEqual(Object.values(report.storage.denials), Array(10).fill('SecurityError'))
-  const beforeClick = await frame('external-execution-before-click.png', first)
+  const cssProof = css && (await css.inspect({ probe, call, wire, evaluate, published, first }))
+  if (css) report.css = cssProof.evidence
+  const beforeClick = await frame(`${name}-before-click.png`, first, !!css)
+  cssProof?.assertPixels('beforeClick', beforeClick.pixels, false)
   report.nativeClick = await probe('click', first)
   assert.deepEqual(report.nativeClick, [{ trusted: true, active: true }])
   assert.equal((await recordGuest(1, false)).id, first.id)
-  const light = await frame('external-execution-light.png', first)
+  const light = await frame(`${name}-light.png`, first, !!css)
+  cssProof?.assertPixels('light', light.pixels, false)
   assert.notEqual(
     beforeClick.guestSha256,
     light.guestSha256,
@@ -243,7 +285,12 @@ export async function runExternalExecutionNativeAcceptance(
   )
   await evaluate('window.__mdxSmoke.theme("dark")')
   assert.equal((await recordGuest(1, true)).id, first.id)
-  const dark = await frame('external-execution-dark.png', first)
+  const dark = await frame(`${name}-dark.png`, first, !!css)
+  cssProof?.assertPixels('dark', dark.pixels, true)
+  if (css)
+    checks.push(
+      'CDP proves exact rewritten CSS, the selected image and custom glyphs; native light and dark pixels preserve the trusted counter state',
+    )
   assert(!light.image.equals(dark.image), 'Light and dark native captures were identical')
   checks.push(
     'the native external counter receives pointer input, increments, and retains state across live theme changes in an opaque memory-only guest',
@@ -285,6 +332,21 @@ export async function runExternalExecutionNativeAcceptance(
   const intent = await evaluate('window.holiSmoke.lastPresentation()')
   assert.notEqual(intent.id, published.id)
   assert.deepEqual(await call('executionState', intent, 'query'), { kind: 'ready' })
+  if (cssProof) {
+    const replacement = await css.inspect({
+      probe,
+      call,
+      wire,
+      evaluate,
+      published: intent,
+      first: guest,
+    })
+    assert.notEqual(replacement.evidence.publication, cssProof.evidence.publication)
+    report.css.replacement = replacement.evidence
+    report.css.replacement.staleRequests = await cssProof.rejectInReplacement(guest)
+    const replacementFrame = await frame(`${name}-replacement.png`, guest, true)
+    replacement.assertPixels('replacement', replacementFrame.pixels, true)
+  } else await frame(null, guest)
   const beforeRevoke = await captureNetwork('beforeRevocation', 3)
   verifyFetches(
     beforeRevoke,
@@ -293,7 +355,6 @@ export async function runExternalExecutionNativeAcceptance(
     routes,
     'replacement after Source roundtrip',
   )
-  await frame(null, guest)
   checks.push(
     'switching to retained Source cancels and retires the external publication; Preview creates a fresh native guest',
   )
@@ -310,17 +371,38 @@ export async function runExternalExecutionNativeAcceptance(
     const { approved: grants } = await call('externalResources', sibling, 'query')
     assert.deepEqual(grants.map(({ origin }) => origin).sort(), [...fixtureOrigins].sort())
     assert(grants.every(({ purpose }) => purpose === MDX_RESOURCE_PURPOSE))
-    const grant = grants.find(({ origin }) => origin === raw)
+    const grant = grants.find(({ origin }) => origin === revokedOrigin)
+    assert(grant)
     assert.equal((await probe('current')).id, guest.id)
-    assert.deepEqual(await call('revokeExternalResource', { ...sibling, grantId: grant.id }), {
-      ok: true,
-    })
+    const revoke = async () => {
+      assert.deepEqual(await call('revokeExternalResource', { ...sibling, grantId: grant.id }), {
+        ok: true,
+      })
+    }
+    if (css) {
+      await css.revokeWithStreams({
+        page,
+        ui,
+        call,
+        wire,
+        refuse,
+        owner,
+        revoke,
+        report,
+        captureNetwork,
+        beforeRevoke,
+        assertLive: async () => assert.equal((await probe('current'))?.id, guest.id),
+      })
+    } else await revoke()
     await ui.waitFor(
       () => probe('closed', guest),
       'origin revocation destroys and detaches the live guest',
     )
     const remaining = await call('externalResources', sibling, 'query')
-    assert.deepEqual(remaining.approved.map(({ origin }) => origin).sort(), [redirect, cdn].sort())
+    assert.deepEqual(
+      remaining.approved.map(({ origin }) => origin).sort(),
+      [...remainingOrigins].sort(),
+    )
   } finally {
     await call('releaseDiagnosticsLease', sibling)
   }
@@ -334,18 +416,32 @@ export async function runExternalExecutionNativeAcceptance(
     'Retry recompiles without stale access',
   )
   await previewError()
-  await frame('external-execution-revoked.png')
+  await frame(`${name}-revoked.png`)
   await click('Source')
-  await openResources(allow(raw))
+  await openResources(allow(revokedOrigin))
+  await pendingConsent()
   const blockedAgain = await captureNetwork('newConsentRequired', 4)
-  idleNetwork(
-    blockedAgain,
-    beforeRevoke,
-    'revocation and fresh consent request do not use stale traffic',
-  )
-  await frame('external-execution-consent-required-again.png')
+  if (css) {
+    verifyFetches(
+      blockedAgain,
+      report.streamCancellation.networkWhilePaused,
+      remainingOrigins,
+      upstreamRoutes,
+      'only still-approved upstream routes may retry after nested-origin revocation',
+    )
+    assert(blockedAgain.sequence > beforeRevoke.sequence)
+  } else {
+    idleNetwork(
+      blockedAgain,
+      beforeRevoke,
+      'revocation and fresh consent request do not use stale traffic',
+    )
+  }
+  await frame(`${name}-consent-required-again.png`)
   checks.push(
-    'revoking only the raw origin through a second owned lease retires the live guest across leases, denies stale reads and placements, and requires fresh consent without traffic',
+    css
+      ? 'revoking the nested resource origin cancels the real font and image streams and retires the visible CSS graph across leases; only still-approved upstream routes can retry'
+      : 'revoking only the raw origin through a second owned lease retires the live guest across leases, denies stale reads and placements, and requires fresh consent without traffic',
   )
 
   report.stage = 'editable Source and local recovery'
@@ -375,11 +471,11 @@ export async function runExternalExecutionNativeAcceptance(
     return state.heading === 'Local preview recovered' && !state.counter && guest
   }, 'local Preview renders after editing the retained editor')
   assert.notEqual(local.id, guest.id)
-  await frame('external-execution-recovered.png', local)
+  await frame(`${name}-recovered.png`, local)
   if (saveVideo) {
     await ui.delay(500)
     await frame(null, local)
-    await saveVideo('external-execution.webm', frames)
+    await saveVideo(`${name}.webm`, frames)
     capture.encoded = true
   }
   checks.push(
@@ -407,7 +503,7 @@ export async function runExternalExecutionNativeAcceptance(
   })
   try {
     const { approved: remaining } = await call('externalResources', priorVault, 'query')
-    assert.deepEqual(remaining.map(({ origin }) => origin).sort(), [redirect, cdn].sort())
+    assert.deepEqual(remaining.map(({ origin }) => origin).sort(), [...remainingOrigins].sort())
     const alternate = 'fixture/isolated-mdx-b'
     assert((await rpc({ path: 'vaults.open', type: 'mutation', input: { remote: alternate } })).ok)
     await refuse(
