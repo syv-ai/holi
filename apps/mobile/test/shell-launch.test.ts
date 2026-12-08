@@ -1,0 +1,17 @@
+import { describe, expect, it } from 'vitest'
+import { selectMobileLaunch } from '../app/launch.ios'
+
+describe('mobile shell launch selection', () => {
+  it('uses the production shell unless compatibility diagnostics are explicitly selected', () => {
+    expect(selectMobileLaunch({})).toBe('production')
+    expect(selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'compatibility' })).toBe('compatibility')
+    expect(selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'other' })).toBe('production')
+    expect(selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'shell-fixture' })).toBe('production')
+    expect(
+      selectMobileLaunch({
+        HOLI_MOBILE_LAUNCH: 'shell-fixture',
+        HOLI_MOBILE_SHELL_FIXTURE_RUN_ID: '12345678-1234-4234-8234-123456789abc',
+      }),
+    ).toBe('fixture')
+  })
+})

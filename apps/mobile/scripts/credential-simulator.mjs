@@ -182,6 +182,7 @@ async function runCredentialSimulator() {
           SIMCTL_CHILD_HOLI_CREDENTIAL_DIAGNOSTIC: '1',
           SIMCTL_CHILD_HOLI_COMPAT_RUN_ID: runId,
           SIMCTL_CHILD_HOLI_CREDENTIAL_PHASE: phase,
+          SIMCTL_CHILD_HOLI_MOBILE_LAUNCH: 'compatibility',
         },
       })
       const pid = Number(output.match(/: (\d+)$/)?.[1])

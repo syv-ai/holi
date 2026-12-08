@@ -14,6 +14,17 @@ Holi signs in with GitHub and nothing else. There is no Holi server, session, us
 - **Sign-out** deletes the keychain entry and stops sync. Clones stay on disk. An optional "also delete local clones" lists clones with unpushed commits first, then moves each clone to the OS trash rather than deleting it.
 - **Offline needs no session check**: only pull and push wait for the network.
 
+## Mobile
+
+The iOS shell uses the same GitHub device flow and credential slot through the
+native Keychain adapter. It displays the device code before polling and opens only
+`https://github.com/login/device`; if opening fails, the code remains available
+for manual entry. The OAuth client ID is public configuration in the iOS bundle
+key `HoliGitHubOAuthClientID`, not a secret or a user credential. The shell reports
+whether a credential is present, not a verified account identity. Saved vault
+selection restores offline independently of Keychain read success, and signing
+out never removes local clones.
+
 ## Rules
 
 - No authorization checks in the client. A check running on the machine of the person it restricts is not a boundary, and shipping one would suggest protection that does not exist.

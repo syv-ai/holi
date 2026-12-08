@@ -97,7 +97,10 @@ const defaultWait = (milliseconds: number, signal: CancellationSignal) =>
 export async function authorizeWithGitHub(
   options: DeviceAuthOptions,
 ): Promise<DeviceAuthorizationSession> {
-  if (!options.clientId) throw new Error('GitHub OAuth client ID is required')
+  if (!options.clientId)
+    throw new Error(
+      'GitHub sign-in is not configured. Set HoliGitHubOAuthClientID in the iOS app configuration.',
+    )
   const controller = createCancellation()
   const abort = () => controller.abort()
   options.signal?.addEventListener('abort', abort, { once: true })
