@@ -2955,16 +2955,26 @@ test('Mail reopens its saved layout and can restore split without remounting its
   expect(localStorage.getItem('holi.mail.single-column')).toBe('false')
 })
 
-test('sender-only Reply opens the composer with the sender as its only recipient', async () => {
+test('sender-only Reply excludes other participants while Reply all includes them', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [...message.to, { name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
   const user = userEvent.setup()
   render(<MailShell />)
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
   await user.click(await screen.findByRole('button', { name: 'Reply' }))
   await screen.findByRole('textbox', { name: 'Message' })
-  const recipient = screen.getByRole('textbox', { name: 'To' }).parentElement!
-  expect(within(recipient).getByText('Jane Doe')).toBeVisible()
-  expect(within(recipient).queryByText('Ada')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Reply all' })).toBeVisible()
+  const composer = () => within(screen.getByRole('region', { name: 'Compose mail' }))
+  expect(composer().getByText('Jane Doe')).toBeVisible()
+  expect(composer().queryByText('Grace Hopper')).toBeNull()
+  expect(composer().queryByText('Ada')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Reply all' }))
+  await waitFor(() => expect(composer().getByText('Grace Hopper')).toBeVisible())
+  expect(composer().getByText('Jane Doe')).toBeVisible()
 })
 
 test('reply all opens the focused composer before the thread messages', async () => {
