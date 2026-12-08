@@ -436,12 +436,16 @@ export async function runProductionAppAcceptance({
       desktop = await startOwnedLinuxDesktop({
         owned,
         signal: runSignal,
-        display: process.env.DISPLAY,
-        auth: process.env.XAUTHORITY,
         runtime,
         evidence: destination,
+        xresHelper: process.env.HOLI_XRES_HELPER,
       })
-      receipt.desktop = { processes: desktop.processes, ready: desktop.ready }
+      receipt.desktop = {
+        processes: desktop.processes,
+        ready: desktop.ready,
+        pidNamespace: desktop.pidNamespace,
+        daemonPidNamespace: desktop.daemonPidNamespace,
+      }
     }
     const launched = await launchContainedProductionApp({
       executable,
@@ -452,9 +456,11 @@ export async function runProductionAppAcceptance({
         HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
         ...(pi ? { PATH: `${piNodePath}:${profile.env.PATH}` } : {}),
         ...(codex || pi ? { LANG: 'C.UTF-8' } : {}),
-        ...(process.platform === 'linux'
-          ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
-          : {}),
+        ...(desktop
+          ? {}
+          : process.platform === 'linux'
+            ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
+            : {}),
       },
       ...(process.platform === 'linux'
         ? { linuxPolicyExecutable: process.env.HOLI_LINUX_POLICY }

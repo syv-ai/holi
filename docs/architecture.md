@@ -383,6 +383,9 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   closest existing ancestor and re-checks containment. It is the only thing between a path and the
   user's filesystem.
 - **Renderer isolation.** No Node in the renderer, no token in the renderer.
+- **Native banner acceptance** uses a private authenticated Xvfb inside the Linux worker.
+  Before pointer input, XRes must bind the visible window to the live notification daemon
+  in that same PID namespace; see [native banner ownership](adr/0005-linux-native-banner-window-ownership.md).
 - **Authorization is GitHub's**, at push time. Holi performs no permission checks of its own: a
   check running on the machine of the person it restricts is not a boundary.
 - **The agent's trust boundary is repo access.** Members are trusted colleagues. A destructive git

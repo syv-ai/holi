@@ -9,7 +9,6 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -19,6 +18,7 @@ import { stageProductionCodex } from './production-app-codex.mjs'
 import { stageProductionPi } from './production-app-pi.mjs'
 import { listNativeProcesses, listPidNamespace } from './production-native-processes.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
+import { startOwnedLinuxDisplay } from './owned-linux-display.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
 
@@ -90,16 +90,22 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = await startDisplay(runtime, owned, bounded)
+    const display = ['codex-banner', 'desktop-bootstrap'].includes(scenario)
+      ? null
+      : await startOwnedLinuxDisplay({
+          runtime,
+          owned,
+          signal: bounded,
+          environment: { ...process.env, HOME: home },
+        })
     bounded.throwIfAborted()
     if (scenario === 'desktop-bootstrap') {
       desktopProbe = await startOwnedLinuxDesktop({
         owned,
         signal: bounded,
-        display: display.name,
-        auth: display.auth,
         runtime,
         evidence: resolve(evidence),
+        xresHelper: process.env.HOLI_XRES_HELPER,
         environment: {
           PATH: process.env.PATH,
           ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
@@ -112,7 +118,17 @@ export async function runLinuxProductionWorker({
         },
       })
       await desktopProbe.close()
-      result = { schema: 1, scenario, status: 'passed', desktop: { ready: desktopProbe.ready } }
+      result = {
+        schema: 1,
+        scenario,
+        status: 'passed',
+        desktop: {
+          ready: desktopProbe.ready,
+          processes: desktopProbe.processes,
+          pidNamespace: desktopProbe.pidNamespace,
+          daemonPidNamespace: desktopProbe.daemonPidNamespace,
+        },
+      }
     } else {
       const emergency = new AbortController()
       let timer
@@ -169,11 +185,13 @@ export async function runLinuxProductionWorker({
               HOLI_LINUX_WORKER: '1',
               HOLI_LINUX_POLICY: policy,
               HOLI_LINUX_EVIDENCE_PREPARED: '1',
+              ...(process.env.HOLI_XRES_HELPER
+                ? { HOLI_XRES_HELPER: process.env.HOLI_XRES_HELPER }
+                : {}),
               ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
               ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
               TMPDIR: workerTemp,
-              DISPLAY: display.name,
-              XAUTHORITY: display.auth,
+              ...(display ? { DISPLAY: display.name, XAUTHORITY: display.auth } : {}),
             },
             signal: emergency.signal,
             timeoutMs: timeoutMs + 55_000,
@@ -309,37 +327,4 @@ export async function runLinuxProductionWorker({
   }
   if (primary) throw primary
   return result
-}
-
-async function startDisplay(runtime, owned, signal) {
-  const auth = join(runtime, 'Xauthority')
-  const cookie = randomBytes(16).toString('hex')
-  await writeFile(auth, '', { mode: 0o600, flag: 'wx' })
-  await owned.run('xauth', ['-f', auth, 'add', ':0', 'MIT-MAGIC-COOKIE-1', cookie], {
-    signal,
-    label: 'prepare display authentication',
-  })
-  const server = owned.start(
-    'Xvfb',
-    ['-displayfd', '1', '-screen', '0', '1280x900x24', '-nolisten', 'tcp', '-auth', auth],
-    { outputLimit: 4096 },
-  )
-  let display = ''
-  server.child.stdout.on('data', (chunk) => {
-    display = (display + chunk.toString()).slice(-128)
-  })
-  const bounded = AbortSignal.any([signal, AbortSignal.timeout(10000)])
-  for (;;) {
-    bounded.throwIfAborted()
-    if (server.child.exitCode !== null || server.child.signalCode !== null)
-      throw new Error('owned Xvfb exited before readiness: ' + server.output)
-    if (/^\d+\n$/.test(display)) break
-    await sleep(25, undefined, { signal: bounded })
-  }
-  const name = ':' + Number(display.trim())
-  await owned.run('xauth', ['-f', auth, 'add', name, 'MIT-MAGIC-COOKIE-1', cookie], {
-    signal,
-    label: 'bind display authentication',
-  })
-  return { name, auth }
 }

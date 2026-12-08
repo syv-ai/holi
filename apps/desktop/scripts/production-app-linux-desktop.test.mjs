@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { PassThrough } from 'node:stream'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 
 test('requires explicit owned Linux desktop resources', async () => {
@@ -15,7 +16,15 @@ test(
   { skip: process.platform !== 'linux' },
   async () => {
     const owned = {
+      async run(command) {
+        return { stdout: command === 'readlink' ? 'pid:[123]\n' : '' }
+      },
       start(command) {
+        if (command === 'Xvfb') {
+          const stdout = new PassThrough()
+          setImmediate(() => stdout.write('99\n'))
+          return { child: { pid: 90, stdout, exitCode: null, signalCode: null }, output: '' }
+        }
         return command === 'dbus-daemon'
           ? {
               child: { exitCode: null, signalCode: null },
@@ -39,10 +48,9 @@ test(
         startOwnedLinuxDesktop({
           owned,
           signal: new AbortController().signal,
-          display: ':owned',
-          auth: join(root, 'auth'),
           runtime,
           evidence,
+          xresHelper: '/helper',
         }),
         /openbox exited \(code=7, signal=none\): stdout=startup output; stderr=openbox diagnostic/,
       )
@@ -54,27 +62,50 @@ test(
 
 test('reports the owned bus startup failure', { skip: process.platform !== 'linux' }, async () => {
   const owned = {
-    start() {
+    async run(command) {
+      return { stdout: command === 'readlink' ? 'pid:[123]\n' : '' }
+    },
+    start(command) {
+      if (command === 'Xvfb') {
+        const stdout = new PassThrough()
+        setImmediate(() => stdout.write('99\n'))
+        return { child: { pid: 90, stdout, exitCode: null, signalCode: null }, output: '' }
+      }
       return {
         child: { exitCode: 1, signalCode: null },
         stderr: 'native bus startup diagnostic',
       }
     },
   }
-  await assert.rejects(
-    startOwnedLinuxDesktop({
-      owned,
-      signal: new AbortController().signal,
-      display: ':owned',
-      auth: '/owned/auth',
-      runtime: '/owned/runtime',
-      evidence: '/owned/evidence',
-    }),
-    /Private D-Bus exited: native bus startup diagnostic/,
-  )
+  const root = await mkdtemp(join(tmpdir(), 'holi-linux-desktop-test-'))
+  const runtime = join(root, 'runtime')
+  await mkdir(runtime)
+  try {
+    await assert.rejects(
+      startOwnedLinuxDesktop({
+        owned,
+        signal: new AbortController().signal,
+        runtime,
+        evidence: root,
+        xresHelper: '/helper',
+      }),
+      /Private D-Bus exited: native bus startup diagnostic/,
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
-for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 'recorder-failure']) {
+for (const outcome of [
+  'wrong-sender',
+  'ambiguous-window',
+  'foreign-owner',
+  'missing-owner',
+  'spoofed-property',
+  'changed-after-visible',
+  'cancel-visible',
+  'recorder-failure',
+]) {
   test(
     'native banner refuses ' + outcome + ' without a pointer click',
     {
@@ -92,11 +123,22 @@ for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 're
       const stopped = new Set()
       let nextPid = 100
       let clicks = 0
+      let ownerChanged = false
       const title = 'Banner 12345678-1234-1234-1234-123456789abc'
       const body = 'Synthetic owned Codex notification'
       const reason = new Error('cancel while the banner is visible')
       const owned = {
         start(command) {
+          if (command === 'Xvfb') {
+            const stdout = new PassThrough()
+            setImmediate(() => stdout.write('99\n'))
+            const record = {
+              child: { pid: 90, stdout, exitCode: null, signalCode: null },
+              output: '',
+            }
+            records.set(command, record)
+            return record
+          }
           if (command === 'ffmpeg')
             writeFileSync(join(evidence, 'codex-banner.webm'), 'video fixture')
           const failed = command === 'ffmpeg' && outcome === 'recorder-failure'
@@ -117,6 +159,16 @@ for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 're
           return record
         },
         async run(command, args) {
+          if (command === 'xauth') return { stdout: '' }
+          if (command === 'readlink') return { stdout: 'pid:[123]\n' }
+          if (command === '/helper') {
+            if (outcome === 'missing-owner') throw new Error('XRes client PID unavailable')
+            const pid =
+              outcome === 'foreign-owner' || (outcome === 'changed-after-visible' && ownerChanged)
+                ? 999
+                : 103
+            return { stdout: pid + '\n' }
+          }
           if (command === 'dbus-send')
             return {
               stdout:
@@ -129,17 +181,25 @@ for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 're
                 '\n',
             }
           if (command === 'xprop' && args[0] === '-root') return { stdout: 'window id # 0x20' }
-          if (command === 'xprop')
-            return { stdout: 'WM_CLASS(STRING) = "dunst", "Dunst"\n_NET_WM_PID(CARDINAL) = 103\n' }
+          if (command === 'xprop' && args.includes('WM_CLASS'))
+            return {
+              stdout:
+                'WM_CLASS(STRING) = "dunst", "Dunst"\n' +
+                (outcome === 'spoofed-property'
+                  ? '_NET_WM_PID(CARDINAL) = 999\n'
+                  : outcome === 'foreign-owner'
+                    ? '_NET_WM_PID(CARDINAL) = 103\n'
+                    : ''),
+            }
+          if (command === 'xprop') return { stdout: 'WM_CLASS(STRING) = "dunst", "Dunst"\n' }
           if (command === 'xdotool') {
             if (args[0] === 'search')
               return {
-                stdout:
-                  args.at(-1) === '106'
-                    ? '77\n'
-                    : outcome === 'ambiguous-window'
-                      ? '44\n45\n'
-                      : '44\n',
+                stdout: args.includes('106')
+                  ? '77\n'
+                  : outcome === 'ambiguous-window'
+                    ? '44\n45\n'
+                    : '44\n',
               }
             if (args[0] === 'getactivewindow') return { stdout: '77\n' }
             if (args[0] === 'getwindowgeometry')
@@ -169,10 +229,9 @@ for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 're
         desktop = await startOwnedLinuxDesktop({
           owned,
           signal: new AbortController().signal,
-          display: ':99',
-          auth: join(root, 'auth'),
           runtime,
           evidence,
+          xresHelper: '/helper',
         })
         const operation = desktop.interaction({
           signal: controller.signal,
@@ -190,7 +249,8 @@ for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 're
             return 'notified'
           },
           onVisible: () => {
-            controller.abort(reason)
+            if (outcome === 'changed-after-visible') ownerChanged = true
+            if (outcome === 'cancel-visible') controller.abort(reason)
           },
         })
         await assert.rejects(
@@ -198,10 +258,18 @@ for (const outcome of ['wrong-sender', 'ambiguous-window', 'cancel-visible', 're
           outcome === 'wrong-sender'
             ? /Notification sender is not production main/
             : outcome === 'ambiguous-window'
-              ? /Expected one visible owned notification window/
-              : outcome === 'recorder-failure'
-                ? /Desktop recorder exited during native interaction/
-                : (error) => error === reason,
+              ? /Expected one visible Dunst notification window/
+              : outcome === 'foreign-owner'
+                ? /XRes owner is not Dunst/
+                : outcome === 'missing-owner'
+                  ? /XRes client PID unavailable/
+                  : outcome === 'spoofed-property'
+                    ? /Window PID property disagrees with XRes/
+                    : outcome === 'changed-after-visible'
+                      ? /XRes owner is not Dunst/
+                      : outcome === 'recorder-failure'
+                        ? /Desktop recorder exited during native interaction/
+                        : (error) => error === reason,
         )
         assert.equal(clicks, 0)
         if (records.has('xterm'))

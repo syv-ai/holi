@@ -2,20 +2,23 @@ import assert from 'node:assert/strict'
 import { lstat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { startOwnedLinuxDisplay } from './owned-linux-display.mjs'
 
 export async function startOwnedLinuxDesktop({
   owned,
   signal,
-  display,
-  auth,
   runtime,
   evidence,
   environment = process.env,
+  xresHelper,
 }) {
   if (process.platform !== 'linux') throw new Error('Owned desktop requires Linux')
-  if (!owned || !display || !auth || !runtime || !evidence)
+  if (!owned || !runtime || !evidence || !xresHelper)
     throw new TypeError('Owned desktop inputs are required')
-  const env = { ...environment, DISPLAY: display, XAUTHORITY: auth, XDG_RUNTIME_DIR: runtime }
+  const env = { ...environment, XDG_RUNTIME_DIR: runtime }
+  const display = await startOwnedLinuxDisplay({ runtime, owned, signal, environment: env })
+  env.DISPLAY = display.name
+  env.XAUTHORITY = display.auth
   const execute = async (command, args, localSignal = signal) =>
     owned.run(command, args, {
       env,
@@ -23,6 +26,7 @@ export async function startOwnedLinuxDesktop({
       timeoutMs: 10000,
       failOnOutputLimit: true,
       outputLimit: 65536,
+      label: `Linux desktop ${command}${['xdotool', 'xprop'].includes(command) ? ' ' + args[0] : ''}`,
     })
   const poll = async (observe, localSignal) => {
     for (;;) {
@@ -93,6 +97,10 @@ export async function startOwnedLinuxDesktop({
     },
     AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   )
+  const daemonPidNamespace = (
+    await execute('readlink', [`/proc/${daemon.child.pid}/ns/pid`])
+  ).stdout.trim()
+  assert.equal(daemonPidNamespace, display.pidNamespace, 'Daemon and display PID namespaces differ')
   let monitor
   let recorder
   let notificationCount
@@ -116,7 +124,7 @@ export async function startOwnedLinuxDesktop({
         '-video_size',
         '1280x900',
         '-i',
-        display,
+        display.name,
         '-frames:v',
         '1',
         join(evidence, filename),
@@ -134,13 +142,24 @@ export async function startOwnedLinuxDesktop({
     )
   }
   const target = async (localSignal) => {
+    assert.equal(daemon.child.exitCode, null, 'Notification daemon exited before targeting')
+    assert.equal(
+      daemon.child.signalCode,
+      null,
+      'Notification daemon was signalled before targeting',
+    )
     const reply = await execute(
       'xdotool',
-      ['search', '--onlyvisible', '--pid', String(daemon.child.pid)],
+      ['search', '--onlyvisible', '--class', '[Dd]unst'],
       localSignal,
     )
-    const windows = reply.stdout.trim().split(/\s+/u).filter(Boolean)
-    assert.equal(windows.length, 1, 'Expected one visible owned notification window')
+    const candidates = reply.stdout.trim().split(/\s+/u).filter(Boolean)
+    const windows = []
+    for (const candidate of candidates) {
+      const properties = await execute('xprop', ['-id', candidate, 'WM_CLASS'], localSignal)
+      if (/"[Dd]unst"/u.test(properties.stdout)) windows.push(candidate)
+    }
+    assert.equal(windows.length, 1, 'Expected one visible Dunst notification window')
     assert.match(windows[0], /^\d+$/u)
     const window = windows[0]
     const properties = await execute(
@@ -149,8 +168,11 @@ export async function startOwnedLinuxDesktop({
       localSignal,
     )
     assert(/"[Dd]unst"/u.test(properties.stdout), 'Visible notification is not Dunst')
+    const identity = await execute(xresHelper, [window], localSignal)
+    assert.equal(Number(identity.stdout.trim()), daemon.child.pid, 'XRes owner is not Dunst')
     const pid = properties.stdout.match(/_NET_WM_PID\(CARDINAL\) = (\d+)/u)
-    assert.equal(Number(pid?.[1]), daemon.child.pid)
+    if (pid)
+      assert.equal(Number(pid[1]), daemon.child.pid, 'Window PID property disagrees with XRes')
     const dimensions = await execute(
       'xdotool',
       ['getwindowgeometry', '--shell', window],
@@ -179,7 +201,10 @@ export async function startOwnedLinuxDesktop({
   }
   return {
     env,
+    pidNamespace: display.pidNamespace,
+    daemonPidNamespace,
     processes: {
+      display: display.pid,
       bus: bus.child.pid,
       windowManager: windowManager.child.pid,
       daemon: daemon.child.pid,
@@ -286,7 +311,7 @@ export async function startOwnedLinuxDesktop({
           '-video_size',
           '1280x900',
           '-i',
-          display,
+          display.name,
           '-progress',
           'pipe:1',
           '-stats_period',
@@ -361,6 +386,10 @@ export async function startOwnedLinuxDesktop({
           published,
           senderPid: appPid,
           daemonPid: daemon.child.pid,
+          windowOwner: { method: 'XRes 1.2 kernel client PID', pid: daemon.child.pid },
+          displayPid: display.pid,
+          displayPidNamespace: display.pidNamespace,
+          daemonPidNamespace,
           screenshot: 'banner-visible.png',
           video: 'codex-banner.webm',
           nativePointer: true,
@@ -371,7 +400,29 @@ export async function startOwnedLinuxDesktop({
         await onVisible?.(receipt)
         bounded.throwIfAborted()
         recorderAlive()
-        assert.deepEqual(await target(bounded), current, 'Native banner moved before click')
+        assert.equal(
+          await busPid('org.freedesktop.Notifications', bounded),
+          daemon.child.pid,
+          'Notification owner changed before click',
+        )
+        assert.equal(
+          await busPid(sender, bounded),
+          appPid,
+          'Notification sender changed before click',
+        )
+        assert.equal(daemon.child.exitCode, null, 'Notification daemon exited before click')
+        assert.equal(
+          daemon.child.signalCode,
+          null,
+          'Notification daemon was signalled before click',
+        )
+        assert.deepEqual(
+          await target(bounded),
+          current,
+          'Native banner ownership changed before click',
+        )
+        bounded.throwIfAborted()
+        recorderAlive()
         const { X, Y, WIDTH, HEIGHT } = current.geometry
         await execute(
           'xdotool',
