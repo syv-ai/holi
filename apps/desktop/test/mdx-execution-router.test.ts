@@ -418,6 +418,7 @@ type GuestRequest = Pick<
   'url' | 'method' | 'resourceType' | 'webContentsId' | 'uploadData'
 > & {
   frame: Pick<Electron.WebFrameMain, 'frameTreeNodeId'> | null
+  headers?: Record<string, string>
 }
 
 class ElectronGuest extends EventEmitter {
@@ -513,7 +514,9 @@ class ElectronGuest extends EventEmitter {
     if (cancelled) return null
     if (!this.handler || new URL(details.url).protocol !== 'https:')
       throw new Error('Unintercepted request')
-    return this.handler(new Request(details.url, { method: details.method }))
+    return this.handler(
+      new Request(details.url, { method: details.method, headers: details.headers }),
+    )
   }
 
   async loadURL(url: string) {
@@ -716,4 +719,90 @@ describe('MDX execution host stylesheet admission', () => {
       }
     },
   )
+
+  test('serves exact media bytes and single byte ranges only to the current media request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mdx-execution-host-media-'))
+    const runtimeDir = join(dir, 'out', 'mdx-runtime')
+    const guest = new ElectronGuest()
+    const attached = new Set<unknown>()
+    const owner = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      contentView: {
+        addChildView: (view: unknown) => attached.add(view),
+        removeChildView: (view: unknown) => attached.delete(view),
+      },
+    })
+    const host = createMdxExecutionHost(() => owner as unknown as BrowserWindow)
+    const path = 'assets/clip.mp4'
+    const graph = {
+      ...styledGraph,
+      id: 'media',
+      modules: [
+        {
+          ...styledGraph.modules[0]!,
+          code: 'import "./theme.css"; import clip from "./assets/clip.mp4"',
+          imports: {
+            './theme.css': { path: 'theme.css' },
+            './assets/clip.mp4': { resource: path },
+          },
+        },
+      ],
+      resources: [
+        ...styledGraph.resources!,
+        { path, kind: 'binary', mime: 'video/mp4', base64: 'AAECAwQ=' },
+      ],
+    } as unknown as MdxArtifactGraph
+    let presentation: MdxExecutionPresentation | undefined
+    try {
+      await mkdir(runtimeDir, { recursive: true })
+      await writeFile(join(runtimeDir, 'runtime.js'), 'export const mount = () => true')
+      electron.app.getAppPath.mockReturnValue(dir)
+      electron.session.fromPartition.mockReturnValue(guest.session)
+      electron.WebContentsView.mockImplementation(function () {
+        return {
+          webContents: guest,
+          setBounds() {},
+          setVisible(visible: boolean) {
+            guest.visible = visible
+          },
+        }
+      })
+      guest.stylesheetResult.resolve('load')
+      presentation = host.start({
+        graph,
+        reference: { id: graph.id, generation: 1, epoch: 1, lease: 'lease' },
+        focused() {},
+        placement: () => ({ bounds: initial, theme: 'light' }),
+      })
+      await presentation.ready
+      const media = `${new URL(guest.url).origin}/publication-media/1/resource/media/3`
+      const range = await guest.request(media, 'media', { headers: { range: 'bytes=1-2' } })
+      expect(range?.status).toBe(206)
+      expect(range?.headers.get('content-range')).toBe('bytes 1-2/5')
+      expect(range?.headers.get('content-length')).toBe('2')
+      expect(range?.headers.get('accept-ranges')).toBe('bytes')
+      expect(Buffer.from(await range!.arrayBuffer())).toEqual(Buffer.from([1, 2]))
+      const full = await guest.request(media, 'media')
+      expect(full?.status).toBe(200)
+      expect(full?.headers.get('content-length')).toBe('5')
+      expect(Buffer.from(await full!.arrayBuffer())).toEqual(Buffer.from([0, 1, 2, 3, 4]))
+      for (const header of ['bytes=1-2,3-4', 'items=1-2', 'bytes=9-10', 'bytes=-0']) {
+        const rejected = await guest.request(media, 'media', { headers: { range: header } })
+        expect(rejected?.status).toBe(416)
+        expect(rejected?.headers.get('content-range')).toBe('bytes */5')
+        expect(rejected?.headers.get('content-length')).toBe('0')
+      }
+      expect(await guest.request(media, 'image')).toBeNull()
+      expect(await guest.request(media, 'media', { webContentsId: 20 })).toBeNull()
+      expect(await guest.request(media, 'media', { frame: null })).toBeNull()
+      expect(await guest.request(`${media}?forged=1`, 'media')).toBeNull()
+      presentation.retire()
+      await presentation.closed
+      expect(await guest.request(media, 'media')).toBeNull()
+    } finally {
+      presentation?.retire()
+      await host.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
