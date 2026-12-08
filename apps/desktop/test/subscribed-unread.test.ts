@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
+import { commitChanges } from './commit-changes'
 import { createSeenRevisions } from '../src/main/vault/subscriptions'
 
 const exec = promisify(execFile)
@@ -103,6 +104,37 @@ describe('subscribed unread IPC', () => {
       seen: capturedSha,
     })
     expect((await caller.files.unread({ remote: REMOTE })).paths).toContain('notes/one.md')
+  })
+
+  it('keeps long-lived unread receipts bounded to acknowledged prefixes without moving the baseline', async () => {
+    const { caller, active } = await realRepo()
+    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: true })
+    const baseline = (await active.repo.head())!
+    await commitChanges(active.root, 'notes/early.md', 1)
+    await commitChanges(active.root, 'outside.md', 1100)
+    await commitChanges(active.root, 'notes/reviewed.md', 380)
+    const captured = await caller.files.unread({ remote: REMOTE })
+    expect(captured.histories).toEqual([{ path: 'notes', complete: true, history: 'ok' }])
+    expect(captured.paths.sort()).toEqual(['notes/early.md', 'notes/reviewed.md'])
+    expect(captured.receipt).toBeTruthy()
+    await commitChanges(active.root, 'notes/reviewed.md', 3)
+    await caller.files.markRead({
+      remote: REMOTE,
+      path: 'notes/reviewed.md',
+      receipt: captured.receipt!,
+    })
+    const next = await caller.files.unread({ remote: REMOTE })
+    expect(next.paths.sort()).toEqual(['notes/early.md', 'notes/reviewed.md'])
+    const changes = await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })
+    expect(changes).toMatchObject({ baseline, complete: true })
+    expect(changes.changes).toHaveLength(4)
+    await caller.files.markRead({ remote: REMOTE, path: 'notes', receipt: next.receipt! })
+    expect((await caller.files.unread({ remote: REMOTE })).paths).toEqual([])
+    expect(await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })).toMatchObject({
+      baseline,
+      complete: true,
+      changes: [],
+    })
   })
 
   it('uses the captured scope tip for overlapping scopes with different baselines', async () => {
