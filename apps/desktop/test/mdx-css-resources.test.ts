@@ -37,6 +37,16 @@ a { content: 'url(not-an-edge.png)'; /* url(ignored) */
     ])
   })
 
+  it('refuses escaped at-rule names rather than overlooking stylesheet imports', () => {
+    const source = String.raw`@i\6d port "https://cdn.example/theme.css" layer(theme);`
+    const inspection = inspectMdxCssResources(source)
+    expect(inspection.diagnostics).not.toEqual([])
+    expect(inspection.dependencies).toEqual([])
+    const rewrite = rewriteMdxCssResources(source, new Map())
+    expect(rewrite.diagnostics).not.toEqual([])
+    expect(rewrite.source).toBe(source)
+  })
+
   it.each([
     '@import var(--theme);',
     '@import url(var(--theme));',

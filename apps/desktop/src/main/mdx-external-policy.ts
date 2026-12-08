@@ -3,6 +3,24 @@ import { posix } from 'node:path'
 import { MAX_MDX_SPECIFIER_LENGTH } from '@holi/shared'
 
 const DNS_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const PUBLISHED_ASSET_MIME = new Map([
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'],
+  ['webp', 'image/webp'],
+  ['avif', 'image/avif'],
+  ['svg', 'image/svg+xml'],
+  ['woff', 'font/woff'],
+  ['woff2', 'font/woff2'],
+  ['ttf', 'font/ttf'],
+  ['otf', 'font/otf'],
+  ['eot', 'application/vnd.ms-fontobject'],
+])
+
+export function mdxAssetMime(path: string): string | undefined {
+  return PUBLISHED_ASSET_MIME.get(posix.extname(path).slice(1).toLowerCase())
+}
 
 /** Consent keys are exact canonical HTTPS origins: lowercase DNS name, no port or slash. */
 export function isMdxExternalOrigin(value: unknown): value is string {
@@ -43,7 +61,7 @@ export function resolveMdxExternalResource(
     const result = resolveMdxExternalModule(raw, base)
     return 'error' in result ? result : { ...result, kind }
   }
-  const url = parseDestination(raw, base)
+  const url = parseDestination(raw, base, kind === 'asset')
   if (!url) return { error: 'unsafe-url' }
   const path = decodedPath(url.pathname)
   if (!path) return { error: 'unsupported-format' }
@@ -76,7 +94,7 @@ function decodedPath(pathname: string): string | null {
   }
 }
 
-function parseDestination(raw: string, base?: URL): URL | null {
+function parseDestination(raw: string, base?: URL, rejectFragment = false): URL | null {
   // WHATWG URL silently repairs backslashes, missing slashes and control characters.
   if (!raw || raw.length > MAX_MDX_SPECIFIER_LENGTH || /[\s\\\u0000-\u001f\u007f]/u.test(raw))
     return null
@@ -92,7 +110,8 @@ function parseDestination(raw: string, base?: URL): URL | null {
   if (!isMdxExternalOrigin(origin)) return null
   try {
     const url = new URL(input, base)
-    if (url.origin !== origin || url.username || url.password) return null
+    if (url.origin !== origin || url.username || url.password || (rejectFragment && url.hash))
+      return null
     url.hash = ''
     return url.href.length <= MAX_MDX_SPECIFIER_LENGTH ? url : null
   } catch {

@@ -309,6 +309,35 @@ describe('MDX stylesheet publication', () => {
     expect(directives['worker-src']).toEqual(["'none'"])
   })
 
+  it('refuses to rewrite an external SVG reference to the unfragmented asset', () => {
+    const path = 'https://cdn.example/icon.svg'
+    const specifier = `${path}#detail`
+    expect(() =>
+      createMdxExecutionProgram(
+        {
+          ...withStyles,
+          resources: [
+            {
+              path: rootStyle,
+              kind: 'stylesheet',
+              source: `a { background: url("${specifier}"); }`,
+              imports: { [specifier]: { path } },
+            },
+            {
+              path,
+              kind: 'binary',
+              mime: 'image/svg+xml',
+              base64: Buffer.from(
+                '<svg xmlns="http://www.w3.org/2000/svg"><view id="detail"/></svg>',
+              ).toString('base64'),
+            },
+          ],
+        },
+        Buffer.alloc(0),
+      ),
+    ).toThrow()
+  })
+
   it.each([
     { source: 'a { color: red', imports: {} },
     { source: 'a { background: url("./image.png"); }', imports: {} },
