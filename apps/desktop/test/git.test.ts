@@ -1198,6 +1198,33 @@ describe('changedFiles', () => {
     })
   })
 
+  it('keeps early unread edits across long global and relevant histories', async () => {
+    const dir = await makeClone(await makeRemote())
+    const repo = openRepo(dir)
+    const baseline = (await repo.head())!
+    await commitChanges(dir, 'scope/early.md', 1)
+    const early = (await repo.head())!
+    await commitChanges(dir, 'outside.md', 1100)
+    await commitChanges(dir, 'scope/reviewed.md', 380)
+    const checkpoint = (await repo.head())!
+    const result = await repo.revisionChanges(baseline, checkpoint, 'scope')
+    expect(result.complete).toBe(true)
+    expect(result.changes).toHaveLength(381)
+    expect(result.changes).toContainEqual({ sha: early, path: 'scope/early.md' })
+    await commitChanges(dir, 'scope/reviewed.md', 3)
+    const tip = (await repo.head())!
+    const later = await repo.revisionChanges(
+      baseline,
+      tip,
+      'scope',
+      new Map([['scope/reviewed.md', checkpoint]]),
+    )
+    expect(later.complete).toBe(true)
+    expect(later.changes).toHaveLength(4)
+    expect(later.changes).toContainEqual({ sha: early, path: 'scope/early.md' })
+    expect(later.changes).toContainEqual({ sha: tip, path: 'scope/reviewed.md' })
+  })
+
   it('suppresses only changes to paths whose checkpoint contains their commit', async () => {
     const dir = await makeClone(await makeRemote())
     const repo = openRepo(dir)
@@ -1268,6 +1295,53 @@ describe('changedFiles', () => {
       ).toMatchObject({ complete: false, reason: 'history-unavailable', changes: [] })
     }
     expect(checkpoint).toBeTruthy()
+  })
+
+  it('does not acknowledge incomparable sibling edits at a merged checkpoint', async () => {
+    const dir = await makeClone(await makeRemote())
+    const repo = openRepo(dir)
+    const baseline = (await repo.head())!
+    await commitFile(dir, 'scope/note.md', 'main\n')
+    const main = (await repo.head())!
+    await plainGit(dir, ['checkout', '-b', 'sibling', baseline])
+    await commitFile(dir, 'scope/note.md', 'side\n')
+    const checkpoint = (await repo.head())!
+    await plainGit(dir, ['checkout', 'main'])
+    await plainGit(dir, ['merge', '-s', 'ours', '--no-edit', 'sibling'])
+    const tip = (await repo.head())!
+    expect(
+      await repo.revisionChanges(baseline, tip, 'scope', new Map([['scope/note.md', checkpoint]])),
+    ).toEqual({
+      complete: true,
+      reason: 'ok',
+      changes: [
+        { sha: tip, path: 'scope/note.md' },
+        { sha: main, path: 'scope/note.md' },
+      ],
+    })
+    expect(
+      await repo.revisionChanges(main, tip, 'scope', new Map([['scope/note.md', baseline]])),
+    ).toMatchObject({
+      complete: true,
+      changes: expect.arrayContaining([
+        { sha: checkpoint, path: 'scope/note.md' },
+        { sha: tip, path: 'scope/note.md' },
+      ]),
+    })
+  })
+
+  it('frames literal newline and object-id paths without reading gitlinks', async () => {
+    const dir = await makeClone(await makeRemote())
+    const repo = openRepo(dir)
+    const baseline = (await repo.head())!
+    const paths = ['scope/line\nbreak.md', 'scope/tab\tname.md', baseline, 'scope/:raw*.md']
+    for (const path of paths) await commitFile(dir, path, 'text\n')
+    await plainGit(dir, ['update-index', '--add', '--cacheinfo', `160000,${baseline},scope/link`])
+    await plainGit(dir, ['commit', '-m', 'gitlink'])
+    const tip = (await repo.head())!
+    const result = await repo.revisionChanges(baseline, tip, '')
+    expect(result.complete).toBe(true)
+    expect(result.changes.map((change) => change.path).sort()).toEqual(paths.sort())
   })
 
   it('omits symlinks from history after they are deleted', async () => {
@@ -1353,8 +1427,11 @@ describe('changedFiles', () => {
         { sha: renamed, path: 'scope/reverted.md' },
         { sha: renamed, path: 'scope/renamed.md' },
         { sha: merged, path: 'scope/side.md' },
+        { sha: merged, path: 'scope/reverted.md' },
+        { sha: merged, path: 'scope/renamed.md' },
       ]),
     )
+    expect(result.changes.filter((change) => change.sha === merged)).toHaveLength(3)
   })
 
   it('does not report unavailable endpoints as an empty complete history', async () => {
@@ -1383,23 +1460,21 @@ describe('changedFiles', () => {
     })
   })
 
-  it('returns an explicit limit when a revision exceeds the path-pair budget', async () => {
+  it('completes more than 2000 modest revision path pairs', async () => {
     const dir = await makeClone(await makeRemote())
     const repo = openRepo(dir)
-    const baseline = await repo.head()
+    const baseline = (await repo.head())!
     await mkdir(join(dir, 'scope'), { recursive: true })
     for (let i = 0; i < 2001; i++) {
       await writeFile(join(dir, 'scope', `file-${i}.md`), 'content\n', 'utf8')
     }
     await plainGit(dir, ['add', '-A'])
     await plainGit(dir, ['commit', '-m', 'many paths'])
-    const tip = await repo.head()
-
-    expect(await repo.revisionChanges(baseline!, tip!, 'scope')).toEqual({
-      complete: false,
-      reason: 'limit',
-      changes: [],
-    })
+    const tip = (await repo.head())!
+    const result = await repo.revisionChanges(baseline, tip, 'scope')
+    expect(result.complete).toBe(true)
+    expect(result.changes).toHaveLength(2001)
+    expect(result.changes).toContainEqual({ sha: tip, path: 'scope/file-2000.md' })
   })
 
   it('returns an explicit limit when a git traversal exceeds its output budget', async () => {

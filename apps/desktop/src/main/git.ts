@@ -1162,7 +1162,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const deadline = started + 5000
     const outputLimit = 8 * 1024 * 1024
     let outputBytes = 0
-    const git = async (args: string[], maxOutput = outputLimit): Promise<GitOutcome> => {
+    const git = async (args: string[], input?: string): Promise<GitOutcome> => {
       const timeout = deadline - Date.now()
       const remainingOutput = outputLimit - outputBytes
       if (timeout <= 0) throw new GitResourceError('time')
@@ -1172,6 +1172,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         ['--no-replace-objects', '--literal-pathspecs', ...args],
         {
           ...opts,
+          input,
           env: {
             ...opts.env,
             GIT_NO_REPLACE_OBJECTS: '1',
@@ -1179,7 +1180,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
             GIT_TERMINAL_PROMPT: '0',
           },
           executionBudget: {
-            maxBuffer: Math.min(remainingOutput, maxOutput),
+            maxBuffer: remainingOutput,
             timeout,
           },
         },
@@ -1195,19 +1196,26 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         return incomplete('history-unavailable')
       const ancestry = await git(['merge-base', '--is-ancestor', from, to])
       if (!ancestry.ok) return incomplete('history-unavailable')
-      // 201 distinguishes exactly-at-limit from over-limit without walking an
-      // unbounded history. The output limit is cumulative across every command.
-      const list = await git(['rev-list', '--topo-order', '--max-count=201', to, `^${from}`])
+      const list = await git(['rev-list', '--topo-order', '--parents', to, `^${from}`, '--'])
       if (!list.ok) return incomplete('history-unavailable')
-      const commits = list.stdout.split(/\r?\n/).filter(Boolean)
-      if (commits.length > 200) return incomplete('limit')
-      const validCheckpoints = new Set<string>()
-      const changes: { sha: string; path: string }[] = []
-      let changedPathCount = 0
-      const proofs = new Map<string, boolean>()
-      const baseArgs = [
+      const graph = new Map<string, string[]>()
+      const addGraph = (text: string) => {
+        for (const line of text.split('\n')) {
+          if (!line) continue
+          const [sha, ...parents] = line.split(' ')
+          if (
+            !sha ||
+            ![sha, ...parents].every((oid) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid))
+          )
+            throw new GitHistoricalObjectError()
+          graph.set(sha, parents)
+        }
+      }
+      addGraph(list.stdout)
+      const commits = new Set(graph.keys())
+      const args = [
         'diff-tree',
-        '--no-commit-id',
+        '--stdin',
         '--raw',
         '-z',
         '--no-renames',
@@ -1216,62 +1224,54 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         '-r',
         '--root',
       ]
-      for (const sha of commits) {
-        const args = [...baseArgs, sha]
-        // An empty scope means the entire tree. Do not pass an empty pathspec,
-        // which Git interprets as a literal empty filename.
-        if (path !== '') args.push('--', path)
-        const result = await git(args)
-        if (!result.ok) return incomplete('history-unavailable')
-        // Raw records retain both modes without reading blobs. Exclude a path if
-        // either historical side is a symlink or gitlink, even when absent now.
-        const records = result.stdout.split('\0')
-        const changedPaths = new Set<string>()
-        for (let i = 0; i < records.length;) {
-          const header = records[i++]
-          if (!header) continue
-          const fields = header.trimStart().split(/\s+/)
-          const oldMode = fields[0]?.slice(1)
-          const newMode = fields[1]
-          const changed = records[i++]
-          if (!changed) break
-          if (
-            oldMode === '120000' ||
-            newMode === '120000' ||
-            oldMode === '160000' ||
-            newMode === '160000'
-          )
-            continue
-          changedPaths.add(changed)
+      if (path !== '') args.push('--', path)
+      const result = await git(args, [...commits].map((commit) => `${commit}\n`).join(''))
+      if (!result.ok) return incomplete('history-unavailable')
+      const pairs = new Map<string, { sha: string; path: string }>()
+      const records = result.stdout.split('\0')
+      let sha = ''
+      for (let i = 0; i < records.length;) {
+        if (Date.now() >= deadline) throw new GitResourceError('time')
+        const header = records[i++]!
+        if (!header) continue
+        if (commits.has(header)) {
+          sha = header
+          continue
         }
-        for (const changed of changedPaths) {
-          // Seen paths still count towards the work bound, even when omitted.
-          if (++changedPathCount > 2000) return incomplete('limit')
-          const checkpoint = seen?.get(changed)
-          if (checkpoint !== undefined) {
-            // Validate only checkpoints relevant to this scope and range. A stale
-            // checkpoint elsewhere must not make an unrelated query unavailable.
-            if (!validCheckpoints.has(checkpoint)) {
-              if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(checkpoint))
-                return incomplete('history-unavailable')
-              const exists = await git(['cat-file', '-e', `${checkpoint}^{commit}`])
-              if (!exists.ok) return incomplete('history-unavailable')
-              const ancestry = await git(['merge-base', '--is-ancestor', checkpoint, to])
-              if (!ancestry.ok) return incomplete('history-unavailable')
-              validCheckpoints.add(checkpoint)
-            }
-            let covered = proofs.get(`${sha}\\0${checkpoint}`)
-            if (covered === undefined) {
-              const proof = await git(['merge-base', '--is-ancestor', sha, checkpoint])
-              if (!proof.ok && proof.code !== 1) return incomplete('history-unavailable')
-              covered = proof.ok
-              proofs.set(`${sha}\\0${checkpoint}`, covered)
-            }
-            if (covered) continue
-          }
-          changes.push({ sha, path: changed })
+        const fields = header.match(/^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [AMDT]$/)
+        const changed = records[i++]
+        if (!sha || !fields || !changed) return incomplete('history-unavailable')
+        if ([fields[1], fields[2]].some((mode) => mode === '120000' || mode === '160000')) continue
+        pairs.set(`${sha}\0${changed}`, { sha, path: changed })
+      }
+      const checkpoints = new Set<string>()
+      for (const change of pairs.values()) {
+        const checkpoint = seen?.get(change.path)
+        if (checkpoint !== undefined) checkpoints.add(checkpoint)
+      }
+      if ([...checkpoints].some((checkpoint) => !graph.has(checkpoint))) {
+        const earlier = await git(['rev-list', '--topo-order', '--parents', from, '--'])
+        if (!earlier.ok) return incomplete('history-unavailable')
+        addGraph(earlier.stdout)
+      }
+      const covered = new Set<string>()
+      for (const checkpoint of checkpoints) {
+        if (!graph.has(checkpoint)) return incomplete('history-unavailable')
+        const visited = new Set<string>()
+        const pending = [checkpoint]
+        while (pending.length) {
+          if (Date.now() >= deadline) throw new GitResourceError('time')
+          const ancestor = pending.pop()!
+          if (visited.has(ancestor)) continue
+          visited.add(ancestor)
+          for (const parent of graph.get(ancestor) ?? []) pending.push(parent)
+        }
+        for (const [key, change] of pairs) {
+          if (seen?.get(change.path) === checkpoint && visited.has(change.sha)) covered.add(key)
         }
       }
+      const changes = [...pairs].filter(([key]) => !covered.has(key)).map(([, change]) => change)
+      if (Date.now() >= deadline) throw new GitResourceError('time')
       return { complete: true, reason: 'ok' as const, changes }
     } catch (error) {
       if (error instanceof GitResourceError) return incomplete('limit')

@@ -1,7 +1,15 @@
 import { createStore } from 'jotai'
 import { afterEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '../vaults'
-import { markReadAtom, subscribeToUnread, unreadAtom } from '../unread'
+import { sessionAtom } from '../session'
+import { subscriptionEpochAtom } from '../subscriptions'
+import {
+  markReadAtom,
+  subscribeToUnread,
+  unreadAtom,
+  unreadErrorAtom,
+  unreadReadyAtom,
+} from '../unread'
 
 const unreadQuery = vi.hoisted(() => vi.fn())
 const markRead = vi.hoisted(() => vi.fn())
@@ -63,6 +71,99 @@ test('loads the active vault and ignores answers made stale by switching away an
   stop()
   restore()
 })
+
+test('retains the warning throughout background retries until a complete response arrives', async () => {
+  const restore = installWindow()
+  const answers: {
+    resolve: (value: ReturnType<typeof view>) => void
+    reject: (error: Error) => void
+  }[] = []
+  unreadQuery.mockImplementation(
+    () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+  )
+  const store = createStore()
+  store.set(activeRemoteAtom, 'team/a')
+  const stop = subscribeToUnread(store)
+  const incomplete = {
+    ...view(['a.md']),
+    histories: [{ path: 'a.md', complete: false, history: '' }],
+  }
+  const transitions: { ready: boolean; warning: boolean }[] = []
+  const record = () =>
+    transitions.push({
+      ready: store.get(unreadReadyAtom),
+      warning: store.get(unreadErrorAtom) !== null,
+    })
+  const offError = store.sub(unreadErrorAtom, record)
+  const offReady = store.sub(unreadReadyAtom, record)
+  answers[0]!.resolve(incomplete)
+  await vi.waitFor(() => expect(store.get(unreadErrorAtom)).not.toBeNull())
+  expect(transitions.filter((state) => state.ready).every((state) => state.warning)).toBe(true)
+  transitions.length = 0
+  const warning = store.get(unreadErrorAtom)
+
+  snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  expect(store.get(unreadErrorAtom)).toBe(warning)
+  expect(store.get(unreadReadyAtom)).toBe(false)
+  answers[1]!.resolve(incomplete)
+  await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
+  expect(transitions.every((state) => state.warning)).toBe(true)
+
+  snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  answers[2]!.reject(new Error('History query failed'))
+  await vi.waitFor(() => expect(store.get(unreadErrorAtom)).toBe('History query failed'))
+  expect([...store.get(unreadAtom)]).toEqual(['a.md'])
+  expect(transitions.every((state) => state.warning)).toBe(true)
+
+  snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  expect(store.get(unreadErrorAtom)).toBe('History query failed')
+  answers[3]!.resolve(view(['b.md']))
+  await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
+  expect(store.get(unreadErrorAtom)).toBeNull()
+  expect([...store.get(unreadAtom)]).toEqual(['b.md'])
+  offError()
+  offReady()
+  stop()
+  restore()
+})
+
+test.each(['vault', 'account', 'subscription'])(
+  'retires the warning on a %s change and ignores stale or disposed replies',
+  async (context) => {
+    const restore = installWindow()
+    const answers: ((value: ReturnType<typeof view>) => void)[] = []
+    unreadQuery.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    const store = createStore()
+    store.set(activeRemoteAtom, 'team/a')
+    const stop = subscribeToUnread(store)
+    const incomplete = {
+      ...view(['a.md']),
+      histories: [{ path: 'a.md', complete: false, history: '' }],
+    }
+    answers[0]!(incomplete)
+    await vi.waitFor(() => expect(store.get(unreadErrorAtom)).not.toBeNull())
+    snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+
+    if (context === 'vault') store.set(activeRemoteAtom, 'team/b')
+    else if (context === 'account') store.set(sessionAtom, null)
+    else store.set(subscriptionEpochAtom, (epoch) => epoch + 1)
+
+    expect(store.get(unreadErrorAtom)).toBeNull()
+    expect(store.get(unreadReadyAtom)).toBe(false)
+    answers[1]!({ ...incomplete, paths: ['stale.md'] })
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    expect(store.get(unreadErrorAtom)).toBeNull()
+    expect(store.get(unreadReadyAtom)).toBe(false)
+    expect(store.get(unreadAtom).has('stale.md')).toBe(false)
+
+    stop()
+    answers[2]!(incomplete)
+    await Promise.resolve()
+    expect(store.get(unreadErrorAtom)).toBeNull()
+    expect(store.get(unreadAtom).has('a.md')).toBe(context !== 'vault')
+    restore()
+  },
+)
 
 test('marks only the captured selection read and refreshes the unread view', async () => {
   const restore = installWindow()
