@@ -92,19 +92,40 @@ export async function runExternalExecutionNativeAcceptance(
     assert.deepEqual(now.responses, before.responses, label)
   }
   const frames = []
+  const capture = (report.capture = {
+    source:
+      'current native owner capturePage, composited with native guest CDP surface screenshot when attached',
+    frames: 0,
+    encoded: false,
+    images: [],
+  })
   let started
   const frame = async (filename, guest = null) => {
     await ui.settledPaint(page)
-    assert.equal((await probe('current'))?.id ?? null, guest?.id ?? null)
+    const placement = await probe('current')
+    assert.equal(placement?.id ?? null, guest?.id ?? null)
+    const state = guest && (await probe('state', guest))
     const rect = await evaluate('({x:0,y:0,width:innerWidth,height:innerHeight})')
-    const { png } = await probe('capture-placement', { rect })
-    assert.equal((await probe('current'))?.id ?? null, guest?.id ?? null)
+    const { png, size, guestSha256 } = await ui.untilDeadline(
+      () => probe('capture-placement', { rect }),
+      performance.now() + 10000,
+      'native owner and guest capture',
+    )
+    assert.deepEqual(await probe('current'), placement, 'Native placement changed during capture')
+    if (guest)
+      assert.deepEqual(await probe('state', guest), state, 'Guest state changed during capture')
+    assert.equal(!!guestSha256, !!guest, 'Capture does not match the observed native surfaces')
+    capture.size ??= size
+    assert.deepEqual(size, capture.size, 'Native capture dimensions changed')
     const image = Buffer.from(png, 'base64')
     const time = performance.now()
     started ??= time
-    if (saveVideo) frames.push({ image, timestamp: (time - started) / 1000 })
-    if (filename) await saveImage(filename, image)
-    return image
+    if (saveVideo) capture.frames = frames.push({ image, timestamp: (time - started) / 1000 })
+    if (filename) {
+      await saveImage(filename, image)
+      capture.images.push({ filename, guestBounds: placement?.bounds ?? null })
+    }
+    return { image, guestSha256 }
   }
   const stalePlacement = async (intent) => {
     await refuse(
@@ -210,15 +231,20 @@ export async function runExternalExecutionNativeAcceptance(
   assert.equal(report.storage.origin, 'null')
   assert.equal(report.storage.cookies, 0)
   assert.deepEqual(Object.values(report.storage.denials), Array(10).fill('SecurityError'))
-  await frame('external-execution-before-click.png', first)
+  const beforeClick = await frame('external-execution-before-click.png', first)
   report.nativeClick = await probe('click', first)
   assert.deepEqual(report.nativeClick, [{ trusted: true, active: true }])
   assert.equal((await recordGuest(1, false)).id, first.id)
   const light = await frame('external-execution-light.png', first)
+  assert.notEqual(
+    beforeClick.guestSha256,
+    light.guestSha256,
+    'Native guest pixels did not change after the counter click',
+  )
   await evaluate('window.__mdxSmoke.theme("dark")')
   assert.equal((await recordGuest(1, true)).id, first.id)
   const dark = await frame('external-execution-dark.png', first)
-  assert(!light.equals(dark), 'Light and dark native captures were identical')
+  assert(!light.image.equals(dark.image), 'Light and dark native captures were identical')
   checks.push(
     'the native external counter receives pointer input, increments, and retains state across live theme changes in an opaque memory-only guest',
   )
@@ -354,11 +380,7 @@ export async function runExternalExecutionNativeAcceptance(
     await ui.delay(500)
     await frame(null, local)
     await saveVideo('external-execution.webm', frames)
-  }
-  report.capture = {
-    source: 'native owner and native child capturePage at observed bounds',
-    frames: frames.length,
-    encoded: !!saveVideo,
+    capture.encoded = true
   }
   checks.push(
     'trusted Source input saves the repair and local Preview recovers with no public transport',
