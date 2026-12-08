@@ -30,6 +30,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     vaultLoading: true,
   }
   let generation = 0
+  let restoreGeneration = 0
+  let activeCredentials: Credentials | undefined
   let disposed = false
   const emit = () => {
     if (!disposed) publish({ ...state })
@@ -40,15 +42,15 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     return generation
   }
   const restore = async () => {
-    const request = generation
+    const request = ++restoreGeneration
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
     try {
       const credential = deps.credentials().readToken()
-      if (request === generation)
+      if (request === restoreGeneration)
         state = { ...state, credentialAvailable: Boolean(credential), credentialError: undefined }
     } catch {
-      if (request === generation)
+      if (request === restoreGeneration)
         state = {
           ...state,
           credentialAvailable: false,
@@ -58,10 +60,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     try {
       const vault = await deps.restoreVault()
-      if (request === generation)
+      if (request === restoreGeneration)
         state = { ...state, vault, vaultLoading: false, vaultError: undefined }
     } catch {
-      if (request === generation)
+      if (request === restoreGeneration)
         state = {
           ...state,
           vaultLoading: false,
@@ -75,7 +77,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, auth: 'starting', authError: undefined }
     emit()
     try {
-      const pending = deps.credentials().authorize(deps.authOptions)
+      if (!deps.authOptions.clientId.trim())
+        throw new Error(
+          'GitHub sign-in is not configured in this build. Install a configured build to sign in; saved vaults remain available offline.',
+        )
+      const credentials = (activeCredentials = deps.credentials())
+      const pending = credentials.authorize(deps.authOptions)
       const session = await pending
       if (disposed || request !== generation) return
       state = {
@@ -129,13 +136,20 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const cancel = () => {
     invalidate()
-    deps.credentials().cancelAuthorization()
+    try {
+      activeCredentials?.cancelAuthorization()
+    } catch {
+      state = { ...state }
+    }
+    activeCredentials = undefined
     emit()
   }
   const signOut = async () => {
     invalidate()
     try {
-      deps.credentials().signOut()
+      const credentials = activeCredentials ?? deps.credentials()
+      credentials.signOut()
+      activeCredentials = undefined
       state = {
         ...state,
         credentialAvailable: false,
@@ -176,7 +190,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     getState: () => ({ ...state }),
     dispose() {
       invalidate()
-      deps.credentials().cancelAuthorization()
+      try {
+        activeCredentials?.cancelAuthorization()
+      } catch {
+        state = { ...state }
+      }
+      activeCredentials = undefined
       disposed = true
     },
   }
