@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { recordCredentialCommand } from './credential-log.mjs'
 
@@ -52,10 +52,28 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
       signal,
     )
   const store = await run('dependency-store', 'pnpm', ['store', 'path'])
+  const cache = await run('dependency-cache', 'pnpm', ['cache', 'path'])
   const source = await snapshotCredentialSource({ root, sourceHead, run })
   const home = join(root, 'home')
   const tmp = join(root, 'tmp')
-  for (const path of [home, tmp]) await mkdir(path)
+  const cacheHome = join(root, 'cache')
+  for (const path of [home, tmp, cacheHome]) await mkdir(path)
+  const packageManager = JSON.parse(
+    await readFile(join(source, 'package.json'), 'utf8'),
+  ).packageManager
+  const major = /^pnpm@(\d+)\./.exec(packageManager)?.[1]
+  assert.ok(major, 'Pinned pnpm version is missing')
+  const registry = join(`v${major}`, 'metadata-full', 'https%3A+registry.npmjs.org')
+  await cp(join(cache, registry), join(cacheHome, 'pnpm', registry), {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    filter: async (path) => {
+      const info = await lstat(path)
+      assert.ok(info.isFile() || info.isDirectory(), 'Registry metadata must be regular')
+      return true
+    },
+  })
   const lockfile = join(source, 'pnpm-lock.yaml')
   const lock = await readFile(lockfile)
   const { PATH, DEVELOPER_DIR, HOME, GEM_HOME, GEM_PATH, COREPACK_HOME, XDG_CACHE_HOME } =
@@ -76,6 +94,7 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
     CFFIXED_USER_HOME: home,
     TMPDIR: tmp,
     CI: '1',
+    XDG_CACHE_HOME: cacheHome,
     COREPACK_HOME:
       COREPACK_HOME ?? (HOME && join(XDG_CACHE_HOME ?? join(HOME, '.cache'), 'node/corepack')),
     COREPACK_ENABLE_NETWORK: '0',

@@ -14,7 +14,7 @@ export function createProductionMobileShell() {
   const deps: ShellDependencies = {
     credentials,
     authOptions: { clientId: clientId ?? '', fetch: nativeGitHubHttp.deviceAuth },
-    openUrl: async (url) => Boolean(await Utils.openUrl(url)),
+    openUrl: async (url) => await Utils.openUrlAsync(url),
     restoreVault: () => acquisition.restore(),
     openVault: (selection) => acquisition.open(selection),
   }

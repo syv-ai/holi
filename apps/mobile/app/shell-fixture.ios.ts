@@ -28,7 +28,9 @@ export function createFixtureMobileShell() {
           expires_in: 900,
           interval: 5,
         }
-      : { access_token: 'fixture-acceptance-token', token_type: 'bearer', scope: 'repo' }
+      : mode === 'waiting'
+        ? { error: 'authorization_pending' }
+        : { access_token: 'fixture-acceptance-token', token_type: 'bearer', scope: 'repo' }
     return {
       statusCode: 200,
       headers: { 'content-type': 'application/json' },
@@ -39,7 +41,7 @@ export function createFixtureMobileShell() {
   const dependencies: ShellDependencies = {
     credentials,
     authOptions: { clientId: 'fixture-client-id', fetch: http.deviceAuth },
-    openUrl: async (url) => Boolean(await Utils.openUrl(url)),
+    openUrl: async (url) => await Utils.openUrlAsync(url),
     restoreVault: () => acquisition.restore(),
     openVault: (selection) => acquisition.open(selection),
   }
