@@ -25,7 +25,10 @@ export type MdxArtifactResource =
 export interface MdxArtifactModule {
   path: string
   code: string
-  imports: Record<string, { path: string } | { runtime: 'react' | 'react/jsx-runtime' }>
+  imports: Record<
+    string,
+    { path: string } | { resource: string } | { runtime: 'react' | 'react/jsx-runtime' }
+  >
 }
 
 export interface MdxArtifactPublication {

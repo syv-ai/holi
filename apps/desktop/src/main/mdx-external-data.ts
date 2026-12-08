@@ -5,6 +5,7 @@ import { BlockList, isIP } from 'node:net'
 import os from 'node:os'
 import {
   mdxAssetMime,
+  mdxMediaMime,
   resolveMdxExternalModule,
   resolveMdxExternalResource,
   type MdxExternalResourceKind,
@@ -98,7 +99,8 @@ export async function fetchMdxExternalResourceData(options: {
       const result = await fetchHop(target, first, check, signal, options.kind)
       await check()
       if ('bytes' in result) {
-        if (options.kind === 'asset') return { url: target.href, bytes: result.bytes }
+        if (options.kind === 'asset' || options.kind === 'media')
+          return { url: target.href, bytes: result.bytes }
         try {
           return {
             url: target.href,
@@ -311,6 +313,10 @@ async function fetchHop(
     const types = response.headersDistinct['content-type']
     const mediaType =
       types?.length === 1 ? CONTENT_TYPE.exec(types[0] ?? '')?.[1]?.toLowerCase() : undefined
+    const expectedMime =
+      kind === 'media'
+        ? mdxMediaMime(decodeURIComponent(target.pathname))
+        : (kind === 'asset' && mdxAssetMime(decodeURIComponent(target.pathname))) || undefined
     const validType =
       kind === 'module'
         ? MODULE_MEDIA_TYPES.has(mediaType ?? '') ||
@@ -318,13 +324,8 @@ async function fetchHop(
         : kind === 'css'
           ? mediaType === 'text/css' ||
             (mediaType === 'text/plain' && target.origin === 'https://raw.githubusercontent.com')
-          : /^image\/(?:png|jpeg|gif|webp|svg\+xml|avif)$/.test(mediaType ?? '') ||
-            /^font\/(?:woff|woff2|ttf|otf)$/.test(mediaType ?? '') ||
-            /^audio\//.test(mediaType ?? '') ||
-            /^video\//.test(mediaType ?? '') ||
-            mediaType === 'application/font-woff' ||
-            mediaType === 'application/vnd.ms-fontobject'
-    const publishedMime = kind === 'asset' && mdxAssetMime(decodeURIComponent(target.pathname))
+          : Boolean(expectedMime)
+    const publishedMime = expectedMime
     const matchesPublishedMime =
       !publishedMime ||
       mediaType === publishedMime ||
