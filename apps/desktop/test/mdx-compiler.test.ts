@@ -142,6 +142,32 @@ describe('isolated MDX compiler policy', () => {
     }
   })
 
+  it('rewrites static JSX media sources into generated resource imports', async () => {
+    const compiler = createMdxResources('/assets')
+    const owner = compiler.createOwner(async () => true)
+    try {
+      const result = await compiler.inspect(
+        owner,
+        'export default () => <img src="./photo.png" />',
+        undefined,
+        'jsx',
+        { emitArtifact: true },
+      )
+      expect(result.diagnostics).toEqual([])
+      expect(result.dependencies).toContainEqual(
+        expect.objectContaining({
+          specifier: './photo.png',
+          binding: 'holi:document-resource:0',
+          kind: 'media',
+        }),
+      )
+      expect(result.artifact).toContain('holi:document-resource:0')
+      expect(result.artifact).not.toContain('src: "./photo.png"')
+    } finally {
+      compiler.close()
+    }
+  })
+
   it('rechecks owner freshness when queued work starts', async () => {
     let current = true
     let releaseAssets!: (value: Buffer) => void

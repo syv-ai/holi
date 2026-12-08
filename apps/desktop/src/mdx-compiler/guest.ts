@@ -4,6 +4,7 @@ import jsx from 'acorn-jsx'
 import { analyze } from 'eslint-scope'
 import { buildJsx } from 'estree-util-build-jsx'
 import { toJs } from 'estree-util-to-js'
+import { compileDocumentResources } from './document-resources'
 import {
   MAX_MDX_ARTIFACT_BYTES,
   MAX_MDX_DIAGNOSTIC_MESSAGE_LENGTH,
@@ -25,6 +26,7 @@ interface Dependency {
   line: number
   column: number
   kind?: 'asset' | 'media'
+  binding?: string
 }
 
 interface Result {
@@ -57,6 +59,7 @@ type ParserError = {
 }
 
 const commonJsGlobals = new Set(['exports', 'module', 'require'])
+const generatedBindings = new Set<string>()
 const unsupportedImportAttributes =
   'Unsupported import attributes; only plain ECMAScript modules are supported.'
 
@@ -158,6 +161,7 @@ root.__holiMdxReceive = (encoded) => {
     return
   }
   root.__holiMdxResult = undefined
+  generatedBindings.clear()
   const diagnostics: MdxDiagnostic[] = []
   const dependencies: Dependency[] = []
   const inspectDeclarations = (body: readonly unknown[], input: string) => {
@@ -176,6 +180,8 @@ root.__holiMdxReceive = (encoded) => {
         diagnostics.push({ message: unsupportedImportAttributes, ...position })
       } else if (source.value.length > MAX_MDX_SPECIFIER_LENGTH) {
         diagnostics.push({ message: 'Module specifier exceeds the length limit.', ...position })
+      } else if (generatedBindings.has(source.value)) {
+        continue
       } else if (
         /^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(source.value) ||
         ['react', 'react/jsx-runtime'].includes(source.value)
@@ -284,6 +290,11 @@ root.__holiMdxReceive = (encoded) => {
         ranges: true,
       })
       inspectDeclarations(tree.body, request.source)
+      const resources = compileDocumentResources(tree as unknown as Record<string, any>)
+      for (const edge of resources) {
+        generatedBindings.add(edge.binding)
+        dependencies.push(edge)
+      }
       inspectProgram(tree as unknown as Program)
       if (request.emitArtifact && diagnostics.length === 0) {
         buildJsx(tree as unknown as Parameters<typeof buildJsx>[0], {
