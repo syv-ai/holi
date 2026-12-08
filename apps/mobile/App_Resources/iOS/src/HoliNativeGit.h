@@ -10,7 +10,10 @@ typedef NSArray<NSString *> * _Nullable (^HoliGitIntegrationAuthorizer)(NSDictio
 /// May terminate the process to exercise real relaunch recovery; never reenter.
 typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
 
+@class HoliGitCancellation;
+
 @interface HoliNativeGit : NSObject
+- (void)acquireAtRoot:(NSString *)root branch:(NSString *)branch username:(nullable NSString *)username password:(nullable NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary<NSString *, id> * _Nullable result, NSError * _Nullable error))completion;
 /// identity is JSON with exactly remote, branch and nativeId. Returns a JSON-safe
 /// receipt with outcome noop, already-contained or fast-forward. Failure is nil;
 /// recoveryNeeded in NSError.userInfo means retain evidence and call recovery.
