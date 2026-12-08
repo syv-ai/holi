@@ -69,7 +69,17 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.staticTexts["vault-status"].waitForExistence(timeout: 30))
+        let status = app.staticTexts["vault-status"]
+        let ready = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/shell", "main")
+        expectation(for: ready, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
         XCTAssertTrue(app.staticTexts["github-status"].exists)
+        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        XCTAssertTrue(app.buttons["vault-open"].exists)
+        app.buttons["vault-open"].tap()
+        expectation(for: ready, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        capture("offline-saved-checkout-reopened")
     }
 }

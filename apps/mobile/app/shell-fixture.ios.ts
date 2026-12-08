@@ -1,8 +1,9 @@
-import { Utils } from '@nativescript/core'
+import { knownFolders, Utils } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { createGitHubHttp, type NativeRequest } from './github-http'
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
+import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
 import { createShellView } from './shell'
 import type { ShellDependencies } from './shell-model'
 
@@ -11,7 +12,20 @@ export function createFixtureMobileShell() {
   const runId = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RUN_ID') as string
   const credentials = () =>
     createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
-  const acquisition = createNativeVaultAcquisition()
+  const fixtureRoot = `${knownFolders.documents().path}/vaults/fixture/shell`
+  const identity = HoliManagedIdentity.alloc().init()
+  const identityError = new interop.Pointer()
+  const record = identity.createIdentityAtRootRemoteBranchEndpointError(
+    fixtureRoot,
+    'https://github.com/fixture/shell.git',
+    'main',
+    'https://api.github.com',
+    identityError,
+  )
+  if (!record) throw new Error('Could not bind the shell checkout identity')
+  const registry = createNativeVaultSelectionRegistry()
+  registry.activate({ remote: 'https://github.com/fixture/shell.git', branch: 'main' })
+  const acquisition = createNativeVaultAcquisition({ registry })
   let requestCount = 0
   const request: NativeRequest = async (options) => {
     const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as

@@ -135,6 +135,39 @@ export async function runShellSimulator() {
           metadata: { xcode, runtime: runtime.identifier, deviceType },
         })
         await command('xcrun', ['simctl', 'install', simulator, app], { drainProcessGroup: true })
+        const dataContainer = await command(
+          'xcrun',
+          ['simctl', 'get_app_container', simulator, bundleId, 'data'],
+          { drainProcessGroup: true },
+        )
+        const fixture = join(dataContainer, 'Documents', 'vaults', 'fixture', 'shell')
+        await mkdir(fixture, { recursive: true })
+        const gitHome = join(buildRoot, 'fixture-git-home')
+        const gitTemplates = join(buildRoot, 'fixture-git-templates')
+        await mkdir(gitHome, { mode: 0o700 })
+        await mkdir(gitTemplates, { mode: 0o700 })
+        const gitEnv = {
+          ...process.env,
+          HOME: gitHome,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_TEMPLATE_DIR: gitTemplates,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_AUTHOR_NAME: 'Holi Shell Fixture',
+          GIT_AUTHOR_EMAIL: 'shell-fixture@invalid.example',
+          GIT_COMMITTER_NAME: 'Holi Shell Fixture',
+          GIT_COMMITTER_EMAIL: 'shell-fixture@invalid.example',
+          GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
+          GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
+        }
+        await writeFile(join(fixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await command('git', ['init', '--initial-branch=main'], { cwd: fixture, env: gitEnv })
+        await command('git', ['remote', 'add', 'origin', 'https://github.com/fixture/shell.git'], {
+          cwd: fixture,
+          env: gitEnv,
+        })
+        await command('git', ['add', 'README.md'], { cwd: fixture, env: gitEnv })
+        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: fixture, env: gitEnv })
         projectRoot = join(buildRoot, 'ui-project')
         project = join(projectRoot, 'ShellAcceptance.xcodeproj')
         await mkdir(projectRoot)
