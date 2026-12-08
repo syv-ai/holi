@@ -16,13 +16,17 @@ once both have built, the dmg, zip, blockmaps and `latest-mac.yml` with the deb,
 overwrite its assets. Every push keeps its own CI run.
 
 **Every `main` commit also gets a dev prerelease**, `<next patch>-dev.<run number>`, built by the
-same workflow. The mac job creates and publishes it; the Linux and Windows jobs then add their files to that
-release (the deb, AppImage and `dev-linux.yml`; the NSIS `.exe`, its blockmap and `dev.yml`), so a
-Linux or Windows dev client can find a new prerelease a few minutes before its feed is there and
-simply finds it on a later check. Nothing waits on the Windows job. Each one contains every commit before it, so a commit whose build failed is covered
-by the next one that succeeds. Publishing retries a failed GitHub API call a few times before it
-gives up. When a commit's dev prerelease fails or is cancelled and no newer one exists, the
-workflow opens a single issue labelled `dev-release-failed` (a later failure updates it), and the
+same workflow. A lightweight job calculates the version and tag before the macOS, Linux and
+Windows packaging jobs run in parallel. Each uploads its assets as a workflow artifact. Once
+macOS succeeds, one publisher creates or updates the release and uploads its assets and feed
+before making it visible. Independent Linux and Windows publishers then add their own assets
+and feeds once their builds finish and the release exists. Neither platform delays macOS
+publication or blocks the other if its build fails. Until its feed is there, a Linux or Windows
+dev client simply finds it on a later check. Re-runs reuse the run number and tag and replace
+the same assets. Each release contains every commit before it, so a commit whose build failed
+is covered by the next one that succeeds. Publishing retries a failed GitHub API call a few
+times before it gives up. When a commit's dev prerelease fails or is cancelled and no newer one
+exists, the workflow opens a single issue labelled `dev-release-failed` (a later failure updates it), and the
 next dev prerelease at least as new closes it. Without that the dev channel would fall behind
 `main` and nobody would notice.
 
@@ -54,9 +58,9 @@ without the mark: download the release asset in PowerShell with `Invoke-WebReque
 `curl.exe`, or tick **Unblock** in the file's Properties after a browser download. Windows 11
 Smart App Control, where it is turned on, blocks unsigned apps outright instead of warning. Like Linux, the
 updater checks the download against the sha512 in the feed file. Windows has only dev builds for
-now: `build-prerelease-win` adds the `.exe`, its `.blockmap` (so the next update downloads only what
-changed) and `dev.yml` to the prerelease, after the mac job created it and with nothing waiting on
-it. electron-updater names a Windows feed after the channel with no platform suffix, so `dev.yml`
+now: `build-prerelease-win` supplies the `.exe`, its `.blockmap` (so the next update downloads only what
+changed) and `dev.yml` to its independent publisher when its parallel build succeeds. electron-updater names a
+Windows feed after the channel with no platform suffix, so `dev.yml`
 does not collide with `dev-mac.yml` and `dev-linux.yml`. There is no stable Windows feed, so an
 install that never chose a channel follows the dev channel (`defaultUpdateChannel`,
 `src/main/updates/state.ts`); macOS and Linux follow stable. Only a chosen channel is written to
