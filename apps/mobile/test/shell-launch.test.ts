@@ -5,8 +5,8 @@ describe('mobile shell launch selection', () => {
   it('uses the production shell unless compatibility diagnostics are explicitly selected', () => {
     expect(selectMobileLaunch({})).toBe('production')
     expect(selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'compatibility' })).toBe('compatibility')
-    expect(selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'other' })).toBe('production')
-    expect(selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'shell-fixture' })).toBe('production')
+    expect(() => selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'other' })).toThrow()
+    expect(() => selectMobileLaunch({ HOLI_MOBILE_LAUNCH: 'shell-fixture' })).toThrow()
     expect(
       selectMobileLaunch({
         HOLI_MOBILE_LAUNCH: 'shell-fixture',

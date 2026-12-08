@@ -31,6 +31,17 @@ export function createShellView(dependencies: ShellDependencies) {
                   : 'Not signed in to GitHub',
                 'github-status',
               ),
+              state.value.auth !== 'idle'
+                ? h('StackLayout', { orientation: 'horizontal', marginTop: 12 }, [
+                    h('ActivityIndicator', { busy: true }),
+                    label(
+                      state.value.auth === 'starting'
+                        ? 'Starting GitHub sign-in…'
+                        : 'Waiting for GitHub authorization…',
+                      'github-auth-status',
+                    ),
+                  ])
+                : null,
               state.value.auth === 'waiting' && state.value.code
                 ? label(`Enter ${state.value.code} at github.com/login/device`, 'github-code')
                 : null,
@@ -38,7 +49,7 @@ export function createShellView(dependencies: ShellDependencies) {
               state.value.credentialError
                 ? label(state.value.credentialError, 'github-credential-error')
                 : null,
-              state.value.auth === 'idle'
+              state.value.auth === 'idle' && !state.value.credentialAvailable
                 ? button(
                     state.value.authError ? 'Retry GitHub sign-in' : 'Sign in with GitHub',
                     state.value.authError ? 'github-retry' : 'github-sign-in',
@@ -67,6 +78,13 @@ export function createShellView(dependencies: ShellDependencies) {
               state.value.vaultError ? label(state.value.vaultError, 'vault-error') : null,
               state.value.vaultError
                 ? button('Retry vault', 'vault-retry', () => void model.restore())
+                : null,
+              state.value.vault
+                ? button(
+                    'Open saved vault',
+                    'vault-open',
+                    () => void model.openVault?.(state.value.vault!),
+                  )
                 : null,
             ]),
           ]),
