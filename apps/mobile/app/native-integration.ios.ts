@@ -2,6 +2,7 @@ import { authorizeMobileGitTree, mobileGitPathPolicy } from '@holi/shared/mobile
 import {
   parseMergeAcknowledgment,
   type MergeResultEntries,
+  type MergeCompletion,
   type ManagedWorkingCopyIdentity,
   type WorkingCopyCommitMetadata,
   type WorkingCopyRefusal,
@@ -320,6 +321,61 @@ export function acknowledgeNativeWorkingCopyMerge(
     )
   } catch (error) {
     throw Object.assign(new NativeGitFailure('rejected', 'Invalid native merge acknowledgment'), {
+      cause: error,
+    })
+  }
+}
+
+export function completeNativeWorkingCopyMerge(
+  client: HoliNativeGit,
+  root: string,
+  identity: ManagedWorkingCopyIdentity,
+  mergeId: string,
+  acknowledgmentId: string,
+  metadata: WorkingCopyCommitMetadata,
+  checkpoint?: (phase: string, path: string) => void,
+): MergeCompletion {
+  const expected = JSON.stringify({
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+  })
+  const result = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      client.completeRetainedMergeIdentityMergeIdAcknowledgmentIdMetadataPolicyAuthorizeCheckpointError(
+        root,
+        expected,
+        mergeId,
+        acknowledgmentId,
+        JSON.stringify(metadata),
+        mobileGitPathPolicy,
+        authorize,
+        checkpoint ?? null,
+        error,
+      ),
+    ),
+  )
+  try {
+    const receipt = dictionary(result)
+    const keys = array(receipt.allKeys)
+    const names = ['outcome', 'treeOID', 'branch', 'commitOID', 'parentOIDs']
+    if (keys.count !== names.length) throw new Error('Invalid completion keys')
+    const actual = new Set(
+      Array.from({ length: keys.count }, (_, i) => text(keys.objectAtIndex(i))),
+    )
+    if (names.some((name) => !actual.has(name))) throw new Error('Invalid completion keys')
+    const parents = array(receipt.objectForKey('parentOIDs'))
+    const outcome = text(receipt.objectForKey('outcome'))
+    if (parents.count !== 2 || outcome !== 'completed') throw new Error('Invalid completion result')
+    return {
+      outcome,
+      treeOID: text(receipt.objectForKey('treeOID')),
+      branch: text(receipt.objectForKey('branch')),
+      commitOID: text(receipt.objectForKey('commitOID')),
+      parentOIDs: [text(parents.objectAtIndex(0)), text(parents.objectAtIndex(1))],
+    }
+  } catch (error) {
+    throw Object.assign(new NativeGitFailure('rejected', 'Invalid native merge completion'), {
       cause: error,
     })
   }

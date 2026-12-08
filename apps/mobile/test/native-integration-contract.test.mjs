@@ -95,7 +95,9 @@ function workingCopy(root, protectedPath) {
     })
     if (protectedPath) assert.equal(response.protectedReads, 0)
     if (response.error)
-      throw Object.assign(new Error(response.error.message), { refusal: response.error })
+      throw Object.assign(new Error(response.error.underlying || response.error.message), {
+        refusal: response.error,
+      })
     return response.result
   }
   const native = {
@@ -116,6 +118,8 @@ function workingCopy(root, protectedPath) {
     mergeStatus: async () => request('merge-status').merge,
     acknowledgeMerge: async (_root, identity, mergeId, resultEntries) =>
       request('acknowledge', { identity, mergeId, resultEntries }),
+    completeMerge: async (_root, identity, mergeId, acknowledgmentId, metadata) =>
+      request('complete', { identity, mergeId, acknowledgmentId, metadata }),
     abortMerge: async (_root, identity, mergeId) => {
       request('abort', { identity, mergeId })
     },
@@ -2076,5 +2080,318 @@ test.skipIf(!enabled)(
     assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
     assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'ours\n')
     assert.equal(git(root, 'status', '--porcelain'), 'A  unrelated.md')
+  },
+)
+
+test
+  .skipIf(!enabled)
+  .each([
+    'text',
+    'binary',
+    'add-add',
+    'modify-delete',
+    'delete-modify',
+    'directory-file-ours',
+    'directory-file-theirs',
+    'rename-rename',
+    'empty',
+  ])('completes the acknowledged %s result with exact ordered parents', async (variant) => {
+  const { root, ours, theirs, oursFiles } = await retainedFixture(
+    `complete-${variant}`,
+    variant === 'empty' ? 'text' : variant,
+  )
+  const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+  const paths = new Set([...Object.keys(oursFiles), 'clean.md'])
+  if (variant === 'text' || variant === 'empty') {
+    for (const path of paths) await rm(join(root, path))
+    paths.clear()
+    if (variant === 'text')
+      for (const path of Object.keys(oursFiles)) {
+        await writeFile(join(root, path), oursFiles[path])
+        if (path === 'note.md') await chmod(join(root, path), 0o755)
+        paths.add(path)
+      }
+  } else if (variant === 'binary') {
+    await writeFile(join(root, 'note.md'), Buffer.from([0, 7, 255]))
+    await chmod(join(root, 'note.md'), 0o755)
+  } else if (variant === 'modify-delete') {
+    await rm(join(root, 'note.md'))
+    paths.delete('note.md')
+  } else if (variant === 'delete-modify') {
+    await writeFile(join(root, 'note.md'), 'selected restored content\n')
+    paths.add('note.md')
+  } else if (variant.startsWith('directory-file')) {
+    await rm(join(root, 'shape'), { recursive: true })
+    for (const path of paths) if (path === 'shape' || path.startsWith('shape/')) paths.delete(path)
+    const path = variant === 'directory-file-ours' ? 'shape/chosen.md' : 'shape'
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), 'selected shape\n')
+    paths.add(path)
+  }
+  const copy = workingCopy(root)
+  const entries = await resolutionManifest(root, [...paths])
+  const { acknowledgmentId, resultTreeOID } = await copy.acknowledgeMerge(mergeId, entries)
+  if (variant === 'text') assert.equal(resultTreeOID, git(root, 'rev-parse', `${ours}^{tree}`))
+  const priorLogs = await Promise.all(
+    ['logs/HEAD', 'logs/refs/heads/main'].map((path) => readFile(join(root, '.git', path), 'utf8')),
+  )
+  await writeFile(join(root, '.env'), 'protected fixture\n')
+  const result = await workingCopy(root, join(root, '.env')).completeMerge(
+    mergeId,
+    acknowledgmentId,
+    mergeMetadata,
+  )
+  assert.deepEqual(result, {
+    outcome: 'completed',
+    treeOID: resultTreeOID,
+    branch: 'main',
+    commitOID: git(root, 'rev-parse', 'HEAD'),
+    parentOIDs: [ours, theirs],
+  })
+  assert.equal(
+    git(root, 'show', '-s', '--format=%P%n%T%n%s', 'HEAD'),
+    `${ours} ${theirs}\n${resultTreeOID}\n${mergeMetadata.message}`,
+  )
+  const expected = Object.entries(entries).sort(([a], [b]) => a.localeCompare(b))
+  const tree = git(root, 'ls-tree', '-r', 'HEAD')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [image, path] = line.split('\t')
+      const [mode, type, oid] = image.split(' ')
+      assert.equal(type, 'blob')
+      return [path, { mode: Number.parseInt(mode, 8), oid }]
+    })
+  assert.deepEqual(tree, expected)
+  assert.equal(git(root, 'ls-files', '--unmerged'), '')
+  assert.equal(await resolutionIndexTree(root), resultTreeOID)
+  assert.equal(git(root, 'rev-parse', 'refs/remotes/origin/main'), theirs)
+  assert.equal(await readFile(join(root, '.env'), 'utf8'), 'protected fixture\n')
+  for (const [i, path] of ['logs/HEAD', 'logs/refs/heads/main'].entries()) {
+    const after = await readFile(join(root, '.git', path), 'utf8')
+    assert.ok(after.startsWith(priorLogs[i]))
+    const appended = after.slice(priorLogs[i].length).trim().split('\n')
+    assert.equal(appended.length, 1)
+    assert.ok(appended[0].startsWith(`${ours} ${result.commitOID} `))
+  }
+  assert.equal((await copy.status()).merge, null)
+  await copy.abortMerge(mergeId)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), result.commitOID)
+  await reclaimed(root)
+})
+
+async function acknowledgedCompletion(name) {
+  const fixture = await retainedFixture(name, 'text')
+  const { root, oursFiles } = fixture
+  const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+  const copy = workingCopy(root)
+  const conflicted = await readFile(join(root, '.git/index'))
+  const entries = await resolutionManifest(root, [...Object.keys(oursFiles), 'clean.md'])
+  const { acknowledgmentId, resultTreeOID } = await copy.acknowledgeMerge(mergeId, entries)
+  return {
+    ...fixture,
+    copy,
+    mergeId,
+    acknowledgmentId,
+    resultTreeOID,
+    conflicted,
+    metadata: mergeMetadata,
+  }
+}
+
+test.skipIf(!enabled).each(['retry', 'abort', 'resume'])(
+  'recovering an interrupted completion safely supports %s',
+  async (resolution) => {
+    const { root, copy, mergeId, acknowledgmentId, metadata, ours, theirs, resultTreeOID } =
+      await acknowledgedCompletion(`completion-recovery-${resolution}`)
+    const request = { mergeId, acknowledgmentId, metadata }
+    const afterRef = resolution === 'resume'
+    const logs = ['logs/HEAD', 'logs/refs/heads/main'].map((path) => join(root, '.git', path))
+    const priorLogs = await Promise.all(logs.map((path) => readFile(path, 'utf8')))
+    const phase = afterRef ? 'commit-ref-published' : 'merge-completion-prepared'
+    assert.equal(interrupt(root, 'complete', { ...request, phase }).phase, phase)
+    assert.equal(invoke(root, 'pending').result, true)
+    const recorded = git(root, 'rev-parse', 'HEAD')
+    assert.equal(recorded === ours, !afterRef)
+    const acknowledgedIndex = await readFile(join(root, '.git/index'))
+    if (afterRef) await writeFile(join(root, 'note.md'), 'newer working content\n')
+    assert.equal(
+      interrupt(root, 'recover', { phase: 'merge-completion-recovering' }).phase,
+      'merge-completion-recovering',
+    )
+    const replayPhase = afterRef ? 'commit-index-published' : 'commit-lock-retired'
+    assert.equal(interrupt(root, 'recover', { phase: replayPhase }).phase, replayPhase)
+    assert.equal(invoke(root, 'merge-status').result.merge.id, mergeId)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.equal(invoke(root, 'recover').error, null)
+    assert.deepEqual(await readFile(join(root, '.git/index')), acknowledgedIndex)
+    if (afterRef) {
+      assert.equal(git(root, 'rev-parse', 'HEAD'), recorded)
+      assert.equal(
+        git(root, 'show', '-s', '--format=%P%n%T', 'HEAD'),
+        `${ours} ${theirs}\n${resultTreeOID}`,
+      )
+      assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'newer working content\n')
+      for (const [i, path] of logs.entries()) {
+        const log = await readFile(path, 'utf8')
+        assert.ok(log.startsWith(priorLogs[i]))
+        const appended = log.slice(priorLogs[i].length).trim().split('\n')
+        assert.equal(appended.length, 1)
+        assert.ok(appended[0].startsWith(`${ours} ${recorded} `))
+      }
+      assert.equal((await copy.status()).merge, null)
+    } else {
+      assert.equal((await copy.status()).merge.id, mergeId)
+      assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+      if (resolution === 'retry') {
+        assert.equal(
+          (await copy.completeMerge(mergeId, acknowledgmentId, metadata)).treeOID,
+          resultTreeOID,
+        )
+      } else {
+        await copy.abortMerge(mergeId)
+        assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+        await absent(join(root, 'clean.md'))
+      }
+    }
+    await reclaimed(root)
+  },
+)
+
+test
+  .skipIf(!enabled)
+  .each([
+    'wrong acknowledgment',
+    'wrong merge',
+    'mode',
+    'markers',
+    'unsafe content',
+    'working inode',
+    'index inode',
+    'index stages',
+    'new staging',
+    'ours',
+    'incoming',
+    'base object',
+    'result tree',
+    'checkout identity',
+    'foreign lock',
+    'unknown child',
+    'denied input',
+  ])('refuses completion with %s without mutating checkout or evidence', async (variant) => {
+  const { root, mergeId, acknowledgmentId, metadata, conflicted, baseOid, resultTreeOID } =
+    await acknowledgedCompletion(`completion-refusal-${variant}`)
+  const options = { mergeId, acknowledgmentId, metadata }
+  const bogus = '00000000-0000-4000-8000-000000000003'
+  if (variant === 'wrong acknowledgment') options.acknowledgmentId = bogus
+  if (variant === 'wrong merge') options.mergeId = bogus
+  if (variant === 'mode') await chmod(join(root, 'note.md'), 0o644)
+  if (variant === 'markers')
+    await writeFile(join(root, 'note.md'), '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> theirs\n')
+  if (variant === 'unsafe content') {
+    await writeFile(join(root, '.env'), 'protected fixture\n')
+    await rm(join(root, 'note.md'))
+    await symlink('.env', join(root, 'note.md'))
+    options.protectedPath = join(root, '.env')
+  }
+  if (variant === 'working inode' || variant === 'index inode') {
+    const path = join(root, variant === 'working inode' ? 'note.md' : '.git/index')
+    await cp(path, `${path}.replacement`, { preserveTimestamps: true })
+    await rename(`${path}.replacement`, path)
+  }
+  if (variant === 'index stages') await writeFile(join(root, '.git/index'), conflicted)
+  if (variant === 'new staging') {
+    await writeFile(join(root, 'staged.md'), 'foreign staging\n')
+    git(root, 'add', 'staged.md')
+  }
+  if (variant === 'ours') git(root, 'update-ref', 'refs/heads/main', baseOid)
+  if (variant === 'incoming') git(root, 'update-ref', 'refs/remotes/origin/main', baseOid)
+  if (variant === 'base object' || variant === 'result tree') {
+    const oid = variant === 'base object' ? baseOid : resultTreeOID
+    const object = join(root, '.git/objects', oid.slice(0, 2), oid.slice(2))
+    await chmod(object, 0o644)
+    await writeFile(object, 'corrupted object\n')
+  }
+  if (variant === 'checkout identity')
+    options.identity = { ...invoke(root, 'binding').result, nativeId: bogus }
+  if (variant === 'foreign lock')
+    await writeFile(join(root, '.git/refs/remotes/origin/main.lock'), 'foreign lock\n')
+  if (variant === 'unknown child') {
+    const [directory] = await readdir(join(root, '.git/holi-integration'))
+    await writeFile(join(root, '.git/holi-integration', directory, 'foreign'), 'foreign evidence\n')
+  }
+  if (variant === 'denied input') {
+    options.denyPath = 'note.md'
+    const [directory] = await readdir(join(root, '.git/holi-integration'))
+    options.protectedPath = join(root, '.git/holi-integration', directory, 'target-index')
+  }
+  const prior = await userState(root)
+  const owned = await evidence(root)
+  const refused = invoke(root, 'complete', 0, options)
+  assert.notEqual(refused.error, null)
+  if (options.protectedPath) assert.equal(refused.protectedReads, 0)
+  assert.deepEqual(await userState(root), prior)
+  assert.deepEqual(await evidence(root), owned)
+  assert.equal(invoke(root, 'pending').result, false)
+})
+
+test.skipIf(!enabled)('completion refuses a retained merge with no acknowledgment', async () => {
+  const { root, ours } = await retainedFixture('complete-no-ack', 'text')
+  const { mergeId } = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+  const copy = workingCopy(root)
+  await assert.rejects(
+    copy.completeMerge(mergeId, '00000000-0000-4000-8000-000000000003', mergeMetadata),
+  )
+  await copy.abortMerge(mergeId)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+  await reclaimed(root)
+})
+
+test.skipIf(!enabled)(
+  'completion holds the native mutation lease across an aliased recovery attempt',
+  async () => {
+    const { root, mergeId, acknowledgmentId, metadata, copy, ours } =
+      await acknowledgedCompletion('completion-alias')
+    const alias = `${root}-alias`
+    await symlink(root, alias)
+    const owner = await hold(root, 'complete', {
+      mergeId,
+      acknowledgmentId,
+      metadata,
+      phase: 'merge-completion-prepared',
+    })
+    try {
+      await assert.rejects(workingCopy(alias).abortMerge(mergeId))
+      assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
+    } finally {
+      await owner.stop()
+    }
+    assert.equal(invoke(root, 'recover').error, null)
+    await copy.abortMerge(mergeId)
+    await reclaimed(root)
+  },
+)
+
+test.skipIf(!enabled)(
+  'post-ref completion recovery does not overwrite a foreign ref or retire its evidence',
+  async () => {
+    const { root, ours, mergeId, acknowledgmentId, metadata } =
+      await acknowledgedCompletion('completion-foreign-ref')
+    assert.equal(
+      interrupt(root, 'complete', {
+        mergeId,
+        acknowledgmentId,
+        metadata,
+        phase: 'commit-ref-published',
+      }).phase,
+      'commit-ref-published',
+    )
+    await writeFile(join(root, '.git/refs/heads/main'), `${ours}\n`)
+    const prior = await userState(root)
+    const owned = await evidence(root)
+    assert.notEqual(invoke(root, 'recover').error, null)
+    assert.deepEqual(await userState(root), prior)
+    assert.deepEqual(await evidence(root), owned)
+    assert.equal(invoke(root, 'pending').result, true)
   },
 )

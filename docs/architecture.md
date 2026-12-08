@@ -60,9 +60,22 @@ staging. Overlapping newer working or staged changes refuse without turning a
 settled merge into pending recovery. Inverse files use the same witnessed
 publisher with separate progress, and interrupted destructive aborts replay from
 the existing journal. Only owned artifacts, locks and empty created directories
-are retired. Version-1 completed integration recovery remains separate. Completion
-and resolution acknowledgment are not implemented. See
-[the retained lifecycle decision](adr/0002-retained-mobile-merge-lifecycle.md).
+are retired. Version-1 completed integration recovery remains separate.
+
+`acknowledgeMerge(id, resultEntries)` verifies a complete path/blob/mode inventory
+against the working files and durably publishes its conflict-free index without
+changing HEAD or those files. Consent is bound to the exact retained merge and
+result; clearing stages or markers alone is not consent. The acknowledged state
+stays settled, preserves ordinary commit holds and remains safely abortable.
+`completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and uses
+`HoliGitCommit` to publish an offline commit with ordered parents [ours, theirs].
+Completion progress belongs to the same retained journal, not a competing commit
+transaction. Before-ref recovery abandons only completion preparation, retaining
+the resolution for retry or abort. After-ref recovery finishes the recorded
+commit, index and reflogs without recapturing working content. Owned evidence is
+retired only after durable publication and cleanup. See the
+[retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
+[acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
 ## 2. Build only what Claude Code does not do
 

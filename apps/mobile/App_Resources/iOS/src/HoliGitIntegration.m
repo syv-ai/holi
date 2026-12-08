@@ -1,3 +1,4 @@
+#import "HoliGitCommitInternal.h"
 #import "HoliGitIntegration.h"
 #import "HoliGitIntegrationJournal.h"
 #import "HoliGitIntegrationFiles.h"
@@ -349,15 +350,18 @@ static BOOL HGIProgressForPlan(NSDictionary *manifest) {
   NSDictionary *c = manifest[@"progress"][@"coordinator"], *plan = manifest[@"plan"];
   if (!c) return ![manifest[@"finalized"] boolValue];
   NSString *phase = c[@"phase"];
-  if (![@[@"preparing",@"staged",@"locked",@"files",@"metadata",@"committed",@"cleaning",@"complete",@"settling",@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted"] containsObject:phase]) return NO;
+  if (![@[@"preparing",@"staged",@"locked",@"files",@"metadata",@"committed",@"cleaning",@"complete",@"settling",@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted",@"completing"] containsObject:phase]) return NO;
   if (c[@"abandoned"] && ![c[@"abandoned"] isKindOfClass:NSNumber.class]) return NO;
   BOOL retained = [plan[@"version"] isEqual:@2];
-  if (!retained && [@[@"settling",@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted"] containsObject:phase]) return NO;
-  BOOL settled = retained && [@[@"settling",@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted"] containsObject:phase];
+  if (!retained && [@[@"settling",@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted",@"completing"] containsObject:phase]) return NO;
+  BOOL settled = retained && [@[@"settling",@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted",@"completing"] containsObject:phase];
   NSDictionary *ack = c[@"acknowledgment"];
   BOOL acknowledging = [@[@"acknowledging",@"acknowledgment-cleanup"] containsObject:phase];
-  if (ack && (!(acknowledging || [@[@"settled",@"aborting",@"aborted",@"complete"] containsObject:phase]) ||
+  if (ack && (!(acknowledging || [@[@"settled",@"aborting",@"aborted",@"completing",@"complete"] containsObject:phase]) ||
       !HGIResolutionEvidence(manifest,ack))) return NO;
+  if ([phase isEqual:@"completing"]) {
+    if (!ack || c[@"abortAttempt"] || [manifest[@"progress"][@"fileDirection"] isEqual:@"inverse"] || !HGCValidateRetainedCommit(manifest)) return NO;
+  } else if (c[@"completion"]) return NO;
   if (acknowledging && (!ack || ![c[@"abortAttempt"] isEqual:ack[@"id"]] ||
       ![c[@"abortSourceIdentity"] isEqual:ack[@"indexIdentity"]] || !HGIInode(c[@"abortIndexIdentity"],S_IFREG) ||
       [c[@"abortIndexAbsent"] boolValue] || [c[@"abortLocks"] count] != [plan[@"lockPaths"] count])) return NO;
@@ -389,7 +393,7 @@ static BOOL HGIProgressForPlan(NSDictionary *manifest) {
     if (preparing && [w[@"acquired"] boolValue]) return NO;
     if (!preparing && ![phase isEqual:@"staged"] && ![w[@"acquired"] boolValue]) return NO;
     if ([w[@"cleanup"] boolValue] && !committed) return NO;
-    if (([phase isEqual:@"complete"] || [@[@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted"] containsObject:phase]) && !preparing && ![w[@"cleanup"] boolValue]) return NO;
+    if (([phase isEqual:@"complete"] || [@[@"settled",@"acknowledging",@"acknowledgment-cleanup",@"aborting",@"aborted",@"completing"] containsObject:phase]) && !preparing && ![w[@"cleanup"] boolValue]) return NO;
     i++;
   }
   for (NSDictionary *p in plan[@"publications"]) {
@@ -578,12 +582,14 @@ static NSDictionary *HGIIndexEntries(git_index *index) {
   }
   return entries;
 }
-static BOOL HGIVerifyRetainedIndex(HoliGitIntegrationJournal *journal, NSDictionary *a, NSError **error) {
+static BOOL HGIVerifyRetainedIndexImage(HoliGitIntegrationJournal *journal, NSDictionary *a, NSString *scratch, NSError **error) {
   NSData *bytes = [journal readArtifactNamed:@"target-index" error:error];
   NSData *serialized = [[NSData alloc] initWithBase64EncodedString:a[@"stagedIndex"] options:0];
   if (!bytes || ![bytes isEqual:serialized]) return HGIFailure(error,@"Retained index evidence changed");
+  if (scratch && ![bytes writeToFile:scratch options:0 error:error]) return NO;
+  NSString *path = scratch ?: [journal.transactionPath stringByAppendingPathComponent:@"target-index"];
   git_index *index = NULL;
-  int rc = git_index_open(&index,[[journal.transactionPath stringByAppendingPathComponent:@"target-index"] fileSystemRepresentation]);
+  int rc = git_index_open(&index,path.fileSystemRepresentation);
   NSDictionary *actual = !rc ? HGIIndexEntries(index) : nil;
   NSMutableDictionary *expected = [NSMutableDictionary dictionary];
   for (NSString *path in a[@"cleanEntries"]) {
@@ -600,6 +606,9 @@ static BOOL HGIVerifyRetainedIndex(HoliGitIntegrationJournal *journal, NSDiction
   BOOL ok = !rc && git_index_version(index) == 2 && git_index_has_conflicts(index) && [actual isEqual:expected];
   git_index_free(index);
   return ok ? YES : HGIFailure(error,@"Retained stages do not match object evidence");
+}
+static BOOL HGIVerifyRetainedIndex(HoliGitIntegrationJournal *journal, NSDictionary *a, NSError **error) {
+  return HGIVerifyRetainedIndexImage(journal,a,nil,error);
 }
 static BOOL HGIOverlaps(NSString *a, NSString *b) {
   a = [a precomposedStringWithCanonicalMapping].lowercaseString;
@@ -693,21 +702,29 @@ static NSDictionary *HGIStageZeroEntries(NSDictionary *entries) {
   return index;
 }
 
-static BOOL HGIVerifyResolutionObjects(HoliNativeGit *native, NSString *root, HoliGitIntegrationJournal *journal,
-    NSDictionary *ack, NSError **error) {
-  if (![journal readArtifactNamed:ack[@"beforeIndex"] error:error] || ![journal readArtifactNamed:ack[@"resultIndex"] error:error]) return NO;
-  git_index *index = NULL;
-  int rc = git_index_open(&index,[[journal.transactionPath stringByAppendingPathComponent:ack[@"resultIndex"]] fileSystemRepresentation]);
-  BOOL ok = !rc && git_index_version(index) == 2 && !git_index_has_conflicts(index) &&
-    [HGIIndexEntries(index) isEqual:HGIStageZeroEntries(ack[@"entries"])];
-  git_index_free(index);
-  if (!ok) return HGIFailure(error,@"Acknowledged index evidence changed");
+static BOOL HGIVerifyResolutionEvidence(HoliNativeGit *native, NSString *root, HoliGitIntegrationJournal *journal,
+    NSDictionary *ack, NSDictionary *retained, NSError **error) {
+  if (![journal readArtifactNamed:ack[@"beforeIndex"] error:error]) return NO;
+  NSData *bytes = [journal readArtifactNamed:ack[@"resultIndex"] error:error];
+  if (!bytes) return NO;
   HoliGitSnapshot *snapshot = nil;
   git_repository *repo = [native openSafeRepository:root snapshot:&snapshot error:error];
   if (!repo) return NO;
-  ok = git_repository_state(repo) == GIT_REPOSITORY_STATE_NONE && HNGVerifyResultTree(repo,ack[@"treeOid"],ack[@"entries"],error);
+  NSString *path = [snapshot.path stringByAppendingPathComponent:@"acknowledged-index-image"];
+  git_index *index = NULL;
+  BOOL ok = (!retained || HGIVerifyRetainedIndexImage(journal,retained,[snapshot.path stringByAppendingPathComponent:@"retained-index-image"],error)) &&
+    [bytes writeToFile:path options:0 error:error] && !git_index_open(&index,path.fileSystemRepresentation) &&
+    git_index_version(index) == 2 && !git_index_has_conflicts(index) &&
+    [HGIIndexEntries(index) isEqual:HGIStageZeroEntries(ack[@"entries"])] && git_repository_state(repo) == GIT_REPOSITORY_STATE_NONE &&
+    HNGVerifyResultTree(repo,ack[@"treeOid"],ack[@"entries"],error);
+  git_index_free(index);
   git_repository_free(repo);
-  return [snapshot closeWithError:error] && (ok || HGIFailure(error,@"Acknowledged tree evidence changed"));
+  return [snapshot closeWithError:error] && (ok || HGIFailure(error,@"Acknowledged index or tree evidence changed"));
+}
+
+static BOOL HGIVerifyResolutionObjects(HoliNativeGit *native, NSString *root, HoliGitIntegrationJournal *journal,
+    NSDictionary *ack, NSError **error) {
+  return HGIVerifyResolutionEvidence(native,root,journal,ack,nil,error);
 }
 
 static BOOL HGIResolutionInverseArtifacts(HoliGitIntegrationJournal *journal, git_repository *repo, NSArray *inverse,
@@ -792,6 +809,8 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
 - (BOOL)prepareAcknowledgment:(HoliNativeGit *)native root:(NSString *)root entries:(NSDictionary *)entries
     policy:(NSInteger (^)(NSString *))policy error:(NSError **)error;
 - (BOOL)validateOwnership:(NSError **)error;
+- (NSDictionary *)privateOwners:(NSError **)error;
+- (BOOL)finishCompletion:(NSError **)error;
 - (BOOL)prepareAbort:(HoliNativeGit *)native root:(NSString *)root error:(NSError **)error;
 @end
 
@@ -1169,10 +1188,10 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   }
   return YES;
 }
-- (BOOL)validateOwnership:(NSError **)error {
+- (NSDictionary *)privateOwners:(NSError **)error {
   NSDictionary *state = [_journal readState:error], *c = state[@"progress"][@"coordinator"];
   NSMutableDictionary *owners = [HGIIntegrationFileOwners(state,error) mutableCopy];
-  if (!state || !owners) return NO;
+  if (!state || !owners) return nil;
   for (NSString *key in @[@"locks",@"abortLocks"]) for (NSDictionary *w in [c[key] allValues]) {
     owners[w[@"scratch"]] = w[@"identity"];
     owners[[w[@"scratch"] stringByAppendingString:@".retired"]] = w[@"identity"];
@@ -1188,7 +1207,36 @@ static NSData *HGIBuildResolutionIndex(HoliGitIntegrationJournal *journal, HoliG
   }
   if (c[@"abortIndexIdentity"]) owners[@"abort-displaced-index"] = c[@"abortIndexIdentity"];
   if (c[@"abortLockIdentity"]) owners[@"abort-lock-retired"] = c[@"abortLockIdentity"];
-  return [_journal validateOwnedEntries:owners error:error];
+  return owners;
+}
+- (BOOL)validateOwnership:(NSError **)error {
+  NSDictionary *owners = [self privateOwners:error];
+  return owners && [_journal validateOwnedEntries:owners error:error];
+}
+- (BOOL)finishCompletion:(NSError **)error {
+  NSDictionary *state = [_journal readState:error];
+  NSMutableDictionary *c = [state[@"progress"][@"coordinator"] mutableCopy];
+  if (![c[@"completion"][@"publisher"][@"published"] isEqual:@YES]) return HGIFailure(error,@"Merge commit was not published");
+  if (![self validateOwnership:error] || !HGICleanupIntegrationFiles(_journal,error)) return NO;
+  for (NSDictionary *p in state[@"plan"][@"publications"]) {
+    NSDictionary *guard = state[@"plan"][@"metadata"][0];
+    id old = c[@"metadata"][p[@"path"]];
+    NSMutableDictionary *publications = [c[@"publications"] mutableCopy], *w = [publications[p[@"path"]] mutableCopy];
+    if (old != NSNull.null) {
+      NSData *expected = [_journal readArtifactNamed:guard[@"oldArtifact"] error:error];
+      NSDictionary *identity = nil;
+      id bytes = HGIRead(_journal.transactionFD,p[@"oldSlot"],&identity,error);
+      if (!expected || !bytes || (bytes == NSNull.null ? ![w[@"cleanup"] boolValue] :
+          (![bytes isEqual:expected] || ![identity isEqual:old])))
+        return HGIFailure(error,@"Retained displaced index changed before completion cleanup");
+    }
+    w[@"cleanup"] = @YES; publications[p[@"path"]] = w; c[@"publications"] = publications;
+    if (![self store:c error:error] || ![self removePrivate:p[@"oldSlot"] identity:old error:error]) return NO;
+  }
+  if (![self validateOwnership:error]) return NO;
+  [c removeObjectForKey:@"completion"];
+  c[@"phase"] = @"complete";
+  return [self store:c error:error] && [_journal finalizeCompleted:error];
 }
 - (BOOL)prepareReplacementLocks:(NSError **)error {
   NSDictionary *state = [_journal readState:error];
@@ -1606,6 +1654,26 @@ BOOL HGIRecoverIntegration(HoliNativeGit *native, NSString *root, HoliGitIntegra
     if (ack && !HGIAuthorize(HGIResolutionAuthorization(plan[@"authorization"],ack[@"entries"]),authorize,error)) return HGIWrapFailure(error,record[@"path"]);
     HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
     if (!journal) return HGIWrapFailure(error,record[@"path"]);
+    if ([c[@"phase"] isEqual:@"completing"]) {
+      HGITransaction *transaction = [HGITransaction new];
+      transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
+      NSDictionary *owners = [transaction privateOwners:error];
+      BOOL ok = owners && [[journal readState:error] isEqual:manifest];
+      if (ok) {
+        HGCRetainedDisposition disposition = HGCRecoverRetainedCommit(native,journal,owners,^BOOL(NSError **validationError) {
+          return HGIVerifyMergedPublication(native,root,plan[@"authorization"],validationError) &&
+            HGIVerifyResolutionEvidence(native,root,journal,ack,plan[@"authorization"],validationError);
+        },error);
+        switch (disposition) {
+          case HGCRetainedAbandoned: ok = HGCClearAbandonedCommit(journal,error); break;
+          case HGCRetainedPublished: ok = [transaction finishCompletion:error]; break;
+          case HGCRetainedRefused: ok = NO; break;
+        }
+      }
+      [journal close];
+      if (!ok) return HGIWrapFailure(error,record[@"path"]);
+      continue;
+    }
     HGITransaction *ownership = [HGITransaction new]; ownership.journal = journal;
     if (![ownership validateOwnership:error] ||
         (ack && ![ownership replacementLocksAreOwnedOrAbsent:error]) || !HGISafeRecoveryRepository(native,root,error) || !HGIVerifyMergedPublication(native,root,plan[@"authorization"],error) ||
@@ -1845,6 +1913,63 @@ NSDictionary *HGIAcknowledgeRetainedMerge(HoliNativeGit *native, NSString *root,
   if (!ack || ![c[@"phase"] isEqual:@"settled"]) { HGIWrapFailure(error,record[@"path"]); return nil; }
   return HGIResolutionReceipt(ack);
 }
+NSDictionary *HGICompleteRetainedMerge(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId,
+    NSString *acknowledgmentId, NSString *metadataJSON, NSInteger (^policy)(NSString *), HoliGitIntegrationAuthorizer authorize,
+    HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
+  NSDictionary *metadata = HNGCommitMetadata(metadataJSON);
+  if (!metadata || !HGIString(identityJSON) || !HGIString(mergeId) || ![[NSUUID alloc] initWithUUIDString:mergeId] ||
+      !HGIString(acknowledgmentId) || ![[NSUUID alloc] initWithUUIDString:acknowledgmentId] || !policy) {
+    HGIFailure(error,@"Invalid merge completion request"); return nil;
+  }
+  root = [native canonicalRoot:root error:error];
+  if (!root) return nil;
+  NSData *identityBytes = [identityJSON dataUsingEncoding:NSUTF8StringEncoding];
+  NSDictionary *expected = identityBytes.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:identityBytes options:0 error:error] : nil;
+  __attribute__((objc_precise_lifetime)) HoliGitMutationLease *lease = [HoliGitMutationLease acquireAtRoot:root absent:NULL error:error];
+  NSDictionary *identity = lease ? [[HoliManagedIdentity new] readIdentityAtRoot:root error:error] : nil;
+  if (!identity || !HGIExpectedIdentity(expected,identity) || !HGINoPendingCommit(root,error)) {
+    HGIFailure(error,@"Completion managed identity changed"); return nil;
+  }
+  NSArray *inventory = HGITransactions(root,error); if (!inventory) return nil;
+  NSArray *active = HGIUnfinished(inventory);
+  NSDictionary *record = active.count == 1 ? active.firstObject : nil, *state = record[@"manifest"], *plan = state[@"plan"], *a = plan[@"authorization"];
+  NSDictionary *c = state[@"progress"][@"coordinator"], *ack = c[@"acknowledgment"];
+  if (inventory.count != 1 || ![c[@"phase"] isEqual:@"settled"] || c[@"abortAttempt"] || [state[@"progress"][@"fileDirection"] isEqual:@"inverse"] ||
+      ![state[@"uuid"] isEqual:mergeId] || ![ack[@"id"] isEqual:acknowledgmentId] || !HGIExpectedIdentity(expected,a[@"identity"])) {
+    HGIFailure(error,@"The exact settled merge acknowledgment is required"); return nil;
+  }
+  if (!HGIAuthorize(a,authorize,error) || !HGIAuthorize(HGIResolutionAuthorization(a,ack[@"entries"]),authorize,error)) return nil;
+  for (NSString *path in ack[@"entries"]) if (policy(path) != 1) { HGIFailure(error,@"Resolution contains a protected path"); return nil; }
+  HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
+  if (!journal) return nil;
+  HGITransaction *transaction = [HGITransaction new];
+  transaction.journal = journal; transaction.checkpoint = checkpoint; journal.checkpoint = checkpoint;
+  NSDictionary *receipt = nil, *owners = [transaction privateOwners:error];
+  if (owners && [[journal readState:error] isEqual:state] && [transaction validateOwnership:error] &&
+      [transaction retainedGuards:error] && [transaction noForeignLocks:error] &&
+      HGIVerifyMergedPublication(native,root,a,error) && HGIVerifyResolutionEvidence(native,root,journal,ack,a,error)) {
+    NSData *index = [journal readArtifactNamed:ack[@"resultIndex"] error:error];
+    NSSet *scope = HGIResolutionScope(a[@"requiredPaths"],ack[@"entries"]);
+    BOOL (^validate)(NSError **) = ^BOOL(NSError **validationError) {
+      NSDictionary *liveIdentity = nil;
+      id current = [transaction metadata:@"index" identity:&liveIdentity error:validationError];
+      return ([current isEqual:index] && [liveIdentity isEqual:ack[@"indexIdentity"]] && [transaction retainedGuards:validationError] &&
+        [[journal readArtifactNamed:ack[@"resultIndex"] error:validationError] isEqual:index] &&
+        [HGICaptureResolutionFiles(journal,ack[@"entries"],scope,ack[@"witnesses"],policy,NULL,validationError) isEqual:ack[@"witnesses"]]) ||
+        HGIFailure(validationError,@"Acknowledged resolution changed before completion");
+    };
+    if (index) receipt = HGCCompleteRetainedCommit(native,journal,ack,metadata,index,owners,validate,error);
+    if (receipt && ![transaction finishCompletion:error]) receipt = nil;
+  }
+  NSDictionary *latest = receipt ? nil : [journal readState:nil];
+  [journal close];
+  if (!receipt) {
+    if (!error || !*error) HGIFailure(error,@"Cannot safely complete the acknowledged merge");
+    if (!latest || ![latest[@"progress"][@"coordinator"][@"phase"] isEqual:@"settled"]) HGIWrapFailure(error,record[@"path"]);
+  }
+  return receipt;
+}
+
 BOOL HGIAbortRetainedMerge(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId, HoliGitIntegrationAuthorizer authorize, HoliGitIntegrationCheckpoint checkpoint, NSError **error) {
   if (![identityJSON isKindOfClass:NSString.class] || !HGIString(mergeId) || ![[NSUUID alloc] initWithUUIDString:mergeId]) return HGIFailure(error,@"Invalid merge identity");
   NSData *bytes = [identityJSON dataUsingEncoding:NSUTF8StringEncoding];

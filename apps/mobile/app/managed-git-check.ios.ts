@@ -5,7 +5,12 @@ import { nativeFiles } from './native-files.ios'
 import { withVaultOperation } from './operation-gate'
 import { createNativeWorkingCopyCommit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
-import { commitWorkingCopy } from './working-copy'
+import {
+  commitWorkingCopy,
+  prepareWorkingCopyTree,
+  type MergeResultEntries,
+  type WorkingCopyCommitMetadata,
+} from './working-copy'
 
 /** Executes a run-correlated request from the disposable Simulator controller. */
 export async function runManagedGitCheck(
@@ -34,19 +39,24 @@ export async function runManagedGitCheck(
       | 'readonly-status'
       | 'offline-storage-recovery'
       | 'abort-merge'
+      | 'acknowledge-merge'
+      | 'complete-merge'
       | 'storage-read'
       | 'storage-save'
+      | 'prepare-tree'
       | 'commit'
     target: { remote: string; root: string; branch: string }
     endpoint: string
     username: string
     mergeId?: string
+    acknowledgmentId?: string
+    resultEntries?: MergeResultEntries
     path?: string
     bytes?: number[]
     holdAt?: string
     holdPath?: string
     holdOccurrence?: number
-    metadata?: { message: string; author: { name: string; email: string } }
+    metadata?: WorkingCopyCommitMetadata
   }
   if (
     request.runId !== runId ||
@@ -60,8 +70,11 @@ export async function runManagedGitCheck(
       'readonly-status',
       'offline-storage-recovery',
       'abort-merge',
+      'acknowledge-merge',
+      'complete-merge',
       'storage-read',
       'storage-save',
+      'prepare-tree',
       'commit',
     ].includes(request.action) ||
     !request.target.root.startsWith(`${documents}/`) ||
@@ -75,8 +88,10 @@ export async function runManagedGitCheck(
     throw new Error('Invalid managed Git request identity')
   const credential = suppliedCredential ?? environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
   if (typeof credential !== 'string' || !credential) throw new Error('Missing fixture credential')
+  const generation = environment.objectForKey('HOLI_ACCEPTANCE_GENERATION')
   const context = {
     runId,
+    generation: typeof generation === 'string' ? Number(generation) : null,
     caseId: request.caseId,
     pid: NSProcessInfo.processInfo.processIdentifier,
     action: request.action,
@@ -93,6 +108,9 @@ export async function runManagedGitCheck(
     File.fromPath(`${documents}/managed-checkpoint-${runId}-${request.caseId}.json`).writeTextSync(
       JSON.stringify({
         ...context,
+        root: request.target.root,
+        mergeId: request.mergeId ?? null,
+        acknowledgmentId: request.acknowledgmentId ?? null,
         phase,
         path,
         paths,
@@ -144,6 +162,10 @@ export async function runManagedGitCheck(
       )
       return { ...context, ok: true, document: { ...saved, bytes: [...saved.bytes] } }
     }
+    if (request.action === 'prepare-tree') {
+      const result = await prepareWorkingCopyTree(nativeFiles, nativeWorkingCopy, request.target)
+      return { ...context, ok: true, result }
+    }
     if (request.action === 'commit') {
       if (!request.metadata) throw new Error('Missing commit metadata')
       const result = await commitWorkingCopy(
@@ -170,6 +192,20 @@ export async function runManagedGitCheck(
     else if (request.action === 'abort-merge') {
       if (typeof request.mergeId !== 'string') throw new Error('Missing merge identity')
       await copy.abortMerge(request.mergeId)
+    } else if (request.action === 'acknowledge-merge') {
+      if (typeof request.mergeId !== 'string' || request.resultEntries === undefined)
+        throw new Error('Missing merge resolution request')
+      const result = await copy.acknowledgeMerge(request.mergeId, request.resultEntries)
+      return { ...context, ok: true, result, nativeCheckpoints }
+    } else if (request.action === 'complete-merge') {
+      if (typeof request.mergeId !== 'string' || !request.metadata)
+        throw new Error('Missing merge completion request')
+      const result = await copy.completeMerge(
+        request.mergeId,
+        request.acknowledgmentId ?? '',
+        request.metadata,
+      )
+      return { ...context, ok: true, result, nativeCheckpoints }
     } else {
       const binding = await copy[request.action]()
       return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }

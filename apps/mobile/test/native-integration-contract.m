@@ -125,6 +125,12 @@ int main(int argc, char **argv) {
           result = [native acknowledgeRetainedMerge:root identity:json mergeId:options[@"mergeId"] resultEntries:entries policy:^NSInteger(NSString *path) {
             return [path.lowercaseString isEqual:@".env"] ? 0 : 1;
           } authorize:authorize checkpoint:checkpoint error:&error];
+        } else if ([action isEqual:@"complete"]) {
+          NSData *bytes = [NSJSONSerialization dataWithJSONObject:options[@"metadata"] ?: @{} options:0 error:&error];
+          NSString *metadata = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+          result = [native completeRetainedMerge:root identity:json mergeId:options[@"mergeId"] acknowledgmentId:options[@"acknowledgmentId"] metadata:metadata policy:^NSInteger(NSString *path) {
+            return [path.lowercaseString isEqual:@".env"] ? 0 : 1;
+          } authorize:authorize checkpoint:checkpoint error:&error];
         } else if ([action isEqual:@"abort"]) {
           result = @([native abortRetainedMerge:root identity:json mergeId:options[@"mergeId"] authorize:authorize checkpoint:checkpoint error:&error]);
         } else if ([action isEqual:@"tree"]) {

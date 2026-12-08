@@ -36,6 +36,14 @@ export type MergeAcknowledgment = {
   resultTreeOID: string
 }
 
+export type MergeCompletion = {
+  outcome: 'completed'
+  treeOID: string
+  branch: string
+  commitOID: string
+  parentOIDs: [string, string]
+}
+
 const mergeUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const mergeOID = /^[0-9a-f]{40}$/
 
@@ -62,6 +70,40 @@ export function parseMergeAcknowledgment(
   )
     throw new Error('Invalid native merge acknowledgment')
   return { acknowledgmentId, mergeId: expectedMergeId, resultTreeOID }
+}
+
+function parseMergeCompletion(
+  value: unknown,
+  branch: string,
+  merge: WorkingCopyMerge,
+): MergeCompletion {
+  const invalid = () => new Error('Invalid native merge completion')
+  const keys = ['outcome', 'treeOID', 'branch', 'commitOID', 'parentOIDs']
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Object.keys(value).length !== keys.length ||
+    !keys.every((key) => Object.hasOwn(value, key))
+  )
+    throw invalid()
+  const receipt = value as Record<string, unknown>
+  const { outcome, treeOID, commitOID, parentOIDs } = receipt
+  if (
+    outcome !== 'completed' ||
+    receipt.branch !== branch ||
+    !exactMatch(treeOID, mergeOID, 40) ||
+    !exactMatch(commitOID, mergeOID, 40) ||
+    !Array.isArray(parentOIDs) ||
+    parentOIDs.length !== 2 ||
+    !exactMatch(parentOIDs[0], mergeOID, 40) ||
+    !exactMatch(parentOIDs[1], mergeOID, 40) ||
+    parentOIDs[0] !== merge.headOID ||
+    parentOIDs[1] !== merge.incomingOID ||
+    parentOIDs[0] === parentOIDs[1] ||
+    parentOIDs.includes(commitOID)
+  )
+    throw invalid()
+  return { outcome, treeOID, branch, commitOID, parentOIDs: [parentOIDs[0], parentOIDs[1]] }
 }
 
 function captureMergeResult(entries: MergeResultEntries): MergeResultEntries {
@@ -135,6 +177,13 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     mergeId: string,
     resultEntries: MergeResultEntries,
   ): Promise<MergeAcknowledgment | WorkingCopyRefusal>
+  completeMerge(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    mergeId: string,
+    acknowledgmentId: string,
+    metadata: WorkingCopyCommitMetadata,
+  ): Promise<MergeCompletion | WorkingCopyRefusal>
   abortMerge(
     root: string,
     identity: ManagedWorkingCopyIdentity,
@@ -418,6 +467,44 @@ export function createManagedWorkingCopy(
         if (result && typeof result === 'object' && 'code' in result)
           throw Object.assign(new Error(result.message), { refusal: result })
         return parseMergeAcknowledgment(result, mergeId)
+      })
+    },
+    async completeMerge(
+      mergeId: string,
+      acknowledgmentId: string,
+      metadata: WorkingCopyCommitMetadata,
+    ) {
+      if (!exactMatch(mergeId, mergeUUID, 36) || !exactMatch(acknowledgmentId, mergeUUID, 36))
+        throw new Error('Invalid merge or acknowledgment identity')
+      const message = metadata?.message,
+        name = metadata?.author?.name,
+        email = metadata?.author?.email
+      if (!nonemptyText(message) || !validGitActor(name) || !validGitActor(email))
+        throw new Error('Invalid working-copy commit request')
+      const request = Object.freeze({ message, author: Object.freeze({ name, email }) })
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const identity = await native.binding(root)
+        assertIdentity(identity)
+        const merge = await native.mergeStatus(root)
+        if (merge?.id !== mergeId) throw new Error('The requested merge is not active')
+        const result = await native.completeMerge(
+          root,
+          identity,
+          mergeId,
+          acknowledgmentId,
+          request,
+        )
+        if (result && typeof result === 'object' && 'code' in result)
+          throw Object.assign(new Error(result.message), { refusal: result })
+        try {
+          return parseMergeCompletion(result, identity.branch, merge)
+        } catch (error) {
+          throw Object.assign(new Error('Invalid native merge completion'), {
+            cause: error,
+            refusal: { code: 'rejected', message: 'Invalid native merge completion' },
+          })
+        }
       })
     },
     async abortMerge(mergeId: string) {

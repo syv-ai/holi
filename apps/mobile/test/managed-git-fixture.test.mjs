@@ -221,3 +221,88 @@ it('authors divergent retained conflict objects with an ours-based receiver and 
     }
   }
 }, 30000)
+
+it('prepares an independent Git tree for edited, selected and removed conflicts', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-retained-resolution-'))
+  let fixture
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const history = await fixture.retainedHistory()
+    const result = await fixture.retainedResolution(history, 'mixed')
+    const root = join(parent, 'resolution-receiver')
+    await fixture.git(parent, 'clone', '--branch', history.branch, fixture.bare, root)
+    await result.apply(root)
+    assert.equal(await fixture.git(root, 'rev-parse', 'HEAD'), history.ours)
+    assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'edited resolution\n')
+    assert.deepEqual(await readFile(join(root, 'conflict.bin')), Buffer.from([0, 4, 2, 255]))
+    assert.equal(await readFile(join(root, 'added.md'), 'utf8'), 'ours addition\n')
+    assert.equal(await readFile(join(root, 'shape-dir'), 'utf8'), 'theirs file replacement\n')
+    assert.equal(
+      await readFile(join(root, 'shape-file/base.md'), 'utf8'),
+      'theirs directory edit\n',
+    )
+    assert.equal(await readFile(join(root, 'absent.md'), 'utf8'), 'theirs modified\n')
+    await assert.rejects(readFile(join(root, 'deleted.md')), { code: 'ENOENT' })
+    await fixture.git(root, 'add', '-A')
+    assert.equal(await fixture.git(root, 'write-tree'), result.treeOID)
+    assert.deepEqual(result.entries['note.md'], {
+      oid: await fixture.git(root, 'rev-parse', ':note.md'),
+      mode: 0o100644,
+    })
+    assert.equal(result.entries['run.sh'].mode, 0o100755)
+    assert.equal(await fixture.git(root, 'diff', '--cached', '--name-only', '--', 'run.sh'), '')
+  } finally {
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
+it('prepares rename choices and an empty tree without changing the branch tips', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-retained-renames-'))
+  let fixture
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const history = await fixture.retainedRenameHistory()
+    assert.equal(
+      await fixture.git(fixture.bare, 'merge-base', history.ours, history.incoming),
+      history.base,
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'diff', '-M', '--name-status', history.base, history.ours),
+      'R100\toriginal-name.md\tours-name.md',
+    )
+    assert.equal(
+      await fixture.git(
+        fixture.bare,
+        'diff',
+        '-M',
+        '--name-status',
+        history.base,
+        history.incoming,
+      ),
+      'R100\toriginal-name.md\ttheirs-name.md',
+    )
+    const renamed = await fixture.retainedResolution(history, 'rename')
+    const empty = await fixture.retainedResolution(history, 'empty')
+    assert.ok(renamed.entries['chosen-name.md'])
+    assert.ok(!renamed.entries['ours-name.md'] && !renamed.entries['theirs-name.md'])
+    assert.deepEqual(empty.entries, {})
+    assert.equal(
+      empty.treeOID,
+      await fixture.git(fixture.seed, 'hash-object', '-t', 'tree', '/dev/null'),
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', `refs/heads/${history.branch}`),
+      history.ours,
+    )
+  } finally {
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)

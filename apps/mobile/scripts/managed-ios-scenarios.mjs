@@ -20,11 +20,14 @@ import {
 } from 'node:fs/promises'
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { readOwnedFile } from './ios-acceptance-session.mjs'
+import { validateManagedCheckpoint } from './ios-phase-receipts.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
 import {
   selectIOSIntegrationCases,
   selectIOSReclamationCases,
   selectIOSRetainedCases,
+  selectIOSMergeCompletionCases,
 } from './ios-acceptance-plan.mjs'
 
 /** Preserve the primary failure even when evidence or cleanup is unavailable. */
@@ -274,6 +277,7 @@ export async function runManagedIOSScenarios({
   const interruptions = []
   const reclamations = []
   const retainedMerges = []
+  const completedMerges = []
   const metadataOnlyPaths = new Set()
   const deaths = []
   const ownedRoots = new Set()
@@ -333,14 +337,15 @@ export async function runManagedIOSScenarios({
     })
     active = undefined
   }
-  const wait = async (path, matches = () => true, requestSignal = signal) => {
+  const wait = async (path, matches, requestSignal = signal, checkpoint = false) => {
     const deadline = Date.now() + 45000
     while (Date.now() < deadline) {
       requestSignal?.throwIfAborted()
       process.kill(active.pid, 0)
       let value
       try {
-        value = JSON.parse(await readFile(path, 'utf8'))
+        const text = checkpoint ? await readOwnedFile(path, 16_384) : await readFile(path, 'utf8')
+        if (text !== undefined) value = JSON.parse(text)
       } catch (error) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
       }
@@ -365,6 +370,29 @@ export async function runManagedIOSScenarios({
     }
     const token = payload.token ?? fixture.password
     delete payload.token
+    const startedAt = Date.now()
+    const observeHeld = async (pid, generation, requestSignal) => {
+      const marker = await wait(
+        join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
+        (value) => value.held === true,
+        requestSignal,
+        true,
+      )
+      return validateManagedCheckpoint(marker, {
+        runId,
+        caseId,
+        pid,
+        generation,
+        action,
+        root: target.root,
+        mergeId: payload.mergeId,
+        acknowledgmentId: payload.acknowledgmentId,
+        phase: options.holdAt,
+        path: options.holdPath,
+        occurrence: options.holdOccurrence,
+        startedAt,
+      })
+    }
     let pid
     let managedResult
     if (session) {
@@ -377,31 +405,12 @@ export async function runManagedIOSScenarios({
           observeCheckpoint: async (identity) => {
             pid = identity.pid
             active = { pid, caseId, action, target, launchedAt: Date.now() }
-            return wait(
-              join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
-              (value) =>
-                value.runId === runId &&
-                value.caseId === caseId &&
-                value.pid === pid &&
-                value.held === true &&
-                value.phase === options.holdAt &&
-                (options.holdPath === undefined || value.path === options.holdPath) &&
-                value.occurrence === (options.holdOccurrence ?? 1),
-              identity.signal,
-            )
+            return observeHeld(pid, identity.generation, identity.signal)
           },
         })
         active = undefined
-        managedResult = receipt.result
         const marker = receipt.checkpoint
         assert.equal(receipt.interruptedPid, pid)
-        assert.equal(marker.runId, runId)
-        assert.equal(marker.caseId, caseId)
-        assert.equal(marker.pid, pid)
-        assert.equal(marker.phase, options.holdAt)
-        assert.equal(marker.action, action)
-        assert.ok(marker.holdDeadline > Date.now())
-        assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
         marker.interruptionReceipt = {
           pid: receipt.interruptedPid,
           verified: true,
@@ -433,28 +442,7 @@ export async function runManagedIOSScenarios({
       assert.ok(Number.isSafeInteger(pid) && pid > 0)
       active = { pid, caseId, action, target, launchedAt: Date.now() }
     }
-    if (options.holdAt) {
-      const marker = await wait(
-        join(documents, `managed-checkpoint-${runId}-${caseId}.json`),
-        (value) =>
-          value.runId === runId &&
-          value.caseId === caseId &&
-          value.pid === pid &&
-          value.held === true &&
-          value.phase === options.holdAt &&
-          (options.holdPath === undefined || value.path === options.holdPath) &&
-          value.occurrence === (options.holdOccurrence ?? 1),
-      )
-      assert.equal(marker.runId, runId)
-      assert.equal(marker.caseId, caseId)
-      assert.equal(marker.pid, pid)
-      assert.equal(marker.phase, options.holdAt)
-      assert.equal(marker.action, action)
-      assert.ok(marker.observedAt >= active.launchedAt - 5000)
-      assert.ok(marker.holdDeadline > Date.now(), 'Native hold already expired')
-      assert.ok(marker.holdDeadline <= marker.observedAt + 30000)
-      return marker
-    }
+    if (options.holdAt) return observeHeld(pid, null, signal)
     const report = session
       ? managedResult?.report
       : await wait(
@@ -469,6 +457,7 @@ export async function runManagedIOSScenarios({
     assert.ok(report.managedGit, JSON.stringify(report))
     assert.equal(report.managedGit.caseId, caseId)
     assert.equal(report.managedGit.pid, pid)
+    assert.equal(report.managedGit.generation, session?.summary().generation ?? null)
     assert.equal(report.managedGit.runId, runId)
     assert.equal(report.managedGit.action, action)
     outcomes.push(report.managedGit)
@@ -935,7 +924,8 @@ export async function runManagedIOSScenarios({
     for (const phase of ['before-publication', 'after-publication']) {
       const interrupted = targetFor(phase)
       const marker = await request(`kill-${phase}`, 'acquire', interrupted, { holdAt: phase })
-      await killOwned(marker)
+      const death = await killOwned(marker)
+      deaths.push({ name: `acquisition-${phase}`, marker, death })
       if (phase === 'before-publication') {
         await assert.rejects(stat(interrupted.root), { code: 'ENOENT' })
         assert.deepEqual(
@@ -1225,39 +1215,29 @@ export async function runManagedIOSScenarios({
       author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
     }
     const retainedRef = `refs/heads/${retainedHistory.branch}`
-    const freshRetained = async (name) => {
-      await fixture.git(fixture.bare, 'update-ref', retainedRef, retainedHistory.ours)
-      const target = targetFor(`retained-${name}`, retainedHistory.branch)
+    const freshRetained = async (name, history = retainedHistory) => {
+      const ref = `refs/heads/${history.branch}`
+      await fixture.git(fixture.bare, 'update-ref', ref, history.ours)
+      const target = targetFor(`retained-${name}`, history.branch)
       const acquired = await request(`retained-${name}-clone`, 'acquire', target)
       passed(acquired)
       const originalIndex = await readFile(join(target.root, '.git/index'))
       const guarded = await Promise.all(
-        [
-          'HEAD',
-          'config',
-          'holi-managed.json',
-          retainedRef,
-          'logs/HEAD',
-          `logs/${retainedRef}`,
-        ].map(async (path) => ({
-          path,
-          bytes: await readFile(join(target.root, '.git', path)).catch((error) => {
-            if (error.code === 'ENOENT') return null
-            throw error
+        ['HEAD', 'config', 'holi-managed.json', ref, 'logs/HEAD', `logs/${ref}`].map(
+          async (path) => ({
+            path,
+            bytes: await readFile(join(target.root, '.git', path)).catch((error) => {
+              if (error.code === 'ENOENT') return null
+              throw error
+            }),
           }),
-        })),
+        ),
       )
-      await fixture.git(
-        fixture.bare,
-        'update-ref',
-        retainedRef,
-        retainedHistory.incoming,
-        retainedHistory.ours,
-      )
-      return { target, originalIndex, guarded, nativeId: acquired.identity.nativeId }
+      await fixture.git(fixture.bare, 'update-ref', ref, history.incoming, history.ours)
+      return { target, history, originalIndex, guarded, nativeId: acquired.identity.nativeId }
     }
-    const assertRetainedGuards = async ({ target, guarded }) => {
-      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), retainedHistory.ours)
+    const assertRetainedGuards = async ({ target, history, guarded }) => {
+      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), history.ours)
       for (const { path, bytes } of guarded) {
         if (bytes === null)
           await assert.rejects(lstat(join(target.root, '.git', path)), { code: 'ENOENT' })
@@ -1669,6 +1649,408 @@ export async function runManagedIOSScenarios({
       } finally {
         await fixture.online()
       }
+    }
+    const completionMetadata = { ...mergeMetadata, message: 'Complete acknowledged fixture merge' }
+    const unknownConsent = '10000000-0000-4000-8000-000000000000'
+    const renameHistory = await fixture.retainedRenameHistory()
+    const resolutions = {
+      mixed: await fixture.retainedResolution(retainedHistory, 'mixed'),
+      rename: await fixture.retainedResolution(renameHistory, 'rename'),
+      empty: await fixture.retainedResolution(renameHistory, 'empty'),
+    }
+    const protectedBytes = Buffer.from('protected fixture content\n')
+    const namesOrEmpty = (path) =>
+      readdir(path).catch((error) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+    const nullIfMissing = (path) =>
+      readFile(path).catch((error) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+    const completionReceiver = async (name, variant = 'mixed') => {
+      const history = variant === 'mixed' ? retainedHistory : renameHistory
+      const receiver = await freshRetained(`completion-${name}`, history)
+      const { target } = receiver
+      passed(await request(`retain-for-${name}`, 'integrate', target, { metadata: mergeMetadata }))
+      const status = await request(`retained-for-${name}`, 'readonly-status', target)
+      passed(status)
+      const merge = status.status.merge
+      assert.match(merge?.id ?? '', /^[0-9a-f-]{36}$/i)
+      assert.deepEqual(merge, {
+        id: merge.id,
+        headOID: history.ours,
+        incomingOID: history.incoming,
+        baseOID: history.base,
+      })
+      if (variant !== 'mixed') {
+        const conflicted = await fixture.git(target.root, 'ls-files', '--unmerged')
+        for (const path of ['original-name.md', 'ours-name.md', 'theirs-name.md'])
+          assert.ok(
+            conflicted.split('\n').some((record) => record.endsWith(`\t${path}`)),
+            path,
+          )
+      }
+      await assertRetainedGuards(receiver)
+      await writeFile(join(target.root, '.env'), protectedBytes)
+      await resolutions[variant].apply(target.root)
+      return { ...receiver, mergeId: merge.id, resolution: resolutions[variant] }
+    }
+    const assertAcknowledgedIndex = async ({ target, resolution }) => {
+      const records = (await fixture.gitBytes(target.root, 'ls-files', '--stage', '-z'))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+      assert.deepEqual(
+        records,
+        resolution.treeRecords.map((record) => record.replace(/ blob ([0-9a-f]{40})\t/, ' $1 0\t')),
+      )
+      assert.equal(await fixture.git(target.root, 'ls-files', '--unmerged'), '')
+    }
+    const acknowledge = async (receiver) => {
+      const { target, mergeId, resolution } = receiver
+      const working = await snapshot(target.root, true)
+      const answer = await request('acknowledge-resolution', 'acknowledge-merge', target, {
+        mergeId,
+        resultEntries: resolution.entries,
+      })
+      passed(answer)
+      const { acknowledgmentId } = answer.result
+      assert.match(acknowledgmentId, /^[0-9a-f-]{36}$/i)
+      assert.deepEqual(answer.result, {
+        acknowledgmentId,
+        mergeId,
+        resultTreeOID: resolution.treeOID,
+      })
+      await assertAcknowledgedIndex(receiver)
+      await assertRetainedGuards(receiver)
+      assert.deepEqual(await snapshot(target.root, true), working)
+      return acknowledgmentId
+    }
+    const complete = ({ target, mergeId }, acknowledgmentId, options = {}) =>
+      request('complete-resolution', 'complete-merge', target, {
+        metadata: completionMetadata,
+        mergeId,
+        acknowledgmentId,
+        ...options,
+      })
+    const assertCommit = async ({ target, history, resolution }, commitOID) => {
+      assert.match(commitOID, /^[a-f0-9]{40}$/)
+      const [treeOID, parents, message, name, email] = (
+        await fixture.git(target.root, 'show', '-s', '--format=%T%n%P%n%s%n%an%n%ae', commitOID)
+      ).split('\n')
+      assert.equal(treeOID, resolution.treeOID)
+      assert.deepEqual(parents.split(' '), [history.ours, history.incoming])
+      assert.equal(message, completionMetadata.message)
+      assert.deepEqual({ name, email }, completionMetadata.author)
+      const actual = (await fixture.gitBytes(target.root, 'ls-tree', '-rz', commitOID))
+        .toString()
+        .split('\0')
+        .filter(Boolean)
+      assert.deepEqual(actual, resolution.treeRecords)
+      for (const [path, bytes] of Object.entries(resolution.bytes))
+        assert.deepEqual(await fixture.gitBytes(target.root, 'show', `${commitOID}:${path}`), bytes)
+      return {
+        outcome: 'completed',
+        treeOID,
+        branch: history.branch,
+        commitOID,
+        parentOIDs: parents.split(' '),
+      }
+    }
+    const completionImage = ({ target }) =>
+      Promise.all(
+        ['index', 'logs/HEAD', `logs/refs/heads/${target.branch}`].map((path) =>
+          nullIfMissing(join(target.root, '.git', path)),
+        ),
+      )
+    const assertRetiredMerge = async ({ target }) => {
+      const status = await request('completed-merge-status', 'readonly-status', target)
+      passed(status)
+      assert.equal(status.status.merge, null)
+      const gitRoot = join(target.root, '.git')
+      for (const namespace of ['holi-integration', 'holi-commit']) {
+        assert.deepEqual(await namesOrEmpty(join(gitRoot, namespace)), [])
+        await assert.rejects(lstat(join(gitRoot, `${namespace}-reclaim.json`)), { code: 'ENOENT' })
+      }
+      for (const path of [
+        'MERGE_HEAD',
+        'index.lock',
+        'HEAD.lock',
+        `refs/heads/${target.branch}.lock`,
+        'logs/HEAD.lock',
+        `logs/refs/heads/${target.branch}.lock`,
+      ])
+        await assert.rejects(lstat(join(gitRoot, path)), { code: 'ENOENT' })
+    }
+    const assertCompleted = async (receiver, commitOID, working) => {
+      const { target, history, guarded } = receiver
+      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), commitOID)
+      assert.equal(
+        await fixture.git(target.root, 'symbolic-ref', 'HEAD'),
+        `refs/heads/${history.branch}`,
+      )
+      const result = await assertCommit(receiver, commitOID)
+      await assertAcknowledgedIndex(receiver)
+      for (const { path, bytes } of guarded) {
+        if (path === `refs/heads/${history.branch}`) continue
+        const after = await readFile(join(target.root, '.git', path))
+        if (path.startsWith('logs/')) {
+          const beforeLength = bytes?.length ?? 0
+          assert.deepEqual(after.subarray(0, beforeLength), bytes ?? Buffer.alloc(0))
+          const suffix = after.subarray(beforeLength).toString()
+          assert.ok(suffix.startsWith(`${history.ours} ${commitOID} `))
+          assert.match(suffix, /^[^\n]+\n$/)
+        } else assert.deepEqual(after, bytes)
+      }
+      await assertRetiredMerge(receiver)
+      assert.deepEqual(await snapshot(target.root, true), working)
+      assert.deepEqual(await readFile(join(target.root, '.env')), protectedBytes)
+      return result
+    }
+    const offline = async (action) => {
+      await fixture.offline()
+      const traffic = fixture.requests.length
+      try {
+        assert.equal(fixture.available, false)
+        const result = await action()
+        assert.equal(
+          fixture.requests.length,
+          traffic,
+          'Offline merge operation used fixture traffic',
+        )
+        return result
+      } finally {
+        await fixture.online()
+      }
+    }
+    const recordCompletion = async (name, receiver, evidence) => {
+      completedMerges.push({
+        name,
+        mergeId: receiver.mergeId,
+        nativeId: receiver.nativeId,
+        offline: true,
+        ...evidence,
+      })
+      await writeFile(
+        join(artifacts, 'managed-merge-completions.json'),
+        JSON.stringify({ runId, cases: completedMerges }, null, 2),
+      )
+    }
+    const refuseCompletion = async (receiver, acknowledgmentId) => {
+      const before = await snapshot(receiver.target.root)
+      refused(await complete(receiver, acknowledgmentId))
+      assert.deepEqual(await snapshot(receiver.target.root), before)
+    }
+    let completionCheckpoints
+    for (const [name, variant] of [
+      ['choices-edits-deletion-mode', 'mixed'],
+      ['rename-rename-choice', 'rename'],
+      ['empty-resolution', 'empty'],
+    ]) {
+      const receiver = await completionReceiver(name, variant)
+      const { target, mergeId, history } = receiver
+      await offline(async () => {
+        if (variant === 'mixed') {
+          await refuseCompletion(receiver, unknownConsent)
+          await refuseCompletion(receiver, undefined)
+          await assertRetainedGuards(receiver)
+          await recordCompletion('missing-consent-refusal', receiver, { headOID: history.ours })
+        }
+        const acknowledgmentId = await acknowledge(receiver)
+        if (variant === 'mixed') {
+          await refuseCompletion(receiver, unknownConsent)
+          await recordCompletion('stale-consent-refusal', receiver, { headOID: history.ours })
+          const ref = join(target.root, '.git/refs/heads', history.branch)
+          const original = await readFile(ref)
+          await writeFile(ref, `${history.base}\n`)
+          await refuseCompletion(receiver, acknowledgmentId)
+          assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), history.base)
+          await recordCompletion('changed-head-refusal', receiver, { headOID: history.base })
+          await writeFile(ref, original)
+          await assertRetainedGuards(receiver)
+          refused(await request('acknowledged-ordinary-tree', 'prepare-tree', target))
+          refused(
+            await request('acknowledged-ordinary-commit', 'commit', target, {
+              metadata: completionMetadata,
+            }),
+          )
+          await assertAcknowledgedIndex(receiver)
+          await assertRetainedGuards(receiver)
+        }
+        const working = await snapshot(target.root, true)
+        const answer = await complete(receiver, acknowledgmentId)
+        passed(answer)
+        if (variant === 'mixed') {
+          completionCheckpoints = answer.nativeCheckpoints
+          await simctl(
+            'io',
+            simulator,
+            'screenshot',
+            join(artifacts, 'managed-completion-status.png'),
+          )
+        }
+        const result = await assertCompleted(receiver, answer.result.commitOID, working)
+        assert.deepEqual(answer.result, result)
+        if (variant === 'mixed') {
+          const ordinaryTree = await request('completed-ordinary-tree', 'prepare-tree', target)
+          passed(ordinaryTree)
+          assert.deepEqual(ordinaryTree.result, {
+            treeOID: result.treeOID,
+            parentOID: result.commitOID,
+            branch: result.branch,
+            unchanged: true,
+          })
+        }
+        const published = await completionImage(receiver)
+        await refuseCompletion(receiver, acknowledgmentId)
+        passed(await request('abort-after-completion', 'abort-merge', target, { mergeId }))
+        assert.deepEqual(await completionImage(receiver), published)
+        await recordCompletion(name, receiver, { acknowledgmentId, result })
+      })
+    }
+    const abortReceiver = await completionReceiver('acknowledged-safe-abort')
+    await offline(async () => {
+      const { target, mergeId, resolution } = abortReceiver
+      const acknowledgmentId = await acknowledge(abortReceiver)
+      const note = join(target.root, 'note.md')
+      await writeFile(note, 'newer overlapping edit\n')
+      const newer = retainedIndependent(await snapshot(target.root))
+      refused(await request('abort-overlapping-resolution', 'abort-merge', target, { mergeId }))
+      assert.deepEqual(retainedIndependent(await snapshot(target.root)), newer)
+      await writeFile(note, resolution.bytes['note.md'])
+      await writeFile(join(target.root, 'unrelated.md'), 'newer staged addition\n')
+      await fixture.git(target.root, 'add', '--', 'unrelated.md')
+      await writeFile(join(target.root, 'unrelated.md'), 'newer working addition\n')
+      passed(await request('abort-acknowledged-resolution', 'abort-merge', target, { mergeId }))
+      await assertAborted(abortReceiver, false)
+      assert.equal(
+        await fixture.git(target.root, 'diff', '--cached', '--name-only'),
+        'unrelated.md',
+      )
+      assert.equal(await fixture.git(target.root, 'show', ':unrelated.md'), 'newer staged addition')
+      assert.equal(
+        await readFile(join(target.root, 'unrelated.md'), 'utf8'),
+        'newer working addition\n',
+      )
+      assert.deepEqual(await readFile(join(target.root, '.env')), protectedBytes)
+      await assertRetiredMerge(abortReceiver)
+      await refuseCompletion(abortReceiver, acknowledgmentId)
+      await recordCompletion('acknowledged-safe-abort', abortReceiver, {
+        acknowledgmentId,
+        headOID: abortReceiver.history.ours,
+      })
+    })
+    const assertCompletionPending = async (target) => {
+      const before = await snapshot(target.root)
+      const status = await request('interrupted-completion-status', 'readonly-status', target)
+      refused(status)
+      assert.equal(status.refusal.code, 'recovery-needed')
+      assert.deepEqual(await snapshot(target.root), before)
+    }
+    const completionCases = selectIOSMergeCompletionCases(completionCheckpoints)
+    await writeFile(
+      join(artifacts, 'managed-merge-completion-plan.json'),
+      JSON.stringify({ runId, cases: completionCases }, null, 2),
+    )
+    for (const scenario of completionCases) {
+      const receiver = await completionReceiver(scenario.name)
+      const { target, mergeId, history } = receiver
+      await offline(async () => {
+        const acknowledgmentId = await acknowledge(receiver)
+        const interrupt = async (window, action) => {
+          const marker = await action(window.phase)
+          const death = await killOwned(marker)
+          assert.ok(death.deathObservedAt < marker.holdDeadline)
+          assert.equal(marker.mergeId, mergeId)
+          assert.equal(marker.acknowledgmentId, acknowledgmentId)
+          const owners = await namesOrEmpty(join(target.root, '.git/holi-integration'))
+          assert.deepEqual(owners, [`txn-${mergeId}`])
+          const evidence = { name: `completion-${scenario.name}-${window.phase}`, marker, death }
+          deaths.push(evidence)
+          await writeFile(
+            join(artifacts, 'managed-merge-completion-deaths.json'),
+            JSON.stringify(
+              {
+                runId,
+                deaths: deaths.filter(({ name }) => name.startsWith('completion-')),
+              },
+              null,
+              2,
+            ),
+          )
+          return evidence
+        }
+        const indexAndLogs = await completionImage(receiver)
+        const initial = await interrupt(scenario.initial, (phase) =>
+          complete(receiver, acknowledgmentId, { holdAt: phase }),
+        )
+        const interruptedHead = await fixture.git(target.root, 'rev-parse', 'HEAD')
+        let cold, result
+        if (!scenario.cold) {
+          assert.equal(interruptedHead, history.ours)
+          await assertRetainedGuards(receiver)
+          assert.deepEqual(await completionImage(receiver), indexAndLogs)
+          const working = await snapshot(target.root, true)
+          await assertCompletionPending(target)
+          const reopened = await request('recover-before-ref', 'reopen', target)
+          passed(reopened)
+          assert.notEqual(reopened.pid, initial.death.pid)
+          if (session) assert.equal(reopened.generation, initial.marker.generation + 1)
+          assert.equal(reopened.identity.nativeId, receiver.nativeId)
+          const retained = await request('retryable-completion-status', 'readonly-status', target)
+          passed(retained)
+          assert.equal(retained.status.merge.id, mergeId)
+          await assertRetainedGuards(receiver)
+          assert.deepEqual(await completionImage(receiver), indexAndLogs)
+          assert.deepEqual(await snapshot(target.root, true), working)
+          assert.equal(await acknowledge(receiver), acknowledgmentId)
+          const answer = await complete(receiver, acknowledgmentId)
+          passed(answer)
+          result = await assertCompleted(receiver, answer.result.commitOID, working)
+          assert.deepEqual(answer.result, result)
+        } else {
+          assert.notEqual(interruptedHead, history.ours)
+          await assertCommit(receiver, interruptedHead)
+          const interruptedImage = await completionImage(receiver)
+          assert.deepEqual(interruptedImage, indexAndLogs)
+          await writeFile(join(target.root, 'note.md'), 'working edit after ref publication\n')
+          await writeFile(join(target.root, 'newer.md'), 'untracked after ref publication\n')
+          const working = await snapshot(target.root, true)
+          cold = await interrupt(scenario.cold, (phase) =>
+            request('interrupt-completion-recovery', 'reopen', target, {
+              mergeId,
+              acknowledgmentId,
+              holdAt: phase,
+            }),
+          )
+          assert.notEqual(cold.death.pid, initial.death.pid)
+          if (session) assert.equal(cold.marker.generation, initial.marker.generation + 1)
+          assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), interruptedHead)
+          assert.deepEqual(await completionImage(receiver), interruptedImage)
+          assert.deepEqual(await snapshot(target.root, true), working)
+          await assertCompletionPending(target)
+          const reopened = await request('recover-published-completion', 'reopen', target)
+          passed(reopened)
+          assert.notEqual(reopened.pid, cold.death.pid)
+          if (session) assert.equal(reopened.generation, cold.marker.generation + 1)
+          assert.equal(reopened.identity.nativeId, receiver.nativeId)
+          result = await assertCompleted(receiver, interruptedHead, working)
+          const published = await completionImage(receiver)
+          passed(await request('reopen-recovered-completion', 'reopen', target))
+          await refuseCompletion(receiver, acknowledgmentId)
+          assert.deepEqual(await completionImage(receiver), published)
+          assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), interruptedHead)
+          assert.deepEqual(await snapshot(target.root, true), working)
+        }
+        await recordCompletion(scenario.name, receiver, {
+          acknowledgmentId,
+          result,
+          initial,
+          ...(cold ? { cold } : {}),
+        })
+      })
     }
     const pilot = await freshReceiver('cleanup-discovery')
     const pilotResult = await request('cleanup-discovery', 'integrate', pilot.target)
@@ -2399,6 +2781,7 @@ export async function runManagedIOSScenarios({
     }
     assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
     assert.equal(fixture.backendFailures, 0)
+    if (session) assert.equal(sessionDeaths, deaths.length)
     proof = {
       runId,
       cases: outcomes.length,
@@ -2406,7 +2789,12 @@ export async function runManagedIOSScenarios({
       reclamationCases: reclamations.length,
       retainedMergeCases: retainedMerges.length,
       retainedMergeDeaths: deaths.filter(({ name }) => name.startsWith('retained-')).length,
-      iosPhysicalDeaths: deaths.length + 2,
+      mergeCompletionCases: completedMerges.length,
+      mergeCompletionDeaths: completedMerges.reduce(
+        (count, item) => count + Number(!!item.initial) + Number(!!item.cold),
+        0,
+      ),
+      iosPhysicalDeaths: deaths.length,
       reclamationWindows: reclamationWindows.length,
       reclamationRecoveryInterruptions: reclamations.filter(({ initial }) => initial).length,
       reclamationRefusals: reclamations.filter(({ mutation }) => mutation).length,

@@ -36,6 +36,9 @@ class NativeArray {
 }
 class NativeDictionary {
   constructor(readonly values: Record<string, unknown>) {}
+  get count() {
+    return Object.keys(this.values).length
+  }
   get allKeys() {
     return new NativeArray(Object.keys(this.values))
   }
@@ -109,6 +112,26 @@ const acknowledgment = {
 }
 let nativeAcknowledgment: Record<string, unknown> | undefined
 
+const retainedMerge = {
+  id: mergeId,
+  headOID: 'a'.repeat(40),
+  incomingOID: 'b'.repeat(40),
+  baseOID: 'c'.repeat(40),
+}
+const completion = {
+  outcome: 'completed',
+  treeOID: acknowledgment.resultTreeOID,
+  branch: 'main',
+  commitOID: 'd'.repeat(40),
+  parentOIDs: new NativeArray([retainedMerge.headOID, retainedMerge.incomingOID]),
+}
+const completionMetadata = {
+  message: 'Chosen resolution',
+  author: { name: 'Author', email: 'author@example.invalid' },
+}
+let nativeCompletion: Record<string, unknown> | undefined
+let hasRetainedMerge: boolean
+
 function authorized(metadata: NativeDictionary, authorize: Authorize): boolean {
   const paths = authorize(metadata)
   const required = metadata.objectForKey('requiredPaths') as NativeArray
@@ -134,10 +157,13 @@ beforeEach(async () => {
   retainCommitOnRecovery = false
   published = []
   nativeAcknowledgment = acknowledgment
+  nativeCompletion = completion
+  hasRetainedMerge = true
   vi.stubGlobal('NSDictionary', NativeDictionary)
   vi.stubGlobal('NSArray', NativeArray)
   vi.stubGlobal('NSMutableArray', NativeArray)
   vi.stubGlobal('NSNumber', NativeNumber)
+  vi.stubGlobal('NSNull', { null: () => null })
   vi.stubGlobal('NSString', class {})
   vi.stubGlobal('NSUnderlyingErrorKey', 'NSUnderlyingError')
   vi.stubGlobal('NSUUID', { UUID: () => ({ UUIDString: 'test-run' }) })
@@ -269,6 +295,43 @@ beforeEach(async () => {
         return null
       }
       return dict(nativeAcknowledgment)
+    },
+    retainedMergeStatusError() {
+      return dict({ merge: hasRetainedMerge ? dict(retainedMerge) : null })
+    },
+    completeRetainedMergeIdentityMergeIdAcknowledgmentIdMetadataPolicyAuthorizeCheckpointError(
+      _root: string,
+      expectedJSON: string,
+      requested: string,
+      acknowledgmentId: string,
+      metadataJSON: string,
+      policy: (path: string) => number,
+      authorize: Authorize,
+      _checkpoint: Checkpoint,
+      error: ErrorReference,
+    ) {
+      const expected = JSON.parse(expectedJSON) as Record<string, unknown>
+      const metadata = JSON.parse(metadataJSON) as typeof completionMetadata
+      if (
+        !hasRetainedMerge ||
+        pending ||
+        !nativeCompletion ||
+        Object.entries(binding).some(([key, value]) => expected[key] !== value) ||
+        requested !== retainedMerge.id ||
+        acknowledgmentId !== acknowledgment.acknowledgmentId ||
+        !metadata.message ||
+        !metadata.author?.name ||
+        !metadata.author.email ||
+        policy('note.md') !== 1 ||
+        policy('.env') === 1 ||
+        !authorized(incoming, authorize) ||
+        !authorized(plan([], ['note.md']), authorize)
+      ) {
+        error.value = nativeError('Merge completion refused')
+        return null
+      }
+      hasRetainedMerge = false
+      return dict(nativeCompletion)
     },
     committedEntriesHistoryError() {
       const entries = incoming.objectForKey('newEntries') as NativeDictionary
@@ -494,6 +557,44 @@ it.each([
 ])('rejects malformed or misbound Foundation acknowledgment %j', async (invalid) => {
   nativeAcknowledgment = { ...acknowledgment, ...invalid }
   await expect(copy().acknowledgeMerge(mergeId, {})).rejects.toMatchObject({
+    refusal: { code: 'rejected' },
+  })
+})
+
+it('decodes an ordered offline completion and clears the active merge', async () => {
+  incoming = plan(['shape'], ['shape/child.md'])
+  const managed = copy()
+  await expect(
+    managed.completeMerge(mergeId, acknowledgment.acknowledgmentId, completionMetadata),
+  ).resolves.toEqual({
+    ...completion,
+    parentOIDs: completion.parentOIDs.values,
+  })
+  await expect(
+    managed.completeMerge(mergeId, acknowledgment.acknowledgmentId, completionMetadata),
+  ).rejects.toThrow()
+})
+
+it.each([
+  { treeOID: new NativeNumber(1) },
+  { branch: 'other' },
+  { outcome: 'committed' },
+  { parentOIDs: [retainedMerge.headOID, retainedMerge.incomingOID] },
+  { parentOIDs: new NativeArray([retainedMerge.incomingOID, retainedMerge.headOID]) },
+  {
+    parentOIDs: new NativeArray([
+      retainedMerge.headOID,
+      retainedMerge.incomingOID,
+      retainedMerge.baseOID,
+    ]),
+  },
+  { commitOID: `${completion.commitOID}\n` },
+  { extra: 'unexpected' },
+])('rejects malformed or misbound Foundation completion %j', async (invalid) => {
+  nativeCompletion = { ...completion, ...invalid }
+  await expect(
+    copy().completeMerge(mergeId, acknowledgment.acknowledgmentId, completionMetadata),
+  ).rejects.toMatchObject({
     refusal: { code: 'rejected' },
   })
 })

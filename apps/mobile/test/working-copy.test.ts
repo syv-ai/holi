@@ -48,6 +48,9 @@ describe('managed working copy transport', () => {
       acknowledgeMerge: async () => {
         throw new Error('No active merge')
       },
+      completeMerge: async () => {
+        throw new Error('No active merge')
+      },
       abortMerge: async () => {},
       publish: async (_root, _identity, credential) => {
         calls.push({ method: 'publish', credential })
@@ -152,6 +155,49 @@ describe('managed working copy transport', () => {
     await new Promise<void>((resolve) => setImmediate(resolve))
     release()
     await observed
+  })
+
+  it('completes offline through the canonical checkout with frozen metadata', async () => {
+    const mergeId = '00000000-0000-4000-8000-000000000001'
+    const acknowledgmentId = '00000000-0000-4000-8000-000000000002'
+    const parentOIDs: [string, string] = ['a'.repeat(40), 'b'.repeat(40)]
+    const receipt = {
+      outcome: 'completed' as const,
+      branch: 'main',
+      parentOIDs,
+      treeOID: 'c'.repeat(40),
+      commitOID: 'd'.repeat(40),
+    }
+    const metadata = {
+      message: 'Chosen resolution',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    }
+    const { native, calls } = transport({
+      canonicalRoot: async () => {
+        metadata.message = 'Changed'
+        return '/canonical'
+      },
+      mergeStatus: async () => ({
+        id: mergeId,
+        headOID: parentOIDs[0],
+        incomingOID: parentOIDs[1],
+        baseOID: 'e'.repeat(40),
+      }),
+      completeMerge: async (root, binding, merge, acknowledgment, request) => {
+        if (
+          root !== '/canonical' ||
+          binding.nativeId !== 'checkout-1' ||
+          merge !== mergeId ||
+          acknowledgment !== acknowledgmentId ||
+          request.message !== 'Chosen resolution'
+        )
+          throw new Error('Unbound completion')
+        return receipt
+      },
+    })
+    const copy = createManagedWorkingCopy(native, vault, 'offline')
+    await expect(copy.completeMerge(mergeId, acknowledgmentId, metadata)).resolves.toEqual(receipt)
+    expect(calls).toEqual([])
   })
 
   it('captures explicit merge metadata before asynchronous work', async () => {

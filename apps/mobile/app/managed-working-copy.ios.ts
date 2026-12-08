@@ -6,6 +6,7 @@ import {
   integrateNativeWorkingCopy,
   abortNativeWorkingCopyMerge,
   acknowledgeNativeWorkingCopyMerge,
+  completeNativeWorkingCopyMerge,
 } from './native-integration.ios'
 import { recoverGit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
@@ -241,6 +242,17 @@ export function createManagedWorkingCopyIOS(
         binding,
         mergeId,
         resultEntries,
+        options.onNativeIntegrationCheckpoint,
+      )
+    },
+    async completeMerge(path, binding, mergeId, acknowledgmentId, metadata) {
+      return completeNativeWorkingCopyMerge(
+        client,
+        path,
+        binding,
+        mergeId,
+        acknowledgmentId,
+        metadata,
         options.onNativeIntegrationCheckpoint,
       )
     },

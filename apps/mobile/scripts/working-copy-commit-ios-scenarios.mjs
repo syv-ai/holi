@@ -12,7 +12,7 @@ import {
 import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { selectIOSCommitCases } from './ios-acceptance-plan.mjs'
 
-export const IOS_COMMIT_DEATHS = 10
+const IOS_COMMIT_DEATHS = 10
 const proofPath = 'holi-commit-reclaim.json'
 const basePath = 'holi-commit'
 const working = (path) => path === '.git' || path.startsWith('.git/')
