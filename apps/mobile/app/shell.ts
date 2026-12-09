@@ -1,3 +1,4 @@
+import { AccessibilityState } from '@nativescript/core'
 import { ActionBar, defineComponent, h, onUnmounted, ref } from 'nativescript-vue'
 import { createMobileShell, type ShellDependencies, type ShellState } from './shell-model'
 
@@ -30,6 +31,7 @@ export function createShellView(dependencies: ShellDependencies) {
           automationText: id,
           onTap: action,
           isEnabled: enabled,
+          accessibilityState: enabled ? undefined : AccessibilityState.Disabled,
           marginTop: 12,
         })
       const label = (text: string, id: string) =>
@@ -197,13 +199,12 @@ export function createShellView(dependencies: ShellDependencies) {
                             'acquisition-cancel',
                             model.cancelAcquisition,
                           )
-                        : h('Button', {
-                            key: 'acquisition-start',
-                            text: 'Acquire vault',
-                            automationText: 'acquisition-start',
-                            isEnabled: Boolean(state.value.branch) && !state.value.discoveryLoading,
-                            onTap: () => void model.acquireVault(),
-                          }),
+                        : button(
+                            'Acquire vault',
+                            'acquisition-start',
+                            () => void model.acquireVault(),
+                            Boolean(state.value.branch) && !state.value.discoveryLoading,
+                          ),
                       state.value.acquisitionLoading
                         ? h('ActivityIndicator', {
                             busy: true,
