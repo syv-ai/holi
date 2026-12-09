@@ -122,6 +122,78 @@ test(
   },
 )
 
+test('native mdx click reacquires a moved target before pressing within one deadline', async () => {
+  const { clickPointerAtCurrentTarget } = createMdxSmokeUi(new AbortController().signal)
+  const points = [
+    { x: 10, y: 20 },
+    { x: 30, y: 40 },
+  ]
+  let resolved = 0
+  const { page, events } = pointerPage()
+  await clickPointerAtCurrentTarget(
+    page,
+    async () => {
+      const point = points[Math.min(resolved++, 1)]
+      return { point, hitTest: () => point !== points[0] }
+    },
+    performance.now() + 1000,
+  )
+  assert.deepEqual(
+    events.map(({ type }) => type),
+    ['mouseMoved', 'mouseMoved', 'mousePressed', 'mouseReleased'],
+  )
+  assert.deepEqual(events.at(-2), {
+    type: 'mousePressed',
+    ...points[1],
+    button: 'left',
+    clickCount: 1,
+  })
+})
+
+test('native mdx target reacquisition retains its deadline and stops on cancellation', async () => {
+  const controller = new AbortController()
+  const { clickPointerAtCurrentTarget } = createMdxSmokeUi(controller.signal)
+  const { page, events } = pointerPage()
+  const deadline = performance.now() + 1000
+  const cancelled = new Error('cancelled moved target')
+  await assert.rejects(
+    clickPointerAtCurrentTarget(
+      page,
+      async (receivedDeadline) => {
+        assert.equal(receivedDeadline, deadline)
+        return {
+          point: { x: 10, y: 20 },
+          hitTest: () => {
+            controller.abort(cancelled)
+            return false
+          },
+        }
+      },
+      deadline,
+    ),
+    (error) => error === cancelled,
+  )
+  assert.deepEqual(
+    events.map(({ type }) => type),
+    ['mouseMoved'],
+  )
+})
+
+test('native mdx target reacquisition stops when the original deadline expires', async () => {
+  const { clickPointerAtCurrentTarget } = createMdxSmokeUi(new AbortController().signal)
+  const { page, events } = pointerPage()
+  await assert.rejects(
+    clickPointerAtCurrentTarget(
+      page,
+      async () => ({ point: { x: 10, y: 20 }, hitTest: () => false }),
+      performance.now() + 30,
+    ),
+    /Timed out waiting for/,
+  )
+  assert(events.length > 0)
+  assert(events.every(({ type }) => type === 'mouseMoved'))
+})
+
 test('native mdx click presses only if movement leaves the same target under the pointer', async () => {
   const { clickPointerAt } = createMdxSmokeUi(new AbortController().signal)
   const point = { x: 10, y: 20 }
