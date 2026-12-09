@@ -224,6 +224,40 @@ async function runShellSimulator() {
           GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
         }
         await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await mkdir(join(shellFixture, 'Projects'), { recursive: true })
+        await mkdir(join(shellFixture, 'Empty'), { recursive: true })
+        await mkdir(join(shellFixture, 'Assets'), { recursive: true })
+        await writeFile(join(shellFixture, 'Projects', 'nested.md'), 'Nested source fixture.\n')
+        await writeFile(join(shellFixture, 'Assets', 'image.png'), Buffer.from([137, 80, 78, 71]))
+        await writeFile(join(shellFixture, '.secrets.md'), 'secret fixture\n')
+        await writeFile(join(shellFixture, 'USER.local.md'), 'local fixture\n')
+        await writeFile(join(shellFixture, '.env'), 'secret fixture\n')
+        for (let index = 1; index <= 24; index++) {
+          const number = String(index).padStart(2, '0')
+          await writeFile(
+            join(shellFixture, `Note ${number}.md`),
+            index === 1 ? 'Public root fixture.\n' : `Public note ${number}.\n`,
+          )
+        }
+        const ownedNotePaths = [
+          ...Array.from(
+            { length: 24 },
+            (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
+          ),
+          'Projects/nested.md',
+        ]
+        const ownedNoteHashes = async () =>
+          Object.fromEntries(
+            await Promise.all(
+              ownedNotePaths.map(async (path) => [
+                path,
+                createHash('sha256')
+                  .update(await readFile(join(shellFixture, path)))
+                  .digest('hex'),
+              ]),
+            ),
+          )
+        const notesBeforeBrowsing = await ownedNoteHashes()
         await command('git', ['init', '--initial-branch=main'], {
           cwd: shellFixture,
           env: gitEnv,
@@ -238,7 +272,7 @@ async function runShellSimulator() {
             drainProcessGroup: true,
           },
         )
-        await command('git', ['add', 'README.md'], {
+        await command('git', ['add', '.'], {
           cwd: shellFixture,
           env: gitEnv,
           drainProcessGroup: true,
@@ -515,6 +549,23 @@ async function runShellSimulator() {
                 remote: identity.remote,
                 branch: identity.branch,
                 branchContentVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-7a-native-notes-browser',
+            tests: [
+              'testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext',
+              'testNativeNotesEmptyFolderAndRecoverableReadFailure',
+            ],
+            after: async () => {
+              const notesAfterBrowsing = await ownedNoteHashes()
+              assert.deepEqual(notesAfterBrowsing, notesBeforeBrowsing)
+              await receipt('native-notes-browser.json', {
+                ownedNotePaths,
+                hashesBeforeBrowsing: notesBeforeBrowsing,
+                hashesAfterBrowsing: notesAfterBrowsing,
+                unchanged: true,
               })
             },
           },

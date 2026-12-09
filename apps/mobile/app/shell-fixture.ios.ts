@@ -302,13 +302,26 @@ export function createFixtureMobileShell() {
       return listGitHubBranches({ remote, token, fetch: http.branches, signal })
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
-    notesFor: (selection) =>
-      createNotesBrowser(
+    notesFor: (selection) => {
+      const browser = createNotesBrowser(
         createVaultStorage(nativeFiles, {
           remote: selection.remote,
           root: createNativeVaultRoot()(selection.remote, false),
         }),
-      ),
+      )
+      if (mode !== 'notes-error-once') return browser
+      let failed = false
+      return {
+        ...browser,
+        async note(path) {
+          if (!failed) {
+            failed = true
+            throw new Error('Disposable note read failure')
+          }
+          return browser.note(path)
+        },
+      }
+    },
   }
   return createShellView(dependencies)
 }
